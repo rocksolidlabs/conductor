@@ -177,10 +177,11 @@ func TestAMembersPromptWaitsWhileItsBoxHoldsAPersonsWord(t *testing.T) {
 // TestAMembersPromptWaitsBehindAnEnterItsAgentDropped: a word and an
 // Enter typed as one input while the member's agent loads: the agent
 // keeps the word in its box and drops the Enter. The box decides: the
-// prompt waits while it begins with the word, noted once, and is typed
-// alone once the box is blank (the word sent).
+// prompt waits while it begins with the word, noted once; the person
+// deletes it with four Backspaces, the fresh box shows its placeholder
+// again, and the prompt is typed alone with no Enter of the person's.
 func TestAMembersPromptWaitsBehindAnEnterItsAgentDropped(t *testing.T) {
-	e, fl, _, _ := boxEngine(t, func(p *sessiontest.FakeProc, l *session.Local, sub *session.Subscription) {
+	e, fl, _, subs := boxEngine(t, func(p *sessiontest.FakeProc, l *session.Local, sub *session.Subscription) {
 		keys(t, l, sub, "pear\r")
 		drawn(t, p, l, claudeBox("pear", 7, false), "pear")
 	})
@@ -193,8 +194,10 @@ func TestAMembersPromptWaitsBehindAnEnterItsAgentDropped(t *testing.T) {
 	if got := typed(p); len(got) != 1 || got[0] != "pear\r" {
 		t.Fatalf("typed into the box: %q", got)
 	}
-	drawn(t, p, l, claudeBox("", 3, false), "shortcuts")
-	if got := waitTyped(t, p, 10*time.Second); strings.Contains(got, "pear") || !strings.Contains(got, "Plan it.") {
+	sub := <-subs
+	keys(t, l, sub, "\x7f\x7f\x7f\x7f")
+	drawn(t, p, l, claudeBox(placeholder, 3, false), "Try")
+	if got := waitTyped(t, p, 10*time.Second); !strings.HasPrefix(got, "\x7f\x7f\x7f\x7f") || strings.Contains(got, "pear") || !strings.Contains(got, "Plan it.") {
 		t.Fatalf("typed %q", got)
 	}
 }
@@ -202,8 +205,10 @@ func TestAMembersPromptWaitsBehindAnEnterItsAgentDropped(t *testing.T) {
 // TestAMembersPromptWaitsBehindEditedText: text edited with a key the
 // session does not follow (a cursor key) holds the prompt while the box
 // is not blank, and the run's log says once to send it, or clear it and
-// press Enter: behind the placeholder, with the cursor hidden, a cleared
-// box is not seen. The Enter into the cleared box lets it go.
+// press Enter: behind a fresh box's placeholder a cleared box is not
+// seen. The Enter into the cleared box, at the agent's prompt, lets it go
+// at the next frame of the prompt, the placeholder still showing (an
+// Enter into an empty box sends nothing).
 func TestAMembersPromptWaitsBehindEditedText(t *testing.T) {
 	e, fl, _, subs := boxEngine(t, func(p *sessiontest.FakeProc, l *session.Local, sub *session.Subscription) {
 		keys(t, l, sub, "pear\x1b[D")
@@ -217,10 +222,10 @@ func TestAMembersPromptWaitsBehindEditedText(t *testing.T) {
 	waitLogged(t, e, run.ID, boxEditedLine, 1, 10*time.Second)
 	l, p := fl.member("lead")
 	typed(p)
-	keys(t, l, sub, "\x7f\x7f\x7f\x7f")
+	keys(t, l, sub, "\x1b[C\x7f\x7f\x7f\x7f")
 	drawn(t, p, l, claudeBox(placeholder, 3, false), "Try")
 	keys(t, l, sub, "\r")
-	drawn(t, p, l, claudeBox("", 3, false), "shortcuts")
+	drawn(t, p, l, claudeBox(placeholder+" ", 3, false), "Try")
 	if got := waitTyped(t, p, 10*time.Second); !strings.HasSuffix(got, "\r") || strings.Contains(got, "Plan it.") {
 		t.Fatalf("the person's keys: %q", got)
 	}
