@@ -353,42 +353,47 @@ kept for the chat, as its terminal had it.
   too); Backspace takes the last, Ctrl-W the last word; Ctrl-U and Ctrl-C
   clear. Every other key that moves the caret or edits elsewhere (the
   cursor keys, Home, End, Tab, a new line, an Alt key, a mouse press, a
-  paste of more than one line) makes the text "edited". Keys that go to a
-  dialog the session shows (a question's choice, a startup question's
-  answer typed in the terminal) do not count.
-- **The screen decides.** An Enter does not empty the box by itself: an
-  agent still loading keeps the text and drops the Enter. The text is
-  forgotten once a whole frame, drawn after the last key, shows the
-  agent's prompt with a box that does not begin with it (sent, or
-  deleted). Until a frame is drawn after the last key, the line waits. An
+  paste of more than one line) makes text there "edited"; with nothing
+  typed, such a key changes nothing. Keys that go to a dialog the session
+  shows (a question's choice, a startup question's answer typed in the
+  terminal) do not count.
+- **The screen decides after an Enter.** An Enter does not empty the box
+  by itself: an agent still loading keeps the text and drops the Enter.
+  On a whole frame of the agent's prompt drawn after the Enter, a box
+  that still begins with the text shows the Enter dropped, and it is void
+  (a Backspace after it is followed, and deleting the word lets the line
+  go); a box that does not shows it sent, and the text is forgotten. An
   Enter into an empty box changes nothing, and the Enter of a line
   Conductor types at the agent's prompt empties the box.
 - **When it waits.** For an agent with a prompt shape (Claude Code and
-  Codex among the built-in ones): the text is not edited and the box's
+  Codex among the built-in ones), while a frame has not been drawn since
+  the last key, or, on a whole frame of the prompt: plain text the box's
   first row (the row of the prompt's mark, after the mark and its space,
-  Claude Code's no-break space among them) begins with it; or the text is
-  edited, the first row holds something after the mark, and the cursor
-  does not show the caret just after the mark on that row (read only
-  where the agent shows its cursor). Text the box does not show (keys a
-  dialog took, keys the agent dropped), a blank box, and nothing typed
-  never hold the line. An agent with no prompt shape is never held.
+  Claude Code's no-break space among them) begins with; or edited text,
+  until a frame of the prompt shows the first row blank after the mark,
+  or until an Enter goes in while the agent's prompt is up (it sent the
+  text, or went into a cleared box), after which the next frame of the
+  prompt lets the line go. An Enter written before the prompt showed (the
+  agent loading) lets edited text go nowhere. Text the box does not show
+  (keys a dialog took, keys the agent dropped), a blank box, and nothing
+  typed never hold the line. An agent with no prompt shape is never held.
 - **What the run's log says.** Once in the wait, `<member>'s prompt box
   holds text: send it or clear it`; for edited text, whose clearing a
-  placeholder may hide, `<member>'s prompt box holds text: send it, or
-  clear it and press Enter`. The prompt is tried again a poll later, as
-  at a screen not recognised, and typed and entered alone once the box no
-  longer shows the text. A Brakeman turn held so until its start bound
-  ends with the words "its prompt box holds text a person typed: send it
-  or clear it in its terminal".
+  fresh box's placeholder hides, `<member>'s prompt box holds text: send
+  it, or clear it and press Enter`. The prompt is tried again a poll
+  later, as at a screen not recognised, and typed and entered alone once
+  the box no longer holds the text. A Brakeman turn held so until its
+  start bound ends with the words "its prompt box holds text a person
+  typed: send it or clear it in its terminal".
 - **A member no one typed in** is typed into at once, as before, whatever
-  its agent draws and does with its cursor: no agent, built-in or custom,
-  waits for good by this rule.
+  its agent draws: no agent, built-in or custom, waits for good by this
+  rule.
 - **Limits.** A typed text that the agent's own placeholder happens to
   begin with ("T" before Claude Code's "Try …") holds until it is sent or
-  deleted. Text edited with the caret keys holds until the box is blank
-  or the caret shows at its start; behind a placeholder and a hidden
-  cursor, until it is sent. The simple editor's model is not the agent's:
-  an agent that binds these keys otherwise is read wrong.
+  deleted. Edited text ended with the agent's own new-line key and then
+  Enter is let go though text stays in the box. The simple editor's
+  model is not the agent's: an agent that binds these keys otherwise is
+  read wrong.
 - **Unchanged.** The launch's first message (it already leaves its line
   unsent where letters stand before it on the prompt's row), handoffs,
   the later lines to a task, the run's broadcast, chat to a member,
