@@ -17,10 +17,11 @@ import (
 // synchronized update that hides the cursor as it begins.
 //
 // Claude Code's: a rule, the ❯ mark in column 1 and a no-break space in
-// column 2, the box's text from column 3 (its placeholder's words as plain
-// text in an empty box; nothing after a turn), a rule, the footer. As it
-// runs by default it never shows the terminal's cursor (claudeBox's shown
-// false); with its native cursor on, the cursor stands at the caret.
+// column 2, the box's text from column 3, a rule, the footer. A fresh box
+// shows its placeholder's words as plain text of the row until its first
+// prompt is sent; a blank box shows only after a turn and during one. As
+// it runs by default it never shows the terminal's cursor; with its own
+// cursor shown, the cursor stands at the caret (claudeBox's shown).
 //
 // Codex's after the repository's own raw screen (codexUpdateOverSplash in
 // question_test.go): the mark on row 21, the input from column 3, the
@@ -29,7 +30,7 @@ func claudeBox(rows []string, caretRow, caretCol int, shown bool) string {
 	box := ""
 	for i, r := range rows {
 		if i == 0 {
-			box += "❯ " + r
+			box += "❯\u00a0" + r
 		} else {
 			box += "\r\n" + r
 		}
@@ -63,61 +64,25 @@ const (
 	codexPlaceholder  = "\x1b[2m\x1b[2mAsk Codex to do anything"
 )
 
-// The boxes: Claude Code's empty with its placeholder, empty after a turn,
-// and holding a word, as it draws them by default (its cursor hidden) and
-// with its cursor shown; Codex's empty with its placeholder and holding a
-// word.
+// The boxes: Claude Code's fresh box with its placeholder, as it draws it
+// by default (its cursor hidden) and with its cursor shown at the box's
+// start; its blank box after a turn; a word in it; Codex's composer with
+// its placeholder and with a word.
 var (
 	claudePlaceholderBox      = claudeBox([]string{claudePlaceholder}, 1, 3, false)
 	claudePlaceholderBoxShown = claudeBox([]string{claudePlaceholder}, 1, 3, true)
 	claudeBlankBox            = claudeBox([]string{""}, 1, 3, false)
 	claudeWordBox             = claudeHolding("pear", false)
-	claudeWordBoxShown        = claudeHolding("pear", true)
 	codexPlaceholderBox       = codexBox(codexPlaceholder, 3, true)
 	codexWordBox              = codexBox("pear", 7, true)
 )
 
-// boxScreen is the screen a frame draws on a blank 80 by 24 screen: its
-// text, whether it is uncut and its caret.
-func boxScreen(frame string) (string, bool, Caret) {
-	sc := NewScreen(80, 24)
-	sc.Write([]byte(frame))
-	uncut, _, _ := sc.DrawnAt()
-	return sc.Lines(), uncut, sc.Caret()
-}
-
-// TestTheScreenKeepsWhetherTheCursorIsShown: ?25l hides it and ?25h shows
-// it; a terminal's reset shows it; the caret's row and what stands before
-// it are read off the cells, a wide character's tail left out, and the
-// whole row once the last column was written.
-func TestTheScreenKeepsWhetherTheCursorIsShown(t *testing.T) {
-	sc := NewScreen(10, 3)
-	if !sc.Caret().Shown {
-		t.Fatal("a new screen's cursor is hidden")
-	}
-	sc.Write([]byte("\x1b[?25l› 世ab"))
-	if c := sc.Caret(); c.Shown || c.Before != "› 世ab" || c.Row != "› 世ab" {
-		t.Fatalf("after ?25l: %+v", c)
-	}
-	sc.Write([]byte("\x1b[1;3H\x1b[?25h"))
-	if c := sc.Caret(); !c.Shown || c.Before != "› " || c.Row != "› 世ab" {
-		t.Fatalf("after ?25h at column 3: %+v", c)
-	}
-	sc.Write([]byte("\x1b[2;1H0123456789"))
-	if c := sc.Caret(); c.Before != "0123456789" {
-		t.Fatalf("the last column written: %+v", c)
-	}
-	sc.Write([]byte("\x1b[?25l\x1bc"))
-	if c := sc.Caret(); !c.Shown || c.Before != "" {
-		t.Fatalf("after a reset: %+v", c)
-	}
-}
-
-// boxModel is the model after writes, each its own write.
+// boxModel is the model after writes, each its own write, on a screen
+// that never shows the agent's prompt.
 func boxModel(writes ...string) boxState {
 	var b inputBox
 	for i, w := range writes {
-		b.wrote([]byte(w), false, uint64(i+1))
+		b.wrote([]byte(w), false, uint64(i+1), func() boxView { return boxView{fed: uint64(i + 1)} })
 	}
 	return b.state()
 }
@@ -126,10 +91,11 @@ func boxModel(writes ...string) boxState {
 // paste's text, UTF-8, a kitty keyboard report of one), Backspace and DEL
 // take the last, Ctrl-W the last word, Ctrl-U and Ctrl-C clear; a
 // terminal's reports, the pointer's moves and releases, a lone Escape and
-// an Enter into an empty box do nothing; the cursor keys, Tab, a new line,
-// an Alt key, a mouse press, a paste of more than one line, a key after an
-// Enter and text past its bound make the text edited. An Enter keeps the
-// text, and Ctrl-U after it empties the box whether it was sent or not.
+// an Enter into an empty box do nothing, and so does every key the model
+// does not follow with nothing typed (Shift+Tab, an arrow, Tab, Home, an
+// Alt key, a mouse press). On text, those keys, a new line, a paste of
+// more than one line, a key after an Enter no frame has judged and text
+// past its bound make it edited. Ctrl-U on edited text clears nothing.
 func TestTheBoxsModelFollowsASimpleLineEditor(t *testing.T) {
 	long := strings.Repeat("a", maxBoxRunes+1)
 	for _, tc := range []struct {
@@ -147,18 +113,16 @@ func TestTheBoxsModelFollowsASimpleLineEditor(t *testing.T) {
 		{"a paste", []string{"\x1b[200~pe", "ar\x1b[201~"}, "pear", false},
 		{"reports and the pointer", []string{"\x1b[12;3R\x1b[?62;22c\x1b[I\x1b]11;rgb:0000/0000/0000\x1b\\\x1b[<35;10;5M\x1b[<0;10;5m\x1b[<64;1;1M\x1b"}, "", false},
 		{"an Enter into an empty box", []string{"\r", "\r"}, "", false},
+		{"keys not followed, nothing typed", []string{"\x1b[Z", "\x1b[B", "\t", "\x1bOH", "\x1bb", "\x1b[<0;10;5M", "\x1b[M !!", "\x7f", "\x17"}, "", false},
 		{"an Enter after text", []string{"pear\r"}, "pear", false},
 		{"Ctrl-U after an Enter", []string{"pear\r", "\x15"}, "", false},
 		{"a key after an Enter", []string{"pear\r", "x"}, "pear", true},
-		{"Backspace after an Enter", []string{"pear\r", "\x7f"}, "pear", true},
-		{"a cursor key", []string{"pear\x1b[D"}, "pear", true},
-		{"Home in application mode", []string{"\x1bOH"}, "", true},
-		{"Tab", []string{"\t"}, "", true},
+		{"Backspace after an Enter no frame judged", []string{"pear\r", "\x7f"}, "pear", true},
+		{"a cursor key on text", []string{"pear\x1b[D"}, "pear", true},
+		{"Ctrl-U on edited text", []string{"pear\x1b[D", "\x15"}, "pear", true},
+		{"Tab on text", []string{"a\t"}, "a", true},
 		{"a new line", []string{"a\x1b\r"}, "a", true},
 		{"Ctrl-J", []string{"a\n"}, "a", true},
-		{"an Alt key", []string{"\x1bb"}, "", true},
-		{"a mouse press", []string{"\x1b[<0;10;5M"}, "", true},
-		{"a legacy mouse press", []string{"\x1b[M !!"}, "", true},
 		{"a paste of two lines", []string{"\x1b[200~a\rb\x1b[201~"}, "ab", true},
 		{"past its bound", []string{long}, long[:maxBoxRunes], true},
 	} {
@@ -168,16 +132,17 @@ func TestTheBoxsModelFollowsASimpleLineEditor(t *testing.T) {
 		}
 	}
 	var b inputBox
-	b.wrote([]byte("pear"), true, 1)
+	none := func() boxView { return boxView{} }
+	b.wrote([]byte("pear"), true, 1, none)
 	if st := b.state(); !st.empty() {
 		t.Fatalf("keys to a dialog: %+v", st)
 	}
-	b.wrote([]byte("pear"), false, 2)
-	b.wrote([]byte("\x1b[I\r"), false, 3)
-	if st := b.state(); st.mark != 3 {
-		t.Fatalf("an Enter after text is a key the screen judges: mark %d", st.mark)
+	b.wrote([]byte("pear"), false, 2, none)
+	b.wrote([]byte("\x1b[I\r"), false, 3, none)
+	if st := b.state(); st.mark != 3 || !st.entered {
+		t.Fatalf("an Enter after text is a key the screen judges: %+v", st)
 	}
-	b.wrote([]byte("\x1b[O"), false, 4)
+	b.wrote([]byte("\x1b[O"), false, 4, none)
 	if st := b.state(); st.mark != 3 {
 		t.Fatalf("a report moved the mark: %d", st.mark)
 	}
@@ -185,36 +150,26 @@ func TestTheBoxsModelFollowsASimpleLineEditor(t *testing.T) {
 
 // TestTheBoxsFirstRowIsReadOnTheAgentsScreens: the row of the prompt's
 // mark, after the mark and its space (Claude Code's no-break space among
-// them), on each agent's box; a second row is never the first; the caret
-// is at the box's start only where the cursor is shown on that row just
-// after the mark.
+// them), on each agent's box; a second row is never the first.
 func TestTheBoxsFirstRowIsReadOnTheAgentsScreens(t *testing.T) {
 	claude, codex := builtInShape(t, "claude"), builtInShape(t, "codex")
-	bullet := claudeBox([]string{"Steps:", "  - "}, 2, 5, true)
 	for _, tc := range []struct {
 		name  string
 		shape *regexp.Regexp
 		frame string
 		after string
-		start bool
 	}{
-		{"Claude Code's placeholder, cursor hidden", claude, claudePlaceholderBox, claudePlaceholder, false},
-		{"Claude Code's placeholder, cursor shown", claude, claudePlaceholderBoxShown, claudePlaceholder, true},
-		{"Claude Code's blank box", claude, claudeBlankBox, "", false},
-		{"Claude Code's word, cursor hidden", claude, claudeWordBox, "pear", false},
-		{"Claude Code's word, cursor shown", claude, claudeWordBoxShown, "pear", false},
-		{"Claude Code's second row begun with a bullet", claude, bullet, "Steps:", false},
-		{"Codex's placeholder", codex, codexPlaceholderBox, "Ask Codex to do anything", true},
-		{"Codex's word", codex, codexWordBox, "pear", false},
+		{"Claude Code's placeholder", claude, claudePlaceholderBox, claudePlaceholder},
+		{"Claude Code's blank box", claude, claudeBlankBox, ""},
+		{"Claude Code's word", claude, claudeWordBox, "pear"},
+		{"Claude Code's second row begun with a bullet", claude, claudeBox([]string{"Steps:", "  - "}, 2, 5, true), "Steps:"},
+		{"Codex's placeholder", codex, codexPlaceholderBox, "Ask Codex to do anything"},
+		{"Codex's word", codex, codexWordBox, "pear"},
 	} {
-		text, uncut, c := boxScreen(tc.frame)
-		row, mark, after, ok := boxFirstRow(text, tc.shape)
-		if !uncut || !ok || after != tc.after {
-			t.Errorf("%s: %q (row %q, ok %v, uncut %v), want %q", tc.name, after, row, ok, uncut, tc.after)
-			continue
-		}
-		if got := caretAtBoxStart(row, mark, c); got != tc.start {
-			t.Errorf("%s: caret at the box's start %v, want %v (%+v)", tc.name, got, tc.start, c)
+		sc := NewScreen(80, 24)
+		sc.Write([]byte(tc.frame))
+		if _, _, after, ok := boxFirstRow(sc.Lines(), tc.shape); !ok || after != tc.after {
+			t.Errorf("%s: %q (ok %v), want %q", tc.name, after, ok, tc.after)
 		}
 	}
 }
@@ -226,8 +181,8 @@ func drawFrame(t *testing.T, s *Local, p *fakeProc, frame string) {
 	before := s.shot.Fed()
 	p.outW.Write([]byte(frame))
 	if !waitFor(10*time.Second, func() bool {
-		_, uncut, _, fed := s.shot.FrameCaret()
-		return fed > before && uncut
+		v := s.shot.Seen()
+		return v.Fed > before && v.Uncut
 	}) {
 		t.Fatalf("the frame was never drawn: %q", s.ScreenLines(24))
 	}
@@ -270,12 +225,12 @@ func held(t *testing.T, s *Local, p *fakeProc, want error, what string) {
 }
 
 // TestAnUntouchedSessionIsNeverHeldByItsBoxWhateverItsAgentDraws: nothing
-// typed went in (a terminal's reports and the pointer's moves type
-// nothing), so the line is typed and entered at once whatever the agent
-// draws in its box and does with its cursor: a word of its own, its
-// placeholder, its cursor never shown, for an agent with each built-in
-// shape and one with none. No agent, built-in or custom, waits for good
-// by the box's rule.
+// typed went in (a terminal's reports, the pointer's moves and the keys a
+// model with nothing typed does not follow type nothing), so the line is
+// typed and entered at once whatever the agent draws in its box and does
+// with its cursor: a word of its own, its placeholder, its cursor never
+// shown, for an agent with each built-in shape and one with none. No
+// agent, built-in or custom, waits for good by the box's rule.
 func TestAnUntouchedSessionIsNeverHeldByItsBoxWhateverItsAgentDraws(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -297,21 +252,57 @@ func TestAnUntouchedSessionIsNeverHeldByItsBoxWhateverItsAgentDraws(t *testing.T
 	}
 }
 
+// TestKeysNotFollowedInAnEmptyBoxHoldNothing: Shift+Tab, an arrow and Tab
+// pressed in a fresh box that holds nothing: the line is typed into the
+// box, its placeholder showing and its cursor hidden.
+func TestKeysNotFollowedInAnEmptyBoxHoldNothing(t *testing.T) {
+	s, p := newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude")}))
+	sub := controller(t, s, "ann")
+	drawFrame(t, s, p, claudePlaceholderBox)
+	for _, k := range []string{"\x1b[Z", "\x1b[B", "\t"} {
+		typeKeys(t, s, p, sub, k)
+	}
+	drawFrame(t, s, p, claudePlaceholderBox)
+	typedAlone(t, s, p, "the empty box")
+}
+
+// TestADownAtTheTrustQuestionTypedInTheTerminalHoldsNothing: Claude Code's
+// trust question answered in the terminal as its catalog entry answers it,
+// Down then Enter, each its own write (the Down is no answer of its own):
+// the fresh box after it, its placeholder showing and its cursor hidden,
+// takes the line.
+func TestADownAtTheTrustQuestionTypedInTheTerminalHoldsNothing(t *testing.T) {
+	s, p := newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude"),
+		TrustPattern: regexp.MustCompile(`Is\s*this\s*a\s*project\s*you\s*created\s*or\s*one\s*you\s*trust\?`),
+		TrustAnswers: []Option{{Label: "Yes, I trust this folder", Input: "\x1b[B\r"}, {Label: "No, exit", Input: "\r"}}}))
+	sub := controller(t, s, "ann")
+	p.outW.Write([]byte("\x1b[2J\x1b[H Is this a project you created or one you trust?\r\n ❯ 1. No, exit\r\n   2. Yes, I trust this folder\r\n Enter to confirm"))
+	waitAttention(t, s, func(a Attention) bool { return a.Source == SourceTrust })
+	typeKeys(t, s, p, sub, "\x1b[B")
+	typeKeys(t, s, p, sub, "\r")
+	drawFrame(t, s, p, claudePlaceholderBox)
+	if st := s.box.state(); !st.empty() {
+		t.Fatalf("the trust question's keys count as text in the box: %+v", st)
+	}
+	if err := s.boxRefusal(); err != nil {
+		t.Fatalf("the fresh box: %v", err)
+	}
+}
+
 // TestALineWaitsWhileThePromptBoxBeginsWithAPersonsWord: a word a person
 // typed before the agent's box was drawn (while it loads), shown at the
 // start of the box, holds the line, nothing of it written, for as many
-// looks as it shows, whatever the cursor does; cleared (Ctrl-U, the
-// placeholder after the mark again) the line is typed and entered alone.
-// So it is for a word typed and deleted with Backspace, and for a key the
-// box never showed (it went elsewhere, or the agent dropped it).
+// looks as it shows; cleared (Ctrl-U, the placeholder after the mark
+// again) the line is typed and entered alone. So it is for a word typed
+// and deleted with Backspace, and for a key the box never showed (it went
+// elsewhere, or the agent dropped it).
 func TestALineWaitsWhileThePromptBoxBeginsWithAPersonsWord(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
 		agent              string
-		word, empty, blank string
+		word, empty, after string
 	}{
-		{"Claude Code, its cursor hidden", "claude", claudeWordBox, claudePlaceholderBox, claudeBlankBox},
-		{"Claude Code, its cursor shown", "claude", claudeWordBoxShown, claudePlaceholderBoxShown, claudeBlankBox},
+		{"Claude Code", "claude", claudeWordBox, claudePlaceholderBox, claudeBlankBox},
 		{"Codex", "codex", codexWordBox, codexPlaceholderBox, codexPlaceholderBox},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -325,16 +316,16 @@ func TestALineWaitsWhileThePromptBoxBeginsWithAPersonsWord(t *testing.T) {
 			typeKeys(t, s, p, sub, "\x15")
 			drawFrame(t, s, p, tc.empty)
 			typedAlone(t, s, p, "the box cleared")
-			drawFrame(t, s, p, tc.blank)
+			drawFrame(t, s, p, tc.after)
 
 			typeKeys(t, s, p, sub, "pe")
 			typeKeys(t, s, p, sub, "\x7f\x7f")
-			drawFrame(t, s, p, tc.empty)
+			drawFrame(t, s, p, tc.after)
 			typedAlone(t, s, p, "a word deleted")
-			drawFrame(t, s, p, tc.blank)
+			drawFrame(t, s, p, tc.after)
 
 			typeKeys(t, s, p, sub, "?")
-			drawFrame(t, s, p, tc.empty)
+			drawFrame(t, s, p, tc.after)
 			typedAlone(t, s, p, "a key the box does not show")
 		})
 	}
@@ -343,15 +334,24 @@ func TestALineWaitsWhileThePromptBoxBeginsWithAPersonsWord(t *testing.T) {
 // TestAnEnterTheAgentDroppedLeavesTheWordHolding: a word and an Enter
 // written as one input before the agent has drawn anything: the agent
 // keeps the word in its box and drops the Enter. The screen decides: the
-// line waits while the box begins with the word, and goes once a frame
-// drawn after the Enter shows a box without it (sent, or cleared), the
-// word forgotten. An Enter into an empty box changes nothing.
+// line waits while the box begins with the word, and the Enter it shows
+// dropped is void, so four Backspaces that empty the box (the placeholder
+// after the mark again) let the line go with no Enter. A word the box no
+// longer shows after its Enter (sent) is forgotten. An Enter into an
+// empty box changes nothing.
 func TestAnEnterTheAgentDroppedLeavesTheWordHolding(t *testing.T) {
 	s, p := newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude")}))
 	sub := controller(t, s, "ann")
 	typeKeys(t, s, p, sub, "pear\r")
 	drawFrame(t, s, p, claudeWordBox)
 	held(t, s, p, ErrBoxHoldsText, "the word kept, its Enter dropped")
+	typeKeys(t, s, p, sub, "\x7f\x7f\x7f\x7f")
+	drawFrame(t, s, p, claudePlaceholderBox)
+	typedAlone(t, s, p, "the word deleted")
+
+	s, p = newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude")}))
+	sub = controller(t, s, "ann")
+	typeKeys(t, s, p, sub, "pear\r")
 	drawFrame(t, s, p, claudeBlankBox)
 	typedAlone(t, s, p, "the word sent")
 	if st := s.box.state(); !st.empty() {
@@ -362,35 +362,65 @@ func TestAnEnterTheAgentDroppedLeavesTheWordHolding(t *testing.T) {
 	typedAlone(t, s, p, "an Enter into an empty box")
 }
 
-// TestEditedTextHoldsWhileTheBoxIsNotBlank: text edited with a key the
-// session does not follow (a cursor key) holds the line while the box's
-// first row holds anything after its mark and the cursor does not show
-// the caret at the box's start, with words that say to press Enter into
-// the cleared box: behind Claude Code's placeholder and its hidden
-// cursor, a cleared box is not seen. A blank box, or the caret shown at
-// the box's start, lets the line go.
-func TestEditedTextHoldsWhileTheBoxIsNotBlank(t *testing.T) {
-	claude := builtInShape(t, "claude")
-	s, p := newLocalWith(t, quiet(Options{PromptShape: claude}))
+// TestEditedTextWaitsForABlankBoxOrAnEnterAtThePrompt: the live look's own
+// steps. A word typed before the agent drew anything, then Left and "x"
+// (the box "peaxr"), then Ctrl-U, which deletes only what stands before
+// the caret (the box "r", the cursor shown at the box's start): the line
+// still waits, nothing of it written. An Enter at the agent's prompt lets
+// it go at the next frame of the prompt, the line typed alone.
+func TestEditedTextWaitsForABlankBoxOrAnEnterAtThePrompt(t *testing.T) {
+	s, p := newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude")}))
 	sub := controller(t, s, "ann")
+	typeKeys(t, s, p, sub, "pear")
+	drawFrame(t, s, p, claudeHolding("pear", true))
+	typeKeys(t, s, p, sub, "\x1b[D")
+	typeKeys(t, s, p, sub, "x")
+	drawFrame(t, s, p, claudeBox([]string{"peaxr"}, 1, 7, true))
+	held(t, s, p, ErrBoxHoldsEditedText, "the box edited")
+	typeKeys(t, s, p, sub, "\x15")
+	drawFrame(t, s, p, claudeBox([]string{"r"}, 1, 3, true))
+	held(t, s, p, ErrBoxHoldsEditedText, "Ctrl-U, an r after the caret")
+	typeKeys(t, s, p, sub, "\r")
+	drawFrame(t, s, p, claudeBlankBox)
+	typedAlone(t, s, p, "an Enter at the prompt")
+
+	// Cleared behind a fresh box's placeholder: an Enter at the prompt into
+	// the cleared box lets it go, the placeholder still showing.
+	s, p = newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude")}))
+	sub = controller(t, s, "ann")
 	typeKeys(t, s, p, sub, "pear\x1b[D")
 	drawFrame(t, s, p, claudeWordBox)
 	held(t, s, p, ErrBoxHoldsEditedText, "edited text in the box")
+	typeKeys(t, s, p, sub, "\x1b[C\x7f\x7f\x7f\x7f")
+	drawFrame(t, s, p, claudePlaceholderBoxShown)
+	held(t, s, p, ErrBoxHoldsEditedText, "the placeholder, edited text cleared")
+	typeKeys(t, s, p, sub, "\r")
 	drawFrame(t, s, p, claudePlaceholderBox)
-	held(t, s, p, ErrBoxHoldsEditedText, "the placeholder, the cursor hidden")
+	typedAlone(t, s, p, "an Enter into the cleared box")
+
+	// A blank box lets it go with no Enter.
+	s, p = newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude")}))
+	typeKeys(t, s, p, controller(t, s, "ann"), "pear\x1b[D")
 	drawFrame(t, s, p, claudeBlankBox)
 	typedAlone(t, s, p, "a blank box")
-
-	s, p = newLocalWith(t, quiet(Options{PromptShape: claude}))
-	sub = controller(t, s, "ann")
-	typeKeys(t, s, p, sub, "pear\x1b[D")
-	drawFrame(t, s, p, claudeWordBoxShown)
-	held(t, s, p, ErrBoxHoldsEditedText, "edited text, the cursor shown after it")
-	drawFrame(t, s, p, claudePlaceholderBoxShown)
-	typedAlone(t, s, p, "the caret at the box's start")
 	if !errors.Is(ErrBoxHoldsEditedText, ErrBoxHoldsText) {
 		t.Fatal("edited text's refusal is no kind of ErrBoxHoldsText")
 	}
+}
+
+// TestEditedTextAndAnEnterBeforeThePromptStillHold: edited text and an
+// Enter written while the agent loads (no frame of its prompt yet): the
+// Enter lets nothing go, and the line waits at the box holding the text
+// and at its placeholder, the cursor shown at the box's start.
+func TestEditedTextAndAnEnterBeforeThePromptStillHold(t *testing.T) {
+	s, p := newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude")}))
+	sub := controller(t, s, "ann")
+	typeKeys(t, s, p, sub, "pear\x1b[D")
+	typeKeys(t, s, p, sub, "\r")
+	drawFrame(t, s, p, claudeHolding("pear", true))
+	held(t, s, p, ErrBoxHoldsEditedText, "the box holding the text")
+	drawFrame(t, s, p, claudePlaceholderBoxShown)
+	held(t, s, p, ErrBoxHoldsEditedText, "the placeholder")
 }
 
 // TestABulletOnTheBoxsSecondRowIsNotItsStart: text typed, a new line made

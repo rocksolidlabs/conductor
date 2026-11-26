@@ -22,25 +22,26 @@ import (
 // clears, and so does every built-in agent with text in its box. Every
 // other key that moves the caret or edits elsewhere (the cursor keys, Home,
 // End, Tab, a new line, an Alt key, a mouse press, a paste of more than one
-// line), and text past maxBoxRunes, makes the text "edited": the model no
-// longer knows it. A person's keys from any viewer count, and so does a
-// line Conductor typed. Keys that go to a dialog the session shows (a
-// reply's, AnswerInput; and a person's keys in the terminal that the
-// session reads as a startup question's answer or a dialog's key) count
-// for nothing.
+// line), and text past maxBoxRunes, makes text there "edited": the model no
+// longer knows it. Such a key with nothing typed changes nothing. A
+// person's keys from any viewer count, and so does a line Conductor typed.
+// Keys that go to a dialog the session shows (a reply's, AnswerInput; and
+// a person's keys in the terminal that the session reads as a startup
+// question's answer or a dialog's key) count for nothing.
 //
 // An Enter does not empty the box in the session's eyes: an agent that is
-// still loading keeps the text and drops the Enter. The screen decides.
-// What was typed is kept until a whole frame drawn after the last key
-// shows the agent's prompt with a box that does not begin with it (it was
-// sent, or deleted); it is forgotten then. A key typed after an Enter
-// makes the text edited: whether the Enter sent what came before is not
-// known. An Enter into an empty box changes nothing, and the Enter of a
-// line Conductor typed only at the agent's prompt, written only where the
+// still loading keeps the text and drops the Enter. The screen decides, on
+// a whole frame of the agent's prompt drawn after the Enter (settle): a
+// box that still begins with the text says the Enter was dropped, and it
+// is void (the plain model goes on, Backspace after it followed); a box
+// that does not says it was sent, and the text is forgotten. A key after
+// an Enter that no such frame has judged yet makes the text edited. An
+// Enter into an empty box changes nothing, and the Enter of a line
+// Conductor typed only at the agent's prompt, written only where the
 // screen is that prompt, empties the model (inputBox.sent).
 //
 // The line is held only for an agent with a prompt shape, and only while
-// what was typed is not nothing and:
+// something is typed and:
 //
 //   - no frame has been drawn since the last key went in: the screen is
 //     the one before it; or, on a whole frame drawn since that shows the
@@ -48,22 +49,24 @@ import (
 //   - the text is not edited, and the box's first row (the prompt mark's
 //     row, after the mark and its space) begins with the first characters
 //     of it, as many as both have (ErrBoxHoldsText); or
-//   - the text is edited, the box's first row holds something after the
-//     mark, and the cursor does not show the caret at the box's start
-//     (ErrBoxHoldsEditedText): a placeholder the agent draws in an empty
-//     box cannot be told from text there, and the caret's place is read
-//     only where the agent shows its cursor.
+//   - the text is edited (ErrBoxHoldsEditedText), until one of two things:
+//     a whole frame of the prompt whose first row is blank after the mark,
+//     or an Enter written while the agent's prompt was up (the whole frame
+//     on the screen as it went in showed it), after which the next whole
+//     frame of the prompt lets it go: that Enter sent the text, or went
+//     into a cleared box. An Enter written before the prompt showed (the
+//     agent loading) lets nothing go. A placeholder the agent draws in an
+//     empty box cannot be told from text there.
 //
 // Nothing typed is never held, whatever the agent draws: no agent, built-in
 // or custom, waits for good on an untouched session. An agent with no
-// prompt shape is never held.
+// prompt shape is never held, and its keys are not followed.
 //
 // Known limits: a typed text that the agent's own placeholder happens to
-// begin with holds until it is sent or deleted; a text edited with the
-// caret keys holds until a blank box or the caret at the box's start shows
-// (behind a placeholder and a hidden cursor, until it is sent and the box
-// is blank); the simple editor's model is not the agent's, so an agent
-// that binds these keys otherwise is read wrong.
+// begin with holds until it is sent or deleted; edited text ended with
+// the agent's own new-line key and then Enter is let go though text
+// stays; the simple editor's model is not the agent's, so an agent that
+// binds these keys otherwise is read wrong.
 
 // maxBoxRunes bounds the text the box's model keeps: past it, edited.
 const maxBoxRunes = 256
@@ -74,8 +77,8 @@ const maxBoxRunes = 256
 var ErrBoxHoldsText = errors.New("the agent's prompt box holds text: nothing was typed; send it or clear it in its terminal")
 
 // ErrBoxHoldsEditedText is ErrBoxHoldsText for text edited with keys the
-// session does not follow, which a box that is not blank may still hold:
-// a kind of ErrBoxHoldsText.
+// session does not follow, held until a blank box or an Enter at the
+// agent's prompt: a kind of ErrBoxHoldsText.
 var ErrBoxHoldsEditedText error = boxEdited{}
 
 type boxEdited struct{}
@@ -91,11 +94,15 @@ func (boxEdited) Is(target error) bool { return target == ErrBoxHoldsText }
 // (Local.box), under mu.
 type inputBox struct {
 	mu sync.Mutex
-	// typed is the text, edited that the model no longer knows it, and
-	// entered that an Enter went in after it.
-	typed   []rune
-	edited  bool
-	entered bool
+	// typed is the text and edited that the model no longer knows it.
+	// entered says an Enter went in after it, written before the agent's
+	// prompt was judged to have taken or dropped it (settle); released
+	// that an Enter went in after edited text while the agent's prompt was
+	// up: the next whole frame of the prompt lets it go.
+	typed    []rune
+	edited   bool
+	entered  bool
+	released bool
 	// mark is the screen's feeds seen as the last key that changed the
 	// model went in: only a frame fed after it shows what it did.
 	mark uint64
@@ -106,19 +113,34 @@ type inputBox struct {
 
 // boxState is the model at one moment.
 type boxState struct {
-	typed  string
-	edited bool
-	mark   uint64
+	typed                     string
+	edited, entered, released bool
+	mark                      uint64
 }
 
 // empty reports whether nothing is typed.
 func (b boxState) empty() bool { return b.typed == "" && !b.edited }
 
+// boxView is the screen as the model judges it: whether it is a whole
+// frame that shows the agent's prompt, the box's first row after its mark
+// (ok false where none is read), and the feeds the screen had seen.
+type boxView struct {
+	prompt bool
+	after  string
+	ok     bool
+	fed    uint64
+}
+
 // state is the model now.
 func (b *inputBox) state() boxState {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return boxState{typed: string(b.typed), edited: b.edited, mark: b.mark}
+	return boxState{typed: string(b.typed), edited: b.edited, entered: b.entered, released: b.released, mark: b.mark}
+}
+
+// reset empties the model; the caller holds mu.
+func (b *inputBox) reset() {
+	b.typed, b.edited, b.entered, b.released = nil, false, false, false
 }
 
 // forget empties the model, unless a key changed it since the reading
@@ -127,7 +149,17 @@ func (b *inputBox) forget(mark uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.mark == mark {
-		b.typed, b.edited, b.entered = nil, false, false
+		b.reset()
+	}
+}
+
+// keepTyping voids an Enter the agent dropped (entered cleared), unless a
+// key changed the model since the reading whose mark is mark.
+func (b *inputBox) keepTyping(mark uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.mark == mark && !b.edited {
+		b.entered = false
 	}
 }
 
@@ -137,64 +169,131 @@ func (b *inputBox) sent(fed uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(b.typed) > 0 || b.edited {
-		b.typed, b.edited, b.entered, b.mark = nil, false, false, fed
+		b.reset()
+		b.mark = fed
 	}
 }
 
 // wrote reads data, a write made to the program, as the writer makes it.
 // dialog says its keys go to a dialog the session shows: they change
-// nothing. fed is how many feeds the screen had seen then.
-func (b *inputBox) wrote(data []byte, dialog bool, fed uint64) {
+// nothing. fed is how many feeds the screen had seen then, and look reads
+// the screen as it is (asked only where a key needs it). It reports the
+// mark it left and whether the write changed the model.
+func (b *inputBox) wrote(data []byte, dialog bool, fed uint64, look func() boxView) (uint64, bool) {
 	if dialog {
-		return
+		return 0, false
+	}
+	var seen *boxView
+	view := func() boxView {
+		if seen == nil {
+			v := look()
+			seen = &v
+		}
+		return *seen
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	changed := false
 	for _, k := range inputKeys(data, &b.paste) {
-		if b.apply(k) {
+		if k.op == opNone {
+			continue
+		}
+		if !changed {
+			// An Enter of this very write is judged by no frame of the
+			// screen drawn before it.
+			b.settle(view)
+		}
+		if b.apply(k, view) {
 			changed = true
 		}
 	}
 	if changed {
+		if seen != nil && seen.fed > fed {
+			fed = seen.fed
+		}
+		b.mark = fed
+	}
+	return b.mark, changed
+}
+
+// remark moves the model's mark to fed once its write has returned, unless
+// a key changed the model since it was mark: a frame drawn while the write
+// was being made shows nothing of it.
+func (b *inputBox) remark(mark, fed uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.mark == mark && fed > mark {
 		b.mark = fed
 	}
 }
 
+// settle judges an Enter that went in on the screen as it is, a whole
+// frame of the prompt drawn after it: one after edited text at the prompt
+// (released) has let the text go; one after plain text was dropped where
+// the box still begins with the text (entered cleared), and sent where it
+// does not (the text forgotten). Anything else leaves the model as it is.
+// The caller holds mu.
+func (b *inputBox) settle(view func() boxView) {
+	if !b.entered && !b.released {
+		return
+	}
+	v := view()
+	if !v.prompt || v.fed <= b.mark {
+		return
+	}
+	switch {
+	case b.released:
+		b.reset()
+	case !b.edited && v.ok && boxBeginsWith(v.after, string(b.typed)):
+		b.entered = false
+	case !b.edited:
+		b.reset()
+	}
+}
+
 // apply applies k to the model and reports whether it changed anything.
-func (b *inputBox) apply(k boxKey) bool {
+// The caller holds mu.
+func (b *inputBox) apply(k boxKey, view func() boxView) bool {
 	empty := len(b.typed) == 0 && !b.edited
 	switch k.op {
-	case opNone:
-		return false
 	case opClear:
 		if empty {
 			return false
 		}
-		b.typed, b.edited, b.entered = nil, false, false
+		b.reset()
 		return true
 	case opClearLine:
 		// Ctrl-U: the text before the caret, the whole of it while the
-		// caret is at its end.
-		if empty {
+		// caret is at its end; of edited text, nothing is known.
+		if empty || b.edited {
 			return false
 		}
-		if !b.edited {
-			// Sent or not, the box is empty after it.
-			b.typed, b.entered = nil, false
-		}
+		b.reset()
 		return true
 	case opEnter:
 		if empty {
 			// An Enter into an empty box changes nothing.
 			return false
 		}
-		b.entered = true
+		if b.edited && view().prompt {
+			// At the agent's prompt: it sends the text, or goes into a
+			// cleared box.
+			b.released = true
+		} else {
+			b.entered = true
+		}
 		return true
 	}
-	if b.entered {
-		// After an Enter: whether it sent what came before is not known.
-		b.edited = true
+	if empty && k.op != opRune {
+		// A key the model does not follow, or one that deletes, with
+		// nothing typed: nothing.
+		return false
+	}
+	if b.entered || b.released {
+		// After an Enter not judged yet: whether it sent what came before
+		// is not known, and an Enter at the prompt lets go of no key after
+		// it.
+		b.edited, b.released = true, false
 		return true
 	}
 	switch k.op {
@@ -205,16 +304,10 @@ func (b *inputBox) apply(k boxKey) bool {
 			b.typed = append(b.typed, k.r)
 		}
 	case opBack:
-		if empty {
-			return false
-		}
 		if len(b.typed) > 0 {
 			b.typed = b.typed[:len(b.typed)-1]
 		}
 	case opWord:
-		if empty {
-			return false
-		}
 		n := len(b.typed)
 		for n > 0 && unicode.IsSpace(b.typed[n-1]) {
 			n--
@@ -449,26 +542,45 @@ func boxBeginsWith(after, typed string) bool {
 	return string(t[:n]) == string(a[:n])
 }
 
-// caretAtBoxStart reports whether c, the cursor, shows the caret at the
-// start of the box whose first row is row (as boxFirstRow reads it) and
-// mark its mark: shown, on that row, the cells before it the mark alone
-// with spaces around it and at least one after it.
-func caretAtBoxStart(row, mark string, c Caret) bool {
-	if !c.Shown {
-		return false
+// boxWrote reads data, a write o makes to the program, into the box's
+// model as the writer makes it (inputBox), for a session whose agent has a
+// prompt shape: the Enter of a line typed at the agent's prompt empties it
+// (o.sends), keys to a dialog change nothing (o.toDialog). What it returns,
+// run once the write has returned, marks a model the write changed with
+// the screen's feeds seen then: only a frame fed after that shows what the
+// write did.
+func (s *Local) boxWrote(data []byte, o writeWait) func() {
+	shape := s.opts.PromptShape
+	if shape == nil || s.shot == nil {
+		return nil
 	}
-	caretRow := strings.TrimRight(plainSpaces(c.Row), " ")
-	if caretRow == "" || !strings.HasPrefix(row, caretRow) {
-		return false
+	fed := s.shot.Fed()
+	if o.sends {
+		s.box.sent(fed)
+		return nil
 	}
-	before := plainSpaces(c.Before)
-	return strings.TrimSpace(before) == mark && strings.HasSuffix(before, " ")
+	look := func() boxView {
+		v := s.shot.Seen()
+		bv := boxView{fed: v.Fed}
+		if v.Uncut && s.promptRead(v.Text) {
+			bv.prompt = true
+			_, _, bv.after, bv.ok = boxFirstRow(v.Text, shape)
+		}
+		return bv
+	}
+	mark, changed := s.box.wrote(data, o.toDialog != nil && o.toDialog(), fed, look)
+	if !changed {
+		return nil
+	}
+	return func() { s.box.remark(mark, s.shot.Fed()) }
 }
 
 // boxRefusal is why a line typed only into an empty prompt box is held
 // (ErrBoxHoldsText, ErrBoxHoldsEditedText), nil when it may be typed, by
-// the rule above. A reading that lets it go, on a whole frame of the
-// agent's prompt drawn since the last key, forgets what was typed.
+// the rule above, on the screen as it is. A reading that lets the line
+// go on a whole frame of the agent's prompt drawn since the last key
+// forgets what was typed; one whose box still begins with plain text
+// typed before an Enter voids that Enter (dropped).
 func (s *Local) boxRefusal() error {
 	shape := s.opts.PromptShape
 	if shape == nil {
@@ -482,25 +594,30 @@ func (s *Local) boxRefusal() error {
 	if st.edited {
 		held = ErrBoxHoldsEditedText
 	}
-	frame, uncut, c, fed := s.shot.FrameCaret()
-	if fed <= st.mark {
+	v := s.shot.Seen()
+	if v.Fed <= st.mark {
 		// Nothing drawn since the last key went in: the screen is the one
 		// before it.
 		return held
 	}
-	if !uncut || !s.promptRead(frame) {
+	if !v.Uncut || !s.promptRead(v.Text) {
 		// Not the agent's prompt: the line is refused as not at its prompt
 		// (promptOnly), and nothing is judged of the box.
 		return nil
 	}
-	row, mark, after, ok := boxFirstRow(frame, shape)
-	if ok {
-		if !st.edited && boxBeginsWith(after, st.typed) {
-			return held
+	_, _, after, ok := boxFirstRow(v.Text, shape)
+	switch {
+	case st.released:
+		// An Enter at the prompt after edited text: sent, or into a box
+		// cleared.
+	case !st.edited && ok && boxBeginsWith(after, st.typed):
+		if st.entered {
+			// The box still begins with it: its Enter was dropped.
+			s.box.keepTyping(st.mark)
 		}
-		if st.edited && after != "" && !caretAtBoxStart(row, mark, c) {
-			return held
-		}
+		return held
+	case st.edited && !(ok && after == ""):
+		return held
 	}
 	// The prompt shows a box that does not hold it: sent, or deleted.
 	s.box.forget(st.mark)

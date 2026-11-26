@@ -262,8 +262,9 @@ type procWrite struct {
 	before func()
 	last   func() error
 	// made runs just before the write is made, after last passed: the
-	// session reads what goes into the agent's input then (inputBox).
-	made func()
+	// session reads what goes into the agent's input then (inputBox). What
+	// it returns, when not nil, runs once the write has returned.
+	made func() func()
 	// held is the credential over took (writeWait.hold), nil for none: let
 	// go once the write has returned or was cancelled (letGo).
 	held Held
@@ -288,17 +289,7 @@ func (s *Local) newWrite(ctx context.Context, data []byte, deadline time.Time, o
 		hold = o.from.hold
 	}
 	w := &procWrite{data: bytes.Clone(data), done: make(chan error, 1), before: o.before, last: o.last}
-	w.made = func() {
-		var fed uint64
-		if s.shot != nil {
-			fed = s.shot.Fed()
-		}
-		if o.sends {
-			s.box.sent(fed)
-			return
-		}
-		s.box.wrote(w.data, o.toDialog != nil && o.toDialog(), fed)
-	}
+	w.made = func() func() { return s.boxWrote(w.data, o) }
 	w.over = func() error {
 		select {
 		case <-ended:
@@ -473,10 +464,14 @@ func (q *procWriter) run(to io.Writer) {
 				err = w.last()
 			}
 			if err == nil {
+				var after func()
 				if w.made != nil {
-					w.made()
+					after = w.made()
 				}
 				_, err = to.Write(w.data)
+				if after != nil {
+					after()
+				}
 			}
 		}
 		if cancelled() && err == nil {
