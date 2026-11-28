@@ -194,4 +194,32 @@ describe('conductor:allowFolder', () => {
     expect(asked.length).toBe(n + 1)
     expect(restarts.length).toBe(before + 2)
   })
+  it('keeps a folder a press allowed while a save waited behind it with the list the page read before, and restarts nothing', async () => {
+    let release!: () => void
+    gate = new Promise<void>((r) => (release = r))
+    const was = answer
+    answer = () => ({ status: 200, body: { root: '/srv/while-saved', added: true } })
+    try {
+      const w = win(origin + '/')
+      const read = (await handlers.get('conductor:settings:get')!(w.from(w.main))) as DesktopSettings
+      expect(read.allowedRoots).not.toContain('/srv/while-saved')
+      const before = restarts.length
+      const n = asked.length
+      // The press, its request held; then the page's save of one setting the server does not read, with the list it read before.
+      const press = call(w.from(w.main), '/srv/while-saved', '') as Promise<unknown>
+      await vi.waitFor(() => expect(asked.length).toBe(n + 1))
+      const save = handlers.get('conductor:settings:set')!(w.from(w.main), { ...read, closeToTray: !read.closeToTray, shownRoots: read.allowedRoots, mayRestart: false }) as Promise<DesktopSettings>
+      gate = null
+      release()
+      expect(await press).toMatchObject({ ok: true, root: '/srv/while-saved', saved: true })
+      const saved = await save
+      expect(saved.allowedRoots).toContain('/srv/while-saved')
+      expect(stored.pressedRoots.map((r) => r.path)).toContain('/srv/while-saved')
+      expect(stored.closeToTray).toBe(!read.closeToTray)
+      expect(restarts.length).toBe(before)
+    } finally {
+      gate = null
+      answer = was
+    }
+  })
 })

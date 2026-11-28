@@ -187,7 +187,12 @@ export interface DesktopBridge {
   openExternal(url: string): Promise<void>
   settings: {
     get(): Promise<DesktopSettings>
-    set(patch: Partial<DesktopSettings>): Promise<DesktopSettings>
+    /**
+     * Saves the settings. Settings' own Save says beside them, never kept (desktop/src/save.ts SaveAsk): `shownRoots`, the folders it
+     * was shown, against which its list is its changes, so that a folder allowed since stays; `mayRestart`, whether the Save pressed
+     * said it restarts the server: one that would restart it otherwise is refused, nothing changed.
+     */
+    set(patch: Partial<DesktopSettings> & { shownRoots?: string[]; mayRestart?: boolean }): Promise<DesktopSettings>
     /**
      * What became of the last save ('saved', or 'restarted' when the app restarted the server for it), handed out once; '' when
      * none is owed. A restarted server listens on a fresh port and the app loads the page there: the page that follows asks. Older

@@ -1,7 +1,20 @@
-import { serverAffecting, splitRoots, typedDefault, validate, type DesktopSettings } from './settings'
+import { changedRoots, rootPaths, serverAffecting, splitRoots, typedDefault, validate, type DesktopSettings } from './settings'
 
 /** What became of the last save from the Settings page, for its toast: handed to the workbench once (SettingsSaver.take). */
 export type SaveOutcome = '' | 'saved' | 'restarted'
+
+/**
+ * What the Settings page says beside its settings, never kept: `shownRoots`, the list of folders it was shown (its read), against
+ * which its own list is its changes; `mayRestart`, whether the person pressed a Save that said it restarts the server. A save with
+ * neither is taken as before (the page's list whole).
+ */
+export interface SaveAsk {
+  shownRoots?: string[]
+  mayRestart?: boolean
+}
+
+/** The refusal of a save the page did not know restarts the server: what it read is old, so nothing is changed and it reads again. */
+export const UNASKED_RESTART = 'the settings were changed elsewhere since this form was read'
 
 export interface SaveDeps {
   get: () => DesktopSettings
@@ -31,12 +44,16 @@ export interface SaveDeps {
 export class SettingsSaver {
   private outcome: SaveOutcome = ''
 
-  async save(d: SaveDeps, patch: Partial<DesktopSettings>): Promise<DesktopSettings> {
+  async save(d: SaveDeps, patch: Partial<DesktopSettings> & SaveAsk): Promise<DesktopSettings> {
     const cur = d.get()
     // The zoom is the app's own (Ctrl+= and Ctrl+-): a form saved with an older level leaves the current one. So are the updates
     // told (#290): a form loaded before one was told would tell it again.
     // What the page cannot set: the press's folders (pressedRoots), and the read-only list of them it is shown (pressedPaths).
-    const { pressedRoots: _pr, pressedPaths: _pp, ...fromPage } = patch as Partial<DesktopSettings> & { pressedPaths?: unknown }
+    const { pressedRoots: _pr, pressedPaths: _pp, shownRoots, mayRestart, ...fromPage } = patch as Partial<DesktopSettings> & SaveAsk & { pressedPaths?: unknown }
+    // The page's list against the one it was shown: its changes, made to the folders as they are now, so that a folder allowed since
+    // its read stays (a save waits for a press under way, which is just when its list is old).
+    const sentRoots = (patch as { allowedRoots?: unknown }).allowedRoots
+    const roots = Array.isArray(shownRoots) && Array.isArray(sentRoots) ? changedRoots(rootPaths(cur), shownRoots, sentRoots) : sentRoots
     const next = typedDefault({
       ...cur,
       ...fromPage,
@@ -45,10 +62,12 @@ export class SettingsSaver {
       updateDownloaded: cur.updateDownloaded,
       updateFailedNoticed: cur.updateFailedNoticed,
       // The page has one list of folders: the press's stay the app's own while the list holds them (splitRoots).
-      ...splitRoots(cur, (patch as { allowedRoots?: unknown }).allowedRoots),
+      ...splitRoots(cur, roots),
     } as DesktopSettings)
     const problems = validate(next, d.posix)
     if (problems.length) throw new Error(problems.join('; '))
+    // The page asks before a save that restarts the server: one it did not know would restart it is refused, nothing changed.
+    if (mayRestart === false && serverAffecting(cur, next)) throw new Error(UNASKED_RESTART)
     d.set(next)
     // A save under way owes nothing yet: what an earlier save left untaken goes with it.
     this.outcome = ''

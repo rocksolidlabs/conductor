@@ -258,7 +258,9 @@ async function save() {
               if (restarting) await keepSectionInQuery()
               // The copy taken at the click: plain, since the form is reactive and a Vue proxy cannot cross the bridge ("An object could
               // not be cloned", #348).
-              const next = await b!.settings.set(sent)
+              // Beside them, the folders this page was shown (the app makes this list's changes to the folders as they are now, so a
+              // folder allowed since stays), and whether the Save said it restarts: the app refuses one it did not know would.
+              const next = await b!.settings.set({ ...sent, shownRoots: [...before!.allowedRoots], mayRestart: restarting })
               followSaved(form, sent, next)
               settings.value = next
               // The app says what became of it: the server restarted, or the settings
@@ -277,6 +279,8 @@ async function save() {
     // A refusal is said in the bar, beside Save, and the edits stay (UX3 R56).
     else error.value = words.description ?? words.title
     if (out.app === 'saved' || out.app === 'restarted') await load()
+    // Refused, the app's settings are read again: what changed elsewhere joins the form, every edit kept for the next Save.
+    else if (out.app === 'failed') refreshAfterSave = true
   } finally {
     saving.value = false
     holding.value = false
