@@ -35,13 +35,15 @@ import (
 //
 // Person runs git as the person's own git runs in their folder, for the
 // first commit's init, add and commit: the person's hooks run (no
-// core.hooksPath of Conductor's) and their clean, smudge and process
-// filters run (none turned off). Everything else of safeConfig and
-// safeEnv still holds, none of it a part of what an add or a commit does:
-// no pager, editor, askpass or credential helper, no transport, no file
-// system monitor (a daemon the call's end would end), no signature shown,
-// no automatic maintenance or garbage collection, no terminal prompt, no
-// optional lock, the C locale.
+// core.hooksPath of Conductor's), their clean, smudge and process filters
+// run (none turned off), and their transports and credential helpers are
+// theirs (personArgs, personEnv), for the gits their hooks run. Still
+// held, none of it a part of what an add or a commit does for the person:
+// no pager and no editor (nobody is there to read or type), no askpass
+// and no terminal prompt (nobody to answer), no file system monitor (a
+// daemon the call's end would end), no signature shown (a read's), no
+// automatic maintenance or garbage collection, the C locale (Conductor
+// reads git's words), and the bound.
 type Alone struct {
 	Dir              *os.File
 	Path             string
@@ -146,8 +148,11 @@ func (a Alone) run(ctx context.Context, args []string, stdout io.Writer) error {
 		loc = append(loc, "--work-tree="+a.WorkTree)
 	}
 	env := safeEnv
+	if a.Person {
+		env = personEnv()
+	}
 	if len(a.Env) > 0 {
-		env = maps.Clone(safeEnv)
+		env = maps.Clone(env)
 		maps.Copy(env, a.Env)
 	}
 	ex := func(argv []string, out, errw io.Writer) error {

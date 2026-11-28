@@ -268,3 +268,25 @@ func TestAloneEndedAtItsBoundLeavesNoLock(t *testing.T) {
 		t.Fatalf("index.lock is left: %v", err)
 	}
 }
+
+// Alone as the person's own git lets a git reach a local repository as
+// theirs does (a hook's ls-remote); without Person every transport is
+// refused, as for every git Conductor runs.
+func TestAloneAsThePersonReachesWhatTheirGitReaches(t *testing.T) {
+	aloneHome(t)
+	mirror := t.TempDir()
+	if _, err := Run(t.Context(), mirror, "init", "-q", "--bare"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err := Run(t.Context(), dir, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	for _, person := range []bool{true, false} {
+		a := Alone{Dir: openDir(t, dir), Path: dir, GitDir: ".git", WorkTree: ".", Env: aloneEnv, Person: person}
+		_, err := a.Run(t.Context(), "ls-remote", mirror)
+		if (err == nil) != person {
+			t.Fatalf("person %v: %v", person, err)
+		}
+	}
+}

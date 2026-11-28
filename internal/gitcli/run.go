@@ -466,15 +466,42 @@ func AddWorktree(ctx context.Context, repo, path, branch, rev string) error {
 
 // baseArgs are the options every git Conductor runs starts with.
 // personArgs is baseArgs for a git run as the person's own (Alone.Person):
-// safeConfig but for core.hooksPath, so the person's hooks run.
+// safeConfig but for what a person's add and commit, and the hooks they
+// run, use as the person's own git does (notPersons): their hooks
+// (core.hooksPath), their transports (protocol.allow) and their
+// credential helpers (credential.helper).
 func personArgs() []string {
 	argv := []string{"--no-pager"}
 	for _, kv := range safeConfig {
-		if !strings.HasPrefix(kv, "core.hooksPath=") {
+		if !notPersons(kv) {
 			argv = append(argv, "-c", kv)
 		}
 	}
 	return argv
+}
+
+// notPersons says the setting kv of safeConfig is one a git run as the
+// person's own does without (personArgs).
+func notPersons(kv string) bool {
+	for _, key := range []string{"core.hooksPath=", "protocol.allow=", "credential.helper="} {
+		if strings.HasPrefix(kv, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// personEnv is safeEnv for a git run as the person's own (Alone.Person):
+// without the transport ban (GIT_ALLOW_PROTOCOL), the ban on a partial
+// clone's fetch (GIT_NO_LAZY_FETCH) and the optional locks' (a hook's own
+// git status), so that a hook's git behaves as the person's; with the C
+// locale and no terminal prompt.
+func personEnv() map[string]string {
+	env := maps.Clone(safeEnv)
+	for _, k := range []string{"GIT_ALLOW_PROTOCOL", "GIT_NO_LAZY_FETCH", "GIT_OPTIONAL_LOCKS"} {
+		delete(env, k)
+	}
+	return env
 }
 
 func baseArgs() []string {

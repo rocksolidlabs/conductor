@@ -1,6 +1,7 @@
 package crew
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -1096,4 +1097,116 @@ func TestTheAuthorAndTheCommitterEachKeepTheirOwn(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What the person set for git in the server's environment reaches their
+// git: signing required by settings given by environment
+// (GIT_CONFIG_COUNT) signs the commit; an identity given by environment,
+// the author and the committer apart, is used as given.
+func TestThePersonsGitSettingsByEnvironmentApply(t *testing.T) {
+	t.Run("settings by environment", func(t *testing.T) {
+		sign, mark := fakeSigner(t)
+		dir, in := project(t, ada)
+		for k, v := range map[string]string{"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "commit.gpgSign", "GIT_CONFIG_VALUE_0": "true", "GIT_CONFIG_KEY_1": "gpg.program", "GIT_CONFIG_VALUE_1": sign} {
+			t.Setenv(k, v)
+		}
+		fc := mustFirstCommit(t, in)
+		if _, err := os.Lstat(mark); err != nil {
+			t.Fatalf("the signer did not run: %v", err)
+		}
+		signed(t, dir, fc.Commit)
+	})
+	t.Run("an identity by environment", func(t *testing.T) {
+		dir, in := project(t, "")
+		for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Ann", "GIT_AUTHOR_EMAIL": "ann@example.com", "GIT_COMMITTER_NAME": "Cid", "GIT_COMMITTER_EMAIL": "cid@example.com"} {
+			t.Setenv(k, v)
+		}
+		mustFirstCommit(t, in)
+		if got := gitOf(t, dir, "log", "-1", "--format=%an <%ae>|%cn <%ce>"); got != "Ann <ann@example.com>|Cid <cid@example.com>" {
+			t.Fatalf("the commit is %q", got)
+		}
+	})
+}
+
+// A variable that says where a repository is, set in the server's
+// environment, is not the folder's: the folder's own repository gets the
+// commit, and the one GIT_DIR names is byte for byte as it was.
+func TestWhereTheRepositoryIsIsTheFoldersAlone(t *testing.T) {
+	dir, in := project(t, ada)
+	other := t.TempDir()
+	gitOf(t, other, "init", "-q")
+	writeFile(t, filepath.Join(other, "theirs.txt"), "t\n")
+	gitOf(t, other, "add", "theirs.txt")
+	personCommits(t, other, "theirs")
+	before := folderListing(t, other)
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	fc, err := EnsureFirstCommit(t.Context(), in)
+	os.Unsetenv("GIT_DIR")
+	os.Unsetenv("GIT_WORK_TREE")
+	if err != nil || !fc.Made {
+		t.Fatalf("%+v %v", fc, err)
+	}
+	if got := committed(t, dir); !slices.Equal(got, []string{"a.txt"}) {
+		t.Fatalf("committed %v", got)
+	}
+	if after := folderListing(t, other); after != before {
+		t.Fatalf("the other repository changed:\n%s", after)
+	}
+}
+
+// Every way out between the add and a commit that did not land puts the
+// index back: the caller's context ended after the add, and each of the
+// two questions after it (what is staged, whose identity) past its bound.
+// Nothing is staged afterwards, and the next press commits.
+func TestEveryFailureAfterTheAddPutsTheIndexBack(t *testing.T) {
+	for _, step := range []string{"the caller's end", "added", "asked"} {
+		t.Run(step, func(t *testing.T) {
+			dir, in := project(t, ada)
+			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+			settings := filepath.Join(os.Getenv("HOME"), ".gitconfig")
+			fifo := filepath.Join(t.TempDir(), "held")
+			if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			in.Wait = 3 * time.Second
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			in.hold = func(at string) {
+				switch {
+				case at == "added" && step == "the caller's end":
+					cancel()
+				case at == step:
+					// Every git that reads its settings now waits on the
+					// pipe, until its bound.
+					writeFile(t, settings, ada+"[include]\n\tpath = "+fifo+"\n")
+				case at == "undo":
+					writeFile(t, settings, ada)
+				}
+			}
+			fc, err := EnsureFirstCommit(ctx, in)
+			writeFile(t, settings, ada)
+			if err == nil || fc.Made {
+				t.Fatalf("%+v %v", fc, err)
+			}
+			noCommit(t, dir)
+			if staged := gitOf(t, dir, "ls-files", "--cached"); staged != "" {
+				t.Fatalf("left staged: %q", staged)
+			}
+			in.hold = nil
+			mustFirstCommit(t, in)
+		})
+	}
+}
+
+// A hook's own git behaves as the person's: a pre-commit hook that asks a
+// local repository (git ls-remote) runs as it does for them, and the
+// commit is made.
+func TestAHooksOwnGitBehavesAsThePersons(t *testing.T) {
+	mirror := t.TempDir()
+	gitOf(t, mirror, "init", "-q", "--bare")
+	dir, in := project(t, withHook(t, "pre-commit", "#!/bin/sh\nexec git ls-remote "+mirror+" >/dev/null\n"))
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	mustFirstCommit(t, in)
 }

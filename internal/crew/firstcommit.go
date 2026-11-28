@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -94,6 +95,52 @@ var errMakeItYourself = &repoError{msgMakeItYourself}
 // comes through for every child already. With them the person's name and
 // signing are found wherever they keep them.
 var personSettings = []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "XDG_CONFIG_HOME"}
+
+// personGit are the variables of the server's own environment the
+// person's git takes as their settings, handed to the git that makes the
+// first commit (init, the add, the commit and the questions of its
+// identity) beside personSettings: the settings given by environment,
+// GIT_CONFIG_COUNT and each GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>
+// below it (personConfig), and an identity given by environment,
+// GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and
+// GIT_COMMITTER_EMAIL. Not GIT_CONFIG_PARAMETERS, which git documents as
+// its own way of handing -c to the gits it starts, not a person's
+// setting, nor the author's and committer's dates, which would stamp
+// every first commit with one time. Never a variable that says where the
+// repository is (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE,
+// GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_COMMON_DIR,
+// GIT_NAMESPACE, GIT_CEILING_DIRECTORIES): the folder alone says that.
+var personGit = []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"}
+
+// maxConfigCount bounds the settings given by environment that are handed
+// on: git reads none past GIT_CONFIG_COUNT, and a count past this is
+// handed on as none.
+const maxConfigCount = 1000
+
+// personConfig is the server's GIT_CONFIG_COUNT and the keys and values
+// below it, as the person's git reads them; nothing when the count is not
+// one git takes.
+func personConfig() map[string]string {
+	out := map[string]string{}
+	v, ok := os.LookupEnv("GIT_CONFIG_COUNT")
+	if !ok {
+		return out
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > maxConfigCount {
+		return out
+	}
+	out["GIT_CONFIG_COUNT"] = v
+	for i := range n {
+		for _, part := range []string{"KEY", "VALUE"} {
+			name := "GIT_CONFIG_" + part + "_" + strconv.Itoa(i)
+			if val, ok := os.LookupEnv(name); ok {
+				out[name] = val
+			}
+		}
+	}
+	return out
+}
 
 // fromServer is the server's own values of names, those it has.
 func fromServer(names []string) map[string]string {
@@ -363,7 +410,8 @@ func EnsureFirstCommit(ctx context.Context, in FirstCommitIn) (FirstCommit, erro
 	f.commitWait = cmp.Or(in.CommitWait, f.wait)
 	env := withEnv(fromServer(personSettings), in.GitEnv)
 	look := gitAt{a: gitcli.Alone{Dir: dir, Path: in.Path, Env: env}, wait: f.wait}
-	f.g = gitAt{a: gitcli.Alone{Dir: dir, Path: in.Path, Env: env, Person: true}, wait: f.wait}
+	person := withEnv(withEnv(withEnv(fromServer(personSettings), personConfig()), fromServer(personGit)), in.GitEnv)
+	f.g = gitAt{a: gitcli.Alone{Dir: dir, Path: in.Path, Env: person, Person: true}, wait: f.wait}
 	firstCommitMu.Lock()
 	defer firstCommitMu.Unlock()
 	_, isNew, refusal, err := judgeFolder(ctx, look, in.Folder.Lstat, in.Path)
@@ -415,10 +463,19 @@ func (f *firstCommitter) firstCommit(ctx context.Context) (FirstCommit, error) {
 		return FirstCommit{}, err
 	}
 	f.hold("measured")
+	// From the add to a commit made, every way out puts the index back
+	// (undoAdd), under a bound of its own the caller's end does not cut
+	// short: nothing was staged before the add.
+	committed := false
+	defer func() {
+		if !committed {
+			f.undoAdd(ctx, repo)
+		}
+	}()
 	if _, err := repo.run(ctx, append([]string{"add", "-A", "--"}, pathspecs(nested)...)...); err != nil {
-		f.undoAdd(ctx, repo)
 		return FirstCommit{}, f.failed(ctx, "the folder's files could not be added to its first commit", err)
 	}
+	f.hold("added")
 	empty, err := onlyUnborn(ctx, repo)
 	if err != nil {
 		return FirstCommit{}, f.failed(ctx, "the folder's first commit could not be made", err)
@@ -428,6 +485,7 @@ func (f *firstCommitter) firstCommit(ctx context.Context) (FirstCommit, error) {
 		// Nothing was added: an empty folder.
 		args = append(args, "--allow-empty")
 	}
+	f.hold("asked")
 	ident, err := gitIdentity(ctx, repo)
 	if err != nil {
 		return FirstCommit{}, f.failed(ctx, "the folder's first commit could not be made", err)
@@ -441,11 +499,12 @@ func (f *firstCommitter) firstCommit(ctx context.Context) (FirstCommit, error) {
 		// the commit made. Made, it is the first commit, and the index is
 		// the commit's.
 		if commit, ok := madeCommit(context.WithoutCancel(ctx), repo); ok {
+			committed = true
 			return FirstCommit{Made: true, Init: init, Top: f.in.Path, Commit: commit}, nil
 		}
-		f.undoAdd(ctx, repo)
 		return FirstCommit{}, f.failed(ctx, "the folder's first commit could not be made", err)
 	}
+	committed = true
 	commit, ok := madeCommit(ctx, repo)
 	if !ok {
 		return FirstCommit{}, f.failed(ctx, "the folder's first commit could not be read", errors.New("git rev-parse found no commit"))
@@ -468,6 +527,7 @@ func madeCommit(ctx context.Context, g gitAt) (string, bool) {
 // lock away) is removed, through the folder's handle, so that the next
 // attempt, or the person, starts from where this one did.
 func (f *firstCommitter) undoAdd(ctx context.Context, repo gitAt) {
+	f.hold("undo")
 	lock := filepath.Join(".git", "index.lock")
 	if fi, err := f.in.Folder.Lstat(lock); err == nil && fi.Mode().IsRegular() {
 		_ = f.in.Folder.Remove(lock)
