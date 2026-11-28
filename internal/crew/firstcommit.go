@@ -24,7 +24,9 @@ import (
 // folder: git init where there is no repository yet, git add -A, git
 // commit (issue 1179). Their settings, templates, default branch,
 // identity, signing, hooks, filters, attributes and excludes all apply as
-// git applies them there, because it is that folder's repository.
+// git applies them there, because it is that folder's repository. Where
+// their git has no identity at all, the commit alone is given Conductor's
+// (gitIdentity); a repository nested in the folder is left as it is.
 //
 // What Conductor trusts: its git in a project's folder trusts that folder,
 // as the person's own git does. A program that can write in the folder
@@ -40,8 +42,8 @@ import (
 // system's root, more than MaxFirstCommitFiles files or MaxFirstCommitBytes
 // bytes (measured on what git would add, before anything is added; a
 // repository git init made stays, empty, and the next attempt goes on from
-// it), and a commit git itself refuses (no identity, a signature that
-// failed, a hook that said no), in git's own words.
+// it), and a commit git itself refuses (a signature that failed, a hook
+// that said no), in git's own words.
 //
 // Every git runs in the folder its caller opened (gitcli.Alone, as the
 // person's own: their hooks and filters on), with --git-dir=.git and
@@ -57,6 +59,15 @@ import (
 const (
 	MaxFirstCommitFiles = 5_000
 	MaxFirstCommitBytes = 200 << 20
+)
+
+// firstCommitName and firstCommitEmail name a first commit for a person
+// whose git has no identity for the folder's repository (gitIdentity). The
+// address is in the reserved .invalid domain (RFC 2606): plainly no
+// mailbox.
+const (
+	firstCommitName  = "Conductor"
+	firstCommitEmail = "conductor@noreply.invalid"
 )
 
 // FirstCommitMessage is the message of a first commit Conductor makes: who
@@ -397,11 +408,12 @@ func (f *firstCommitter) firstCommit(ctx context.Context) (FirstCommit, error) {
 	}
 	repo := f.g.in(".git", nil)
 	f.hold("init")
-	if err := f.measure(ctx, repo); err != nil {
+	nested, err := f.measure(ctx, repo)
+	if err != nil {
 		return FirstCommit{}, err
 	}
 	f.hold("measured")
-	if _, err := repo.run(ctx, append([]string{"add", "-A", "--"}, pathspecs()...)...); err != nil {
+	if _, err := repo.run(ctx, append([]string{"add", "-A", "--"}, pathspecs(nested)...)...); err != nil {
 		return FirstCommit{}, f.failed(ctx, "the folder's files could not be added to its first commit", err)
 	}
 	empty, err := onlyUnborn(ctx, repo)
@@ -413,8 +425,12 @@ func (f *firstCommitter) firstCommit(ctx context.Context) (FirstCommit, error) {
 		// Nothing was added: an empty folder.
 		args = append(args, "--allow-empty")
 	}
+	ident, err := gitIdentity(ctx, repo)
+	if err != nil {
+		return FirstCommit{}, f.failed(ctx, "the folder's first commit could not be made", err)
+	}
 	c := repo
-	c.a.Env = withEnv(fromServer(signerReach), c.a.Env)
+	c.a.Env = withEnv(withEnv(fromServer(signerReach), c.a.Env), ident)
 	c.wait = f.commitWait
 	if _, err := c.run(ctx, args...); err != nil {
 		// Nothing was staged before the add: the index is made empty again,
@@ -431,23 +447,54 @@ func (f *firstCommitter) firstCommit(ctx context.Context) (FirstCommit, error) {
 	return FirstCommit{Made: true, Init: init, Top: f.in.Path, Commit: commit}, nil
 }
 
+// gitIdentity is nil when git has an identity for the repository where g
+// runs, configured or guessed as it would by hand (git var
+// GIT_AUTHOR_IDENT and GIT_COMMITTER_IDENT answer); else Conductor's name
+// and address (firstCommitName, firstCommitEmail), given to this one
+// commit alone and written into no settings.
+func gitIdentity(ctx context.Context, g gitAt) (map[string]string, error) {
+	for _, v := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
+		if _, err := g.run(ctx, "var", v); err != nil {
+			if gitcli.ExitStatus(err) < 0 {
+				return nil, err
+			}
+			return map[string]string{
+				"GIT_AUTHOR_NAME": firstCommitName, "GIT_AUTHOR_EMAIL": firstCommitEmail,
+				"GIT_COMMITTER_NAME": firstCommitName, "GIT_COMMITTER_EMAIL": firstCommitEmail,
+			}, nil
+		}
+	}
+	return nil, nil
+}
+
 // pathspecs are what a first commit takes of the folder: all of it but
-// Conductor's own .conductor/ at any depth.
-func pathspecs() []string {
-	return []string{".", ":(exclude,glob)**/.conductor", ":(exclude,glob)**/.conductor/**"}
+// Conductor's own .conductor/ at any depth and each repository nested in it
+// (left as it is, untracked).
+func pathspecs(nested []string) []string {
+	out := []string{".", ":(exclude,glob)**/.conductor", ":(exclude,glob)**/.conductor/**"}
+	for _, n := range nested {
+		out = append(out, ":(exclude,literal)"+n)
+	}
+	return out
 }
 
 // measure checks what git add would take where g runs (git ls-files
 // --others --exclude-standard: every file the ignore files and excludes
 // keep, sizes by a look that follows no link) against the bound, stopping
-// as soon as it passes it, which it then refuses.
-func (f *firstCommitter) measure(ctx context.Context, g gitAt) error {
+// as soon as it passes it, which it then refuses; and gives the
+// repositories nested in the folder, which git lists as their folder and
+// which are left out, their files not counted.
+func (f *firstCommitter) measure(ctx context.Context, g gitAt) (nested []string, err error) {
 	var files int
 	var bytes int64
-	_, err := g.each(ctx, func(rec []byte) bool {
+	_, err = g.each(ctx, func(rec []byte) bool {
 		f.hold("listed")
 		p := string(rec)
-		if p == "" || strings.HasSuffix(p, "/") {
+		switch {
+		case p == "":
+			return true
+		case strings.HasSuffix(p, "/"):
+			nested = append(nested, strings.TrimSuffix(p, "/"))
 			return true
 		}
 		files++
@@ -455,11 +502,11 @@ func (f *firstCommitter) measure(ctx context.Context, g gitAt) error {
 			bytes += fi.Size()
 		}
 		return !pastBounds(files, bytes)
-	}, append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, pathspecs()...)...)
+	}, append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, pathspecs(nil)...)...)
 	if err != nil {
-		return f.failed(ctx, "the folder's files could not be listed", err)
+		return nil, f.failed(ctx, "the folder's files could not be listed", err)
 	}
-	return pastBound(files, bytes)
+	return nested, pastBound(files, bytes)
 }
 
 // maxGitWords bounds what of git's own line a refusal carries.

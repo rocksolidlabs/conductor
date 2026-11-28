@@ -889,14 +889,78 @@ func TestTheBoundHoldsOnWhatGitWouldAdd(t *testing.T) {
 	noCommit(t, big)
 }
 
-// With no identity at all (the person's git told to use only what is
-// configured), git refuses the commit, in its own words; nothing is
-// committed.
-func TestNoIdentityAtAllIsRefusedInGitsWords(t *testing.T) {
-	dir, in := project(t, "[user]\n\tuseConfigOnly = true\n")
-	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-	refused(t, in, "the folder's first commit could not be made: git commit: fatal: ")
-	noCommit(t, dir)
+// Where git has no identity for the repository, the commit alone is given
+// Conductor's: a HOME with no identity at all (unless git guesses one on
+// this machine, as it would by hand: then git's own is used, untouched),
+// and user.useConfigOnly with none configured. Nothing is written to any
+// settings.
+func TestWhereGitHasNoIdentityTheCommitIsConductors(t *testing.T) {
+	fallback := firstCommitName + " <" + firstCommitEmail + ">"
+	for _, c := range []string{"no identity at all", "useConfigOnly with none"} {
+		t.Run(c, func(t *testing.T) {
+			config := ""
+			if c == "useConfigOnly with none" {
+				config = "[user]\n\tuseConfigOnly = true\n"
+			}
+			dir, in := project(t, config)
+			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+			homeBefore := folderListing(t, os.Getenv("HOME"))
+			guess := t.TempDir()
+			gitOf(t, guess, "init", "-q")
+			guessed, guessErr := gitTry(guess, "var", "GIT_AUTHOR_IDENT")
+			mustFirstCommit(t, in)
+			got := gitOf(t, dir, "log", "-1", "--format=%an <%ae>|%cn <%ce>")
+			switch {
+			case guessErr != nil || c == "useConfigOnly with none":
+				if got != fallback+"|"+fallback {
+					t.Fatalf("the commit is %q", got)
+				}
+			case got != fallback+"|"+fallback && !strings.HasPrefix(guessed, strings.SplitN(got, "|", 2)[0]):
+				t.Fatalf("the commit is %q; git guesses %q", got, guessed)
+			}
+			if after := folderListing(t, os.Getenv("HOME")); after != homeBefore {
+				t.Fatalf("the home folder changed:\n%s", after)
+			}
+			if cfg := gitOf(t, dir, "config", "--local", "--list"); strings.Contains(cfg, "user.") {
+				t.Fatalf("an identity was written into the repository's settings:\n%s", cfg)
+			}
+		})
+	}
+}
+
+// A repository inside the folder (its .git a folder, or a file naming one
+// elsewhere) is left as it is: the commit holds everything else and no
+// entry for it, git status shows it untracked, and the bound does not
+// count its files.
+func TestARepositoryInsideTheFolderIsLeftAsItIs(t *testing.T) {
+	for _, kind := range []string{"a .git folder", "a .git file"} {
+		t.Run(kind, func(t *testing.T) {
+			dir, in := project(t, ada)
+			inner := filepath.Join(dir, "vendor", "lib")
+			if err := os.MkdirAll(filepath.Dir(inner), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "a .git folder" {
+				gitOf(t, dir, "init", "-q", filepath.Join("vendor", "lib"))
+			} else {
+				gitOf(t, dir, "init", "-q", "--separate-git-dir", filepath.Join(t.TempDir(), "lib.git"), filepath.Join("vendor", "lib"))
+			}
+			for i := range MaxFirstCommitFiles + 1 {
+				writeFile(t, filepath.Join(inner, fmt.Sprintf("f%06d", i)), "")
+			}
+			writeFile(t, filepath.Join(dir, "main.go"), "package main\n")
+			mustFirstCommit(t, in)
+			if got := committed(t, dir); !slices.Equal(got, []string{"main.go"}) {
+				t.Fatalf("committed %v", got)
+			}
+			if entries := gitOf(t, dir, "ls-files", "-s"); strings.Contains(entries, "160000") || strings.Contains(entries, "vendor") {
+				t.Fatalf("the inner repository is in the commit:\n%s", entries)
+			}
+			if st := gitOf(t, dir, "status", "--porcelain"); st != "?? vendor/" && st != "?? vendor/lib/" {
+				t.Fatalf("the status:\n%s", st)
+			}
+		})
+	}
 }
 
 // A git past its bound (a pre-commit hook that never ends) is ended with

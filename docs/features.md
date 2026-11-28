@@ -756,11 +756,13 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   a ticket's plan, in a folder with no commit yet, Conductor makes the
   repository and the first commit with your own git, in the folder, as you
   would by hand: `git init` when there is no repository yet, `git add -A`,
-  `git commit` (an empty folder gets an empty commit). Your settings,
-  templates, default branch, name, signing, hooks, filters and ignore files
-  apply as they do for you; when your git refuses (no name set, a signature
-  that fails, a hook that says no), the launch says so in git's own words
-  and nothing is committed. It is not done, and nothing is touched, when
+  `git commit` (an empty folder gets an empty commit; a repository inside
+  the folder is left as it is). Your settings, templates, default branch,
+  name, signing, hooks, filters and ignore files apply as they do for you;
+  when your git has no name for you at all, that one commit is made as
+  `Conductor <conductor@noreply.invalid>`, nothing written to your
+  settings. When your git refuses (a signature that fails, a hook that says
+  no), the launch says so in git's own words and nothing is committed. It is not done, and nothing is touched, when
   something is already staged in the folder's repository ("This folder has
   no commit yet. Make its first commit yourself, then launch."), for a
   folder below the top of a repository with no commit, for the home folder

@@ -28,16 +28,11 @@ import (
 
 // newFolder is an empty folder under the server's allowed root, no
 // repository yet, for a server whose first commits read no system
-// configuration and the test HOME's global one, which names the person
-// (the person's own git makes the commit, and refuses one with no name).
+// configuration.
 func newFolder(t *testing.T, p *planTest, name string) string {
 	t.Helper()
 	// The first commit's gits read no system configuration of the machine's.
 	p.srv.firstCommitEnv.Store(&map[string]string{"GIT_CONFIG_NOSYSTEM": "1"})
-	settings := filepath.Join(os.Getenv("HOME"), ".gitconfig")
-	if err := os.WriteFile(settings, []byte("[user]\n\tname = Ada\n\temail = ada@example.com\n[commit]\n\tgpgSign = false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	dir := filepath.Join(realRoot(t, p.root), name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
