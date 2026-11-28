@@ -516,20 +516,83 @@ const (
 	otherTaken
 )
 
+// lineNote is what noteWrittenLocked counted for a line: the turn's lines
+// raised, its others too for a line not the operator's own, and either the
+// entry kept on its way (by ref) or othersLost raised for it; turnEnds as
+// it was counted. A line that is then never written takes back exactly
+// that (unnoteLocked).
+type lineNote struct {
+	counted  bool
+	other    bool
+	kept     string
+	lost     bool
+	turnEnds uint64
+}
+
 // noteWrittenLocked counts a line written for the turn it is written
-// into: one not the operator's own is kept on its way. The caller holds
-// s.mu.
-func (p *protocolWay) noteWrittenLocked(q *queuedMessage) {
+// into: one not the operator's own is kept on its way. It returns what it
+// counted. The caller holds s.mu.
+func (p *protocolWay) noteWrittenLocked(q *queuedMessage) lineNote {
+	n := lineNote{counted: true, turnEnds: p.turnEnds}
 	p.turnLines++
 	if operatorLine(q.sub) {
-		return
+		return n
 	}
+	n.other = true
 	p.turnOthers++
 	if len(p.othersOnTheirWay) >= maxOthersOnTheirWay {
 		p.othersLost++
-		return
+		n.lost = true
+		return n
+	}
+	if _, ok := p.othersOnTheirWay[q.msg.Ref]; ok {
+		// Kept already: nothing of it is this line's to take back.
+		return n
 	}
 	p.othersOnTheirWay[q.msg.Ref] = otherOnItsWay
+	n.kept = q.msg.Ref
+	return n
+}
+
+// unnoteLocked takes back what noteWrittenLocked counted (n) for a line
+// that was never written: it counts for nothing. Its entry is let go and
+// othersLost lowered where they still hold it; the turn's counts are
+// lowered where the turn now counting is sure to hold it (the one it was
+// counted in, or one a turn's end carried it into); where that cannot be
+// told, it stays counted until the next turn's end. The caller holds s.mu.
+func (p *protocolWay) unnoteLocked(n lineNote) {
+	if !n.counted {
+		return
+	}
+	ends := p.turnEnds - n.turnEnds
+	held := ends == 0
+	if n.kept != "" {
+		if _, ok := p.othersOnTheirWay[n.kept]; ok {
+			// Still kept: every turn's end since carried it on.
+			delete(p.othersOnTheirWay, n.kept)
+			held = true
+		}
+	}
+	if n.lost {
+		switch ends {
+		case 0:
+			if p.othersLost > 0 {
+				p.othersLost--
+			}
+		case 1:
+			// The one turn's end since counted it into this turn.
+			held = true
+		}
+	}
+	if !held {
+		return
+	}
+	if p.turnLines > 0 {
+		p.turnLines--
+	}
+	if n.other && p.turnOthers > 0 {
+		p.turnOthers--
+	}
 }
 
 // othersTakenLocked is the agent's word that it took the message ref, by

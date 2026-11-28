@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -485,4 +487,138 @@ func TestALineThatCanNeverBeSaidTakenIsCarriedOnceMore(t *testing.T) {
 			t.Fatalf("the first line %d, the last %d", first, last)
 		}
 	})
+}
+
+// wayCounts is what a way counts of the lines written since the last
+// turn's end.
+type wayCounts struct {
+	lines, others, lost int
+	onTheirWay          map[string]otherLine
+}
+
+func countsOf(s *Local) wayCounts {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.way.Load()
+	return wayCounts{lines: p.turnLines, others: p.turnOthers, lost: p.othersLost, onTheirWay: maps.Clone(p.othersOnTheirWay)}
+}
+
+// A message whose sender's credential no longer stands as it is taken (the
+// sender stood as the message came to be sent) is never written and counts
+// for nothing: the way's counts are what they were before it, and the turn
+// after is judged by its own lines alone. A link's line, then the
+// operator's own turn: a skill call in it is asked. The same with the list
+// of lines on their way full. The operator's own line, then a turn with no
+// line: a skill call in it is refused.
+func TestAMessageNeverWrittenCountsForNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		operator bool
+		full     bool
+	}{
+		{name: "a link's line"},
+		{name: "a link's line, the list full", full: true},
+		{name: "the operator's own line", operator: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := skillChat(t)
+			cred := newTestCred()
+			op, _ := attachAs(t, s, operatorChat)
+			sender := AttachOptions{Role: RoleControl, LinkID: "link-1", Name: "Guest", Owner: true, ViewerSocket: true, Hold: cred.hold}
+			if tc.operator {
+				sender = operatorChat
+				sender.Hold = cred.hold
+			}
+			by, _ := attachAs(t, s, sender)
+			if tc.full {
+				s.mu.Lock()
+				p := s.way.Load()
+				for i := range maxOthersOnTheirWay {
+					p.othersOnTheirWay[fmt.Sprintf("earlier-%d", i)] = otherTaken
+				}
+				s.mu.Unlock()
+			}
+			before := countsOf(s)
+			// The sender stands as the message comes to be sent, and is
+			// ended as its credential is taken.
+			reached := make(chan struct{})
+			hook := func() {
+				cred.end(ErrRevoked)
+				close(reached)
+			}
+			s.beforeSendHold.Store(&hook)
+			word := make(chan error, 1)
+			if _, err := s.Submit(context.Background(), Submission{Text: "/hello", By: by,
+				Finished: func(res SubmitResult, err error) { word <- AnswerWord(res, err) }}); !errors.Is(err, ErrSubmitPending) {
+				t.Fatalf("the line: %v", err)
+			}
+			if err := wordOf(t, word); !errors.Is(err, ErrRevoked) {
+				t.Fatalf("the sender's word: %v", err)
+			}
+			select {
+			case <-reached:
+			default:
+				t.Fatal("the message never came to its credential")
+			}
+			s.beforeSendHold.Store(nil)
+			if n := len(f.Sent()); n != 0 {
+				t.Fatalf("%d sent", n)
+			}
+			if after := countsOf(s); after.lines != before.lines || after.others != before.others || after.lost != before.lost ||
+				!maps.Equal(after.onTheirWay, before.onTheirWay) {
+				t.Fatalf("the counts before %d lines, %d others, %d lost, %d on their way; after %d, %d, %d, %d",
+					before.lines, before.others, before.lost, len(before.onTheirWay), after.lines, after.others, after.lost, len(after.onTheirWay))
+			}
+			if tc.operator {
+				f.TurnStarted("")
+				skillRefused(t, s, f, "c-1")
+				return
+			}
+			turnOfLines(t, s, f, Submission{Text: "use the hello skill", By: op})
+			skillAsked(t, s, f, "c-1")
+		})
+	}
+}
+
+// What is taken back for a line never written, when a turn's end came
+// between its count and its refusal: a link's line kept on its way was
+// carried into the new turn and is taken out of it; one past the list's
+// bound, carried by that one end, is too; the operator's own line, dropped
+// by the end already, takes nothing more.
+func TestALineNeverWrittenIsTakenBackAcrossATurnsEnd(t *testing.T) {
+	link := &Subscription{Role: RoleControl, LinkID: "link-1", owner: true}
+	for _, tc := range []struct {
+		name string
+		sub  Submission
+		full bool
+	}{
+		{name: "a link's line", sub: Submission{By: link}},
+		{name: "a link's line, the list full", sub: Submission{By: link}, full: true},
+		{name: "the operator's own line", sub: Submission{By: &Subscription{Role: RoleControl, owner: true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &protocolWay{othersOnTheirWay: map[string]otherLine{}}
+			if tc.full {
+				for i := range maxOthersOnTheirWay {
+					p.othersOnTheirWay[fmt.Sprintf("earlier-%d", i)] = otherOnItsWay
+				}
+			}
+			before := len(p.othersOnTheirWay)
+			note := p.noteWrittenLocked(&queuedMessage{sub: tc.sub, msg: Message{Ref: "m-1"}})
+			p.turnEnds++
+			p.turnCountsLocked()
+			counted := p.turnOthers
+			p.unnoteLocked(note)
+			if _, ok := p.othersOnTheirWay["m-1"]; ok || len(p.othersOnTheirWay) != before {
+				t.Fatalf("on their way %d (before %d)", len(p.othersOnTheirWay), before)
+			}
+			if want := counted - 1; operatorLine(tc.sub) {
+				if p.turnLines != counted || p.turnOthers != counted {
+					t.Fatalf("lines %d, others %d; %d carried", p.turnLines, p.turnOthers, counted)
+				}
+			} else if p.turnLines != want || p.turnOthers != want {
+				t.Fatalf("lines %d, others %d; want %d", p.turnLines, p.turnOthers, want)
+			}
+		})
+	}
 }

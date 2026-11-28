@@ -539,7 +539,11 @@ type Local struct {
 	beforeHoldShown atomic.Pointer[func()]
 	// afterAsked, a test's hook, runs as fireTrust has asked a startup
 	// question with no answers, before it holds it (holdAnswerless).
-	afterAsked     atomic.Pointer[func()]
+	afterAsked atomic.Pointer[func()]
+	// beforeSendHold, a test's hook, runs as a chat's message comes to its
+	// sender's credential (sendNext), counted for its turn and outside the
+	// session's lock, before the credential is taken.
+	beforeSendHold atomic.Pointer[func()]
 	agentTokenHash [32]byte
 	hasAgentToken  bool
 	// token is the agent token's entry in opts.Tokens while the session

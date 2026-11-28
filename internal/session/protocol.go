@@ -560,13 +560,17 @@ func (s *Local) sendNext(p *protocolWay) bool {
 	p.sending, p.inflight = true, q
 	// Counted for the turn it is written into before it is written: one
 	// whose write fails may have reached the agent.
-	p.noteWrittenLocked(q)
+	note := p.noteWrittenLocked(q)
 	d := p.driver
 	s.mu.Unlock()
+	if hook := s.beforeSendHold.Load(); hook != nil {
+		(*hook)()
+	}
 	// The sender's credential, taken and asked as the terminal's writer
 	// takes a write's (newWrite), outside the session's lock: one that no
 	// longer stands withdraws the message, never written, its question's
-	// claim let go so the question waits again.
+	// claim let go so the question waits again, and what was counted for
+	// it taken back.
 	held, err := sendHold(q.sub)
 	if err != nil {
 		s.mu.Lock()
@@ -574,6 +578,7 @@ func (s *Local) sendNext(p *protocolWay) bool {
 		if p.inflight == q {
 			p.inflight = nil
 		}
+		p.unnoteLocked(note)
 		s.reviseLocked(q.seq, func(e *TranscriptEntry) { e.State = PromptWithdrawn }, &out)
 		out.release = append(out.release, questionClaim{id: q.sub.Question, token: q.claim})
 		out.finish(q, SubmitResult{}, err)
