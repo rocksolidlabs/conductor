@@ -761,8 +761,11 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   git signs its commits (a commit that must be signed and cannot be is not
   made); under the name your git gives, else `Conductor
   <conductor@noreply.invalid>` for that one commit, nothing written to your
-  settings. A folder of more than 5,000 files or 200 MB is refused with its
-  bound. Every other folder with no commit, a repository with no commit yet
+  settings. The commit is made in a folder of Conductor's own in its data
+  directory, and the finished repository is copied into the folder's `.git`;
+  with no data directory, or one inside a folder agents may use, no first
+  commit is made and the launch says so. A folder of more than 5,000 files
+  or 200 MB is refused with its bound. Every other folder with no commit, a repository with no commit yet
   among them, is refused, nothing in it touched: "This folder has no commit
   yet. Make its first commit yourself, then launch." (A `.git` folder git
   does not read is refused in git's own words; the answer is the same

@@ -19,9 +19,11 @@ import (
 //     elsewhere by Path, which is checked to name Dir before git starts and
 //     again after it ends (ErrFolderMoved);
 //   - with the repository and its work tree named outright (GitDir,
-//     WorkTree, --git-dir and --work-tree, relative to the folder), so that
-//     no configuration decides where git writes; a judgement's reads leave
-//     both empty and git finds the repository from the folder as Run does;
+//     WorkTree, --git-dir and --work-tree, each absolute or relative to
+//     the folder; a first commit's repository is always absolute, in a
+//     folder of the server's own), so that no configuration decides where
+//     git writes; a judgement's reads leave both empty and git finds the
+//     repository from the folder as Run does;
 //   - in a session of its own with no terminal and no input, its whole
 //     process group (a signing program git starts among it) ended once git
 //     exits or ctx ends, whichever is first, and its wait bounded

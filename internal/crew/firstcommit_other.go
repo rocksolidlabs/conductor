@@ -20,3 +20,4 @@ func noReplaceUnsupported(error) bool                                 { return f
 func placeTaken(error) bool                                           { return false }
 func rmdirAt(*os.File, string) error                                  { return errNotHere }
 func lockFile(*os.File) (bool, error)                                 { return false, errNotHere }
+func ownedHere(os.FileInfo) bool                                      { return false }

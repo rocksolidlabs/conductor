@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -33,20 +34,26 @@ import (
 //
 // What it makes, and how:
 //
-//   - The repository is built aside, in a folder of Conductor's own under
-//     .conductor/ (made as a launch makes it, never through a link, and
-//     held by a lock of its own while it is built), the folder its work
-//     tree; the tree is added and committed there, and the finished
-//     repository is put at <folder>/.git without replacing anything
-//     (putInPlace). Until then the folder has no .git, so a failure or a
-//     stop of the server at any moment leaves it as it was but for that
-//     folder of Conductor's own, which the next attempt removes once it can
-//     take its lock.
-//   - Every git names its repository and its work tree outright and runs
-//     in the folder its caller opened (gitcli.Alone), in a session of its
-//     own whose process group is ended at the git's bound (Wait, and
-//     CommitWait for the commit, the step that runs the person's signing
-//     program), so the call returns there.
+//   - The repository is built in a place of the server's own
+//     (FirstCommitIn.Place, under its data directory: a folder no one but
+//     the server writes), in a fresh folder of its own for each attempt, the
+//     folder its work tree; the folder's files are measured, added and
+//     committed there. No git is ever given a repository in the folder.
+//   - The finished repository is copied, file by file, into a folder of
+//     Conductor's own under .conductor/ (made as a launch makes it, never
+//     through a link, and held by a lock of its own while it is filled),
+//     through the handles the server holds (copyRepo): never through git,
+//     never by a path, refusing a link met on the way. It is put at
+//     <folder>/.git without replacing anything (putInPlace), and Conductor
+//     takes it only once .git is shown to be that very folder. Until then
+//     the folder has no .git, so a failure or a stop of the server at any
+//     moment leaves it as it was but for that folder of Conductor's own,
+//     which the next attempt removes once it can take its lock.
+//   - Every git names its repository (by its path in the server's place)
+//     and its work tree outright and runs in the folder its caller opened
+//     (gitcli.Alone), in a session of its own whose process group is ended
+//     at the git's bound (Wait, and CommitWait for the commit, the step that
+//     runs the person's signing program), so the call returns there.
 //   - What goes in: the folder's files as git add --all takes them into the
 //     new repository's empty index, its ignore files and git's own excludes
 //     respected; never Conductor's .conductor/ (at any depth, left out of
@@ -135,10 +142,15 @@ func fromServer(names []string) map[string]string {
 
 // FirstCommitIn is what EnsureFirstCommit is handed: the crew's folder as
 // its caller opened it (Folder, through its allowed root) and resolved it
-// (Path), and the bounds of its gits.
+// (Path), the place the commit is built in, and the bounds of its gits.
 type FirstCommitIn struct {
 	Folder *os.Root
 	Path   string
+	// Place is the folder of the server's own a first commit is built in
+	// (under its data directory), by its absolute path: made 0700 when
+	// missing, and refused unless it is a real folder (no link) of the
+	// server's user that no group or other may write (ownPlace).
+	Place string
 	// Wait bounds each git but the commit's, CommitWait the commit's (git
 	// commit-tree, which runs the person's signing program); zero for
 	// FirstCommitWait.
@@ -187,8 +199,8 @@ type gitAt struct {
 	wait time.Duration
 }
 
-// in is g with git's repository named (gitDir, relative to the folder, the
-// folder its work tree), and env beside its own.
+// in is g with git's repository named (gitDir, by its absolute path in the
+// server's own place, the folder its work tree), and env beside its own.
 func (g gitAt) in(gitDir string, env map[string]string) gitAt {
 	g.a.GitDir, g.a.WorkTree = gitDir, "."
 	g.a.Env = withEnv(g.a.Env, env)
@@ -367,12 +379,15 @@ func EnsureFirstCommit(ctx context.Context, in FirstCommitIn) (FirstCommit, erro
 	return FirstCommit{}, nil
 }
 
-// firstCommitter is one first commit under way.
+// firstCommitter is one first commit under way; files and bytes are what
+// the add staged (staged).
 type firstCommitter struct {
 	in               FirstCommitIn
 	dir              *os.File
 	wait, commitWait time.Duration
 	g                gitAt // the folder, its repository found by git
+	files            int
+	bytes            int64
 }
 
 func (f *firstCommitter) hold(step string) {
@@ -417,16 +432,18 @@ func asideName(name string) bool {
 	return err == nil
 }
 
-// newFolder makes the first commit of a new folder: measured through a
-// repository of the server's own outside the folder, then built aside
-// under .conductor/ and put at .git without replacing anything.
+// newFolder makes the first commit of a new folder: measured and built in
+// a folder of the server's own (attempt), copied into a folder of
+// Conductor's own under .conductor/ through the handles it holds, put at
+// .git without replacing anything, and taken only once .git is shown to be
+// that folder.
 func (f *firstCommitter) newFolder(ctx context.Context) (FirstCommit, error) {
-	tmp, err := os.MkdirTemp("", "conductor-first-commit-")
+	work, err := f.attempt()
 	if err != nil {
 		return FirstCommit{}, err
 	}
-	defer os.RemoveAll(tmp)
-	outside := f.g.in(tmp, nil)
+	defer os.RemoveAll(work)
+	outside := f.g.in(filepath.Join(work, "measure"), nil)
 	if _, err := outside.run(ctx, "init", "-q"); err != nil {
 		return FirstCommit{}, f.failed(ctx, "the folder's files could not be listed", err)
 	}
@@ -435,12 +452,14 @@ func (f *firstCommitter) newFolder(ctx context.Context) (FirstCommit, error) {
 		return FirstCommit{}, err
 	}
 	f.hold("measured")
-	name, cdir, done, err := f.aside()
+	at, done, err := f.aside()
 	if err != nil {
 		return FirstCommit{}, f.failed(ctx, "the first commit's repository could not be made", err)
 	}
 	defer done()
-	repo := f.g.in(filepath.Join(".conductor", name), nil)
+	f.hold("aside")
+	built := filepath.Join(work, "repo")
+	repo := f.g.in(built, nil)
 	init := []string{"init", "-q"}
 	if branch, err := outside.run(ctx, "config", "--get", "init.defaultBranch"); err != nil || strings.TrimSpace(branch) == "" {
 		init = append(init, "--initial-branch=main")
@@ -457,11 +476,212 @@ func (f *firstCommitter) newFolder(ctx context.Context) (FirstCommit, error) {
 	if err != nil {
 		return FirstCommit{}, err
 	}
+	f.hold("copy")
+	if err := f.copyIn(built, at.stage); err != nil {
+		return FirstCommit{}, f.failed(ctx, "the folder's new repository could not be put in place", err)
+	}
 	f.hold("rename")
-	if err := f.putInPlace(cdir, name); err != nil {
+	if !at.still() {
+		return FirstCommit{}, &firstCommitError{msgPlaceTaken}
+	}
+	if err := f.putInPlace(at.cdir, at.name); err != nil {
 		return FirstCommit{}, err
 	}
+	if !f.inPlace(at.stage) {
+		return FirstCommit{}, &firstCommitError{msgPlaceTaken}
+	}
 	return FirstCommit{Made: true, Init: true, Top: f.in.Path, Commit: commit}, nil
+}
+
+// msgPlaceTaken is the refusal of a repository something took the place
+// of at .git as Conductor put it there.
+const msgPlaceTaken = "Something was put at the folder's .git while Conductor put the new repository there, and is left as it is. Make the first commit yourself, or remove .git, then launch"
+
+// inPlace says what is at the folder's .git, looked at through the
+// folder's handle and following no link, is a real folder and the very one
+// stage holds: the repository Conductor filled, and nothing put there in
+// its place.
+func (f *firstCommitter) inPlace(stage *os.Root) bool {
+	at, err := f.in.Folder.Lstat(".git")
+	mine, err2 := stage.Stat(".")
+	return err == nil && err2 == nil && at.IsDir() && os.SameFile(at, mine)
+}
+
+// msgNoPlace is the refusal of a first commit with no place of the
+// server's own to build it in (FirstCommitIn.Place).
+const msgNoPlace = "Conductor has no folder of its own to make the first commit in. Make the folder's first commit yourself, then launch"
+
+// attemptPrefix names the folder each attempt builds in, in the server's
+// place; one an attempt left (a stop of the server) is removed once it is
+// older than attemptKept.
+const (
+	attemptPrefix = "attempt-"
+	attemptKept   = time.Hour
+)
+
+// attempt makes the folder this first commit is built in: a fresh one,
+// 0700, in the server's place, which is made 0700 when missing and refused
+// (msgNoPlace) unless it is a real folder of the server's own (ownPlace).
+// Earlier attempts' folders older than attemptKept go first. The caller
+// removes it.
+func (f *firstCommitter) attempt() (string, error) {
+	place := f.in.Place
+	if place == "" || !filepath.IsAbs(place) {
+		return "", &firstCommitError{msgNoPlace}
+	}
+	fi, err := os.Lstat(place)
+	if errors.Is(err, fs.ErrNotExist) {
+		if err := os.Mkdir(place, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return "", &firstCommitError{msgNoPlace}
+		}
+		fi, err = os.Lstat(place)
+	}
+	if err != nil || !ownPlace(fi) {
+		return "", &firstCommitError{msgNoPlace}
+	}
+	if entries, err := os.ReadDir(place); err == nil {
+		for _, e := range entries {
+			if !strings.HasPrefix(e.Name(), attemptPrefix) {
+				continue
+			}
+			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > attemptKept {
+				_ = os.RemoveAll(filepath.Join(place, e.Name()))
+			}
+		}
+	}
+	return os.MkdirTemp(place, attemptPrefix)
+}
+
+// ownPlace says fi, looked at without following a link, is a folder of
+// the server's own: a real folder, owned by the server's user, that no
+// group or other may write.
+func ownPlace(fi fs.FileInfo) bool {
+	return fi.IsDir() && fi.Mode()&fs.ModeSymlink == 0 && fi.Mode().Perm()&0o022 == 0 && ownedHere(fi)
+}
+
+// copyBound bounds what is copied of a first commit's repository, files
+// and bytes the tree it staged: those bytes and a sixteenth more (git
+// compresses what it keeps, and a file that does not compress grows a
+// little), 4 KiB for each file (its index entry, its object's header, its
+// part of a tree), and 16 MiB for what git init writes (its templates).
+// Entries are files and folders: three for each file (its object, its
+// tree, its fan-out folder) and 1,024 more.
+func copyBound(files int, bytes int64) (entries int, size int64) {
+	return 3*files + 1024, bytes + bytes/16 + 4096*int64(files) + 16<<20
+}
+
+// copyIn copies the repository built at from (in the server's place) into
+// stage, the folder Conductor made under .conductor/, within copyBound.
+func (f *firstCommitter) copyIn(from string, stage *os.Root) error {
+	src, err := os.OpenRoot(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	entries, size := copyBound(f.files, f.bytes)
+	return copyRepo(src, stage, &copyBudget{entries: entries, bytes: size})
+}
+
+// copyBudget is what is left of copyBound as a repository is copied.
+type copyBudget struct {
+	entries int
+	bytes   int64
+}
+
+// errPastCopyBound is the refusal of a repository larger than copyBound.
+var errPastCopyBound = errors.New("the new repository is larger than Conductor copies for a first commit")
+
+// copyRepo copies every folder, file and link of src into dst, modes
+// kept, with calls relative to the handles held alone: a folder made with
+// Mkdir and opened only as the folder made (openMade), a file made with
+// O_EXCL, a link (git init's copy of one in the person's templates) made
+// as a link with the same target, so that nothing that is there already
+// (a link, a file, a folder) is followed or written; anything else in src
+// is refused, and so is a copy past b.
+func copyRepo(src, dst *os.Root, b *copyBudget) error {
+	dir, err := src.Open(".")
+	if err != nil {
+		return err
+	}
+	entries, err := dir.ReadDir(-1)
+	dir.Close()
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if b.entries--; b.entries < 0 {
+			return errPastCopyBound
+		}
+		fi, err := src.Lstat(name)
+		if err != nil {
+			return err
+		}
+		switch {
+		case fi.IsDir():
+			if err := copyFolder(src, dst, name, fi.Mode().Perm(), b); err != nil {
+				return err
+			}
+		case fi.Mode().IsRegular():
+			if b.bytes -= fi.Size(); b.bytes < 0 {
+				return errPastCopyBound
+			}
+			if err := copyFile(src, dst, name, fi); err != nil {
+				return err
+			}
+		case fi.Mode()&fs.ModeSymlink != 0:
+			to, err := src.Readlink(name)
+			if err != nil {
+				return err
+			}
+			if b.bytes -= int64(len(to)); b.bytes < 0 {
+				return errPastCopyBound
+			}
+			if err := dst.Symlink(to, name); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("the new repository holds %s, which is neither a file, a folder nor a link", name)
+		}
+	}
+	return nil
+}
+
+func copyFolder(src, dst *os.Root, name string, perm fs.FileMode, b *copyBudget) error {
+	if err := dst.Mkdir(name, perm); err != nil {
+		return err
+	}
+	to, err := openMade(dst, name)
+	if err != nil {
+		return err
+	}
+	defer to.Close()
+	from, err := src.OpenRoot(name)
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	return copyRepo(from, to, b)
+}
+
+func copyFile(src, dst *os.Root, name string, fi fs.FileInfo) error {
+	in, err := src.Open(name)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := dst.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fi.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(out, io.LimitReader(in, fi.Size()+1))
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && n != fi.Size() {
+		err = fmt.Errorf("%s changed while it was copied", name)
+	}
+	return err
 }
 
 // putInPlace moves the repository built in .conductor/name to the
@@ -483,7 +703,7 @@ func (f *firstCommitter) putInPlace(cdir *os.File, name string) error {
 			// Something came into, or in place of, the empty .git made for
 			// the repository: it is left as it is, and so is that .git once
 			// something is in it, which the next press then meets.
-			return &firstCommitError{"Something was put at the folder's .git while Conductor put the new repository there, and is left as it is. Make the first commit yourself, or remove .git, then launch"}
+			return &firstCommitError{msgPlaceTaken}
 		}
 	}
 	switch {
@@ -497,27 +717,45 @@ func (f *firstCommitter) putInPlace(cdir *os.File, name string) error {
 	return &firstCommitError{"the folder's new repository could not be put in place at .git: " + err.Error()}
 }
 
-// aside makes the folder a new folder's repository is built in: under the
-// project's .conductor/, made when missing and refused when it is not a
-// folder (a link among them). Its lock (name.lock beside it) is taken
-// before the folder is made and held until done; an earlier attempt's
-// folder is removed first, but only one whose lock is free (another
-// Conductor may be building in it), and nothing that is not a real folder
-// named as these are. done removes the folder, its lock, and .conductor/
-// when this call made it and it is empty again.
-func (f *firstCommitter) aside() (name string, cdir *os.File, done func(), err error) {
+// staging is the folder under .conductor/ a new folder's repository is
+// copied into: its name, .conductor/ open (cdir, croot), and the folder
+// itself open (stage), held from its make until it is put in place.
+type staging struct {
+	name  string
+	cdir  *os.File
+	croot *os.Root
+	stage *os.Root
+}
+
+// still says name in .conductor/ is still the folder stage holds, a real
+// folder and not a link: what is there is put in place only then.
+func (s *staging) still() bool {
+	at, err := s.croot.Lstat(s.name)
+	mine, err2 := s.stage.Stat(".")
+	return err == nil && err2 == nil && at.IsDir() && os.SameFile(at, mine)
+}
+
+// aside makes the folder a new folder's repository is copied into: under
+// the project's .conductor/, made when missing and refused when it is not
+// a folder (a link among them), and opened as the folder it made. Its lock
+// (name.lock beside it) is taken before the folder is made and held until
+// done; an earlier attempt's folder is removed first, but only one whose
+// lock is free (another Conductor may be building in it), and nothing that
+// is not a real folder named as these are. done removes the folder, its
+// lock, and .conductor/ when this call made it and it is empty again.
+func (f *firstCommitter) aside() (at *staging, done func(), err error) {
 	root := f.in.Folder
 	made := false
 	fi, err := root.Lstat(".conductor")
 	if errors.Is(err, fs.ErrNotExist) {
 		if err = root.Mkdir(".conductor", 0o755); err != nil {
-			return "", nil, nil, err
+			return nil, nil, err
 		}
 		made = true
 		fi, err = root.Lstat(".conductor")
 	}
 	if err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	gone := func() {
 		if made {
@@ -525,22 +763,22 @@ func (f *firstCommitter) aside() (name string, cdir *os.File, done func(), err e
 		}
 	}
 	if !fi.IsDir() {
-		return "", nil, nil, invalidf(".conductor in the working directory is not a folder: worktrees must stay inside the working directory")
+		return nil, nil, invalidf(".conductor in the working directory is not a folder: worktrees must stay inside the working directory")
 	}
 	croot, err := root.OpenRoot(".conductor")
 	if err != nil {
 		gone()
-		return "", nil, nil, err
+		return nil, nil, err
 	}
-	fail := func(err error) (string, *os.File, func(), error) {
+	fail := func(err error) (*staging, func(), error) {
 		croot.Close()
 		gone()
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	if got, err := croot.Stat("."); err != nil || !os.SameFile(got, fi) {
 		return fail(invalidf(".conductor in the working directory changed while it was opened"))
 	}
-	cdir, err = croot.Open(".")
+	cdir, err := croot.Open(".")
 	if err != nil {
 		return fail(err)
 	}
@@ -562,7 +800,7 @@ func (f *firstCommitter) aside() (name string, cdir *os.File, done func(), err e
 	}
 	var b [8]byte
 	_, _ = rand.Read(b[:])
-	name = asidePrefix + hex.EncodeToString(b[:])
+	name := asidePrefix + hex.EncodeToString(b[:])
 	lock, err := croot.OpenFile(name+asideLock, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		cdir.Close()
@@ -583,13 +821,48 @@ func (f *firstCommitter) aside() (name string, cdir *os.File, done func(), err e
 		cdir.Close()
 		return fail(err)
 	}
-	return name, cdir, func() {
+	stage, err := openMade(croot, name)
+	if err != nil {
+		_ = croot.RemoveAll(name)
+		unlock()
+		cdir.Close()
+		return fail(err)
+	}
+	return &staging{name: name, cdir: cdir, croot: croot, stage: stage}, func() {
+		stage.Close()
 		_ = croot.RemoveAll(name)
 		unlock()
 		cdir.Close()
 		croot.Close()
 		gone()
 	}, nil
+}
+
+// openMade opens the folder name in r that was just made there: refused
+// unless name is a real folder (no link) and what opens is that folder.
+func openMade(r *os.Root, name string) (*os.Root, error) {
+	made, err := r.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !made.IsDir() {
+		return nil, errLinkMet(name)
+	}
+	sub, err := r.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	if got, err := sub.Stat("."); err != nil || !os.SameFile(got, made) {
+		sub.Close()
+		return nil, errLinkMet(name)
+	}
+	return sub, nil
+}
+
+// errLinkMet is the refusal of something other than the folder Conductor
+// made met at name as it copies the repository in.
+func errLinkMet(name string) error {
+	return fmt.Errorf("%s is not the folder Conductor made there", name)
 }
 
 // sweep removes the folder an earlier attempt left in .conductor/ under
@@ -783,6 +1056,7 @@ func (f *firstCommitter) staged(ctx context.Context, g gitAt, tree string) error
 	case link:
 		return errMakeItYourself
 	}
+	f.files, f.bytes = files, bytes
 	return pastBound(files, bytes)
 }
 
