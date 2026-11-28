@@ -230,12 +230,19 @@ test('while its folder is checked Escape and Cancel still close the dialog, and 
   const page = await dayPage(browser, { server: own.started })
   let dialog = await openOnPrompted(page)
   const task = () => dialog.locator('[data-launch-message-input]')
-  const busy = () => expect(dialog.locator('form')).toHaveAttribute('aria-busy', 'true')
+  // The press under way: the form busy, and the focus on the dialog itself, where the keys go while its fields take none.
+  const busy = async () => {
+    await expect(dialog.locator('form')).toHaveAttribute('aria-busy', 'true')
+    await expect(page.getByRole('dialog')).toBeFocused()
+  }
+  // No launch of this test reaches the server, whatever the dialog does: one that did would be the next test's last launch, its
+  // folder already in Folder (CI, 2026-11-28: a check the line gave up on after its 5 s let a launch go, and test 399 met its record).
+  const launches = await holdLaunches(page)
   await dialog.getByLabel('Folder', { exact: true }).fill(own.repo)
   await task().click()
   await task().fill('say hello')
   const checks = await holdChecks(page)
-  // Enter in the task launches; with its check out, Escape closes the dialog.
+  // Enter in the task launches; with its check out, Escape closes the dialog, and nothing is sent.
   await page.keyboard.press('Enter')
   await busy()
   await page.keyboard.press('Escape')
@@ -248,7 +255,14 @@ test('while its folder is checked Escape and Cancel still close the dialog, and 
   await dialog.getByRole('button', { name: 'Cancel' }).focus()
   await page.keyboard.press('Enter')
   await expect(dialog).toHaveCount(0)
+  // The held checks answered and handled (a request made after their answers is answered after the page has handled them): neither
+  // closed dialog sent its launch.
+  const released = checks.held.map((r) => r.request())
   await checks.releaseAll()
+  await Promise.all(released.map((q) => q.response()))
+  expect(await page.evaluate(() => fetch('/api/health').then((r) => r.status))).toBe(200)
+  expect(launches.held, 'neither closed dialog sent its launch').toHaveLength(0)
+  await launches.refuse()
   // A launch the server refuses: the focus is back in the task, where Enter was pressed.
   const match = (url: URL) => url.pathname === '/api/sessions'
   await page.route(match, (route) =>
