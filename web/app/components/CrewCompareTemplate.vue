@@ -86,11 +86,18 @@ function viewerStore(): Storage | null {
 let memory: TrialMemory | null = null
 /** Whether the person typed in Check in this draft: until then it follows the folder, as it was last used there. */
 let checkTyped = false
+/**
+ * Whether the person changed anything of this draft since it began (an agent, arguments, an approach, the folder, the Check, Yolo,
+ * anything): the server's record of the last trial is then not taken over it. The catalog's late filling of the first agents, and the
+ * Check following the folder, are not the person's.
+ */
+let edited = false
 /** A new draft, from what was kept of the last trial (`kept`, else this browser's): its agents still installed, its folder and check. */
 function fromMemory(kept: TrialMemory | null = readTrialMemory(viewerStore())): DraftComparison {
   const d = draftOnOpen(null, props.agents)
   memory = kept
   checkTyped = false
+  edited = false
   d.agents = startAgents(d.agents)
   if (memory?.folder) d.folder = memory.folder
   d.check = checkFor(memory, d.folder)
@@ -117,7 +124,7 @@ watch(
 )
 function typeCheck(text: string) {
   checkTyped = true
-  patch({ check: text })
+  edit({ check: text })
 }
 
 /** Whether `draft` is one being made, kept across a close; false once Cancel or a save ended it. */
@@ -137,17 +144,11 @@ watch(open, (o) => {
   void still.pin()
 })
 let recordReads = 0
-/** The draft as a person changes it: its agents only once it had some (the catalog's late read gives a draft its first ones). */
-function asTyped(d: DraftComparison, withAgents: boolean): string {
-  return JSON.stringify({ ...d, agents: withAgents ? d.agents.map((a) => [a.agentId, a.args, a.approach]) : [] })
-}
 async function takeRecordedTrial() {
   const n = ++recordReads
-  const hadAgents = draft.value.agents.length > 0
-  const opened = asTyped(draft.value, hadAgents)
   const rec = await recordWithin(() => api.lastLaunch())
   const mem = trialFromRecord(rec?.trial)
-  if (!mem || n !== recordReads || !open.value || asTyped(draft.value, hadAgents) !== opened) return
+  if (!mem || n !== recordReads || !open.value || edited) return
   draft.value = fromMemory(mem)
 }
 function cancel() {
@@ -206,6 +207,11 @@ const yoloShown = computed(() => effectiveYolo(draft.value.yolo, props.yoloDefau
 
 function patch(p: Partial<DraftComparison>) {
   draft.value = { ...draft.value, ...p }
+}
+/** A change the person made. */
+function edit(p: Partial<DraftComparison>) {
+  edited = true
+  patch(p)
 }
 
 /** The element a field's problem puts the cursor in. */
@@ -282,12 +288,12 @@ function onKey(e: KeyboardEvent) {
               autofocus
               class="w-full"
               data-compare-goal
-              @update:model-value="patch({ task: String($event ?? '') })"
+              @update:model-value="edit({ task: String($event ?? '') })"
             />
           </UFormField>
 
           <UFormField label="Agents" name="agents" :error="agentsMark">
-            <CrewTrialAgents :model-value="draft.agents" :agents="agents" :disabled="creating" @update:model-value="patch({ agents: $event })" @agents="open = false" />
+            <CrewTrialAgents :model-value="draft.agents" :agents="agents" :disabled="creating" @update:model-value="edit({ agents: $event })" @agents="open = false" />
           </UFormField>
 
           <div class="grid gap-4 sm:grid-cols-2">
@@ -295,14 +301,14 @@ function onKey(e: KeyboardEvent) {
               <UInput :model-value="draft.check" autocapitalize="off" spellcheck="false" :ui="{ base: 'font-mono' }" class="w-full" data-compare-check @update:model-value="typeCheck(String($event ?? ''))" />
             </UFormField>
             <UFormField label="Folder" name="folder" :error="allowBlocked || folderLine || marked('folder')">
-              <DirInput :model-value="draft.folder" name="folder" picker-title="The trial's folder" lined data-compare-cwd :data-folder-checked="folderChecked" @update:model-value="patch({ folder: $event })" />
+              <DirInput :model-value="draft.folder" name="folder" picker-title="The trial's folder" lined data-compare-cwd :data-folder-checked="folderChecked" @update:model-value="edit({ folder: $event })" />
               <!-- The folder as the trial sends it, trimmed: the line checks that text. -->
-              <FolderAllowLine ref="allowLine" :path="draft.folder.trim()" @use="(p: string) => patch({ folder: p })" @allowed="checkFolder(draft.folder.trim())" @leave="open = false" />
+              <FolderAllowLine ref="allowLine" :path="draft.folder.trim()" @use="(p: string) => edit({ folder: p })" @allowed="checkFolder(draft.folder.trim())" @leave="open = false" />
             </UFormField>
           </div>
 
           <MoreOptions v-model:open="moreOpen" :line="optionsLine(draft)">
-            <CrewTrialOptions :model-value="draft" :agents="agents" :marked="marked" @update:model-value="draft = $event" />
+            <CrewTrialOptions :model-value="draft" :agents="agents" :marked="marked" @update:model-value="edit($event)" />
           </MoreOptions>
 
           <p class="text-xs text-muted" data-compare-next>This saves the trial as a crew. To launch it: on a ticket in Dispatch, press Propose a plan or New revision, pick this crew, then Propose, Approve and Launch.</p>
@@ -313,7 +319,7 @@ function onKey(e: KeyboardEvent) {
     <template #footer>
       <div class="flex w-full flex-wrap items-center gap-x-2 gap-y-3">
         <UTooltip text="Each agent runs commands and changes files without asking you.">
-          <USwitch :model-value="yoloShown" :disabled="creating" data-compare-yolo @update:model-value="patch({ yolo: $event })">
+          <USwitch :model-value="yoloShown" :disabled="creating" data-compare-yolo @update:model-value="edit({ yolo: $event })">
             <template #label>Yolo <span class="font-normal text-muted">skips permission prompts</span></template>
           </USwitch>
         </UTooltip>

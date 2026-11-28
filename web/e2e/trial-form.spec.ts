@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Locator, Page } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 import { DAILY, atRest, budget, expect, git, logged, openMore, standingRoute, test, useTheme, type Api } from './fixtures'
 import { makeComparison } from './compare-helpers'
 import { noSideways, probeColour } from './layout'
@@ -417,6 +417,85 @@ test("New agent trial comes back as the last saved trial left it: its agents, fo
     await dialog.locator('[data-compare-cancel]').click()
     await expect(dialog).toHaveCount(0)
   }
+})
+
+test("the last trial's record is taken by a form nobody changed, and never over an agent the person picked while it was on its way", async ({ page, state }) => {
+  test.setTimeout(180_000)
+  // The record is waited for as long as the test lasts: only a hang bounds its read (lastLaunchWaitMs).
+  await page.addInitScript((ms) => ((window as Window & { conductorLastLaunchMs?: number }).conductorLastLaunchMs = ms), test.info().timeout)
+  await page.setViewportSize(DESK)
+  await page.goto('/crews')
+  let { dialog, form } = await openForm(page)
+  const ids = () => form.locator('[data-trial-agent]').evaluateAll((els) => els.map((e) => e.getAttribute('data-agent-id')))
+  const folder = () => form.locator('[data-compare-cwd]').getByRole('combobox')
+  async function pickAgent(i: number, nth: number) {
+    await form.locator(`[data-trial-agent="${i}"]`).click()
+    const items = page.getByRole('menuitemcheckbox')
+    await expect(items.nth(nth)).toBeVisible()
+    await items.nth(nth).click()
+    await expect(page.getByRole('menu')).toHaveCount(0)
+  }
+  // A trial saved: the server records its agents, its folder and that folder's check.
+  await pickAgent(1, 2)
+  const saved = await ids()
+  await form.locator('[data-compare-goal]').fill('Recorded trial')
+  await form.locator('[data-compare-check]').fill('true')
+  await folder().fill(state.repo)
+  await folder().press('Tab')
+  await dialog.locator('[data-compare-create]').click()
+  await expect(dialog).toHaveCount(0, { timeout: 30_000 })
+  await expect(page).toHaveURL(/\/crews\/(?!new)[^/?]+/, { timeout: 30_000 })
+  made.push(decodeURIComponent(new URL(page.url()).pathname.split('/')[2]!))
+
+  // The plain case: this page keeps nothing of it, and the form nobody changed takes the server's record.
+  await page.evaluate(() => localStorage.removeItem('conductor-trial'))
+  await page.goto('/crews')
+  ;({ dialog, form } = await openForm(page))
+  await expect.poll(ids).toEqual(saved)
+  await expect(folder()).toHaveValue(state.repo)
+  await expect(form.locator('[data-compare-check]')).toHaveValue('true')
+  await dialog.locator('[data-compare-cancel]').click()
+  await expect(dialog).toHaveCount(0)
+
+  // Opened before the catalog and the record have answered, both held; the catalog's agents come, the person picks another.
+  await page.evaluate(() => localStorage.removeItem('conductor-trial'))
+  const catalog: Route[] = []
+  const record: Route[] = []
+  const isCatalog = (u: URL) => u.pathname === '/api/catalog'
+  const isRecord = (u: URL) => u.pathname === '/api/launch/last'
+  await page.route(isCatalog, (r) => void catalog.push(r))
+  await page.route(isRecord, (r) => void record.push(r))
+  await page.goto('/crews')
+  await page.locator('[data-new-comparison]').click()
+  form = page.locator('[data-compare-template]')
+  dialog = page.getByRole('dialog').filter({ has: form })
+  await expect(form).toBeVisible()
+  await expect.poll(() => record.length, { message: 'the record is asked' }).toBeGreaterThan(0)
+  await expect.poll(() => catalog.length, { message: 'the catalog is asked' }).toBeGreaterThan(0)
+  await expect(form.locator('[data-trial-agent]')).toHaveCount(0)
+  await page.unroute(isCatalog)
+  for (const r of catalog.splice(0)) await r.continue()
+  await expect(form.locator('[data-trial-agent]').first()).toBeVisible()
+  await atRest(dialog)
+  const start = await ids()
+  await pickAgent(1, 3)
+  const mine = await ids()
+  expect(mine).not.toEqual(start)
+  expect(mine).not.toEqual(saved)
+  const more = await openMore(form)
+  await more.locator('[data-compare-agent-args="0"]').fill('--model mine')
+  // The record lands: it reached the page, and a request made after it is answered after the page has handled it.
+  await page.unroute(isRecord)
+  const last = record.at(-1)!
+  const landed = page.waitForEvent('requestfinished', (q) => q === last.request())
+  for (const r of record.splice(0)) await r.continue()
+  await landed
+  expect(await page.evaluate(() => fetch('/api/health').then((r) => r.status))).toBe(200)
+  expect(await ids()).toEqual(mine)
+  await expect(more.locator('[data-compare-agent-args="0"]')).toHaveValue('--model mine')
+  await expect(folder()).toHaveValue('')
+  await dialog.locator('[data-compare-cancel]').click()
+  await expect(dialog).toHaveCount(0)
 })
 
 test('an agent trial starts in a new project: the folder gets its first commit, the form shows no word of it, and the run says so', async ({ page, api, state }) => {
