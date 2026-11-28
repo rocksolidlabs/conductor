@@ -42,9 +42,12 @@ func decided(name string) bool {
 
 // Every environment variable git documents is decided once: in exactly
 // one group of gitEnvironment (a map holds each name once). The list kept
-// here by hand is git 's; where this machine's git has its
-// manual pages, they are read too, and a variable they name that the
-// table does not decide fails the test, saying which and for which git.
+// here by hand is the one git 2.50.1 documents (documentedFor). Where the
+// git that runs the test has its manual pages, they are read too: a
+// variable they name that the table does not decide is noted in the
+// test's log, with the git that names it, and fails nothing. A variable
+// no one has decided is not passed on, which is the safe side, and a
+// newer git must not fail a build.
 func TestEveryGitVariableIsDecided(t *testing.T) {
 	for _, name := range documented {
 		if !decided(name) {
@@ -75,7 +78,7 @@ func TestEveryGitVariableIsDecided(t *testing.T) {
 		read++
 		for _, name := range re.FindAllString(text, -1) {
 			if !decided(name) {
-				t.Errorf("%s documents %s in %s, which gitEnvironment (written for git %s) does not decide", strings.TrimSpace(string(version)), name, page, documentedFor)
+				t.Logf("%s documents %s in %s, which gitEnvironment (written for git %s) does not decide yet: it is not passed on", strings.TrimSpace(string(version)), name, page, documentedFor)
 			}
 		}
 	}
