@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_FOLDER_CHECKS, TRIAL_MEMORY_KEY, checkFor, readTrialMemory, rememberTrial, rememberedAgents, trialFromRecord, withTrial } from './trialMemory'
+import { MAX_FOLDER_CHECKS, TRIAL_MEMORY_KEY, checkFor, readTrialMemory, recordedCheck, rememberTrial, rememberedAgents, trialFromRecord, withTrial } from './trialMemory'
+import { compareSpec, draftComparison } from './compareTemplate'
+import { splitArgs } from './argv'
 
 /** A store in memory, as localStorage is. */
 function store(init: Record<string, string> = {}) {
@@ -69,7 +71,7 @@ describe("the server's record of the last trial", () => {
       folder: '/repo',
       checks: [
         { folder: '/repo', check: 'go test ./...' },
-        { folder: '/b', check: "npm run 'the tests'" },
+        { folder: '/b', check: 'npm run "the tests"' },
         { folder: '/c', check: '' },
       ],
     })
@@ -77,3 +79,43 @@ describe("the server's record of the last trial", () => {
     expect(trialFromRecord({ agents: [], folder: '', checks: [{ folder: '/a', check: [1] }, null] })).toEqual({ agents: [], folder: '', checks: [] })
   })
 })
+
+/** Recorded Check argvs: spaces, each kind of quote, both kinds, backslashes, an empty argument, a newline. */
+const RECORDED: string[][] = [
+  ['go', 'test', './...'],
+  ['npm', 'run', 'the tests'],
+  ['node', '-e', "console.log('ok')"],
+  ['node', '-e', 'console.log("ok")'],
+  ['sh', '-c', 'echo "it\'s" done'],
+  ['grep', '-E', '\\d+\\.\\d+', 'C:\\path\\to'],
+  ['printf', '%s\\n', 'a\\ b'],
+  ['test', '', 'x'],
+  ['echo', 'two\nlines'],
+  ["'quoted", '"quoted', 'mid"dle', "it's", 'both"in\'one'],
+  ['echo', '"it\'s"'],
+]
+/** These two hold both kinds of quote where a line must quote them: no line splitArgs reads can give them back. */
+const NO_LINE = new Set([4, 10])
+
+describe('a Check line that comes back from the record', () => {
+  it('is a line the form reads back as the argv recorded, wherever a line can hold it', () => {
+    RECORDED.forEach((argv, i) => {
+      if (NO_LINE.has(i)) return
+      const mem = trialFromRecord({ agents: ['claude', 'codex'], folder: '/repo', checks: [{ folder: '/repo', check: argv }] })
+      expect(splitArgs(checkFor(mem, '/repo')), JSON.stringify(argv)).toEqual(argv)
+    })
+  })
+
+  it('sends the argv recorded while the line is as it was shown, and splits a line the person changed as before', () => {
+    RECORDED.forEach((argv, i) => {
+      const mem = trialFromRecord({ agents: ['claude', 'codex'], folder: '/repo', checks: [{ folder: '/repo', check: argv }] })
+      const d = { ...draftComparison(), folder: '/repo', check: checkFor(mem, '/repo'), checkRecorded: recordedCheck(mem, '/repo') }
+      expect(!!d.checkRecorded, `kept beside its line: ${JSON.stringify(argv)}`).toBe(NO_LINE.has(i))
+      expect(compareSpec(d, false).checks?.[0]?.argv, JSON.stringify(argv)).toEqual(argv)
+      // The person's own edit of the line: split as typed.
+      const edited = { ...d, check: `${d.check} --more` }
+      expect(compareSpec(edited, false).checks?.[0]?.argv).toEqual(splitArgs(edited.check))
+    })
+  })
+})
+

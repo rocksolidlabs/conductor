@@ -18,7 +18,7 @@ import {
   type TrialField,
 } from '~/utils/compareTemplate'
 import { ApiError } from '~/composables/useApi'
-import { checkFor, readTrialMemory, rememberTrial, rememberedAgents, trialFromRecord, type TrialMemory } from '~/utils/trialMemory'
+import { checkFor, readTrialMemory, recordedCheck, rememberTrial, rememberedAgents, trialFromRecord, type TrialMemory } from '~/utils/trialMemory'
 import { recordWithin } from '~/utils/lastLaunch'
 import { effectiveYolo } from '~/utils/yolo'
 
@@ -94,6 +94,7 @@ function fromMemory(kept: TrialMemory | null = readTrialMemory(viewerStore())): 
   d.agents = startAgents(d.agents)
   if (memory?.folder) d.folder = memory.folder
   d.check = checkFor(memory, d.folder)
+  d.checkRecorded = recordedCheck(memory, d.folder)
   return d
 }
 /** A new draft's agents: the last trial's still installed, else the form's own start. */
@@ -111,7 +112,7 @@ watch(
 watch(
   () => draft.value.folder,
   (folder) => {
-    if (!checkTyped && memory) patch({ check: checkFor(memory, folder) })
+    if (!checkTyped && memory) patch({ check: checkFor(memory, folder), checkRecorded: recordedCheck(memory, folder) })
   },
 )
 function typeCheck(text: string) {

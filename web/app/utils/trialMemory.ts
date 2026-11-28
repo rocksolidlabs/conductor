@@ -1,4 +1,4 @@
-import { joinArgv } from './argv'
+import { argsText, readsBack } from './argv'
 import type { TrialAgent } from './compareTemplate'
 
 /**
@@ -18,11 +18,14 @@ export const MAX_FOLDER_CHECKS = 20
 /** How many agents a trial has at most (COMPARE_LIMITS.candidates), and so how many ids are kept. */
 const MAX_AGENTS = 4
 
-/** What is kept. */
+/**
+ * What is kept. A Check line from the server's record whose argv no line splitArgs reads can give back keeps that argv beside it
+ * (`argv`), sent while the line is as it was shown.
+ */
 export interface TrialMemory {
   agents: string[]
   folder: string
-  checks: Array<{ folder: string; check: string }>
+  checks: Array<{ folder: string; check: string; argv?: string[] }>
 }
 
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string')
@@ -43,7 +46,8 @@ export function readTrialMemory(store: Pick<Storage, 'getItem'> | null): TrialMe
 
 /**
  * The server's record of the last trial as the memory: its agents, its folder, and each folder's Check line as its words written out
- * (each quoted where it needs to be). Null for none, or for anything that is not such a record.
+ * so that the form's splitArgs reads them back (argsText: each quoted where it needs to be, in the quote it does not hold), with the
+ * recorded argv itself beside a line that cannot be written so. Null for none, or for anything that is not such a record.
  */
 export function trialFromRecord(t: unknown): TrialMemory | null {
   if (!t || typeof t !== 'object') return null
@@ -51,7 +55,7 @@ export function trialFromRecord(t: unknown): TrialMemory | null {
   if (!strings(v.agents) || typeof v.folder !== 'string' || !Array.isArray(v.checks)) return null
   const checks = v.checks
     .filter((c): c is { folder: string; check: string[] } => !!c && typeof c.folder === 'string' && strings(c.check))
-    .map((c) => ({ folder: c.folder, check: joinArgv(c.check) }))
+    .map((c) => (readsBack(c.check) ? { folder: c.folder, check: argsText(c.check) } : { folder: c.folder, check: argsText(c.check), argv: [...c.check] }))
   return { agents: v.agents.slice(0, MAX_AGENTS), folder: v.folder, checks: checks.slice(0, MAX_FOLDER_CHECKS) }
 }
 
@@ -79,6 +83,13 @@ export function rememberTrial(store: Pick<Storage, 'getItem' | 'setItem'> | null
 export function checkFor(mem: TrialMemory | null, folder: string): string {
   const f = folder.trim()
   return mem?.checks.find((c) => c.folder === f)?.check ?? ''
+}
+
+/** The recorded argv kept beside `folder`'s Check line, with the line it was shown as; null where the line is the argv. */
+export function recordedCheck(mem: TrialMemory | null, folder: string): { text: string; argv: string[] } | null {
+  const f = folder.trim()
+  const c = mem?.checks.find((x) => x.folder === f)
+  return c?.argv ? { text: c.check, argv: [...c.argv] } : null
 }
 
 /**
