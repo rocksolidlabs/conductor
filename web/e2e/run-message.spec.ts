@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Page } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 import { atRest, expect, member, standingRoute, test, type Api, type Session } from './fixtures'
 
 // The run page's message bar (UX3 R23a): `Message to`, a chip `All` and one for each member. A chip that can be ticked is a
@@ -283,6 +283,70 @@ test('the pick and the line begun survive a trip to a member and back', async ({
   await expect(field(page)).toHaveValue('half a line')
   await field(page).fill('')
   await chip(page, 'all').click()
+})
+
+test('a send answered after a trip to a member and back leaves the line typed since alone', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openRun(page)
+  // The send's answer held, then given as everyone named got it: nothing reaches the members.
+  const held: Route[] = []
+  await page.route('**/api/runs/*/broadcast', (route) => void held.push(route))
+  await field(page).fill('sent while away')
+  await bar(page).locator('[data-broadcast-send]').click()
+  await expect.poll(() => held.length, { message: 'the send is out' }).toBe(1)
+  expect(held[0]!.request().postDataJSON()).toMatchObject({ text: 'sent while away' })
+  const lead = page.locator('[data-run-grid] [data-member="lead"] [data-tile-open]')
+  await lead.click()
+  await expect(page).toHaveURL(/\?session=/)
+  await expect(page.locator('[data-member-strip]')).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Back to the crew' }).click()
+  await expect(page).not.toHaveURL(/session=/)
+  await expect(field(page)).toHaveValue('sent while away', { timeout: 30_000 })
+  await field(page).fill('a line typed since')
+  const finished = page.waitForEvent('requestfinished', (r) => r === held[0]!.request())
+  await held[0]!.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sent: ['lead', 'core'], skipped: [] }) })
+  await finished
+  // A request the page makes after the answer reached it is answered after the page has handled that answer.
+  expect(await page.evaluate(() => fetch('/api/health').then((r) => r.status))).toBe(200)
+  await expect(field(page)).toHaveValue('a line typed since')
+  await expect(page.locator('li').filter({ hasText: /Sent to \d+ of \d+|Not sent/ })).toHaveCount(0)
+  await page.unroute('**/api/runs/*/broadcast')
+  await field(page).fill('')
+})
+
+test('a send that failed while its bar was gone still says Not sent, and the line typed since stays', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openRun(page)
+  const held: Route[] = []
+  await page.route('**/api/runs/*/broadcast', (route) => void held.push(route))
+  const lead = page.locator('[data-run-grid] [data-member="lead"] [data-tile-open]')
+  const toMember = async () => {
+    await lead.click()
+    await expect(page).toHaveURL(/\?session=/)
+    await expect(page.locator('[data-member-strip]')).toBeVisible({ timeout: 30_000 })
+    await expect(bar(page)).toHaveCount(0)
+  }
+  const back = async () => {
+    await page.getByRole('button', { name: 'Back to the crew' }).click()
+    await expect(page).not.toHaveURL(/session=/)
+    await expect(chip(page, 'review')).toHaveAttribute('data-chip-state', 'waiting', { timeout: 30_000 })
+  }
+  await field(page).fill('sent while away')
+  await bar(page).locator('[data-broadcast-send]').click()
+  await expect.poll(() => held.length, { message: 'the send is out' }).toBe(1)
+  // Away and back, a new line begun, and away again: the bar is gone when the refusal comes.
+  await toMember()
+  await back()
+  await field(page).fill('a line typed since')
+  await toMember()
+  await held[0]!.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'the server is restarting' } }) })
+  const toast = page.locator('li').filter({ hasText: 'Not sent' }).last()
+  await expect(toast).toBeVisible()
+  await expect(toast).toContainText('the server is restarting')
+  await back()
+  await expect(field(page)).toHaveValue('a line typed since')
+  await page.unroute('**/api/runs/*/broadcast')
+  await field(page).fill('')
 })
 
 test('an answered member comes back ticked only while All is on', async ({ page, api }) => {

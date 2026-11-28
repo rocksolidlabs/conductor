@@ -100,6 +100,19 @@ export function splitRoots(cur: Pick<DesktopSettings, 'allowedRoots' | 'pressedR
   return { allowedRoots: list.filter((r) => !pressedRoots.some((p) => p.path === r)), pressedRoots }
 }
 
+/**
+ * changedRoots applies the page's changes to its list of folders (`sent` against `shown`, the list the page was shown) to the folders
+ * agents may use now (`now`, rootPaths): a folder the page removed goes, a folder it added comes, and a folder allowed since the page
+ * read its list (Allow this folder) stays. Every entry that is not a string is left out.
+ */
+export function changedRoots(now: readonly string[], shown: readonly unknown[], sent: readonly unknown[]): string[] {
+  const was = shown.filter((r): r is string => typeof r === 'string')
+  const is = sent.filter((r): r is string => typeof r === 'string')
+  const out = now.filter((r) => was.includes(r) ? is.includes(r) : true)
+  for (const r of is) if (!was.includes(r) && !out.includes(r)) out.push(r)
+  return out
+}
+
 /** The notices the app owes once: publishing, that sessions are published to a switchyard (on by default), to a fresh install and an upgrade alike. */
 export const NOTICES = ['publishing'] as const
 export type Notice = (typeof NOTICES)[number]

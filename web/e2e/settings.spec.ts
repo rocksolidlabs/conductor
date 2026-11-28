@@ -960,7 +960,7 @@ async function standIn(page: Page, state: E2EState, platform: Platform, server?:
   await page.addInitScript(
     ({ token, form, url, platform, server, ice }) => {
       const settings = { ...form }
-      const w = window as unknown as { conductorDesktop: unknown; e2eSets: object[]; e2eRestarts: number; e2eAllow: (dir: string) => void }
+      const w = window as unknown as { conductorDesktop: unknown; e2eSets: object[]; e2eRestarts: number; e2eAllow: (dir: string) => void; e2eElsewhere: (p: object) => void }
       w.e2eSets = []
       w.e2eRestarts = 0
       // A folder allowed outside the page (the Launch agent dialog's press): the app keeps it and tells the page (UX3 R62).
@@ -968,6 +968,14 @@ async function standIn(page: Page, state: E2EState, platform: Platform, server?:
       w.e2eAllow = (dir: string) => {
         settings.allowedRoots = [...settings.allowedRoots, dir]
         for (const cb of told) cb()
+      }
+      // A setting saved from another window, which this page is not told of; from then on the app refuses, as desktop/src/save.ts
+      // does, a save that would restart the server though the page said it does not (mayRestart false).
+      let strict = false
+      const restartKeys = ['dataDir', 'allowedRoots', 'defaultCwd', 'yolo', 'reach', 'wslDistro', 'wslWindowsHome', 'switchyardEnabled', 'switchyardServer', 'switchyardToken', 'switchyardName']
+      w.e2eElsewhere = (p: object) => {
+        strict = true
+        Object.assign(settings, p)
       }
       w.conductorDesktop = {
         version: 'e2e',
@@ -978,6 +986,11 @@ async function standIn(page: Page, state: E2EState, platform: Platform, server?:
           get: async () => ({ ...settings }),
           set: async (p: object) => {
             w.e2eSets.push(p)
+            const sent = p as Record<string, unknown>
+            const now = settings as Record<string, unknown>
+            if (strict && sent.mayRestart === false && restartKeys.some((k) => k in sent && JSON.stringify(sent[k]) !== JSON.stringify(now[k]))) {
+              throw new Error('the settings were changed elsewhere since this form was read')
+            }
             return Object.assign(settings, p)
           },
         },
@@ -1631,6 +1644,33 @@ test("Discard puts back the app's fields and Brakeman's; a refused save says why
   } finally {
     await putBack(api, start)
   }
+})
+
+// A save the page did not know restarts the server (a setting saved from another window since it read them) is refused by the app with
+// nothing changed; the page reads the settings again, every edit kept, and the next Save is what it says.
+test('a Save that would restart the server unasked is refused, and the page reads the settings again for the next Save', async ({ page, state }) => {
+  await standIn(page, state, 'linux')
+  await page.goto('/settings')
+  await settled(page, 'linux')
+  const bar = page.locator('[data-settings-save-bar]')
+  const save = page.locator('[data-save-settings]')
+  await page.evaluate(() => (window as unknown as { e2eElsewhere: (p: object) => void }).e2eElsewhere({ yolo: true }))
+  await page.locator('[data-tray-switch]').click()
+  await expect(save).toHaveText('Save')
+  await save.click()
+  await expect(bar.locator('[data-settings-error]')).toHaveText('the settings were changed elsewhere since this form was read')
+  // Read again: Yolo as it was saved elsewhere, the edit kept, and Save still says it restarts nothing.
+  await expect(page.locator('[data-yolo-switch]')).toHaveAttribute('aria-checked', 'true')
+  await expect(page.locator('[data-tray-switch]')).toHaveAttribute('aria-checked', 'false')
+  await expect(save).toHaveText('Save')
+  await save.click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  await expect(bar.locator('[data-settings-error]')).toHaveCount(0)
+  const sets = await page.evaluate(() => (window as unknown as { e2eSets: Array<Record<string, unknown>> }).e2eSets)
+  expect(sets.map((x) => ({ yolo: x.yolo, closeToTray: x.closeToTray, mayRestart: x.mayRestart, shownRoots: x.shownRoots }))).toEqual([
+    { yolo: false, closeToTray: false, mayRestart: false, shownRoots: [state.root] },
+    { yolo: true, closeToTray: false, mayRestart: false, shownRoots: [state.root] },
+  ])
 })
 
 // A save that restarts the server while agents run asks first, in the bar (UX3 R56): Keep editing keeps every edit, Escape too, a double

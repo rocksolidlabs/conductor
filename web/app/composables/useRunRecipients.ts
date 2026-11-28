@@ -17,11 +17,11 @@ interface Kept {
 export function useRunRecipients(runId: Ref<string> | ComputedRef<string>) {
   const kept = useState<Record<string, Kept>>('runRecipients', () => ({}))
   let tick = 0
-  function entry(): Kept {
-    return kept.value[runId.value] ?? { pick: null, text: '', used: 0 }
+  function entry(id = runId.value): Kept {
+    return kept.value[id] ?? { pick: null, text: '', used: 0 }
   }
-  function put(patch: Partial<Omit<Kept, 'used'>>) {
-    const next = { ...kept.value, [runId.value]: { ...entry(), ...patch, used: Date.now() + tick++ / 1000 } }
+  function put(patch: Partial<Omit<Kept, 'used'>>, id = runId.value) {
+    const next = { ...kept.value, [id]: { ...entry(id), ...patch, used: Date.now() + tick++ / 1000 } }
     const ids = Object.keys(next)
     if (ids.length > RUN_RECIPIENTS_MAX) {
       ids.sort((a, b) => next[a]!.used - next[b]!.used)
@@ -37,5 +37,9 @@ export function useRunRecipients(runId: Ref<string> | ComputedRef<string>) {
     get: () => entry().text,
     set: (t) => put({ text: t }),
   })
-  return { pick, text }
+  /** A line sent from run's bar was taken: its kept line goes only while it is still that line, never one begun since. */
+  function sentLine(run: string, line: string) {
+    if (kept.value[run]?.text === line) put({ text: '' }, run)
+  }
+  return { pick, text, sentLine }
 }
