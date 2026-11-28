@@ -96,6 +96,17 @@ var errMakeItYourself = &repoError{msgMakeItYourself}
 // signing are found wherever they keep them.
 var personSettings = []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "XDG_CONFIG_HOME"}
 
+// checkSettings is what a look at a folder for a launch reads of the
+// person's git settings from the server's environment: where the settings
+// files are (personSettings) and the settings given by environment
+// (settingsByEnvironment), as the person's own git reads them, so that the
+// folder's check, the judgement before a first commit and the launch's
+// own check (repoState) judge by the settings the commit is made with.
+// Their own -c settings win over these.
+func checkSettings() map[string]string {
+	return withEnv(fromServer(personSettings), settingsByEnvironment())
+}
+
 // fromServer is the server's own values of names, those it has.
 func fromServer(names []string) map[string]string {
 	out := map[string]string{}
@@ -362,7 +373,7 @@ func EnsureFirstCommit(ctx context.Context, in FirstCommitIn) (FirstCommit, erro
 	defer dir.Close()
 	f := &firstCommitter{in: in, wait: cmp.Or(in.Wait, FirstCommitWait)}
 	f.commitWait = cmp.Or(in.CommitWait, f.wait)
-	env := withEnv(fromServer(personSettings), in.GitEnv)
+	env := withEnv(checkSettings(), in.GitEnv)
 	look := gitAt{a: gitcli.Alone{Dir: dir, Path: in.Path, Env: env}, wait: f.wait}
 	// The person's own git: what the server's environment gives it, as
 	// gitEnvironment decides each variable git documents.

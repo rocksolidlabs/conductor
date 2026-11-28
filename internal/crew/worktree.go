@@ -89,9 +89,10 @@ const msgCanWorktree = "a git repository with a commit: a crew with worktrees ca
 const msgFirstCommit = "no commit yet: the operator's launch makes the folder's first commit"
 
 // repoState makes the checks CheckRepo makes of dir (readFolderState, in
-// dir by its path, with the locations of the person's git settings the
-// server's environment holds, personSettings, as a first commit's own
-// gits have them): whether dir is in a git working tree, and its top, and
+// dir by its path, with the person's git settings the server's
+// environment holds, checkSettings: where the settings files are and the
+// settings given by environment, as a first commit's own gits have them):
+// whether dir is in a git working tree, and its top, and
 // whether HEAD names a commit to branch from. HEAD is read by its name
 // alone, without reading an object, so that no look at a folder makes git
 // fetch one (a partial clone's missing object); a launch reads the commit
@@ -109,7 +110,7 @@ func repoState(ctx context.Context, dir string) (st State, refusal, err error) {
 // repoStateIn is repoState with env over git's environment: the tests' way
 // to a git that would fetch a missing object (GIT_NO_LAZY_FETCH=0).
 func repoStateIn(ctx context.Context, dir string, env map[string]string) (st State, refusal, err error) {
-	return readFolderState(ctx, gitAt{a: gitcli.Alone{Path: dir, Env: withEnv(fromServer(personSettings), env)}})
+	return readFolderState(ctx, gitAt{a: gitcli.Alone{Path: dir, Env: withEnv(checkSettings(), env)}})
 }
 
 // headError is git's own failure reading a working directory's HEAD (a
@@ -149,7 +150,7 @@ func gitStateIn(ctx context.Context, dir string, env map[string]string) (State, 
 		return State{}, err
 	}
 	// The locations of the person's settings, as the press's gits have them.
-	g := gitAt{a: gitcli.Alone{Path: dir, Env: withEnv(fromServer(personSettings), env)}}
+	g := gitAt{a: gitcli.Alone{Path: dir, Env: withEnv(checkSettings(), env)}}
 	st, isNew, refusal, err := judgeFolder(ctx, g, func(name string) (fs.FileInfo, error) {
 		return os.Lstat(filepath.Join(dir, name))
 	}, dir)
@@ -402,6 +403,15 @@ func headCommit(ctx context.Context, dir string) (string, error) {
 
 // git runs git for the crews (gitcli.Run: argv, the C locale, no program the repository's configuration names, the line that
 // says why on failure).
+//
+// It is gitcli.Run, as every git Conductor runs in a run's repository and
+// its worktrees: the environment every child of Conductor gets (HOME, so
+// the person's ~/.gitconfig, not the server's GIT_CONFIG_* variables),
+// with gitcli's safe settings. The looks that judge a folder for a launch
+// (repoState, GitState, the first commit's judgement) read the person's
+// settings by environment too (checkSettings); this one is the launch's
+// work in a repository already judged, and its environment is gitcli's,
+// for every caller alike.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return gitcli.Run(ctx, dir, args...)
 }

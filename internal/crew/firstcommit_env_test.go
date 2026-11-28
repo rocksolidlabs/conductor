@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/rocksolidlabs/conductor/internal/gitcli"
 )
 
 // documentedFor is the git the documented list below was written for, and
@@ -236,5 +238,94 @@ func TestABareRepositoryInsideTheFolderIsAddedAsGitAddsIt(t *testing.T) {
 	got := committed(t, dir)
 	if !slices.Equal(got, want) || !slices.Contains(got, "vendor/cache.git/HEAD") {
 		t.Fatalf("committed %v, by hand %v", got, want)
+	}
+}
+
+// Beside git's own, the variables git, or what it starts for an init, an
+// add or a commit, reads from the environment are each decided.
+func TestEveryOtherVariableGitReadsIsDecided(t *testing.T) {
+	for _, name := range []string{"EMAIL", "USER", "LOGNAME", "USERNAME", "HOME", "XDG_CONFIG_HOME", "TZ", "TMPDIR", "VISUAL", "EDITOR", "PAGER",
+		"LANG", "LC_ALL", "LC_CTYPE", "GNUPGHOME", "GPG_TTY", "GPG_AGENT_INFO", "SSH_AUTH_SOCK", "SSH_ASKPASS", "DISPLAY", "WAYLAND_DISPLAY", "PATH", "SHELL"} {
+		if !decided(name) {
+			t.Errorf("%s is not decided", name)
+		}
+	}
+}
+
+// The address git takes from EMAIL when user.email is not set is the
+// commit's, for the author and the committer, as the person's git gives
+// them.
+func TestTheAddressGitTakesFromEMAILIsTheCommits(t *testing.T) {
+	dir, in := project(t, "[user]\n\tname = Ada\n[commit]\n\tgpgSign = false\n")
+	t.Setenv("EMAIL", "ada@example.com")
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	mustFirstCommit(t, in)
+	if got := gitOf(t, dir, "log", "-1", "--format=%an <%ae>|%cn <%ce>"); got != "Ada <ada@example.com>|Ada <ada@example.com>" {
+		t.Fatalf("the commit is %q", got)
+	}
+}
+
+// The looks before a first commit read the settings the person gave by
+// environment, as the commit does: a repository with no commit that git
+// takes for another user's (GIT_TEST_ASSUME_DIFFERENT_OWNER, git's own
+// knob for this, honoured by the git here), allowed by a safe.directory
+// given only by environment, is answered by the folder's check as a first
+// commit to make, the press makes it, and the launch's check after finds
+// it; without the exception, the check and the press refuse it alike.
+func TestTheChecksReadTheSettingsByEnvironmentAsThePressDoes(t *testing.T) {
+	t.Run("allowed by environment", func(t *testing.T) {
+		dir, in := project(t, ada)
+		other := map[string]string{"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": in.GitEnv["GIT_CONFIG_GLOBAL"]}
+		gitOf(t, dir, "init", "-q")
+		writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+		for k, v := range map[string]string{"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"} {
+			t.Setenv(k, v)
+		}
+		in.GitEnv["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1"
+		if st, err := gitStateIn(t.Context(), dir, other); err != nil || st.Message != msgFirstCommit {
+			t.Fatalf("the check: %+v %v", st, err)
+		}
+		mustFirstCommit(t, in)
+		if _, refusal, err := repoStateIn(t.Context(), dir, other); err != nil || refusal != nil {
+			t.Fatalf("the launch's check: %v %v", refusal, err)
+		}
+	})
+	t.Run("not allowed", func(t *testing.T) {
+		dir, in := project(t, ada)
+		other := map[string]string{"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": in.GitEnv["GIT_CONFIG_GLOBAL"]}
+		gitOf(t, dir, "init", "-q")
+		in.GitEnv["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1"
+		st, err := gitStateIn(t.Context(), dir, other)
+		if err != nil || !strings.Contains(st.Message, "dubious ownership") {
+			t.Fatalf("the check: %+v %v", st, err)
+		}
+		fc, err := EnsureFirstCommit(t.Context(), in)
+		if err == nil || fc.Made || err.Error() != st.Message {
+			t.Fatalf("the press said %v, the check %q", err, st.Message)
+		}
+	})
+}
+
+// The looks' own settings win over the person's settings by environment:
+// a hooks path and a transport allowed by environment change nothing of a
+// look's git (core.hooksPath stays Conductor's, a transport is refused).
+func TestTheChecksOwnSettingsWinOverSettingsByEnvironment(t *testing.T) {
+	dir, _ := project(t, ada)
+	gitOf(t, dir, "init", "-q")
+	mirror := t.TempDir()
+	gitOf(t, mirror, "init", "-q", "--bare")
+	for k, v := range map[string]string{"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": t.TempDir(),
+		"GIT_CONFIG_KEY_1": "protocol.allow", "GIT_CONFIG_VALUE_1": "always"} {
+		t.Setenv(k, v)
+	}
+	look := gitAt{a: gitcli.Alone{Path: dir, Env: withEnv(checkSettings(), map[string]string{"GIT_CONFIG_NOSYSTEM": "1"})}}
+	if got, err := look.run(t.Context(), "config", "--get", "core.hooksPath"); err != nil || strings.TrimSpace(got) != os.DevNull {
+		t.Fatalf("core.hooksPath is %q (%v)", got, err)
+	}
+	if _, err := look.run(t.Context(), "ls-remote", mirror); err == nil {
+		t.Fatal("a transport allowed by environment was taken")
+	}
+	if got := checkSettings()["GIT_CONFIG_COUNT"]; got != "2" {
+		t.Fatalf("the check's settings by environment: %q", got)
 	}
 }
