@@ -756,8 +756,9 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   a ticket's plan, in a folder with no commit yet, Conductor makes the
   repository and the first commit with your own git, in the folder, as you
   would by hand: `git init` when there is no repository yet, `git add -A`,
-  `git commit` (an empty folder gets an empty commit; a repository inside
-  the folder is left as it is). Your settings, templates, default branch,
+  `git commit` (an empty folder gets an empty commit; a folder inside it
+  that is a repository of its own, with a `.git` of its own, is left as it
+  is, and everything else is added as git adds it). Your settings, templates, default branch,
   name, signing, hooks, filters and ignore files apply as they do for you;
   when your git has no name for you at all, that one commit is made as
   `Conductor <conductor@noreply.invalid>`, nothing written to your

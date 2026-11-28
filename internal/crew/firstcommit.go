@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +26,8 @@ import (
 // identity, signing, hooks, filters, attributes and excludes all apply as
 // git applies them there, because it is that folder's repository. Where
 // their git has no identity at all, the commit alone is given Conductor's
-// (gitIdentity); a repository nested in the folder is left as it is.
+// (gitIdentity); a folder inside it that is a repository of its own, with
+// a .git of its own, is left as it is.
 //
 // What Conductor trusts: its git in a project's folder trusts that folder,
 // as the person's own git does. A program that can write in the folder
@@ -95,52 +95,6 @@ var errMakeItYourself = &repoError{msgMakeItYourself}
 // comes through for every child already. With them the person's name and
 // signing are found wherever they keep them.
 var personSettings = []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "XDG_CONFIG_HOME"}
-
-// personGit are the variables of the server's own environment the
-// person's git takes as their settings, handed to the git that makes the
-// first commit (init, the add, the commit and the questions of its
-// identity) beside personSettings: the settings given by environment,
-// GIT_CONFIG_COUNT and each GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>
-// below it (personConfig), and an identity given by environment,
-// GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and
-// GIT_COMMITTER_EMAIL. Not GIT_CONFIG_PARAMETERS, which git documents as
-// its own way of handing -c to the gits it starts, not a person's
-// setting, nor the author's and committer's dates, which would stamp
-// every first commit with one time. Never a variable that says where the
-// repository is (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE,
-// GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_COMMON_DIR,
-// GIT_NAMESPACE, GIT_CEILING_DIRECTORIES): the folder alone says that.
-var personGit = []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"}
-
-// maxConfigCount bounds the settings given by environment that are handed
-// on: git reads none past GIT_CONFIG_COUNT, and a count past this is
-// handed on as none.
-const maxConfigCount = 1000
-
-// personConfig is the server's GIT_CONFIG_COUNT and the keys and values
-// below it, as the person's git reads them; nothing when the count is not
-// one git takes.
-func personConfig() map[string]string {
-	out := map[string]string{}
-	v, ok := os.LookupEnv("GIT_CONFIG_COUNT")
-	if !ok {
-		return out
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n < 0 || n > maxConfigCount {
-		return out
-	}
-	out["GIT_CONFIG_COUNT"] = v
-	for i := range n {
-		for _, part := range []string{"KEY", "VALUE"} {
-			name := "GIT_CONFIG_" + part + "_" + strconv.Itoa(i)
-			if val, ok := os.LookupEnv(name); ok {
-				out[name] = val
-			}
-		}
-	}
-	return out
-}
 
 // fromServer is the server's own values of names, those it has.
 func fromServer(names []string) map[string]string {
@@ -410,7 +364,9 @@ func EnsureFirstCommit(ctx context.Context, in FirstCommitIn) (FirstCommit, erro
 	f.commitWait = cmp.Or(in.CommitWait, f.wait)
 	env := withEnv(fromServer(personSettings), in.GitEnv)
 	look := gitAt{a: gitcli.Alone{Dir: dir, Path: in.Path, Env: env}, wait: f.wait}
-	person := withEnv(withEnv(withEnv(fromServer(personSettings), personConfig()), fromServer(personGit)), in.GitEnv)
+	// The person's own git: what the server's environment gives it, as
+	// gitEnvironment decides each variable git documents.
+	person := withEnv(withEnv(fromServer(personSettings), personEnvironment()), in.GitEnv)
 	f.g = gitAt{a: gitcli.Alone{Dir: dir, Path: in.Path, Env: person, Person: true}, wait: f.wait}
 	firstCommitMu.Lock()
 	defer firstCommitMu.Unlock()
@@ -555,8 +511,11 @@ func gitIdentity(ctx context.Context, g gitAt) (map[string]string, error) {
 }
 
 // pathspecs are what a first commit takes of the folder: all of it but
-// Conductor's own .conductor/ at any depth and each repository nested in it
-// (left as it is, untracked).
+// Conductor's own .conductor/ at any depth and each folder inside it that
+// is a repository of its own, with a .git of its own (left as it is,
+// untracked). Everything else is added as git adds it: a bare repository
+// inside the folder (HEAD, objects, refs, no .git) is no repository git
+// sees there, and its files go in, as by hand.
 func pathspecs(nested []string) []string {
 	out := []string{".", ":(exclude,glob)**/.conductor", ":(exclude,glob)**/.conductor/**"}
 	for _, n := range nested {
