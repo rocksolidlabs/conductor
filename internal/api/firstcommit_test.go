@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/rocksolidlabs/conductor/ext"
-	"github.com/rocksolidlabs/conductor/internal/config"
 	"github.com/rocksolidlabs/conductor/internal/crew"
 	"github.com/rocksolidlabs/conductor/internal/dispatch"
 	"github.com/rocksolidlabs/conductor/internal/session"
@@ -29,11 +28,16 @@ import (
 
 // newFolder is an empty folder under the server's allowed root, no
 // repository yet, for a server whose first commits read no system
-// configuration.
+// configuration and the test HOME's global one, which names the person
+// (the person's own git makes the commit, and refuses one with no name).
 func newFolder(t *testing.T, p *planTest, name string) string {
 	t.Helper()
 	// The first commit's gits read no system configuration of the machine's.
 	p.srv.firstCommitEnv.Store(&map[string]string{"GIT_CONFIG_NOSYSTEM": "1"})
+	settings := filepath.Join(os.Getenv("HOME"), ".gitconfig")
+	if err := os.WriteFile(settings, []byte("[user]\n\tname = Ada\n\temail = ada@example.com\n[commit]\n\tgpgSign = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(realRoot(t, p.root), name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -243,48 +247,4 @@ func TestNoOtherWayMakesAFirstCommit(t *testing.T) {
 	}
 	noGit(t, outside, "a proposal outside the roots")
 	noGit(t, fresh, "a proposal outside the roots")
-}
-
-// A first commit is built in the data directory's first-commit folder,
-// made 0700 and left empty, the data directory inside the folder agents
-// may use as the app's defaults put it (both under the home folder); with
-// no data directory none is made and the launch says so.
-func TestAFirstCommitIsBuiltInTheDataDirectory(t *testing.T) {
-	launchIn := func(t *testing.T, p *planTest, name string, status int) string {
-		t.Helper()
-		fresh := newFolder(t, p, name)
-		c := p.saveCrew(t, crew.Crew{Name: "Pair", Cwd: fresh, Where: crew.WhereServer, Isolation: crew.IsolationWorktree,
-			Members: []crew.Member{{Name: "lead", AgentID: "ready-cat", Start: crew.Start{When: crew.StartImmediately}}}})
-		resp, out := p.do("POST", "/api/crews/"+c.ID+"/launch", adminToken, nil)
-		if resp.StatusCode != status {
-			t.Fatalf("the launch: %d %v", resp.StatusCode, out)
-		}
-		return fresh
-	}
-
-	p := newPlanTest(t, func(cfg *config.Config) {
-		cfg.DataDir = filepath.Join(cfg.AllowedRoots[0], ".conductor-data")
-	}, readyCat)
-	srv := p.srv
-	t.Cleanup(func() { stopEveryRun(srv) })
-	if srv.cfg.DataDirOverlap() == "" {
-		t.Fatal("the data directory is not under the allowed root")
-	}
-	fresh := launchIn(t, p, "new-app", http.StatusCreated)
-	if !crew.IsFirstCommit(context.Background(), fresh, headOf(t, fresh)) {
-		t.Fatal("no first commit")
-	}
-	place := filepath.Join(srv.cfg.DataDir, "first-commit")
-	fi, err := os.Lstat(place)
-	if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
-		t.Fatalf("the place: %v %v", fi, err)
-	}
-	if entries, err := os.ReadDir(place); err != nil || len(entries) != 0 {
-		t.Fatalf("the place holds %v (%v)", entries, err)
-	}
-	none := *srv.cfg
-	none.DataDir = ""
-	if got := (&Server{cfg: &none}).firstCommitPlace(); got != "" {
-		t.Fatalf("a place with no data directory: %q", got)
-	}
 }

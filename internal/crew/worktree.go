@@ -82,7 +82,8 @@ type State struct {
 // msgCanWorktree is State.Message when worktrees can be made.
 const msgCanWorktree = "a git repository with a commit: a crew with worktrees can launch here"
 
-// msgFirstCommit is State.Message for a new folder (judgeFolder): the
+// msgFirstCommit is State.Message for a folder that gets a first commit
+// (judgeFolder): the
 // operator's launch makes its first commit there (EnsureFirstCommit), so
 // the check refuses nothing.
 const msgFirstCommit = "no commit yet: the operator's launch makes the folder's first commit"
@@ -128,12 +129,12 @@ func (e *headError) Unwrap() error { return e.err }
 // (as repoState and CheckRepo), and whether its .conductor or
 // .conductor/worktrees is a symbolic link (checkWorktreesDir), which the
 // launch refuses first. Message is the launch's refusal of dir, or says that
-// worktrees can be made there, or, for a new folder, that the operator's
-// launch makes its first commit (msgFirstCommit), by the judgement the
-// first commit itself makes (judgeFolder); any other folder with no commit
-// is refused in its sentence (errMakeItYourself), as the press refuses it.
-// The check makes nothing and runs no git but rev-parse's reads under
-// gitcli's safe configuration. A directory git refuses for
+// worktrees can be made there, or, for a folder that gets a first commit,
+// that the operator's launch makes it (msgFirstCommit), by the judgement
+// the first commit itself makes (judgeFolder); any other folder with no
+// commit is refused in its sentence (errMakeItYourself), as the press
+// refuses it. The check makes nothing and runs no git but reads
+// (rev-parse, ls-files, for-each-ref) under gitcli's safe configuration. A directory git refuses for
 // another reason (dubious ownership, permissions) is InRepo false with
 // git's message, and one whose HEAD git cannot read is InRepo, without a
 // commit, with git's message. The error is ErrNoGit when git is not on

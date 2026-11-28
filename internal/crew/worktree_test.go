@@ -283,8 +283,9 @@ func TestClassifyRevParsePassesGitsMessageOn(t *testing.T) {
 }
 
 // GitState answers in one call what a launch with worktrees checks: in a
-// repository with a commit (from its top or below it), in one without, or in
-// no repository, each with the words the launch's refusal would use.
+// repository with a commit (from its top or below it), in one without
+// (nothing staged, something staged), or in no repository, each with the
+// words the launch's refusal would use.
 func TestGitStateReportsRepoCommitAndPlain(t *testing.T) {
 	repo := newRepo(t)
 	st, err := GitState(t.Context(), repo)
@@ -303,10 +304,18 @@ func TestGitStateReportsRepoCommitAndPlain(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGit(t, empty, "init", "-q")
-	if st, err := GitState(t.Context(), empty); err != nil || !st.InRepo || st.Toplevel != empty || st.HasCommit || st.Message != msgMakeItYourself {
+	if st, err := GitState(t.Context(), empty); err != nil || !st.InRepo || st.Toplevel != empty || st.HasCommit || st.Message != msgFirstCommit {
 		t.Fatalf("no commit: %+v %v", st, err)
 	}
-	// A new folder is no refusal: the operator's launch makes its first commit; a repository with no commit is refused.
+	if err := os.WriteFile(filepath.Join(empty, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, empty, "add", "a.txt")
+	if st, err := GitState(t.Context(), empty); err != nil || !st.InRepo || st.HasCommit || st.Message != msgMakeItYourself {
+		t.Fatalf("no commit, something staged: %+v %v", st, err)
+	}
+	// A new folder is no refusal: the operator's launch makes its first commit; so is a repository with no commit and nothing
+	// staged; one with something staged is refused.
 	if st, err := GitState(t.Context(), t.TempDir()); err != nil || st.InRepo || st.HasCommit || st.Message != msgFirstCommit {
 		t.Fatalf("plain: %+v %v", st, err)
 	}

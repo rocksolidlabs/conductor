@@ -20,26 +20,24 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 )
 
-// A new project's first commit (issue 1179, firstcommit.go): the one
-// situation it is made in, a new folder, what goes in, whose name and
-// signature are on it, what is never run, and that every other folder is
-// left exactly as it was. Each
-// test has a HOME of its own (t.Setenv) and keeps git's system
-// configuration out (FirstCommitIn.GitEnv, and gitOf's environment), so
-// none runs in parallel; the test repositories do no maintenance of their
-// own.
+// A new project's first commit (issue 1179, firstcommit.go), made by the
+// person's own git in the folder as by hand: when it is made and when it
+// is refused, and that the person's settings, hooks, filters and signing
+// all apply. Each test has a HOME of its own (t.Setenv) and keeps git's
+// system configuration out (FirstCommitIn.GitEnv, and gitOf's
+// environment), so none runs in parallel.
+
+// ada is a global configuration with an identity and signing off.
+const ada = "[user]\n\tname = Ada\n\temail = ada@example.com\n[commit]\n\tgpgSign = false\n"
 
 // project is an empty folder for a first commit under a HOME of the
 // test's own whose only git configuration is config, and what
 // EnsureFirstCommit is handed for it: the folder opened. It skips without
-// git, and where no first commit is built (firstCommitHere).
+// git.
 func project(t *testing.T, config string) (dir string, in FirstCommitIn) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
-	}
-	if !firstCommitHere {
-		t.Skip("no first commit is built on this system")
 	}
 	home := homeOf(t, config)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -64,8 +62,7 @@ func homeOf(t *testing.T, config string) string {
 }
 
 // opened is what EnsureFirstCommit is handed for dir: the folder opened,
-// a place of the server's own not yet made, git's system configuration out
-// and its global one home's.
+// git's system configuration out and its global one home's.
 func opened(t *testing.T, dir, home string) FirstCommitIn {
 	t.Helper()
 	root, err := os.OpenRoot(dir)
@@ -73,7 +70,7 @@ func opened(t *testing.T, dir, home string) FirstCommitIn {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
-	return FirstCommitIn{Folder: root, Path: dir, Place: filepath.Join(t.TempDir(), "first-commit"), GitEnv: map[string]string{
+	return FirstCommitIn{Folder: root, Path: dir, GitEnv: map[string]string{
 		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": filepath.Join(home, ".gitconfig"),
 	}}
 }
@@ -197,74 +194,6 @@ func clean(t *testing.T, dir string) {
 	}
 }
 
-// (A) An empty folder gets a repository on main and an empty first
-// commit, in Conductor's name where the person configured none, with its
-// one-line message; no git settings are written anywhere, and nothing of
-// Conductor's is left beside it.
-func TestAnEmptyFolderGetsAnEmptyFirstCommit(t *testing.T) {
-	dir, in := project(t, "")
-	fc := mustFirstCommit(t, in)
-	if !fc.Init || fc.Top != dir {
-		t.Fatalf("made %+v", fc)
-	}
-	if got := committed(t, dir); got != nil {
-		t.Fatalf("an empty folder's commit holds %v", got)
-	}
-	if b := gitOf(t, dir, "symbolic-ref", "--short", "HEAD"); b != "main" {
-		t.Fatalf("the first branch is %q", b)
-	}
-	if got := gitOf(t, dir, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%B"); got != "Conductor <conductor@noreply.invalid>|Conductor <conductor@noreply.invalid>|"+FirstCommitMessage {
-		t.Fatalf("the commit: %q", got)
-	}
-	if !IsFirstCommit(t.Context(), dir, fc.Commit) {
-		t.Fatal("not known as Conductor's first commit")
-	}
-	noEntry(t, filepath.Join(os.Getenv("HOME"), ".gitconfig"))
-	if cfg := gitOf(t, dir, "config", "--local", "--list"); strings.Contains(cfg, "user.") || strings.Contains(cfg, "worktree") {
-		t.Fatalf("the repository's settings hold more than git init writes:\n%s", cfg)
-	}
-	noEntry(t, filepath.Join(dir, ".conductor"))
-}
-
-// (A) The folder's files go in as its ignore file leaves them, never
-// Conductor's own .conductor/ at any depth, even one the ignore file
-// takes back in; the person's own git name is on it, a configured first
-// branch is used, and the index is the commit's.
-func TestAFolderWithFilesGetsThemCommittedAsItsIgnoreFileSays(t *testing.T) {
-	cfg := "[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = trunk\n"
-	dir, in := project(t, cfg)
-	writeFile(t, filepath.Join(dir, ".gitignore"), "secret.txt\nbuild/\n!.conductor/\n")
-	writeFile(t, filepath.Join(dir, "main.go"), "package main\n")
-	writeFile(t, filepath.Join(dir, "secret.txt"), "key\n")
-	for _, d := range []string{"build", "pkg", filepath.Join(".conductor", "worktrees"), filepath.Join("pkg", ".conductor")} {
-		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeFile(t, filepath.Join(dir, "build", "out"), "x")
-	writeFile(t, filepath.Join(dir, "pkg", "a.go"), "package pkg\n")
-	writeFile(t, filepath.Join(dir, ".conductor", "worktrees", "note"), "x")
-	writeFile(t, filepath.Join(dir, "pkg", ".conductor", "note"), "x")
-	mustFirstCommit(t, in)
-	if got, want := committed(t, dir), []string{".gitignore", "main.go", "pkg/a.go"}; !slices.Equal(got, want) {
-		t.Fatalf("committed %v, want %v", got, want)
-	}
-	if got := gitOf(t, dir, "log", "-1", "--format=%an <%ae>"); got != "Ada <ada@example.com>" {
-		t.Fatalf("author %q", got)
-	}
-	if b := gitOf(t, dir, "symbolic-ref", "--short", "HEAD"); b != "trunk" {
-		t.Fatalf("the first branch is %q", b)
-	}
-	if b, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".gitconfig")); err != nil || string(b) != cfg {
-		t.Fatalf("the person's settings changed: %q %v", b, err)
-	}
-	clean(t, dir)
-	// .conductor/ was there: it stays, and only Conductor's own folder in it went.
-	if entries, _ := os.ReadDir(filepath.Join(dir, ".conductor")); len(entries) != 1 || entries[0].Name() != "worktrees" {
-		t.Fatalf(".conductor holds %v", entries)
-	}
-}
-
 // (A) A folder with anything named .git that git does not read as a
 // repository is no new folder: a .git file, a .git link to a folder
 // elsewhere (no repository, or one), a .git folder with an empty HEAD, one
@@ -335,81 +264,6 @@ func TestAGitThatIsNoRepositoryIsRefusedAndLeftAsItWas(t *testing.T) {
 	}
 }
 
-// (A) Something put at .git between the judgement and the rename (a
-// folder, an empty one too, a file, a link) is kept as it is; the first
-// commit is refused, and Conductor's repository is removed.
-func TestSomethingPutAtGitBeforeTheRenameIsKept(t *testing.T) {
-	for _, theirs := range []string{"a folder", "an empty folder", "a file", "a link"} {
-		t.Run(theirs, func(t *testing.T) {
-			dir, in := project(t, "")
-			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-			elsewhere := t.TempDir()
-			in.hold = func(step string) {
-				if step != "rename" {
-					return
-				}
-				at := filepath.Join(dir, ".git")
-				switch theirs {
-				case "a folder":
-					if err := os.Mkdir(at, 0o755); err != nil {
-						t.Error(err)
-					}
-					writeFile(t, filepath.Join(at, "theirs"), "t\n")
-				case "an empty folder":
-					if err := os.Mkdir(at, 0o755); err != nil {
-						t.Error(err)
-					}
-				case "a file":
-					writeFile(t, at, "gitdir: theirs\n")
-				case "a link":
-					if err := os.Symlink(elsewhere, at); err != nil {
-						t.Error(err)
-					}
-				}
-			}
-			refused(t, in, msgMakeItYourself)
-			if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
-				t.Fatalf("theirs went: %v", err)
-			} else if theirs == "an empty folder" {
-				if entries, _ := os.ReadDir(filepath.Join(dir, ".git")); !fi.IsDir() || len(entries) != 0 {
-					t.Fatalf("their empty folder was replaced: %v", entries)
-				}
-			}
-			if theirs == "a folder" {
-				if b, err := os.ReadFile(filepath.Join(dir, ".git", "theirs")); err != nil || string(b) != "t\n" {
-					t.Fatalf("their folder changed: %q %v", b, err)
-				}
-			}
-			noEntry(t, filepath.Join(dir, ".conductor"))
-		})
-	}
-}
-
-// (A) A commit that fails after the repository was built aside (a signer
-// of the person's that refuses) leaves the folder as it was; an earlier
-// attempt's folder under .conductor/ is removed by the next.
-func TestAFailureAfterTheBuildAsideLeavesTheFolderAsItWas(t *testing.T) {
-	dir, in := project(t, "[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = false\n")
-	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-	before := folderListing(t, dir)
-	refused(t, in, "first commit could not be made")
-	if after := folderListing(t, dir); after != before {
-		t.Fatalf("the folder changed:\n%s\nwas\n%s", after, before)
-	}
-
-	again, in := project(t, "")
-	stale := filepath.Join(again, ".conductor", asidePrefix+"0011223344556677")
-	if err := os.MkdirAll(filepath.Join(stale, "objects"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// A lock left with no folder: a stop between the lock's make and the folder's.
-	lone := filepath.Join(again, ".conductor", asidePrefix+"8899aabbccddeeff"+asideLock)
-	writeFile(t, lone, "")
-	mustFirstCommit(t, in)
-	noEntry(t, stale)
-	noEntry(t, lone)
-}
-
 // A home folder and a file system's root are never committed by Conductor.
 func TestTheHomeFolderAndARootAreNeverCommitted(t *testing.T) {
 	_, _ = project(t, "")
@@ -425,7 +279,7 @@ func TestTheHomeFolderAndARootAreNeverCommitted(t *testing.T) {
 // Two at once in one new folder make one first commit; one made already is
 // found and nothing more is made.
 func TestTwoAtOnceMakeOneFirstCommit(t *testing.T) {
-	dir, in := project(t, "")
+	dir, in := project(t, ada)
 	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
 	var wg sync.WaitGroup
 	got := make([]FirstCommit, 2)
@@ -549,276 +403,6 @@ func TestTheJudgementDoesNotDependOnGitsWords(t *testing.T) {
 	}
 }
 
-// A repository nested in the new folder is left out, never added as a link.
-func TestANestedRepositoryIsLeftOut(t *testing.T) {
-	dir, in := project(t, "")
-	inner := filepath.Join(dir, "vendor", "lib")
-	if err := os.MkdirAll(inner, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	gitOf(t, inner, "init", "-q")
-	writeFile(t, filepath.Join(inner, "lib.go"), "package lib\n")
-	gitOf(t, inner, "add", "-A")
-	personCommits(t, inner, "lib")
-	writeFile(t, filepath.Join(dir, "main.go"), "package main\n")
-	mustFirstCommit(t, in)
-	if got := committed(t, dir); !slices.Equal(got, []string{"main.go"}) {
-		t.Fatalf("committed %v", got)
-	}
-	if links := gitOf(t, dir, "ls-files", "-s"); strings.Contains(links, "160000") {
-		t.Fatalf("a nested repository was added as a link:\n%s", links)
-	}
-}
-
-// A repository with no commit is no new folder, whatever it holds and
-// whatever its settings: one just started, one with files staged, one
-// whose .git names a common directory elsewhere (by a relative path and
-// an absolute one), one with links inside its .git, one with references
-// but no commit on its branch, and a folder below such a repository's
-// top. Each is refused in the sentence, at the folder's check and at the
-// press, no program its settings name is run, and the folder, its .git
-// whole and what a link points to are byte for byte as they were.
-func TestARepositoryWithNoCommitIsRefusedAndLeftAsItWas(t *testing.T) {
-	program, mark := marker(t)
-	signer := "[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = " + program + "\n"
-	appendTo := func(t *testing.T, path, text string) {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeFile(t, path, string(b)+text)
-	}
-	cases := []struct {
-		name string
-		make func(t *testing.T, dir, elsewhere string) (judged string)
-	}{
-		{"just started", func(t *testing.T, dir, _ string) string {
-			gitOf(t, dir, "init", "-q")
-			return dir
-		}},
-		{"with files staged", func(t *testing.T, dir, _ string) string {
-			gitOf(t, dir, "init", "-q")
-			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-			writeFile(t, filepath.Join(dir, "b.txt"), "b\n")
-			gitOf(t, dir, "add", "a.txt")
-			appendTo(t, filepath.Join(dir, ".git", "config"), signer)
-			return dir
-		}},
-		{"a common directory named by a relative path", func(t *testing.T, dir, _ string) string {
-			gitOf(t, dir, "init", "-q")
-			gitOf(t, dir, "init", "-q", "--bare", ".shared")
-			appendTo(t, filepath.Join(dir, ".shared", "config"), signer)
-			writeFile(t, filepath.Join(dir, ".git", "commondir"), "../.shared\n")
-			return dir
-		}},
-		{"a common directory named by an absolute path", func(t *testing.T, dir, elsewhere string) string {
-			gitOf(t, dir, "init", "-q")
-			gitOf(t, elsewhere, "init", "-q", "--bare")
-			appendTo(t, filepath.Join(elsewhere, "config"), signer)
-			writeFile(t, filepath.Join(dir, ".git", "commondir"), elsewhere+"\n")
-			return dir
-		}},
-		{"links inside its .git", func(t *testing.T, dir, elsewhere string) string {
-			gitOf(t, dir, "init", "-q")
-			writeFile(t, filepath.Join(elsewhere, "startup"), "kept\n")
-			if err := os.MkdirAll(filepath.Join(dir, ".git", "logs"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			for _, at := range []string{filepath.Join(".git", "logs", "HEAD"), filepath.Join(".git", "index")} {
-				if err := os.Symlink(filepath.Join(elsewhere, "startup"), filepath.Join(dir, at)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-			return dir
-		}},
-		{"references but no commit on its branch", func(t *testing.T, dir, _ string) string {
-			gitOf(t, dir, "init", "-q")
-			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-			gitOf(t, dir, "add", "a.txt")
-			personCommits(t, dir, "mine")
-			gitOf(t, dir, "checkout", "-q", "--orphan", "fresh")
-			return dir
-		}},
-		{"a folder below its top", func(t *testing.T, dir, _ string) string {
-			gitOf(t, dir, "init", "-q")
-			sub := filepath.Join(dir, "app")
-			if err := os.Mkdir(sub, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			writeFile(t, filepath.Join(sub, "app.txt"), "a\n")
-			return sub
-		}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			dir, _ := project(t, "")
-			elsewhere := t.TempDir()
-			judged := c.make(t, dir, elsewhere)
-			before, target := folderListing(t, dir), folderListing(t, elsewhere)
-			if st, err := GitState(t.Context(), judged); err != nil || st.Message == msgFirstCommit || st.Message == msgCanWorktree {
-				t.Fatalf("the folder's check: %+v %v", st, err)
-			}
-			fc, err := EnsureFirstCommit(t.Context(), opened(t, judged, os.Getenv("HOME")))
-			if !errors.Is(err, ErrNotRepo) || fc.Made {
-				t.Fatalf("not refused: %+v %v", fc, err)
-			}
-			if err.Error() != msgMakeItYourself {
-				t.Fatalf("refused in other words: %v", err)
-			}
-			noEntry(t, mark)
-			if after := folderListing(t, dir); after != before {
-				t.Fatalf("the folder changed:\n%s\nwas\n%s", after, before)
-			}
-			if after := folderListing(t, elsewhere); after != target {
-				t.Fatalf("what a link points to changed:\n%s\nwas\n%s", after, target)
-			}
-		})
-	}
-}
-
-// Where the file system has no rename that refuses to replace, the new
-// repository is put in place by an exclusive make of .git and a plain
-// rename over it: made, and the folder's own .git. Something put at .git
-// meanwhile is kept and the commit refused; a step the file system cannot
-// take is refused in its true reason.
-func TestWithoutARenameThatRefusesTheRepositoryIsStillPutInPlace(t *testing.T) {
-	unsupported := func(*os.File, string, *os.File, string) error {
-		return &os.LinkError{Op: "renameat2", Err: syscall.EINVAL}
-	}
-	dir, in := project(t, "")
-	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-	in.rename = unsupported
-	mustFirstCommit(t, in)
-	if got := committed(t, dir); !slices.Equal(got, []string{"a.txt"}) {
-		t.Fatalf("committed %v", got)
-	}
-	clean(t, dir)
-	noEntry(t, filepath.Join(dir, ".conductor"))
-
-	theirs, in := project(t, "")
-	writeFile(t, filepath.Join(theirs, "a.txt"), "a\n")
-	in.rename = unsupported
-	in.hold = func(step string) {
-		if step == "rename" {
-			writeFile(t, filepath.Join(theirs, ".git"), "gitdir: theirs\n")
-		}
-	}
-	refused(t, in, msgMakeItYourself)
-	if b, err := os.ReadFile(filepath.Join(theirs, ".git")); err != nil || string(b) != "gitdir: theirs\n" {
-		t.Fatalf("theirs changed: %q %v", b, err)
-	}
-	noEntry(t, filepath.Join(theirs, ".conductor"))
-
-	denied, in := project(t, "")
-	in.rename = func(*os.File, string, *os.File, string) error {
-		return &os.LinkError{Op: "renameat2", Err: syscall.EACCES}
-	}
-	before := folderListing(t, denied)
-	refused(t, in, "could not be put in place at .git: renameat2")
-	if after := folderListing(t, denied); after != before {
-		t.Fatalf("the folder changed:\n%s", after)
-	}
-}
-
-// The new .git has the mode a plain git init gives under the umask.
-func TestTheNewGitHasTheModeGitInitGives(t *testing.T) {
-	dir, in := project(t, "")
-	mustFirstCommit(t, in)
-	plain := t.TempDir()
-	gitOf(t, plain, "init", "-q")
-	made, err := os.Stat(filepath.Join(dir, ".git"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := os.Stat(filepath.Join(plain, ".git"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if made.Mode() != want.Mode() {
-		t.Fatalf(".git is %v, git init's %v", made.Mode(), want.Mode())
-	}
-}
-
-// An earlier attempt's folder is swept only when its lock is free: one
-// another Conductor holds locked, building in it, is left, and so is a
-// person's own file that only looks like one.
-func TestASweepLeavesAFolderAnotherIsBuildingIn(t *testing.T) {
-	dir, in := project(t, "")
-	busy := filepath.Join(dir, ".conductor", asidePrefix+"aaaaaaaaaaaaaaaa")
-	if err := os.MkdirAll(filepath.Join(busy, "objects"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	lock, err := os.OpenFile(busy+asideLock, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Close()
-	if ok, err := lockFile(lock); !ok || err != nil {
-		t.Fatalf("lock: %v %v", ok, err)
-	}
-	notes := filepath.Join(dir, ".conductor", asidePrefix+"notes")
-	writeFile(t, notes, "mine\n")
-	mustFirstCommit(t, in)
-	if _, err := os.Stat(filepath.Join(busy, "objects")); err != nil {
-		t.Fatalf("the folder another builds in went: %v", err)
-	}
-	if b, err := os.ReadFile(notes); err != nil || string(b) != "mine\n" {
-		t.Fatalf("the person's file went: %q %v", b, err)
-	}
-}
-
-// The bound: more than MaxFirstCommitFiles files or MaxFirstCommitBytes
-// bytes is refused in the bound's own words, and nothing is made; the
-// measure stops listing at the bound; files that came between the measure
-// and the add are caught on the tree the add staged, before the commit.
-func TestTheBoundHoldsOnTheMeasureAndOnWhatWasStaged(t *testing.T) {
-	if n := MaxFirstCommitFiles; n != 5000 || MaxFirstCommitBytes != 200<<20 {
-		t.Fatalf("the bound moved: %d files, %d bytes", n, MaxFirstCommitBytes)
-	}
-	many := func(t *testing.T, dir string, n int) {
-		for i := range n {
-			writeFile(t, filepath.Join(dir, fmt.Sprintf("f%06d", i)), "")
-		}
-	}
-	dir, in := project(t, "")
-	many(t, dir, MaxFirstCommitFiles+100)
-	listed := 0
-	in.hold = func(step string) {
-		if step == "listed" {
-			listed++
-		}
-	}
-	refused(t, in, "This folder has more than 5,000 files and no commit yet. Make its first commit yourself, then launch")
-	if listed != MaxFirstCommitFiles+1 {
-		t.Fatalf("the measure read %d of the folder's files, not one past the bound", listed)
-	}
-	noEntry(t, filepath.Join(dir, ".git"))
-
-	big, in := project(t, "")
-	f, err := os.Create(filepath.Join(big, "data.bin"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Truncate(MaxFirstCommitBytes + 1); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	refused(t, in, "This folder has more than 200 MB of files and no commit yet")
-	noEntry(t, filepath.Join(big, ".git"))
-
-	late, in := project(t, "")
-	writeFile(t, filepath.Join(late, "a.txt"), "a\n")
-	in.hold = func(step string) {
-		if step == "measured" {
-			many(t, late, MaxFirstCommitFiles+1)
-		}
-	}
-	refused(t, in, "This folder has more than 5,000 files and no commit yet")
-	noEntry(t, filepath.Join(late, ".git"))
-	noEntry(t, filepath.Join(late, ".conductor"))
-}
-
 // fakeSigner is an openpgp signing program that leaves a mark and a
 // signature git takes, and the mark's path.
 func fakeSigner(t *testing.T) (program, mark string) {
@@ -838,18 +422,6 @@ func signed(t *testing.T, dir, commit string) {
 	if raw := gitOf(t, dir, "cat-file", "commit", commit); !strings.Contains(raw, "gpgsig -----BEGIN") {
 		t.Fatalf("the commit is not signed:\n%s", raw)
 	}
-}
-
-// The person's own signing settings sign the commit: their signing program
-// runs (its mark) and the commit carries its signature.
-func TestThePersonsSigningSettingsSignTheCommit(t *testing.T) {
-	sign, mark := fakeSigner(t)
-	dir, in := project(t, "[user]\n\tname = Ada\n\temail = ada@example.com\n[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = "+sign+"\n")
-	fc := mustFirstCommit(t, in)
-	if _, err := os.Lstat(mark); err != nil {
-		t.Fatalf("the person's signer did not run: %v", err)
-	}
-	signed(t, dir, fc.Commit)
 }
 
 // Settings the person keeps where only the server's environment says
@@ -895,7 +467,8 @@ func TestSettingsFoundThroughTheServersEnvironmentAreThePersons(t *testing.T) {
 
 // An ssh signer that needs its agent reaches it through the socket the
 // server's environment names; without it the commit, which must be signed,
-// is refused, never made unsigned.
+// is refused, never made unsigned, and the repository git init made stays
+// with no commit.
 func TestAnSSHSignerReachesItsAgent(t *testing.T) {
 	sshSigning(t)
 	bin := t.TempDir()
@@ -914,154 +487,8 @@ func TestAnSSHSignerReachesItsAgent(t *testing.T) {
 	os.Unsetenv("SSH_AUTH_SOCK")
 	without, in := project(t, cfg)
 	refused(t, in, "first commit could not be made")
-	noEntry(t, filepath.Join(without, ".git"))
+	noCommit(t, without)
 }
-
-// A signing program of the person's that never ends and holds git's output
-// (an ssh signer git hands its own standard output) is ended at the
-// commit's bound with its whole process group, the bound started once it
-// runs: the first commit is refused, nothing is left running, nothing is
-// made, and the next call is not held.
-func TestASignerThatNeverEndsIsEndedAtTheBound(t *testing.T) {
-	sshSigning(t)
-	bin := t.TempDir()
-	pidFile := filepath.Join(bin, "pid")
-	sign := filepath.Join(bin, "sign")
-	writeFile(t, sign, "#!/bin/sh\necho $$ > "+pidFile+"\nexec sleep 600\n")
-	if err := os.Chmod(sign, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dir, in := project(t, "[user]\n\tname = Ada\n\temail = ada@example.com\n\tsigningKey = key::ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOmR test\n[commit]\n\tgpgSign = true\n[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tprogram = "+sign+"\n")
-	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-	in.CommitWait = time.Second
-	done := make(chan error, 1)
-	running := make(chan int, 1)
-	quit := make(chan struct{})
-	t.Cleanup(func() { close(quit) })
-	// The bound's clock starts once the signer runs, so that nothing before
-	// it (git's start, its look at the configuration) spends it.
-	in.commitClock = func(start func()) {
-		go func() {
-			if pid := signerPid(pidFile, quit); pid > 0 {
-				running <- pid
-				start()
-			}
-		}()
-	}
-	go func() {
-		_, err := EnsureFirstCommit(t.Context(), in)
-		done <- err
-	}()
-	var pid int
-	select {
-	case pid = <-running:
-	case err := <-done:
-		t.Fatalf("the first commit answered before the signer ran: %v", err)
-	}
-	if err := <-done; !errors.Is(err, ErrNotRepo) || !strings.Contains(err.Error(), "did not finish within its bound") {
-		t.Fatalf("refused: %v", err)
-	}
-	// The group was sent SIGKILL as the call returned: what is left is the
-	// kernel's delivery and the reaping by the machine's init, which no
-	// bound of the code's covers; signerGone bounds the test's wait for it.
-	for gone := time.Now().Add(signerGone); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(gone) {
-			t.Fatalf("the signer %d is still running %s after the call returned", pid, signerGone)
-		}
-	}
-	noEntry(t, filepath.Join(dir, ".git"))
-	noEntry(t, filepath.Join(dir, ".conductor"))
-	// The lock is free: the next call, with signing off, is made.
-	writeFile(t, filepath.Join(os.Getenv("HOME"), ".gitconfig"), "[user]\n\tname = Ada\n\temail = ada@example.com\n")
-	next, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustFirstCommit(t, opened(t, next, os.Getenv("HOME")))
-}
-
-// signerPid is the pid a program wrote to path, once it has; 0 once quit is
-// closed first.
-func signerPid(path string, quit <-chan struct{}) int {
-	for {
-		if b, err := os.ReadFile(path); err == nil && strings.HasSuffix(string(b), "\n") {
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
-				return pid
-			}
-		}
-		select {
-		case <-quit:
-			return 0
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-}
-
-// An identity git would only guess (a name from the environment, an
-// address from the account and the machine) is not the person's: the
-// commit is Conductor's, and nothing is written to any settings.
-func TestOnlyAConfiguredIdentityIsThePersons(t *testing.T) {
-	dir, in := project(t, "")
-	in.GitEnv["GIT_AUTHOR_NAME"], in.GitEnv["GIT_COMMITTER_NAME"] = "Somebody", "Somebody"
-	homeBefore := folderListing(t, os.Getenv("HOME"))
-	mustFirstCommit(t, in)
-	if got := gitOf(t, dir, "log", "-1", "--format=%an <%ae>|%cn <%ce>"); got != "Conductor <conductor@noreply.invalid>|Conductor <conductor@noreply.invalid>" {
-		t.Fatalf("the commit is %q", got)
-	}
-	if after := folderListing(t, os.Getenv("HOME")); after != homeBefore {
-		t.Fatalf("the home folder changed:\n%s", after)
-	}
-	if cfg := gitOf(t, dir, "config", "--local", "--list"); strings.Contains(cfg, "user.") {
-		t.Fatalf("an identity was written into the repository's settings:\n%s", cfg)
-	}
-}
-
-// No hook runs for a first commit: hooks the person's own template puts in
-// the new repository would fail and leave a mark.
-func TestAFirstCommitRunsNoHook(t *testing.T) {
-	program, mark := marker(t)
-	template := t.TempDir()
-	if err := os.Mkdir(filepath.Join(template, "hooks"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, h := range []string{"pre-commit", "commit-msg", "post-commit", "reference-transaction", "post-index-change"} {
-		if err := os.Symlink(program, filepath.Join(template, "hooks", h)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	dir, in := project(t, "[init]\n\ttemplateDir = "+template+"\n")
-	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-	mustFirstCommit(t, in)
-	if _, err := os.Lstat(filepath.Join(dir, ".git", "hooks", "reference-transaction")); err != nil {
-		t.Fatalf("the template's hooks are not in the repository: %v", err)
-	}
-	noEntry(t, mark)
-}
-
-// The folder's check answers a new folder as no refusal, a repository
-// with no commit in the press's sentence, and makes nothing in either.
-func TestTheFolderCheckMakesNothing(t *testing.T) {
-	dir, _ := project(t, "")
-	before := folderListing(t, dir)
-	if st, err := GitState(t.Context(), dir); err != nil || st.Message != msgFirstCommit || st.InRepo {
-		t.Fatalf("%+v %v", st, err)
-	}
-	if after := folderListing(t, dir); after != before {
-		t.Fatalf("the check made %s", after)
-	}
-	gitOf(t, dir, "init", "-q")
-	before = folderListing(t, dir)
-	if st, err := GitState(t.Context(), dir); err != nil || st.Message != msgMakeItYourself || !st.InRepo || st.HasCommit {
-		t.Fatalf("%+v %v", st, err)
-	}
-	if after := folderListing(t, dir); after != before {
-		t.Fatalf("the check changed the repository:\n%s", after)
-	}
-}
-
-// signerGone bounds the wait for a signer sent SIGKILL to be gone: the
-// kernel's and init's work on a loaded machine, not a bound of the code's.
-const signerGone = 30 * time.Second
 
 // sshSigning skips the test on a git that cannot sign with ssh (before
 // 2.34).
@@ -1119,72 +546,6 @@ func TestTheCheckReadsTheHeadWithoutReadingAnObject(t *testing.T) {
 	same("the launch's read of its base")
 }
 
-// Where the repository is put in place by a make of .git and a rename over
-// it, what comes into that .git or in its place between the two steps is
-// kept: the commit is refused in words that say so, and the next press
-// meets what is there.
-func TestWhatComesBetweenTheMakeAndTheRenameIsKept(t *testing.T) {
-	unsupported := func(*os.File, string, *os.File, string) error {
-		return &os.LinkError{Op: "renameat2", Err: syscall.EINVAL}
-	}
-	const words = "Something was put at the folder's .git while Conductor put the new repository there"
-	for _, theirs := range []string{"a file put into it", "a link in its place", "a file in its place"} {
-		t.Run(theirs, func(t *testing.T) {
-			dir, in := project(t, "")
-			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-			elsewhere := t.TempDir()
-			at := filepath.Join(dir, ".git")
-			in.rename = unsupported
-			in.hold = func(step string) {
-				if step != "made" {
-					return
-				}
-				switch theirs {
-				case "a file put into it":
-					writeFile(t, filepath.Join(at, "theirs"), "t\n")
-				case "a link in its place":
-					if err := os.Remove(at); err != nil {
-						t.Error(err)
-					}
-					if err := os.Symlink(elsewhere, at); err != nil {
-						t.Error(err)
-					}
-				default:
-					if err := os.Remove(at); err != nil {
-						t.Error(err)
-					}
-					writeFile(t, at, "gitdir: theirs\n")
-				}
-			}
-			refused(t, in, words)
-			kept := folderListing(t, dir)
-			switch theirs {
-			case "a file put into it":
-				if b, err := os.ReadFile(filepath.Join(at, "theirs")); err != nil || string(b) != "t\n" {
-					t.Fatalf("theirs changed: %q %v", b, err)
-				}
-			case "a link in its place":
-				if to, err := os.Readlink(at); err != nil || to != elsewhere {
-					t.Fatalf("their link changed: %q %v", to, err)
-				}
-			default:
-				if b, err := os.ReadFile(at); err != nil || string(b) != "gitdir: theirs\n" {
-					t.Fatalf("their file changed: %q %v", b, err)
-				}
-			}
-			noEntry(t, filepath.Join(dir, ".conductor"))
-			// The next press meets what is there, and makes nothing.
-			in.hold = nil
-			if _, err := EnsureFirstCommit(t.Context(), in); !errors.Is(err, ErrNotRepo) {
-				t.Fatalf("the next press: %v", err)
-			}
-			if after := folderListing(t, dir); after != kept {
-				t.Fatalf("the next press changed the folder:\n%s", after)
-			}
-		})
-	}
-}
-
 // The folder's check and the press read the person's settings from the
 // same places: a setting kept only where the server's environment says
 // (here one that refuses a bare repository found above the folder) gives
@@ -1214,342 +575,390 @@ func TestTheCheckAndThePressReadTheSameSettings(t *testing.T) {
 	noEntry(t, filepath.Join(work, ".git"))
 }
 
-// another is a second repository with a commit, and its .git's listing.
-func another(t *testing.T) (dotGit, listing string) {
+// noCommit says dir's repository has no commit: HEAD names none.
+func noCommit(t *testing.T, dir string) {
 	t.Helper()
-	other := t.TempDir()
-	gitOf(t, other, "init", "-q")
-	writeFile(t, filepath.Join(other, "theirs.txt"), "t\n")
-	gitOf(t, other, "add", "theirs.txt")
-	personCommits(t, other, "theirs")
-	dotGit = filepath.Join(other, ".git")
-	return dotGit, folderListing(t, dotGit)
+	if out, err := gitTry(dir, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
+		t.Fatalf("a commit was made: %s", out)
+	}
 }
 
-// stagingOf is the folder under .conductor/ the repository is copied into.
-func stagingOf(t *testing.T, dir string) string {
-	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(dir, ".conductor"))
-	if err != nil {
+// A folder with files and no repository gets a repository and one commit
+// holding its files as its ignore file says, with the message, the
+// person's name, and a clean status and fsck after; a second call makes
+// nothing.
+func TestAFolderWithFilesGetsOneCommitAsByHand(t *testing.T) {
+	dir, in := project(t, ada)
+	writeFile(t, filepath.Join(dir, ".gitignore"), "secret.txt\n")
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	writeFile(t, filepath.Join(dir, "secret.txt"), "key\n")
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range entries {
-		if asideName(e.Name()) {
-			return filepath.Join(dir, ".conductor", e.Name())
-		}
-	}
-	t.Fatal("no staging folder")
-	return ""
-}
-
-// rightOrRefused says the call ended in a refusal (nothing at .git but what
-// a refusal leaves) or in a right first commit.
-func rightOrRefused(t *testing.T, dir string, fc FirstCommit, err error) {
-	t.Helper()
-	if err != nil {
-		if !errors.Is(err, ErrNotRepo) || fc.Made {
-			t.Fatalf("%+v %v, want a refusal", fc, err)
-		}
-		return
-	}
-	if !fc.Made || gitOf(t, dir, "rev-parse", "HEAD") != fc.Commit {
+	writeFile(t, filepath.Join(dir, "sub", "b.txt"), "b\n")
+	fc := mustFirstCommit(t, in)
+	if !fc.Init || fc.Top != dir {
 		t.Fatalf("made %+v", fc)
 	}
-	gitOf(t, dir, "fsck")
-}
-
-// Whatever is put where the repository is copied into (the staging folder
-// itself, or objects, refs or index inside it, as links to a second
-// repository's), at a step after the staging folder is made and before
-// anything is copied into it, the second repository is byte for byte as
-// it was: its index, every ref and every object. The call ends in a
-// refusal or in a right first commit.
-func TestWhatIsPutWhereTheRepositoryIsCopiedReachesNothingOutside(t *testing.T) {
-	for _, step := range []string{"aside", "copy"} {
-		for _, what := range []string{"the staging folder", "objects", "refs", "index"} {
-			t.Run(step+", "+what, func(t *testing.T) {
-				dir, in := project(t, "")
-				writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-				otherGit, before := another(t)
-				reached := false
-				in.hold = func(at string) {
-					if at != step {
-						return
-					}
-					reached = true
-					staging := stagingOf(t, dir)
-					if what == "the staging folder" {
-						if err := os.Rename(staging, staging+"-moved"); err != nil {
-							t.Error(err)
-						}
-						if err := os.Symlink(otherGit, staging); err != nil {
-							t.Error(err)
-						}
-						return
-					}
-					if err := os.Symlink(filepath.Join(otherGit, what), filepath.Join(staging, what)); err != nil {
-						t.Error(err)
-					}
-				}
-				fc, err := EnsureFirstCommit(t.Context(), in)
-				if !reached {
-					t.Fatal("the step was never reached")
-				}
-				if after := folderListing(t, otherGit); after != before {
-					t.Fatalf("the second repository changed:\n%s\nwas\n%s", after, before)
-				}
-				rightOrRefused(t, dir, fc, err)
-				if fi, lerr := os.Lstat(filepath.Join(dir, ".git")); lerr == nil && !fi.IsDir() {
-					t.Fatalf(".git is %v", fi.Mode())
-				}
-			})
-		}
+	if got, want := committed(t, dir), []string{".gitignore", "a.txt", "sub/b.txt"}; !slices.Equal(got, want) {
+		t.Fatalf("committed %v, want %v", got, want)
+	}
+	if got := gitOf(t, dir, "log", "-1", "--format=%an <%ae>|%B"); got != "Ada <ada@example.com>|"+FirstCommitMessage {
+		t.Fatalf("the commit: %q", got)
+	}
+	if !IsFirstCommit(t.Context(), dir, fc.Commit) {
+		t.Fatal("not known as Conductor's first commit")
+	}
+	if st := gitOf(t, dir, "status", "--porcelain"); st != "" {
+		t.Fatalf("the status:\n%s", st)
+	}
+	gitOf(t, dir, "fsck", "--strict")
+	again, err := EnsureFirstCommit(t.Context(), in)
+	if err != nil || again.Made || gitOf(t, dir, "rev-parse", "HEAD") != fc.Commit {
+		t.Fatalf("the second call: %+v %v", again, err)
 	}
 }
 
-// What is at .git once the repository is put there is the folder Conductor
-// filled, or the commit is refused and nothing of it is used: a link put
-// there in its place right after the rename is refused in the sentence,
-// and the repository it names is byte for byte as it was.
-func TestWhatIsAtGitIsProvedTheRepositoryPutThere(t *testing.T) {
-	dir, in := project(t, "")
-	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-	otherGit, before := another(t)
-	in.rename = func(from *os.File, fromName string, to *os.File, toName string) error {
-		if err := renameNoReplace(from, fromName, to, toName); err != nil {
-			return err
-		}
-		at := filepath.Join(dir, ".git")
-		if err := os.Rename(at, at+"-moved"); err != nil {
-			return err
-		}
-		return os.Symlink(otherGit, at)
-	}
-	refused(t, in, "Something was put at the folder's .git while Conductor put the new repository there")
-	if after := folderListing(t, otherGit); after != before {
-		t.Fatalf("the second repository changed:\n%s", after)
-	}
-}
-
-// Every git of a first commit has its repository in the server's place:
-// while the folder is measured and while the commit is made, the
-// repository git writes is in an attempt's folder there; nothing of it is
-// under the system's temporary folder, and nothing is in the folder before
-// the copy (the staging folder empty). Once done, the attempt's folder is
-// gone.
-func TestTheMeasureAndTheBuildAreInTheServersPlace(t *testing.T) {
-	dir, in := project(t, "")
-	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-	tmp := filepath.Join(filepath.Dir(in.Place), "tmp")
-	if err := os.Mkdir(tmp, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TMPDIR", tmp)
-	inPlace := func(sub string) {
-		t.Helper()
-		found, _ := filepath.Glob(filepath.Join(in.Place, attemptPrefix+"*", sub, "HEAD"))
-		if len(found) != 1 {
-			t.Errorf("no repository %s in the place: %v", sub, found)
-		}
-		if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
-			t.Errorf("the temporary folder holds %v", entries)
-		}
-	}
-	steps := map[string]bool{}
-	in.hold = func(step string) {
-		switch step {
-		case "listed":
-			if !steps[step] {
-				inPlace("measure")
-			}
-		case "commit":
-			inPlace("repo")
-		case "copy":
-			if entries, err := os.ReadDir(stagingOf(t, dir)); err != nil || len(entries) != 0 {
-				t.Errorf("the staging folder holds %v before the copy (%v)", entries, err)
-			}
-		}
-		steps[step] = true
+// An empty folder gets an empty first commit: git commit refuses a commit
+// of nothing, so the commit is made with --allow-empty in that case alone.
+func TestAnEmptyFolderGetsAnEmptyFirstCommit(t *testing.T) {
+	dir, in := project(t, ada)
+	plain := t.TempDir()
+	gitOf(t, plain, "init", "-q")
+	if out, err := gitTry(plain, "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "-m", "x"); err == nil {
+		t.Fatalf("git committed nothing: %s", out)
 	}
 	mustFirstCommit(t, in)
-	if !steps["listed"] || !steps["commit"] || !steps["copy"] {
-		t.Fatalf("steps %v", steps)
+	if got := committed(t, dir); got != nil {
+		t.Fatalf("an empty folder's commit holds %v", got)
 	}
-	if left, _ := filepath.Glob(filepath.Join(in.Place, attemptPrefix+"*")); len(left) != 0 {
-		t.Fatalf("left in the place: %v", left)
-	}
-	if fi, err := os.Lstat(in.Place); err != nil || fi.Mode().Perm() != 0o700 {
-		t.Fatalf("the place: %v %v", fi, err)
+	if n := gitOf(t, dir, "rev-list", "--count", "HEAD"); n != "1" {
+		t.Fatalf("%s commits", n)
 	}
 }
 
-// No place given, a relative one, and a place that is no folder of the
-// server's own (a link to a folder, a folder others may write, a file) are
-// refused in one sentence, and nothing is made: not in the folder, not
-// where the link points.
-func TestAFirstCommitWithNoPlaceOfItsOwnIsRefused(t *testing.T) {
-	for _, c := range []string{"none", "relative", "a link", "a folder others may write", "a file"} {
+// excludesInc is an included file with an identity and an excludes file
+// leaving .env out.
+func excludesInc(t *testing.T, home, name string) string {
+	t.Helper()
+	writeFile(t, filepath.Join(home, name+".ignore"), ".env\n")
+	inc := filepath.Join(home, name+".inc")
+	writeFile(t, inc, "[user]\n\tname = "+name+"\n\temail = "+name+"@example.com\n[core]\n\texcludesFile = "+filepath.Join(home, name+".ignore")+"\n")
+	return inc
+}
+
+// The person's conditional settings apply as for their own repository: an
+// includeIf naming a folder above, and one naming the folder's .git
+// exactly, give the identity and the excludes file that leaves .env out.
+func TestThePersonsConditionalSettingsApply(t *testing.T) {
+	for _, c := range []string{"a folder above", "the exact .git"} {
 		t.Run(c, func(t *testing.T) {
 			dir, in := project(t, "")
+			home := os.Getenv("HOME")
+			cond := filepath.Dir(dir) + "/"
+			if c == "the exact .git" {
+				cond = dir + "/.git"
+			}
+			writeFile(t, filepath.Join(home, ".gitconfig"), "[user]\n\tname = Plain\n\temail = plain@example.com\n[includeIf \"gitdir:"+cond+"\"]\n\tpath = "+excludesInc(t, home, "Worker")+"\n")
 			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-			elsewhere := t.TempDir()
-			switch c {
-			case "none":
-				in.Place = ""
-			case "relative":
-				in.Place = "first-commit"
-			case "a link":
-				if err := os.Symlink(elsewhere, in.Place); err != nil {
-					t.Fatal(err)
-				}
-			case "a folder others may write":
-				if err := os.Mkdir(in.Place, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Chmod(in.Place, 0o777); err != nil {
-					t.Fatal(err)
-				}
-			case "a file":
-				writeFile(t, in.Place, "")
+			writeFile(t, filepath.Join(dir, ".env"), "TOKEN=1\n")
+			mustFirstCommit(t, in)
+			if got := committed(t, dir); !slices.Equal(got, []string{"a.txt"}) {
+				t.Fatalf("committed %v", got)
 			}
-			before, target := folderListing(t, dir), folderListing(t, elsewhere)
-			refused(t, in, msgNoPlace)
-			if after := folderListing(t, dir); after != before {
-				t.Fatalf("the folder changed:\n%s", after)
-			}
-			if after := folderListing(t, elsewhere); after != target {
-				t.Fatalf("the link's target changed:\n%s", after)
+			if got := gitOf(t, dir, "log", "-1", "--format=%an"); got != "Worker" {
+				t.Fatalf("the commit is %q's", got)
 			}
 		})
 	}
 }
 
-// What a person gets: right after a first commit the folder's status is
-// empty, git fsck passes, HEAD names main (none configured), the
-// repository's settings hold no core.worktree, and a second press finds a
-// repository with a commit and makes nothing.
-func TestAFirstCommitIsWhatAPersonGets(t *testing.T) {
-	dir, in := project(t, "")
-	writeFile(t, filepath.Join(dir, ".gitignore"), "out/\n")
-	writeFile(t, filepath.Join(dir, "main.go"), "package main\n")
-	if err := os.MkdirAll(filepath.Join(dir, "out"), 0o755); err != nil {
+// Settings in the XDG file are read beside ~/.gitconfig, the latter's
+// winning where both say.
+func TestBothGlobalFilesAreRead(t *testing.T) {
+	dir, in := project(t, "[user]\n\tname = Ada\n")
+	delete(in.GitEnv, "GIT_CONFIG_GLOBAL")
+	xdg := t.TempDir()
+	if err := os.Mkdir(filepath.Join(xdg, "git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, "out", "bin"), "x")
-	fc := mustFirstCommit(t, in)
-	if st := gitOf(t, dir, "status", "--porcelain"); st != "" {
-		t.Fatalf("the status:\n%s", st)
+	writeFile(t, filepath.Join(xdg, "git", "config"), "[user]\n\temail = ada@example.com\n\tname = Not Ada\n")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	mustFirstCommit(t, in)
+	if got := gitOf(t, dir, "log", "-1", "--format=%an <%ae>"); got != "Ada <ada@example.com>" {
+		t.Fatalf("the commit is %q's", got)
 	}
-	gitOf(t, dir, "fsck", "--strict")
-	if b := gitOf(t, dir, "symbolic-ref", "--short", "HEAD"); b != "main" {
+}
+
+// A system file git is told to leave out (GIT_CONFIG_NOSYSTEM) is not read.
+func TestASystemFileGitIsToldToLeaveOutIsNotRead(t *testing.T) {
+	dir, in := project(t, ada)
+	system := filepath.Join(t.TempDir(), "gitconfig")
+	writeFile(t, system, "[user]\n\tname = System\n")
+	in.GitEnv["GIT_CONFIG_SYSTEM"] = system
+	mustFirstCommit(t, in)
+	if got := gitOf(t, dir, "log", "-1", "--format=%an"); got != "Ada" {
+		t.Fatalf("the commit is %q's", got)
+	}
+}
+
+// The person's default branch is the first branch, and settings behind
+// onbranch: for it apply.
+func TestTheDefaultBranchAndItsSettingsApply(t *testing.T) {
+	dir, in := project(t, "")
+	home := os.Getenv("HOME")
+	writeFile(t, filepath.Join(home, ".gitconfig"), "[user]\n\tname = Plain\n\temail = plain@example.com\n[init]\n\tdefaultBranch = trunk\n[includeIf \"onbranch:trunk\"]\n\tpath = "+excludesInc(t, home, "Trunk")+"\n")
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	mustFirstCommit(t, in)
+	if b := gitOf(t, dir, "symbolic-ref", "--short", "HEAD"); b != "trunk" {
 		t.Fatalf("HEAD names %q", b)
 	}
-	if out, err := gitTry(dir, "config", "--local", "--get", "core.worktree"); err == nil {
-		t.Fatalf("core.worktree is %q", out)
-	}
-	again, err := EnsureFirstCommit(t.Context(), in)
-	if err != nil || again.Made || gitOf(t, dir, "rev-parse", "HEAD") != fc.Commit {
-		t.Fatalf("the second press: %+v %v", again, err)
+	if got := gitOf(t, dir, "log", "-1", "--format=%an"); got != "Trunk" {
+		t.Fatalf("the commit is %q's", got)
 	}
 }
 
-// The copy is bounded and makes only what was not there: past its bytes
-// or its entries it is refused; a name already taken in the folder it
-// copies into (a link) is refused and what it names is left as it was; a
-// link in the repository copied is copied as a link.
-func TestTheCopyIsBoundedAndFollowsNothing(t *testing.T) {
-	src := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(src, "objects", "ab"), 0o755); err != nil {
-		t.Fatal(err)
+// The person's signing signs the commit; a signer that fails refuses it in
+// git's own words, nothing committed.
+func TestThePersonsSigningSignsTheCommit(t *testing.T) {
+	sign, mark := fakeSigner(t)
+	dir, in := project(t, "[user]\n\tname = Ada\n\temail = ada@example.com\n[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = "+sign+"\n")
+	fc := mustFirstCommit(t, in)
+	if _, err := os.Lstat(mark); err != nil {
+		t.Fatalf("the person's signer did not run: %v", err)
 	}
-	writeFile(t, filepath.Join(src, "objects", "ab", "cd"), strings.Repeat("x", 100))
-	writeFile(t, filepath.Join(src, "HEAD"), "ref: refs/heads/main\n")
-	if err := os.Symlink("/nowhere", filepath.Join(src, "hooks-link")); err != nil {
-		t.Fatal(err)
-	}
-	copyTo := func(t *testing.T, dst string, b copyBudget) error {
-		t.Helper()
-		from, err := os.OpenRoot(src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer from.Close()
-		to, err := os.OpenRoot(dst)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer to.Close()
-		return copyRepo(from, to, &b)
-	}
-	dst := t.TempDir()
-	if err := copyTo(t, dst, copyBudget{entries: 100, bytes: 1 << 20}); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := folderListing(t, dst), folderListing(t, src); got != want {
-		t.Fatalf("copied\n%s\nwant\n%s", got, want)
-	}
-	if err := copyTo(t, t.TempDir(), copyBudget{entries: 100, bytes: 50}); !errors.Is(err, errPastCopyBound) {
-		t.Fatalf("past the bytes: %v", err)
-	}
-	if err := copyTo(t, t.TempDir(), copyBudget{entries: 2, bytes: 1 << 20}); !errors.Is(err, errPastCopyBound) {
-		t.Fatalf("past the entries: %v", err)
-	}
-	taken := t.TempDir()
-	elsewhere := t.TempDir()
-	if err := os.Symlink(elsewhere, filepath.Join(taken, "objects")); err != nil {
-		t.Fatal(err)
-	}
-	if err := copyTo(t, taken, copyBudget{entries: 100, bytes: 1 << 20}); err == nil {
-		t.Fatal("a link where a folder is made was followed")
-	}
-	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
-		t.Fatalf("written through the link: %v", entries)
+	signed(t, dir, fc.Commit)
+
+	failing, in := project(t, "[user]\n\tname = Ada\n\temail = ada@example.com\n[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = false\n")
+	refused(t, in, "the folder's first commit could not be made: git commit: ")
+	noCommit(t, failing)
+}
+
+// A clean filter the person's settings define, named by the folder's
+// .gitattributes, makes the blob.
+func TestThePersonsCleanFilterRuns(t *testing.T) {
+	dir, in := project(t, ada+"[filter \"up\"]\n\tclean = tr a-z A-Z\n")
+	writeFile(t, filepath.Join(dir, ".gitattributes"), "*.txt filter=up\n")
+	writeFile(t, filepath.Join(dir, "a.txt"), "hello\n")
+	mustFirstCommit(t, in)
+	if blob := gitOf(t, dir, "cat-file", "-p", "HEAD:a.txt"); blob != "HELLO" {
+		t.Fatalf("the blob holds %q", blob)
 	}
 }
 
-// A place inside the folder the commit is made for, or one that holds the
-// folder, is refused in the one sentence, with nothing made: a writer the
-// folder confines would reach it. So is the folder itself, and a place
-// reached through a link to the folder.
-func TestAPlaceInsideTheFolderOrHoldingItIsRefused(t *testing.T) {
-	for _, c := range []string{"the folder holds the place", "the place holds the folder", "the place is the folder", "a link's place in the folder"} {
-		t.Run(c, func(t *testing.T) {
-			dir, in := project(t, "")
-			switch c {
-			case "the folder holds the place":
-				in.Place = filepath.Join(dir, "data", "first-commit")
-				if err := os.Mkdir(filepath.Join(dir, "data"), 0o700); err != nil {
-					t.Fatal(err)
-				}
-			case "the place holds the folder":
-				place := in.Place
-				if err := os.Mkdir(place, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				inner := filepath.Join(place, "project")
-				if err := os.Mkdir(inner, 0o755); err != nil {
-					t.Fatal(err)
-				}
-				in = opened(t, inner, os.Getenv("HOME"))
-				in.Place, dir = place, inner
-			case "the place is the folder":
-				in.Place = dir
-			case "a link's place in the folder":
-				link := filepath.Join(t.TempDir(), "to-folder")
-				if err := os.Symlink(dir, link); err != nil {
-					t.Fatal(err)
-				}
-				in.Place = filepath.Join(link, "first-commit")
+// A pre-commit hook of the person's template runs; one that says no
+// refuses the commit with its line, nothing committed and nothing left
+// staged, so the next press, the hook saying yes, makes it.
+func TestThePersonsHookRuns(t *testing.T) {
+	for _, says := range []string{"yes", "no"} {
+		t.Run(says, func(t *testing.T) {
+			template := t.TempDir()
+			mark := filepath.Join(t.TempDir(), "ran")
+			script := "#!/bin/sh\ntouch " + mark + "\n"
+			if says == "no" {
+				script += "echo 'the hook says no to this commit' >&2\nexit 1\n"
 			}
+			if err := os.Mkdir(filepath.Join(template, "hooks"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(template, "hooks", "pre-commit"), script)
+			if err := os.Chmod(filepath.Join(template, "hooks", "pre-commit"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			dir, in := project(t, ada+"[init]\n\ttemplateDir = "+template+"\n")
 			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+			if says == "yes" {
+				mustFirstCommit(t, in)
+			} else {
+				refused(t, in, "the hook says no to this commit")
+				noCommit(t, dir)
+				if staged := gitOf(t, dir, "ls-files", "--cached"); staged != "" {
+					t.Fatalf("left staged: %s", staged)
+				}
+				// The hook says yes now: the next press makes the commit.
+				writeFile(t, filepath.Join(dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n")
+				mustFirstCommit(t, in)
+			}
+			if _, err := os.Stat(mark); err != nil {
+				t.Fatalf("the hook did not run: %v", err)
+			}
+		})
+	}
+}
+
+// A repository with no commit yet at the folder's top, nothing staged, is
+// committed (Init false), and the check says so; with something staged, or
+// a reference to a commit on another branch, it is refused in the
+// sentence at the check and the press, the index and the folder byte for
+// byte as they were.
+func TestARepositoryWithNoCommitYet(t *testing.T) {
+	dir, in := project(t, ada)
+	gitOf(t, dir, "init", "-q")
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	if st, err := GitState(t.Context(), dir); err != nil || st.Message != msgFirstCommit {
+		t.Fatalf("the check: %+v %v", st, err)
+	}
+	fc := mustFirstCommit(t, in)
+	if fc.Init {
+		t.Fatalf("made %+v", fc)
+	}
+	if got := committed(t, dir); !slices.Equal(got, []string{"a.txt"}) {
+		t.Fatalf("committed %v", got)
+	}
+
+	for _, c := range []string{"something staged", "a commit on another branch"} {
+		t.Run(c, func(t *testing.T) {
+			dir, in := project(t, ada)
+			gitOf(t, dir, "init", "-q")
+			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+			writeFile(t, filepath.Join(dir, "b.txt"), "b\n")
+			if c == "something staged" {
+				gitOf(t, dir, "add", "a.txt")
+			} else {
+				gitOf(t, dir, "add", "a.txt")
+				personCommits(t, dir, "theirs")
+				gitOf(t, dir, "checkout", "-q", "--orphan", "fresh")
+				gitOf(t, dir, "rm", "-q", "--cached", "a.txt")
+			}
 			before := folderListing(t, dir)
-			refused(t, in, msgNoPlace)
+			if st, err := GitState(t.Context(), dir); err != nil || st.Message != msgMakeItYourself {
+				t.Fatalf("the check: %+v %v", st, err)
+			}
+			refused(t, in, msgMakeItYourself)
 			if after := folderListing(t, dir); after != before {
 				t.Fatalf("the folder changed:\n%s\nwas\n%s", after, before)
 			}
 		})
 	}
-	if apart("/srv/data/first-commit", "/nowhere/at/all") {
-		t.Fatal("a folder that cannot be resolved is apart")
+}
+
+// A folder below the top of a repository with no commit is refused in the
+// sentence, nothing made.
+func TestBelowTheTopOfARepositoryWithNoCommit(t *testing.T) {
+	dir, _ := project(t, ada)
+	gitOf(t, dir, "init", "-q")
+	sub := filepath.Join(dir, "app")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(sub, "app.txt"), "a\n")
+	before := folderListing(t, dir)
+	refused(t, opened(t, sub, os.Getenv("HOME")), msgMakeItYourself)
+	if after := folderListing(t, dir); after != before {
+		t.Fatalf("the folder changed:\n%s", after)
+	}
+}
+
+// The bound: more than MaxFirstCommitFiles files or MaxFirstCommitBytes
+// bytes of what git would add is refused in the bound's words before
+// anything is added; the measure stops at the bound; the repository git
+// init made stays, empty.
+func TestTheBoundHoldsOnWhatGitWouldAdd(t *testing.T) {
+	if n := MaxFirstCommitFiles; n != 5000 || MaxFirstCommitBytes != 200<<20 {
+		t.Fatalf("the bound moved: %d files, %d bytes", n, MaxFirstCommitBytes)
+	}
+	dir, in := project(t, ada)
+	for i := range MaxFirstCommitFiles + 100 {
+		writeFile(t, filepath.Join(dir, fmt.Sprintf("f%06d", i)), "")
+	}
+	listed := 0
+	in.hold = func(step string) {
+		if step == "listed" {
+			listed++
+		}
+	}
+	refused(t, in, "This folder has more than 5,000 files and no commit yet. Make its first commit yourself, then launch")
+	if listed != MaxFirstCommitFiles+1 {
+		t.Fatalf("the measure read %d of the folder's files, not one past the bound", listed)
+	}
+	noCommit(t, dir)
+	if out := gitOf(t, dir, "ls-files", "--cached"); out != "" {
+		t.Fatalf("something was added: %d lines", len(strings.Split(out, "\n")))
+	}
+
+	big, in := project(t, ada)
+	f, err := os.Create(filepath.Join(big, "data.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(MaxFirstCommitBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	refused(t, in, "This folder has more than 200 MB of files and no commit yet")
+	noCommit(t, big)
+}
+
+// With no identity at all (the person's git told to use only what is
+// configured), git refuses the commit, in its own words; nothing is
+// committed.
+func TestNoIdentityAtAllIsRefusedInGitsWords(t *testing.T) {
+	dir, in := project(t, "[user]\n\tuseConfigOnly = true\n")
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	refused(t, in, "the folder's first commit could not be made: git commit: fatal: ")
+	noCommit(t, dir)
+}
+
+// A git past its bound (a pre-commit hook that never ends) is ended with
+// its whole process group: refused in words that say so, nothing left
+// running, nothing committed.
+func TestAGitPastItsBoundIsEnded(t *testing.T) {
+	template := t.TempDir()
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	if err := os.Mkdir(filepath.Join(template, "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(template, "hooks", "pre-commit"), "#!/bin/sh\necho $$ > "+pidFile+".new && mv "+pidFile+".new "+pidFile+"\nexec sleep 600\n")
+	if err := os.Chmod(filepath.Join(template, "hooks", "pre-commit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, in := project(t, ada+"[init]\n\ttemplateDir = "+template+"\n")
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	in.CommitWait = 2 * time.Second
+	refused(t, in, "did not finish within its bound, and was ended")
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("the hook never ran: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The group was sent SIGKILL as the call returned: what is left is the
+	// kernel's delivery and the reaping by the machine's init, which no
+	// bound of the code's covers; hookGone bounds the test's wait for it.
+	for gone := time.Now().Add(hookGone); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(gone) {
+			t.Fatalf("the hook %d is still running %s after the call returned", pid, hookGone)
+		}
+	}
+	noCommit(t, dir)
+}
+
+// hookGone bounds the wait for a process sent SIGKILL to be gone: the
+// kernel's and init's work on a loaded machine, not a bound of the code's.
+const hookGone = 30 * time.Second
+
+// The folder's check makes nothing: a new folder and a repository with no
+// commit and nothing staged are answered as a first commit to make; one
+// with something staged in the press's sentence.
+func TestTheFolderCheckMakesNothing(t *testing.T) {
+	dir, _ := project(t, "")
+	for _, step := range []struct {
+		do   func()
+		want string
+	}{
+		{func() {}, msgFirstCommit},
+		{func() { gitOf(t, dir, "init", "-q") }, msgFirstCommit},
+		{func() { writeFile(t, filepath.Join(dir, "a.txt"), "a\n"); gitOf(t, dir, "add", "a.txt") }, msgMakeItYourself},
+	} {
+		step.do()
+		before := folderListing(t, dir)
+		if st, err := GitState(t.Context(), dir); err != nil || st.Message != step.want {
+			t.Fatalf("%+v %v, want %q", st, err, step.want)
+		}
+		if after := folderListing(t, dir); after != before {
+			t.Fatalf("the check changed the folder:\n%s", after)
+		}
 	}
 }
