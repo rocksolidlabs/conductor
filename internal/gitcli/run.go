@@ -49,8 +49,8 @@ import (
 //
 // The person's own identity and settings in the global configuration still
 // apply. Conductor commits only a new folder's first commit (Alone,
-// crew.EnsureFirstCommit), in a repository it built itself, signed as the
-// person's own settings say; it signs nothing else.
+// crew.EnsureFirstCommit), with the person's own git in that folder, as
+// they would by hand: their hooks and filters run there (Alone.Person).
 
 // safeConfig is set with -c on every git Conductor runs.
 var safeConfig = []string{
@@ -74,7 +74,7 @@ var safeConfig = []string{
 	// overrides the per-protocol settings).
 	"protocol.allow=never",
 	// No signature check, so no gpg.program for a read. A first commit
-	// signs as the person's own settings say (Alone).
+	// signs as the person's own settings say (Alone.Person).
 	"log.showSignature=false",
 	// No automatic maintenance or garbage collection.
 	"gc.auto=0",
@@ -465,6 +465,18 @@ func AddWorktree(ctx context.Context, repo, path, branch, rev string) error {
 }
 
 // baseArgs are the options every git Conductor runs starts with.
+// personArgs is baseArgs for a git run as the person's own (Alone.Person):
+// safeConfig but for core.hooksPath, so the person's hooks run.
+func personArgs() []string {
+	argv := []string{"--no-pager"}
+	for _, kv := range safeConfig {
+		if !strings.HasPrefix(kv, "core.hooksPath=") {
+			argv = append(argv, "-c", kv)
+		}
+	}
+	return argv
+}
+
 func baseArgs() []string {
 	argv := make([]string, 0, 1+2*len(safeConfig))
 	argv = append(argv, "--no-pager")

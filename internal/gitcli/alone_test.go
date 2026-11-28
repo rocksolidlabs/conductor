@@ -197,3 +197,46 @@ func TestAloneReturnsWhenAProgramThatLeftTheGroupKeepsTheOutput(t *testing.T) {
 		t.Fatal("the program that left the group was ended: the test shows nothing")
 	}
 }
+
+// Alone as the person's own git (Person) runs their hooks and their
+// filters, as their git does in the folder; without it neither runs.
+func TestAloneAsThePersonRunsTheirHooksAndFilters(t *testing.T) {
+	aloneHome(t)
+	for _, person := range []bool{true, false} {
+		t.Run(strconv.FormatBool(person), func(t *testing.T) {
+			dir := t.TempDir()
+			mark := filepath.Join(t.TempDir(), "hook-ran")
+			if _, err := Run(t.Context(), dir, "init", "-q"); err != nil {
+				t.Fatal(err)
+			}
+			hook := filepath.Join(dir, ".git", "hooks", "pre-commit")
+			if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+mark+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, kv := range [][2]string{{"filter.up.clean", "tr a-z A-Z"}, {"user.name", "Ada"}, {"user.email", "ada@example.com"}, {"commit.gpgSign", "false"}} {
+				if _, err := Run(t.Context(), dir, "config", kv[0], kv[1]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, words := range map[string]string{".gitattributes": "*.txt filter=up\n", "a.txt": "hello\n"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(words), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := Alone{Dir: openDir(t, dir), Path: dir, GitDir: ".git", WorkTree: ".", Env: aloneEnv, Person: person}
+			for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "first"}} {
+				if _, err := a.Run(t.Context(), args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			blob, err := a.Run(t.Context(), "cat-file", "-p", "HEAD:a.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, statErr := os.Stat(mark)
+			if ran := statErr == nil; ran != person || (blob == "HELLO\n") != person {
+				t.Fatalf("person %v: the hook ran %v, the blob %q", person, ran, blob)
+			}
+		})
+	}
+}

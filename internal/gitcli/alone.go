@@ -12,32 +12,43 @@ import (
 )
 
 // Alone is how the gits of a new project's first commit run
-// (crew.EnsureFirstCommit), hardened as Run is and more:
+// (crew.EnsureFirstCommit), and the looks at a folder before it, hardened
+// as Run is and more:
 //
 //   - in the folder its caller opened (Dir), never by a path looked up
 //     again where the system can start git in an open directory (startIn);
 //     elsewhere by Path, which is checked to name Dir before git starts and
 //     again after it ends (ErrFolderMoved);
 //   - with the repository and its work tree named outright (GitDir,
-//     WorkTree, --git-dir and --work-tree, each absolute or relative to
-//     the folder; a first commit's repository is always absolute, in a
-//     folder of the server's own), so that no configuration decides where
-//     git writes; a judgement's reads leave both empty and git finds the
-//     repository from the folder as Run does;
+//     WorkTree, --git-dir and --work-tree, relative to the folder), so that
+//     no repository above the folder is taken for it; a judgement's reads
+//     leave both empty and git finds the repository from the folder as Run
+//     does;
 //   - in a session of its own with no terminal and no input, its whole
 //     process group (a signing program git starts among it) ended once git
 //     exits or ctx ends, whichever is first, and its wait bounded
 //     (aloneWaitDelay), so that nothing it started outlives the call and
 //     the call returns at ctx's end.
 //
-// Config is more -c settings after safeConfig's (user.useConfigOnly), Env
-// more of git's environment beside the safe one.
+// Config is more -c settings after safeConfig's, Env more of git's
+// environment beside the safe one.
+//
+// Person runs git as the person's own git runs in their folder, for the
+// first commit's init, add and commit: the person's hooks run (no
+// core.hooksPath of Conductor's) and their clean, smudge and process
+// filters run (none turned off). Everything else of safeConfig and
+// safeEnv still holds, none of it a part of what an add or a commit does:
+// no pager, editor, askpass or credential helper, no transport, no file
+// system monitor (a daemon the call's end would end), no signature shown,
+// no automatic maintenance or garbage collection, no terminal prompt, no
+// optional lock, the C locale.
 type Alone struct {
 	Dir              *os.File
 	Path             string
 	GitDir, WorkTree string
 	Config           []string
 	Env              map[string]string
+	Person           bool
 }
 
 // ErrFolderMoved is Alone's git where the folder's path no longer names
@@ -144,11 +155,16 @@ func (a Alone) run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return err
 	}
-	filters, err := filterArgsBy(ctx, loc, args, ex)
-	if err != nil {
-		return err
+	var filters []string
+	if !a.Person {
+		if filters, err = filterArgsBy(ctx, loc, args, ex); err != nil {
+			return err
+		}
 	}
 	argv := baseArgs()
+	if a.Person {
+		argv = personArgs()
+	}
 	for _, kv := range a.Config {
 		argv = append(argv, "-c", kv)
 	}
