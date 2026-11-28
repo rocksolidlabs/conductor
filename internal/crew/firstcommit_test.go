@@ -173,27 +173,6 @@ func folderListing(t *testing.T, root string) string {
 	return b.String()
 }
 
-// marker is a program that leaves a mark when run, and the mark's path.
-func marker(t *testing.T) (program, mark string) {
-	t.Helper()
-	bin := t.TempDir()
-	mark = filepath.Join(bin, "ran")
-	program = filepath.Join(bin, "mark")
-	writeFile(t, program, "#!/bin/sh\ntouch "+mark+"\nexit 1\n")
-	if err := os.Chmod(program, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return program, mark
-}
-
-// clean says the person's index and work tree in dir match the commit.
-func clean(t *testing.T, dir string) {
-	t.Helper()
-	if st := gitOf(t, dir, "status", "--porcelain", "--untracked-files=no"); st != "" {
-		t.Fatalf("the index is not the commit's:\n%s", st)
-	}
-}
-
 // (A) A folder with anything named .git that git does not read as a
 // repository is no new folder: a .git file, a .git link to a folder
 // elsewhere (no repository, or one), a .git folder with an empty HEAD, one
