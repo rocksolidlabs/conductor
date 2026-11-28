@@ -314,6 +314,41 @@ test('a send answered after a trip to a member and back leaves the line typed si
   await field(page).fill('')
 })
 
+test('a send that failed while its bar was gone still says Not sent, and the line typed since stays', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openRun(page)
+  const held: Route[] = []
+  await page.route('**/api/runs/*/broadcast', (route) => void held.push(route))
+  const lead = page.locator('[data-run-grid] [data-member="lead"] [data-tile-open]')
+  const toMember = async () => {
+    await lead.click()
+    await expect(page).toHaveURL(/\?session=/)
+    await expect(page.locator('[data-member-strip]')).toBeVisible({ timeout: 30_000 })
+    await expect(bar(page)).toHaveCount(0)
+  }
+  const back = async () => {
+    await page.getByRole('button', { name: 'Back to the crew' }).click()
+    await expect(page).not.toHaveURL(/session=/)
+    await expect(chip(page, 'review')).toHaveAttribute('data-chip-state', 'waiting', { timeout: 30_000 })
+  }
+  await field(page).fill('sent while away')
+  await bar(page).locator('[data-broadcast-send]').click()
+  await expect.poll(() => held.length, { message: 'the send is out' }).toBe(1)
+  // Away and back, a new line begun, and away again: the bar is gone when the refusal comes.
+  await toMember()
+  await back()
+  await field(page).fill('a line typed since')
+  await toMember()
+  await held[0]!.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'the server is restarting' } }) })
+  const toast = page.locator('li').filter({ hasText: 'Not sent' }).last()
+  await expect(toast).toBeVisible()
+  await expect(toast).toContainText('the server is restarting')
+  await back()
+  await expect(field(page)).toHaveValue('a line typed since')
+  await page.unroute('**/api/runs/*/broadcast')
+  await field(page).fill('')
+})
+
 test('an answered member comes back ticked only while All is on', async ({ page, api }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await openRun(page)

@@ -101,8 +101,8 @@ onBeforeUnmount(() => emit('update:focused', false))
 async function send() {
   if (!canSend.value) return
   // The run, who gets it and the line, taken at the press, before any wait: a request that names nobody goes to every member. Its
-  // answer clears that run's kept line only while it is still the line sent, and a bar gone meanwhile (or showing another run) says
-  // nothing of it.
+  // answer clears that run's kept line only while it is still the line sent. A line not sent, or sent to some only, is toasted
+  // wherever the person is now; the bar's own words for a line everyone got only while it still shows that run.
   const run = props.runId
   const line = text.value
   const to = [...selection.value.to]
@@ -113,11 +113,10 @@ async function send() {
     const r = await api.broadcastRun(run, { text: line, members: to, byName })
     const outcome = sendOutcome(r, to)
     if (outcome !== 'none') sentLine(run, line)
-    if (!here()) return
-    if (outcome === 'all') showSent(sentWords(r.sent))
-    else toast.add({ ...messageToast(r), icon: 'i-lucide-megaphone' })
+    if (outcome !== 'all') toast.add({ ...messageToast(r), icon: 'i-lucide-megaphone' })
+    else if (here()) showSent(sentWords(r.sent))
   } catch (e) {
-    if (here()) toast.add({ title: 'Not sent', description: (e as Error).message, color: 'error', icon: 'i-lucide-triangle-alert' })
+    toast.add({ title: 'Not sent', description: (e as Error).message, color: 'error', icon: 'i-lucide-triangle-alert' })
   } finally {
     sending.value = false
   }
