@@ -571,7 +571,8 @@ const maxGitWords = 300
 
 // failed is the refusal of a step of the first commit that err failed:
 // ctx's when it ended, else in words: a git past its bound said so, else
-// git's own line, cut to maxGitWords.
+// git's own line, the person's proxy masked (maskProxies), cut to
+// maxGitWords.
 func (f *firstCommitter) failed(ctx context.Context, what string, err error) error {
 	switch {
 	case ctx.Err() != nil:
@@ -584,7 +585,7 @@ func (f *firstCommitter) failed(ctx context.Context, what string, err error) err
 	if errors.As(err, &fc) || errors.As(err, &re) {
 		return err
 	}
-	words := err.Error()
+	words := maskProxies(err.Error())
 	if len(words) > maxGitWords {
 		words = strings.ToValidUTF8(words[:maxGitWords], "") + "…"
 	}

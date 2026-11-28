@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/rocksolidlabs/conductor/internal/gitcli"
+	"github.com/rocksolidlabs/conductor/internal/pty"
 )
 
 // documentedFor is the git the documented list below was written for, and
@@ -245,7 +246,8 @@ func TestABareRepositoryInsideTheFolderIsAddedAsGitAddsIt(t *testing.T) {
 // add or a commit, reads from the environment are each decided.
 func TestEveryOtherVariableGitReadsIsDecided(t *testing.T) {
 	for _, name := range []string{"EMAIL", "USER", "LOGNAME", "USERNAME", "HOME", "XDG_CONFIG_HOME", "TZ", "TMPDIR", "VISUAL", "EDITOR", "PAGER",
-		"LANG", "LC_ALL", "LC_CTYPE", "GNUPGHOME", "GPG_TTY", "GPG_AGENT_INFO", "SSH_AUTH_SOCK", "SSH_ASKPASS", "DISPLAY", "WAYLAND_DISPLAY", "PATH", "SHELL"} {
+		"LANG", "LC_ALL", "LC_CTYPE", "GNUPGHOME", "GPG_TTY", "GPG_AGENT_INFO", "SSH_AUTH_SOCK", "SSH_ASKPASS", "DISPLAY", "WAYLAND_DISPLAY", "PATH", "SHELL",
+		"http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"} {
 		if !decided(name) {
 			t.Errorf("%s is not decided", name)
 		}
@@ -327,5 +329,67 @@ func TestTheChecksOwnSettingsWinOverSettingsByEnvironment(t *testing.T) {
 	}
 	if got := checkSettings()["GIT_CONFIG_COUNT"]; got != "2" {
 		t.Fatalf("the check's settings by environment: %q", got)
+	}
+}
+
+// proxies are proxy variables as a person behind a proxy has them, an
+// address with a name and a password among them; no test reaches them.
+var proxies = map[string]string{
+	"http_proxy": "http://ada:s3cretpw@proxy.invalid:3128", "HTTP_PROXY": "http://upper.invalid:3128",
+	"https_proxy": "http://ada:s3cretpw@proxy.invalid:3129", "HTTPS_PROXY": "http://upper.invalid:3129",
+	"all_proxy": "socks5://all.invalid:1080", "ALL_PROXY": "socks5://upper-all.invalid:1080",
+	"no_proxy": "localhost,.internal", "NO_PROXY": "localhost,.upper",
+}
+
+// The person's proxy variables reach the person's own git and its hooks,
+// each as it is: a pre-commit hook sees every one of them.
+func TestTheProxyVariablesReachThePersonsHooks(t *testing.T) {
+	seen := filepath.Join(t.TempDir(), "seen")
+	dir, in := project(t, withHook(t, "pre-commit", "#!/bin/sh\nenv > "+seen+"\n"))
+	for k, v := range proxies {
+		t.Setenv(k, v)
+	}
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	mustFirstCommit(t, in)
+	b, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := strings.Split(string(b), "\n")
+	for k, v := range proxies {
+		if !slices.Contains(env, k+"="+v) {
+			t.Errorf("the hook did not see %s", k)
+		}
+	}
+}
+
+// A look's git (not the person's own) gets none of them: the environment a
+// check's git starts with has no proxy variable.
+func TestAChecksGitGetsNoProxy(t *testing.T) {
+	for k, v := range proxies {
+		t.Setenv(k, v)
+	}
+	for _, kv := range pty.BuildEnv(pty.ParentEnv(), nil, checkSettings(), nil) {
+		name, _, _ := strings.Cut(kv, "=")
+		if _, ok := proxies[name]; ok {
+			t.Errorf("a check's git gets %s", name)
+		}
+	}
+}
+
+// A refusal whose git line holds the person's proxy address does not show
+// it, nor the name and password it carries.
+func TestARefusalDoesNotShowTheProxy(t *testing.T) {
+	for k, v := range proxies {
+		t.Setenv(k, v)
+	}
+	dir, in := project(t, withHook(t, "pre-commit", "#!/bin/sh\necho 'fatal: unable to reach the mirror through http://ada:s3cretpw@proxy.invalid:3129 (ada:s3cretpw)' >&2\nexit 1\n"))
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	fc, err := EnsureFirstCommit(t.Context(), in)
+	if err == nil || fc.Made {
+		t.Fatalf("%+v %v", fc, err)
+	}
+	if words := err.Error(); strings.Contains(words, "s3cretpw") || strings.Contains(words, "proxy.invalid") || !strings.Contains(words, "[proxy]") {
+		t.Fatalf("the refusal: %q", words)
 	}
 }

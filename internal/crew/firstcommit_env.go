@@ -1,6 +1,7 @@
 package crew
 
 import (
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -198,6 +199,24 @@ var gitEnvironment = map[string]envGroup{
 	"PATH":            envPassed,
 	"SHELL":           envPassed,
 	"TMPDIR":          envPassed,
+	// The person's proxy, which curl, and so git over http and https,
+	// takes from the environment (git-config(1), http.proxy; curl(1),
+	// ENVIRONMENT: either case, the lower one first, http_proxy in lower
+	// case alone), for the gits the person's hooks run: handed on as their
+	// shell hands it, HTTP_PROXY too for the other programs a hook runs.
+	// An address can carry a name and a password: it is the person's own,
+	// handed to the person's own git and hooks alone (personEnvironment,
+	// the Person runs: never a check's git nor any other child), and never
+	// shown: a refusal that carries git's line has it masked
+	// (maskProxies).
+	"http_proxy":  envPassed,
+	"HTTP_PROXY":  envPassed,
+	"https_proxy": envPassed,
+	"HTTPS_PROXY": envPassed,
+	"all_proxy":   envPassed,
+	"ALL_PROXY":   envPassed,
+	"no_proxy":    envPassed,
+	"NO_PROXY":    envPassed,
 	// A signing program's reach to the person's agent, handed to the
 	// commit (signerReach): gpg's home, where its agent's socket is, and
 	// the ssh agent's socket.
@@ -288,4 +307,36 @@ func passedVariable(name string) bool {
 		}
 	}
 	return false
+}
+
+// proxyVariables are the proxy variables of gitEnvironment.
+var proxyVariables = []string{"http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"}
+
+// maskProxies is words with every proxy address of the server's
+// environment, and the name and password one carries (a password alone
+// when it is long enough not to be found inside other words), put as
+// [proxy]: git's line in a refusal, or a hook's, never shows it.
+func maskProxies(words string) string {
+	var addresses []string
+	for _, name := range proxyVariables {
+		if v := os.Getenv(name); v != "" && !strings.HasPrefix(strings.ToLower(name), "no_") {
+			addresses = append(addresses, v)
+		}
+	}
+	// Whole addresses first, then what one carries, so that no address is
+	// cut before it is found whole.
+	for _, v := range addresses {
+		words = strings.ReplaceAll(words, v, "[proxy]")
+	}
+	for _, v := range addresses {
+		u, err := url.Parse(v)
+		if err != nil || u.User == nil {
+			continue
+		}
+		words = strings.ReplaceAll(words, u.User.String(), "[proxy]")
+		if pw, ok := u.User.Password(); ok && len(pw) >= 6 {
+			words = strings.ReplaceAll(words, pw, "[proxy]")
+		}
+	}
+	return words
 }
