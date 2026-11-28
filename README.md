@@ -2845,6 +2845,10 @@ that matches neither an empty id nor one that begins with a dash.
   adapter and signal in full; only the env values left unchanged follow the
   original, so a secret rotated in the config file reaches the agent at the
   next start, while a value set on the Agents page is stored in `catalog.json`.
+- Conductor's git in a project's folder trusts that folder, as your own git
+  does: a program that can write in the folder while Conductor works there
+  is outside what Conductor defends. A new folder's first commit is made by
+  your own git there, with your settings, hooks and filters.
 - Server sessions run with an allowlisted environment and a working directory
   under `allowedRoots`. Hosted sessions run as you, with your environment.
 - Yolo launches agents without their permission prompts, as the user running

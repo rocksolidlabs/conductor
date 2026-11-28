@@ -753,27 +753,22 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   B, What a good result does); a ticket's approved plan starts it, as before.
 - **A trial, or a crew whose members work on copies, starts in a new folder**
   (UX3 R90, #1179). When you launch such a crew, or propose an agent trial as
-  a ticket's plan, in a new folder (nothing named `.git` in it, no repository
-  at or above it, not the home folder or a file system's root), Conductor
-  makes the folder's first commit and goes on: the folder's files as its
-  ignore file says (an empty folder gets an empty commit), with nested
-  repositories and `.conductor` left out and no hook run; signed when your
-  git signs its commits (a commit that must be signed and cannot be is not
-  made); under the name your git gives, else `Conductor
-  <conductor@noreply.invalid>` for that one commit, nothing written to your
-  settings. The commit is made with the git settings the folder's own
-  repository gets. It is made in a folder of Conductor's own in its data
-  directory, and the finished repository is copied into the folder's `.git`;
-  with no data directory, or when that folder of Conductor's own is inside
-  the project's folder or holds it, no first commit is made and the launch
-  says so. A folder of more than 5,000 files or 200 MB is refused with its
-  bound. Every other folder with no commit, a repository with no commit yet
-  among them, is refused, nothing in it touched: "This folder has no commit
-  yet. Make its first commit yourself, then launch." (A `.git` folder git
-  does not read is refused in git's own words; the answer is the same
-  whatever git is installed.) The trial form says it
-  under Folder as the folder is picked and holds Save trial, as the crew
-  editor's line does; a new folder says nothing there. Only your own launch
+  a ticket's plan, in a folder with no commit yet, Conductor makes the
+  repository and the first commit with your own git, in the folder, as you
+  would by hand: `git init` when there is no repository yet, `git add -A`,
+  `git commit` (an empty folder gets an empty commit). Your settings,
+  templates, default branch, name, signing, hooks, filters and ignore files
+  apply as they do for you; when your git refuses (no name set, a signature
+  that fails, a hook that says no), the launch says so in git's own words
+  and nothing is committed. It is not done, and nothing is touched, when
+  something is already staged in the folder's repository ("This folder has
+  no commit yet. Make its first commit yourself, then launch."), for a
+  folder below the top of a repository with no commit, for the home folder
+  or a file system's root, or past 5,000 files or 200 MB; a repository
+  `git init` made before such a refusal stays, empty. Conductor's git in a
+  project's folder trusts that folder, as your own git does: a program that
+  can write in the folder while Conductor works there is outside what
+  Conductor defends. The trial form says nothing of it. Only your own launch
   or proposal from the app makes a first commit: an agent's crew, a
   continuation, a resume and a provider's launch never do
   (`firstcommit_test.go`, `compareTemplate.test.ts`; `trial-form.spec.ts`).

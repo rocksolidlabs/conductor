@@ -277,13 +277,15 @@ test('a press whose first problem is under More options opens it and puts the cu
   await dialog.locator('[data-compare-cancel]').click()
 })
 
-test("a folder agents may not use, and a repository with no commit, are marked as they are picked and hold the button; a new folder says nothing", async ({ page, state }) => {
+test("a folder agents may not use, and a repository whose first commit is begun, are marked as they are picked and hold the button; a new folder says nothing", async ({ page, state }) => {
   test.setTimeout(120_000)
-  // A folder outside the server's allowed root; inside it a repository with no commit (refused: Conductor makes the first commit in a
-  // new folder alone) and a new folder.
+  // A folder outside the server's allowed root; inside it a repository with no commit whose person has begun the first commit (a
+  // file staged: refused, the person's to finish) and a new folder.
   const outside = mkdtempSync(join(tmpdir(), 'e2e-trial-outside-'))
   const started = mkdtempSync(join(state.root, 'e2e-trial-started-'))
   git(started, 'init', '--quiet')
+  writeFileSync(join(started, 'begun.txt'), 'begun\n')
+  git(started, 'add', 'begun.txt')
   const fresh = mkdtempSync(join(state.root, 'e2e-trial-new-'))
   try {
     await page.setViewportSize(DAILY)
@@ -317,7 +319,8 @@ test("a folder agents may not use, and a repository with no commit, are marked a
     await expect(form.locator('[data-launch-folder-line]')).toHaveCount(1)
     await expect(form.locator('[data-launch-folder-line]')).toContainText("Agents can't use this folder")
     await expect(dialog).not.toContainText(/allowed root|Working directory/i)
-    // A repository with no commit: the press would be refused, and the form says so under Folder in the server's sentence.
+    // A repository with something staged and no commit: the press would be refused, and the form says so under Folder in the
+    // server's sentence.
     await pick(started, 200)
     await expect(dialog).toContainText('This folder has no commit yet. Make its first commit yourself, then launch.')
     await expect(folder).toHaveAttribute('aria-invalid', 'true')

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -23,6 +23,8 @@ export default async function globalSetup(): Promise<void> {
     const data = join(root, 'data')
     const repo = join(root, 'repo')
     mkdirSync(home)
+    // The server's user has a git identity, as a person's machine does: a folder's first commit is made by that person's own git.
+    writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = conductor-e2e\n\temail = e2e@conductor.invalid\n[commit]\n\tgpgSign = false\n')
     mkdirSync(repo)
     scratchRepo(repo)
     const config = join(root, 'conductor.json')
