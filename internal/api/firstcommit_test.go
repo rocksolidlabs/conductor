@@ -246,9 +246,9 @@ func TestNoOtherWayMakesAFirstCommit(t *testing.T) {
 }
 
 // A first commit is built in the data directory's first-commit folder,
-// made 0700 and left empty; with a data directory inside a folder agents
-// may use, where they could write, a launch in a new folder is refused and
-// nothing is made.
+// made 0700 and left empty, the data directory inside the folder agents
+// may use as the app's defaults put it (both under the home folder); with
+// no data directory none is made and the launch says so.
 func TestAFirstCommitIsBuiltInTheDataDirectory(t *testing.T) {
 	launchIn := func(t *testing.T, p *planTest, name string, status int) string {
 		t.Helper()
@@ -259,15 +259,17 @@ func TestAFirstCommitIsBuiltInTheDataDirectory(t *testing.T) {
 		if resp.StatusCode != status {
 			t.Fatalf("the launch: %d %v", resp.StatusCode, out)
 		}
-		if status != http.StatusCreated && !strings.Contains(fmt.Sprint(out), "no folder of its own") {
-			t.Fatalf("the refusal: %v", out)
-		}
 		return fresh
 	}
 
-	p := newPlanTest(t, nil, readyCat)
+	p := newPlanTest(t, func(cfg *config.Config) {
+		cfg.DataDir = filepath.Join(cfg.AllowedRoots[0], ".conductor-data")
+	}, readyCat)
 	srv := p.srv
 	t.Cleanup(func() { stopEveryRun(srv) })
+	if srv.cfg.DataDirOverlap() == "" {
+		t.Fatal("the data directory is not under the allowed root")
+	}
 	fresh := launchIn(t, p, "new-app", http.StatusCreated)
 	if !crew.IsFirstCommit(context.Background(), fresh, headOf(t, fresh)) {
 		t.Fatal("no first commit")
@@ -280,13 +282,9 @@ func TestAFirstCommitIsBuiltInTheDataDirectory(t *testing.T) {
 	if entries, err := os.ReadDir(place); err != nil || len(entries) != 0 {
 		t.Fatalf("the place holds %v (%v)", entries, err)
 	}
-
-	inside := newPlanTest(t, func(cfg *config.Config) {
-		cfg.DataDir = filepath.Join(cfg.AllowedRoots[0], "conductor-data")
-	}, readyCat)
-	t.Cleanup(func() { stopEveryRun(inside.srv) })
-	if got := inside.srv.firstCommitPlace(); got != "" {
-		t.Fatalf("a place inside a folder agents may use: %q", got)
+	none := *srv.cfg
+	none.DataDir = ""
+	if got := (&Server{cfg: &none}).firstCommitPlace(); got != "" {
+		t.Fatalf("a place with no data directory: %q", got)
 	}
-	noGit(t, launchIn(t, inside, "new-app", http.StatusConflict), "a data directory agents may write")
 }

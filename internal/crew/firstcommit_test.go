@@ -1506,3 +1506,50 @@ func TestTheCopyIsBoundedAndFollowsNothing(t *testing.T) {
 		t.Fatalf("written through the link: %v", entries)
 	}
 }
+
+// A place inside the folder the commit is made for, or one that holds the
+// folder, is refused in the one sentence, with nothing made: a writer the
+// folder confines would reach it. So is the folder itself, and a place
+// reached through a link to the folder.
+func TestAPlaceInsideTheFolderOrHoldingItIsRefused(t *testing.T) {
+	for _, c := range []string{"the folder holds the place", "the place holds the folder", "the place is the folder", "a link's place in the folder"} {
+		t.Run(c, func(t *testing.T) {
+			dir, in := project(t, "")
+			switch c {
+			case "the folder holds the place":
+				in.Place = filepath.Join(dir, "data", "first-commit")
+				if err := os.Mkdir(filepath.Join(dir, "data"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "the place holds the folder":
+				place := in.Place
+				if err := os.Mkdir(place, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				inner := filepath.Join(place, "project")
+				if err := os.Mkdir(inner, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				in = opened(t, inner, os.Getenv("HOME"))
+				in.Place, dir = place, inner
+			case "the place is the folder":
+				in.Place = dir
+			case "a link's place in the folder":
+				link := filepath.Join(t.TempDir(), "to-folder")
+				if err := os.Symlink(dir, link); err != nil {
+					t.Fatal(err)
+				}
+				in.Place = filepath.Join(link, "first-commit")
+			}
+			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+			before := folderListing(t, dir)
+			refused(t, in, msgNoPlace)
+			if after := folderListing(t, dir); after != before {
+				t.Fatalf("the folder changed:\n%s\nwas\n%s", after, before)
+			}
+		})
+	}
+	if apart("/srv/data/first-commit", "/nowhere/at/all") {
+		t.Fatal("a folder that cannot be resolved is apart")
+	}
+}

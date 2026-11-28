@@ -521,12 +521,12 @@ const (
 
 // attempt makes the folder this first commit is built in: a fresh one,
 // 0700, in the server's place, which is made 0700 when missing and refused
-// (msgNoPlace) unless it is a real folder of the server's own (ownPlace).
-// Earlier attempts' folders older than attemptKept go first. The caller
-// removes it.
+// (msgNoPlace) unless it is a real folder of the server's own (ownPlace)
+// apart from the folder the commit is made for (apart). Earlier attempts'
+// folders older than attemptKept go first. The caller removes it.
 func (f *firstCommitter) attempt() (string, error) {
 	place := f.in.Place
-	if place == "" || !filepath.IsAbs(place) {
+	if place == "" || !filepath.IsAbs(place) || !apart(place, f.in.Path) {
 		return "", &firstCommitError{msgNoPlace}
 	}
 	fi, err := os.Lstat(place)
@@ -550,6 +550,30 @@ func (f *firstCommitter) attempt() (string, error) {
 		}
 	}
 	return os.MkdirTemp(place, attemptPrefix)
+}
+
+// apart says the place and the folder the commit is made for are apart:
+// neither is inside the other, nor the same, compared by their real,
+// cleaned paths (the place's by its parent's, as it may not be made yet),
+// so that a writer the folder confines does not reach the place. A path
+// that cannot be resolved is not apart.
+func apart(place, folder string) bool {
+	parent, err := filepath.EvalSymlinks(filepath.Dir(filepath.Clean(place)))
+	if err != nil {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return false
+	}
+	p := filepath.Join(parent, filepath.Base(filepath.Clean(place)))
+	return !within(p, real) && !within(real, p)
+}
+
+// within says path is dir or below it; both clean and absolute.
+func within(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // ownPlace says fi, looked at without following a link, is a folder of

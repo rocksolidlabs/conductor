@@ -437,10 +437,10 @@ func (s *Server) launchSaved(ctx context.Context, crewID, label, revision string
 // firstCommitIn is cwd, a folder resolveCwd resolved, opened through its
 // allowed root (openCwd) for a first commit (crew.EnsureFirstCommit): its
 // gits run in the folder checked, whatever its path names meanwhile, with
-// their repository in the data directory's first-commit folder, a place no
-// one but the server writes (none, and so a refusal, with no data
-// directory or one an allowed root overlaps, where agents could write).
-// done lets it go.
+// their repository in the data directory's first-commit folder, which
+// nobody who cannot write the data directory reaches (none, and so a
+// refusal, with no data directory; crew refuses a place inside the folder
+// or holding it). done lets it go.
 func (s *Server) firstCommitIn(cwd string) (*crew.FirstCommitIn, func(), error) {
 	folder, err := s.openCwd(cwd)
 	if err != nil {
@@ -459,16 +459,10 @@ func (s *Server) firstCommitIn(cwd string) (*crew.FirstCommitIn, func(), error) 
 }
 
 // firstCommitPlace is the folder of the server's own a first commit is
-// built in: <data>/first-commit, or "" with no data directory or one an
-// allowed root overlaps.
+// built in: <data>/first-commit, or "" with no data directory.
 func (s *Server) firstCommitPlace() string {
 	if s.cfg.DataDir == "" || !filepath.IsAbs(s.cfg.DataDir) {
 		return ""
-	}
-	for _, root := range s.roots.paths() {
-		if s.cfg.OverlapsDataDir(root) {
-			return ""
-		}
 	}
 	return filepath.Join(s.cfg.DataDir, "first-commit")
 }
