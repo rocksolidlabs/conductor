@@ -6,13 +6,16 @@ export const RUN_RECIPIENTS_MAX = 30
 interface Kept {
   pick: RecipientPick
   text: string
+  /** A send from the run's bar is under way: a bar drawn again for the run sends nothing until it is answered. */
+  sending?: boolean
   used: number
 }
 
 /**
  * Who gets the next line from a run's message bar, and the line begun, kept for each run for the tab's life (in the app's state, not
  * the page's storage): a trip to a member and back loses neither, and a reload forgets both, as before. `pick` is null while `All` is
- * on (broadcastSelection). At most RUN_RECIPIENTS_MAX runs are kept.
+ * on (broadcastSelection). A send under way is kept with them, so a bar drawn again for the run shows it and cannot send the
+ * line a second time. At most RUN_RECIPIENTS_MAX runs are kept.
  */
 export function useRunRecipients(runId: Ref<string> | ComputedRef<string>) {
   const kept = useState<Record<string, Kept>>('runRecipients', () => ({}))
@@ -41,5 +44,11 @@ export function useRunRecipients(runId: Ref<string> | ComputedRef<string>) {
   function sentLine(run: string, line: string) {
     if (kept.value[run]?.text === line) put({ text: '' }, run)
   }
-  return { pick, text, sentLine }
+  /** Whether a send from this run's bar is under way. */
+  const sending = computed<boolean>(() => !!entry().sending)
+  /** A send from run's bar began (on) or was answered or failed (off). */
+  function sendUnderWay(run: string, on: boolean) {
+    put({ sending: on }, run)
+  }
+  return { pick, text, sentLine, sending, sendUnderWay }
 }

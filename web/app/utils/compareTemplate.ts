@@ -67,6 +67,8 @@ export interface DraftComparison {
   task: string
   folder: string
   check: string
+  /** The argv the server recorded for a Check line that cannot be written out exactly: sent while `check` is still `text`. */
+  checkRecorded?: { text: string; argv: string[] } | null
   agents: DraftAgent[]
   yolo?: boolean
   name: string
@@ -186,10 +188,15 @@ export function nameFromTask(task: string): string {
   return (at > 0 ? head.slice(0, at) : [...line].slice(0, max).join('')).trim()
 }
 
+/** The Check line's argv: the recorded one while the line is as it was shown (as a clone's arguments, cloneLaunchArgs), else its words. */
+function checkArgv(d: Pick<DraftComparison, 'check' | 'checkRecorded'>): string[] {
+  return d.checkRecorded && d.check === d.checkRecorded.text ? [...d.checkRecorded.argv] : splitArgs(d.check)
+}
+
 /** The Check line as a check: its words as an argv (never a shell line), and the text an open quote leaves. */
-function lineCheck(line: string): DraftCheck {
-  const c: DraftCheck = { id: CHECK_ID, argv: splitArgs(line) }
-  if (hasOpenQuote(line)) c.pending = line
+function lineCheck(d: Pick<DraftComparison, 'check' | 'checkRecorded'>): DraftCheck {
+  const c: DraftCheck = { id: CHECK_ID, argv: checkArgv(d) }
+  if (!(d.checkRecorded && d.check === d.checkRecorded.text) && hasOpenQuote(d.check)) c.pending = d.check
   return c
 }
 
@@ -211,7 +218,7 @@ export function compareSpec(d: DraftComparison, yoloShown: boolean): CompareSpec
     }),
     yolo: yoloShown,
   }
-  const checks = [...(d.check.trim() ? [{ id: CHECK_ID, argv: splitArgs(d.check) }] : []), ...d.checks.map(toCrewCheck)]
+  const checks = [...(d.check.trim() ? [{ id: CHECK_ID, argv: checkArgv(d) }] : []), ...d.checks.map(toCrewCheck)]
   if (checks.length) out.checks = checks
   if (d.manifestFile) out.manifest = { file: true }
   if (d.reviews) {
@@ -268,7 +275,7 @@ export function compareProblems(d: DraftComparison, agents: readonly TrialAgent[
   })
 
   if (d.check.trim()) {
-    for (const p of checkProblems(lineCheck(d.check), 'Check')) {
+    for (const p of checkProblems(lineCheck(d), 'Check')) {
       add('check', p.includes('still being typed') ? 'Close the quote in the check.' : sentence(p.replace(/^Check: /, '')))
     }
   } else if (!d.checks.length && !d.manifestFile) add('check', 'Give a command that tests each result, such as npm test.')

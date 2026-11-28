@@ -30,6 +30,12 @@ export function argsText(args: readonly string[]): string {
     .join(' ')
 }
 
+/** Whether argsText's line of args is read back by splitArgs as args themselves (false for one holding both quotes and a space). */
+export function readsBack(args: readonly string[]): boolean {
+  const back = splitArgs(argsText(args))
+  return back.length === args.length && back.every((a, i) => a === args[i])
+}
+
 /**
  * True while the text ends inside a quoted argument that splitArgs would not
  * close, as in `--model "gpt`. Typing a space there belongs to the argument.

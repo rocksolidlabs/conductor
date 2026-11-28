@@ -198,7 +198,7 @@ test('a launch pressed and cancelled while its folder is checked sends nothing w
   await launches.refuse()
 })
 
-test('what a launch sends is what the dialog held at the press, though a field changed while its folder was checked', async ({ browser }) => {
+test('from the press until its answer nothing in the dialog takes input, and what is sent is what was there at the press', async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started })
   const dialog = await openOnPrompted(page)
   const launches = await holdLaunches(page)
@@ -209,12 +209,57 @@ test('what a launch sends is what the dialog held at the press, though a field c
   const checks = await holdChecks(page)
   await dialog.locator('[data-launch-submit]').click()
   await expect.poll(() => checks.held.length, { message: "Launch asked the folder's check" }).toBe(1)
-  await task.fill('typed while it was checked')
+  // While the check is out the task takes neither the focus nor keys.
+  await task.focus()
+  await expect(task).not.toBeFocused()
+  await page.keyboard.type('typed while it was checked')
+  await expect(task).toHaveValue('the task as pressed')
+  await expect(dialog.locator('form')).toHaveAttribute('aria-busy', 'true')
   await checks.releaseAll()
   await expect.poll(() => launches.held.length, { message: 'the launch was sent once its check answered' }).toBe(1)
   expect(launches.held[0]!.request().postDataJSON()).toMatchObject({ agentId: 'prompted', cwd: own.repo, message: 'the task as pressed' })
   await launches.refuse()
   await expect(dialog.locator('[data-launch-error]')).toBeVisible()
+  // Refused, the fields take input again.
+  await expect(dialog.locator('form')).not.toHaveAttribute('aria-busy')
+  await task.fill('the task again')
+  await expect(task).toHaveValue('the task again')
+})
+
+test('while its folder is checked Escape and Cancel still close the dialog, and a refusal puts the focus back where it was', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started })
+  let dialog = await openOnPrompted(page)
+  const task = () => dialog.locator('[data-launch-message-input]')
+  const busy = () => expect(dialog.locator('form')).toHaveAttribute('aria-busy', 'true')
+  await dialog.getByLabel('Folder', { exact: true }).fill(own.repo)
+  await task().click()
+  await task().fill('say hello')
+  const checks = await holdChecks(page)
+  // Enter in the task launches; with its check out, Escape closes the dialog.
+  await page.keyboard.press('Enter')
+  await busy()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  // Opened again and launched again: Cancel, reached from the keyboard, closes it too.
+  dialog = await openLaunch(page)
+  await expect(task()).toBeFocused()
+  await page.keyboard.press('Enter')
+  await busy()
+  await dialog.getByRole('button', { name: 'Cancel' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toHaveCount(0)
+  await checks.releaseAll()
+  // A launch the server refuses: the focus is back in the task, where Enter was pressed.
+  const match = (url: URL) => url.pathname === '/api/sessions'
+  await page.route(match, (route) =>
+    route.request().method() === 'POST' ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'spawn_failed', message: 'could not start the agent process' } }) }) : route.fallback(),
+  )
+  dialog = await openLaunch(page)
+  await expect(task()).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(dialog.locator('[data-launch-error]')).toHaveText('Not started: could not start the agent process.')
+  await expect(task()).toBeFocused()
+  await page.unroute(match)
 })
 
 test('Yolo sits beside Launch, reads the same on and off, is in no warning colour, and is off and disabled for an agent that cannot skip its prompts', async ({ browser }) => {

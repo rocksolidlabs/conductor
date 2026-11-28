@@ -384,15 +384,13 @@ function onFolderAllowed() {
   void nextTick(() => form.value?.closest('[role="dialog"]')?.querySelector<HTMLElement>('[data-launch-submit], [data-launch-clone-submit]')?.focus())
 }
 /**
- * Whether the folder may be launched in, checked now; a folder that cannot be is not sent, and the focus goes to Folder, never to the
- * line's button: allowing a folder is a press of its own.
+ * Whether the folder may be launched in, checked now; a folder that cannot be is not sent, and the press puts the focus in Folder, never
+ * on the line's button: allowing a folder is a press of its own.
  */
-async function folderReady(current: () => boolean): Promise<boolean> {
+async function folderReady(): Promise<boolean> {
   const line = folderLine.value
   if (!line || folderUnchecked.value) return true
-  if (await line.check()) return true
-  if (current()) focusFolder()
-  return false
+  return line.check()
 }
 function focusFolder() {
   void nextTick(() => form.value?.querySelector<HTMLInputElement>('[data-dir-input] input')?.focus())
@@ -487,13 +485,21 @@ function cloneArgs(): string[] {
   return cloneLaunchArgs({ shown: argsShown.value, line: state.args, recorded: cloneArgv.value, split: splitArgs })
 }
 
-/** The clone of source sent from the opening sentFrom, with body as it was at the press. */
-async function submitClone(source: NonNullable<LaunchPrefill['clone']>, body: Parameters<typeof api.clone>[1], sentFrom: number) {
+/**
+ * From the press until the launch is answered or refused the dialog's fields take no input and no focus (inert): the focus goes to the
+ * dialog itself, where Escape still closes it and Cancel is a Tab away (Clone… and the rename dialog's rule, #281: never behind the
+ * dialog on a button disabled as it sends). The function returned puts it back where it was, for a refusal.
+ */
+function holdFocus(): () => void {
+  const was = import.meta.client ? (document.activeElement as HTMLElement | null) : null
+  form.value?.closest<HTMLElement>('[role="dialog"]')?.focus()
+  return () => void nextTick(() => was?.isConnected && was.focus())
+}
+
+/** The clone of source sent from the opening sentFrom, with body as it was at the press; back puts the focus back on a refusal. */
+async function submitClone(source: NonNullable<LaunchPrefill['clone']>, body: Parameters<typeof api.clone>[1], sentFrom: number, back: () => void) {
   // Its answer closes the dialog or says its refusal only while that opening lasts.
   const current = () => open.value && openings === sentFrom
-  // Clone… and the rename dialog's rule (#281): the name field takes the focus from the Clone button, disabled as it sends, so a
-  // late row menu's More button cannot keep it behind the dialog, where the list takes Escape for its own.
-  form.value?.querySelector<HTMLInputElement>('[data-clone-name]')?.focus()
   submitting.value = true
   error.value = ''
   try {
@@ -502,7 +508,11 @@ async function submitClone(source: NonNullable<LaunchPrefill['clone']>, body: Pa
     if (current()) open.value = false
     emit('launched', session)
   } catch (e) {
-    if (current()) error.value = e instanceof ApiError ? cloneRefusal(e.code, e.message) : (e as Error).message
+    if (current()) {
+      submitting.value = false
+      error.value = e instanceof ApiError ? cloneRefusal(e.code, e.message) : (e as Error).message
+      back()
+    }
   } finally {
     if (openings === sentFrom) submitting.value = false
   }
@@ -534,15 +544,17 @@ async function submit() {
   }
   // Remembered only once the server took the launch: never the arguments, the task, the name, the account or Yolo.
   const remembered = { agent: state.agentId, folder: state.cwd, model: takesAccount.value ? model.value : '', moreOpen: moreOpen.value }
+  const back = holdFocus()
   if (onServer) {
     // The folder checked first (R30): one agents cannot use is not sent. Held as sending meanwhile, so a second press waits.
     submitting.value = true
-    const ready = await folderReady(current)
+    const ready = await folderReady()
     if (!current()) return
+    // The fields take input again before the cursor goes to one (focusFolder waits for them to be drawn so).
     submitting.value = false
-    if (!ready) return
+    if (!ready) return focusFolder()
   }
-  if (source && cloneBody) return submitClone(source, cloneBody, sentFrom)
+  if (source && cloneBody) return submitClone(source, cloneBody, sentFrom, back)
   if (!body.agentId || !onServer) return
   // The folder the server refused, still the one pressed for: nothing is sent, and the cursor goes where it is to be changed.
   if (cwdRefused.value && cwdRefused.value.cwd === remembered.folder) return focusFolder()
@@ -566,6 +578,8 @@ async function submit() {
     perAgent.delete(body.agentId)
   } catch (e) {
     if (!current()) return
+    // The fields take input again before the cursor goes back to one.
+    submitting.value = false
     const r = launchRefusal(e instanceof ApiError ? e.code : '', (e as Error).message, folderLine.value?.way)
     if (r.at === 'folder') {
       cwdRefused.value = { ...r, cwd: remembered.folder }
@@ -575,6 +589,7 @@ async function submit() {
     } else {
       error.value = r.words
       errorCode.value = e instanceof ApiError ? e.code : ''
+      back()
     }
   } finally {
     if (openings === sentFrom) submitting.value = false
@@ -591,148 +606,151 @@ async function submit() {
     :content="{ onOpenAutoFocus: onOpenFocus }"
   >
     <template #body>
-      <form ref="form" class="flex flex-col gap-4 p-5" :data-launch-clone="cloning ? cloning.id : undefined" @submit.prevent="submit" @keydown.capture="onKeydown" @focusin="onFocusIn">
-        <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-triangle-alert" :title="error" :data-launch-error-code="errorCode || undefined" data-launch-error />
-        <UAlert v-if="missingAgent" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="`${missingAgent}, the agent it was launched with, is not offered on this server: it is gone from the catalog or not installed here. Pick an agent to clone with.`" data-clone-missing-agent />
-        <UAlert v-if="cloning?.attempt" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="ATTEMPT_WARNING" data-clone-attempt />
-        <UAlert v-if="sharedTree" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="SHARED_TREE_WARNING" data-clone-shared-tree />
+      <form ref="form" class="flex flex-col gap-4 p-5" :aria-busy="submitting || undefined" :data-launch-clone="cloning ? cloning.id : undefined" @submit.prevent="submit" @keydown.capture="onKeydown" @focusin="onFocusIn">
+        <!-- From the press until the launch is answered or refused, nothing here takes input or focus; Cancel stays live. -->
+        <div class="contents" :inert="submitting || undefined" data-launch-fields>
+          <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-triangle-alert" :title="error" :data-launch-error-code="errorCode || undefined" data-launch-error />
+          <UAlert v-if="missingAgent" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="`${missingAgent}, the agent it was launched with, is not offered on this server: it is gone from the catalog or not installed here. Pick an agent to clone with.`" data-clone-missing-agent />
+          <UAlert v-if="cloning?.attempt" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="ATTEMPT_WARNING" data-clone-attempt />
+          <UAlert v-if="sharedTree" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="SHARED_TREE_WARNING" data-clone-shared-tree />
 
-        <!-- The agents as chips: one Tab stop, the arrows within it; each says what it is in its tooltip. -->
-        <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-3" role="radiogroup" aria-label="Agent" data-launch-agents @keydown="onChipKey">
-          <UTooltip v-for="a in offered" :key="a.id" :text="a.description" :disabled="!a.description">
-            <button
-              type="button"
-              role="radio"
-              :aria-checked="state.agentId === a.id"
-              :tabindex="chipTab(a.id)"
-              class="flex min-w-0 items-center gap-2 rounded-md border px-2 py-1.5 text-left text-sm transition-colors max-sm:min-h-11"
-              :class="state.agentId === a.id ? 'border-primary bg-primary/5 font-semibold ring-1 ring-primary' : 'border-default font-medium hover:border-accented'"
-              :data-launch-agent="a.id"
-              @click="pickChip(a.id, $event)"
-            >
-              <SessionAvatar :agent-id="a.id" size="sm" :solid="state.agentId === a.id" />
-              <span class="min-w-0 [overflow-wrap:anywhere]">{{ a.name }}</span>
-            </button>
-          </UTooltip>
-          <p v-if="listNote === 'checking'" class="col-span-full flex items-center gap-2 text-sm text-muted" data-agents-checking>
-            <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" /> Checking which agents are installed here…
-          </p>
-          <p v-else-if="listNote" class="col-span-full text-sm text-muted" data-none-available>
-            <template v-if="listNote === 'none-installed'">No agent in the catalog is installed on this server. <NuxtLink to="/agents" class="underline" @click="open = false">See the Agents page</NuxtLink> for what is missing, or run one on your machine.</template>
-            <template v-else>No agents in the catalog.</template>
-          </p>
-        </div>
-
-        <!-- A clone, and a launch on this computer, need their Name: it stays on the face, required. -->
-        <UFormField v-if="cloning" label="Name" name="name" hint="required" :error="cloneNameMessage" :help="cloneNamed.problem === 'empty' ? 'Give the clone a name no session has' : undefined">
-          <UInput v-model="state.name" placeholder="no session's already" class="w-full" data-clone-name />
-        </UFormField>
-        <UFormField v-else-if="state.runsOn === 'local'" label="Name" name="name" hint="required to spot it when it connects" :error="!state.name.trim() ? 'Give the session a name first' : undefined">
-          <UInput v-model="state.name" placeholder="optional" class="w-full" />
-        </UFormField>
-
-        <template v-if="state.runsOn === 'server'">
-          <UFormField label="Folder" name="cwd" :error="(folderRefusal && !lineBlocks ? folderRefusal.words : lineBlocks) || undefined" data-launch-folder @focusin="folderFocused = true" @focusout="onFolderBlur">
-            <DirInput v-model="state.cwd" :placeholder="folderPlaceholder" name="cwd" picker-title="Where the session runs" lined />
-            <FolderAllowLine ref="folderLine" :path="folderSent" :focused="folderFocused" :off="folderUnchecked" @use="(p: string) => (state.cwd = p)" @allowed="onFolderAllowed" @leave="open = false" />
-            <template v-if="folderRefusal && !lineBlocks" #error>
-              <span data-launch-folder-refused>{{ folderRefusal.words }}<template v-if="folderRefusal.settings"> <NuxtLink to="/settings?section=folders" class="underline" data-launch-folder-settings @click="open = false">Settings</NuxtLink>{{ folderRefusal.after }}</template></span>
-            </template>
-          </UFormField>
-          <p v-if="accountsUnread" class="text-xs text-muted" data-launch-accounts-unread>No Account or Model to choose: the accounts could not be read ({{ accountsUnread }}). The server picks the account as for a launch that names none.</p>
-          <!-- The account and its usage beside it: on the face, never folded. -->
-          <div v-if="capacityQuery" class="flex flex-col gap-2">
-            <div v-if="(takesAccount && decided.offered) || usageFace.length" class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-              <UFormField v-if="takesAccount && decided.offered" label="Account" name="account" orientation="horizontal" :ui="{ root: 'items-center justify-start gap-3', container: 'w-64 max-w-full' }" data-launch-account>
-                <AccountSelect v-model="account" :doc="accounts.doc.value" :adapter="adapter" />
-              </UFormField>
-              <span v-else class="text-sm font-medium">Account</span>
-              <UButton
-                v-if="usageFace.length"
-                color="neutral"
-                variant="ghost"
-                size="xs"
-                :trailing-icon="usageOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
-                class="min-w-0 max-sm:min-h-11"
-                :aria-expanded="usageOpen"
-                :aria-controls="usageId"
-                data-launch-usage
-                @click="usageOpen = !usageOpen"
+          <!-- The agents as chips: one Tab stop, the arrows within it; each says what it is in its tooltip. -->
+          <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-3" role="radiogroup" aria-label="Agent" data-launch-agents @keydown="onChipKey">
+            <UTooltip v-for="a in offered" :key="a.id" :text="a.description" :disabled="!a.description">
+              <button
+                type="button"
+                role="radio"
+                :aria-checked="state.agentId === a.id"
+                :tabindex="chipTab(a.id)"
+                class="flex min-w-0 items-center gap-2 rounded-md border px-2 py-1.5 text-left text-sm transition-colors max-sm:min-h-11"
+                :class="state.agentId === a.id ? 'border-primary bg-primary/5 font-semibold ring-1 ring-primary' : 'border-default font-medium hover:border-accented'"
+                :data-launch-agent="a.id"
+                @click="pickChip(a.id, $event)"
               >
-                <span class="min-w-0 text-left [overflow-wrap:anywhere]">
-                  <template v-for="(part, i) in usageFace" :key="i"><template v-if="i"> · </template><span :class="part.tone === 'error' ? 'text-error' : part.tone === 'warning' ? 'text-warning' : 'text-muted'">{{ part.text }}</span></template>
-                </span>
-              </UButton>
-            </div>
-            <p v-if="note" role="status" class="flex items-start gap-1.5 text-sm [overflow-wrap:anywhere]" :class="note.tone === 'error' ? 'text-error' : 'text-warning'" data-launch-note :data-launch-note-tone="note.tone">
-              <UIcon name="i-lucide-triangle-alert" class="mt-0.5 size-4 flex-none" />{{ note.words }}
+                <SessionAvatar :agent-id="a.id" size="sm" :solid="state.agentId === a.id" />
+                <span class="min-w-0 [overflow-wrap:anywhere]">{{ a.name }}</span>
+              </button>
+            </UTooltip>
+            <p v-if="listNote === 'checking'" class="col-span-full flex items-center gap-2 text-sm text-muted" data-agents-checking>
+              <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" /> Checking which agents are installed here…
             </p>
-            <div v-show="usageOpen" :id="usageId" data-launch-usage-panel>
-              <CapacityPanel :query="capacityQuery" :model="takesAccount ? model : undefined" read-on-open />
-            </div>
+            <p v-else-if="listNote" class="col-span-full text-sm text-muted" data-none-available>
+              <template v-if="listNote === 'none-installed'">No agent in the catalog is installed on this server. <NuxtLink to="/agents" class="underline" @click="open = false">See the Agents page</NuxtLink> for what is missing, or run one on your machine.</template>
+              <template v-else>No agents in the catalog.</template>
+            </p>
           </div>
-          <UFormField v-if="takesMessage" label="What should it do?" name="message" hint="optional" :error="messageError || undefined" data-launch-message>
-            <UTextarea v-model="message" autoresize :rows="2" :maxrows="6" placeholder="Typed to the agent once it starts." class="w-full" enterkeyhint="go" data-launch-message-input />
-          </UFormField>
-          <p v-else-if="offersMessage && selected" class="text-sm text-muted" data-launch-no-message>{{ noTaskLine(selected) }}</p>
-        </template>
 
-        <template v-else>
-          <UFormField v-if="selected?.allowArgs" label="Extra arguments" name="args">
-            <UInput v-model="state.args" placeholder="--model opus" autocapitalize="off" autocorrect="off" spellcheck="false" class="w-full font-mono" />
+          <!-- A clone, and a launch on this computer, need their Name: it stays on the face, required. -->
+          <UFormField v-if="cloning" label="Name" name="name" hint="required" :error="cloneNameMessage" :help="cloneNamed.problem === 'empty' ? 'Give the clone a name no session has' : undefined">
+            <UInput v-model="state.name" placeholder="no session's already" class="w-full" data-clone-name />
           </UFormField>
-          <UFormField label="Run this in a terminal on this computer" name="command">
-            <CodeBlock :commands="[command]" wrap :disabled="!localReady" copy-title="Command copied" copy-description="It carries your workbench token; keep it private." />
-            <template #hint><span>carries your workbench token; keep it private</span></template>
+          <UFormField v-else-if="state.runsOn === 'local'" label="Name" name="name" hint="required to spot it when it connects" :error="!state.name.trim() ? 'Give the session a name first' : undefined">
+            <UInput v-model="state.name" placeholder="optional" class="w-full" />
           </UFormField>
-          <p v-if="plainServer" class="flex items-start gap-1.5 text-xs leading-relaxed text-warning" data-insecure-notice>
-            <UIcon name="i-lucide-triangle-alert" class="mt-0.5 size-3.5 flex-none" />
-            <span>
-              This workbench is plain <code class="font-mono">http://</code> on another machine, so the command carries <code class="font-mono">--insecure</code>: the host refuses such a server without it, and what passes between them, the session's output and its viewers'
-              keys among it, travels in the clear and unverified. Serve the workbench over https to do without the flag.
-            </span>
-          </p>
-          <p class="text-xs leading-relaxed text-muted">The session appears here as <b class="text-default">hosted</b> as soon as it connects, and this dialog closes; your terminal stays attached to it.</p>
-        </template>
 
-        <MoreOptions v-if="hasMore" v-model:open="moreOpen" data-launch-more>
-          <template v-if="showsRunAs" #end><RunAsChoice v-model="runAs" orientation="horizontal" :ui="{ root: 'items-center gap-3', wrapper: 'flex-none' }" /></template>
-          <template v-if="moreLine" #line><code class="font-mono whitespace-pre-wrap [overflow-wrap:anywhere]" data-launch-more-line>{{ moreLine }}</code></template>
-          <UFormField v-if="runsOnChoice" label="Where it runs" name="runsOn" data-runs-on>
-            <div class="grid grid-cols-2 rounded-md bg-elevated p-0.5 text-sm">
-              <button type="button" class="rounded py-1.5 transition-colors" :class="state.runsOn === 'server' ? 'bg-default font-semibold shadow-xs ring-1 ring-default' : 'text-muted'" @click="state.runsOn = 'server'">On this server</button>
-              <button type="button" class="rounded py-1.5 transition-colors" :class="state.runsOn === 'local' ? 'bg-default font-semibold shadow-xs ring-1 ring-default' : 'text-muted'" @click="state.runsOn = 'local'">On this computer</button>
-            </div>
-          </UFormField>
           <template v-if="state.runsOn === 'server'">
-            <div v-if="!cloning || takesAccount" class="grid gap-4 sm:grid-cols-2">
-              <UFormField v-if="!cloning" label="Name" name="name">
-                <UInput v-model="state.name" :placeholder="namePlaceholder" class="w-full" />
-              </UFormField>
-              <UFormField v-if="takesAccount" label="Model" name="model" :error="modelError || undefined" data-launch-model>
-                <ModelField v-model="model" :agent="selected ? { id: selected.id, name: selected.name, version: selected.identity?.version } : null" :recent="modelNames" placeholder="The agent's choice" autocapitalize="off" autocorrect="off" spellcheck="false" :list="modelNames.length ? modelListId : undefined" data-launch-model-input />
-                <datalist v-if="modelNames.length" :id="modelListId" data-launch-model-names>
-                  <option v-for="n in modelNames" :key="n" :value="n" />
-                </datalist>
-              </UFormField>
-            </div>
-            <div v-if="argsShown" class="flex flex-col gap-1.5">
-              <UFormField
-                label="Extra arguments"
-                name="args"
-                :hint="selected?.allowArgs ? undefined : 'this agent takes no extra arguments now'"
-                :help="selected?.allowArgs ? undefined : 'Recorded at its launch: the server refuses a clone with them; clear them to clone without'"
-                :error="modelTwice || undefined"
-                data-launch-args-field
-              >
-                <AgentArgsField v-model="state.args" :agent="selected?.allowArgs ? { id: selected.id, name: selected.name, version: selected.identity?.version } : null" :model-field="takesAccount" :yolo-args="recipeArgs" :cwd="state.cwd" above @problem="argsProblem = $event" autocapitalize="off" autocorrect="off" spellcheck="false" data-launch-args />
-              </UFormField>
-              <p v-if="selected?.allowArgs && runsView.argv.length" class="text-xs text-muted [overflow-wrap:anywhere]" data-launch-runs>
-                Runs: <code class="font-mono" data-mono="command">{{ joinArgv(runsView.argv) }}</code><template v-if="takesAccount && model.trim()"> · model {{ model.trim() }}</template>
+            <UFormField label="Folder" name="cwd" :error="(folderRefusal && !lineBlocks ? folderRefusal.words : lineBlocks) || undefined" data-launch-folder @focusin="folderFocused = true" @focusout="onFolderBlur">
+              <DirInput v-model="state.cwd" :placeholder="folderPlaceholder" name="cwd" picker-title="Where the session runs" lined />
+              <FolderAllowLine ref="folderLine" :path="folderSent" :focused="folderFocused" :off="folderUnchecked" @use="(p: string) => (state.cwd = p)" @allowed="onFolderAllowed" @leave="open = false" />
+              <template v-if="folderRefusal && !lineBlocks" #error>
+                <span data-launch-folder-refused>{{ folderRefusal.words }}<template v-if="folderRefusal.settings"> <NuxtLink to="/settings?section=folders" class="underline" data-launch-folder-settings @click="open = false">Settings</NuxtLink>{{ folderRefusal.after }}</template></span>
+              </template>
+            </UFormField>
+            <p v-if="accountsUnread" class="text-xs text-muted" data-launch-accounts-unread>No Account or Model to choose: the accounts could not be read ({{ accountsUnread }}). The server picks the account as for a launch that names none.</p>
+            <!-- The account and its usage beside it: on the face, never folded. -->
+            <div v-if="capacityQuery" class="flex flex-col gap-2">
+              <div v-if="(takesAccount && decided.offered) || usageFace.length" class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <UFormField v-if="takesAccount && decided.offered" label="Account" name="account" orientation="horizontal" :ui="{ root: 'items-center justify-start gap-3', container: 'w-64 max-w-full' }" data-launch-account>
+                  <AccountSelect v-model="account" :doc="accounts.doc.value" :adapter="adapter" />
+                </UFormField>
+                <span v-else class="text-sm font-medium">Account</span>
+                <UButton
+                  v-if="usageFace.length"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  :trailing-icon="usageOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+                  class="min-w-0 max-sm:min-h-11"
+                  :aria-expanded="usageOpen"
+                  :aria-controls="usageId"
+                  data-launch-usage
+                  @click="usageOpen = !usageOpen"
+                >
+                  <span class="min-w-0 text-left [overflow-wrap:anywhere]">
+                    <template v-for="(part, i) in usageFace" :key="i"><template v-if="i"> · </template><span :class="part.tone === 'error' ? 'text-error' : part.tone === 'warning' ? 'text-warning' : 'text-muted'">{{ part.text }}</span></template>
+                  </span>
+                </UButton>
+              </div>
+              <p v-if="note" role="status" class="flex items-start gap-1.5 text-sm [overflow-wrap:anywhere]" :class="note.tone === 'error' ? 'text-error' : 'text-warning'" data-launch-note :data-launch-note-tone="note.tone">
+                <UIcon name="i-lucide-triangle-alert" class="mt-0.5 size-4 flex-none" />{{ note.words }}
               </p>
+              <div v-show="usageOpen" :id="usageId" data-launch-usage-panel>
+                <CapacityPanel :query="capacityQuery" :model="takesAccount ? model : undefined" read-on-open />
+              </div>
             </div>
+            <UFormField v-if="takesMessage" label="What should it do?" name="message" hint="optional" :error="messageError || undefined" data-launch-message>
+              <UTextarea v-model="message" autoresize :rows="2" :maxrows="6" placeholder="Typed to the agent once it starts." class="w-full" enterkeyhint="go" data-launch-message-input />
+            </UFormField>
+            <p v-else-if="offersMessage && selected" class="text-sm text-muted" data-launch-no-message>{{ noTaskLine(selected) }}</p>
           </template>
-        </MoreOptions>
+
+          <template v-else>
+            <UFormField v-if="selected?.allowArgs" label="Extra arguments" name="args">
+              <UInput v-model="state.args" placeholder="--model opus" autocapitalize="off" autocorrect="off" spellcheck="false" class="w-full font-mono" />
+            </UFormField>
+            <UFormField label="Run this in a terminal on this computer" name="command">
+              <CodeBlock :commands="[command]" wrap :disabled="!localReady" copy-title="Command copied" copy-description="It carries your workbench token; keep it private." />
+              <template #hint><span>carries your workbench token; keep it private</span></template>
+            </UFormField>
+            <p v-if="plainServer" class="flex items-start gap-1.5 text-xs leading-relaxed text-warning" data-insecure-notice>
+              <UIcon name="i-lucide-triangle-alert" class="mt-0.5 size-3.5 flex-none" />
+              <span>
+                This workbench is plain <code class="font-mono">http://</code> on another machine, so the command carries <code class="font-mono">--insecure</code>: the host refuses such a server without it, and what passes between them, the session's output and its viewers'
+                keys among it, travels in the clear and unverified. Serve the workbench over https to do without the flag.
+              </span>
+            </p>
+            <p class="text-xs leading-relaxed text-muted">The session appears here as <b class="text-default">hosted</b> as soon as it connects, and this dialog closes; your terminal stays attached to it.</p>
+          </template>
+
+          <MoreOptions v-if="hasMore" v-model:open="moreOpen" data-launch-more>
+            <template v-if="showsRunAs" #end><RunAsChoice v-model="runAs" orientation="horizontal" :ui="{ root: 'items-center gap-3', wrapper: 'flex-none' }" /></template>
+            <template v-if="moreLine" #line><code class="font-mono whitespace-pre-wrap [overflow-wrap:anywhere]" data-launch-more-line>{{ moreLine }}</code></template>
+            <UFormField v-if="runsOnChoice" label="Where it runs" name="runsOn" data-runs-on>
+              <div class="grid grid-cols-2 rounded-md bg-elevated p-0.5 text-sm">
+                <button type="button" class="rounded py-1.5 transition-colors" :class="state.runsOn === 'server' ? 'bg-default font-semibold shadow-xs ring-1 ring-default' : 'text-muted'" @click="state.runsOn = 'server'">On this server</button>
+                <button type="button" class="rounded py-1.5 transition-colors" :class="state.runsOn === 'local' ? 'bg-default font-semibold shadow-xs ring-1 ring-default' : 'text-muted'" @click="state.runsOn = 'local'">On this computer</button>
+              </div>
+            </UFormField>
+            <template v-if="state.runsOn === 'server'">
+              <div v-if="!cloning || takesAccount" class="grid gap-4 sm:grid-cols-2">
+                <UFormField v-if="!cloning" label="Name" name="name">
+                  <UInput v-model="state.name" :placeholder="namePlaceholder" class="w-full" />
+                </UFormField>
+                <UFormField v-if="takesAccount" label="Model" name="model" :error="modelError || undefined" data-launch-model>
+                  <ModelField v-model="model" :agent="selected ? { id: selected.id, name: selected.name, version: selected.identity?.version } : null" :recent="modelNames" placeholder="The agent's choice" autocapitalize="off" autocorrect="off" spellcheck="false" :list="modelNames.length ? modelListId : undefined" data-launch-model-input />
+                  <datalist v-if="modelNames.length" :id="modelListId" data-launch-model-names>
+                    <option v-for="n in modelNames" :key="n" :value="n" />
+                  </datalist>
+                </UFormField>
+              </div>
+              <div v-if="argsShown" class="flex flex-col gap-1.5">
+                <UFormField
+                  label="Extra arguments"
+                  name="args"
+                  :hint="selected?.allowArgs ? undefined : 'this agent takes no extra arguments now'"
+                  :help="selected?.allowArgs ? undefined : 'Recorded at its launch: the server refuses a clone with them; clear them to clone without'"
+                  :error="modelTwice || undefined"
+                  data-launch-args-field
+                >
+                  <AgentArgsField v-model="state.args" :agent="selected?.allowArgs ? { id: selected.id, name: selected.name, version: selected.identity?.version } : null" :model-field="takesAccount" :yolo-args="recipeArgs" :cwd="state.cwd" above @problem="argsProblem = $event" autocapitalize="off" autocorrect="off" spellcheck="false" data-launch-args />
+                </UFormField>
+                <p v-if="selected?.allowArgs && runsView.argv.length" class="text-xs text-muted [overflow-wrap:anywhere]" data-launch-runs>
+                  Runs: <code class="font-mono" data-mono="command">{{ joinArgv(runsView.argv) }}</code><template v-if="takesAccount && model.trim()"> · model {{ model.trim() }}</template>
+                </p>
+              </div>
+            </template>
+          </MoreOptions>
+        </div>
       </form>
     </template>
     <template #footer>
@@ -740,7 +758,7 @@ async function submit() {
       <div class="flex w-full flex-wrap items-center gap-x-4 gap-y-3">
         <span v-if="localReady" class="flex items-center gap-2 text-xs text-muted"><span class="size-1.5 rounded-full bg-warning animate-pulse" aria-hidden="true" />Waiting for your machine…</span>
         <UTooltip v-else-if="state.runsOn === 'server'" :text="YOLO_TIP">
-          <div class="flex min-w-0 items-center max-sm:min-h-11" data-launch-yolo>
+          <div class="flex min-w-0 items-center max-sm:min-h-11" :inert="submitting || undefined" data-launch-yolo>
             <USwitch v-model="yoloShown" :disabled="!!yoloOff" :ui="{ label: 'font-medium' }" data-yolo-switch>
               <template #label>Yolo <span class="font-normal text-muted" data-yolo-words>{{ yoloOff || 'skips permission prompts' }}</span></template>
             </USwitch>

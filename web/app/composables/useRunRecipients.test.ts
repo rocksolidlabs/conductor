@@ -45,3 +45,15 @@ describe('the line a send took', () => {
     expect(bar.text.value).toBe('')
   })
 })
+
+describe('a send under way', () => {
+  it('is kept with its run, so a bar drawn again for the run sees it until the answer', () => {
+    const away = useRunRecipients(ref('r-1'))
+    away.sendUnderWay('r-1', true)
+    const back = useRunRecipients(ref('r-1'))
+    expect(back.sending.value).toBe(true)
+    expect(useRunRecipients(ref('r-2')).sending.value, 'another run sends nothing').toBe(false)
+    away.sendUnderWay('r-1', false)
+    expect(back.sending.value).toBe(false)
+  })
+})
