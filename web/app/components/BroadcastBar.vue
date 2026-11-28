@@ -22,8 +22,11 @@ const emit = defineEmits<{ 'update:pick': [pick: RecipientPick]; 'update:focused
 const api = useSessions()
 const toast = useToast()
 const identity = useIdentity()
-const { text } = useRunRecipients(toRef(props, 'runId'))
+const { text, sentLine } = useRunRecipients(toRef(props, 'runId'))
 const sending = ref(false)
+/** Whether the bar is still drawn: a send answered after it went says nothing of its own. */
+let drawn = true
+onBeforeUnmount(() => (drawn = false))
 
 const selection = computed(() => broadcastSelection(props.members, props.pick))
 const bytes = computed(() => new TextEncoder().encode(text.value).length)
@@ -97,18 +100,24 @@ onBeforeUnmount(() => emit('update:focused', false))
 
 async function send() {
   if (!canSend.value) return
-  // Taken before the wait: a request that names nobody goes to every member.
+  // The run, who gets it and the line, taken at the press, before any wait: a request that names nobody goes to every member. Its
+  // answer clears that run's kept line only while it is still the line sent, and a bar gone meanwhile (or showing another run) says
+  // nothing of it.
+  const run = props.runId
+  const line = text.value
   const to = [...selection.value.to]
+  const here = () => drawn && props.runId === run
   sending.value = true
   try {
     const byName = await broadcastByName(identity.name.value, api.whoami)
-    const r = await api.broadcastRun(props.runId, { text: text.value, members: to, byName })
+    const r = await api.broadcastRun(run, { text: line, members: to, byName })
     const outcome = sendOutcome(r, to)
+    if (outcome !== 'none') sentLine(run, line)
+    if (!here()) return
     if (outcome === 'all') showSent(sentWords(r.sent))
     else toast.add({ ...messageToast(r), icon: 'i-lucide-megaphone' })
-    if (outcome !== 'none') text.value = ''
   } catch (e) {
-    toast.add({ title: 'Not sent', description: (e as Error).message, color: 'error', icon: 'i-lucide-triangle-alert' })
+    if (here()) toast.add({ title: 'Not sent', description: (e as Error).message, color: 'error', icon: 'i-lucide-triangle-alert' })
   } finally {
     sending.value = false
   }
