@@ -761,7 +761,8 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   git signs its commits (a commit that must be signed and cannot be is not
   made); under the name your git gives, else `Conductor
   <conductor@noreply.invalid>` for that one commit, nothing written to your
-  settings. The commit is made in a folder of Conductor's own in its data
+  settings. The commit is made with the git settings the folder's own
+  repository gets. It is made in a folder of Conductor's own in its data
   directory, and the finished repository is copied into the folder's `.git`;
   with no data directory, or when that folder of Conductor's own is inside
   the project's folder or holds it, no first commit is made and the launch

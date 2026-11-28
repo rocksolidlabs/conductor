@@ -169,6 +169,9 @@ type FirstCommitIn struct {
 	// rename, when set, is renameNoReplace: the tests' way to a file
 	// system that has no rename that refuses to replace.
 	rename func(from *os.File, fromName string, to *os.File, toName string) error
+	// gitVersion, when set, is what git version answers: the tests' way to
+	// an older git.
+	gitVersion string
 }
 
 // firstCommitMu keeps two first commits from being made at once.
@@ -388,6 +391,9 @@ type firstCommitter struct {
 	g                gitAt // the folder, its repository found by git
 	files            int
 	bytes            int64
+	// settings is set over every git of the measure and the build: where
+	// their settings are read from (destinationSettings).
+	settings map[string]string
 }
 
 func (f *firstCommitter) hold(step string) {
@@ -443,7 +449,18 @@ func (f *firstCommitter) newFolder(ctx context.Context) (FirstCommit, error) {
 		return FirstCommit{}, err
 	}
 	defer os.RemoveAll(work)
-	outside := f.g.in(filepath.Join(work, "measure"), nil)
+	at, done, err := f.aside()
+	if err != nil {
+		return FirstCommit{}, f.failed(ctx, "the first commit's repository could not be made", err)
+	}
+	defer done()
+	f.hold("aside")
+	if f.settings, err = f.destinationSettings(ctx, at, work); err != nil {
+		return FirstCommit{}, err
+	}
+	base := f.g
+	base.a.Env = withEnv(base.a.Env, f.settings)
+	outside := base.in(filepath.Join(work, "measure"), nil)
 	if _, err := outside.run(ctx, "init", "-q"); err != nil {
 		return FirstCommit{}, f.failed(ctx, "the folder's files could not be listed", err)
 	}
@@ -452,14 +469,8 @@ func (f *firstCommitter) newFolder(ctx context.Context) (FirstCommit, error) {
 		return FirstCommit{}, err
 	}
 	f.hold("measured")
-	at, done, err := f.aside()
-	if err != nil {
-		return FirstCommit{}, f.failed(ctx, "the first commit's repository could not be made", err)
-	}
-	defer done()
-	f.hold("aside")
 	built := filepath.Join(work, "repo")
-	repo := f.g.in(built, nil)
+	repo := base.in(built, nil)
 	init := []string{"init", "-q"}
 	if branch, err := outside.run(ctx, "config", "--get", "init.defaultBranch"); err != nil || strings.TrimSpace(branch) == "" {
 		init = append(init, "--initial-branch=main")
@@ -1020,7 +1031,7 @@ func (f *firstCommitter) commit(ctx context.Context, g gitAt, nested []string) (
 // tests start themselves (commitClock), at once otherwise.
 func (f *firstCommitter) commitTree(ctx context.Context, g gitAt, ident map[string]string, sign bool, tree string) (string, error) {
 	const what = "the folder's first commit could not be made"
-	c := g.in(g.a.GitDir, withEnv(withEnv(fromServer(signerReach), f.in.GitEnv), ident))
+	c := g.in(g.a.GitDir, withEnv(withEnv(withEnv(fromServer(signerReach), f.in.GitEnv), ident), f.settings))
 	c.a.Config = append(c.a.Config, "user.useConfigOnly=true")
 	c.wait = 0
 	cctx, cancel := context.WithCancelCause(ctx)
