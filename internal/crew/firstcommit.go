@@ -264,7 +264,9 @@ func onlyUnborn(ctx context.Context, g gitAt) (bool, error) {
 	for _, args := range [][]string{{"ls-files", "--cached", "-z"}, {"for-each-ref", "--count=1", "--format=%(refname)"}} {
 		any := false
 		if _, err := g.each(ctx, func(rec []byte) bool {
-			if len(strings.TrimSpace(string(rec))) > 0 {
+			// A record as git gives it, never trimmed: a file named by
+			// spaces alone is a file.
+			if len(rec) > 0 {
 				any = true
 				return false
 			}
@@ -414,6 +416,7 @@ func (f *firstCommitter) firstCommit(ctx context.Context) (FirstCommit, error) {
 	}
 	f.hold("measured")
 	if _, err := repo.run(ctx, append([]string{"add", "-A", "--"}, pathspecs(nested)...)...); err != nil {
+		f.undoAdd(ctx, repo)
 		return FirstCommit{}, f.failed(ctx, "the folder's files could not be added to its first commit", err)
 	}
 	empty, err := onlyUnborn(ctx, repo)
@@ -433,38 +436,62 @@ func (f *firstCommitter) firstCommit(ctx context.Context) (FirstCommit, error) {
 	c.a.Env = withEnv(withEnv(fromServer(signerReach), c.a.Env), ident)
 	c.wait = f.commitWait
 	if _, err := c.run(ctx, args...); err != nil {
-		// Nothing was staged before the add: the index is made empty again,
-		// so that the next attempt, or the person, starts from where this
-		// one did.
-		_, _ = repo.run(context.WithoutCancel(ctx), "read-tree", "--empty")
+		// git makes the commit before its post-commit hook runs: a hook
+		// that failed or outlasted the bound comes back as an error with
+		// the commit made. Made, it is the first commit, and the index is
+		// the commit's.
+		if commit, ok := madeCommit(context.WithoutCancel(ctx), repo); ok {
+			return FirstCommit{Made: true, Init: init, Top: f.in.Path, Commit: commit}, nil
+		}
+		f.undoAdd(ctx, repo)
 		return FirstCommit{}, f.failed(ctx, "the folder's first commit could not be made", err)
 	}
-	out, err := repo.run(ctx, "rev-parse", "--verify", "HEAD^{commit}")
-	commit := strings.TrimSpace(out)
-	if err != nil || !fullCommit(commit) {
-		return FirstCommit{}, f.failed(ctx, "the folder's first commit could not be read", cmp.Or(err, fmt.Errorf("git rev-parse answered %q", commit)))
+	commit, ok := madeCommit(ctx, repo)
+	if !ok {
+		return FirstCommit{}, f.failed(ctx, "the folder's first commit could not be read", errors.New("git rev-parse found no commit"))
 	}
 	return FirstCommit{Made: true, Init: init, Top: f.in.Path, Commit: commit}, nil
 }
 
-// gitIdentity is nil when git has an identity for the repository where g
-// runs, configured or guessed as it would by hand (git var
-// GIT_AUTHOR_IDENT and GIT_COMMITTER_IDENT answer); else Conductor's name
-// and address (firstCommitName, firstCommitEmail), given to this one
-// commit alone and written into no settings.
+// madeCommit is the commit HEAD names where g runs, within g's bound; ok
+// false for none.
+func madeCommit(ctx context.Context, g gitAt) (string, bool) {
+	out, err := g.run(ctx, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+	commit := strings.TrimSpace(out)
+	return commit, err == nil && fullCommit(commit)
+}
+
+// undoAdd puts the repository back as it was before the add when no
+// commit was made: nothing was staged before it, so the index is made
+// empty again, and an index.lock left by the add or the commit this call
+// started and ended (a git ended at its bound cannot always take its own
+// lock away) is removed, through the folder's handle, so that the next
+// attempt, or the person, starts from where this one did.
+func (f *firstCommitter) undoAdd(ctx context.Context, repo gitAt) {
+	lock := filepath.Join(".git", "index.lock")
+	if fi, err := f.in.Folder.Lstat(lock); err == nil && fi.Mode().IsRegular() {
+		_ = f.in.Folder.Remove(lock)
+	}
+	_, _ = repo.run(context.WithoutCancel(ctx), "read-tree", "--empty")
+}
+
+// gitIdentity is what the commit is given of an identity, the author and
+// the committer each asked of git apart (git var GIT_AUTHOR_IDENT,
+// GIT_COMMITTER_IDENT): nothing for one git has, configured or guessed as
+// it would by hand; Conductor's name and address (firstCommitName,
+// firstCommitEmail) for one it has none for, given to this one commit
+// alone and written into no settings.
 func gitIdentity(ctx context.Context, g gitAt) (map[string]string, error) {
-	for _, v := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
-		if _, err := g.run(ctx, "var", v); err != nil {
+	out := map[string]string{}
+	for _, who := range []string{"AUTHOR", "COMMITTER"} {
+		if _, err := g.run(ctx, "var", "GIT_"+who+"_IDENT"); err != nil {
 			if gitcli.ExitStatus(err) < 0 {
 				return nil, err
 			}
-			return map[string]string{
-				"GIT_AUTHOR_NAME": firstCommitName, "GIT_AUTHOR_EMAIL": firstCommitEmail,
-				"GIT_COMMITTER_NAME": firstCommitName, "GIT_COMMITTER_EMAIL": firstCommitEmail,
-			}, nil
+			out["GIT_"+who+"_NAME"], out["GIT_"+who+"_EMAIL"] = firstCommitName, firstCommitEmail
 		}
 	}
-	return nil, nil
+	return out, nil
 }
 
 // pathspecs are what a first commit takes of the folder: all of it but

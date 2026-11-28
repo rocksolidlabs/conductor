@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"syscall"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/proc"
 	"github.com/rocksolidlabs/conductor/internal/pty"
@@ -15,10 +16,12 @@ import (
 // execAlone runs git with argv in cwd, its environment env (beside the
 // allowlisted one, pty.BuildEnv), no input, in a session of its own: no
 // controlling terminal, so nothing it starts can ask on one, and a process
-// group whose id is git's pid. The group is sent SIGKILL once git has
-// exited or ctx has ended, whichever comes first, while git is not yet
-// reaped (proc.WatchExit), so that the group's id is still git's own and
-// no other process is reached; the reap's wait for the pipes is bounded
+// group whose id is git's pid. When ctx ends first the group is asked to
+// end (SIGTERM), so that git takes its own lock files away as it does on
+// that signal, and is given aloneTermGrace for it; then, or once git has
+// exited, the group is sent SIGKILL, while git is not yet reaped
+// (proc.WatchExit), so that the group's id is still git's own and no
+// other process is reached; the reap's wait for the pipes is bounded
 // (aloneWaitDelay). ctx's error once it ended.
 func execAlone(ctx context.Context, cwd string, argv []string, env map[string]string, stdout, stderr io.Writer) error {
 	cmd := exec.Command("git", argv...)
@@ -45,6 +48,11 @@ func execAlone(ctx context.Context, cwd string, argv []string, env map[string]st
 	select {
 	case <-exited:
 	case <-ctx.Done():
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		select {
+		case <-exited:
+		case <-time.After(aloneTermGrace):
+		}
 	}
 	endGroup()
 	err = reap()

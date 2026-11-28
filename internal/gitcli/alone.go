@@ -63,6 +63,11 @@ const maxAloneOut = 1 << 20
 // not hold the call.
 const aloneWaitDelay = 2 * time.Second
 
+// aloneTermGrace bounds the wait for a git asked to end at its bound
+// (SIGTERM) before its group is killed: git takes its lock files away on
+// that signal, which a SIGKILL leaves behind.
+const aloneTermGrace = 2 * time.Second
+
 // Run runs git with args as Alone says, its standard output kept up to
 // maxAloneOut (ErrOutputLimit past it). A failure carries the line that
 // says why; ctx's error when it ended.

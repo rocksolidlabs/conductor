@@ -1026,3 +1026,95 @@ func TestTheFolderCheckMakesNothing(t *testing.T) {
 		}
 	}
 }
+
+// withHook is a configuration whose template gives every new repository
+// the hook name with script.
+func withHook(t *testing.T, name, script string) string {
+	t.Helper()
+	template := t.TempDir()
+	if err := os.Mkdir(filepath.Join(template, "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(template, "hooks", name), script)
+	if err := os.Chmod(filepath.Join(template, "hooks", name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return ada + "[init]\n\ttemplateDir = " + template + "\n"
+}
+
+// git makes the commit before its post-commit hook runs: a post-commit
+// hook that never ends (ended at the commit's bound) and one that exits 1
+// leave the commit made, reported made, with nothing to commit after.
+func TestACommitMadeBeforeItsPostCommitHookFailedIsMade(t *testing.T) {
+	for _, c := range []string{"never ends", "exits 1"} {
+		t.Run(c, func(t *testing.T) {
+			script := "#!/bin/sh\nexec sleep 600\n"
+			if c == "exits 1" {
+				script = "#!/bin/sh\necho 'the post-commit hook fails' >&2\nexit 1\n"
+			}
+			dir, in := project(t, withHook(t, "post-commit", script))
+			in.CommitWait = 2 * time.Second
+			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+			fc := mustFirstCommit(t, in)
+			if got := committed(t, dir); !slices.Equal(got, []string{"a.txt"}) {
+				t.Fatalf("committed %v (%+v)", got, fc)
+			}
+			if st := gitOf(t, dir, "status", "--porcelain"); st != "" {
+				t.Fatalf("the status:\n%s", st)
+			}
+		})
+	}
+}
+
+// A git ended at its bound leaves nothing that holds the next press: a
+// clean filter that hangs ends the add at its bound, refused; the filter
+// set right, the next press commits.
+func TestAGitEndedAtItsBoundLeavesNothingInTheWay(t *testing.T) {
+	dir, in := project(t, ada+"[filter \"hang\"]\n\tclean = sleep 600\n")
+	in.Wait = 3 * time.Second
+	writeFile(t, filepath.Join(dir, ".gitattributes"), "*.txt filter=hang\n")
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	refused(t, in, "did not finish within its bound, and was ended")
+	noEntry(t, filepath.Join(dir, ".git", "index.lock"))
+	writeFile(t, filepath.Join(os.Getenv("HOME"), ".gitconfig"), ada+"[filter \"hang\"]\n\tclean = cat\n")
+	mustFirstCommit(t, in)
+	if got := committed(t, dir); !slices.Equal(got, []string{".gitattributes", "a.txt"}) {
+		t.Fatalf("committed %v", got)
+	}
+}
+
+// A file staged under a name that is one space is staged work: refused,
+// the index and the folder byte for byte as they were.
+func TestAFileNamedBySpacesStagedIsStagedWork(t *testing.T) {
+	dir, in := project(t, ada)
+	gitOf(t, dir, "init", "-q")
+	writeFile(t, filepath.Join(dir, " "), "staged\n")
+	gitOf(t, dir, "add", "--", " ")
+	writeFile(t, filepath.Join(dir, " "), "changed since\n")
+	before := folderListing(t, dir)
+	refused(t, in, msgMakeItYourself)
+	if after := folderListing(t, dir); after != before {
+		t.Fatalf("the folder changed:\n%s\nwas\n%s", after, before)
+	}
+}
+
+// The author and the committer each keep what git gives them: with one
+// configured and the other not (user.useConfigOnly), Conductor's name is
+// given to the other alone.
+func TestTheAuthorAndTheCommitterEachKeepTheirOwn(t *testing.T) {
+	fallback := firstCommitName + " <" + firstCommitEmail + ">"
+	for _, who := range []string{"author", "committer"} {
+		t.Run(who+" configured", func(t *testing.T) {
+			dir, in := project(t, "[user]\n\tuseConfigOnly = true\n["+who+"]\n\tname = Ada\n\temail = ada@example.com\n")
+			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+			mustFirstCommit(t, in)
+			want := "Ada <ada@example.com>|" + fallback
+			if who == "committer" {
+				want = fallback + "|Ada <ada@example.com>"
+			}
+			if got := gitOf(t, dir, "log", "-1", "--format=%an <%ae>|%cn <%ce>"); got != want {
+				t.Fatalf("the commit is %q, want %q", got, want)
+			}
+		})
+	}
+}

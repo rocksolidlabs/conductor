@@ -240,3 +240,31 @@ func TestAloneAsThePersonRunsTheirHooksAndFilters(t *testing.T) {
 		})
 	}
 }
+
+// A git ended at its bound is first asked to end, and takes its own lock
+// away: an add held by a clean filter that never ends leaves no
+// index.lock.
+func TestAloneEndedAtItsBoundLeavesNoLock(t *testing.T) {
+	aloneHome(t)
+	dir := t.TempDir()
+	if _, err := Run(t.Context(), dir, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(t.Context(), dir, "config", "filter.hang.clean", "sleep 600"); err != nil {
+		t.Fatal(err)
+	}
+	for name, words := range map[string]string{".gitattributes": "*.txt filter=hang\n", "a.txt": "a\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(words), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := Alone{Dir: openDir(t, dir), Path: dir, GitDir: ".git", WorkTree: ".", Env: aloneEnv, Person: true}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if _, err := a.Run(ctx, "add", "-A"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the add: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".git", "index.lock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("index.lock is left: %v", err)
+	}
+}
