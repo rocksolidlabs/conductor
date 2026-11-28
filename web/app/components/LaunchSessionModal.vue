@@ -387,11 +387,11 @@ function onFolderAllowed() {
  * Whether the folder may be launched in, checked now; a folder that cannot be is not sent, and the focus goes to Folder, never to the
  * line's button: allowing a folder is a press of its own.
  */
-async function folderReady(): Promise<boolean> {
+async function folderReady(current: () => boolean): Promise<boolean> {
   const line = folderLine.value
   if (!line || folderUnchecked.value) return true
   if (await line.check()) return true
-  focusFolder()
+  if (current()) focusFolder()
   return false
 }
 function focusFolder() {
@@ -487,10 +487,9 @@ function cloneArgs(): string[] {
   return cloneLaunchArgs({ shown: argsShown.value, line: state.args, recorded: cloneArgv.value, split: splitArgs })
 }
 
-async function submitClone(source: NonNullable<LaunchPrefill['clone']>) {
-  if (!state.agentId || cloneNamed.value.problem) return
-  // The opening this clone is sent from: its answer closes the dialog or says its refusal only while that opening lasts.
-  const sentFrom = openings
+/** The clone of source sent from the opening sentFrom, with body as it was at the press. */
+async function submitClone(source: NonNullable<LaunchPrefill['clone']>, body: Parameters<typeof api.clone>[1], sentFrom: number) {
+  // Its answer closes the dialog or says its refusal only while that opening lasts.
   const current = () => open.value && openings === sentFrom
   // Clone… and the rename dialog's rule (#281): the name field takes the focus from the Clone button, disabled as it sends, so a
   // late row menu's More button cannot keep it behind the dialog, where the list takes Escape for its own.
@@ -498,7 +497,7 @@ async function submitClone(source: NonNullable<LaunchPrefill['clone']>) {
   submitting.value = true
   error.value = ''
   try {
-    const session = await api.clone(source.id, { name: cloneNamed.value.name, agentId: state.agentId, cwd: folderSent.value || undefined, args: cloneArgs(), yolo: yolo.value })
+    const session = await api.clone(source.id, body)
     toast.add({ title: `Cloned ${source.name}`, description: `${session.name} is a new session like ${source.name}`, color: 'success', icon: 'i-lucide-copy' })
     if (current()) open.value = false
     emit('launched', session)
@@ -511,51 +510,65 @@ async function submitClone(source: NonNullable<LaunchPrefill['clone']>) {
 
 async function submit() {
   if (!launchable.value) return
-  if (state.runsOn === 'server') {
+  // The opening the press is made in, and everything the launch sends, taken at the press: the folder check answered after the dialog
+  // closed or opened again sends nothing and touches nothing, and in the same opening what is sent is what was there at the press.
+  const sentFrom = openings
+  const current = () => open.value && openings === sentFrom
+  const source = cloning.value
+  const cloneBody = source ? { name: cloneNamed.value.name, agentId: state.agentId, cwd: folderSent.value || undefined, args: cloneArgs(), yolo: yolo.value } : null
+  const onServer = state.runsOn === 'server'
+  const asRunAs = showsRunAs.value
+  const way: SessionWay = asRunAs ? runAs.value : 'terminal'
+  const body: Parameters<typeof api.create>[0] = {
+    agentId: state.agentId,
+    name: state.name || undefined,
+    cwd: folderSent.value || undefined,
+    args: selected.value?.allowArgs && state.args.trim() ? splitArgs(state.args) : undefined,
+    yolo: state.yolo,
+    // The account the person picked, else none: the route resolves it (its refusal of a pick is shown in its words).
+    account: decided.value.sent,
+    model: takesAccount.value && model.value.trim() ? model.value.trim() : undefined,
+    message: takesMessage.value && message.value.trim() ? message.value : undefined,
+    // Only a launch as a chat says its way: one as a terminal sends none, as before, so an older server takes it.
+    way: way === 'protocol' ? 'protocol' : undefined,
+  }
+  // Remembered only once the server took the launch: never the arguments, the task, the name, the account or Yolo.
+  const remembered = { agent: state.agentId, folder: state.cwd, model: takesAccount.value ? model.value : '', moreOpen: moreOpen.value }
+  if (onServer) {
     // The folder checked first (R30): one agents cannot use is not sent. Held as sending meanwhile, so a second press waits.
     submitting.value = true
-    const ready = await folderReady()
+    const ready = await folderReady(current)
+    if (!current()) return
     submitting.value = false
     if (!ready) return
   }
-  if (cloning.value) return submitClone(cloning.value)
-  if (!state.agentId || state.runsOn !== 'server') return
-  // The folder the server refused, still in the field: nothing is sent, and the cursor goes where it is to be changed.
-  if (folderRefusal.value) return focusFolder()
+  if (source && cloneBody) return submitClone(source, cloneBody, sentFrom)
+  if (!body.agentId || !onServer) return
+  // The folder the server refused, still the one pressed for: nothing is sent, and the cursor goes where it is to be changed.
+  if (cwdRefused.value && cwdRefused.value.cwd === remembered.folder) return focusFolder()
   submitting.value = true
   error.value = ''
   errorCode.value = ''
   try {
-    const session = await api.create({
-      agentId: state.agentId,
-      name: state.name || undefined,
-      cwd: folderSent.value || undefined,
-      args: selected.value?.allowArgs && state.args.trim() ? splitArgs(state.args) : undefined,
-      yolo: state.yolo,
-      // The account the person picked, else none: the route resolves it (its refusal of a pick is shown in its words).
-      account: decided.value.sent,
-      model: takesAccount.value && model.value.trim() ? model.value.trim() : undefined,
-      message: takesMessage.value && message.value.trim() ? message.value : undefined,
-      // Only a launch as a chat says its way: one as a terminal sends none, as before, so an older server takes it.
-      way: showsRunAs.value && runAs.value === 'protocol' ? 'protocol' : undefined,
-    })
-    if (showsRunAs.value) writeRunAs(browserStorage(), state.agentId, runAs.value)
-    keptWays.set(state.agentId, showsRunAs.value ? runAs.value : 'terminal')
-    // Remembered only once the server took the launch: never the arguments, the task, the name, the account or Yolo.
+    const session = await api.create(body)
+    if (asRunAs) writeRunAs(browserStorage(), body.agentId, way)
+    keptWays.set(body.agentId, way)
     const kept = launchStorage()
-    writeLast(kept, afterLaunch(readLast(kept), { agent: state.agentId, folder: state.cwd, model: takesAccount.value ? model.value : '', moreOpen: moreOpen.value }))
+    writeLast(kept, afterLaunch(readLast(kept), remembered))
     toast.add({ title: 'Session started', description: session.name, color: 'success', icon: 'i-lucide-play' })
     emit('launched', session)
+    if (openings !== sentFrom) return
     open.value = false
     state.name = ''
     state.args = ''
     model.value = ''
     message.value = ''
-    perAgent.delete(state.agentId)
+    perAgent.delete(body.agentId)
   } catch (e) {
+    if (!current()) return
     const r = launchRefusal(e instanceof ApiError ? e.code : '', (e as Error).message, folderLine.value?.way)
     if (r.at === 'folder') {
-      cwdRefused.value = { ...r, cwd: state.cwd }
+      cwdRefused.value = { ...r, cwd: remembered.folder }
       // The line checks the folder again: where it says why, it says so in place of this refusal.
       void folderLine.value?.check()
       focusFolder()
@@ -564,7 +577,7 @@ async function submit() {
       errorCode.value = e instanceof ApiError ? e.code : ''
     }
   } finally {
-    submitting.value = false
+    if (openings === sentFrom) submitting.value = false
   }
 }
 </script>

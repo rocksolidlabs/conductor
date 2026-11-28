@@ -135,6 +135,88 @@ test('Ctrl+Enter launches from the folder field', async ({ browser }) => {
   await expect(dialog.locator('[data-launch-error]')).toBeVisible()
 })
 
+/** Holds every folder check the page asks from now on (GET /api/roots/check), in the order asked. */
+async function holdChecks(page: Page): Promise<{ held: Route[]; release: (r: Route) => Promise<void>; releaseAll: () => Promise<void> }> {
+  const held: Route[] = []
+  const match = (u: URL) => u.pathname === '/api/roots/check'
+  await page.route(match, (r) => void held.push(r))
+  /** Lets one held check go on and waits until its answer has reached the page. */
+  const release = async (r: Route) => {
+    const done = page.waitForEvent('requestfinished', (q) => q === r.request())
+    await r.continue()
+    await done
+  }
+  return {
+    held,
+    release,
+    releaseAll: async () => {
+      await page.unroute(match)
+      for (const r of held.splice(0)) await r.continue().catch(() => {})
+    },
+  }
+}
+
+test('a launch pressed and cancelled while its folder is checked sends nothing when the check answers, and the next opening keeps its own fields', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started })
+  let dialog = await openOnPrompted(page)
+  const launches = await holdLaunches(page)
+  let posts = 0
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/sessions') posts++
+  })
+  const task = () => dialog.locator('[data-launch-message-input]')
+  const folder = () => dialog.getByLabel('Folder', { exact: true })
+  await folder().fill(own.repo)
+  await task().click()
+  await task().fill('the first task')
+  const checks = await holdChecks(page)
+  await dialog.locator('[data-launch-submit]').click()
+  await expect.poll(() => checks.held.length, { message: "Launch asked the folder's check" }).toBe(1)
+  const pressed = checks.held[0]!
+  await expect(dialog.locator('[data-launch-submit]')).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+  // Opened again: another agent picked, another task typed, and another folder, whose line is drawn only once its own check answers.
+  dialog = await openLaunch(page)
+  await pick(dialog, PROMPTED_CODEX)
+  await task().fill('another task')
+  const missing = join(own.root, 'no-such-folder')
+  await folder().fill(missing)
+  await task().click()
+  // The press's check answers first, and reaches the page before any check of this opening.
+  await checks.release(pressed)
+  await checks.releaseAll()
+  await expect(dialog.locator('[data-launch-folder-line]')).toHaveText('There is no folder at this path.')
+  expect(posts, 'the first opening sent nothing once its check answered').toBe(0)
+  expect(launches.held).toHaveLength(0)
+  // This opening holds what was typed in it, and Launch sends nothing under way.
+  await expect(dialog.getByRole('radio', { name: re(PROMPTED_CODEX) })).toHaveAttribute('aria-checked', 'true')
+  await expect(task()).toHaveValue('another task')
+  await expect(folder()).toHaveValue(missing)
+  await expect(dialog.locator('[data-launch-submit]')).toBeEnabled()
+  await expect(dialog.locator('[data-launch-error]')).toHaveCount(0)
+  await launches.refuse()
+})
+
+test('what a launch sends is what the dialog held at the press, though a field changed while its folder was checked', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started })
+  const dialog = await openOnPrompted(page)
+  const launches = await holdLaunches(page)
+  const task = dialog.locator('[data-launch-message-input]')
+  await dialog.getByLabel('Folder', { exact: true }).fill(own.repo)
+  await task.click()
+  await task.fill('the task as pressed')
+  const checks = await holdChecks(page)
+  await dialog.locator('[data-launch-submit]').click()
+  await expect.poll(() => checks.held.length, { message: "Launch asked the folder's check" }).toBe(1)
+  await task.fill('typed while it was checked')
+  await checks.releaseAll()
+  await expect.poll(() => launches.held.length, { message: 'the launch was sent once its check answered' }).toBe(1)
+  expect(launches.held[0]!.request().postDataJSON()).toMatchObject({ agentId: 'prompted', cwd: own.repo, message: 'the task as pressed' })
+  await launches.refuse()
+  await expect(dialog.locator('[data-launch-error]')).toBeVisible()
+})
+
 test('Yolo sits beside Launch, reads the same on and off, is in no warning colour, and is off and disabled for an agent that cannot skip its prompts', async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started })
   const dialog = await openOnPrompted(page)

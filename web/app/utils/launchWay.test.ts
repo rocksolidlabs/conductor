@@ -100,7 +100,11 @@ describe('Run as', () => {
     expect(modal).toContain('for (const [id, w] of recordWays(recorded)) keptWays.set(id, w)')
     // Written after the launch's answer, in submit alone: a side pressed and the dialog cancelled is not kept.
     expect(modal.match(/writeRunAs\(/g)).toHaveLength(1)
-    expect(modal).toMatch(/const session = await api\.create\(\{[\s\S]*?way: showsRunAs\.value && runAs\.value === 'protocol' \? 'protocol' : undefined,\n {4}\}\)\n {4}if \(showsRunAs\.value\) writeRunAs\(browserStorage\(\), state\.agentId, runAs\.value\)/)
+    // The way as Launch was pressed, sent for a chat alone, and kept as it was sent.
+    expect(modal).toContain('const asRunAs = showsRunAs.value')
+    expect(modal).toContain("const way: SessionWay = asRunAs ? runAs.value : 'terminal'")
+    expect(modal).toContain("way: way === 'protocol' ? 'protocol' : undefined,")
+    expect(modal).toMatch(/const session = await api\.create\(body\)\n {4}if \(asRunAs\) writeRunAs\(browserStorage\(\), body\.agentId, way\)/)
   })
 })
 
