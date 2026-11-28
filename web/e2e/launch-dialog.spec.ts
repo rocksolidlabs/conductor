@@ -238,9 +238,17 @@ test('while its folder is checked Escape and Cancel still close the dialog, and 
   // No launch of this test reaches the server, whatever the dialog does: one that did would be the next test's last launch, its
   // folder already in Folder (CI, 2026-11-28: a check the line gave up on after its 5 s let a launch go, and test 399 met its record).
   const launches = await holdLaunches(page)
+  // Folder's list, closed as the task takes the focus, is gone before the press: through its closing animation it is the top layer,
+  // and an Escape then is its own (CI, 2026-11-28: one pressed then closed nothing). Its animations run slowly across the step, so a
+  // press made before it is gone fails every run, not only on a quick machine.
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Animation.enable')
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 })
   await dialog.getByLabel('Folder', { exact: true }).fill(own.repo)
   await task().click()
   await task().fill('say hello')
+  await expect(page.getByRole('listbox', { includeHidden: true })).toHaveCount(0)
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 })
   const checks = await holdChecks(page)
   // Enter in the task launches; with its check out, Escape closes the dialog, and nothing is sent.
   await page.keyboard.press('Enter')
