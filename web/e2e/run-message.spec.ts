@@ -349,6 +349,44 @@ test('a send that failed while its bar was gone still says Not sent, and the lin
   await field(page).fill('')
 })
 
+test('a send under way stays under way when the bar is drawn again: the line goes once', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openRun(page)
+  const held: Route[] = []
+  await page.route('**/api/runs/*/broadcast', (route) => void held.push(route))
+  let posts = 0
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/broadcast')) posts++
+  })
+  const send = bar(page).locator('[data-broadcast-send]')
+  await field(page).fill('only once')
+  await send.click()
+  await expect.poll(() => held.length, { message: 'the send is out' }).toBe(1)
+  const lead = page.locator('[data-run-grid] [data-member="lead"] [data-tile-open]')
+  await lead.click()
+  await expect(page).toHaveURL(/\?session=/)
+  await expect(page.locator('[data-member-strip]')).toBeVisible({ timeout: 30_000 })
+  await expect(bar(page)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Back to the crew' }).click()
+  await expect(page).not.toHaveURL(/session=/)
+  await expect(field(page)).toHaveValue('only once', { timeout: 30_000 })
+  // Drawn again: the send under way, Send not to be pressed, and Enter sends nothing.
+  await expect(send).toBeDisabled()
+  await field(page).press('Enter')
+  // A request the page makes after the key is answered after the page has handled it.
+  expect(await page.evaluate(() => fetch('/api/health').then((r) => r.status))).toBe(200)
+  expect(posts, 'the line went once').toBe(1)
+  expect(held).toHaveLength(1)
+  await held[0]!.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sent: ['lead', 'core'], skipped: [] }) })
+  // As after any send: the field empty, and Send live again for the next line.
+  await expect(field(page)).toHaveValue('')
+  await field(page).fill('the next line')
+  await expect(send).toBeEnabled()
+  expect(posts).toBe(1)
+  await page.unroute('**/api/runs/*/broadcast')
+  await field(page).fill('')
+})
+
 test('an answered member comes back ticked only while All is on', async ({ page, api }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await openRun(page)

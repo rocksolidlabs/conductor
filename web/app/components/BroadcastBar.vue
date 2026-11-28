@@ -22,8 +22,7 @@ const emit = defineEmits<{ 'update:pick': [pick: RecipientPick]; 'update:focused
 const api = useSessions()
 const toast = useToast()
 const identity = useIdentity()
-const { text, sentLine } = useRunRecipients(toRef(props, 'runId'))
-const sending = ref(false)
+const { text, sentLine, sending, sendUnderWay } = useRunRecipients(toRef(props, 'runId'))
 /** Whether the bar is still drawn: a send answered after it went says nothing of its own. */
 let drawn = true
 onBeforeUnmount(() => (drawn = false))
@@ -107,7 +106,7 @@ async function send() {
   const line = text.value
   const to = [...selection.value.to]
   const here = () => drawn && props.runId === run
-  sending.value = true
+  sendUnderWay(run, true)
   try {
     const byName = await broadcastByName(identity.name.value, api.whoami)
     const r = await api.broadcastRun(run, { text: line, members: to, byName })
@@ -118,7 +117,7 @@ async function send() {
   } catch (e) {
     toast.add({ title: 'Not sent', description: (e as Error).message, color: 'error', icon: 'i-lucide-triangle-alert' })
   } finally {
-    sending.value = false
+    sendUnderWay(run, false)
   }
 }
 </script>
