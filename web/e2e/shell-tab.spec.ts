@@ -198,7 +198,8 @@ test("on a phone the Shell is More's, beside Files, the name keeping its room; i
   await expect(page.getByRole('menu')).toHaveCount(0)
   await expect(area(page)).toBeVisible()
   await shellFirst(page)
-  await expect(shellTerminal(page)).toHaveAttribute('data-welcomed', 'true', { timeout: 30_000 })
+  // The cursor in the shell once the menu has gone, not back on More's button.
+  await shellReady(page)
   // The agent folds to its bar under the editor, as for a file on a phone.
   const bar = (await page.locator('[data-terminal-bar]').boundingBox())!
   const shell = (await page.locator('[data-editor-shell-pane]').boundingBox())!

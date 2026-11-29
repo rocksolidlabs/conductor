@@ -359,7 +359,7 @@ const menu = computed(() => [
         [
           { label: 'Files', icon: 'i-lucide-folder-open', onSelect: showFiles },
           // The Shell (#1188) beside Files: on a phone the head's buttons fold into More first, so that the name keeps its room.
-          ...(shellOffered.value ? [{ label: 'Shell', icon: 'i-lucide-square-terminal', onSelect: showShell }] : []),
+          ...(shellOffered.value ? [{ label: 'Shell', icon: 'i-lucide-square-terminal', onSelect: shellFromMore }] : []),
           { label: 'Share', icon: 'i-lucide-share-2', onSelect: () => (share.value = true) },
           ...(canFullscreen ? [{ label: fullscreen.fullscreen.value ? 'Exit fullscreen' : 'Enter fullscreen', icon: fullscreen.fullscreen.value ? 'i-lucide-minimize' : 'i-lucide-maximize', onSelect: fullscreen.toggle }] : []),
         ],
@@ -893,6 +893,21 @@ function showShell() {
   tabs.value = openShell(tabs.value)
   void nextTick(() => shellPane.value?.focus())
 }
+/**
+ * More's Shell (a phone): the editor on the Shell tab, and the cursor in the shell once the menu has closed, which hands the focus back
+ * to More's button as it goes (onMoreClosed).
+ */
+let shellAfterMenu = false
+function shellFromMore() {
+  shellAfterMenu = true
+  if (shellOffered.value) tabs.value = openShell(tabs.value)
+}
+function onMoreClosed(e: Event) {
+  if (!shellAfterMenu) return
+  shellAfterMenu = false
+  e.preventDefault()
+  shellPane.value?.focus()
+}
 /** Back to the agent from the shell: its terminal, or its chat's box. */
 function focusAgent() {
   if (way.value === 'protocol') document.querySelector<HTMLElement>('[data-session-agent] [data-chat-input] textarea, [data-session-agent] textarea[data-chat-input]')?.focus()
@@ -1086,7 +1101,7 @@ palette.registerPage(() => {
               <span class="hidden sm:inline">People</span>
               <ChatUnreadPill :count="chatUnread" />
             </IconButton>
-            <UDropdownMenu :items="menu">
+            <UDropdownMenu :items="menu" :content="{ onCloseAutoFocus: onMoreClosed }">
               <IconButton icon="i-lucide-ellipsis" color="neutral" variant="outline" label="More" data-more-button />
             </UDropdownMenu>
           </div>
