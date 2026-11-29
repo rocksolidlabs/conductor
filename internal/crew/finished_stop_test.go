@@ -312,7 +312,9 @@ func TestAStopDuringTheOutcomesCommitEndsFinishedOrStopped(t *testing.T) {
 				if r.State != RunFinished || r.Outcome != ledger.OutcomeCancelled || r.StoppedAt != nil {
 					t.Fatalf("the run: %s/%q, stopped at %v", r.State, r.Outcome, r.StoppedAt)
 				}
-				l.runRowWhen(t, run.ID, "finished cancelled", func(r ledger.RunRow) bool { return r.State == ledger.RunFinished && r.Outcome == ledger.OutcomeCancelled })
+				l.runRowWhen(t, run.ID, "finished cancelled", func(r ledger.RunRow) bool {
+					return r.State == ledger.RunFinished && r.Outcome == ledger.OutcomeCancelled
+				})
 				if slices.Contains(l.kinds(run.ID), "run.stopped") {
 					t.Fatalf("a stop was recorded: %v", l.kinds(run.ID))
 				}
