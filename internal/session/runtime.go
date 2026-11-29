@@ -17,6 +17,17 @@ func RuntimeProcess(t ext.Terminal) Process { return runtimeProcess{t} }
 
 type runtimeProcess struct{ ext.Terminal }
 
+// Hangup is the terminal's own hang-up, where it offers one (the native
+// Runtime's, pty.Process.Hangup: SIGHUP to its group while its first
+// process is not reaped), and says whether it was sent: false for a
+// terminal that offers none.
+func (p runtimeProcess) Hangup() bool {
+	if h, ok := p.Terminal.(hanger); ok {
+		return h.Hangup()
+	}
+	return false
+}
+
 // Exit is the terminal's exit status, its Err as an error ("" for none).
 func (p runtimeProcess) Exit() pty.ExitStatus {
 	st := p.Terminal.Exit()

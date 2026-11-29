@@ -547,6 +547,16 @@ jobs:
     # its check step is conditional: required-checks reads a skipped job
     # as a failure, and a push to main carries GitHub's merge commits,
     # which nobody signs.
+    #
+    # The commits judged are those the pull request's head holds and its
+    # base branch, as it stands now, does not: the range CONTRIBUTING.md
+    # gives for the check before a push (origin/main..HEAD) and the one
+    # `make preflight` judges. The base the event records can be an older
+    # head of the base branch; a branch that has merged the base branch in
+    # since then holds its merge commits, which are not the pull request's.
+    # The base branch is fetched by name, so that the range does not rest on
+    # what the checkout happened to fetch; its name reaches the script only
+    # through the environment.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -554,9 +564,11 @@ jobs:
           fetch-depth: 0
       - if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/dco_check.py --base "$BASE" --head "$HEAD"
+        run: |
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          python3 scripts/dco_check.py --base "refs/remotes/origin/${BASE_REF}" --head "$HEAD"
 
   # The one check branch protection requires: green only when every job
   # above passed. A matrix job's result is one result for all its cells

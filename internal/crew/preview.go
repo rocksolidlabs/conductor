@@ -459,7 +459,7 @@ func (e *Engine) reservePreview(r *run, taskID string, n int, by string) (*previ
 	if err := e.previewHeld(r); err != nil {
 		return nil, err
 	}
-	if r.stopping || r.stoppedAt != nil {
+	if r.holdsStarts() || r.stoppedAt != nil {
 		return nil, ErrRunStopped
 	}
 	t := r.task(taskID)

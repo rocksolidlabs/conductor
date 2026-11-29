@@ -45,7 +45,14 @@ type actFixture struct {
 // grant, with mod applied to the configuration.
 func newActFixture(t *testing.T, grant []string, mod func(c map[string]any)) *actFixture {
 	t.Helper()
-	l := newLaunchTest(t, nil, nil, bkAgents()...)
+	return newActFixtureShaped(t, grant, mod, nil)
+}
+
+// newActFixtureShaped is newActFixture with the launch test's crew shaped
+// by shape (newLaunchTest's).
+func newActFixtureShaped(t *testing.T, grant []string, mod func(c map[string]any), shape func(*crew.Crew)) *actFixture {
+	t.Helper()
+	l := newLaunchTest(t, nil, shape, bkAgents()...)
 	f := &actFixture{launchTest: l, bk: bkEnvOf(t, l.testEnv)}
 	f.turn(t, grant, mod)
 	return f

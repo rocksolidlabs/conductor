@@ -424,8 +424,9 @@ describe('sidebarModel: Finished apart from Working (UX1 PR-14)', () => {
     expect(m.counts.working).toBe(4)
   })
 
-  it('places a run of finished members in Finished, its capsule finished too', () => {
-    const r1 = run({ members: [member('a'), member('b')] })
+  it('places a run that has ended with finished members in Finished, its capsule finished too', () => {
+    // A managed run finished by its outcome, its members' sessions kept for a look, each finished its turn.
+    const r1 = run({ members: [member('a'), member('b')], managed: { revision: 4 }, outcome: 'succeeded', state: 'finished' })
     const m = sidebarModel([done('a', 5, crew('r1', 'a')), done('b', 6, crew('r1', 'b'))], (id) => (id === 'r1' ? r1 : undefined))
     expect(ids(m.finished)).toEqual(['r1[a,b]'])
     expect(m.working).toEqual([])
@@ -434,6 +435,56 @@ describe('sidebarModel: Finished apart from Working (UX1 PR-14)', () => {
     const mixed = sidebarModel([done('a', 5, crew('r1', 'a')), session({ id: 'b', ...crew('r1', 'b') })], (id) => (id === 'r1' ? r1 : undefined))
     expect(ids(mixed.working)).toEqual(['r1[b,a]'])
     expect(railModel(mixed, [], {}).items[0]!.status?.key).toBe('running')
+  })
+
+  // #1192: a run whose busiest row is finished sits in Working while something of it still comes by itself: the next member
+  // starting with no session listed yet (between two members' turns), or a managed run's tasks the engine still schedules. A crew
+  // whose started members have all ended their turns and wait for the person is in Finished, and so is one whose other member waits
+  // to be started by hand. Each member's row keeps its own state; a member that asks puts the run in Needs you.
+  it('places a run in Working while something of it comes by itself, else where its members are', () => {
+    const lead = { ...member('a'), sessionId: 'a' }
+    for (const way of [undefined, 'protocol'] as const) {
+      const as = (id: string, m: number) => done(id, m, { ...crew('r1', id), ...(way ? { way } : {}) })
+      const label = way ?? 'terminal'
+      // Between two turns: a's turn ended, b is starting (its worktree and session being made), no session of b listed.
+      const starting = run({ members: [lead, { ...member('b'), start: { when: 'after', member: 'a' }, status: 'starting' }] })
+      const between = sidebarModel([as('a', 5)], (id) => (id === 'r1' ? starting : undefined))
+      expect(between.finished, `${label}: between two turns`).toEqual([])
+      expect(ids(between.working)).toEqual(['r1[a]'])
+      const block = between.working[0] as RunBlock
+      expect(block.state).toBe('working')
+      expect(block.members[0]!.state).toBe('finished')
+      expect(railModel(between, [], {}).items[0]!.status?.key).toBe('working')
+      expect(between.counts).toEqual({ needs: 0, finished: 0, working: 1, exited: 0 })
+      // Both turns ended, nothing to come: Finished.
+      const both = run({ members: [lead, { ...member('b'), sessionId: 'b' }] })
+      const waits = sidebarModel([as('a', 5), as('b', 7)], (id) => (id === 'r1' ? both : undefined))
+      expect(ids(waits.finished), `${label}: both turns ended`).toEqual(['r1[a,b]'])
+      expect(waits.working).toEqual([])
+      // b waits to be started by hand: nothing comes by itself, Finished.
+      const manual = run({ members: [lead, { ...member('b'), start: { when: 'manual' }, status: 'pending' }] })
+      expect(ids(sidebarModel([as('a', 5)], () => manual).finished), `${label}: a member started by hand`).toEqual(['r1[a]'])
+      // A member that asks: Needs you, the next member starting or not.
+      const asks = sidebarModel([as('a', 5), session({ id: 'b', attention: { state: 'needs_input', since: at(8) }, ...crew('r1', 'b') })], () => both)
+      expect(ids(asks.needs)).toEqual(['r1[b,a]'])
+    }
+    // A managed run that has not ended, its rows finished: its engine still schedules its tasks, Working.
+    const managed = run({ members: [lead], managed: { revision: 3 } })
+    expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => managed).working)).toEqual(['r1[a]'])
+    // Paused, it is still a run with tasks that has not ended (its page says Running, scheduling paused): Working.
+    const paused = run({ members: [lead], managed: { revision: 3 }, paused: true })
+    expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => paused).working)).toEqual(['r1[a]'])
+    // Paused with an attempt starting: Working.
+    const pausedStarting = run({ members: [lead, { ...member('b'), status: 'starting' }], managed: { revision: 3 }, paused: true })
+    expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => pausedStarting).working)).toEqual(['r1[a]'])
+    // A managed run that has ended (its outcome): Finished.
+    const ended = run({ members: [lead], managed: { revision: 9 }, outcome: 'succeeded', state: 'finished' })
+    expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => ended).finished)).toEqual(['r1[a]'])
+    // A run the store does not hold is judged by its members alone.
+    expect(ids(sidebarModel([done('a', 5, crew('r9', 'a'))]).finished)).toEqual(['r9[a]'])
+    // A stopped run has ended, a member left starting or not: Finished.
+    const stopped = run({ members: [lead, { ...member('b'), status: 'starting' }], stoppedAt: '2026-10-01T09:20:00Z', state: 'stopped' })
+    expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => stopped).finished)).toEqual(['r1[a]'])
   })
 
   it('lists the focus rows Finished before Working, none from a folded one', () => {

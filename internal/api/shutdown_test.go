@@ -152,8 +152,9 @@ func TestShutdownEndsAFinishedRunsPrerequisitesBeforeTheLedgerCloses(t *testing.
 // the reaping and the rows fit the reserve, or by the recovery when the
 // machine missed it. Nobody stopped the run (its StoppedAt nil, so the
 // stop loop stops it, and its stop waits for its trees), or a stop from
-// the UI returned early under a short context, cleaning above zero, which
-// the stop loop passes over and Drain waits for: the same rows.
+// the UI returned early under a short context, cleaning above zero, and
+// left it finished, its StoppedAt nil: the stop loop stops it again, and
+// Drain waits too: the same rows.
 func TestShutdownCutsACleanupStepThatOutlastsItsBudget(t *testing.T) {
 	for _, stopped := range []bool{false, true} {
 		t.Run(map[bool]string{false: "nobody stopped it", true: "stopped from the UI before"}[stopped], func(t *testing.T) {
@@ -185,8 +186,8 @@ func TestShutdownCutsACleanupStepThatOutlastsItsBudget(t *testing.T) {
 				short, cancel := context.WithCancel(context.Background())
 				cancel()
 				_ = e.srv.runs.Stop(short, run.ID)
-				if r, _ := e.srv.runs.Get(run.ID); r.StoppedAt == nil || r.Cleaning == 0 {
-					t.Fatalf("the run after a stop under an ended context: stopped %v, cleaning %d", r.StoppedAt, r.Cleaning)
+				if r, _ := e.srv.runs.Get(run.ID); r.StoppedAt != nil || r.Outcome != "succeeded" || r.Cleaning == 0 {
+					t.Fatalf("the run after a stop under an ended context: stopped %v, outcome %q, cleaning %d", r.StoppedAt, r.Outcome, r.Cleaning)
 				}
 			} else if r, _ := e.srv.runs.Get(run.ID); r.StoppedAt != nil || r.Outcome != "succeeded" || r.Cleaning == 0 {
 				t.Fatalf("the run before the shutdown: stopped %v, outcome %q, cleaning %d", r.StoppedAt, r.Outcome, r.Cleaning)

@@ -40,6 +40,8 @@ export interface OwnServerOptions {
   repoPath?: string
   /** Variables set over the server's own (startServer's `env`), such as CONDUCTOR_EXITED_RETENTION. */
   env?: Record<string, string>
+  /** A directory put first on the server's PATH (startServer's `first`): a spec's seam, such as a git that holds one command. */
+  first?: string
   /** A host token the server accepts (CONDUCTOR_HOST_TOKENS), so that a spec can bring in a hosted session. */
   hostToken?: string
   /** The desktop app's key (startServer's desktopKey): the server then lets the app allow a folder while it runs. */
@@ -123,7 +125,7 @@ async function startOwn(o: OwnServerOptions, root: string, log: string, remove: 
     cfg.catalog.agents = cfg.catalog.agents.filter((x) => copies.has(x.id) || o.keep!.includes(x.id))
   }
   writeFileSync(config, JSON.stringify(cfg, null, 2) + '\n')
-  const start = () => startServer({ config, home, data, allowedRoot: root, defaultCwd: repo, log, env: o.env, hostToken: o.hostToken, desktopKey: o.desktopKey })
+  const start = () => startServer({ config, home, data, allowedRoot: root, defaultCwd: repo, log, env: o.env, first: o.first, hostToken: o.hostToken, desktopKey: o.desktopKey })
   const started = await start()
   const srv: OwnServer = {
     started,

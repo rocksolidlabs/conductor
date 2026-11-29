@@ -72,7 +72,8 @@ func (s *Local) AtPrompt() bool {
 // moving, its screen is the agent's prompt (AtPrompt) with no question
 // showing, and nothing was typed: no line submitted to it, no text of a
 // person's written into its terminal since its start, whatever the screen
-// showed, no turn reported. A startup question's answer, through its
+// showed, no turn reported, and its box showing no tracked input on the
+// reading the move is judged by (boxShowsTracked). A startup question's answer, through its
 // choices or by keys while it shows, and keys that only answer or move
 // within a dialog (digits, arrows, Enter, Escape, Space, Tab), leave it
 // allowed. A person's key that comes once the move has begun is refused
@@ -98,7 +99,10 @@ func (s *Local) MoveResumed(m MoveStarts) error { return s.moveMember(m, false) 
 
 // moveMember is MoveFresh (fresh) and MoveResumed.
 func (s *Local) moveMember(m MoveStarts, fresh bool) error {
-	at := s.AtPrompt()
+	// One reading of the screen judges the move: the agent's prompt, and
+	// whether its box shows tracked input on that same frame, which refuses
+	// the move as text typed first does (boxShowsTracked).
+	at, occupied := s.promptReading()
 	s.mu.Lock()
 	var refused error
 	switch {
@@ -110,7 +114,7 @@ func (s *Local) moveMember(m MoveStarts, fresh bool) error {
 		refused = moveRefused(CannotMoveWords)
 	case m.Protocol == nil || m.Terminal == nil:
 		refused = moveRefused(CannotMoveWords)
-	case s.submitted.Load() || s.typedText.Load() || s.held != nil || len(s.submitting) > 0 || fresh && s.turnBegunLocked():
+	case s.submitted.Load() || s.typedText.Load() || occupied || s.held != nil || len(s.submitting) > 0 || fresh && s.turnBegunLocked():
 		refused = moveRefused(TypedFirstWords)
 	case !at || s.info.Attention.State == AttentionNeedsInput:
 		refused = moveRefused(NotAtPromptYetWords)

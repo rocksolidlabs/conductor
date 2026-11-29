@@ -184,6 +184,27 @@ var (
 // not typed. The Brakeman desk's words of such a turn say the same.
 const UnknownScreen = "shows a screen not recognised as its prompt (not its prompt's shape, a dialog's choices, or no readiness)"
 
+// BoxHoldsText is what the run's log says, once in a wait for a member's
+// prompt, of a member whose agent's prompt box shows text typed into it
+// and not sent (session.ErrBoxHoldsText): its prompt is typed once the
+// box is empty again. edited is text edited with keys the session does
+// not follow (session.ErrBoxHoldsEditedText), whose clearing a
+// placeholder may hide: an Enter into the cleared box tells.
+func BoxHoldsText(member string, edited bool) string {
+	if edited {
+		return member + "'s prompt box holds text: send it, or clear it and press Enter"
+	}
+	return member + "'s prompt box holds text: send it or clear it"
+}
+
+// TextBeforeWords is what the run's log says, an error, of a member whose
+// prompt was typed after text that stood in its prompt box and not entered
+// with it (session.SubmitResult.TextBefore): a person edits it in the
+// member's terminal and presses Enter.
+func TextBeforeWords(member string) string {
+	return "typed " + member + "'s prompt without its Enter: text stood in " + member + "'s prompt box before it; edit it in its terminal and press Enter"
+}
+
 // Diff is what a member's worktree adds and removes against the commit it
 // began from, in lines: tracked changes against the base, uncommitted
 // included (DiffStat).
@@ -225,6 +246,17 @@ type MemberState struct {
 	// cleared once the line is typed: what the Brakeman desk's words of
 	// a turn that did not start say. Not in the run's JSON.
 	Unrecognised bool `json:"-"`
+	// BoxHeld is set while a member's line waits because its agent's
+	// prompt box holds text typed into it and not sent (BoxHoldsText), and
+	// cleared once the line is typed, as Unrecognised is: what the
+	// Brakeman desk's words of a turn that did not start say first. Not in
+	// the run's JSON.
+	BoxHeld bool `json:"-"`
+	// TextBefore is set once a member's line was typed after text that
+	// stood in its prompt box and its Enter left out (TextBeforeWords):
+	// what the Brakeman desk's words of a turn that did not start say
+	// first. Not in the run's JSON.
+	TextBefore bool `json:"-"`
 	// Unconfirmed is the session a prompt was typed into, entered and
 	// entered again, whose agent, one that reports taking a prompt, never
 	// reported taking it (session.SubmitResult.Unconfirmed): while that is
@@ -300,10 +332,14 @@ type Run struct {
 	// paused it when the run did (a project manifest's step, the ledger);
 	// Outcome, once every task is terminal, is succeeded, failed or
 	// cancelled; Tasks are its tasks (task.go).
-	Paused    bool        `json:"paused,omitempty"`
-	PausedWhy string      `json:"pausedWhy,omitempty"`
-	Outcome   string      `json:"outcome,omitempty"`
-	Tasks     []TaskState `json:"tasks,omitempty"`
+	Paused    bool   `json:"paused,omitempty"`
+	PausedWhy string `json:"pausedWhy,omitempty"`
+	Outcome   string `json:"outcome,omitempty"`
+	// FinishedAt is when a managed run's outcome was set: its end, which
+	// nothing logged or ended after it moves (its members' sessions
+	// stopped later among them); absent while it has no outcome.
+	FinishedAt *time.Time  `json:"finishedAt,omitempty"`
+	Tasks      []TaskState `json:"tasks,omitempty"`
 	// Manifest is a managed run's project manifest and how its
 	// prerequisites go (steps.go); absent without one. Cleaning counts its
 	// trees being ended: Outcome set means every attempt is closed, not
@@ -560,6 +596,19 @@ type Engine struct {
 	// committed and before its verification starts (recheckRecorded): a
 	// test ends the server there.
 	beforeRecheck func(runID string)
+	// afterRecheck, when set, runs once a Check again's verification has
+	// ended and before its start is let go (recheckRecorded): a test holds
+	// a start of a finished run there.
+	afterRecheck func(runID string)
+	// finishedWaiting, when set, runs as a finished run's Stop begins to
+	// wait for its starts and trees (stopFinished): a test acts there.
+	finishedWaiting func(runID string)
+	// stopJoined, when set, runs as a Stop begins to wait for another
+	// Stop ending the same finished run: a test counts it there.
+	stopJoined func(runID string)
+	// stopSession, when set, stops a run's session in place of its own
+	// Stop (stopSessions): a test fails a stop there.
+	stopSession func(ctx context.Context, l *session.Local) error
 	// afterVisit, when set, is called by withdraw for each task it visits,
 	// under e.mu: a test counts the visits.
 	afterVisit func(taskID string)
@@ -719,9 +768,19 @@ type run struct {
 	pausedWhy string
 	active    int
 	outcome   string
-	checks    sync.WaitGroup
-	revision  int64
-	crewJSON  string // the crew as launched, for the ledger's run row
+	// finishedAt is when outcome was set (setOutcome); zero while none.
+	finishedAt time.Time
+	// ledgerOutcome is the outcome as the run's last committed row has it:
+	// an outcome set and not yet committed differs from it (Stop).
+	ledgerOutcome string
+	// ending is set while a Stop ends what runs of the run finished by its
+	// outcome (stopFinished), and closed and let go once that Stop's wait
+	// for the run's starts has returned: until then nothing of the run
+	// starts (holdsStarts), as nothing of a run being stopped does.
+	ending   chan struct{}
+	checks   sync.WaitGroup
+	revision int64
+	crewJSON string // the crew as launched, for the ledger's run row
 	// compare is the crew's compare block as launched (compare.go), nil
 	// for a run of no comparison, and lanes its tasks' lanes
 	// (compareLanes): set as the run is made and never changed.
@@ -1698,7 +1757,7 @@ func (r *run) member(name string) *member {
 // the start in r.starts, which the caller ends with r.starts.Done. The caller
 // holds e.mu, so no start is counted once a stop waits for them.
 func (r *run) reserve(m *member) bool {
-	if r.stopping || m.state.Status != MemberPending {
+	if r.holdsStarts() || m.state.Status != MemberPending {
 		return false
 	}
 	m.state.Status = MemberStarting
@@ -1816,8 +1875,12 @@ func (e *Engine) launch(ctx context.Context, r *run, m *member) (*session.Local,
 // reported before it never starts the members after m. A session that ends
 // first gets no prompt: m ends, with how its process ended. A Brakeman
 // turn's member is never prompted "anyway": its line waits while its
-// screen is not recognised as its agent's prompt (UnknownScreen). An error
-// means the start failed: ctx ended or the prompt could not be written.
+// screen is not recognised as its agent's prompt (UnknownScreen). Every
+// member's line is typed only into its agent's prompt box empty
+// (session.Submission.EmptyBox, #1142): while the box may hold text a
+// person typed and did not send, it waits, noted once (BoxHoldsText), and
+// is typed alone once the box is empty again. An error means the start
+// failed: ctx ended or the prompt could not be written.
 func (e *Engine) prompt(ctx context.Context, r *run, m *member, local *session.Local) error {
 	return e.promptWith(ctx, r, m, local, typedPrompt(m.def.Prompt, r.goal))
 }
@@ -1841,6 +1904,9 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 	// pending says its prompt was accepted while the program took it
 	// slowly (session.ErrSubmitPending): marked prompted by its Enter.
 	pending := false
+	// leftOut says its prompt was typed and its Enter left out: the error
+	// that says so is the run's only line of it, no plain "typed" after it.
+	leftOut := false
 	if hasPrompt {
 		var res session.SubmitResult
 		// unrecognised holds a Brakeman turn's line, typed only into its
@@ -1854,14 +1920,12 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 		// its start bound with the screen's words (notStarted). stop says
 		// the wait ended, with what promptWith returns.
 		noted := false
-		unrecognised := func() (stop bool, err error) {
-			if !noted {
-				noted = true
-				e.mu.Lock()
-				m.state.Unrecognised = true
-				r.note(session.ActivityStatus, "%s %s: its prompt waits", name, UnknownScreen)
-				e.mu.Unlock()
-			}
+		// boxNoted is each wording of a box holding text noted in this
+		// wait (BoxHoldsText), by whether the text was edited.
+		var boxNoted [2]bool
+		// later waits a poll and says whether the wait ended, with what
+		// promptWith returns.
+		later := func() (stop bool, err error) {
 			select {
 			case <-ctx.Done():
 				return true, ctx.Err()
@@ -1871,6 +1935,41 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 			case <-time.After(readyPoll):
 			}
 			return false, nil
+		}
+		unrecognised := func() (stop bool, err error) {
+			e.mu.Lock()
+			// The latest reason the line waits is the one the desk reads.
+			m.state.Unrecognised, m.state.BoxHeld = true, false
+			if !noted {
+				noted = true
+				r.note(session.ActivityStatus, "%s %s: its prompt waits", name, UnknownScreen)
+			}
+			e.mu.Unlock()
+			return later()
+		}
+		// boxHolds holds the line while the agent's prompt box shows text
+		// typed into it and not sent (session.Submission.EmptyBox: a word a
+		// person typed in the member's terminal, while its agent loaded or
+		// since): the line is typed only into an empty box, never after the
+		// text and entered with it. Noted once in the wait for each wording
+		// (edited: text edited with keys the session does not follow), as a
+		// screen not recognised is, the member marked for the Brakeman desk
+		// (BoxHeld), and tried again a poll later: typed once the box no
+		// longer shows the text.
+		boxHolds := func(edited bool) (stop bool, err error) {
+			e.mu.Lock()
+			// The latest reason the line waits is the one the desk reads.
+			m.state.BoxHeld, m.state.Unrecognised = true, false
+			i := 0
+			if edited {
+				i = 1
+			}
+			if !boxNoted[i] {
+				boxNoted[i] = true
+				r.note(session.ActivityStatus, "%s", BoxHoldsText(name, edited))
+			}
+			e.mu.Unlock()
+			return later()
 		}
 		// One line in the run's log for one question, over every wait
 		// for this prompt (heldLines).
@@ -1921,7 +2020,7 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 				}
 				continue
 			}
-			res, err = local.Submit(ctx, session.Submission{Text: text, ByName: typedBy, Confirm: true, OnlyAtPrompt: r.class == ClassBrakeman, RunDelivered: r.delivers(), BeforeEnter: func() {
+			res, err = local.Submit(ctx, session.Submission{Text: text, ByName: typedBy, Confirm: true, OnlyAtPrompt: r.class == ClassBrakeman, RunDelivered: r.delivers(), EmptyBox: true, BeforeEnter: func() {
 				e.mu.Lock()
 				m.markPrompted()
 				e.mu.Unlock()
@@ -1937,7 +2036,10 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 				}
 				e.mu.Lock()
 				m.markPrompted()
-				if res.NotAtPrompt {
+				if res.TextBefore {
+					m.state.TextBefore = true
+					r.note(session.ActivityError, "%s", TextBeforeWords(name))
+				} else if res.NotAtPrompt {
 					r.note(session.ActivityError, "typed %s's prompt without its Enter: %s's screen was not its prompt when the Enter was due; press Enter in its terminal", name, name)
 				} else {
 					r.note(session.ActivityError, "typed %s's prompt without its Enter: %s waits on a question; answer it, then press Enter in its terminal", name, name)
@@ -1947,6 +2049,12 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 			}})
 			if errors.Is(err, session.ErrNotAtPrompt) {
 				if stop, err := unrecognised(); stop {
+					return err
+				}
+				continue
+			}
+			if errors.Is(err, session.ErrBoxHoldsText) {
+				if stop, err := boxHolds(errors.Is(err, session.ErrBoxHoldsEditedText)); stop {
 					return err
 				}
 				continue
@@ -1986,23 +2094,33 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 			return fmt.Errorf("typing its prompt: %w", err)
 		}
 		e.mu.Lock()
-		m.state.Unrecognised = false
+		m.state.Unrecognised, m.state.BoxHeld = false, false
 		switch {
 		case pending:
 			// Accepted: entered as the program reads, and marked
 			// prompted then (BeforeEnter), never before: a done before
 			// its Enter starts nothing.
 			r.note(session.ActivityStatus, "%s's prompt waits for %s to take its input: it is entered once it has", name, name)
+		case res.TextBefore:
+			// Typed after text that stood in the member's prompt box (its
+			// first Enter left out, or its confirming one): never entered
+			// with it, and never typed again.
+			m.markPrompted()
+			m.state.TextBefore = true
+			leftOut = true
+			r.note(session.ActivityError, "%s", TextBeforeWords(name))
 		case !res.Entered && res.NotAtPrompt:
 			// The screen was not the agent's prompt as the Enter was due:
 			// the prompt waits in the agent's input, and is never typed
 			// again.
 			m.markPrompted()
+			leftOut = true
 			r.note(session.ActivityError, "typed %s's prompt without its Enter: %s's screen was not its prompt when the Enter was due; press Enter in its terminal", name, name)
 		case !res.Entered:
 			// A question came up during the pause: the prompt waits in the
 			// agent's input, and is never typed again.
 			m.markPrompted()
+			leftOut = true
 			r.note(session.ActivityError, "typed %s's prompt without its Enter: %s waits on a question; answer it, then press Enter in its terminal", name, name)
 		case res.Reentered:
 			r.note(session.ActivityStatus, "pressed Enter again for %s: it did not report taking its prompt within %v", name, session.ConfirmWait)
@@ -2022,7 +2140,7 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 	}
 	m.state.Status = MemberRunning
 	switch {
-	case pending:
+	case pending, leftOut:
 		r.touch()
 	case hasPrompt:
 		r.note(session.ActivityStatus, "typed %s's prompt", name)
@@ -2418,6 +2536,13 @@ func (r *run) admit(m Member) error {
 // dropped and the run is marked stopped. The worktrees stay. Stopping a
 // stopped run again changes nothing.
 //
+// A managed run finished by its outcome (every task terminal: succeeded,
+// failed or cancelled) has ended already: its Stop ends what still runs of
+// it (stopFinished) and records no stop, so the run keeps its state and
+// its outcome, in the engine and in the ledger. The look and the claim are
+// one step under the engine's lock, as StopIfRunning's are: a stop claimed
+// before the outcome is set stops the run.
+//
 // A continuation whose first transaction has not committed is no run yet
 // for anyone else: its Stop is refused as of no such run, and the
 // continuation is then never made (unmake).
@@ -2428,7 +2553,165 @@ func (e *Engine) Stop(ctx context.Context, runID string) error {
 	if !ok || e.unmake(r) {
 		return ErrRunNotFound
 	}
-	return e.stop(ctx, r)
+	for {
+		e.mu.Lock()
+		if done := r.ending; done != nil {
+			// Another Stop is ending the finished run: this one waits for
+			// its mark to go, then ends the run itself by the path it is on
+			// then, on its own context, and says what it saw done (a
+			// session the other could not stop is tried again).
+			e.mu.Unlock()
+			if f := e.stopJoined; f != nil {
+				f(r.id)
+			}
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			continue
+		}
+		if r.managed && r.outcome != "" && !r.stopping && r.stoppedAt == nil {
+			return e.stopFinished(ctx, r)
+		}
+		// Claimed here: an outcome set after this is the stop's.
+		r.stopping = true
+		e.mu.Unlock()
+		return e.stop(ctx, r)
+	}
+}
+
+// outcomeCommitted reports whether r's outcome is the one its last
+// committed row has: no transaction carrying it is under way, failed or
+// to come. The caller holds e.mu.
+func (r *run) outcomeCommitted() bool { return r.outcome == r.ledgerOutcome && !r.committing }
+
+// stopFinished is Stop of r, a managed run with an outcome: nothing of
+// it starts from now (r.ending) until the stop has waited for its starts.
+// What still runs of it ends at once, as a stop ends it: its previews
+// (their reason the run's stop), the services of its trees and its
+// previews', and the sessions its members keep for a look. An outcome
+// whose transaction has not committed is then decided first, under the
+// run's transaction lock, before anything is waited for: put back, or
+// still uncommitted, the run is stopped as any running run is (its context
+// cancelled, then its starts waited for, the stop recorded). Committed,
+// the stop waits for its starts (a generation of prerequisites the finish
+// ended) and its trees being ended; its context is not cancelled and
+// nothing of a stop is recorded: it stays finished with its outcome, and a
+// command that reopens it, once the stop returned, starts its next attempt
+// as on any finished run. The caller holds e.mu, which stopFinished lets
+// go.
+func (e *Engine) stopFinished(ctx context.Context, r *run) error {
+	done := make(chan struct{})
+	r.ending = done
+	committed := r.outcomeCommitted()
+	e.endPreviews(r, whyRunStopped)
+	ids, svcs := r.sessionIDs(), e.stopRunServices(r)
+	e.mu.Unlock()
+	errs := e.stopSessions(ctx, ids, svcs)
+	if !committed {
+		r.txMu.Lock()
+		e.mu.Lock()
+		if !(r.outcome != "" && r.outcomeCommitted() && !r.stopping && r.stoppedAt == nil) {
+			// Put back: the stop claims the run as any running run's does,
+			// and its own context is the caller's, unspent.
+			r.stopping, r.ending = true, nil
+			close(done)
+			e.mu.Unlock()
+			r.txMu.Unlock()
+			return errors.Join(append(errs, e.stop(ctx, r))...)
+		}
+		e.mu.Unlock()
+		r.txMu.Unlock()
+	}
+	if f := e.finishedWaiting; f != nil {
+		f(r.id)
+	}
+	// The starts are waited for on a goroutine that lets the mark go once
+	// its Wait has returned, whatever ctx says: no start is counted (Add)
+	// while a Wait of r.starts may still be waiting.
+	waited := make(chan struct{})
+	go func() {
+		r.starts.Wait()
+		e.mu.Lock()
+		if r.ending == done {
+			r.ending = nil
+		}
+		e.mu.Unlock()
+		close(done)
+		close(waited)
+	}()
+	select {
+	case <-waited:
+	case <-ctx.Done():
+	}
+	e.waitTrees(ctx, r)
+	return errors.Join(errs...)
+}
+
+// holdsStarts reports whether nothing of r starts now: it is being
+// stopped, or a Stop ends what runs of it, finished (r.ending). The caller
+// holds e.mu.
+func (r *run) holdsStarts() bool { return r.stopping || r.ending != nil }
+
+// endingRefusal refuses a command that would start an attempt (Retry,
+// Accept anyway, Check again, Request changes) while a Stop ends what runs
+// of the finished run, as a run being stopped refuses it. The caller holds
+// e.mu.
+func (r *run) endingRefusal(intent string) error {
+	if r.ending != nil && startsAttempts[intent] {
+		return ErrRunStopped
+	}
+	return nil
+}
+
+// sessionIDs is the session of each of r's members that has one. The
+// caller holds e.mu.
+func (r *run) sessionIDs() []string {
+	var ids []string
+	for _, m := range r.members {
+		if m.state.SessionID != "" {
+			ids = append(ids, m.state.SessionID)
+		}
+	}
+	return ids
+}
+
+// stopRunServices marks the services of r's live trees stopping, its
+// previews' beside the attempts' (preview.go), and returns them to stop.
+// The caller holds e.mu.
+func (e *Engine) stopRunServices(r *run) []*treeService {
+	svcs := r.stopServices()
+	for _, p := range e.previews {
+		if p.r == r && p.t != nil {
+			svcs = p.t.stopServices(svcs)
+		}
+	}
+	return svcs
+}
+
+// stopSessions stops the sessions ids the registry holds and the services
+// svcs, all in one wait, and returns each session's error. The caller
+// holds no lock.
+func (e *Engine) stopSessions(ctx context.Context, ids []string, svcs []*treeService) []error {
+	errs := make([]error, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		l, ok := e.lookup(id)
+		if !ok {
+			continue
+		}
+		stop := l.Stop
+		if f := e.stopSession; f != nil {
+			stop = func(ctx context.Context) error { return f(ctx, l) }
+		}
+		wg.Go(func() { errs[i] = stop(ctx) })
+	}
+	for _, ts := range svcs {
+		wg.Go(func() { e.stopService(ctx, ts) })
+	}
+	wg.Wait()
+	return errs
 }
 
 // unmake reports whether r is a continuation whose first transaction has
@@ -2479,40 +2762,13 @@ func (e *Engine) stop(ctx context.Context, r *run) error {
 	r.cancel()
 	waitFor(ctx, &r.starts)
 	e.mu.Lock()
-	var ids []string
-	for _, m := range r.members {
-		if m.state.SessionID != "" {
-			ids = append(ids, m.state.SessionID)
-		}
-	}
+	ids := r.sessionIDs()
 	// The services of the live trees end with the sessions, before the
 	// stop is recorded: the trees' ends follow its commit, and a stop the
 	// ledger refuses hands no tree over (steps.go: stopServices).
-	svcs := r.stopServices()
-	// Its previews' services too (preview.go), beside the attempts'.
-	for _, p := range e.previews {
-		if p.r == r && p.t != nil {
-			svcs = p.t.stopServices(svcs)
-		}
-	}
+	svcs := e.stopRunServices(r)
 	e.mu.Unlock()
-	errs := make([]error, len(ids))
-	var wg sync.WaitGroup
-	for i, id := range ids {
-		l, ok := e.lookup(id)
-		if !ok {
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errs[i] = l.Stop(ctx)
-		}()
-	}
-	for _, ts := range svcs {
-		wg.Go(func() { e.stopService(ctx, ts) })
-	}
-	wg.Wait()
+	errs := e.stopSessions(ctx, ids, svcs)
 	// The handoffs left are dropped; one being typed ends with its session.
 	waitFor(ctx, &r.deliveries)
 	// A managed run's checks, and its prerequisites (r.starts), end with
@@ -2915,6 +3171,10 @@ func (r *run) snapshot(withDiffs, withChat bool) Run {
 		out.Managed = &Managed{Revision: r.revision}
 		out.Paused, out.PausedWhy = r.paused, r.pausedWhy
 		out.Outcome = r.outcome
+		if !r.finishedAt.IsZero() {
+			at := r.finishedAt
+			out.FinishedAt = &at
+		}
 		out.Tasks = r.taskStates()
 		out.Manifest = r.manifestState()
 		out.Cleaning = r.trees.n
@@ -3138,6 +3398,23 @@ func (e *Engine) SetNotReadyForTest(gate <-chan struct{}) {
 			return err
 		}
 		return errNotReady
+	}
+}
+
+// SetReadyAfterForTest makes the engine's readiness wait answer, once gate
+// is closed and every time it is asked from then on, that a member is
+// ready: a test of what a member's line meets on a screen the test has
+// made what it means to test (keys typed into it) before the line is
+// tried. It is called before the engine launches any run: the wait is
+// read without a lock.
+func (e *Engine) SetReadyAfterForTest(gate <-chan struct{}) {
+	e.await = func(ctx context.Context, _ *session.Local, _ func(string)) error {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return ctx.Err()
 	}
 }
 

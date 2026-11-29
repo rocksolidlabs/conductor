@@ -68,6 +68,14 @@ func succeededCandidate(t *testing.T, l *launchTest, write func(dir string) stri
 	return run, commit
 }
 
+// runsOn is a launch test's crew with a second task, docs, for a second
+// member: its attempt runs on after build's result, so the run runs until
+// it is stopped (a finished run's Stop leaves it finished).
+func runsOn(c *crew.Crew) {
+	c.Members = append(c.Members, crew.Member{Name: "writer", AgentID: "ready-cat", Start: crew.Start{When: crew.StartTask}})
+	c.Tasks = append(c.Tasks, crew.Task{ID: "docs", Member: "writer", Kind: crew.TaskWork, Instructions: "Write it."})
+}
+
 // gitRun runs git in dir for a test's setup.
 func gitRun(t *testing.T, dir string, args ...string) string {
 	t.Helper()

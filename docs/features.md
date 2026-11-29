@@ -273,6 +273,18 @@ that order.
   `/bin/bash` when it is there; else `/bin/sh`. It starts as a login
   shell: `-l` for bash, zsh, fish, ksh, mksh, dash, sh, ash, tcsh and csh,
   and no flag for a shell not named there. There is no setting.
+- **A Shell agent's session ends as a closed terminal ends** (#1189),
+  however it is stopped (Stop, the server's stop, its run's stop): the
+  shell is hung up first and passes the hang-up to its jobs, so its
+  background jobs end with it; then, after at most 2 s, it is stopped as
+  every session is. A job that ignores the hang-up (`nohup`, `disown`),
+  one that left the terminal's session, and the jobs of a shell that
+  passes no hang-up on, go on as they would from any terminal. It is the
+  Shell agent's catalog entry that decides, whatever shell it starts (a
+  person's own entry too), never the program's name; every other agent's
+  session is stopped as before (SIGTERM, SIGKILL after the grace). A
+  hosted session is stopped by its host as before, whatever it runs, and
+  so is a session on a Runtime whose terminal cannot be hung up.
 - **A Shell agent of a person's own is theirs.** The built-in entry is
   the one chosen at the start (`catalog.AtLaunch`): an entry with the id
   `shell` in the config file, or one saved from the Agents page over the
@@ -948,7 +960,9 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   when its agent's prompt shows." (an agent whose catalog entry gives no
   prompt shape), "… a person typed in it first." (a line, or a person's
   text typed into its terminal whatever it showed, came before the move;
-  a key that comes once the move has begun is refused), "… Claude Code
+  a key that comes once the move has begun is refused; its prompt then
+  goes into its terminal once its box is empty, #1142; said at once, before
+  any wait for its prompt, also where its box shows tracked input, #1191), "… Claude Code
   did not start a chat." (a chat that does not
   start, or is not ready within 60 s: its terminal is started afresh on
   a new conversation, its prompt typed there; both failing, the attempt
@@ -1121,6 +1135,95 @@ a flag, or its session's start holds one beside its one `--session-id`.
   question the session reads off the screen (its choices, a reply naming
   it); a session whose agent has no prompt shape. A hosted session follows
   the rule through the shape its host is sent with the agent's recipe.
+- **A crew member's prompt goes only into an empty box (#1142).** A
+  member's role prompt, an attempt's task line and a Brakeman turn's line,
+  for an agent with a prompt shape, wait while the agent's prompt box
+  shows text typed into the member's terminal and not sent. What was
+  typed is followed from the terminal's first write (while the agent
+  loads too), a person's keys from any viewer and a line Conductor typed,
+  by a simple line editor's model: characters are appended (a paste's
+  text too), Backspace takes the last, Ctrl-W the last word, Ctrl-U and
+  Ctrl-C clear. Any other key that moves the caret or edits elsewhere
+  (the cursor keys, Home, End, Tab, a new line, an Alt key, a mouse
+  press, a paste of more than one line) makes the text "edited"; with
+  nothing typed it changes nothing. Keys that go to a dialog the session
+  shows (a question's choice, a startup question's answer typed in the
+  terminal) do not count, and a terminal started again (a member's chat
+  that did not start) begins with its box empty. The line waits while no
+  frame has been drawn since the last key, or, on a whole frame of the
+  prompt, while the box's first row after the prompt's mark begins with
+  the typed text; edited text waits until a frame of the prompt shows
+  that row blank, or until an Enter goes in while the prompt is up, which
+  lets it go there and then, whether the agent draws anything for it or
+  not (best effort: an Enter can reach a dialog drawn between the look and
+  the key). A key's release, in terminals that report one, is no key.
+  Before the member's first
+  turn an emptied box shows the agent's placeholder, which the screen
+  reads as text (the placeholder is not read by its words), so clearing
+  edited text alone does not let it go there: an Enter in the empty box
+  does, as the log's words say. An Enter does not empty
+  the box by itself: an agent still loading keeps the text and drops the
+  Enter, and a box that still begins with the text shows it dropped. The
+  run's log says once `<member>'s prompt box holds text: send it or clear
+  it` (for edited text, whose clearing a fresh box's placeholder hides,
+  `…: send it, or clear it and press Enter`); the line is tried again a
+  poll later, and typed and entered alone once the box no longer shows
+  the text. A Brakeman turn held so until its start bound ends with "its
+  prompt box holds text a person typed: send it or clear it in its
+  terminal". A terminal no one typed in is never held, whatever its agent
+  draws, nor an agent with no prompt shape. Limits: a text the agent's
+  own placeholder begins with ("T" before Claude Code's "Try …") holds
+  until it is sent or deleted; edited text ended with the agent's own
+  new-line key and then Enter is let go though text stays in the box; the
+  simple editor's model is not the agent's, so an agent that binds these
+  keys otherwise is read wrong, and a key that recalls or completes text
+  (Up, Tab) is not followed. The launch's first message, handoffs, the
+  later lines to a task, the run's broadcast, chat to a member, decision
+  answers and the app's reply box are typed as before.
+- **Never entered after text that stood in the box (#1142).** Where that
+  record of keys is wrong (an earlier prompt recalled with Up, a key that
+  went somewhere Conductor did not know), the member's line is typed, and
+  Conductor reads the agent's input box on the screen (its first row and
+  the rows under it, blank rows among them, down to the rule that closes
+  Claude Code's box or the footer under Codex's composer; never a footer,
+  a menu under the box or the conversation above): where the box, redrawn after the line
+  went in, shows the line with anything but spaces before it, its Enter
+  is left out, and its confirming Enter too. The line stays after that
+  text, not sent; the run's log says, as an error, `typed <member>'s
+  prompt without its Enter: text stood in <member>'s prompt box before
+  it; edit it in its terminal and press Enter` (that error alone: no
+  plain "typed <member>'s prompt" follows it, as after every prompt typed
+  without its Enter); the member's session shows "A line was typed after
+  text in the prompt box and not entered: edit it in the terminal and
+  press Enter", and holds its turn until a person's Enter to the agent's prompt in its
+  terminal alone (no other key of theirs ends it, not Shift+Enter nor an
+  Enter that answers a dialog the session knows, and no report of the
+  agent's, so a handoff waiting for the member is never typed into the
+  line they are editing), then its next lines go. A Brakeman turn
+  that ends so says "its line was typed after text that stood in its
+  prompt box and was not sent". This only ever withholds an Enter. It
+  holds where the agent draws the line whole in its box within a second
+  and visible text stands before it. Limits: a line the agent shows
+  otherwise than typed (a long paste it folds), or does not draw within
+  that wait, is entered as every line is; text standing only after the
+  line, and spaces before it, are not noticed.
+- **A box that shows tracked input (#1191).** The prompt shapes take no
+  box whose first row looks like a dialog's choice, so a box holding a
+  digit, `1.` or `1. fix the bug` is not the agent's prompt. Where the
+  box's first row, after the mark, shows exactly the plain text the
+  session saw go into the terminal (keys it wrote that it did not know to
+  be going to a dialog: evidence of tracked input, not of who typed it;
+  every Unicode space a plain one, a typed space the agent leaves as an
+  unwritten cell read as one, the spaces at its ends left out), and
+  the screen with that text read as a word is the prompt, the box shows
+  tracked input. That only refuses: a member's prompt waits with the
+  box's words, and a member of a Chat run stays in its terminal at once,
+  the run's log saying "in its terminal: a person typed in it first.", no
+  move asked, its prompt typed there once its box is empty. The screen is
+  still not the agent's prompt: every other line, an Enter alone among
+  them, is refused there in today's words. Text longer than the box's
+  first row, and text edited with the keys the model does not follow, are
+  not read so.
 
 ## Hosts: the machines this server knows, and who holds each run (HS2, #1032; 2026-11-22)
 
@@ -2710,7 +2813,13 @@ open deferred item from rounds 1 and 2, then the features below.
   its own mark. A host away that asks stays in Needs you; one that does not
   ask sits in Exited, "host away". A run sits once, in the section of its
   busiest member, and its line says "started 08:31 · 4 agents · 2 working ·
-  2 finished"; its capsule on the rail reads the same state. Each section is
+  2 finished"; its capsule on the rail reads the same state. A run whose
+  members have ended their turns sits in Working while something of it still
+  comes by itself: a member starting (between two members' turns, the next
+  one's session not listed yet), or a crew with tasks that has not ended,
+  its scheduling paused or not; a crew without tasks whose members all wait
+  for you, or whose other member waits to be started by hand, is in
+  Finished. Each member's row says its own state (#1192). Each section is
   drawn only while it has rows; a fold saved for Running folds Working, and
   Finished starts unfolded. The palette's Running group is Finished then
   Working, and its fold actions name the five sections.
@@ -5458,7 +5567,12 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   Every transition goes to the ledger before its side effect. The run reports
   `tasks`, `paused` and `outcome` and is finished by the outcome, not by its
   sessions ending; PauseRun, CancelTask and RetryTask drive it; Stop ends the
-  attempts and waits for the checks. The engine's launch gate is lifted with a
+  attempts and waits for the checks. A run finished by its outcome (succeeded,
+  failed or cancelled) leaves its members' sessions running, in their terminals
+  or as chats, for a look; stopping them, one by one or with the run's Stop
+  (which ends an open preview of it too), records no stop: the run stays
+  finished with its outcome, in the ledger and on every page, through the
+  server's stop and its next start too (#1193). The engine's launch gate is lifted with a
   ledger; the API's stays until row 6 (the routes, tools and CLI). Tests: the
   engine with a fake ledger and fake sessions (`managed_test.go`), the
   registry's reservations, the web run-state mirror. Not here: the agent's

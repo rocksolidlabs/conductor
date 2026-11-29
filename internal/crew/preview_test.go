@@ -75,6 +75,22 @@ func candidateOf(t *testing.T, e *Engine, l *fakeLedger, c Crew) (Run, TaskState
 	return run, taskOf(t, e, run.ID, "build")
 }
 
+// runningCandidateOf is candidateOf with a second task, docs, beside
+// build: docs' attempt runs on, so the run runs with build's candidate.
+func runningCandidateOf(t *testing.T, e *Engine, l *fakeLedger, c Crew) (Run, TaskState) {
+	t.Helper()
+	c.Tasks = append(c.Tasks, work("docs", "writer"))
+	c.Members = append(c.Members, taskMember("writer"))
+	run := launchManaged(t, e, c)
+	waitAttempt(t, e, run.ID, "docs", ledger.AttemptRunning)
+	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	commitResult(t, e, a, "built.txt", "yes\n", "built")
+	waitTask(t, e, run.ID, "build", ledger.TaskSucceeded, 1)
+	l.waitTreeRowsEnded(t, run.ID, "build", 1, ledger.TreeWorktree, ledger.TreeCheckout)
+	waitTreesEnded(t, e, run.ID)
+	return run, taskOf(t, e, run.ID, "build")
+}
+
 // openPreview opens attempt 1 of build in a preview, failing the test on
 // a refusal.
 func openPreview(t *testing.T, e *Engine, runID string) PreviewState {
@@ -444,24 +460,39 @@ func TestAPreviewIdleIsEnded(t *testing.T) {
 }
 
 // A run's stop ends its previews first, why run_stopped, their services
-// gone before the stop returns.
+// gone before the stop returns: a running run's, which is stopped and
+// opens no preview after, and a finished run's, which stays finished.
 func TestAPreviewEndsWithTheRun(t *testing.T) {
-	dir := newRepo(t)
-	e, _, l := managedEngine(t)
-	run, ts := candidateOf(t, e, l, repoManifestCrew(dir, previewManifest(), work("build", "lead")))
-	openPreview(t, e, run.ID)
-	l.previewWhen(t, run.ID, "build", 1, 1, "ready", previewReadyRow)
-	pid := pidIn(t, stateFile(ts.Attempt.Worktree+".preview", "web.pid"))
-	stopRun(t, e, run.ID)
-	row, _ := l.previewRow(run.ID, "build", 1, 1)
-	if row.State != ledger.PreviewEnded || row.Why != whyRunStopped {
-		t.Fatalf("the preview once the run's stop returned: %+v", row)
-	}
-	if alive(pid) {
-		t.Fatalf("the preview's service %d outlived the run's stop", pid)
-	}
-	if _, err := e.OpenPreview(t.Context(), run.ID, "build", 1, "admin"); !errors.Is(err, ErrRunStopped) {
-		t.Fatalf("a preview of a stopped run: %v", err)
+	for _, running := range []bool{true, false} {
+		t.Run(map[bool]string{true: "a running run", false: "a finished run"}[running], func(t *testing.T) {
+			dir := newRepo(t)
+			e, _, l := managedEngine(t)
+			of := candidateOf
+			if running {
+				of = runningCandidateOf
+			}
+			run, ts := of(t, e, l, repoManifestCrew(dir, previewManifest(), work("build", "lead")))
+			openPreview(t, e, run.ID)
+			l.previewWhen(t, run.ID, "build", 1, 1, "ready", previewReadyRow)
+			pid := pidIn(t, stateFile(ts.Attempt.Worktree+".preview", "web.pid"))
+			stopRun(t, e, run.ID)
+			row, _ := l.previewRow(run.ID, "build", 1, 1)
+			if row.State != ledger.PreviewEnded || row.Why != whyRunStopped {
+				t.Fatalf("the preview once the run's stop returned: %+v", row)
+			}
+			if alive(pid) {
+				t.Fatalf("the preview's service %d outlived the run's stop", pid)
+			}
+			if !running {
+				if r, _ := e.Get(run.ID); r.State != RunFinished || r.Outcome != ledger.OutcomeSucceeded || r.StoppedAt != nil {
+					t.Fatalf("the finished run after its stop: %s/%q, stopped at %v", r.State, r.Outcome, r.StoppedAt)
+				}
+				return
+			}
+			if _, err := e.OpenPreview(t.Context(), run.ID, "build", 1, "admin"); !errors.Is(err, ErrRunStopped) {
+				t.Fatalf("a preview of a stopped run: %v", err)
+			}
+		})
 	}
 }
 

@@ -42,6 +42,7 @@ import {
   runsSentence,
   startedClock,
   tookWords,
+  runSpan,
   type RunBar,
   exitFailure,
   interruptedWords,
@@ -353,6 +354,14 @@ describe('names and times', () => {
     // A run with tasks ends with its outcome, its log's last line, whatever its idle members do after.
     const tasks = run({ state: 'finished', outcome: 'failed', managed: { revision: 1 }, members: [member({ status: 'running' })], log: [{ at: iso(10), type: 'status' }, { at: iso(3 * 60 + 20), type: 'status' }] })
     expect(tookWords(tasks, false, T0 + 3_600_000)).toBe('3 min')
+    // #1193: a run with tasks ends at its finishedAt, the moment its outcome was set: its members' sessions stopped minutes later
+    // add lines to its log and move nothing, on the run's page (runSpan) and in the Crews table and a run's card (tookWords).
+    const done = run({ state: 'finished', outcome: 'succeeded', managed: { revision: 4 }, finishedAt: iso(13), members: [member({ status: 'running' })], log: [{ at: iso(1), type: 'status' }, { at: iso(13), type: 'status' }] })
+    const stopped = { ...done, members: [member({ status: 'ended', endedAt: iso(2 * 60 + 5) })], log: [...done.log, { at: iso(2 * 60 + 5), type: 'status' as const }] }
+    for (const r of [done, stopped]) {
+      expect(runSpan(r, false, T0 + 3_600_000)).toBe(13_000)
+      expect(tookWords(r, false, T0 + 3_600_000)).toBe('under a minute')
+    }
     expect(lengthWords(64 * 60_000)).toBe('1 h 4 min')
     expect(lengthWords(120 * 60_000)).toBe('2 h')
     expect(lengthWords(3 * 86_400_000)).toBe('3 days')

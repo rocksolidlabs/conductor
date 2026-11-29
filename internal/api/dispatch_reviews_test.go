@@ -189,7 +189,7 @@ func TestSubmitReviewOnARunTheServerLetGoContinuesIt(t *testing.T) {
 
 // A stopped run the server still holds is continued the same way.
 func TestSubmitReviewOnAStoppedRunContinuesIt(t *testing.T) {
-	l := newLaunchTest(t, nil, nil)
+	l := newLaunchTest(t, nil, runsOn)
 	run, c1 := succeededCandidate(t, l, func(dir string) string { return commitFile(t, dir, "a.txt", "a\n") })
 	l.expect(t, "POST", "/api/runs/"+run+"/stop", nil, http.StatusOK, "")
 	body := reviewOf(candName(run, "build", 1, c1), l.head, "request_changes", changeOf("Again, please."))
@@ -619,7 +619,7 @@ func TestSubmitReviewOnARunTheServerLetGoAsksFirst(t *testing.T) {
 		t.Fatalf("a run was made: %s", row.ContinuedBy)
 	}
 
-	l2 := newLaunchTest(t, nil, nil)
+	l2 := newLaunchTest(t, nil, runsOn)
 	run2, c2 := succeededCandidate(t, l2, func(dir string) string { return commitFile(t, dir, "a.txt", "a\n") })
 	l2.srv.reviews.setSeams(func(rg *reviewGate) {
 		rg.beforeApply = func(string) { l2.expect(t, "POST", "/api/runs/"+run2+"/stop", nil, http.StatusOK, "") }
@@ -947,7 +947,7 @@ func TestRetryOfAReconciledReviewAsksToContinue(t *testing.T) {
 		t.Fatalf("Request again with the word: %v", app)
 	}
 
-	l2 := newLaunchTest(t, nil, nil)
+	l2 := newLaunchTest(t, nil, runsOn)
 	run2, c2 := succeededCandidate(t, l2, func(dir string) string { return commitFile(t, dir, "a.txt", "a\n") })
 	body := reviewOf(candName(run2, "build", 1, c2), l2.head, "request_changes", changeOf("x"))
 	body["expectedRevision"] = 1
@@ -1406,7 +1406,7 @@ func mapValues(m map[string]bool) []bool {
 // holds it), and the read-back finds the command done in the
 // continuation; a pass after the request agrees.
 func TestAContinuationsCommandIsSettledInItsRun(t *testing.T) {
-	l := newLaunchTest(t, nil, nil)
+	l := newLaunchTest(t, nil, runsOn)
 	run, c1 := succeededCandidate(t, l, func(dir string) string { return commitFile(t, dir, "a.txt", "a\n") })
 	l.expect(t, "POST", "/api/runs/"+run+"/stop", nil, http.StatusOK, "")
 	var during atomic.Value
@@ -1449,7 +1449,7 @@ func TestAContinuationsCommandIsSettledInItsRun(t *testing.T) {
 // command along the chain, done in the continuation: applied, never
 // refused because the source holds no such command.
 func TestAFailedReadBackIsSettledInTheContinuation(t *testing.T) {
-	l := newLaunchTest(t, nil, nil)
+	l := newLaunchTest(t, nil, runsOn)
 	run, c1 := succeededCandidate(t, l, func(dir string) string { return commitFile(t, dir, "a.txt", "a\n") })
 	l.expect(t, "POST", "/api/runs/"+run+"/stop", nil, http.StatusOK, "")
 	var armed atomic.Bool

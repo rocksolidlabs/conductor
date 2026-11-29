@@ -398,8 +398,9 @@ func TestAContinuedRunTakesNoChange(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	commitResult(t, e, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning), "built.txt", "b\n", "built")
-	waitTask(t, e, run.ID, "build", ledger.TaskSucceeded, 1)
+	// Stopped while build runs: a stopped run, which a retry changes for
+	// its continuation alone.
+	waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
 	stopRun(t, e, run.ID)
 	// A retry whose commit waits while the continuation starts.
 	l.mu.Lock()
@@ -793,8 +794,9 @@ func TestARunWithChangesTheLedgerRefusedIsNotContinued(t *testing.T) {
 	if err := e.CancelTask(ctx, run.ID, "docs"); err != nil {
 		t.Fatal(err)
 	}
-	commitResult(t, e, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning), "built.txt", "b\n", "built")
-	waitTask(t, e, run.ID, "build", ledger.TaskSucceeded, 1)
+	// Stopped while build runs: a stopped run, which a retry changes for
+	// its continuation alone.
+	waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
 	stopRun(t, e, run.ID)
 	// The disk is full: the retry's commit fails, and so does every commit
 	// carrying it.

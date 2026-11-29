@@ -59,6 +59,16 @@ type Options struct {
 	Log       *slog.Logger
 	// StopGrace is the SIGTERM grace period before SIGKILL.
 	StopGrace time.Duration
+	// HangUpFirst says the session ends as a closed terminal ends (Stop):
+	// its terminal is hung up first, so that an interactive shell passes
+	// the hang-up on to its jobs and goes, and only then is it stopped as
+	// every session is. Whoever launches the session decides it from the
+	// agent's catalog entry (the Shell agent's sessions, and an agent's
+	// side shell), never from the program's name.
+	HangUpFirst bool
+	// HangupWait is how long such a stop waits for the session's end
+	// after the hang-up; HangupWait when zero.
+	HangupWait time.Duration
 	// Tokens, when set, is the set SetAgentToken adds the hash of a token
 	// it is given to. A launch adds its token's hash itself, at the mint,
 	// and hands the entry over (TakeAgentToken): the session holds it from
@@ -353,8 +363,16 @@ type Local struct {
 	// (holdTyped): keys meanwhile deal with the question shown as the
 	// hold's end would with the question held over, before the hold is
 	// installed (rawKeys: then none is) or after (endHoldTyped).
-	strandedClaim    questionClaim
-	holdPending      bool
+	strandedClaim questionClaim
+	holdPending   bool
+	// holdEdit says the hold that follows (holdPending) or stands (held)
+	// is one for a line typed after text that stood in the agent's prompt
+	// box (SubmitResult.TextBefore): a person edits that line, so the hold
+	// ends only at a person's sure Enter written in the terminal, not one to
+	// a dialog the session is sure of (endEditHold), at the session's end,
+	// or when its terminal is started again (renewTerminalLocked): never at
+	// another key, nor at any report of the agent's.
+	holdEdit         bool
 	dialogAnswered   string
 	dialogAnsweredAt uint64
 	results          map[string]*Answer
@@ -540,6 +558,13 @@ type Local struct {
 	// (pressEnter), before it looks at anything; beforeWritten as keys
 	// written (input) come to what follows their write, with the keys.
 	beforeEnter atomic.Pointer[func()]
+	// afterGuardRead, when set, runs as a line typed only into an empty
+	// box has had its text's guard read the frame (textGuard): a test's
+	// seam to draw a frame after that reading.
+	afterGuardRead atomic.Pointer[func()]
+	// echoLooks counts the looks of the wait for a line's echo in the box
+	// (awaitBoxEcho): a test's seam to know the wait has looked.
+	echoLooks atomic.Int64
 	// entered keeps the numbered lines the session entered, as the agent's
 	// history shows them (enteredRows).
 	entered enteredRows
@@ -604,6 +629,9 @@ type Local struct {
 	ownTurn  uint64
 	// writer makes every write to the process, in order (input.go).
 	writer procWriter
+	// box is what went into the agent's input as the writer made each
+	// write: whether its prompt box may hold text (inputBox).
+	box inputBox
 	// nvimEndWait is nvimEndWait as the session was made: its editors'.
 	nvimEndWait time.Duration
 	// paste follows the program's bracketed-paste mode (Submit, BracketedPaste).
@@ -681,6 +709,9 @@ func NewLocal(info Info, proc Process, opts Options) *Local {
 	}
 	if opts.StopGrace <= 0 {
 		opts.StopGrace = 5 * time.Second
+	}
+	if opts.HangupWait <= 0 {
+		opts.HangupWait = HangupWait
 	}
 	if opts.SubmitPause <= 0 {
 		opts.SubmitPause = SubmitPause
@@ -3650,6 +3681,10 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 	// reaches a question that still shows.
 	typedEnter := enter
 	var quiet bool
+	// toDialog says the keys, as the writer takes them, answer a dialog
+	// the session shows or reads on the screen: a question's choice, a
+	// startup question's answer, a dialog's key (before sets it).
+	toDialog := false
 	// Keys are withdrawn as the connection ends, and, as a submission is,
 	// once its credential no longer stands (a link's: revoked or expired,
 	// or on a host its server not heard from lately), asked as they are
@@ -3953,6 +3988,19 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// still does).
 			s.asked.Hold()
 		}
+		toDialog = choice || ownAnswer || startupAnswer || heldAnswer || startupOnScreen || onScreenHeld || words != "" && answering
+		if typed && !quiet && question == "" && !isTerminalReport(data) {
+			// The hold for a line typed after text in the box ends only at a
+			// person's sure Enter to the agent's prompt: never one that goes
+			// to a dialog, the session's or one on the screen not asked yet.
+			// Only the readings sure of a dialog: a question the session
+			// shows, a dialog it reads on the screen, a startup question
+			// the catalog knows; never any numbered row read as a choice
+			// while the startup watch lasts (startupMayShow), which the
+			// held line itself can be.
+			dialog := toDialog || onScreen != nil || shown.State == AttentionNeedsInput && heldSource(shown.Source)
+			s.endEditHold(data, keys, maybe, dialog)
+		}
 	}
 	// written is what follows the keys once written: the viewer typing,
 	// the screen looked at again, and a reply's question resolved by the
@@ -3965,6 +4013,10 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			s.resolve(question, token, who.id(), who.displayName(), who.reqID, data)
 		}
 	}
+	// A reply's keys to a question go to its dialog, not the agent's
+	// prompt box (inputBox), and so do a person's keys that the writer,
+	// taking them, reads as a dialog's answer (toDialog, set by before).
+	o.toDialog = func() bool { return question != "" || toDialog }
 	landed, err := s.writeProc(ctx, data, o)
 	if err != nil {
 		if landed != nil && !errors.Is(err, ErrSessionEnded) {
@@ -4345,7 +4397,7 @@ func (s *Local) resolve(id string, token uint64, by, byName, reqID string, keys 
 			// text (one gone with keys typed before the hold): the hold
 			// shows again.
 			now := time.Now().UTC()
-			s.info.Attention = Attention{State: AttentionNeedsInput, Message: HeldWords, Source: SourceSubmit, Since: &now, ID: NewID()}
+			s.info.Attention = Attention{State: AttentionNeedsInput, Message: s.heldWordsLocked(), Source: SourceSubmit, Since: &now, ID: NewID()}
 		} else if heldSource(q.Source) && s.statusSeen && s.lastStatus == StatusWorking && !s.info.Status.Ended() {
 			// A dialog answered while the program's status says it works:
 			// Codex writes working as its overlay closes, before the answer
@@ -4669,7 +4721,7 @@ func (s *Local) withdrawShownLocked(source string) {
 	s.info.Attention = Attention{State: AttentionNone, Source: source}
 	if s.held != nil && att.Source != SourceSubmit && !s.info.Status.Ended() {
 		now := time.Now().UTC()
-		s.info.Attention = Attention{State: AttentionNeedsInput, Message: HeldWords, Source: SourceSubmit, Since: &now, ID: NewID()}
+		s.info.Attention = Attention{State: AttentionNeedsInput, Message: s.heldWordsLocked(), Source: SourceSubmit, Since: &now, ID: NewID()}
 	} else if source == SourceScreen && heldSource(att.Source) && s.statusSeen && s.lastStatus == StatusBlocked && s.statusKind != "" && !s.info.Status.Ended() {
 		// The screen moved on from a question the session held while the
 		// program's status says it is blocked still: that status was read
@@ -5256,7 +5308,7 @@ func (s *Local) rawKeys(data []byte, maybe [][]byte, onScreen *dialogView, start
 	// A dialog on the screen and not asked yet (onScreen), or a startup
 	// question drawn (startup), took the keys, as a question on the screen
 	// shown would: not the stranded text.
-	entered := s.holdPending && s.held == nil && onScreen == nil && !startup && !heldSource(att.Source) && picksChoice(att.Options, data, maybe)
+	entered := s.holdPending && !s.holdEdit && s.held == nil && onScreen == nil && !startup && !heldSource(att.Source) && picksChoice(att.Options, data, maybe)
 	if entered {
 		s.holdPending = false
 		s.releaseStrandedLocked()
@@ -6174,7 +6226,7 @@ func AnswerResult(reqID string, err error) []byte {
 	case errors.Is(err, ErrQuestionAnswered):
 		code, msg = proto.ErrCodeQuestionAnswered, err.Error()
 	case errors.Is(err, ErrLineStranded):
-		msg = LineStrandedWords
+		msg = strandedWords(err)
 	case errors.Is(err, ErrTrustQuestion), errors.Is(err, ErrQuestion), errors.Is(err, ErrNotAtPrompt):
 		code = proto.ErrCodeNotSent
 		msg, _ = NotSentWords(err)
@@ -6273,7 +6325,9 @@ func (s *Local) handOverSize() {
 	s.hub.Broadcast(proto.MustControl(proto.Resize{T: proto.CtlResize, Cols: s.info.Cols, Rows: s.info.Rows, By: s.sizer}))
 }
 
-// Stop terminates the process.
+// Stop terminates the process. A session that ends as a closed terminal
+// ends (Options.HangUpFirst) is hung up first (hangUp); every other
+// session is sent SIGTERM at once.
 //
 // The guard is the process, not the status: a stop returns at once only
 // once the process is reaped (ProcessDone). A session marked ended whose
@@ -6315,10 +6369,50 @@ func (s *Local) Stop(ctx context.Context) error {
 			return nil
 		}
 	default:
+		if s.opts.HangUpFirst {
+			s.hangUp(ctx)
+		}
 	}
 	err := s.proc.Stop(ctx, s.opts.StopGrace)
 	s.markEnded(StatusStopped)
 	return err
+}
+
+// HangupWait is how long, unless its Options say another
+// (Options.HangupWait), the stop of a session that ends as a closed
+// terminal ends (Options.HangUpFirst) lets its program take the hang-up
+// and go, and lets the terminal's end reach the session, before it is
+// stopped as every session is.
+const HangupWait = 2 * time.Second
+
+// hanger is a terminal that can be hung up as a closed terminal is
+// (pty.Process.Hangup, the native Runtime's terminal): it says whether the
+// hang-up was sent.
+type hanger interface{ Hangup() bool }
+
+// hangUp is the first step of the stop of a session that ends as a closed
+// terminal ends: its terminal is hung up (SIGHUP to its first process's
+// group, which an interactive shell passes on to its jobs before it goes),
+// and the session waits for its end at most Options.HangupWait, cut short
+// as ctx ends. A terminal that offers no hang-up, or whose first process has been
+// reaped, is sent nothing and not waited for. What the stop does next
+// (SIGTERM, SIGKILL after the grace, the terminal closed) sends nothing to
+// a program that has gone, and closes a terminal a job still holds. A job
+// that ignores the hang-up (nohup, disown), one that left the terminal's
+// session, and the jobs of a shell that passes no hang-up on, go on as
+// they would from any terminal.
+func (s *Local) hangUp(ctx context.Context) {
+	h, ok := s.term.get().(hanger)
+	if !ok || !h.Hangup() {
+		return
+	}
+	wait := time.NewTimer(s.opts.HangupWait)
+	defer wait.Stop()
+	select {
+	case <-s.ended:
+	case <-wait.C:
+	case <-ctx.Done():
+	}
 }
 
 // ProcessDone is closed once the session's process has exited and been
@@ -6425,6 +6519,12 @@ func (s *Local) atPromptHolding(text string) bool {
 // line that is an Enter alone.
 func (s *Local) atPromptForEnter(typed string) bool {
 	frame, _, uncut, _, _ := s.shot.Frame()
+	return s.atPromptForEnterOn(frame, uncut, typed)
+}
+
+// atPromptForEnterOn is atPromptForEnter's rule on one reading of the
+// screen: frame, its text, and uncut whether it is whole.
+func (s *Local) atPromptForEnterOn(frame string, uncut bool, typed string) bool {
 	if !uncut {
 		return false
 	}

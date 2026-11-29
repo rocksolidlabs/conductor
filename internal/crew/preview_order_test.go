@@ -434,7 +434,13 @@ func TestAnEndDuringThePreviewsCheckoutWaitsForIt(t *testing.T) {
 		t.Run(end, func(t *testing.T) {
 			dir := newRepo(t)
 			e, _, l := managedEngine(t)
-			run, ts := candidateOf(t, e, l, repoManifestCrew(dir, previewManifest(), work("build", "lead")))
+			// The stop's run runs on (a finished run's stop leaves it
+			// finished, open to a preview).
+			of := candidateOf
+			if end == "stop" {
+				of = runningCandidateOf
+			}
+			run, ts := of(t, e, l, repoManifestCrew(dir, previewManifest(), work("build", "lead")))
 			arrived, gate := gateCheckoutGit(t)
 			opened := make(chan error, 1)
 			go func() {
