@@ -151,6 +151,20 @@ var ErrBadSubmit = errors.New("submit: text past 4096 bytes, or a request id pas
 // submission waits for a person to type into the terminal.
 const HeldWords = "A line was typed and not entered: type in the terminal to continue"
 
+// EditHeldWords are HeldWords for the hold that follows a line typed after
+// text that stood in the agent's prompt box (holdEdit): only a person's
+// Enter to the agent's prompt ends it.
+const EditHeldWords = "A line was typed after text in the prompt box and not entered: edit it in the terminal and press Enter"
+
+// heldWordsLocked is the words of the hold of the session's turn standing
+// or about to (HeldWords, EditHeldWords). The caller holds s.mu.
+func (s *Local) heldWordsLocked() string {
+	if s.holdEdit {
+		return EditHeldWords
+	}
+	return HeldWords
+}
+
 // Submission is a line to submit (Local.Submit).
 type Submission struct {
 	// Text is the line. Submit makes each line break, carriage return and
@@ -354,6 +368,30 @@ const LineStrandedWords = "the line was typed and not entered: type in the termi
 // turn (Submit).
 var ErrLineStranded = errors.New(LineStrandedWords)
 
+// LineEditWords are LineStrandedWords for a line typed after text that
+// stood in the agent's prompt box (SubmitResult.TextBefore).
+const LineEditWords = "the line was typed after text in the prompt box and not entered: edit it in the terminal and press Enter"
+
+// errLineStrandedEdit is ErrLineStranded for a line typed after text that
+// stood in the agent's prompt box, in its words (LineEditWords): a kind of
+// ErrLineStranded.
+var errLineStrandedEdit error = lineStrandedEdit{}
+
+type lineStrandedEdit struct{}
+
+func (lineStrandedEdit) Error() string        { return LineEditWords }
+func (lineStrandedEdit) Is(target error) bool { return target == ErrLineStranded }
+
+// strandedWords is the words a sender is told of err, a kind of
+// ErrLineStranded: LineEditWords for a line typed after text in the box,
+// else LineStrandedWords.
+func strandedWords(err error) string {
+	if errors.Is(err, errLineStrandedEdit) {
+		return LineEditWords
+	}
+	return LineStrandedWords
+}
+
 // AnswerWord is the word a reply's line gets once finished (a transport's
 // Submission.Finished): err when it ended with one, nil when it was
 // entered, ErrLineStranded when its text was typed and its Enter not.
@@ -447,6 +485,9 @@ func (st submitState) strand(s *Local, sub Submission, res SubmitResult, err err
 	s.mu.Unlock()
 	if err == nil {
 		err = ErrLineStranded
+		if res.TextBefore {
+			err = errLineStrandedEdit
+		}
 	}
 	return true, err
 }
@@ -1080,7 +1121,10 @@ func (s *Local) holdTyped() {
 		(*hook)()
 	}
 	s.log.Info("a submission's text was typed and not entered; the next waits for keys typed in the terminal")
-	s.setAttention(AttentionNeedsInput, HeldWords, SourceSubmit, "", nil, whileHeld)
+	s.mu.Lock()
+	words := s.heldWordsLocked()
+	s.mu.Unlock()
+	s.setAttention(AttentionNeedsInput, words, SourceSubmit, "", nil, whileHeld)
 	s.mu.Lock()
 	// The hold's words refused (a question on the screen shows over the
 	// hold, or keys ended the hold as it began): the claim goes now.
@@ -2117,7 +2161,9 @@ func SubmitWord(reqID string, res SubmitResult, err error) []byte {
 		}
 	}
 	if err == nil {
-		if !res.Entered {
+		if res.TextBefore {
+			err = errLineStrandedEdit
+		} else if !res.Entered {
 			err = ErrLineStranded
 		} else {
 			return proto.MustControl(proto.SubmitOK{T: proto.CtlSubmitOK, RequestID: reqID})

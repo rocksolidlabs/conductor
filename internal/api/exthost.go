@@ -730,6 +730,8 @@ func (s *Server) submitTo(ctx context.Context, local *session.Local, r ext.Submi
 		return ext.SubmitResult{}, refused("%s", session.NotAtPromptWords), nil
 	case !got.Typed:
 		return ext.SubmitResult{}, refused("the session asks a question"), nil
+	case got.TextBefore:
+		return ext.SubmitResult{}, refused("%s", session.LineEditWords), nil
 	case !got.Entered:
 		return ext.SubmitResult{}, refused("%s", session.LineStrandedWords), nil
 	}

@@ -264,3 +264,37 @@ func TestAFrameNotWholeIsNoEcho(t *testing.T) {
 	got := <-done
 	heldAfterText(t, s, p, got.res, got.err, "the whole frame after one not whole")
 }
+
+// TestTheEditHoldSaysTheWayOut: the hold after a line typed after text in
+// the box says, in the session's attention, that the line is edited in the
+// terminal and Enter pressed (EditHeldWords), and its sender is told so
+// (LineEditWords); a hold of the older kind (the prompt gone before the
+// Enter) keeps its words (HeldWords, LineStrandedWords).
+func TestTheEditHoldSaysTheWayOut(t *testing.T) {
+	s, p := newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude"), EchoWait: 30 * time.Second}))
+	drawFrame(t, s, p, claudeHolding("/", false))
+	res, err := submitDrawn(t, s, p, claudeHolding("/"+boxLine, false))
+	heldAfterText(t, s, p, res, err, "the line after the sign")
+	if !waitFor(10*time.Second, func() bool { return s.Info().Attention.Message == EditHeldWords }) {
+		t.Fatalf("the edit hold's words: %+v", s.Info().Attention)
+	}
+	if m := decodeControl(t, SubmitWord("r1", res, err)); m["code"] != "input_failed" || m["message"] != LineEditWords {
+		t.Fatalf("the sender's word: %v", m)
+	}
+
+	s, p = newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude")}))
+	draw(t, s, p, claudePromptRow(`Try "fix lint errors"`))
+	hook := func() { drawsOn(s, p, unknownSignIn) }
+	s.beforeEnter.Store(&hook)
+	res, err = s.Submit(t.Context(), Submission{Text: "read the code", OnlyAtPrompt: true})
+	s.beforeEnter.Store(nil)
+	if !errors.Is(err, ErrLineStranded) || res.TextBefore {
+		t.Fatalf("the line, its prompt gone: %+v %v", res, err)
+	}
+	if !waitFor(10*time.Second, func() bool { return s.Info().Attention.Message == HeldWords }) {
+		t.Fatalf("the older hold's words: %+v", s.Info().Attention)
+	}
+	if m := decodeControl(t, SubmitWord("r2", res, err)); m["message"] != LineStrandedWords {
+		t.Fatalf("the sender's word: %v", m)
+	}
+}

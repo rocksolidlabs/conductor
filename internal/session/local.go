@@ -4391,7 +4391,7 @@ func (s *Local) resolve(id string, token uint64, by, byName, reqID string, keys 
 			// text (one gone with keys typed before the hold): the hold
 			// shows again.
 			now := time.Now().UTC()
-			s.info.Attention = Attention{State: AttentionNeedsInput, Message: HeldWords, Source: SourceSubmit, Since: &now, ID: NewID()}
+			s.info.Attention = Attention{State: AttentionNeedsInput, Message: s.heldWordsLocked(), Source: SourceSubmit, Since: &now, ID: NewID()}
 		} else if heldSource(q.Source) && s.statusSeen && s.lastStatus == StatusWorking && !s.info.Status.Ended() {
 			// A dialog answered while the program's status says it works:
 			// Codex writes working as its overlay closes, before the answer
@@ -4715,7 +4715,7 @@ func (s *Local) withdrawShownLocked(source string) {
 	s.info.Attention = Attention{State: AttentionNone, Source: source}
 	if s.held != nil && att.Source != SourceSubmit && !s.info.Status.Ended() {
 		now := time.Now().UTC()
-		s.info.Attention = Attention{State: AttentionNeedsInput, Message: HeldWords, Source: SourceSubmit, Since: &now, ID: NewID()}
+		s.info.Attention = Attention{State: AttentionNeedsInput, Message: s.heldWordsLocked(), Source: SourceSubmit, Since: &now, ID: NewID()}
 	} else if source == SourceScreen && heldSource(att.Source) && s.statusSeen && s.lastStatus == StatusBlocked && s.statusKind != "" && !s.info.Status.Ended() {
 		// The screen moved on from a question the session held while the
 		// program's status says it is blocked still: that status was read
@@ -6220,7 +6220,7 @@ func AnswerResult(reqID string, err error) []byte {
 	case errors.Is(err, ErrQuestionAnswered):
 		code, msg = proto.ErrCodeQuestionAnswered, err.Error()
 	case errors.Is(err, ErrLineStranded):
-		msg = LineStrandedWords
+		msg = strandedWords(err)
 	case errors.Is(err, ErrTrustQuestion), errors.Is(err, ErrQuestion), errors.Is(err, ErrNotAtPrompt):
 		code = proto.ErrCodeNotSent
 		msg, _ = NotSentWords(err)

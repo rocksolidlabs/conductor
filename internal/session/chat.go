@@ -651,7 +651,7 @@ func ChatErrorFrame(err error, requestID string) []byte {
 		code = proto.ErrCodeNotSent
 		msg, _ = NotSentWords(err)
 	case errors.Is(err, ErrLineStranded):
-		msg = LineStrandedWords
+		msg = strandedWords(err)
 	case errors.Is(err, ErrChatRateLimited):
 		code, msg = proto.ErrCodeTooManyRequests, "too many messages at once"
 	case errors.Is(err, ErrReadOnly):
