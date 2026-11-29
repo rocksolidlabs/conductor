@@ -109,6 +109,7 @@ test("an agent's page looks as today until asked; Shell opens the editor on a sh
   await expect(page.locator('[data-editor-shell-pane]')).toBeHidden()
   await shellTab(page).getByRole('button').click()
   await expect(page.locator('[data-editor-shell-pane]')).toBeVisible()
+  await expect(shellKeys(page), 'the tab pressed, the cursor in the shell').toBeFocused()
   expect(sockets.length, 'the same shell, on the same connection').toBe(1)
   expect(sockets[0]!.closed).toBe(false)
 
@@ -122,6 +123,7 @@ test("an agent's page looks as today until asked; Shell opens the editor on a sh
   await expect.poll(() => sockets[0]!.closed).toBe(true)
   await folded.locator('[data-editor-folded-shell]').click()
   await expect(shellTab(page)).toHaveAttribute('data-editor-shell-active', '')
+  await shellReady(page)
   await expect.poll(() => sockets[1]?.text ?? '', { timeout: 15_000 }).toContain('shell-42')
 
   // The last file closed: the Shell tab stays, alone, never counted, never closed.

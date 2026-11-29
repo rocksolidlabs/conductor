@@ -23,7 +23,7 @@ import { clampSideSplit, editorWidth, fitsSide, layoutFor, MIN_TERMINAL_WIDTH, r
  * never reaches the agent unseen), and the reply bar stays under the bar
  * while a question waits.
  */
-const emit = defineEmits<{ comment: [c: { quote: ChatQuote; text: string; toAgent: boolean }] }>()
+const emit = defineEmits<{ comment: [c: { quote: ChatQuote; text: string; toAgent: boolean }]; shellShown: [] }>()
 const props = defineProps<{
   request: FileRequester
   /** The editor's Neovim, when the page offers it (design round 12, F8). */
@@ -220,6 +220,7 @@ defineExpose({
       :class="editorOpen ? (terminalFolded ? 'min-h-0 flex-1' : side ? 'min-w-32 shrink' : 'min-h-32 shrink') : 'flex-none'"
       :style="shared ? { flexBasis: `${Math.round(split * 100)}%` } : undefined"
       @switch-layout="switchLayout"
+      @shell-shown="emit('shellShown')"
     >
       <template v-if="$slots.shell" #shell><slot name="shell" /></template>
     </EditorArea>

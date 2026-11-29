@@ -45,7 +45,7 @@ const props = defineProps<{
   /** The folder the Shell tab's shell runs in, as the header shows it (#1188); the pane itself is the page's, in the `shell` slot. */
   shellFolder?: string
 }>()
-const emit = defineEmits<{ comment: [c: { quote: ChatQuote; text: string; toAgent: boolean }]; switchLayout: [] }>()
+const emit = defineEmits<{ comment: [c: { quote: ChatQuote; text: string; toAgent: boolean }]; switchLayout: []; shellShown: [] }>()
 const tabs = defineModel<TabsState>('tabs', { required: true })
 
 interface Loaded {
@@ -181,6 +181,13 @@ watch(
 /** The files open, the Shell tab not among them: what the folded bar counts. */
 const files = computed(() => fileTabs(tabs.value))
 const shellInStrip = computed(() => tabs.value.tabs.find(isShellTab) ?? null)
+/** The Shell tab pressed (in the strip, or the folded bar's Shell): in front, and the page puts the cursor in the shell. */
+function showShellTab() {
+  const t = shellInStrip.value
+  if (!t) return
+  tabs.value = activateTab(tabs.value, t.id)
+  emit('shellShown')
+}
 
 /** A tab closed drops what was loaded for it. */
 watch(
@@ -828,7 +835,7 @@ defineExpose({ find: () => editorRef.value?.find(), gotoLine: () => editorRef.va
     <div v-if="tabs.folded" class="flex h-9 items-center gap-2 px-2 text-xs" data-editor-folded>
       <UIcon name="i-lucide-files" class="size-4 flex-none text-muted" />
       <!-- The Shell first (#1188), then the files as ever: a press shows the editor on it. -->
-      <button v-if="shellInStrip" type="button" class="flex flex-none items-center gap-1 rounded bg-elevated px-1.5 py-0.5 text-[11px] font-medium text-highlighted hover:bg-accented" data-editor-folded-shell @click="tabs = activateTab(tabs, shellInStrip.id)">
+      <button v-if="shellInStrip" type="button" class="flex flex-none items-center gap-1 rounded bg-elevated px-1.5 py-0.5 text-[11px] font-medium text-highlighted hover:bg-accented" data-editor-folded-shell @click="showShellTab">
         <UIcon name="i-lucide-square-terminal" class="size-3.5 flex-none" />Shell
       </button>
       <span v-if="files.length || !shellInStrip" class="font-medium text-highlighted" data-editor-count>{{ files.length === 1 ? '1 file open' : `${files.length} files open` }}</span>
@@ -858,7 +865,7 @@ defineExpose({ find: () => editorRef.value?.find(), gotoLine: () => editorRef.va
             data-editor-shell-tab
             :data-editor-shell-active="shellActive ? '' : undefined"
           >
-            <button type="button" class="flex items-center gap-1.5 self-stretch" :aria-pressed="shellActive" @click="tabs = activateTab(tabs, shellInStrip.id)">
+            <button type="button" class="flex items-center gap-1.5 self-stretch" :aria-pressed="shellActive" @click="showShellTab">
               <UIcon name="i-lucide-square-terminal" class="size-3.5 flex-none" />
               <span>Shell</span>
             </button>
