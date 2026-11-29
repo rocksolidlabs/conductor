@@ -1181,7 +1181,14 @@ a flag, or its session's start holds one beside its one `--session-id`.
   keys otherwise is read wrong, and a key that recalls or completes text
   (Up, Tab) is not followed. The launch's first message, handoffs, the
   later lines to a task, the run's broadcast, chat to a member, decision
-  answers and the app's reply box are typed as before.
+  answers and the app's reply box are typed as before. While its prompt
+  waits so, the member's session asks in the server's words (#1205): its
+  tile, the list's Needs you, the run's header and the Needs you page show
+  it; its session's bar is headed "Type in the terminal to go on", as for a
+  turn held for the terminal, and no reply field, choice or answer in the
+  app takes it ("Type in the terminal first"). On a run's page the tile of
+  a member that waits for its terminal so (this, or a turn held for it)
+  says its words once, with no "Answer it in its terminal." under them.
 - **Never entered after text that stood in the box (#1142).** Where that
   record of keys is wrong (an earlier prompt recalled with Up, a key that
   went somewhere Conductor did not know), the member's line is typed, and

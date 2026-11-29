@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { SessionInfo } from '~/composables/useSessions'
 import { alerting, answerDigit, liveAttention, liveSession, ANSWER_IN_TERMINAL, ATTENTION_DOT_COLOR, TERMINAL_FIRST, answersInTerminal, choiceKey, choiceTitle, decisionAnsweredBy, decisionOf, isActive, needingInput, newlyNeedingInput, noReply, offeredChoices, recommendedChoice, startupInTerminal, takesReply, titleWithCount, waitingHeading, waitsForTerminal, markedByPerson, attentionWords } from './attention'
 import type { Attention, Role } from './protocol'
+import { rowPrompt } from './sidebarActions'
 
 function s(id: string, state: '' | 'needs_input' | 'working' = '', since = '', status: SessionInfo['status'] = 'running'): SessionInfo {
   return {
@@ -88,6 +89,31 @@ describe('a turn held for the terminal', () => {
     expect(attentionWords({ state: 'needs_input', source: 'admin' })).toBe('Marked by a person.')
     expect(attentionWords({ state: 'needs_input', source: 'admin', message: 'Which database?' })).toBe('Which database?')
     expect(attentionWords({ state: 'needs_input', source: 'question', message: 'Which database?' })).toBe('Which database?')
+  })
+})
+
+// #1205: a crew member whose prompt waits on text in its prompt box asks as its session (`needs_input`, source `box`, the server's
+// own sentence); every place that weighs a reply treats it as a held turn: typed in the terminal, never answered here.
+describe('a member whose prompt waits on its prompt box (#1205)', () => {
+  /** The server's sentences, as the session's attention carries them (the app never matches on them). */
+  const BOX_WORDS = ['The prompt box holds text: send it or clear it in the terminal', 'The prompt box may hold text: send it, or clear it and press Enter in the terminal']
+
+  it('waits for its terminal: headed so, its words shown as the server sent them, no reply, choice or answer taken', () => {
+    for (const message of BOX_WORDS) {
+      const a: Attention = { state: 'needs_input', source: 'box', message, id: 'q7', since: '2026-10-01T09:00:00Z' }
+      expect(waitsForTerminal(a)).toBe(true)
+      expect(waitingHeading(a, 'claude')).toBe('Type in the terminal to go on')
+      expect(attentionWords(a)).toBe(message)
+      expect(noReply(a)).toBe(TERMINAL_FIRST)
+      for (const role of ['control', 'view'] as Role[]) expect(takesReply(a, role)).toBe(false)
+      expect(offeredChoices(a)).toEqual([])
+      // The sidebar's row: the words, no field and no choice.
+      const session = { id: 's1', status: 'running', attention: a } as SessionInfo
+      expect(rowPrompt({ session, prompt: { message, options: [], question: 'q7' } })).toEqual({ message, choices: [], away: false, held: true, placeholder: TERMINAL_FIRST, question: 'q7' })
+    }
+    // Once its prompt is typed the server clears it: nothing waits.
+    expect(waitsForTerminal({ state: '', source: 'box' })).toBe(false)
+    expect(waitsForTerminal({ state: 'working', source: 'box' })).toBe(false)
   })
 })
 
