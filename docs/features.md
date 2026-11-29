@@ -273,6 +273,18 @@ that order.
   `/bin/bash` when it is there; else `/bin/sh`. It starts as a login
   shell: `-l` for bash, zsh, fish, ksh, mksh, dash, sh, ash, tcsh and csh,
   and no flag for a shell not named there. There is no setting.
+- **A Shell agent's session ends as a closed terminal ends** (#1189),
+  however it is stopped (Stop, the server's stop, its run's stop): the
+  shell is hung up first and passes the hang-up to its jobs, so its
+  background jobs end with it; then, after at most 2 s, it is stopped as
+  every session is. A job that ignores the hang-up (`nohup`, `disown`),
+  one that left the terminal's session, and the jobs of a shell that
+  passes no hang-up on, go on as they would from any terminal. It is the
+  Shell agent's catalog entry that decides, whatever shell it starts (a
+  person's own entry too), never the program's name; every other agent's
+  session is stopped as before (SIGTERM, SIGKILL after the grace). A
+  hosted session is stopped by its host as before, whatever it runs, and
+  so is a session on a Runtime whose terminal cannot be hung up.
 - **A Shell agent of a person's own is theirs.** The built-in entry is
   the one chosen at the start (`catalog.AtLaunch`): an entry with the id
   `shell` in the config file, or one saved from the Agents page over the

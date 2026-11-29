@@ -38,8 +38,10 @@ const maxShellBody = 1 << 10
 
 // shellHangupWait is how long a side shell's end lets the shell take the
 // hang-up (passing it on to its jobs) and go, and lets the terminal see
-// it gone, before it is stopped as a session is.
-const shellHangupWait = 2 * time.Second
+// it gone, before it is stopped as a session is: the session's own
+// (session.HangupWait), since its stop is a session's that ends as a
+// closed terminal ends.
+const shellHangupWait = session.HangupWait
 
 // shellKillWait is how long the server's stop waits, past its deadline,
 // for a shell it has sent its SIGKILL: the kill's own wait for the reap
@@ -122,17 +124,13 @@ type shellStart struct {
 type sideShell struct {
 	local *session.Local
 	// pid is its first process's, for the log and the tests: never
-	// signalled by its number (hang, and the session's Stop, do that
-	// through the terminal's own lifecycle).
+	// signalled by its number (the session's Stop, its hang-up first,
+	// does that through the terminal's own lifecycle).
 	pid int
 	// ctx is cancelled once the server's stop has passed its deadline:
 	// its end then ends it at once (endSideShell); cancel lets it go.
 	ctx    context.Context
 	cancel context.CancelFunc
-	// hang hangs its terminal up, as a closed terminal does (the native
-	// Runtime's terminal, pty.Process.Hangup: only while its first process
-	// is not reaped); nil for a terminal that offers none.
-	hang interface{ Hangup() bool }
 	// stop is closed to end it (the server's stop), once (stopOnce).
 	stop     chan struct{}
 	stopOnce sync.Once
@@ -351,6 +349,10 @@ func (s *Server) launchSideShell(owner *session.Local, st *shellStart, cols, row
 		s.log.Warn("side shell start failed", "session", id, "err", err)
 		return nil, errShellStart
 	}
+	pid := term.Process().PID
+	if x.hungUp != nil {
+		term = hangSeam{Terminal: term, told: x.hungUp}
+	}
 	local := session.NewLocal(session.Info{
 		ID:      id,
 		Name:    "Shell",
@@ -369,12 +371,30 @@ func (s *Server) launchSideShell(owner *session.Local, st *shellStart, cols, row
 		Transport:       proto.TransportWS,
 		Log:             s.log.With("sideShell", true),
 		Folder:          folder,
+		// It ends as a closed terminal ends, as the Shell agent's session
+		// does (endSideShell).
+		HangUpFirst: true,
 	})
-	sh := &sideShell{local: local, pid: term.Process().PID, ctx: st.ctx, cancel: st.cancel, stop: make(chan struct{}), gone: make(chan struct{})}
-	if h, ok := term.(interface{ Hangup() bool }); ok {
-		sh.hang = h
-	}
+	sh := &sideShell{local: local, pid: pid, ctx: st.ctx, cancel: st.cancel, stop: make(chan struct{}), gone: make(chan struct{})}
 	return sh, nil
+}
+
+// hangSeam is a side shell's terminal with a test's seam on its hang-up
+// (sideShells.hungUp): told what each hang-up the end asked for did.
+type hangSeam struct {
+	ext.Terminal
+	told func(sent bool)
+}
+
+// Hangup is the terminal's own hang-up, where it offers one, told to the
+// seam.
+func (h hangSeam) Hangup() bool {
+	sent := false
+	if t, ok := h.Terminal.(interface{ Hangup() bool }); ok {
+		sent = t.Hangup()
+	}
+	h.told(sent)
+	return sent
 }
 
 // watchSideShell ends sh with its owner, and lets it go once it has ended
@@ -427,18 +447,22 @@ func (s *Server) letShellViewersGo(sh *sideShell) {
 	sh.local.Retire()
 }
 
-// endSideShell ends sh as a closed terminal ends: a shell still running is
-// hung up (its group sent SIGHUP, which an interactive shell passes on to
-// its jobs before it goes), and given shellHangupWait to go; then it is
-// stopped as a session is (SIGTERM, SIGKILL after the grace, the terminal
-// closed), which sends nothing to a shell that has gone. A job that
-// ignores the hang-up (nohup, disown), one that left the terminal's
-// session, and the jobs of a shell that passes no hang-up on, go on as
-// they would from any terminal. The hang-up is sent only while the shell's
-// first process is not reaped (pty.Process.Hangup), never to a number
-// that may be another's. Once the server's stop has passed its deadline
-// (sh.ctx), the wait ends and the stop's SIGKILL is sent at once, as the
-// server's stop ends a session at its deadline.
+// endSideShell ends sh as a closed terminal ends, through its session's
+// stop (session.Options.HangUpFirst), as the Shell agent's session ends: a
+// shell still running is hung up (its group sent SIGHUP, which an
+// interactive shell passes on to its jobs before it goes), and given
+// shellHangupWait to go; then it is stopped as a session is (SIGTERM,
+// SIGKILL after the grace, the terminal closed), which sends nothing to a
+// shell that has gone. A job that ignores the hang-up (nohup, disown), one
+// that left the terminal's session, and the jobs of a shell that passes no
+// hang-up on, go on as they would from any terminal. The hang-up is sent
+// only while the shell's first process is not reaped (pty.Process.Hangup),
+// never to a number that may be another's. A shell that has gone by itself
+// is sent no hang-up: its terminal's end reaches the session first
+// (bounded as the hang-up's wait is), so the session says it exited. Once
+// the server's stop has passed its deadline (sh.ctx), the wait ends and the
+// stop's SIGKILL is sent at once, as the server's stop ends a session at
+// its deadline.
 func (s *Server) endSideShell(sh *sideShell) {
 	// The end's own bound, cut short once the server's stop passes its
 	// deadline (sh.ctx): the hang-up's wait ends then, and the stop goes
@@ -447,23 +471,14 @@ func (s *Server) endSideShell(sh *sideShell) {
 	defer cancel()
 	select {
 	case <-sh.local.ProcessDone():
-	default:
-		if sh.hang != nil {
-			sent := sh.hang.Hangup()
-			if s.shells.hungUp != nil {
-				s.shells.hungUp(sent)
-			}
+		wait := time.NewTimer(shellHangupWait)
+		defer wait.Stop()
+		select {
+		case <-sh.local.Ended():
+		case <-wait.C:
+		case <-ctx.Done():
 		}
-	}
-	// The shell goes, and its terminal's end reaches the session (a job
-	// still holding the terminal keeps it from ending: the stop below
-	// closes it).
-	wait := time.NewTimer(shellHangupWait)
-	defer wait.Stop()
-	select {
-	case <-sh.local.Ended():
-	case <-wait.C:
-	case <-ctx.Done():
+	default:
 	}
 	_ = sh.local.Stop(ctx)
 }
