@@ -499,7 +499,7 @@ func (e *Engine) promptChat(ctx context.Context, r *run, m *member, local *sessi
 	}
 	sent := make(chan chatSent, 1)
 	id := local.Info().ID
-	_, err = local.Submit(ctx, session.Submission{Text: text, ByName: typedBy, Finished: func(res session.SubmitResult, err error) {
+	_, err = local.Submit(ctx, session.Submission{Text: text, ByName: typedBy, RunDelivered: r.delivers(), Finished: func(res session.SubmitResult, err error) {
 		if res.Entered {
 			// Taken by its agent: marked prompted here, as the
 			// acknowledgement is told and before the chat's next event (its

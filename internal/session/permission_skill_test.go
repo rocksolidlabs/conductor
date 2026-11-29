@@ -483,8 +483,8 @@ func TestALineThatCanNeverBeSaidTakenIsCarriedOnceMore(t *testing.T) {
 		p := s.way.Load()
 		first, last := p.othersOnTheirWay[refs[0]], p.othersOnTheirWay[refs[len(refs)-1]]
 		s.mu.Unlock()
-		if first != otherOnceMore || last != otherOnItsWay {
-			t.Fatalf("the first line %d, the last %d", first, last)
+		if first.state != otherOnceMore || last.state != otherOnItsWay || !first.foreign || !last.foreign {
+			t.Fatalf("the first line %+v, the last %+v", first, last)
 		}
 	})
 }
@@ -492,15 +492,15 @@ func TestALineThatCanNeverBeSaidTakenIsCarriedOnceMore(t *testing.T) {
 // wayCounts is what a way counts of the lines written since the last
 // turn's end.
 type wayCounts struct {
-	lines, others, lost int
-	onTheirWay          map[string]otherLine
+	lines, others, foreign, lost int
+	onTheirWay                   map[string]keptLine
 }
 
 func countsOf(s *Local) wayCounts {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.way.Load()
-	return wayCounts{lines: p.turnLines, others: p.turnOthers, lost: p.othersLost, onTheirWay: maps.Clone(p.othersOnTheirWay)}
+	return wayCounts{lines: p.turnLines, others: p.turnOthers, foreign: p.turnForeign, lost: p.othersLost, onTheirWay: maps.Clone(p.othersOnTheirWay)}
 }
 
 // A message whose sender's credential no longer stands as it is taken (the
@@ -534,7 +534,7 @@ func TestAMessageNeverWrittenCountsForNothing(t *testing.T) {
 				s.mu.Lock()
 				p := s.way.Load()
 				for i := range maxOthersOnTheirWay {
-					p.othersOnTheirWay[fmt.Sprintf("earlier-%d", i)] = otherTaken
+					p.othersOnTheirWay[fmt.Sprintf("earlier-%d", i)] = keptLine{state: otherTaken, foreign: true}
 				}
 				s.mu.Unlock()
 			}
@@ -564,7 +564,7 @@ func TestAMessageNeverWrittenCountsForNothing(t *testing.T) {
 			if n := len(f.Sent()); n != 0 {
 				t.Fatalf("%d sent", n)
 			}
-			if after := countsOf(s); after.lines != before.lines || after.others != before.others || after.lost != before.lost ||
+			if after := countsOf(s); after.lines != before.lines || after.others != before.others || after.foreign != before.foreign || after.lost != before.lost ||
 				!maps.Equal(after.onTheirWay, before.onTheirWay) {
 				t.Fatalf("the counts before %d lines, %d others, %d lost, %d on their way; after %d, %d, %d, %d",
 					before.lines, before.others, before.lost, len(before.onTheirWay), after.lines, after.others, after.lost, len(after.onTheirWay))
@@ -580,45 +580,132 @@ func TestAMessageNeverWrittenCountsForNothing(t *testing.T) {
 	}
 }
 
-// What is taken back for a line never written, when a turn's end came
-// between its count and its refusal: a link's line kept on its way was
-// carried into the new turn and is taken out of it; one past the list's
-// bound, carried by that one end, is too; the operator's own line, dropped
-// by the end already, takes nothing more.
+// What is taken back for a line never written, in the turn it was counted
+// in or when a turn's end came between its count and its refusal: a link's
+// line kept on its way was carried into the new turn and is taken out of
+// it, from its foreign count too; one past the list's bound, carried by
+// that one end as foreign, is too; the run's line on a run's member is
+// taken back from the others alone, and on a session that is no member's
+// from the foreign count too; the operator's own line, dropped by the end
+// already, takes nothing more.
 func TestALineNeverWrittenIsTakenBackAcrossATurnsEnd(t *testing.T) {
 	link := &Subscription{Role: RoleControl, LinkID: "link-1", owner: true}
+	run := Submission{ByName: "Conductor", RunDelivered: true}
 	for _, tc := range []struct {
-		name string
-		sub  Submission
-		full bool
+		name    string
+		sub     Submission
+		member  bool
+		full    bool
+		foreign bool
 	}{
-		{name: "a link's line", sub: Submission{By: link}},
-		{name: "a link's line, the list full", sub: Submission{By: link}, full: true},
+		{name: "a link's line", sub: Submission{By: link}, foreign: true},
+		{name: "a link's line, the list full", sub: Submission{By: link}, full: true, foreign: true},
+		{name: "a link's line on a member", sub: Submission{By: link}, member: true, foreign: true},
+		{name: "the run's line on a member", sub: run, member: true},
+		{name: "the run's line on a member, the list full", sub: run, member: true, full: true, foreign: true},
+		{name: "the run's line on no member", sub: run, foreign: true},
 		{name: "the operator's own line", sub: Submission{By: &Subscription{Role: RoleControl, owner: true}}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := &protocolWay{othersOnTheirWay: map[string]otherLine{}}
-			if tc.full {
-				for i := range maxOthersOnTheirWay {
-					p.othersOnTheirWay[fmt.Sprintf("earlier-%d", i)] = otherOnItsWay
+		for _, crossed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, a turn's end between %v", tc.name, crossed), func(t *testing.T) {
+				p := &protocolWay{othersOnTheirWay: map[string]keptLine{}}
+				if tc.full {
+					for i := range maxOthersOnTheirWay {
+						p.othersOnTheirWay[fmt.Sprintf("earlier-%d", i)] = keptLine{state: otherOnItsWay}
+					}
 				}
-			}
-			before := len(p.othersOnTheirWay)
-			note := p.noteWrittenLocked(&queuedMessage{sub: tc.sub, msg: Message{Ref: "m-1"}})
-			p.turnEnds++
-			p.turnCountsLocked()
-			counted := p.turnOthers
-			p.unnoteLocked(note)
-			if _, ok := p.othersOnTheirWay["m-1"]; ok || len(p.othersOnTheirWay) != before {
-				t.Fatalf("on their way %d (before %d)", len(p.othersOnTheirWay), before)
-			}
-			if want := counted - 1; operatorLine(tc.sub) {
-				if p.turnLines != counted || p.turnOthers != counted {
-					t.Fatalf("lines %d, others %d; %d carried", p.turnLines, p.turnOthers, counted)
+				before := len(p.othersOnTheirWay)
+				note := p.noteWrittenLocked(&queuedMessage{sub: tc.sub, msg: Message{Ref: "m-1"}}, tc.member)
+				if note.foreign != tc.foreign {
+					t.Fatalf("counted foreign %v", note.foreign)
 				}
-			} else if p.turnLines != want || p.turnOthers != want {
-				t.Fatalf("lines %d, others %d; want %d", p.turnLines, p.turnOthers, want)
-			}
-		})
+				if crossed {
+					p.turnEnds++
+					p.turnCountsLocked()
+				}
+				lines, others, foreign := p.turnLines, p.turnOthers, p.turnForeign
+				p.unnoteLocked(note)
+				if _, ok := p.othersOnTheirWay["m-1"]; ok || len(p.othersOnTheirWay) != before {
+					t.Fatalf("on their way %d (before %d)", len(p.othersOnTheirWay), before)
+				}
+				if p.othersLost != 0 {
+					t.Fatalf("%d lost", p.othersLost)
+				}
+				wantLines, wantOthers, wantForeign := lines-1, others-1, foreign
+				if tc.foreign {
+					wantForeign--
+				}
+				if operatorLine(tc.sub) {
+					wantOthers = others
+					if crossed {
+						wantLines = lines
+					}
+				}
+				if p.turnLines != wantLines || p.turnOthers != wantOthers || p.turnForeign != wantForeign {
+					t.Fatalf("lines %d, others %d, foreign %d; want %d, %d, %d", p.turnLines, p.turnOthers, p.turnForeign, wantLines, wantOthers, wantForeign)
+				}
+			})
+		}
 	}
+}
+
+// A kept line's class goes with it through every change of its state: said
+// taken while a turn runs, by its name while none runs, by no name, its
+// write failed, written to a child that ended, and still on its way; at
+// each turn's end it is carried, or let go, under its class. A foreign line
+// written again under the ref of one of the run's leaves it foreign.
+func TestAKeptLinesClassGoesThroughEveryChange(t *testing.T) {
+	run := Submission{ByName: "Conductor", RunDelivered: true}
+	link := Submission{By: &Subscription{Role: RoleControl, LinkID: "link-1", owner: true}}
+	for _, tc := range []struct {
+		name    string
+		change  func(p *protocolWay, ref string)
+		carried bool
+	}{
+		{"still on its way", func(*protocolWay, string) {}, true},
+		{"said taken in a turn", func(p *protocolWay, ref string) { p.inTurn = true; p.othersTakenLocked(ref, true); p.inTurn = false }, true},
+		{"said taken by name with no turn", func(p *protocolWay, ref string) { p.othersTakenLocked(ref, true) }, false},
+		{"said taken by no name", func(p *protocolWay, ref string) { p.othersTakenLocked(ref, false) }, true},
+		{"its write failed", func(p *protocolWay, ref string) { p.othersOnceMoreLocked(ref) }, true},
+		{"written to a child that ended", func(p *protocolWay, _ string) { p.othersToNewChildLocked() }, false},
+	} {
+		for _, class := range []struct {
+			name    string
+			sub     Submission
+			foreign bool
+		}{{"the run's", run, false}, {"a link's", link, true}} {
+			t.Run(tc.name+", "+class.name, func(t *testing.T) {
+				p := &protocolWay{othersOnTheirWay: map[string]keptLine{}}
+				p.noteWrittenLocked(&queuedMessage{sub: class.sub, msg: Message{Ref: "m-1"}}, true)
+				tc.change(p, "m-1")
+				if k := p.othersOnTheirWay["m-1"]; k.foreign != class.foreign {
+					t.Fatalf("kept %+v", k)
+				}
+				p.turnCountsLocked()
+				want := 0
+				if tc.carried {
+					want = 1
+				}
+				wantForeign := 0
+				if tc.carried && class.foreign {
+					wantForeign = 1
+				}
+				if p.turnLines != want || p.turnOthers != want || p.turnForeign != wantForeign {
+					t.Fatalf("lines %d, others %d, foreign %d", p.turnLines, p.turnOthers, p.turnForeign)
+				}
+			})
+		}
+	}
+	t.Run("a foreign line under the run's ref", func(t *testing.T) {
+		p := &protocolWay{othersOnTheirWay: map[string]keptLine{}}
+		p.noteWrittenLocked(&queuedMessage{sub: run, msg: Message{Ref: "m-1"}}, true)
+		p.noteWrittenLocked(&queuedMessage{sub: link, msg: Message{Ref: "m-1"}}, true)
+		if k := p.othersOnTheirWay["m-1"]; !k.foreign {
+			t.Fatalf("kept %+v", k)
+		}
+		p.turnCountsLocked()
+		if p.turnForeign != 1 {
+			t.Fatalf("foreign %d", p.turnForeign)
+		}
+	})
 }

@@ -117,7 +117,7 @@ func (a *agent) applyAnswer(ctx context.Context, m proto.HostAnswerAsMsg, withdr
 	if session.SubmitLine(m.Text) == "" {
 		return errBlankAnswer
 	}
-	_, err := a.local.Submit(ctx, session.Submission{Text: m.Text, ByName: m.ByName, Question: m.Question, Withdrawn: withdrawn})
+	_, err := a.local.Submit(ctx, session.Submission{Text: m.Text, ByName: m.ByName, ByPerson: true, Question: m.Question, Withdrawn: withdrawn})
 	return err
 }
 

@@ -1921,7 +1921,7 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 				}
 				continue
 			}
-			res, err = local.Submit(ctx, session.Submission{Text: text, ByName: typedBy, Confirm: true, OnlyAtPrompt: r.class == ClassBrakeman, BeforeEnter: func() {
+			res, err = local.Submit(ctx, session.Submission{Text: text, ByName: typedBy, Confirm: true, OnlyAtPrompt: r.class == ClassBrakeman, RunDelivered: r.delivers(), BeforeEnter: func() {
 				e.mu.Lock()
 				m.markPrompted()
 				e.mu.Unlock()

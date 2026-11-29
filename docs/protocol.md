@@ -9598,6 +9598,18 @@ asks for `expand` is refused `not_sent`, nothing written, never sent
 with the mark in its place. Only the operator's own chat connection's
 welcome and `way` message say `expand`.
 
+A prompt entry says who sent it: `by` `person` (a line a person sent on
+their own connection, `byName` theirs) or `conductor` (a line Conductor
+wrote for the agent). On a `conductor` prompt `byPerson: true` (optional,
+absent from an older owner) says `byName` is the person whose words the
+line carries: the run's message bar's sender, a decision's answerer, an
+answer typed for someone through a decision link, a provider or the host
+link. Every other `conductor` prompt (a crew's prompt, a task's line, a
+handoff, a reminder, a launch's first message) has none, whatever its
+`byName` (`crew`, `launch`). The page signs a `conductor` prompt
+`<byName>, through Conductor` when `byPerson` is set and its name is not
+empty, and `Conductor` otherwise; never by the name alone.
+
 A view role (a view link) reads the whole transcript and sends no
 message and no `interrupt` (`read_only`, also at the relay, which passes
 such a viewer's `hello`, `ping`, `chat`, `file_get` and `transcript_get`
@@ -9749,21 +9761,32 @@ input is too large for Conductor to show it whole.`.
 A call of the agent's own skill tool (Claude Code's `Skill`; Codex and
 the Agent Client Protocol have none) is refused, with no question and no
 entry, the agent told `Folder commands and skills run only from the
-operator's own line.`, in a turn that is not the operator's own: one in
-which no line was written to the agent since the last turn ended, or one
-was not sent on the operator's own connection (a link's, a relayed one,
-one Conductor wrote itself, a people's chat message someone else wrote
-that the operator sends with `chat_send`, which goes for its author). A
-line not the operator's own that the agent has not acknowledged is
-counted again in every turn until it does by the message's id while no
-turn runs; one acknowledged during a turn, or by no name, is counted in
-the next turn once more, as is one whose write failed or that the session
-no longer follows, and one written to a child that ended is counted in
-the new child's first turn alone. The floor of a chat that asks
-holds `"ask": ["Skill"]`, so the program asks for every skill call
-whatever another settings source allows; a yolo chat's has no ask rule. In the operator's own turn it is asked as any
-call, `plain` `skill`; the page says under it `A skill can run the tools
-its own file allows without asking again.`
+operator's own line.`, in a turn in which no line was written to the
+agent since the last turn ended, or one line was neither the operator's
+own nor the run's. The operator's own is a line sent on the operator's own
+connection, relaying nobody. The run's is a line a crew's run delivers to
+its member, marked where the engine sends it (`session.Submission`'s
+`RunDelivered`): the member's prompt, a task's line, a handoff and a
+managed run's message, a decision's line, the reminder, and the line of
+the run's message bar (`POST /api/runs/{run}/broadcast`, which admits the
+admin principal alone); it counts only with no sender, relaying nobody,
+on a session that is a member of a run that is not a Brakeman turn's,
+whose lines carry no mark. Every other line is foreign: a link's, a
+relayed one, one over the host link, an answer typed for someone, a
+people's chat message someone else wrote that the operator sends with
+`chat_send` (it goes for its author), the Launch dialog's first message,
+Brakeman's. A line not the operator's own that the agent has not
+acknowledged is counted again, under its class, in every turn until it
+does by the message's id while no turn runs; one acknowledged during a
+turn, or by no name, is counted in the next turn once more, as is one
+whose write failed or that the session no longer follows, and one
+written to a child that ended is counted in the new child's first turn
+alone; one past the bound of lines kept counts as foreign. The floor of
+a chat that asks holds `"ask": ["Skill"]`, so the program asks for every
+skill call whatever another settings source allows; a yolo chat's has no
+ask rule. In a turn of the operator's own lines and the run's it is asked
+as any call, `plain` `skill`; the page says under it `A skill can run the
+tools its own file allows without asking again.`
 
 The operator alone answers it, with `permission_answer` on the session's
 socket. Who answered is recorded first (the question's result, the
