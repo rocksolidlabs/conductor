@@ -277,6 +277,10 @@ async function startOn(o: Parameters<typeof startServer>[0], port: number): Prom
       PATH: path,
       LANG: 'C.UTF-8',
       HOME: o.home,
+      // The Shell agent and an agent's side shell start the account's shell (#1188): bash here, whatever the machine's account uses,
+      // so that a spec's keys meet the same shell on every machine (a zsh with no startup file under this HOME asks its first key);
+      // the live check passes the caller's own SHELL (passEnv), set after.
+      SHELL: '/bin/bash',
       CONDUCTOR_DATA_DIR: o.data,
       CONDUCTOR_PUBLIC_URL: baseURL,
       CONDUCTOR_ALLOWED_ROOTS: o.allowedRoot,
