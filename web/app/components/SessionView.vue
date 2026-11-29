@@ -10,7 +10,7 @@ import { firstMessageLine } from '~/utils/launch'
 import { agentName, gonePage, sessionGone, sessionHeadline, type GonePage } from '~/utils/sessions'
 import { sessionStatus, statusOfKey } from '~/utils/status'
 import { choiceReply, listedAttention, questionOf, repliedQuestions, ReplyError, replyFailure, type QuestionReply, type ReplyOutcome, type ReplyTaken, replyOutcomeOf } from '~/utils/reply'
-import { activateTab, toggleCollapse, toggleFold } from '~/utils/editorTabs'
+import { activateTab, isShellTab, openShell, SHELL_TAB_ID, toggleCollapse, toggleFold, withShell } from '~/utils/editorTabs'
 import { revokeQuestion, stopQuestion } from '~/utils/actions'
 import { resolveTyped } from '~/utils/fileTree'
 import { editorRows } from '~/utils/editorRows'
@@ -867,6 +867,49 @@ onBeforeRouteLeave(() => going())
 onBeforeRouteUpdate((to, from) => (to.params.id === from.params.id && to.query.session === from.query.session) || going())
 /** A phone folds the terminal under an open file by itself: the palette offers no collapse there, as the strip offers no button (#432). */
 const phone = useIsPhone()
+
+/**
+ * The Shell tab (#1188): the operator's own shell in the agent's folder, on a server session that runs (this page is the operator's;
+ * a guest's page has none). Not for a session hosted from another machine, nor one that ended, nor one whose server said it has none
+ * to give; nothing says why. The editor opens on it only when asked: the head's Shell button, or Ctrl+` anywhere on the page.
+ */
+const shellRefused = ref('')
+watch(id, () => (shellRefused.value = ''))
+const shellOffered = computed(() => ready.value && !gone.value && current.value?.kind === 'server' && current.value.status === 'running' && shellRefused.value !== id.value)
+// The Shell tab stands first in any editor the page shows while it is offered, and goes as it stops being offered.
+watch(
+  [tabs, shellOffered],
+  ([t, offered]) => {
+    const next = withShell(t, offered)
+    if (next !== t) tabs.value = next
+  },
+  { immediate: true, flush: 'sync' },
+)
+const shellPane = useTemplateRef<{ focus: () => void }>('shellPane')
+function showShell() {
+  if (!shellOffered.value) return
+  tabs.value = openShell(tabs.value)
+  void nextTick(() => shellPane.value?.focus())
+}
+/** Back to the agent from the shell: its terminal, or its chat's box. */
+function focusAgent() {
+  if (way.value === 'protocol') document.querySelector<HTMLElement>('[data-session-agent] [data-chat-input] textarea, [data-session-agent] textarea[data-chat-input]')?.focus()
+  else terminal.value?.focus()
+}
+/** Ctrl+` (by the key's place, as VS Code reads it): the Shell, the cursor in it; from the shell, back to the agent. Nothing where no Shell is. */
+function onShellKey(e: KeyboardEvent) {
+  if (e.code !== 'Backquote' || !e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing) return
+  if (!shellOffered.value) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (e.repeat) return
+  const pane = document.querySelector('[data-editor-shell-pane]')
+  const t = tabs.value
+  if (pane && pane.contains(document.activeElement) && t.active === SHELL_TAB_ID && !t.folded) focusAgent()
+  else showShell()
+}
+onMounted(() => window.addEventListener('keydown', onShellKey, true))
+onBeforeUnmount(() => window.removeEventListener('keydown', onShellKey, true))
 /**
  * Fit to my window is offered while the terminal shows and another window sets its size: not while the terminal is collapsed under the
  * open editor, as EditorColumn folds it wider than a phone (#432, review round 2), where its pane has no size to give the session.
@@ -915,11 +958,12 @@ palette.registerPage(() => {
   const tabRows = t.tabs.map((tb) => ({
     key: `page:tab:${tb.id}`,
     label: tb.title,
-    detail: tb.path,
-    icon: tb.kind === 'url' ? 'i-lucide-globe' : tb.kind === 'diff' ? 'i-lucide-file-diff' : 'i-lucide-file',
+    detail: isShellTab(tb) ? current.value?.cwd : tb.path,
+    icon: isShellTab(tb) ? 'i-lucide-square-terminal' : tb.kind === 'url' ? 'i-lucide-globe' : tb.kind === 'diff' ? 'i-lucide-file-diff' : 'i-lucide-file',
     on: t.active === tb.id && !t.folded ? true : undefined,
-    run: () => (tabs.value = { ...activateTab(tabs.value, tb.id), folded: false }),
-    actions: [
+    run: () => (isShellTab(tb) ? showShell() : (tabs.value = { ...activateTab(tabs.value, tb.id), folded: false })),
+    // The Shell tab is not closed (#1188): no close among its actions, nor a path to copy.
+    actions: isShellTab(tb) ? [] : [
       // Through the area's own close: an unsaved file asks before it goes (whole-batch round).
       { id: 'close', kind: 'page' as const, target: tb.id, label: 'Close', icon: 'i-lucide-x', kbds: ['X'], run: () => columnRef.value?.requestClose(tb.id) },
       // The tab's menu (#330), as actions: each through the close that asks about unsaved changes.
@@ -1029,6 +1073,10 @@ palette.registerPage(() => {
                  Fullscreen are the first items of More (D9), so that the name keeps its room. -->
             <!-- Files and Chat only below xl (#329): at xl the inspector rail has both, with the chat's count; here they said it twice. -->
             <UButton icon="i-lucide-folder-open" color="neutral" variant="outline" aria-label="Files" class="hidden sm:inline-flex xl:hidden" :class="(xl ? inspector && tab === 'explorer' : filesSheet) && 'ring-2 ring-primary/40'" @click="showFiles">Files</UButton>
+            <!-- The Shell (#1188): beside Files, at every width (a 44 px square on a phone); Ctrl+` does the same. -->
+            <IconButton v-if="shellOffered" icon="i-lucide-square-terminal" color="neutral" variant="outline" label="Shell" :kbd="['ctrl', '`']" class="max-sm:size-11 max-sm:justify-center" :class="tabs.active === SHELL_TAB_ID && !tabs.folded && 'ring-2 ring-primary/40'" data-shell-button @click="showShell">
+              <span class="hidden sm:inline">Shell</span>
+            </IconButton>
             <UButton icon="i-lucide-share-2" color="neutral" variant="outline" aria-label="Share" class="hidden sm:inline-flex" data-share-button @click="share = true">Share</UButton>
             <!-- The chat (design 2b, 2c): the count while the thread is closed; the inspector's tab at xl, a sheet below. -->
             <IconButton v-if="chat.thread.value.capable" icon="i-lucide-users" color="neutral" variant="outline" label="People" class="xl:hidden" :class="chatShown && 'ring-2 ring-primary/40'" data-chat-button @click="showChat">
@@ -1058,7 +1106,10 @@ palette.registerPage(() => {
       />
       <UAlert v-else-if="error" color="error" variant="subtle" icon="i-lucide-triangle-alert" :title="error" class="m-4" />
       <div v-else-if="ready && session" class="flex flex-1 min-h-0">
-        <EditorColumn ref="columnRef" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" commenting :can-ask="!ended" :cwd="current?.cwd" :raw-url="rawUrl" :host-away="hostAway" :bar-text="attention.message || agentLabel" class="p-3" @comment="onComment">
+        <EditorColumn ref="columnRef" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" commenting :can-ask="!ended" :cwd="current?.cwd" :raw-url="rawUrl" :host-away="hostAway" :bar-text="attention.message || agentLabel" :shell-folder="current?.cwd" class="p-3" @comment="onComment">
+          <template v-if="shellOffered" #shell>
+            <ShellPane ref="shellPane" :key="id" :session-id="id" @unavailable="shellRefused = id" />
+          </template>
           <!-- The first message's wait (P19), said above the terminal: the inspector, where Activity says it too, starts closed. -->
           <div class="flex h-full min-h-0 flex-col gap-2">
             <p v-if="wayLine" class="flex flex-none items-center gap-2 rounded-md border border-default bg-elevated/60 px-3 py-1.5 text-xs text-muted" role="status" data-way-line>
@@ -1069,7 +1120,7 @@ palette.registerPage(() => {
               <UIcon name="i-lucide-message-square-text" class="size-3.5 flex-none" aria-hidden="true" />
               <span class="min-w-0 truncate" :title="firstLine">{{ firstLine }}</span>
             </p>
-            <div class="relative min-h-0 flex-1">
+            <div class="relative min-h-0 flex-1" data-session-agent>
               <TerminalView
                 ref="terminal"
                 :create-transport="createTransport"

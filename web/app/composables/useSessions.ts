@@ -1052,6 +1052,8 @@ export function useSessions() {
       request<SessionInfo>('/api/sessions', { method: 'POST', body }),
     /** Starts an ended session again: resumed with its agent's recipe when it has had a turn, else relaunched (`notice` says why). */
     resumeSession: (id: string) => request<ResumeResult>(`/api/sessions/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
+    /** The operator's own shell beside a server session (#1188, docs/protocol.md): starts it, or names the one that runs. */
+    shell: (id: string) => request<{ started: boolean; cols: number; rows: number }>(`/api/sessions/${encodeURIComponent(id)}/shell`, { method: 'POST', body: {} }),
     /** Starts an ended member of a run again, in its worktree, as the session route does for its session. */
     resumeRunMember: (runId: string, name: string) =>
       request<ResumeResult>(`/api/runs/${encodeURIComponent(runId)}/members/${encodeURIComponent(name)}/resume`, { method: 'POST' }),

@@ -230,6 +230,44 @@ that order.
   link grants. Content appears only after the guest joins.
 - **No Runs nav item** until there is something behind it.
 
+## The Shell tab: a shell of the operator's own beside every agent (#1188; 2026-11-28)
+
+### On the screen
+
+- **Where it is.** On an agent's page (a server session that runs, a
+  crew member's inside its run), the editor beside the agent has a first
+  tab, **Shell**: the operator's own shell, in the agent's folder. Files
+  open as tabs after it. It has no close button and is not among what a
+  tab's menu, Ctrl+W or the palette closes; "N files open" does not count
+  it and it is never unsaved. Its header shows the folder alone. The
+  strip's × (Close all) takes the editor away whole, the shell going on.
+  The last file closed leaves the editor on the Shell once it has been
+  shown, and takes it away with it when it never was.
+- **The two ways in.** The **Shell** button beside Files in the page's head
+  (at every width; a 44 px square on a phone), and **Ctrl+`** anywhere on
+  the page, the agent's terminal and the editor included. Either opens the
+  editor on the Shell tab with the cursor in the shell; Ctrl+` from the
+  shell puts it back in the agent (its terminal, or its chat's box).
+  xterm.js sends nothing for Ctrl+`, so the key takes nothing from the
+  agent's terminal. The key is in the shortcuts modal
+  (`SHELL_SHORTCUT`). The editor never opens by itself: a page with
+  nothing asked looks as before, and no shell is started until the Shell
+  tab is first shown.
+- **What keeps it and what ends it.** Behind a file's tab the shell stays
+  attached; folded ("Terminal only"), with the editor closed or on
+  another page it runs on the server, and the tab attaches again with the
+  shell's replay. The folded bar names Shell first, then the files. It
+  ends with the session (the tab goes) or at `exit`: the tab stays and
+  says "Shell ended." with **Start again**, which starts a new one in the
+  same folder. Both layouts (above, beside) and the phone's (the editor
+  above the agent's bar) hold it as they hold a file.
+- **Where there is none.** A page through a share link of any grant, an
+  ended session, a session hosted from another machine: no tab, no
+  button, the key does nothing, and nothing says why.
+- `editorTabs.ts` (`openShell`, `withShell`), `ShellPane.vue`,
+  `EditorArea.vue`, `SessionView.vue`; `editorTabs.test.ts`,
+  `useShortcuts.test.ts`; `web/e2e/shell-tab.spec.ts`.
+
 ## The six screens made simpler (UX3, #1174; 2026-11-27)
 
 The screens a person uses all day, redesigned on the owner's plan: less to

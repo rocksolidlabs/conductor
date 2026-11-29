@@ -66,5 +66,13 @@ export function useTerminalTransport() {
     return held(token, (t) => `${base}/ws/runs/${encodeURIComponent(runId)}/desk?token=${encodeURIComponent(t)}`, (url) => new WebSocketTransport(url, { name: name ?? identity.name.value }))
   }
 
-  return { create, desk }
+  /**
+   * The connection of the operator's own shell beside a server session (#1188, `GET /ws/sessions/{id}/shell`): the owner's id, the
+   * workbench token, always a WebSocket (a hosted session has no shell).
+   */
+  function shell(sessionId: string, token: string): TerminalTransport {
+    return held(token, (t) => `${wsBase.value}/ws/sessions/${encodeURIComponent(sessionId)}/shell?token=${encodeURIComponent(t)}`, (url) => new WebSocketTransport(url, { name: identity.name.value }))
+  }
+
+  return { create, desk, shell }
 }

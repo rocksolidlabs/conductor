@@ -438,6 +438,14 @@ Several files are tabs (Ctrl+Tab and Ctrl+Shift+Tab switch, Ctrl+W or ×
 closes, the strip's × closes all, and a tab's menu (right-click, or Shift+F10
 or the Menu key on the tab) closes the others, those to the right or the left, or all, as
 VS Code's does; closing the last takes the editor away).
+On an agent's page the editor's first tab is **Shell**: your own shell, in
+the agent's folder (a crew member's own worktree), the shell your account
+uses. The **Shell** button beside Files, or **Ctrl+`** anywhere on the page,
+opens the editor on it with the cursor in the shell; Ctrl+` from the shell
+puts the cursor back in the agent. It has no close, keeps going behind a
+file's tab, a fold or another page, and ends with the session or at
+`exit` (**Start again** starts a new one). The editor does not open by
+itself; a share link's page and an ended or hosted session have no Shell.
 **T** (Alt+T while typing in the terminal) folds the editor to its tab strip
 and brings it back. The header shows the breadcrumb, the position, copy
 path and open raw; for a Markdown file, **Preview** (Alt+P) shows it
@@ -771,7 +779,8 @@ types a line into a running session; **Answer all** at the top of Needs
 you answers the same question asked by several sessions in one go; **Stop
 every session that is done** and **Clear the new-event badges** sit under
 **>**. On a session page **S** shares it and **X** asks to stop it
-(**Alt+X** in its terminal); **G S** opens Settings in the desktop app
+(**Alt+X** in its terminal), and **Ctrl+`** opens its Shell tab, or from
+the shell goes back to the agent; **G S** opens Settings in the desktop app
 (**Alt+,**). A link can name a view: `?tab=files|chat|activity|people`
 on a session page, `?view=grid|graph|timeline|tasks` on a run page (`&task=`
 names the task shown),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activateTab, closeAllTabs, closeTab, cycleTab, editorHeight, emptyTabs, openPreview, openTab, readSplit, SPLIT_DEFAULT, SPLIT_KEY, tabsToClose, tabTitle, takeFocus, takeLine, toggleCollapse, toggleFold, togglePreview, writeSplit } from './editorTabs'
+import { activateTab, closeAllTabs, closeTab, cycleTab, editorHeight, emptyTabs, fileTabs, openPreview, openShell, openTab, readSplit, SHELL_TAB_ID, SPLIT_DEFAULT, SPLIT_KEY, tabsToClose, tabTitle, takeFocus, takeLine, toggleCollapse, toggleFold, togglePreview, withShell, writeSplit } from './editorTabs'
 
 describe('the editor tabs', () => {
   it('opens one tab per file, brings an open one to the front at the line asked for, and unfolds', () => {
@@ -226,5 +226,74 @@ describe("a tab's close menu (#330)", () => {
     expect(tabsToClose(s, c, 'right')).toEqual([])
     expect(tabsToClose(s, 'gone', 'others')).toEqual([])
     expect(tabsToClose(s, 'gone', 'all')).toEqual([a, b, c])
+  })
+})
+
+describe('the Shell tab (#1188)', () => {
+  const ids = (s: TabsState) => s.tabs.map((t) => t.id)
+
+  it('is not made by an empty strip: the editor does not open until asked', () => {
+    expect(withShell(emptyTabs(), true)).toEqual(emptyTabs())
+  })
+
+  it('opens the editor on it, first, from nothing or beside the files open; again, it is the same one', () => {
+    let s = openShell(emptyTabs())
+    expect(ids(s)).toEqual([SHELL_TAB_ID])
+    expect(s.active).toBe(SHELL_TAB_ID)
+    expect(s.tabs[0]).toMatchObject({ kind: 'shell', title: 'Shell', shown: true })
+    s = openTab(emptyTabs(), 'file', '/r/a.go')
+    s = toggleFold(s)
+    s = openShell(s)
+    expect(ids(s)).toEqual([SHELL_TAB_ID, 'file:/r/a.go'])
+    expect(s.active).toBe(SHELL_TAB_ID)
+    expect(s.folded).toBe(false)
+    expect(ids(openShell(s))).toEqual(ids(s))
+  })
+
+  it('stands first in an editor opened for a file, and files open after it', () => {
+    let s = withShell(openTab(emptyTabs(), 'file', '/r/a.go'), true)
+    expect(ids(s)).toEqual([SHELL_TAB_ID, 'file:/r/a.go'])
+    expect(s.active).toBe('file:/r/a.go')
+    s = openTab(s, 'file', '/r/b.go')
+    expect(ids(withShell(s, true))).toEqual([SHELL_TAB_ID, 'file:/r/a.go', 'file:/r/b.go'])
+    expect(fileTabs(s).map((t) => t.id)).toEqual(['file:/r/a.go', 'file:/r/b.go'])
+  })
+
+  it('is never closed by a tab\'s close, nor among what a tab\'s menu closes', () => {
+    const s = withShell(openTab(openTab(emptyTabs(), 'file', '/r/a.go'), 'file', '/r/b.go'), true)
+    expect(closeTab(s, SHELL_TAB_ID)).toBe(s)
+    expect(tabsToClose(s, 'file:/r/a.go', 'all')).toEqual(['file:/r/a.go', 'file:/r/b.go'])
+    expect(tabsToClose(s, 'file:/r/a.go', 'others')).toEqual(['file:/r/b.go'])
+    expect(tabsToClose(s, 'file:/r/a.go', 'left')).toEqual([])
+    expect(tabsToClose(s, 'file:/r/b.go', 'left')).toEqual(['file:/r/a.go'])
+    expect(tabsToClose(s, SHELL_TAB_ID, 'right')).toEqual(['file:/r/a.go', 'file:/r/b.go'])
+  })
+
+  it('goes with the last file when it was never in front, as an editor opened for a file always closed; once shown it stays alone', () => {
+    const one = withShell(openTab(emptyTabs(), 'file', '/r/a.go'), true)
+    expect(closeTab(one, 'file:/r/a.go')).toEqual(emptyTabs())
+    const shown = activateTab(activateTab(one, SHELL_TAB_ID), 'file:/r/a.go')
+    const left = closeTab(shown, 'file:/r/a.go')
+    expect(ids(left)).toEqual([SHELL_TAB_ID])
+    expect(left.active).toBe(SHELL_TAB_ID)
+    // Ctrl+Tab onto it shows it too.
+    expect(cycleTab(one, -1).tabs[0]!.shown).toBe(true)
+  })
+
+  it('goes once the page offers no shell, and the editor with it when it held the Shell tab alone', () => {
+    const s = activateTab(withShell(openTab(emptyTabs(), 'file', '/r/a.go'), true), SHELL_TAB_ID)
+    const gone = withShell(s, false)
+    expect(ids(gone)).toEqual(['file:/r/a.go'])
+    expect(gone.active).toBe('file:/r/a.go')
+    expect(withShell(openShell(emptyTabs()), false)).toEqual(emptyTabs())
+    const none = openTab(emptyTabs(), 'file', '/r/a.go')
+    expect(withShell(none, false)).toBe(none)
+  })
+
+  it('folds and comes back with the editor as files do', () => {
+    let s = toggleFold(openShell(emptyTabs()))
+    expect(s.folded).toBe(true)
+    s = activateTab(s, SHELL_TAB_ID)
+    expect(s.folded).toBe(false)
   })
 })
