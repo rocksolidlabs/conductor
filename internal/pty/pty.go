@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"runtime"
@@ -61,6 +62,24 @@ type Process struct {
 	// the package's tests (set before Stop or Abort, never during one).
 	kill func(pid int, sig syscall.Signal) error
 
+	// sigMu orders a group signal sent with signal (Hangup, Stop) against
+	// the reap: reaped is set under it once the process has exited and
+	// before the reap (where the exit can be waited for unreaped,
+	// waitExited; after the reap elsewhere), and a signal is sent under it
+	// only while reaped is false, so it reaches the process's own group,
+	// never a group whose id is another's by then. beforeReap, when set (a test's
+	// seam), runs once the process has exited, before the reap.
+	sigMu      sync.Mutex
+	reaped     bool
+	beforeReap func()
+	// exitWatch and exitFallback see the exit with the process left
+	// unreaped (waitExited, then zombieWait); a test's seams, set with
+	// kill and beforeReap before the wait begins (StartHeld's Release).
+	exitWatch, exitFallback func(pid int) bool
+	// unwatched says neither could see the exit: the group was ended at
+	// once (wait), and Exit's Err says so.
+	unwatched bool
+
 	// hold, while open, keeps the process unreaped (StartHeld): its pid,
 	// and so its group's id, stay its own however soon it exits. holding
 	// says it is still open; under holdMu, which orders Abort's signal
@@ -73,6 +92,13 @@ type Process struct {
 // KillWait is the most Stop waits for the process after SIGKILL: Stop
 // returns within its grace plus KillWait.
 const KillWait = 5 * time.Second
+
+// errUnwatched is the exit's error of a process whose exit could not be
+// watched, its group ended at once (wait).
+var errUnwatched = errors.New("pty: the process could not be watched for its exit, so its group was ended")
+
+// zombiePoll is how often zombieWait reads a process's state.
+const zombiePoll = 20 * time.Millisecond
 
 // ErrNoCommand is returned for an empty argv.
 var ErrNoCommand = errors.New("pty: empty command")
@@ -124,7 +150,8 @@ func start(spec Spec, held bool) (*Process, error) {
 		tty.Close()
 		tty = nil
 	}
-	p := &Process{f: f, tty: tty, cmd: cmd, done: make(chan struct{}), hold: make(chan struct{}), holding: held, kill: syscall.Kill}
+	p := &Process{f: f, tty: tty, cmd: cmd, done: make(chan struct{}), hold: make(chan struct{}), holding: held, kill: syscall.Kill,
+		exitWatch: waitExited, exitFallback: zombieWait}
 	if !held {
 		close(p.hold)
 	}
@@ -171,7 +198,42 @@ func (p *Process) releaseTTY() {
 
 func (p *Process) wait() {
 	<-p.hold
-	err := p.cmd.Wait()
+	pid := p.cmd.Process.Pid
+	var err error
+	switch {
+	case p.exitWatch(pid) || p.exitFallback(pid):
+		// Exited and not reaped: a signal under way finishes first, and
+		// none is sent from here on (signal), so none is sent after the
+		// reap. The lock is not held across the reap, which on macOS may
+		// wait for the terminal's reader (keepsTTY) while Stop, to let it
+		// go, must not wait for the lock.
+		if p.beforeReap != nil {
+			p.beforeReap()
+		}
+		p.sigMu.Lock()
+		p.reaped = true
+		p.sigMu.Unlock()
+		err = p.cmd.Wait()
+	case !ordersSignals:
+		// No way here to see the exit unreaped: reaped as before the
+		// order was made (exited_other.go).
+		err = p.cmd.Wait()
+		p.sigMu.Lock()
+		p.reaped = true
+		p.sigMu.Unlock()
+	default:
+		// Neither way could see the exit (no kqueue, no state to read):
+		// rather than reap with no order, the group is ended now, while
+		// the child is still this process's and unreaped, under the lock
+		// every signal takes, and marked reaped before the reap.
+		p.sigMu.Lock()
+		_ = p.kill(-pid, syscall.SIGKILL)
+		p.reaped = true
+		p.unwatched = true
+		p.sigMu.Unlock()
+		slog.Warn("pty: the process could not be watched for its exit; its group was ended", "pid", pid)
+		err = p.cmd.Wait()
+	}
 	// The process is reaped: its exit has waited for the reader (keepsTTY),
 	// so what it printed has been read, and the reader's end of file comes
 	// with this close, unless something else of the process's still holds
@@ -196,6 +258,9 @@ func (p *Process) wait() {
 		} else {
 			st.Err = err
 		}
+	}
+	if p.unwatched && st.Err == nil {
+		st.Err = errUnwatched
 	}
 	p.mu.Lock()
 	p.exit = st
@@ -232,8 +297,28 @@ func (p *Process) Exit() ExitStatus {
 // PID returns the child process ID.
 func (p *Process) PID() int { return p.cmd.Process.Pid }
 
+// signal sends sig to the process's group while its leader is not yet
+// reaped, and says whether it did: under sigMu, which the reap takes, so
+// the group's id is the process's own whenever it is sent.
+func (p *Process) signal(sig syscall.Signal) bool {
+	p.sigMu.Lock()
+	defer p.sigMu.Unlock()
+	if p.reaped {
+		return false
+	}
+	_ = p.kill(-p.cmd.Process.Pid, sig)
+	return true
+}
+
+// Hangup sends SIGHUP to the process group, as a terminal closing does,
+// while the process is not yet reaped, and says whether it did: an
+// interactive shell passes it on to its jobs and ends. Nothing is sent
+// once the process has been reaped.
+func (p *Process) Hangup() bool { return p.signal(syscall.SIGHUP) }
+
 // Stop sends SIGTERM to the process group, waits up to grace, then SIGKILLs.
-// It always closes the PTY afterwards.
+// It always closes the PTY afterwards. Neither is sent once the process has
+// been reaped (signal).
 func (p *Process) Stop(ctx context.Context, grace time.Duration) error {
 	defer p.f.Close()
 	select {
@@ -241,8 +326,7 @@ func (p *Process) Stop(ctx context.Context, grace time.Duration) error {
 		return nil
 	default:
 	}
-	pgid := -p.cmd.Process.Pid
-	_ = p.kill(pgid, syscall.SIGTERM)
+	p.signal(syscall.SIGTERM)
 	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	select {
@@ -251,7 +335,7 @@ func (p *Process) Stop(ctx context.Context, grace time.Duration) error {
 	case <-timer.C:
 	case <-ctx.Done():
 	}
-	_ = p.kill(pgid, syscall.SIGKILL)
+	p.signal(syscall.SIGKILL)
 	// A leader that has exited with output its reader has not taken waits
 	// for it while the parent holds the terminal (keepsTTY): a caller that
 	// is not reading would wait out KillWait. Let go of it, so the exit

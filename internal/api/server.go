@@ -120,6 +120,9 @@ type Server struct {
 	log             *slog.Logger
 	web             http.Handler
 	store           *store.Store
+	// shells is the agents' side shells, the operator's own (sideshell.go):
+	// in no registry, reached through their owners' ids alone.
+	shells sideShells
 	// uiMu orders the UI documents' reads and writes (ui_state.go).
 	uiMu sync.Mutex
 	// outputs is the index of what the server captured and copyCheck the
@@ -1039,6 +1042,7 @@ func New(cfg *config.Config, cat catalog.Catalog, log *slog.Logger, web http.Han
 		}
 		s.forgetTranscript(id)
 		s.forgetChatLaunch(id)
+		s.forgetSideShell(id)
 		s.hookDropped.Delete(id)
 		switch drv := d.(type) {
 		case *session.Local:
@@ -1421,6 +1425,8 @@ func (s *Server) Handler() http.Handler {
 	// The move between ways is the operator's alone, as Stop is (move.go).
 	mux.HandleFunc("POST /api/sessions/{id}/way", s.requireAdmin(s.handleSessionWay))
 	mux.HandleFunc("POST /api/sessions/{id}/clone", s.launching(s.handleCloneSession))
+	// An agent's side shell, the operator's alone (sideshell.go).
+	mux.HandleFunc("POST /api/sessions/{id}/shell", s.launching(s.handleSessionShell))
 	mux.HandleFunc("GET /api/sessions/{id}/links", s.requireAdmin(s.handleListLinks))
 	mux.HandleFunc("POST /api/sessions/{id}/links", s.requireAdmin(s.handleCreateLink))
 	mux.HandleFunc("POST /api/sessions/{id}/paste", s.requireAdmin(s.handlePaste))
@@ -1435,6 +1441,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	mux.HandleFunc("GET /api/join/{token}", s.handleJoin)
 	mux.HandleFunc("GET /ws/sessions/{id}", s.handleViewerWS)
+	mux.HandleFunc("GET /ws/sessions/{id}/shell", s.handleShellWS)
 	mux.HandleFunc("GET /ws/runs/{run}/desk", s.handleRunDesk)
 	mux.HandleFunc("GET /ws/host", s.handleHostWS)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -1799,6 +1806,8 @@ func (s *Server) Shutdown(ctx context.Context) {
 			})
 		}
 	})
+	// The agents' side shells with them: each ends whatever its owner did.
+	closes.Go(func() { s.closeSideShells(ctx) })
 	closes.Wait()
 	// The turn's processes stopped (or ctx spent), Brakeman's owner lock
 	// goes: another server takes no queued request while one of this

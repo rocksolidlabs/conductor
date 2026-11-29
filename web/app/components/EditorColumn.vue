@@ -23,7 +23,7 @@ import { clampSideSplit, editorWidth, fitsSide, layoutFor, MIN_TERMINAL_WIDTH, r
  * never reaches the agent unseen), and the reply bar stays under the bar
  * while a question waits.
  */
-const emit = defineEmits<{ comment: [c: { quote: ChatQuote; text: string; toAgent: boolean }] }>()
+const emit = defineEmits<{ comment: [c: { quote: ChatQuote; text: string; toAgent: boolean }]; shellShown: [] }>()
 const props = defineProps<{
   request: FileRequester
   /** The editor's Neovim, when the page offers it (design round 12, F8). */
@@ -40,6 +40,8 @@ const props = defineProps<{
   /** What the folded terminal's bar says the agent is doing: the attention's message, else the agent's name. */
   barText?: string
   readOnlyBadge?: boolean
+  /** The folder of the Shell tab's shell (#1188), for the editor's header; its pane is the `shell` slot. */
+  shellFolder?: string
 }>()
 const tabs = defineModel<TabsState>('tabs', { required: true })
 
@@ -214,10 +216,14 @@ defineExpose({
       :host-away="hostAway"
       :read-only-badge="readOnlyBadge"
       :layout="canSide ? layout : undefined"
+      :shell-folder="shellFolder"
       :class="editorOpen ? (terminalFolded ? 'min-h-0 flex-1' : side ? 'min-w-32 shrink' : 'min-h-32 shrink') : 'flex-none'"
       :style="shared ? { flexBasis: `${Math.round(split * 100)}%` } : undefined"
       @switch-layout="switchLayout"
-    />
+      @shell-shown="emit('shellShown')"
+    >
+      <template v-if="$slots.shell" #shell><slot name="shell" /></template>
+    </EditorArea>
     <!-- The bar between the two: a separator the pointer drags and the keyboard moves. -->
     <div
       v-if="shared"

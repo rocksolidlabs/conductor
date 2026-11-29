@@ -2882,6 +2882,71 @@ owner could not read: one whose part's header would pass 4 KiB (a very long
 path) is refused before anything is sent. A file request still gives up
 after 20 s.
 
+## An agent's side shell
+
+A server session (the owner) may have one shell of the operator's own
+beside it (#1188), which the editor beside the agent shows as its Shell
+tab. It is a terminal of its own, kept with its owner and in no registry:
+no session list, count, event, record, link, capture, Brakeman read or
+crew's message ever names it, and it has no id of its own; both routes
+address it by the owner's id.
+
+- `POST /api/sessions/{id}/shell` (admin, as `POST /api/sessions`) starts
+  the owner's shell, or answers the one that runs. Body: none, `{}` or
+  `{cols, rows}` (each 1 to 500; the size it starts at when this call
+  starts it, 80 by 24 without), at most 1 KiB, an unknown field refused.
+  `200 {started, cols, rows}`: `started` false when one ran and this is it.
+  `400 invalid_request` (the body), `413 bound` (past 1 KiB), `404
+  not_found` (no session of that id), `409 session_ended` (the owner has
+  ended), `409 shell_not_here` (a hosted session, or a server session on a
+  Runtime other than this machine's own: the shell would have to run
+  there), `502 start_failed`; on a switchyard `403 switchyard`. Anything
+  but the operator (a share link of any grant, a run's link, a host token,
+  an agent's token, no token) is answered `401` as every admin route
+  answers it, whatever the id and whether a shell runs (`429` past the
+  rate limit).
+- `GET /ws/sessions/{id}/shell` (admin, `?token=`) attaches a terminal to
+  it: a server session's viewer socket, the operator's connection, with
+  this alone of it. Anything but the operator is closed `4401` after the
+  upgrade, whatever the id; then no session of that id is closed `4404`,
+  an owner ended `4410` (`session ended`), one elsewhere `4410` (`shell not
+  here`), and no shell running (never started, or ended) `4410` (`shell
+  ended`). The client sends HELLO; the welcome (`sessionId` the owner's,
+  `role` `control`, `fileView` false, no `fileEdit`, `cwd` or `decisions`;
+  a flag of what the session machinery offers, `chat` or `nvim`, is not
+  taken here), the scrollback and the output follow as a session's do. The
+  client sends INPUT, `resize` and `ping` alone: any other frame or
+  control message is answered `error{bad_frame}` and closed `4400`; the
+  read limit is the viewer socket's, a control message past `MaxControl`
+  told `bad_frame` as on it. Viewers of one shell are bounded as a
+  session's are (`4409` past the server's viewers per session). Its end
+  (`exit`, the owner's end, the server's stop) sends `status` (`exited` or
+  `stopped`), then `error{session_ended}`, then closes `4410` (at the
+  server's stop, `1001` may come first).
+
+The shell is the account's login shell (the Shell agent's choice,
+`internal/loginshell`) started in the owner's folder (a crew member's or a
+trial's agent's own worktree for theirs): on Linux in the folder the
+owner's session holds open; elsewhere by that folder's path, checked as
+it starts to still name the folder. It has the environment the server
+gives a terminal (the allowlist and what the server's `envPassthrough`
+names; nothing an agent's entry adds) and no Conductor variable. One per
+owner: it runs with no viewer and replays its scrollback to the next; a
+second ask while its start is under way waits for that start and answers
+the same shell. It ends with its owner, at the server's stop and at its
+own exit, as a closed terminal ends: the shell is hung up (SIGHUP to its
+group, sent only while its first process is not yet reaped) and passes
+the hang-up to its jobs; then it is stopped as a session is. At the
+server's stop, a shell still running when the stop's deadline passes is
+sent SIGKILL then, before the stop returns. A job that
+ignores the hang-up (`nohup`, `disown`), one that left the terminal's
+session, and the jobs of a shell that passes no hang-up on, go on as they
+would from any terminal. A start that completes once the server's stop
+has begun, or its owner has ended, is ended at once and refused. A
+restarted server has none. The shell keeps its own history file as any
+terminal of the person's does; Conductor records nothing of what is typed
+or printed, and sends it nowhere but to the shell's own viewers.
+
 ## Decision links
 
 A decision link (docs/plans/decision-inbox.md, PR-5) is a control link

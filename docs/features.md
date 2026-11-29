@@ -230,6 +230,108 @@ that order.
   link grants. Content appears only after the guest joins.
 - **No Runs nav item** until there is something behind it.
 
+## A shell of your own beside every agent, and the Shell agent's own shell (#1188; 2026-11-28)
+
+- **A shell of the operator's own beside every agent** (the server's
+  half; the editor's Shell tab is the app's). One per agent's server
+  session, asked for by the page (`POST /api/sessions/{id}/shell`, start
+  it or get the one that runs) and attached to as a terminal
+  (`GET /ws/sessions/{id}/shell`), both addressed by the agent's session
+  id (docs/protocol.md, An agent's side shell). Who: the operator alone,
+  the authority that may launch a session; a share link of any role, a
+  run's link, a host, the agent's own token and no token are answered
+  exactly as for a session that does not exist, and no listing, count or
+  event says one runs. It is in no registry: what lists, records, shares,
+  captures, messages, schedules or watches sessions is never handed it.
+  Where: the agent's folder (a crew member's or a trial's agent's own
+  worktree): on Linux the folder the agent's session holds open;
+  elsewhere by that folder's path, checked as it starts to still name the
+  folder. What: the shell the Shell agent would start, with the environment
+  the server gives a terminal (the allowlist and what the server's
+  `envPassthrough` names; nothing an agent's entry adds) and no Conductor
+  variable or token. When it
+  ends: with the agent's session, at the server's stop, and at `exit`
+  (the page is told, and may start it again), as a closed terminal ends:
+  the shell is hung up and passes the hang-up to its jobs; a job that
+  ignores it (`nohup`, `disown`), one that left the terminal's session,
+  and the jobs of a shell that passes no hang-up on, go on as they would
+  from any terminal. A restarted server has none. Never recorded: nothing
+  typed or printed in it reaches History, an activity entry, an event, a
+  notification, Brakeman or a capture; it goes to its own viewers alone.
+  The shell keeps its own history file as any terminal of the person's
+  does. Not offered beside an ended
+  session or a hosted one (`shell_not_here`), nor beside a session on
+  another Runtime.
+- **The Shell agent starts the account's shell** (Launch agent, then
+  Shell). It is chosen as each session starts, never once for the
+  server's life (`internal/loginshell`, `Argv`): the server environment's
+  `SHELL` when it is an absolute path to a file that can be run; else the
+  shell the system's record of the account names (`getent passwd <uid>` on
+  Linux, which reads every source the name service has, and `/etc/passwd`
+  where getent is missing; `dscl . -read /Users/<name> UserShell` on
+  macOS), held to the same rule and asked for at most 2 s; else
+  `/bin/bash` when it is there; else `/bin/sh`. It starts as a login
+  shell: `-l` for bash, zsh, fish, ksh, mksh, dash, sh, ash, tcsh and csh,
+  and no flag for a shell not named there. There is no setting.
+- **A Shell agent of a person's own is theirs.** The built-in entry is
+  the one chosen at the start (`catalog.AtLaunch`): an entry with the id
+  `shell` in the config file, or one saved from the Agents page over the
+  built-in, starts exactly the command it holds. The catalog lists the
+  built-in with the shell chosen as it was read, so the Agents page and
+  the installed check name the shell that runs.
+- **The desktop app.** The app starts the server with the environment it
+  was given (`serverEnv` in `desktop/src/env.ts` keeps all of it but
+  `CONDUCTOR_*`), `SHELL` with it where the system set one; inside WSL
+  the server sees the distribution's own environment. Where no `SHELL`
+  reaches the server, the account's record answers, so no change in the
+  app was needed.
+
+### On the screen
+
+- **Where it is.** On an agent's page (a server session that runs, a
+  crew member's inside its run), the editor beside the agent has a first
+  tab, **Shell**: the operator's own shell, in the agent's folder. Files
+  open as tabs after it. It has no close button and is not among what a
+  tab's menu, Ctrl+W or the palette closes; "N files open" does not count
+  it and it is never unsaved. Its header shows the folder alone. The
+  strip's × (Close all) takes the editor away whole, the shell going on.
+  The last file closed leaves the editor on the Shell once it has been
+  shown, and takes it away with it when it never was.
+- **The two ways in.** The **Shell** button beside Files in the page's head
+  (on a phone it is More's item beside Files, where the head's buttons fold
+  first so that the name keeps its room), and **Ctrl+`** anywhere on
+  the page, the agent's terminal and the editor included, except while a
+  dialog, a menu or a list of choices is open (its keys are its own, as
+  for every key of the page). Either opens the editor on the Shell tab
+  and moves the cursor out of the agent at once: the Shell's pane holds
+  it, taking no text, while the shell starts and connects (keys typed
+  meanwhile go nowhere), and hands it to the shell once the shell takes
+  keys, unless the person moved it elsewhere meanwhile. Pressing the
+  Shell tab, or Shell in the folded bar, does the same. Ctrl+` from the
+  shell puts the cursor back in the agent (its terminal, or its chat's
+  box), bringing the agent back first when it is folded away under the
+  editor (a phone's bar: the editor folds to its strip; the terminal
+  collapsed: the collapse ends). xterm.js sends nothing for Ctrl+`, so
+  the key takes nothing from the agent's terminal. The key is in the
+  shortcuts modal (`SHELL_SHORTCUT`). The editor never opens by itself:
+  a page with nothing asked looks as before, and no shell is started
+  until the Shell tab is first shown. A file's save dialog saves the file
+  it asked about, never the tab in front.
+- **What keeps it and what ends it.** Behind a file's tab the shell stays
+  attached; folded ("Terminal only"), with the editor closed or on
+  another page it runs on the server, and the tab attaches again with the
+  shell's replay. The folded bar names Shell first, then the files. It
+  ends with the session (the tab goes) or at `exit`: the tab stays and
+  says "Shell ended." with **Start again**, which starts a new one in the
+  same folder. Both layouts (above, beside) and the phone's (the editor
+  above the agent's bar) hold it as they hold a file.
+- **Where there is none.** A page through a share link of any grant, an
+  ended session, a session hosted from another machine: no tab, no
+  button, the key does nothing, and nothing says why.
+- `editorTabs.ts` (`openShell`, `withShell`), `ShellPane.vue`,
+  `EditorArea.vue`, `SessionView.vue`; `editorTabs.test.ts`,
+  `useShortcuts.test.ts`; `web/e2e/shell-tab.spec.ts`.
+
 ## The six screens made simpler (UX3, #1174; 2026-11-27)
 
 The screens a person uses all day, redesigned on the owner's plan: less to

@@ -603,7 +603,9 @@ site:
   `internal/pty` (sessions), `internal/proc` (checks, steps, services),
   `internal/gitcli` (git, and `gitclitest`), `internal/nvim` (the editor),
   `internal/agents` (the identity probe), `internal/reach` (the gateway
-  lookup on darwin) and `internal/cli/up.go` (opening the browser).
+  lookup on darwin), `internal/loginshell` (the account's shell from the
+  system's record: `getent`, `dscl`, bounded; #1188) and
+  `internal/cli/up.go` (opening the browser).
   `exec.LookPath` is allowed anywhere.
 - A runner the Runtime wraps, used past it: `internal/pty`'s `Start` and
   `internal/proc`'s `Run` and `Serve`, called or taken as a value (`run:
