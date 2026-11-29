@@ -253,13 +253,27 @@ func TestTheRunsMessageBarLineAsksAMembersSkill(t *testing.T) {
 			if resp, _ := e.do("POST", "/api/runs/"+runID+"/broadcast", linkTok, body); resp.StatusCode != http.StatusUnauthorized {
 				t.Fatalf("a link's broadcast: %d", resp.StatusCode)
 			}
+			// The bar's line counts as sent once lead's agent takes it, taken as soon as it is written; with a link's line, the
+			// agent takes it only after the link's, and the broadcast answers it unconfirmed.
+			want := "sent"
+			if withLink {
+				want = "unconfirmed"
+			} else {
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+					defer cancel()
+					if lead.fp.Await(ctx, func(calls []string) bool { return sessiontest.Count(calls, "send") >= 2 }) {
+						lead.fp.Accepted(lead.fp.Sent()[1].Ref)
+					}
+				}()
+			}
 			deadline := time.Now().Add(30 * time.Second)
 			for {
 				resp, out := e.do("POST", "/api/runs/"+runID+"/broadcast", adminToken, body)
 				if resp.StatusCode != http.StatusOK {
 					t.Fatalf("the broadcast: %d %v", resp.StatusCode, out)
 				}
-				if sent, _ := out["sent"].([]any); len(sent) == 1 {
+				if got, _ := out[want].([]any); len(got) == 1 {
 					break
 				}
 				if time.Now().After(deadline) {
@@ -282,8 +296,8 @@ func TestTheRunsMessageBarLineAsksAMembersSkill(t *testing.T) {
 				}
 				linked := sentN(t, lead.fp, 3)[2]
 				lead.fp.Accepted(linked.Ref)
+				lead.fp.Accepted(line.Ref)
 			}
-			lead.fp.Accepted(line.Ref)
 			lead.fp.TurnStarted("")
 			skillInStream(t, lead.fp, "1")
 			if withLink {
