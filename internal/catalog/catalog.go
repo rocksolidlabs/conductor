@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/rocksolidlabs/conductor/internal/loginshell"
 	"github.com/rocksolidlabs/conductor/internal/store"
 )
 
@@ -864,6 +865,23 @@ func (a Agent) clone() Agent {
 	}
 	a.Browser = a.Browser.clone()
 	a.Protocol = a.Protocol.clone()
+	return a
+}
+
+// ShellID is the built-in Shell agent's id.
+const ShellID = "shell"
+
+// AtLaunch returns a as a session of it starts. The built-in Shell agent,
+// as the defaults give it (neither the config nor the Agents page replaced
+// it), gets the account's login shell chosen now (loginshell.Argv), so a
+// shell changed since the catalog was read is the one started; every other
+// agent, a person's own Shell agent among them, is a itself.
+func (c Catalog) AtLaunch(a Agent) Agent {
+	if a.ID != ShellID || c.sources[a.ID] != SourceBuiltIn {
+		return a
+	}
+	a = a.clone()
+	a.Command = loginshell.Argv()
 	return a
 }
 

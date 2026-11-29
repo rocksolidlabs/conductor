@@ -2415,3 +2415,19 @@ export function permissionAnswerValid(a: Omit<PermissionAnswer, 't' | 'reqId'>):
     (a.message === undefined || (typeof a.message === 'string' && n(a.message) <= MAX_PERMISSION_MESSAGE))
   )
 }
+
+/**
+ * An agent's side shell (docs/protocol.md, An agent's side shell): `POST /api/sessions/{id}/shell`'s answer, the owner's id in the
+ * path, then a terminal on `GET /ws/sessions/{id}/shell`. `started` is false when one ran and this is it.
+ */
+export interface SideShellAnswer {
+  started: boolean
+  cols: number
+  rows: number
+}
+
+/** The side shell's body bound in bytes (api.maxShellBody); its size's bound is tile.ts's MAX_DIMENSION. */
+export const MAX_SIDE_SHELL_BODY = 1024
+
+/** The refusal of a shell for a session that runs elsewhere (a hosted one, one on another Runtime): the page offers no Shell. */
+export const ERR_SHELL_NOT_HERE = 'shell_not_here'
