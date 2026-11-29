@@ -147,13 +147,13 @@ export function useAttention() {
   const runsVersion = useState<number>('attentionRunsVersion', () => 0)
   const runs: RunStore = (runStore ??= new RunStore(
     {
-      // Each read aborted at the store's bound (RUN_READ_MS).
+      // A scheduled read aborted at the store's bound (RUN_READ_MS).
       get: (id, signal) =>
         api.getRun(id, signal).catch((e) => {
           if (e instanceof ApiError && e.status === 404) return null
           throw e
         }),
-      list: (signal) => api.listRuns(signal),
+      list: () => api.listRuns(),
     },
     () => runsVersion.value++,
   ))

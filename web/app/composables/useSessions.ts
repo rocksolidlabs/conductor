@@ -1154,7 +1154,7 @@ export function useSessions() {
     launchCrew: (id: string, body?: CrewLaunchBody) =>
       request<{ run: RunInfo; viewLink?: { link: ShareLink; token: string; url: string } }>(`/api/crews/${encodeURIComponent(id)}/launch`, { method: 'POST', body }),
     /** Every run in the server's memory, newest first. */
-    listRuns: (signal?: AbortSignal) => request<{ runs: RunInfo[] }>('/api/runs', signal ? { signal } : {}).then((r) => r.runs ?? []),
+    listRuns: () => request<{ runs: RunInfo[] }>('/api/runs').then((r) => r.runs ?? []),
     /** One run, with each worktree member's diff. */
     getRun: (id: string, signal?: AbortSignal) => request<{ run: RunInfo; record?: boolean }>(`/api/runs/${encodeURIComponent(id)}`, signal ? { signal } : {}).then((r) => (r.record ? { ...r.run, record: true } : r.run)),
     /**
