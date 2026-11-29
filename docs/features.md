@@ -1196,11 +1196,10 @@ a flag, or its session's start holds one beside its one `--session-id`.
   without its Enter); the member's session shows "A line was typed after
   text in the prompt box and not entered: edit it in the terminal and
   press Enter", and holds its turn until a person's Enter to the agent's prompt in its
-  terminal, or until its agent reports a turn begun (no other key of
-  theirs ends it, not Shift+Enter nor an Enter that answers a dialog the
-  session knows, so a handoff waiting for the member is never typed into
-  the line they are editing), then its next lines go. An agent that
-  reports no turns gets the person's Enter alone. A Brakeman turn
+  terminal alone (no other key of theirs ends it, not Shift+Enter nor an
+  Enter that answers a dialog the session knows, and no report of the
+  agent's, so a handoff waiting for the member is never typed into the
+  line they are editing), then its next lines go. A Brakeman turn
   that ends so says "its line was typed after text that stood in its
   prompt box and was not sent". This only ever withholds an Enter. It
   holds where the agent draws the line whole in its box within a second
