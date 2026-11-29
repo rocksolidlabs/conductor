@@ -819,7 +819,13 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   mode of Conductor's: it takes the person's own default mode, else
   Claude Code's for a chat (Manual), and asks the operator through the
   permission question; its own reports, its task's result and its
-  handoff within its run never ask (Chat's own tools). A crew that needs a folder's tool servers runs
+  handoff within its run never ask (Chat's own tools). A skill the member's
+  agent calls in a turn its crew's own line started (its prompt, a task's
+  line, a handoff, a decision's answer, the reminder, the run's message
+  bar) is asked of the operator by the skill's name, Allow once or Deny,
+  as in the operator's own turn; a turn with a line of anyone else's
+  (a link's, a relayed one) refuses it without a question. A crew that
+  needs a folder's tool servers runs
   as Terminal.
 - **When a member stays in its terminal**, the run's log says why, after
   the member's name and attempt: "in its terminal: this version of

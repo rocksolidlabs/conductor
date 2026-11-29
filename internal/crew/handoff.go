@@ -232,7 +232,7 @@ func (e *Engine) deliver(r *run, m *member, l *session.Local) {
 			continue // not recorded: the message waits for the next delivery
 		}
 
-		res, err := l.Submit(r.ctx, session.Submission{Text: h.text, ByName: typedBy, UnlessWaiting: true, Finished: func(res session.SubmitResult, err error) {
+		res, err := l.Submit(r.ctx, session.Submission{Text: h.text, ByName: typedBy, UnlessWaiting: true, RunDelivered: r.delivers(), Finished: func(res session.SubmitResult, err error) {
 			// A handoff accepted while the program took it slowly
 			// (session.ErrSubmitPending) is told here how it ended, as
 			// one that ends at once is below.

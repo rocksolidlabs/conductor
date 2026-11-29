@@ -260,8 +260,10 @@ type Submission struct {
 	// RunDelivered says the line is one a crew's run delivers to its member
 	// as part of the run's own working: the member's prompt, a task's line,
 	// a handoff from another member or a managed run's message, a
-	// decision's answer and what goes with it, the reminder. Only the run
-	// engine's call sites for those lines set it, never from the line's
+	// decision's answer and what goes with it, the reminder, and the
+	// operator's line from the run's message bar (a route only the admin
+	// principal reaches). Only the call sites for those lines set it
+	// (internal/crew, the broadcast route in internal/api), never from the line's
 	// text, a display name or anything a request's body holds, and never
 	// for a run of Brakeman's class. Such a line can carry words that are
 	// neither the operator's nor the crew's author's (another member's

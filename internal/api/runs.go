@@ -703,7 +703,10 @@ func (s *Server) broadcastTo(ctx context.Context, run crew.Run, name, line, byNa
 	if !ok {
 		return skipNotRunning
 	}
-	res, err := local.Submit(ctx, session.Submission{Text: line, ByName: byName, UnlessWaiting: true})
+	// The run's line (Submission.RunDelivered): the route admits the admin
+	// principal alone (launching), the authority that answers a chat's
+	// permission questions; never a Brakeman turn's.
+	res, err := local.Submit(ctx, session.Submission{Text: line, ByName: byName, UnlessWaiting: true, RunDelivered: run.Class != crew.ClassBrakeman})
 	switch {
 	case errors.Is(err, session.ErrSubmitPending):
 		// Accepted: entered as the member's program reads.

@@ -2618,7 +2618,7 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 		defer cancel()
-		sub := session.Submission{Text: line, ByName: typedBy, UnlessWaiting: true}
+		sub := session.Submission{Text: line, ByName: typedBy, UnlessWaiting: true, RunDelivered: r.delivers()}
 		chat := inChat(l)
 		if chat {
 			// A chat's reminder, sent and taken by its agent or not: never
