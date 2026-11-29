@@ -44,6 +44,7 @@ const (
 	NotSentNotRunning = "not_running" // it is not running: no session yet, its prompt not typed yet, or ended
 	NotSentUnknown    = "unknown"     // no member of the run has the name
 	NotSentNoEnter    = "no_enter"    // typed, but a prompt came up before its Enter: the line waits in its input
+	NotSentInTurn     = "in_turn"     // its chat is in a turn, or lines wait before it: nothing is queued behind them
 )
 
 // ErrNotSent is a run chat's send that was not typed into the member it
@@ -820,6 +821,8 @@ func (r *ChatRoom) sendTo(ctx context.Context, name, text, byName string, from *
 		return ErrNotSent{NotSentNotRunning}
 	case err != nil:
 		return ErrNotSent{NotSentNoEnter}
+	case !res.Typed && res.InTurn:
+		return ErrNotSent{NotSentInTurn}
 	case !res.Typed:
 		return ErrNotSent{NotSentNeedsInput}
 	case !res.Entered:

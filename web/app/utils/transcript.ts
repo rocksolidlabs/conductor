@@ -288,10 +288,13 @@ export function promptSigner(e: Pick<TranscriptEntry, 'by' | 'byName' | 'byPerso
   return e.byPerson === true && name !== '' ? `${name}, through ${CONDUCTOR_SIGNATURE}` : CONDUCTOR_SIGNATURE
 }
 
+/** A message written to the agent that it has not acknowledged (design 13); a run's broadcast says such a line so too. */
+export const UNCONFIRMED_LINE = 'Sent, not yet confirmed.'
+
 /** The line under a message the agent has not taken yet (design 13): queued during a turn, or sent and not acknowledged. */
 export function promptLine(e: TranscriptEntry): string {
   if (e.state === 'queued') return 'Sends when the turn ends.'
-  if (e.state === 'unconfirmed') return 'Sent, not yet confirmed.'
+  if (e.state === 'unconfirmed') return UNCONFIRMED_LINE
   return ''
 }
 

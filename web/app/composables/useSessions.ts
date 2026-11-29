@@ -434,15 +434,17 @@ export interface JoinInfo {
 }
 
 /**
- * Why a broadcast skipped a member: waiting on a prompt, not running (no session yet, its prompt not typed yet, or ended), not a member, or
+ * Why a broadcast skipped a member: waiting on a prompt, its chat in a turn (or lines waiting before it), not running (no session yet, its prompt not typed yet, or ended), not a member, or
  * typed without its Enter (a prompt came up during the pause before it; the line waits in the member's input).
  */
-export type BroadcastSkipReason = 'needs_input' | 'not_running' | 'unknown' | 'no_enter'
+export type BroadcastSkipReason = 'needs_input' | 'in_turn' | 'not_running' | 'unknown' | 'no_enter'
 
 /** Reply of POST /api/runs/{run}/broadcast, both lists in the order asked. */
 export interface BroadcastResult {
   sent: string[]
   skipped: { member: string; reason: BroadcastSkipReason }[]
+  /** Whose line was queued or written and not yet taken by the server's bound (a chat's acknowledgement): it may still arrive. */
+  unconfirmed?: string[]
 }
 
 /** When a crew member starts in a run. */

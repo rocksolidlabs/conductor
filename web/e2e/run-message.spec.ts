@@ -190,6 +190,26 @@ test('a line only some got toasts who was skipped and why', async ({ page }) => 
   await page.unroute('**/api/runs/*/broadcast')
 })
 
+test("a line still on its way at the server's bound is said not yet confirmed, never sent, and stays in the field", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openRun(page)
+  // The server's answer for a chat that had not acknowledged the line by its bound (internal/api's broadcast tests make it).
+  await page.route('**/api/runs/*/broadcast', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sent: [], skipped: [], unconfirmed: ['lead', 'core'] }) }),
+  )
+  const input = field(page)
+  await input.fill('this line may still arrive')
+  await bar(page).locator('[data-broadcast-send]').click()
+  const toast = page.locator('li').filter({ hasText: 'Sent, not yet confirmed.' }).last()
+  await expect(toast).toBeVisible()
+  await expect(toast).toContainText('Sent, not yet confirmed: lead, core.')
+  await expect(page.locator('li').filter({ hasText: 'Not sent' })).toHaveCount(0)
+  await expect(input).toHaveValue('this line may still arrive')
+  await expect(input).not.toHaveAttribute('placeholder', /^Sent to/)
+  await page.unroute('**/api/runs/*/broadcast')
+  await input.fill('')
+})
+
 test('a long line shows its count from 3,072 bytes, red past 4,096 with Send off', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await openRun(page)

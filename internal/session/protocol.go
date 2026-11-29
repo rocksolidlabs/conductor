@@ -794,6 +794,8 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 		showing = false
 	}
 	if sub.UnlessWaiting && (showing || p.busyLocked() || len(p.queue) > 0) {
+		// Said apart: a question waits for a person, a turn ends by itself.
+		res.InTurn = !showing
 		s.mu.Unlock()
 		return res, nil
 	}
