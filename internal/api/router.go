@@ -302,12 +302,12 @@ func (r *decisionRouter) read(id string) {
 }
 
 // question is the id of the question info shows, "" for none: a needs_input
-// with an id, the hold of the turn aside (no question: a person at the
-// terminal deals with it) and a durable decision's mirror (its record is
-// routed: record).
+// with an id, the hold of the turn and a crew member's line waiting on its
+// prompt box aside (no question: a person at the terminal deals with it)
+// and a durable decision's mirror (its record is routed: record).
 func question(info session.Info) string {
 	a := info.Attention
-	if a.State != session.AttentionNeedsInput || a.ID == "" || a.Source == session.SourceSubmit || a.Decision != "" {
+	if a.State != session.AttentionNeedsInput || a.ID == "" || a.Source == session.SourceSubmit || a.Source == session.SourceBox || a.Decision != "" {
 		return ""
 	}
 	return a.ID

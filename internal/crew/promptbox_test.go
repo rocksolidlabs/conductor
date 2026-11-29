@@ -96,7 +96,7 @@ func boxUntil(d time.Duration, cond func() bool) bool {
 
 const (
 	boxLine       = "lead's prompt box holds text: send it or clear it"
-	boxEditedLine = "lead's prompt box holds text: send it, or clear it and press Enter"
+	boxEditedLine = "lead's prompt box may hold text: send it, or clear it and press Enter"
 )
 
 // boxHeld reports whether the run's member lead is marked held by its

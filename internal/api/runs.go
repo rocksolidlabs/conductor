@@ -720,6 +720,15 @@ func (s *Server) broadcastTo(ctx context.Context, run crew.Run, name, line, byNa
 		return skipUnknown
 	}
 	m := run.Members[i]
+	if m.Status == crew.MemberStarting && m.SessionID != "" {
+		// A member whose prompt waits on its prompt box: its session asks
+		// for a person (source box), as one waiting on a prompt does.
+		if local, ok := s.lookupLocal(m.SessionID); ok {
+			if att := local.Info().Attention; att.State == session.AttentionNeedsInput && att.Source == session.SourceBox {
+				return skipNeedsInput
+			}
+		}
+	}
 	if m.Status != crew.MemberRunning {
 		return skipNotRunning
 	}

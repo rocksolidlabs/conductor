@@ -1169,9 +1169,14 @@ a flag, or its session's start holds one beside its one `--session-id`.
   Enter, and a box that still begins with the text shows it dropped. The
   run's log says once `<member>'s prompt box holds text: send it or clear
   it` (for edited text, whose clearing a fresh box's placeholder hides,
-  `…: send it, or clear it and press Enter`); the line is tried again a
+  `<member>'s prompt box may hold text: send it, or clear it and press
+  Enter`); the line is tried again a
   poll later, and typed and entered alone once the box no longer shows
-  the text. A Brakeman turn held so until its start bound ends with "its
+  the text. While it waits so, after ten seconds without a key in its
+  terminal, the member's session asks for a person ("The prompt box holds
+  text: send it or clear it in the terminal"), so Needs you, the sidebar, the member's tile and the run's
+  count show it as they show any member that asks, until the line is
+  typed, the run stops or the session ends (#1205). A Brakeman turn held so until its start bound ends with "its
   prompt box holds text a person typed: send it or clear it in its
   terminal". A terminal no one typed in is never held, whatever its agent
   draws, nor an agent with no prompt shape. Limits: a text the agent's
