@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ref, type Ref } from 'vue'
 import { useTypedAnswers } from '~/composables/useTypedAnswers'
 import { MAX_TRANSCRIPT_ENTRY, MAX_TRANSCRIPT_PAGE, type TranscriptEntry, type TranscriptReply, type TranscriptRequest } from './protocol'
-import { ANSWERED_WORDS, answerOf, answerShown, chatBlocks, conductorStep, entryValid, fileLine, lastWords, promptParts, limitReads, MAX_ENTRY_TEXT, MAX_KEPT_ENTRIES, promptLine, promptText, readPart, stepsLine, Transcript } from './transcript'
+import { ANSWERED_WORDS, answerOf, answerShown, chatBlocks, CONDUCTOR_SIGNATURE, conductorStep, entryValid, fileLine, lastWords, promptParts, limitReads, MAX_ENTRY_TEXT, MAX_KEPT_ENTRIES, OWN_ANSWER_LINE, promptLine, promptSigner, promptText, readPart, stepsLine, Transcript } from './transcript'
 
 // A chat's transcript as the page keeps it (docs/plans/chat-or-terminal.md, designs 5, 6 and 11): each entry at its latest revision
 // by seq, the highest mark held as the next hello's resume point, what is past the wire's bounds refused, a message that answers a
@@ -167,6 +167,25 @@ describe('Transcript', () => {
     expect(promptLine(e(4, 4, { kind: 'prompt', state: 'queued' }))).toBe('Sends when the turn ends.')
     expect(promptLine(e(5, 5, { kind: 'prompt', state: 'unconfirmed' }))).toBe('Sent, not yet confirmed.')
     expect(promptLine(e(6, 6, { kind: 'prompt', state: 'accepted' }))).toBe('')
+  })
+
+  it("signsWhoWroteEachMessage: a person's own line by their name, Conductor's own as Conductor, a person's passed on as theirs through Conductor", () => {
+    const p = (o: Partial<TranscriptEntry>) => e(1, 1, { kind: 'prompt', text: 'a line', ...o })
+    // A person typed it on their own connection.
+    expect(promptSigner(p({ by: 'person', byName: 'Priya' }))).toBe('Priya')
+    // Conductor wrote it: a crew's prompt, a task's line, a handoff (the server's `crew`), a launch's first message (`launch`), or none.
+    expect(promptSigner(p({ by: 'conductor', byName: 'crew' }))).toBe('Conductor')
+    expect(promptSigner(p({ by: 'conductor', byName: 'launch' }))).toBe('Conductor')
+    expect(promptSigner(p({ by: 'conductor' }))).toBe('Conductor')
+    expect(CONDUCTOR_SIGNATURE).toBe('Conductor')
+    // A person's line that Conductor passed on (a run's message bar, a decision's answer): never the bare name.
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya' }))).toBe('Priya, through Conductor')
+    // An answer is signed as any line is; its bubble's words stay the answer's (`Only you see your answer.` to its sender alone).
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', answers: 'q-1', text: undefined }))).toBe('Priya, through Conductor')
+    expect(OWN_ANSWER_LINE).toBe('Only you see your answer.')
+    // An entry that says neither, from an older server, is signed by nobody.
+    expect(promptSigner(p({ byName: 'Priya' }))).toBe('')
+    expect(promptSigner(p({ by: 'person' }))).toBe('')
   })
 })
 

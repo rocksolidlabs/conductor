@@ -270,6 +270,27 @@ export function answerOf(e: Pick<TranscriptEntry, 'answers'>, typed: (question: 
   return answerShown(e, e.answers ? typed(e.answers) || undefined : undefined)
 }
 
+/** The name Conductor writes its own lines under (UX3 R7), as the design signs a crew's prompt. */
+export const CONDUCTOR_SIGNATURE = 'Conductor'
+/**
+ * The names the server gives what Conductor writes by itself (internal/crew: `typedBy` for a crew's prompt, a task's line, a handoff
+ * and a Brakeman turn's; `FirstMessageBy` for a launch's first message), and none: no person sent such a line.
+ */
+const CONDUCTOR_OWN_NAMES = new Set(['', 'crew', 'launch'])
+
+/**
+ * Who a message is signed by, under its bubble (UX3 R7): a person's own line (`by` `person`) by their name; a line Conductor wrote for
+ * the agent (`by` `conductor`) `Conductor`, or `<name>, through Conductor` when a person's name rides on it (a line from a run's
+ * message bar, a decision's answer), never the bare name, which says that person sent it from their own connection. Empty for an
+ * entry that says neither (an older server's).
+ */
+export function promptSigner(e: Pick<TranscriptEntry, 'by' | 'byName'>): string {
+  if (e.by === 'person') return e.byName ?? ''
+  if (e.by !== 'conductor') return ''
+  const name = (e.byName ?? '').trim()
+  return CONDUCTOR_OWN_NAMES.has(name) ? CONDUCTOR_SIGNATURE : `${name}, through ${CONDUCTOR_SIGNATURE}`
+}
+
 /** The line under a message the agent has not taken yet (design 13): queued during a turn, or sent and not acknowledged. */
 export function promptLine(e: TranscriptEntry): string {
   if (e.state === 'queued') return 'Sends when the turn ends.'

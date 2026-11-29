@@ -678,6 +678,39 @@ describe('recipientState', () => {
     expect(recipientState(undefined, session('running'))).toBe('ready')
     expect(recipientState(undefined, session('starting'))).toBe('starting')
   })
+
+  it("reads a member whose chat is in a turn as in a turn: the server gives a chat a line only between its turns", () => {
+    const chat = (state: string) => ({ status: 'running', way: 'protocol', attention: { state } }) as never
+    expect(recipientState(member('running'), chat('working'))).toBe('in_turn')
+    expect(recipientState(undefined, chat('working'))).toBe('in_turn')
+    // Between its turns a chat gets a line; a question comes first; an ended chat is ended.
+    expect(recipientState(member('running'), chat('done'))).toBe('ready')
+    expect(recipientState(member('running'), chat('needs_input'))).toBe('waiting')
+    expect(recipientState(member('ended'), chat('working'))).toBe('ended')
+    // A member in its terminal that works still gets a line: the server types it in.
+    expect(recipientState(member('running'), { status: 'running', attention: { state: 'working' } } as never)).toBe('ready')
+  })
+})
+
+describe('a member in a turn on the message bar', () => {
+  it("is left out, its chip saying it is in a turn, and a line it was skipped for says so, never 'waiting on a prompt'", () => {
+    const members = [
+      { name: 'lead', state: 'ready' as const },
+      { name: 'review', state: 'in_turn' as const },
+    ]
+    const sel = broadcastSelection(members, null)
+    expect(sel.to).toEqual(['lead'])
+    expect(sel.chips[1]).toEqual({ name: 'review', state: 'in_turn', on: false, label: 'review · in a turn', tip: 'review is in a turn.' })
+    // A press on its chip, or a double-click, changes nothing: it cannot be ticked.
+    expect(togglePick(members, null, 'review')).toBeNull()
+    expect(alonePick(members, null, 'review')).toBeNull()
+    // A turn begun between the read and the send: the server skips it as needs_input; the toast names the turn.
+    const r = { sent: ['lead'], skipped: [{ member: 'review', reason: 'needs_input' as const }] }
+    expect(messageToast(r, members).description).toBe('Sent to lead. Skipped review (in a turn).')
+    // One the bar does not know to be in a turn keeps the server's word.
+    expect(messageToast(r, [{ name: 'review', state: 'ready' }]).description).toBe('Sent to lead. Skipped review (waiting on a prompt).')
+    expect(messageToast(r).description).toBe('Sent to lead. Skipped review (waiting on a prompt).')
+  })
 })
 
 describe('sendOutcome', () => {

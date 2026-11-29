@@ -1223,12 +1223,18 @@ export function skipWords(reason: string): string {
   return (SKIP_REASON as Record<string, string>)[reason] ?? reason
 }
 
-/** The toast after a broadcast: how many got the line, who, and who was skipped and why. */
-export function broadcastSummary(r: BroadcastResult): { title: string; description: string; color: 'success' | 'warning' | 'error' } {
+/**
+ * The toast after a broadcast: how many got the line, who, and who was skipped and why. The server skips a chat in a turn as it skips
+ * one that waits on a prompt (`needs_input`): a member the bar knows is in a turn (`members`, as the bar weighs them now) is skipped
+ * in those words, never as waiting on a prompt.
+ */
+export function broadcastSummary(r: BroadcastResult, members: readonly BroadcastMember[] = []): { title: string; description: string; color: 'success' | 'warning' | 'error' } {
   const total = r.sent.length + r.skipped.length
   const parts: string[] = []
+  const inTurn = (name: string) => members.some((m) => m.name === name && m.state === 'in_turn')
+  const why = (s: BroadcastResult['skipped'][number]) => (s.reason === 'needs_input' && inTurn(s.member) ? CHIP_WHY.in_turn.word : (SKIP_REASON[s.reason] ?? s.reason))
   if (r.sent.length) parts.push(`Sent to ${r.sent.join(', ')}.`)
-  if (r.skipped.length) parts.push(`Skipped ${r.skipped.map((s) => `${s.member} (${SKIP_REASON[s.reason] ?? s.reason})`).join(', ')}.`)
+  if (r.skipped.length) parts.push(`Skipped ${r.skipped.map((s) => `${s.member} (${why(s)})`).join(', ')}.`)
   const color = !r.skipped.length ? 'success' : r.sent.length ? 'warning' : 'error'
   return { title: `Sent to ${r.sent.length} of ${total}`, description: parts.join(' '), color }
 }
@@ -1304,18 +1310,20 @@ export function joinTileStatus(m: Pick<JoinRunMember, 'status'>, heard?: { statu
 
 /**
  * Where a member stands for the run's message bar: `ready`, it can get a line now (the server types only into a running member whose
- * session does not wait on a prompt), or why it cannot: it waits on a question (`waiting`), it `ended`, it is `starting` (its session
- * is up and its prompt not yet typed), or it has `not_started`.
+ * session does not wait on a prompt, and gives a chat a line only between its turns), or why it cannot: it waits on a question
+ * (`waiting`), its chat is in a turn (`in_turn`), it `ended`, it is `starting` (its session is up and its prompt not yet typed), or it
+ * has `not_started`.
  */
-export type RecipientState = 'ready' | 'waiting' | 'starting' | 'ended' | 'not_started'
+export type RecipientState = 'ready' | 'waiting' | 'in_turn' | 'starting' | 'ended' | 'not_started'
 
 /** A member's state for the message bar, from its run's record and its session as last read (a tile has one or both). */
-export function recipientState(member: Pick<RunMember, 'status' | 'needsInput'> | undefined, session: Pick<SessionInfo, 'status' | 'attention'> | undefined): RecipientState {
+export function recipientState(member: Pick<RunMember, 'status' | 'needsInput'> | undefined, session: Pick<SessionInfo, 'status' | 'attention' | 'way'> | undefined): RecipientState {
   if (member?.status === 'ended' || (session && isEnded(session.status))) return 'ended'
   if (session ? session.attention?.state === 'needs_input' : !!member?.needsInput) return 'waiting'
-  if (!member) return session?.status === 'starting' ? 'starting' : 'ready'
+  const ready = (): RecipientState => (session?.way === 'protocol' && session.attention?.state === 'working' ? 'in_turn' : 'ready')
+  if (!member) return session?.status === 'starting' ? 'starting' : ready()
   if (member.status === 'pending') return session ? 'starting' : 'not_started'
-  return member.status === 'running' ? 'ready' : 'starting'
+  return member.status === 'running' ? ready() : 'starting'
 }
 
 /** A member as the message bar weighs it, in the run's order. */
@@ -1354,6 +1362,7 @@ export const MESSAGE_ALL_TIP = 'Everyone who can get a line now'
 
 const CHIP_WHY: Record<Exclude<RecipientState, 'ready'>, { word: string; tip: (name: string) => string }> = {
   waiting: { word: 'answer it first', tip: (n) => `${n} waits on your answer. Press to see its question.` },
+  in_turn: { word: 'in a turn', tip: (n) => `${n} is in a turn.` },
   ended: { word: 'ended', tip: (n) => `${n} has ended.` },
   starting: { word: 'starting', tip: (n) => `${n} is starting.` },
   not_started: { word: 'not started', tip: (n) => `${n} has not started yet.` },
@@ -1440,8 +1449,8 @@ export function alonePick(members: readonly BroadcastMember[], pick: RecipientPi
 /**
  * The toast after a line from the bar: broadcastSummary's, but `Not sent` when nobody got the line (the line then stays in the field).
  */
-export function messageToast(r: BroadcastResult): { title: string; description: string; color: 'success' | 'warning' | 'error' } {
-  const s = broadcastSummary(r)
+export function messageToast(r: BroadcastResult, members: readonly BroadcastMember[] = []): { title: string; description: string; color: 'success' | 'warning' | 'error' } {
+  const s = broadcastSummary(r, members)
   return r.sent.length ? s : { ...s, title: 'Not sent' }
 }
 

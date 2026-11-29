@@ -157,4 +157,11 @@ describe('the chat', () => {
     expect(view).toContain('const answered = (p: TranscriptEntry) => answerOf(p, typedAnswers.of)')
     expect(view).not.toContain('ownAnswer')
   })
+
+  it("signsEveryMessageAsText: each message's line says who wrote it (promptSigner), in the chat and on its tile, interpolated, never markup", () => {
+    expect(view).toContain('<span v-if="promptSigner(p)" class="text-[11px] text-muted" data-chat-prompt-by>{{ promptSigner(p) }}</span>')
+    // The old rule signed a person's line alone; nothing else draws a sender's name.
+    expect(view).not.toContain("p.by === 'person'")
+    expect(template(view).match(/byName/g) ?? []).toHaveLength(0)
+  })
 })
