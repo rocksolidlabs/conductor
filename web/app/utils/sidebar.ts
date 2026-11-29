@@ -366,8 +366,8 @@ export function runComesOn(run: RunInfo, sessions: readonly SessionInfo[]): bool
 }
 
 /**
- * The list: every run as one block where its most urgent member belongs, never split, and in Working rather than Finished while
- * something of it is still coming by itself (runComesOn); loose sessions by their own state. In a
+ * The list: every run as one block where its most urgent member belongs, never split, and in Working rather than Finished or
+ * Exited while something of it is still coming by itself (runComesOn); loose sessions by their own state. In a
  * section the loose rows come first, then the blocks, each newest signal first. `runOf` is the live store's run (its name, start,
  * members and their order); a run it does not know is named by its crew's id.
  *
@@ -407,11 +407,12 @@ export function sidebarModel(sessions: readonly SessionInfo[], runOf: (runId: st
     const place = (r: SessionRow) => order.get(r.session.crew?.member ?? '') ?? Number.MAX_SAFE_INTEGER
     const members = [...rows].sort((a, b) => RANK[a.state] - RANK[b.state] || place(a) - place(b) || b.session.createdAt.localeCompare(a.session.createdAt))
     const items = itemsByRun.get(runId) ?? []
-    // A run whose busiest row is finished sits in Working while something of it still comes by itself (runComesOn): between two
-    // members' turns, the next one starting with no session listed yet. A member that asks still puts it in Needs you; each
-    // member's row keeps its own state; a run the store does not hold is judged by its members alone.
+    // A run whose busiest row is finished or exited sits in Working while something of it still comes by itself (runComesOn):
+    // between two members' turns, the next one starting with no session listed yet; a run with tasks between two attempts, the
+    // first one's session exited. A member that asks still puts it in Needs you; each member's row keeps its own state; a run the
+    // store does not hold is judged by its members alone.
     const busiest = items.length ? 'needs' : blockState(members)
-    const state: RowState = busiest === 'finished' && run && runComesOn(run, sessions) ? 'working' : busiest
+    const state: RowState = (busiest === 'finished' || busiest === 'exited') && run && runComesOn(run, sessions) ? 'working' : busiest
     blocks.push({
       kind: 'run',
       id: `run:${runId}`,
