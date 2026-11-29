@@ -16,7 +16,11 @@ import (
 // ctx.
 func accountShell(ctx context.Context) string {
 	uid := strconv.Itoa(os.Getuid())
-	if out, err := exec.CommandContext(ctx, "getent", "passwd", uid).Output(); err == nil {
+	cmd := exec.CommandContext(ctx, "getent", "passwd", uid)
+	// A helper of getent's that keeps its output open is not waited for
+	// past the bound (os/exec's WaitDelay).
+	cmd.WaitDelay = lookupWaitDelay
+	if out, err := cmd.Output(); err == nil {
 		if sh := passwdShell(string(out), uid); sh != "" {
 			return sh
 		}
