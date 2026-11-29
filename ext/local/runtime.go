@@ -200,6 +200,11 @@ func (t *nativeTerminal) Stop(ctx context.Context, grace time.Duration) error {
 	return t.p.Stop(ctx, grace)
 }
 
+// Hangup is pty.Process.Hangup: SIGHUP to the group, as a terminal
+// closing sends it, only while the process is not yet reaped; it says
+// whether it was sent.
+func (t *nativeTerminal) Hangup() bool { return t.p.Hangup() }
+
 // Process is the pid, the group (the same number) and when it started.
 func (t *nativeTerminal) Process() ext.ProcessInfo {
 	pid := t.p.PID()

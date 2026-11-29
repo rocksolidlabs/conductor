@@ -61,6 +61,17 @@ type Process struct {
 	// the package's tests (set before Stop or Abort, never during one).
 	kill func(pid int, sig syscall.Signal) error
 
+	// sigMu orders a group signal sent with signal (Hangup, Stop) against
+	// the reap: reaped is set under it once the process has exited and
+	// before the reap (where the exit can be waited for unreaped,
+	// waitExited; after the reap elsewhere), and a signal is sent under it
+	// only while reaped is false, so it reaches the process's own group,
+	// never a group whose id is another's by then. beforeReap, when set (a test's
+	// seam), runs once the process has exited, before the reap.
+	sigMu      sync.Mutex
+	reaped     bool
+	beforeReap func()
+
 	// hold, while open, keeps the process unreaped (StartHeld): its pid,
 	// and so its group's id, stay its own however soon it exits. holding
 	// says it is still open; under holdMu, which orders Abort's signal
@@ -171,7 +182,26 @@ func (p *Process) releaseTTY() {
 
 func (p *Process) wait() {
 	<-p.hold
-	err := p.cmd.Wait()
+	var err error
+	if waitExited(p.cmd.Process.Pid) {
+		// Exited and not reaped: a signal under way finishes first, and
+		// none is sent from here on (signal), so none is sent after the
+		// reap. The lock is not held across the reap, which on macOS may
+		// wait for the terminal's reader (keepsTTY) while Stop, to let it
+		// go, must not wait for the lock.
+		if p.beforeReap != nil {
+			p.beforeReap()
+		}
+		p.sigMu.Lock()
+		p.reaped = true
+		p.sigMu.Unlock()
+		err = p.cmd.Wait()
+	} else {
+		err = p.cmd.Wait()
+		p.sigMu.Lock()
+		p.reaped = true
+		p.sigMu.Unlock()
+	}
 	// The process is reaped: its exit has waited for the reader (keepsTTY),
 	// so what it printed has been read, and the reader's end of file comes
 	// with this close, unless something else of the process's still holds
@@ -232,8 +262,28 @@ func (p *Process) Exit() ExitStatus {
 // PID returns the child process ID.
 func (p *Process) PID() int { return p.cmd.Process.Pid }
 
+// signal sends sig to the process's group while its leader is not yet
+// reaped, and says whether it did: under sigMu, which the reap takes, so
+// the group's id is the process's own whenever it is sent.
+func (p *Process) signal(sig syscall.Signal) bool {
+	p.sigMu.Lock()
+	defer p.sigMu.Unlock()
+	if p.reaped {
+		return false
+	}
+	_ = p.kill(-p.cmd.Process.Pid, sig)
+	return true
+}
+
+// Hangup sends SIGHUP to the process group, as a terminal closing does,
+// while the process is not yet reaped, and says whether it did: an
+// interactive shell passes it on to its jobs and ends. Nothing is sent
+// once the process has been reaped.
+func (p *Process) Hangup() bool { return p.signal(syscall.SIGHUP) }
+
 // Stop sends SIGTERM to the process group, waits up to grace, then SIGKILLs.
-// It always closes the PTY afterwards.
+// It always closes the PTY afterwards. Neither is sent once the process has
+// been reaped (signal).
 func (p *Process) Stop(ctx context.Context, grace time.Duration) error {
 	defer p.f.Close()
 	select {
@@ -241,8 +291,7 @@ func (p *Process) Stop(ctx context.Context, grace time.Duration) error {
 		return nil
 	default:
 	}
-	pgid := -p.cmd.Process.Pid
-	_ = p.kill(pgid, syscall.SIGTERM)
+	p.signal(syscall.SIGTERM)
 	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	select {
@@ -251,7 +300,7 @@ func (p *Process) Stop(ctx context.Context, grace time.Duration) error {
 	case <-timer.C:
 	case <-ctx.Done():
 	}
-	_ = p.kill(pgid, syscall.SIGKILL)
+	p.signal(syscall.SIGKILL)
 	// A leader that has exited with output its reader has not taken waits
 	// for it while the parent holds the terminal (keepsTTY): a caller that
 	// is not reading would wait out KillWait. Let go of it, so the exit
