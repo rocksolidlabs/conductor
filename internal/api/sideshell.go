@@ -77,6 +77,32 @@ type sideShells struct {
 	// once the server's stop has read what to end.
 	refused func(sh *sideShell)
 	closing func(starts, shells int)
+	// viewerWrite runs before each frame written to a shell's viewer, and
+	// viewerClosing as its subscription is closed (shellSeamSink): a
+	// test's gate on the writer, and its word that the end has come.
+	viewerWrite   func()
+	viewerClosing func()
+}
+
+// shellSeamSink is a shell viewer's sink with a test's seams on its writes
+// and its close.
+type shellSeamSink struct {
+	*wsSink
+	write, closing func()
+}
+
+func (s shellSeamSink) WriteFrame(frame []byte) error {
+	if s.write != nil {
+		s.write()
+	}
+	return s.wsSink.WriteFrame(frame)
+}
+
+func (s shellSeamSink) Closing() {
+	if s.closing != nil {
+		s.closing()
+	}
+	s.wsSink.Closing()
 }
 
 // shellStart is one owner's start under way; done is closed once it has
@@ -251,7 +277,7 @@ func (s *Server) startSideShell(owner *session.Local, cols, rows uint16) (*sideS
 			x.refused(sh)
 		}
 		s.endSideShell(sh)
-		sh.local.Retire()
+		s.letShellViewersGo(sh)
 		close(sh.gone)
 		st.cancel()
 		x.mu.Lock()
@@ -368,9 +394,37 @@ func (s *Server) watchSideShell(id string, owner *session.Local, sh *sideShell) 
 		delete(s.shells.by, id)
 	}
 	s.shells.mu.Unlock()
-	sh.local.Retire()
+	s.letShellViewersGo(sh)
 	sh.cancel()
 	close(sh.gone)
+}
+
+// letShellViewersGo hands sh's viewers what its end owed them, then lets
+// them go: each is closed as at a session's end (ErrSessionEnded, not
+// retired), so its own goroutine writes it the frames still queued, the
+// end's status among them, then the session_ended error and the 4410, as
+// the server's stop closes a session's clients (CloseAllBy). The wait is
+// bounded as the hang-up's is (shellHangupWait), and cut short once the
+// server's stop has passed its deadline (sh.ctx); a viewer that does not
+// read is cut by its own transport's bound (closeWait) and holds up only
+// itself. Then the shell leaves (Retire): nothing more is written to any.
+// A shell is let go the moment it ends, not minutes after as a session
+// leaves the registry: retired at once, its viewers would lose the status
+// still on its way to them (#281).
+func (s *Server) letShellViewersGo(sh *sideShell) {
+	closed := make(chan struct{})
+	go func() {
+		sh.local.CloseAllBy(session.ErrSessionEnded, time.Now())
+		close(closed)
+	}()
+	wait := time.NewTimer(shellHangupWait)
+	defer wait.Stop()
+	select {
+	case <-closed:
+	case <-wait.C:
+	case <-sh.ctx.Done():
+	}
+	sh.local.Retire()
 }
 
 // endSideShell ends sh as a closed terminal ends: a shell still running is
@@ -542,7 +596,11 @@ func (s *Server) serveShellViewer(ctx context.Context, c *websocket.Conn, raw ne
 		return
 	}
 	sink := s.viewerSink(c, raw)
-	sub, err := local.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: hello.Name, Cols: hello.Cols, Rows: hello.Rows}, sink)
+	var out session.Sink = sink
+	if x := &s.shells; x.viewerWrite != nil || x.viewerClosing != nil {
+		out = shellSeamSink{wsSink: sink, write: x.viewerWrite, closing: x.viewerClosing}
+	}
+	sub, err := local.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: hello.Name, Cols: hello.Cols, Rows: hello.Rows}, out)
 	if err != nil {
 		switch {
 		case errors.Is(err, session.ErrSessionEnded), errors.Is(err, errShuttingDown):

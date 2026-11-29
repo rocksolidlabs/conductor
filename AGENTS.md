@@ -877,6 +877,19 @@ add its rule here.
   steps counted on the activity they lost stays with it: a request the
   lost page had on its way (a service worker's) is counted by whichever
   gate is in place when it lands.
+- A thing retired the moment it ends still owes its viewers the end's
+  frames. A session leaves the registry minutes after its end, so its
+  retire, which writes nothing more to anyone, finds nothing owed; an
+  agent's side shell was retired within milliseconds of its exit, and on a
+  loaded runner the status its end had queued was still on the viewer's
+  own goroutine and was dropped: the socket got its 4410 with no status
+  before it (`TestASideShellsExitIsToldAndItStartsAgain`, CI, #281). Close
+  the viewers as at a session's end first (`CloseAllBy` with
+  `ErrSessionEnded`: each is written what is still queued for it), bounded,
+  then retire (`letShellViewersGo`); prove it with the viewer's writer held
+  from before the end until its subscription is closed
+  (`TestASideShellsEndHandsItsViewerTheStatusBeforeTheClose`), which drops
+  the status every run in the old order.
 - Prove a flake fix the way it failed: `go test -race -count=30` (on the
   Mac too when it flaked there), `npx playwright test <spec> --repeat-each
   10`, and once more under load.
