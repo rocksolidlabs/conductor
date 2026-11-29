@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"runtime"
@@ -71,6 +72,13 @@ type Process struct {
 	sigMu      sync.Mutex
 	reaped     bool
 	beforeReap func()
+	// exitWatch and exitFallback see the exit with the process left
+	// unreaped (waitExited, then zombieWait); a test's seams, set with
+	// kill and beforeReap before the wait begins (StartHeld's Release).
+	exitWatch, exitFallback func(pid int) bool
+	// unwatched says neither could see the exit: the group was ended at
+	// once (wait), and Exit's Err says so.
+	unwatched bool
 
 	// hold, while open, keeps the process unreaped (StartHeld): its pid,
 	// and so its group's id, stay its own however soon it exits. holding
@@ -84,6 +92,13 @@ type Process struct {
 // KillWait is the most Stop waits for the process after SIGKILL: Stop
 // returns within its grace plus KillWait.
 const KillWait = 5 * time.Second
+
+// errUnwatched is the exit's error of a process whose exit could not be
+// watched, its group ended at once (wait).
+var errUnwatched = errors.New("pty: the process could not be watched for its exit, so its group was ended")
+
+// zombiePoll is how often zombieWait reads a process's state.
+const zombiePoll = 20 * time.Millisecond
 
 // ErrNoCommand is returned for an empty argv.
 var ErrNoCommand = errors.New("pty: empty command")
@@ -135,7 +150,8 @@ func start(spec Spec, held bool) (*Process, error) {
 		tty.Close()
 		tty = nil
 	}
-	p := &Process{f: f, tty: tty, cmd: cmd, done: make(chan struct{}), hold: make(chan struct{}), holding: held, kill: syscall.Kill}
+	p := &Process{f: f, tty: tty, cmd: cmd, done: make(chan struct{}), hold: make(chan struct{}), holding: held, kill: syscall.Kill,
+		exitWatch: waitExited, exitFallback: zombieWait}
 	if !held {
 		close(p.hold)
 	}
@@ -182,8 +198,10 @@ func (p *Process) releaseTTY() {
 
 func (p *Process) wait() {
 	<-p.hold
+	pid := p.cmd.Process.Pid
 	var err error
-	if waitExited(p.cmd.Process.Pid) {
+	switch {
+	case p.exitWatch(pid) || p.exitFallback(pid):
 		// Exited and not reaped: a signal under way finishes first, and
 		// none is sent from here on (signal), so none is sent after the
 		// reap. The lock is not held across the reap, which on macOS may
@@ -196,11 +214,25 @@ func (p *Process) wait() {
 		p.reaped = true
 		p.sigMu.Unlock()
 		err = p.cmd.Wait()
-	} else {
+	case !ordersSignals:
+		// No way here to see the exit unreaped: reaped as before the
+		// order was made (exited_other.go).
 		err = p.cmd.Wait()
 		p.sigMu.Lock()
 		p.reaped = true
 		p.sigMu.Unlock()
+	default:
+		// Neither way could see the exit (no kqueue, no state to read):
+		// rather than reap with no order, the group is ended now, while
+		// the child is still this process's and unreaped, under the lock
+		// every signal takes, and marked reaped before the reap.
+		p.sigMu.Lock()
+		_ = p.kill(-pid, syscall.SIGKILL)
+		p.reaped = true
+		p.unwatched = true
+		p.sigMu.Unlock()
+		slog.Warn("pty: the process could not be watched for its exit; its group was ended", "pid", pid)
+		err = p.cmd.Wait()
 	}
 	// The process is reaped: its exit has waited for the reader (keepsTTY),
 	// so what it printed has been read, and the reader's end of file comes
@@ -226,6 +258,9 @@ func (p *Process) wait() {
 		} else {
 			st.Err = err
 		}
+	}
+	if p.unwatched && st.Err == nil {
+		st.Err = errUnwatched
 	}
 	p.mu.Lock()
 	p.exit = st
