@@ -981,7 +981,7 @@ onBeforeUnmount(() => {
     <ChatView v-if="chatShown && !compact" ref="chatView" :connection="conn" :read-only="readOnly || ended" :operator="operator" :verbatim="verbatim" :opens-changes="opensChanges" :note="chatNote" :agent-name="agentName" :draft-key="draftKey" :asked="asked" @dismiss-note="emit('dismissNote')" class="absolute inset-0 z-10" @open-diff="emit('openChange', $event)" @reply="(text, question, taken) => emit('reply', text, question, taken)">
       <template v-if="$slots.ask" #ask><slot name="ask" /></template>
     </ChatView>
-    <ChatView v-else-if="chatShown" tile :connection="conn" read-only class="absolute inset-0 z-10" />
+    <ChatView v-else-if="chatShown" tile :connection="conn" read-only :operator="operator" class="absolute inset-0 z-10" />
 
     <!-- Where the link under the pointer goes, from its parsed address whatever its words (#1020); text, never markup. The scheme and
          host come first and are never cut (a long one wraps); only the path after them is cut, at its end. A visual aid, as a

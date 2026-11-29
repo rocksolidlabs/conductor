@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { readStub } from './chat-fixtures'
 import { dayPage, expect, logged, member, task, test, type Run } from './fixtures'
 import { ownServer, type OwnServer } from './own-server'
+import { joined } from './chat-fixtures'
 
 // A crew's members as chats (docs/plans/chat-or-terminal.md, row 9), on a server of the spec's own: copies of the Claude Code stub
 // with its chat declared (web/e2e/stub-agent.sh in its terminal, web/e2e/stub-protocol.mjs as its chat's child, which, as a
@@ -200,7 +201,8 @@ test("a member in its terminal: its page's switch draws both sides, Chat not to 
 /**
  * A Chat crew's members on the run's page (#1171): `lead`'s prompt holds its turn at the stub's gate, `review`'s puts a Bash call to
  * Conductor's permission route, `core`'s turn ends. The message bar leaves `lead` out in its own words; `core` picked alone stays alone
- * when `lead`'s turn ends, and its line is said sent once its agent took it; `review`'s tile opens it to answer, in place; its
+ * when `lead`'s turn ends, and its line is said sent once its agent took it; `review`'s tile, on the operator's own page, draws its
+ * request with no line saying they cannot answer (a link's page of it says so) and opens it to answer, in place; its
  * chat signs the crew's prompt `Conductor`; its switch's Terminal side is dimmed and says the crew's way, and a press sends nothing.
  */
 test("a Chat crew's member kept in its terminal: its session carries its run's way, and its switch's Chat side says the member runs in its terminal", async ({ browser }) => {
@@ -321,6 +323,10 @@ test("a Chat crew on its run's page: a member in a turn is left out of the bar, 
       budget(5 * 15_000)
       const open = page.locator('[data-member="review"] [data-run-tile-answer="open"]')
       await expect(open).toHaveText('Open it to answer')
+      // The operator's own tile draws the request's card with no line saying they cannot answer.
+      const tileCard = page.locator('[data-member="review"] [data-chat-tile] [data-permission-question][data-permission-state="open"]')
+      await expect(tileCard).toBeVisible()
+      await expect(page.locator('[data-member="review"] [data-permission-operator-only]')).toHaveCount(0)
       await open.click()
       await expect.poll(() => new URL(page.url()).searchParams.get('session')).toBe(ids.review)
       const chat = page.locator('[data-chat-view]')
@@ -346,6 +352,18 @@ test("a Chat crew on its run's page: a member in a turn is left out of the bar, 
       await expect(page.locator('[data-way-line]')).toHaveText("This crew's members run as Chat.")
       await expect(sw).toHaveAttribute('data-way', 'protocol')
       expect(moves).toEqual([])
+
+      // A link's page of the same session cannot answer anywhere, and says so.
+      budget(4 * 15_000)
+      const { ctx, g } = await joined(browser, own, ids.review!, 'view')
+      try {
+        const card = g.locator('[data-permission-question][data-permission-state="open"]')
+        await expect(card).toBeVisible({ timeout: 30_000 })
+        await expect(card.locator('[data-permission-operator-only]')).toHaveText('Only the person who runs this server can answer.')
+        await expect(card.locator('[data-permission-allow]')).toHaveCount(0)
+      } finally {
+        await ctx.close()
+      }
     } finally {
       await page.context().close()
     }

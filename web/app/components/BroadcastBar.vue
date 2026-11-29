@@ -12,7 +12,8 @@ import { STATUS_LOOK, statusOfKey } from '~/utils/status'
  * bar says whether it holds the focus (`update:focused`), so the page rings the tiles that will get the line. The pick and the line
  * begun are kept for each run for the tab's life (useRunRecipients). A line every member it named
  * got is said in the bar alone: the field reads `Sent to lead and core.` for SENT_SHOWN ms, and a polite live region says it once. One
- * that reached only some toasts who was skipped and why; one that reached nobody, or failed, toasts `Not sent` and stays in the field.
+ * that reached only some, or is still on its way to one (`Sent, not yet confirmed.`), toasts what became of each and leaves the field, as
+ * it was handed over; one handed to nobody, or failed, toasts `Not sent` and stays in the field.
  * From MESSAGE_COUNT_FROM bytes the field counts them; past MESSAGE_MAX the count is red and Send is off. On a stopped run the bar says
  * so, with no field.
  */

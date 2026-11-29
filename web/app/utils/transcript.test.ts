@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ref, type Ref } from 'vue'
 import { useTypedAnswers } from '~/composables/useTypedAnswers'
 import { MAX_TRANSCRIPT_ENTRY, MAX_TRANSCRIPT_PAGE, type TranscriptEntry, type TranscriptReply, type TranscriptRequest } from './protocol'
-import { ANSWERED_WORDS, answerOf, answerShown, chatBlocks, CONDUCTOR_SIGNATURE, conductorStep, THROUGH_CONDUCTOR, entryValid, fileLine, lastWords, promptParts, limitReads, MAX_ENTRY_TEXT, MAX_KEPT_ENTRIES, OWN_ANSWER_LINE, promptLine, promptSigner, promptText, readPart, stepsLine, Transcript } from './transcript'
+import { ANSWERED_WORDS, answerOf, answerShown, chatBlocks, CONDUCTOR_SIGNATURE, conductorStep, GUEST_NAME, THROUGH_CONDUCTOR, entryValid, fileLine, lastWords, promptParts, limitReads, MAX_ENTRY_TEXT, MAX_KEPT_ENTRIES, OWN_ANSWER_LINE, promptLine, promptSigner, promptText, readPart, stepsLine, Transcript } from './transcript'
 
 // A chat's transcript as the page keeps it (docs/plans/chat-or-terminal.md, designs 5, 6 and 11): each entry at its latest revision
 // by seq, the highest mark held as the next hello's resume point, what is past the wire's bounds refused, a message that answers a
@@ -190,9 +190,11 @@ describe('Transcript', () => {
     expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: true }))).toEqual({ name: 'Priya', label: THROUGH_CONDUCTOR })
     expect(THROUGH_CONDUCTOR).toBe('through Conductor')
     expect(promptSigner(p({ by: 'conductor', byName: 'crew', byPerson: true }))).toEqual({ name: 'crew', label: THROUGH_CONDUCTOR })
-    // A person's line with no name kept is Conductor's.
-    expect(promptSigner(p({ by: 'conductor', byName: '', byPerson: true }))).toEqual(own)
-    expect(promptSigner(p({ by: 'conductor', byPerson: true }))).toEqual(own)
+    // A person's line with no name kept is still a person's, never Conductor's own label: a guest's, as the server names one.
+    expect(promptSigner(p({ by: 'conductor', byName: '', byPerson: true }))).toEqual({ name: GUEST_NAME, label: THROUGH_CONDUCTOR })
+    expect(promptSigner(p({ by: 'conductor', byName: '   ', byPerson: true }))).toEqual({ name: GUEST_NAME, label: THROUGH_CONDUCTOR })
+    expect(promptSigner(p({ by: 'conductor', byPerson: true }))).toEqual({ name: GUEST_NAME, label: THROUGH_CONDUCTOR })
+    expect(GUEST_NAME).toBe('guest')
     // An answer is signed as any line is; its bubble's words stay the answer's (`Only you see your answer.` to its sender alone).
     expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: true, answers: 'q-1', text: undefined }))).toEqual({ name: 'Priya', label: THROUGH_CONDUCTOR })
     expect(OWN_ANSWER_LINE).toBe('Only you see your answer.')

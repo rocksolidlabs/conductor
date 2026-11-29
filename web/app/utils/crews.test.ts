@@ -733,17 +733,23 @@ describe('a member in a turn on the message bar', () => {
 })
 
 describe('a line still on its way', () => {
-  it("is said in the chat's words, never as sent, and keeps the line in the field", () => {
-    const waiting = { sent: [], skipped: [], unconfirmed: ['lead'] }
-    expect(messageToast(waiting)).toEqual({ title: 'Sent, not yet confirmed.', description: 'Sent, not yet confirmed: lead.', color: 'warning' })
+  it("is said in the chat's words, never as sent; a line handed to anyone leaves the field, one handed to nobody stays", () => {
     expect(UNCONFIRMED_LINE).toBe('Sent, not yet confirmed.')
-    // Nobody is known to have it: the bar keeps the line (sendOutcome none), and says nothing of its own.
-    expect(sendOutcome(waiting, ['lead'])).toBe('none')
+    // All taken: the bar's own words, the field cleared.
+    const all = { sent: ['core', 'lead'], skipped: [] }
+    expect(sendOutcome(all, ['core', 'lead'])).toBe('all')
+    // One taken, one on its way: handed to both, the field cleared, the toast says each.
     const some = { sent: ['core'], skipped: [], unconfirmed: ['lead'] }
     expect(sendOutcome(some, ['core', 'lead'])).toBe('some')
     expect(messageToast(some)).toEqual({ title: 'Sent to 1 of 2', description: 'Sent to core. Sent, not yet confirmed: lead.', color: 'warning' })
-    // A write that failed is the server's not running.
-    expect(messageToast({ sent: [], skipped: [{ member: 'lead', reason: 'not_running' }] })).toEqual({ title: 'Not sent', description: 'Skipped lead (not running).', color: 'error' })
+    // All on their way: handed over, the field cleared (a second Send would give it twice), never said sent.
+    const waiting = { sent: [], skipped: [], unconfirmed: ['core', 'lead'] }
+    expect(sendOutcome(waiting, ['core', 'lead'])).toBe('some')
+    expect(messageToast(waiting)).toEqual({ title: 'Sent, not yet confirmed.', description: 'Sent, not yet confirmed: core, lead.', color: 'warning' })
+    // Handed to nobody (each skipped, a write that failed among them): the line stays in the field.
+    const nobody = { sent: [], skipped: [{ member: 'lead', reason: 'not_running' as const }, { member: 'core', reason: 'in_turn' as const }] }
+    expect(sendOutcome(nobody, ['core', 'lead'])).toBe('none')
+    expect(messageToast(nobody)).toEqual({ title: 'Not sent', description: 'Skipped lead (not running), core (in a turn).', color: 'error' })
   })
 })
 

@@ -275,6 +275,8 @@ export function answerOf(e: Pick<TranscriptEntry, 'answers'>, typed: (question: 
 export const CONDUCTOR_SIGNATURE = 'Conductor'
 /** The label after a person's name on a line Conductor passed on for them. */
 export const THROUGH_CONDUCTOR = 'through Conductor'
+/** A person with no name left once cleaned (internal/session: GuestName, CleanName's fall-back). */
+export const GUEST_NAME = 'guest'
 
 /**
  * A message's signature as the chat draws it: a person's name, drawn as text in a direction isolate of its own, and Conductor's label,
@@ -289,14 +291,27 @@ export interface PromptSignature {
  * Who a message is signed by, under its bubble (UX3 R7): a person's own line (`by` `person`) by their name alone; a line Conductor
  * wrote for the agent (`by` `conductor`) by Conductor's label, or, when the server says the name is a person's whose words it carries
  * (`byPerson`: a line from a run's message bar, a people's chat's message sent on, a decision's answer), by that name followed by the
- * label `through Conductor`. What Conductor vouches for is the label, never a name: a person called `Conductor` is a name. An entry of
+ * label `through Conductor`, whatever is left of the name (`guest` for none). What Conductor vouches for is the label, never a name: a
+ * person called `Conductor` is a name. An entry of
  * an older server, which has no `byPerson`, is signed by Conductor's label; one that says neither `by`, by nobody (null).
  */
 export function promptSigner(e: Pick<TranscriptEntry, 'by' | 'byName' | 'byPerson'>): PromptSignature | null {
   if (e.by === 'person') return e.byName ? { name: e.byName } : null
   if (e.by !== 'conductor') return null
-  const name = (e.byName ?? '').trim()
-  return e.byPerson === true && name !== '' ? { name, label: THROUGH_CONDUCTOR } : { label: CONDUCTOR_SIGNATURE }
+  // `byPerson` alone chooses the label: a person's words are never signed as Conductor's own, a name left empty is a guest's.
+  if (e.byPerson === true) return { name: (e.byName ?? '').trim() || GUEST_NAME, label: THROUGH_CONDUCTOR }
+  return { label: CONDUCTOR_SIGNATURE }
+}
+
+/**
+ * What a chat's open permission card offers its viewer: `buttons` on the operator's own page (its connection the operator's: `answerer`);
+ * `elsewhere` on a tile of the operator's own page, which takes no answer and is answered where it opens (`Open it to answer`), with no
+ * line; `operator-only` to a viewer who cannot answer anywhere (a link's page, a read-only view), told so.
+ */
+export function permissionFoot(v: { tile: boolean; readOnly: boolean; answerer: boolean }): 'buttons' | 'elsewhere' | 'operator-only' {
+  if (!v.answerer) return 'operator-only'
+  if (v.tile) return 'elsewhere'
+  return v.readOnly ? 'operator-only' : 'buttons'
 }
 
 /** A message written to the agent that it has not acknowledged (design 13); a run's broadcast says such a line so too. */

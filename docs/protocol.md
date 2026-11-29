@@ -9614,10 +9614,12 @@ link, and the author of a people's chat's message sent on to the agent,
 in the session's chat or the run's, whoever sent it on (the connection
 that sent it on authorises and withdraws it, and is not named). Every other `conductor` prompt (a crew's prompt, a task's line, a
 handoff, a reminder, a launch's first message) has none, whatever its
-`byName` (`crew`, `launch`). The page signs a `conductor` prompt with
-the name, as text in a direction isolate of its own, followed by its own
-`through Conductor` badge when `byPerson` is set and its name is not
-empty, and with its own `Conductor` badge otherwise; a `person` prompt
+`byName` (`crew`, `launch`). A `byPerson` prompt always has a name: one
+that leaves nothing once cleaned is `guest`, as a nameless viewer is. The
+page signs a `conductor` prompt with the name, as text in a direction
+isolate of its own, followed by its own `through Conductor` badge when
+`byPerson` is set (`guest` for a name an older owner left empty), and
+with its own `Conductor` badge otherwise; a `person` prompt
 with the name alone; never a name as a badge. A name (`byName`, a
 viewer's, a chat's sender's) is cleaned of the invisible format
 characters it has no use for: those that override, embed or isolate a

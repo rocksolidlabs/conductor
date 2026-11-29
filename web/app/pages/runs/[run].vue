@@ -712,6 +712,7 @@ palette.registerPage(() => {
         <RunWall
           v-else
           ref="wall"
+          operator
           :tiles="tiles"
           :run="run"
           :run-id="runId"

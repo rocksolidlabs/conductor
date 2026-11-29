@@ -826,6 +826,12 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 		q.byName = sub.By.answerer()
 		shownName = oneLine(nameWords(q.byName), maxPromptName)
 	}
+	if sub.ByPerson && q.by == "conductor" && shownName == "" {
+		// A person's words with no name left once cleaned are a nameless
+		// person's, as everywhere else: never an entry that says byPerson
+		// with no name.
+		shownName = GuestName
+	}
 	if sub.Question != "" {
 		token, err := s.claimLocked(sub.Question, sub.Decision)
 		if err != nil {
