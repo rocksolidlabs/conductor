@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AgentInfo, CrewStart, SessionInfo } from '~/composables/useSessions'
-import { CREW_NAME_MAX, draftMember, manifestIds, memberNameFrom, moreOptionsLine, ownersFollowPeople, permissionItems, SETUP_WORDS, tasksFollowMembers, viewLinkHoursWords, type DraftCrew, type DraftMember, type DraftPerson } from '~/utils/crews'
+import { chatTermsSite, CREW_NAME_MAX, draftMember, manifestIds, memberNameFrom, MEMBERS_RUN_AS, membersRunAs, moreOptionsLine, ownersFollowPeople, permissionItems, SETUP_WORDS, tasksFollowMembers, viewLinkHoursWords, withMembersRunAs, type DraftCrew, type DraftMember, type DraftPerson } from '~/utils/crews'
 import { startSentence } from '~/utils/crewWords'
 import { withStart } from '~/utils/crewGraph'
 import { isActive } from '~/utils/attention'
@@ -83,6 +83,26 @@ const yoloItems = computed(() => permissionItems(!!props.yoloDefault))
 const yolo = computed({
   get: () => yoloChoice(crew.value.yolo),
   set: (c: YoloChoice) => (crew.value = { ...crew.value, yolo: yoloFromChoice(c) }),
+})
+
+// How the crew's members run: in their terminals, or as chats (design 14). Terminal by default; a launch fixes it on the run.
+const runAsItems = MEMBERS_RUN_AS.items.map((i) => ({ ...i }))
+const runAs = computed({
+  get: () => membersRunAs(crew.value),
+  set: (v: string) => {
+    if (v === 'chat' && runAs.value !== 'chat') void terms.ask(chatTermsSite(crew.value.members, props.agents))
+    crew.value = withMembersRunAs(crew.value, v)
+  },
+})
+// The note on the vendor's terms for Chat, the one a session's first press of Chat shows (useChatTerms): drawn once, under the choice,
+// the first time a person chooses Chat for a crew's members, until closed; marked shown once drawn.
+const terms = useChatTerms()
+const termsHost = computed(() => {
+  try {
+    return terms.note.value?.site ? new URL(terms.note.value.site).host : ''
+  } catch {
+    return ''
+  }
 })
 
 const viewLink = computed({
@@ -238,6 +258,11 @@ function refused(message: string) {
     <UFormField :label="SETUP_WORDS.permissions" name="yolo" data-crew-yolo-field>
       <USelect v-model="yolo" :items="yoloItems" :aria-label="SETUP_WORDS.permissions" class="w-full" data-crew-yolo />
     </UFormField>
+
+    <UFormField :label="MEMBERS_RUN_AS.label" name="way">
+      <USelect v-model="runAs" :items="runAsItems" :aria-label="MEMBERS_RUN_AS.label" class="w-full sm:w-60" data-crew-way />
+    </UFormField>
+    <ChatNote v-if="terms.note.value && runAs === 'chat'" :site="terms.note.value.site" :host="termsHost" @vue:mounted="terms.drawn()" @dismiss="terms.dismiss()" />
 
     <!-- The options a crew rarely changes, folded; the line beside the toggle says what each is now. Yolo is not one of them. -->
     <UCollapsible v-model:open="moreOpen" :ui="{ content: 'pt-3' }">

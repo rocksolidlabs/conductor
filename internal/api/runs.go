@@ -43,6 +43,12 @@ const (
 	skipNotRunning = session.NotSentNotRunning
 	skipUnknown    = session.NotSentUnknown
 	skipNoEnter    = session.NotSentNoEnter
+	skipInTurn     = session.NotSentInTurn
+	// unconfirmed is no skip: a member whose line was queued or written and
+	// whose agent had not taken it by the broadcast's bound (a chat's
+	// acknowledgement, a terminal's program slow to read): listed in
+	// `unconfirmed`, neither sent nor skipped.
+	unconfirmed = "unconfirmed"
 )
 
 // broadcastTimeout bounds a broadcast's submissions, which go on when the
@@ -66,7 +72,7 @@ func (s *Server) Launch(ctx context.Context, spec crew.LaunchSpec) (*session.Loc
 	name, renamed := s.memberSessionName(spec)
 	req := createSessionRequest{AgentID: spec.AgentID, Name: name, Cwd: spec.Cwd, Args: spec.Args, Env: spec.Env, Yolo: &yolo, resume: spec.Resume, resumedFrom: spec.ResumedFrom,
 		renamed: renamed, runChat: room, reservation: spec.Reservation, inject: spec.Inject, allow: spec.Allow, agentSHA256: spec.AgentSHA256,
-		ctx: ctx, where: spec.Where, Model: spec.Model}
+		ctx: ctx, where: spec.Where, Model: spec.Model, memberWay: spec.Way}
 	// The member's binding (bindMembers'), which its session must get
 	// again; a member no launch bound (a run from before bindings) takes
 	// the tool's own login, as it did.
@@ -677,19 +683,30 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	wg.Wait()
-	sent, skipped := []string{}, []broadcastSkip{}
+	sent, skipped, waiting := []string{}, []broadcastSkip{}, []string{}
 	for i, name := range unique {
-		if reasons[i] == "" {
+		switch reasons[i] {
+		case "":
 			sent = append(sent, name)
-		} else {
+		case unconfirmed:
+			waiting = append(waiting, name)
+		default:
 			skipped = append(skipped, broadcastSkip{Member: name, Reason: reasons[i]})
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sent": sent, "skipped": skipped})
+	reply := map[string]any{"sent": sent, "skipped": skipped}
+	if len(waiting) > 0 {
+		reply["unconfirmed"] = waiting
+	}
+	writeJSON(w, http.StatusOK, reply)
 }
 
 // broadcastTo submits line into the member of run with the given name, unless
-// its session waits on a prompt, and returns why it did not, or "".
+// its session waits on a prompt or its chat is in a turn, and returns why it
+// did not, or "". A line the session took to write later (ErrSubmitPending: a
+// chat queues it at once) is judged by how it ended (Finished), waited for
+// within ctx: written and taken, sent; failed, not running; still on its way
+// at ctx's end, or not acknowledged, unconfirmed.
 func (s *Server) broadcastTo(ctx context.Context, run crew.Run, name, line, byName string) string {
 	i := slices.IndexFunc(run.Members, func(m crew.MemberState) bool { return m.Name == name })
 	if i < 0 {
@@ -703,11 +720,41 @@ func (s *Server) broadcastTo(ctx context.Context, run crew.Run, name, line, byNa
 	if !ok {
 		return skipNotRunning
 	}
-	res, err := local.Submit(ctx, session.Submission{Text: line, ByName: byName, UnlessWaiting: true})
+	type ending struct {
+		res session.SubmitResult
+		err error
+	}
+	ended := make(chan ending, 1)
+	finished := func(res session.SubmitResult, err error) { ended <- ending{res, err} }
+	// The run's line (Submission.RunDelivered): the route admits the admin
+	// principal alone (launching), the authority that answers a chat's
+	// permission questions; never a Brakeman turn's.
+	res, err := local.Submit(ctx, session.Submission{Text: line, ByName: byName, UnlessWaiting: true, RunDelivered: run.Class != crew.ClassBrakeman, ByPerson: true, Finished: finished})
+	if errors.Is(err, session.ErrSubmitPending) {
+		select {
+		case e := <-ended:
+			res, err = e.res, e.err
+		case <-ctx.Done():
+			return unconfirmed
+		}
+		switch {
+		case err == nil && res.Entered:
+			// Taken: a chat's acknowledgement, a terminal's Enter.
+			return ""
+		case errors.Is(err, session.ErrUnconfirmed) || res.Unconfirmed:
+			return unconfirmed
+		case res.Typed:
+			// A terminal's text in, its Enter left out.
+			return skipNoEnter
+		}
+		// Its write failed, or the session ended or moved before it: never
+		// typed, never said sent.
+		if err != nil && !errors.Is(err, session.ErrSessionEnded) {
+			s.log.Warn("broadcast: a member's line was not written", "run", run.ID, "member", name, "err", err)
+		}
+		return skipNotRunning
+	}
 	switch {
-	case errors.Is(err, session.ErrSubmitPending):
-		// Accepted: entered as the member's program reads.
-		return ""
 	case err != nil && !res.Typed:
 		// It ended, or the write failed as its process went.
 		if !errors.Is(err, session.ErrSessionEnded) {
@@ -717,6 +764,8 @@ func (s *Server) broadcastTo(ctx context.Context, run crew.Run, name, line, byNa
 	case err != nil:
 		s.log.Warn("broadcast: typed into a member without its Enter", "run", run.ID, "member", name, "err", err)
 		return skipNoEnter
+	case !res.Typed && res.InTurn:
+		return skipInTurn
 	case !res.Typed:
 		return skipNeedsInput
 	case !res.Entered:

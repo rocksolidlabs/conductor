@@ -128,6 +128,11 @@ type TranscriptEntry struct {
 	// Expanded says the prompt went without the as-written mark, for the
 	// agent's own program to expand (I19): the operator's own typed line.
 	Expanded bool `json:"expanded,omitempty"`
+	// ByPerson, on a prompt Conductor wrote (By "conductor"), says ByName
+	// is the person whose words it carries (Submission.ByPerson): the page
+	// signs it "<name>, through Conductor", and every other prompt of
+	// Conductor's "Conductor", whatever its name.
+	ByPerson bool `json:"byPerson,omitempty"`
 
 	// A tool step, and a permission request: the tool's name (for a file,
 	// the ref of the step that changed it), a summary, the input's size and

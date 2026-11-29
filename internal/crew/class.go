@@ -80,6 +80,15 @@ func (o LaunchOpts) check() error {
 	return nil
 }
 
+// delivers says the lines r delivers to its members as part of its own
+// working carry the run's mark (session.Submission.RunDelivered): a
+// member's prompt, a task's line, a handoff and a message, a decision's
+// line, the reminder. Every run's do but a Brakeman turn's: in a member's
+// chat, a skill call in a turn of such lines is put to the operator, where
+// a Brakeman turn's is refused without a question. class is fixed when the
+// run is made: read with no lock.
+func (r *run) delivers() bool { return r.class != ClassBrakeman }
+
 // runsCap is how many runs of class the engine keeps.
 func runsCap(class string) int {
 	if class == ClassBrakeman {

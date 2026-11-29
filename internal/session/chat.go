@@ -44,6 +44,7 @@ const (
 	NotSentNotRunning = "not_running" // it is not running: no session yet, its prompt not typed yet, or ended
 	NotSentUnknown    = "unknown"     // no member of the run has the name
 	NotSentNoEnter    = "no_enter"    // typed, but a prompt came up before its Enter: the line waits in its input
+	NotSentInTurn     = "in_turn"     // its chat is in a turn, or lines wait before it: nothing is queued behind them
 )
 
 // ErrNotSent is a run chat's send that was not typed into the member it
@@ -544,7 +545,9 @@ func (s *Local) ChatSend(ctx context.Context, sub *Subscription, send proto.Chat
 		if send.To == "" {
 			return ErrChatBadScope
 		}
-		if err := room.sendTo(ctx, send.To, AgentText(ref), sub.Name, sub); err != nil {
+		// For its author, whoever sends it on: the sender's connection
+		// authorises and withdraws it (From), and nothing else.
+		if err := room.sendTo(ctx, send.To, AgentText(ref), ref.By.Name, sub); err != nil {
 			return err
 		}
 		room.post(ChatMessage{ID: NewID(), At: time.Now().UTC(), Scope: proto.ChatScopeRun, Kind: proto.ChatKindSentToAgent, By: chatBy(sub), Ref: ref.ID, To: send.To})
@@ -562,7 +565,7 @@ func (s *Local) ChatSend(ctx context.Context, sub *Subscription, send proto.Chat
 	if ref.By.ID != sub.ID {
 		// A message someone else wrote goes for its author, its sender
 		// the connection whose request it is: never the sender's own line.
-		line = Submission{Text: AgentText(ref), ByName: ref.By.Name, From: sub}
+		line = Submission{Text: AgentText(ref), ByName: ref.By.Name, From: sub, ByPerson: true}
 	}
 	res, err := s.Submit(ctx, line)
 	if err != nil && !errors.Is(err, ErrSubmitPending) {
@@ -808,7 +811,7 @@ func (r *ChatRoom) sendTo(ctx context.Context, name, text, byName string, from *
 	if r.running != nil && !r.running(name) {
 		return ErrNotSent{NotSentNotRunning}
 	}
-	res, err := l.Submit(ctx, Submission{Text: text, ByName: byName, From: from, UnlessWaiting: true})
+	res, err := l.Submit(ctx, Submission{Text: text, ByName: byName, From: from, UnlessWaiting: true, ByPerson: true})
 	switch {
 	case errors.Is(err, ErrRevoked):
 		// Withdrawn for the sender's link, its text typed or not: why.
@@ -820,6 +823,8 @@ func (r *ChatRoom) sendTo(ctx context.Context, name, text, byName string, from *
 		return ErrNotSent{NotSentNotRunning}
 	case err != nil:
 		return ErrNotSent{NotSentNoEnter}
+	case !res.Typed && res.InTurn:
+		return ErrNotSent{NotSentInTurn}
 	case !res.Typed:
 		return ErrNotSent{NotSentNeedsInput}
 	case !res.Entered:

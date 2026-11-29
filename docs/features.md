@@ -465,8 +465,11 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   member's way back, in place of Back to the list. On a very wide window the
   strip shares the session's header row (UX3 R12b).
 - **A member's Terminal | Chat** (UX3 R13). A crew's member shows the same
-  Terminal | Chat switch as any agent; its Chat side is dimmed and says "Crew
-  members run in their terminals." on hover, on focus and when pressed.
+  Terminal | Chat switch as any agent; the side it cannot take is dimmed and
+  says why on hover, on focus and when pressed: "This crew's members run in
+  their terminals.", "This crew's members run as Chat." (a Chat crew's
+  member in its chat) or "This member runs in its terminal." (a Chat crew's
+  member in its terminal), told by the run's way its session carries.
   Nothing is sent.
 - **A run link's member says Back to the crew in words** (UX3 R17): on a
   crew's run link (a guest's page) the member's way back reads "Back to the
@@ -571,8 +574,12 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   empties and reads "Sent to lead and core." for four seconds, then names who
   gets the next line again, and a screen reader hears it once. A line only
   some got keeps the toast that names who was skipped and why ("Sent to 1 of
-  2", "Skipped core (waiting on a prompt)."). One that reached nobody, or
-  failed, says "Not sent" and the line stays in the field. From 3,072 bytes
+  2", "Skipped core (waiting on a prompt)."). A line still on its way to a
+  member that runs as a chat, its agent not having taken it within the
+  send's 15 s, is said "Sent, not yet confirmed." for that member, never
+  sent; it was handed over, so it leaves the field as a line some got does.
+  One handed to nobody, or failed, says "Not sent" and the line stays in the
+  field. From 3,072 bytes
   the field counts them at its right end ("3,100 / 4,096"); past 4,096 the
   count is red and Send is off.
 - **The message bar's rest** (UX3 R23b, #1168). A double-click on a member's
@@ -890,13 +897,93 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   trial. Candidate, lane, selection and "Launch N candidates" stay; every
   route, field, event and code keeps its name.
 
+## A crew's members as chats (#1125; 2026-11-25)
+
+- **What a person chooses.** A crew's Setup says "Members run as:
+  Terminal | Chat", Terminal by default. The choice is the crew's `way`
+  (`"chat"`, absent for Terminal), fixed at each launch: the crew as
+  launched, which the ledger keeps with the run, carries it, so a
+  continued run keeps it. The launch sheet says "Members run as: Chat"
+  for a Chat crew, nothing for a Terminal one, and changes nothing; its
+  Yolo line is the six screens'. A plan does not carry a way yet: a run
+  from a ticket's plan, as an agent trial, runs its members in their
+  terminals, the run's log saying once "launched from a ticket's plan:
+  its members run in their terminals."; Dispatch's launch shows nothing
+  of the way.
+- **How a member comes to be a chat.** Every member starts in its
+  terminal, as every session does, and a person answers its folder's
+  trust there. Once its terminal shows the agent's own prompt by its
+  shape, with nothing typed into it, the engine moves it to a chat that
+  starts a new conversation, and sends its prompt there, once, taken at
+  the agent's acknowledgement. The move waits for that sign however long
+  a person takes; a dialog the catalog does not know (Claude Code's
+  question about a folder's tool servers) holds it until a person
+  answers it in the terminal. A member resumed on its conversation
+  moves to a chat on that conversation and is sent no prompt.
+- **What a member has in a chat.** Conductor's own tools only: no other
+  tool server, the folder's `.mcp.json` servers and the person's own
+  alike, and a member whose arguments name one stays in its terminal; the folder's instructions, rules, skills and hooks as its
+  terminal has them. A member that is not yolo is given no permission
+  mode of Conductor's: it takes the person's own default mode, else
+  Claude Code's for a chat (Manual), and asks the operator through the
+  permission question; its own reports, its task's result and its
+  handoff within its run never ask (Chat's own tools). A skill the member's
+  agent calls in a turn its crew's own line started (its prompt, a task's
+  line, a handoff, a decision's answer, the reminder, the run's message
+  bar) is asked of the operator by the skill's name, Allow once or Deny,
+  as in the operator's own turn; a turn with a line of anyone else's
+  (a link's, a relayed one) refuses it without a question. A crew that
+  needs a folder's tool servers runs
+  as Terminal.
+- **When a member stays in its terminal**, the run's log says why, after
+  the member's name and attempt: "in its terminal: this version of
+  Claude Code can only run in its terminal.", "… the run's Runtime has no
+  pipes." (a run a registered Runtime without pipes takes stays in that
+  Runtime), "… it was launched with an added folder.", "… its arguments
+  hold --.", "… its arguments hold `<flag>`." (a flag that changes the chat's tool
+  servers, settings, plugins, permission mode or prompts, allowed or
+  denied tools, folder, input or output, or conversation, in its launch's
+  arguments, its agent's command or protocol, or its session recipe's
+  start beside its one session id), "… Conductor cannot tell
+  when its agent's prompt shows." (an agent whose catalog entry gives no
+  prompt shape), "… a person typed in it first." (a line, or a person's
+  text typed into its terminal whatever it showed, came before the move;
+  a key that comes once the move has begun is refused), "… Claude Code
+  did not start a chat." (a chat that does not
+  start, or is not ready within 60 s: its terminal is started afresh on
+  a new conversation, its prompt typed there; both failing, the attempt
+  fails with both failures' words). The checks are made with the
+  terminal still running: a refusal never stops it. A member that moved
+  says "runs as a chat." ("runs as a chat, on its conversation." for a
+  resumed one).
+- **The limits.** A crew run resumed from its record alone (after the
+  server forgot it) runs its members in their terminals, the run's log
+  saying "resumed from its record: its members run in their terminals." Brakeman's turns run
+  in their terminals. A person's move of a crew member is refused ("A crew
+  member's way is its run's."): a member's page draws the switch as any
+  session's, the side it cannot take dimmed, and sends no press. A stop or a cancel during a member's move ends it at
+  once: nothing starts after it. A pause holds the run's scheduling and
+  leaves a member's move, as every running member, under way. The
+  transcript's notice at the move says "Runs as a chat for its run."
+- **By hand, not yet made** (the maintainers' record, with the real
+  agent): a live crew of the example crew with Claude Code members as
+  chats, one permission answered, the run to its end; a repository Claude
+  Code has not trusted, whose first attempt asks and later ones do not;
+  whether the question about a folder's tool servers is asked again in
+  each fresh attempt's worktree, and the whole frame while it shows;
+  whether an interactive start in a folder never trusted runs any of the
+  folder's hooks before its dialog is answered.
+
 ## Chat or terminal: a session run as a chat, and its permission question (#1088, row 7 #1110; 2026-11-25)
 
 A Claude Code session can run as a chat (`docs/plans/chat-or-terminal.md`,
 designs 11 and 12). Every session still starts in its terminal. In Chat the
 agent has Conductor's own tools. The person's own tool servers and a folder's
-stay with the session's terminal. A launch's own `--mcp-config` argument is
-kept for the chat, as its terminal had it.
+stay with the session's terminal, and a session launched with its own
+`--mcp-config`, or another flag that would change the chat's tool servers,
+settings or permissions, stays in its terminal. An agent of Claude Code's
+protocol is refused as it is saved when its protocol's arguments hold such
+a flag, or its session's start holds one beside its one `--session-id`.
 
 - **The switch.** The session's header has **Terminal | Chat** after its name
   (below `sm`, two items of More). Before the agent's first reply it says "Chat

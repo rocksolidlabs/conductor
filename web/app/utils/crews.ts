@@ -2,6 +2,7 @@ import type { AgentInfo, BroadcastResult, BroadcastSkipReason, CrewCheck, CrewIn
 import type { ActivityEntry } from './protocol'
 import { joinArgv, splitArgs } from './argv'
 import { isEnded } from './attention'
+import { UNCONFIRMED_LINE } from './transcript'
 import { EVENT_INFO, feedTime, markOf, type EventColor, type FeedEntry } from './events'
 
 /** What loading the example crews does, in the words every place that offers it says (the welcome, Crews, the palette's rows). */
@@ -26,6 +27,7 @@ export function toCrewInput(c: Omit<CrewInput, 'tasks' | 'manifest'> & { tasks?:
     yolo: c.yolo,
     members: c.members.map(toCrewMember),
   }
+  if (c.way === 'chat') out.way = 'chat'
   if (c.people?.length) out.people = c.people.map(toCrewPerson)
   if (c.tasks) out.tasks = plainTasks(c.tasks).map(toCrewTask)
   if (c.setup?.length) out.setup = c.setup.map(toCrewCheck)
@@ -1042,7 +1044,7 @@ export function changedBetween(before: CrewInput, after: CrewInput): string[] {
   if (a.name !== b.name) out.push('the name')
   if (a.goal !== b.goal) out.push('the goal')
   if (a.cwd !== b.cwd) out.push('the working directory')
-  if (a.where !== b.where || a.isolation !== b.isolation || a.openAfterLaunch !== b.openAfterLaunch || a.viewLinkTtlSeconds !== b.viewLinkTtlSeconds || a.yolo !== b.yolo) out.push('how each run starts')
+  if (a.where !== b.where || a.isolation !== b.isolation || a.openAfterLaunch !== b.openAfterLaunch || a.viewLinkTtlSeconds !== b.viewLinkTtlSeconds || a.yolo !== b.yolo || (a.way ?? '') !== (b.way ?? '')) out.push('how each run starts')
   out.push(...listChanges(a.members, b.members, (m) => m.name, 'member', 'members'))
   out.push(...listChanges(a.people, b.people, (p) => p.name, 'person', 'people'))
   const accepts = (c: CrewInput) => c.people?.find((p) => p.responsibilities?.includes('acceptance'))?.name
@@ -1212,6 +1214,7 @@ export function crewFeed(feed: readonly FeedEntry[], log: readonly ActivityEntry
 
 const SKIP_REASON: Record<BroadcastSkipReason, string> = {
   needs_input: 'waiting on a prompt',
+  in_turn: 'in a turn',
   not_running: 'not running',
   unknown: 'not a member',
   no_enter: 'typed, no Enter: a question came up',
@@ -1222,13 +1225,18 @@ export function skipWords(reason: string): string {
   return (SKIP_REASON as Record<string, string>)[reason] ?? reason
 }
 
-/** The toast after a broadcast: how many got the line, who, and who was skipped and why. */
+/**
+ * The toast after a broadcast: how many got the line, who, who was skipped and why, in the server's own reason, and whose line was not yet
+ * taken by the server's bound (`unconfirmed`: a chat's line still on its way, said in the words its transcript uses, never as sent).
+ */
 export function broadcastSummary(r: BroadcastResult): { title: string; description: string; color: 'success' | 'warning' | 'error' } {
-  const total = r.sent.length + r.skipped.length
+  const waiting = r.unconfirmed ?? []
+  const total = r.sent.length + r.skipped.length + waiting.length
   const parts: string[] = []
   if (r.sent.length) parts.push(`Sent to ${r.sent.join(', ')}.`)
+  if (waiting.length) parts.push(`${UNCONFIRMED_LINE.replace(/\.$/, '')}: ${waiting.join(', ')}.`)
   if (r.skipped.length) parts.push(`Skipped ${r.skipped.map((s) => `${s.member} (${SKIP_REASON[s.reason] ?? s.reason})`).join(', ')}.`)
-  const color = !r.skipped.length ? 'success' : r.sent.length ? 'warning' : 'error'
+  const color = !r.skipped.length && !waiting.length ? 'success' : r.sent.length || waiting.length ? 'warning' : 'error'
   return { title: `Sent to ${r.sent.length} of ${total}`, description: parts.join(' '), color }
 }
 
@@ -1303,18 +1311,20 @@ export function joinTileStatus(m: Pick<JoinRunMember, 'status'>, heard?: { statu
 
 /**
  * Where a member stands for the run's message bar: `ready`, it can get a line now (the server types only into a running member whose
- * session does not wait on a prompt), or why it cannot: it waits on a question (`waiting`), it `ended`, it is `starting` (its session
- * is up and its prompt not yet typed), or it has `not_started`.
+ * session does not wait on a prompt, and gives a chat a line only between its turns), or why it cannot: it waits on a question
+ * (`waiting`), its chat is in a turn (`in_turn`), it `ended`, it is `starting` (its session is up and its prompt not yet typed), or it
+ * has `not_started`.
  */
-export type RecipientState = 'ready' | 'waiting' | 'starting' | 'ended' | 'not_started'
+export type RecipientState = 'ready' | 'waiting' | 'in_turn' | 'starting' | 'ended' | 'not_started'
 
 /** A member's state for the message bar, from its run's record and its session as last read (a tile has one or both). */
-export function recipientState(member: Pick<RunMember, 'status' | 'needsInput'> | undefined, session: Pick<SessionInfo, 'status' | 'attention'> | undefined): RecipientState {
+export function recipientState(member: Pick<RunMember, 'status' | 'needsInput'> | undefined, session: Pick<SessionInfo, 'status' | 'attention' | 'way'> | undefined): RecipientState {
   if (member?.status === 'ended' || (session && isEnded(session.status))) return 'ended'
   if (session ? session.attention?.state === 'needs_input' : !!member?.needsInput) return 'waiting'
-  if (!member) return session?.status === 'starting' ? 'starting' : 'ready'
+  const ready = (): RecipientState => (session?.way === 'protocol' && session.attention?.state === 'working' ? 'in_turn' : 'ready')
+  if (!member) return session?.status === 'starting' ? 'starting' : ready()
   if (member.status === 'pending') return session ? 'starting' : 'not_started'
-  return member.status === 'running' ? 'ready' : 'starting'
+  return member.status === 'running' ? ready() : 'starting'
 }
 
 /** A member as the message bar weighs it, in the run's order. */
@@ -1353,6 +1363,7 @@ export const MESSAGE_ALL_TIP = 'Everyone who can get a line now'
 
 const CHIP_WHY: Record<Exclude<RecipientState, 'ready'>, { word: string; tip: (name: string) => string }> = {
   waiting: { word: 'answer it first', tip: (n) => `${n} waits on your answer. Press to see its question.` },
+  in_turn: { word: 'in a turn', tip: (n) => `${n} is in a turn.` },
   ended: { word: 'ended', tip: (n) => `${n} has ended.` },
   starting: { word: 'starting', tip: (n) => `${n} is starting.` },
   not_started: { word: 'not started', tip: (n) => `${n} has not started yet.` },
@@ -1393,14 +1404,15 @@ export function broadcastSelection(members: readonly BroadcastMember[], pick: Re
 
 /**
  * The pick after a press on a member's chip: it ticks or leaves out that member, starting from everyone who can get a line while
- * `All` is on. A pick that leaves nobody out who can get a line is `All` again (null). A chip that cannot be ticked changes nothing.
+ * `All` is on. The pick is the names the person ticked, always: it is never `All` again by itself, so a member that can get a line
+ * later (its turn ended, answered, started) joins only by the person's tick or a press of `All`. A chip that cannot be ticked changes
+ * nothing.
  */
 export function togglePick(members: readonly BroadcastMember[], pick: RecipientPick, name: string): RecipientPick {
   const ready = members.filter((m) => m.state === 'ready').map((m) => m.name)
   if (!ready.includes(name)) return pick
   const from = pick ?? ready
-  const next = from.includes(name) ? from.filter((n) => n !== name) : [...from, name]
-  return ready.every((n) => next.includes(n)) ? null : next
+  return from.includes(name) ? from.filter((n) => n !== name) : [...from, name]
 }
 
 /** The line's bound on the server, in bytes, and the length from which the bar shows its count. */
@@ -1413,12 +1425,14 @@ export function messageCount(bytes: number): string {
 }
 
 /**
- * What became of a line from the bar: `all` when every member it named got it, `some` when only some did, `none` when nobody did. Only
- * `all` is said in the bar alone (sentWords); the others are toasts (messageToast).
+ * What became of a line from the bar: `all` when every member it named took it, `some` when it was handed to some (taken, or still on
+ * its way: `unconfirmed`) and not taken by all, `none` when it was handed to nobody (every member skipped). Only `all` is said in the
+ * bar alone (sentWords); the others are toasts (messageToast). The bar keeps the line in its field for `none` alone.
  */
 export function sendOutcome(r: BroadcastResult, asked: readonly string[]): 'all' | 'some' | 'none' {
-  if (!r.sent.length) return 'none'
-  return !r.skipped.length && asked.every((n) => r.sent.includes(n)) ? 'all' : 'some'
+  // A line still on its way was handed over (queued for a chat, typed for a terminal): a second Send would give it twice.
+  if (!r.sent.length && !r.unconfirmed?.length) return 'none'
+  return !r.skipped.length && !r.unconfirmed?.length && asked.every((n) => r.sent.includes(n)) ? 'all' : 'some'
 }
 
 /** The bar's words after a line every member it named got: `Sent to lead and core.` */
@@ -1427,21 +1441,23 @@ export function sentWords(names: readonly string[]): string {
 }
 
 /**
- * The pick that gives the line to one member alone (a double-click on its chip); `All` (null) when it is the only one who can get a
- * line. A member that cannot get a line changes nothing.
+ * The pick that gives the line to one member alone (a double-click on its chip): that member, even when it is the only one who can get
+ * a line now, so that one whose turn ends, or that is answered, does not join. A member that cannot get a line changes nothing.
  */
 export function alonePick(members: readonly BroadcastMember[], pick: RecipientPick, name: string): RecipientPick {
   const ready = members.filter((m) => m.state === 'ready').map((m) => m.name)
   if (!ready.includes(name)) return pick
-  return ready.length === 1 ? null : [name]
+  return [name]
 }
 
 /**
- * The toast after a line from the bar: broadcastSummary's, but `Not sent` when nobody got the line (the line then stays in the field).
+ * The toast after a line from the bar: broadcastSummary's, but, when no member is known to have taken it, `Sent, not yet confirmed.`
+ * while it is on its way to one (handed over: the field is cleared), else `Not sent` (handed to nobody: the line stays in the field).
  */
 export function messageToast(r: BroadcastResult): { title: string; description: string; color: 'success' | 'warning' | 'error' } {
   const s = broadcastSummary(r)
-  return r.sent.length ? s : { ...s, title: 'Not sent' }
+  if (r.sent.length) return s
+  return { ...s, title: r.unconfirmed?.length ? UNCONFIRMED_LINE : 'Not sent' }
 }
 
 /**
@@ -1475,6 +1491,49 @@ export function permissionItems(serverDefault: boolean): Array<{ label: string; 
     { label: 'Off: members ask before acting', value: 'off' },
     { label: 'On: members act without asking', value: 'on' },
   ]
+}
+
+/**
+ * How a crew's members run (docs/plans/chat-or-terminal.md, design 14): "Members run as: Terminal | Chat", Terminal by default. A launch
+ * fixes it on the run; the launch sheet shows it for a Chat crew alone.
+ */
+export const MEMBERS_RUN_AS = {
+  label: 'Members run as',
+  items: [
+    { label: 'Terminal', value: 'terminal' },
+    { label: 'Chat', value: 'chat' },
+  ],
+} as const
+
+/**
+ * The agent's site the note on Chat's terms links to, for a crew's Setup: the one site of the members' agents that run as chats, or none
+ * where they have none, or several.
+ */
+export function chatTermsSite(members: ReadonlyArray<Pick<CrewMember, 'agentId'>>, agents: ReadonlyArray<Pick<AgentInfo, 'id' | 'site' | 'protocol'>>): string | undefined {
+  const sites = new Set<string>()
+  for (const m of members) {
+    const a = agents.find((x) => x.id === m.agentId)
+    if (a?.protocol && a.site?.startsWith('https://')) sites.add(a.site)
+  }
+  return sites.size === 1 ? [...sites][0] : undefined
+}
+
+/** The crew's "Members run as" choice: `chat` for a crew whose way is chat, else `terminal`. */
+export function membersRunAs(c: Pick<CrewInput, 'way'>): 'terminal' | 'chat' {
+  return c.way === 'chat' ? 'chat' : 'terminal'
+}
+
+/** c with its members run as `as`: a Terminal crew names no way, as every crew saved before the choice. */
+export function withMembersRunAs<C extends Pick<CrewInput, 'way'>>(c: C, as: string): C {
+  const out = { ...c }
+  if (as === 'chat') out.way = 'chat'
+  else delete out.way
+  return out
+}
+
+/** What the launch sheet says of a Chat crew's members: "Members run as: Chat" (it does not change it); nothing for a Terminal crew. */
+export function membersRunAsLine(way: string | undefined): string {
+  return way === 'chat' ? `${MEMBERS_RUN_AS.label}: Chat` : ''
 }
 
 /** A view link's hours as the Setup says them: 8 by default, else its own. */

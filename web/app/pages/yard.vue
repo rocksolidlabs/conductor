@@ -329,7 +329,7 @@ usePalette().registerPage(() => {
       <div v-else ref="grid" class="flex-1 min-h-0 p-3">
         <div v-if="!tiles.length" class="h-full flex items-center justify-center text-sm text-muted">Nothing matches this filter.</div>
         <div v-else class="grid h-full w-full gap-3" :style="gridStyle" data-yard-grid>
-          <SessionTile v-for="s in tiles" :key="s.id" :session="s" :create-transport="transportFor(s)" @select="focusSession(s)" />
+          <SessionTile v-for="s in tiles" :key="s.id" :session="s" :create-transport="transportFor(s)" operator @select="focusSession(s)" />
         </div>
       </div>
     </template>

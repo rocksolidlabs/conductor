@@ -2217,6 +2217,8 @@ export interface TranscriptEntry {
   final?: boolean
   /** A prompt sent without the as-written mark, for the agent to expand (I19): the operator's own typed line. */
   expanded?: boolean
+  /** A prompt Conductor wrote (`by` `conductor`) whose `byName` is the person whose words it carries: signed `<name>, through Conductor`. */
+  byPerson?: boolean
   /** A tool step, and a permission request. */
   tool?: string
   summary?: string

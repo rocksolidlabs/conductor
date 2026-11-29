@@ -49,9 +49,10 @@ export interface SessionInfo {
   /** The crew run the session is a member of; missing for a session launched on its own. */
   /**
    * The run the session is a member of. A Brakeman turn's member carries `brakeman`: the request it does, and whether its questions
-   * page no one (`quiet`, a background turn's), set from the session's creation.
+   * page no one (`quiet`, a background turn's), set from the session's creation. `way` is `chat` for a member of a run whose members run
+   * as chats, in its chat or back in its terminal, and absent for a member of any other run.
    */
-  crew?: { runId: string; crewId: string; member: string; brakeman?: { request: string; quiet: boolean }; task?: string; attempt?: number }
+  crew?: { runId: string; crewId: string; member: string; brakeman?: { request: string; quiet: boolean }; task?: string; attempt?: number; way?: 'chat' }
   attention?: Attention
   /**
    * The session's agent reports its turns: it has reported a working or a done of its own (its hooks, its window title, its program
@@ -433,15 +434,17 @@ export interface JoinInfo {
 }
 
 /**
- * Why a broadcast skipped a member: waiting on a prompt, not running (no session yet, its prompt not typed yet, or ended), not a member, or
+ * Why a broadcast skipped a member: waiting on a prompt, its chat in a turn (or lines waiting before it), not running (no session yet, its prompt not typed yet, or ended), not a member, or
  * typed without its Enter (a prompt came up during the pause before it; the line waits in the member's input).
  */
-export type BroadcastSkipReason = 'needs_input' | 'not_running' | 'unknown' | 'no_enter'
+export type BroadcastSkipReason = 'needs_input' | 'in_turn' | 'not_running' | 'unknown' | 'no_enter'
 
 /** Reply of POST /api/runs/{run}/broadcast, both lists in the order asked. */
 export interface BroadcastResult {
   sent: string[]
   skipped: { member: string; reason: BroadcastSkipReason }[]
+  /** Whose line was queued or written and not yet taken by the server's bound (a chat's acknowledgement): it may still arrive. */
+  unconfirmed?: string[]
 }
 
 /** When a crew member starts in a run. */
@@ -576,6 +579,8 @@ export interface CrewInfo {
   viewLinkTtlSeconds?: number
   /** Overrides the server's yolo default for the crew's runs: missing follows it. A launch fixes the choice on the run. */
   yolo?: boolean
+  /** How the crew's members run: `chat`, or missing for their terminals. A launch fixes it on the run (docs/plans/chat-or-terminal.md, design 14). */
+  way?: 'chat'
   /** At most 12. The whole crew is at most 1 MiB as its file. */
   members: CrewMember[]
   /** At most 12: the persons who own the crew's decisions and its tasks' outcomes; absent for a crew without. */

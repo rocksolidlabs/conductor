@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -988,5 +990,73 @@ func TestTheServersDeadlineEndsARefusedStartsStubbornShell(t *testing.T) {
 	}
 	if code, _ := shellAnswerOf(t, ask); code != http.StatusConflict {
 		t.Fatalf("the refused start: %d", code)
+	}
+}
+
+// A shell's end hands its viewer what the end owed it before it lets it go:
+// the status, then the session_ended error, then the close 4410. The
+// viewer's writer is held, from before the exit, until its subscription
+// has been closed, so the status is still queued behind a held write when
+// the end lets the viewer go: a shell retired at once would drop it every
+// run (#281).
+func TestASideShellsEndHandsItsViewerTheStatusBeforeTheClose(t *testing.T) {
+	e := newTestEnv(t, nil)
+	shellStub(t, e)
+	id := e.createSession("cat")
+	var armed atomic.Bool
+	gate, ended := make(chan struct{}), make(chan struct{})
+	var endOnce sync.Once
+	e.srv.shells.viewerWrite = func() {
+		if !armed.Load() {
+			return
+		}
+		select {
+		case <-gate:
+		case <-time.After(testWait): // a hang fails below, not here
+		}
+	}
+	e.srv.shells.viewerClosing = func() { endOnce.Do(func() { close(ended) }) }
+	e.startShell(t, id)
+	w := dialShell(t, e, id, adminToken)
+	w.hello(80, 24)
+	w.send(proto.Encode(proto.TypeInput, []byte("printf 'READY-%s\\n' NOW\n")))
+	w.shellPrinted(regexp.MustCompile(`READY-NOW`))
+	// From here every write waits: the exit's echo is held being written,
+	// and the end's status is queued behind it.
+	armed.Store(true)
+	w.send(proto.Encode(proto.TypeInput, []byte("exit\n")))
+	select {
+	case <-ended:
+	case <-time.After(testWait):
+		t.Fatal("the shell's end never closed its viewer")
+	}
+	close(gate)
+	var got []string
+	deadline := time.Now().Add(testWait)
+	for {
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		_, data, err := w.c.Read(ctx)
+		cancel()
+		if err != nil {
+			if c := websocket.CloseStatus(err); c != proto.CloseSessionEnded {
+				t.Fatalf("closed %d (%v) after %v, want %d", c, err, got, proto.CloseSessionEnded)
+			}
+			break
+		}
+		f, err := proto.Decode(data)
+		if err != nil || f.Type != proto.TypeControl {
+			continue
+		}
+		var m map[string]any
+		_ = json.Unmarshal(f.Payload, &m)
+		switch m["t"] {
+		case proto.CtlStatus:
+			got = append(got, "status "+m["status"].(string))
+		case proto.CtlError:
+			got = append(got, "error "+m["code"].(string))
+		}
+	}
+	if !slices.Equal(got, []string{"status " + string(session.StatusExited), "error " + proto.ErrCodeSessionEnded}) {
+		t.Fatalf("what the viewer was handed before the close: %v, want the status, then session_ended", got)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -288,8 +289,8 @@ func (s *Local) RequestPermission(ctx context.Context, a PermissionAsk, reply fu
 	var out applied
 	out.event = "permission"
 	if s.skillRefusedLocked(p, a.Tool) {
-		// A skill in a turn not all the operator's: refused, nothing put
-		// to anyone and no entry, the agent told why.
+		// A skill in a turn not all the operator's or the run's: refused,
+		// nothing put to anyone and no entry, the agent told why.
 		s.mu.Unlock()
 		deny(SkillOwnLineWords)
 		return
@@ -490,17 +491,44 @@ func operatorLine(sub Submission) bool {
 	return sub.From == nil && sub.By != nil && operatorAnswers(sub.By)
 }
 
+// runLine says a line not the operator's own is the run's: one the run
+// engine delivers to its member (Submission.RunDelivered), with no sender
+// and relaying nobody, written to a session that is a member of a run not
+// of Brakeman's class (member, runMemberLocked as the line is written). Any
+// other line not the operator's own is foreign.
+func runLine(sub Submission, member bool) bool {
+	return member && sub.RunDelivered && sub.By == nil && sub.From == nil
+}
+
+// runMemberLocked says the session is a member of a crew's run that is not
+// a Brakeman turn's: the one kind of session a line counts on as the run's
+// (runLine). The caller holds s.mu.
+func (s *Local) runMemberLocked() bool {
+	return s.info.Crew != nil && s.info.Crew.Brakeman == nil
+}
+
 // skillRefusedLocked says a call of tool is refused without a question: a
-// skill tool's, in a turn that is not the operator's own, which is a turn
-// with at least one line written since the last turn ended and every one
-// of them the operator's own (operatorLine). The caller holds s.mu.
+// skill tool's, in a turn with no line written since the last turn ended,
+// or with at least one that is neither the operator's own (operatorLine)
+// nor the run's (runLine). In a turn of lines all the operator's own or the
+// run's, the call is put to the operator as any other call is; it runs only
+// on their Allow once. The caller holds s.mu.
 func (s *Local) skillRefusedLocked(p *protocolWay, tool string) bool {
-	return skillTool(tool) && (p.turnLines == 0 || p.turnOthers > 0)
+	return skillTool(tool) && (p.turnLines == 0 || p.turnForeign > 0)
 }
 
 // maxOthersOnTheirWay bounds the lines not the operator's own that a way
-// keeps; past it, the next turn's end counts one more (othersLost).
+// keeps; past it, the next turn's end counts one more, as foreign
+// (othersLost).
 const maxOthersOnTheirWay = 256
+
+// keptLine is a line not the operator's own kept on its way: how it counts
+// at a turn's end (state), and its class, kept with it through every change
+// of its state: foreign, or the run's (runLine).
+type keptLine struct {
+	state   otherLine
+	foreign bool
+}
 
 // otherLine is how a line not the operator's own counts at a turn's end:
 // on its way (written, its taking not yet said by the agent: carried into
@@ -517,22 +545,27 @@ const (
 )
 
 // lineNote is what noteWrittenLocked counted for a line: the turn's lines
-// raised, its others too for a line not the operator's own, and either the
+// raised, its others too for a line not the operator's own, its foreign
+// too for one of those not the run's (or past the bound), and either the
 // entry kept on its way (by ref) or othersLost raised for it; turnEnds as
 // it was counted. A line that is then never written takes back exactly
 // that (unnoteLocked).
 type lineNote struct {
 	counted  bool
 	other    bool
+	foreign  bool
 	kept     string
 	lost     bool
 	turnEnds uint64
 }
 
 // noteWrittenLocked counts a line written for the turn it is written
-// into: one not the operator's own is kept on its way. It returns what it
-// counted. The caller holds s.mu.
-func (p *protocolWay) noteWrittenLocked(q *queuedMessage) lineNote {
+// into: one not the operator's own is kept on its way with its class, the
+// run's when it is a run's line written to a run's member (runLine, member
+// as runMemberLocked says), else foreign. One past the bound of kept lines
+// has no class kept, and counts as foreign. It returns what it counted. The
+// caller holds s.mu.
+func (p *protocolWay) noteWrittenLocked(q *queuedMessage, member bool) lineNote {
 	n := lineNote{counted: true, turnEnds: p.turnEnds}
 	p.turnLines++
 	if operatorLine(q.sub) {
@@ -540,16 +573,26 @@ func (p *protocolWay) noteWrittenLocked(q *queuedMessage) lineNote {
 	}
 	n.other = true
 	p.turnOthers++
+	n.foreign = !runLine(q.sub, member)
 	if len(p.othersOnTheirWay) >= maxOthersOnTheirWay {
 		p.othersLost++
-		n.lost = true
+		n.lost, n.foreign = true, true
+		p.turnForeign++
 		return n
 	}
-	if _, ok := p.othersOnTheirWay[q.msg.Ref]; ok {
-		// Kept already: nothing of it is this line's to take back.
+	if n.foreign {
+		p.turnForeign++
+	}
+	if k, ok := p.othersOnTheirWay[q.msg.Ref]; ok {
+		// Kept already: nothing of it is this line's to take back; a
+		// foreign line under its ref leaves it foreign.
+		if n.foreign && !k.foreign {
+			k.foreign = true
+			p.othersOnTheirWay[q.msg.Ref] = k
+		}
 		return n
 	}
-	p.othersOnTheirWay[q.msg.Ref] = otherOnItsWay
+	p.othersOnTheirWay[q.msg.Ref] = keptLine{state: otherOnItsWay, foreign: n.foreign}
 	n.kept = q.msg.Ref
 	return n
 }
@@ -593,6 +636,9 @@ func (p *protocolWay) unnoteLocked(n lineNote) {
 	if n.other && p.turnOthers > 0 {
 		p.turnOthers--
 	}
+	if n.foreign && p.turnForeign > 0 {
+		p.turnForeign--
+	}
 }
 
 // othersTakenLocked is the agent's word that it took the message ref, by
@@ -601,22 +647,24 @@ func (p *protocolWay) unnoteLocked(n lineNote) {
 // another, so either is carried once more; one said taken while no turn
 // runs opens the turn that counts it. The caller holds s.mu.
 func (p *protocolWay) othersTakenLocked(ref string, named bool) {
-	if _, ok := p.othersOnTheirWay[ref]; !ok {
+	k, ok := p.othersOnTheirWay[ref]
+	if !ok {
 		return
 	}
+	k.state = otherTaken
 	if p.inTurn || !named {
-		p.othersOnTheirWay[ref] = otherOnceMore
-		return
+		k.state = otherOnceMore
 	}
-	p.othersOnTheirWay[ref] = otherTaken
+	p.othersOnTheirWay[ref] = k
 }
 
 // othersOnceMoreLocked marks the line ref, whose taking can no longer be
 // said (its write failed, or the session no longer follows it), to be
 // carried once more and then let go. The caller holds s.mu.
 func (p *protocolWay) othersOnceMoreLocked(ref string) {
-	if st, ok := p.othersOnTheirWay[ref]; ok && st == otherOnItsWay {
-		p.othersOnTheirWay[ref] = otherOnceMore
+	if k, ok := p.othersOnTheirWay[ref]; ok && k.state == otherOnItsWay {
+		k.state = otherOnceMore
+		p.othersOnTheirWay[ref] = k
 	}
 }
 
@@ -625,45 +673,61 @@ func (p *protocolWay) othersOnceMoreLocked(ref string) {
 // first turn (the conversation it resumes may hold it), is let go at that
 // turn's end. The caller holds s.mu.
 func (p *protocolWay) othersToNewChildLocked() {
-	for ref := range p.othersOnTheirWay {
-		p.othersOnTheirWay[ref] = otherTaken
+	for ref, k := range p.othersOnTheirWay {
+		k.state = otherTaken
+		p.othersOnTheirWay[ref] = k
 	}
 }
 
 // turnCountsLocked begins a turn's count at a turn's end: every line not
 // the operator's own on its way, or to be carried once more, is carried
-// into it; one carried once more and one said taken are let go. The caller
+// into it under its class, and each past the bound (othersLost) as
+// foreign; one carried once more and one said taken are let go. The caller
 // holds s.mu.
 func (p *protocolWay) turnCountsLocked() {
-	n := p.othersLost
+	n, foreign := p.othersLost, p.othersLost
 	p.othersLost = 0
-	for ref, st := range p.othersOnTheirWay {
-		switch st {
+	for ref, k := range p.othersOnTheirWay {
+		switch k.state {
 		case otherOnItsWay:
-			n++
 		case otherOnceMore:
-			n++
 			delete(p.othersOnTheirWay, ref)
 		default:
 			delete(p.othersOnTheirWay, ref)
+			continue
+		}
+		n++
+		if k.foreign {
+			foreign++
 		}
 	}
-	p.turnLines, p.turnOthers = n, n
+	p.turnLines, p.turnOthers, p.turnForeign = n, n, foreign
+}
+
+// permissionQuestions are a permission question's plain words, by its
+// tool's kind ("" for any other tool's): what the attention says while it
+// shows (permissionWords).
+var permissionQuestions = map[string]string{
+	"skill":   "Run a skill?",
+	"command": "Run a command?",
+	"file":    "Change a file?",
+	"read":    "Read a file?",
+	"":        "Use a tool?",
 }
 
 // permissionWords is the question's plain words, by its tool's.
 func permissionWords(plain string) string {
-	switch plain {
-	case "skill":
-		return "Run a skill?"
-	case "command":
-		return "Run a command?"
-	case "file":
-		return "Change a file?"
-	case "read":
-		return "Read a file?"
+	if w, ok := permissionQuestions[plain]; ok {
+		return w
 	}
-	return "Use a tool?"
+	return permissionQuestions[""]
+}
+
+// PermissionQuestions are every plain words a chat's permission question
+// can be shown with (its attention's message, permissionWords), sorted: for
+// a reader that says each in words of its own (the run's log).
+func PermissionQuestions() []string {
+	return slices.Sorted(maps.Values(permissionQuestions))
 }
 
 // showPermissionsLocked has the attention show the oldest open request

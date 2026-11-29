@@ -40,6 +40,7 @@ export function entryValid(e: unknown): e is TranscriptEntry {
   if (!within(x.words, MAX_ENTRY_WORDS) || !within(x.why, MAX_ENTRY_WORDS) || !within(x.question, MAX_ENTRY_QUESTION)) return false
   if (x.byName !== undefined && (typeof x.byName !== 'string' || Array.from(x.byName).length > MAX_ENTRY_BY_NAME)) return false
   if (x.inputSha256 !== undefined && !/^[0-9a-f]{64}$/.test(x.inputSha256)) return false
+  if (x.byPerson !== undefined && typeof x.byPerson !== 'boolean') return false
   return bytes(JSON.stringify(x)) <= MAX_TRANSCRIPT_ENTRY
 }
 
@@ -270,10 +271,56 @@ export function answerOf(e: Pick<TranscriptEntry, 'answers'>, typed: (question: 
   return answerShown(e, e.answers ? typed(e.answers) || undefined : undefined)
 }
 
+/** The label Conductor signs its own lines with (UX3 R7), as the design signs a crew's prompt. */
+export const CONDUCTOR_SIGNATURE = 'Conductor'
+/** The label after a person's name on a line Conductor passed on for them. */
+export const THROUGH_CONDUCTOR = 'through Conductor'
+/** A person with no name left once cleaned (internal/session: GuestName, CleanName's fall-back). */
+export const GUEST_NAME = 'guest'
+
+/**
+ * A message's signature as the chat draws it: a person's name, drawn as text in a direction isolate of its own, and Conductor's label,
+ * drawn as the app's badge, in a form no name can take. One or both.
+ */
+export interface PromptSignature {
+  name?: string
+  label?: typeof CONDUCTOR_SIGNATURE | typeof THROUGH_CONDUCTOR
+}
+
+/**
+ * Who a message is signed by, under its bubble (UX3 R7): a person's own line (`by` `person`) by their name alone; a line Conductor
+ * wrote for the agent (`by` `conductor`) by Conductor's label, or, when the server says the name is a person's whose words it carries
+ * (`byPerson`: a line from a run's message bar, a people's chat's message sent on, a decision's answer), by that name followed by the
+ * label `through Conductor`, whatever is left of the name (`guest` for none). What Conductor vouches for is the label, never a name: a
+ * person called `Conductor` is a name. An entry of
+ * an older server, which has no `byPerson`, is signed by Conductor's label; one that says neither `by`, by nobody (null).
+ */
+export function promptSigner(e: Pick<TranscriptEntry, 'by' | 'byName' | 'byPerson'>): PromptSignature | null {
+  if (e.by === 'person') return e.byName ? { name: e.byName } : null
+  if (e.by !== 'conductor') return null
+  // `byPerson` alone chooses the label: a person's words are never signed as Conductor's own, a name left empty is a guest's.
+  if (e.byPerson === true) return { name: (e.byName ?? '').trim() || GUEST_NAME, label: THROUGH_CONDUCTOR }
+  return { label: CONDUCTOR_SIGNATURE }
+}
+
+/**
+ * What a chat's open permission card offers its viewer: `buttons` on the operator's own page (its connection the operator's: `answerer`);
+ * `elsewhere` on a tile of the operator's own page, which takes no answer and is answered where it opens (`Open it to answer`), with no
+ * line; `operator-only` to a viewer who cannot answer anywhere (a link's page, a read-only view), told so.
+ */
+export function permissionFoot(v: { tile: boolean; readOnly: boolean; answerer: boolean }): 'buttons' | 'elsewhere' | 'operator-only' {
+  if (!v.answerer) return 'operator-only'
+  if (v.tile) return 'elsewhere'
+  return v.readOnly ? 'operator-only' : 'buttons'
+}
+
+/** A message written to the agent that it has not acknowledged (design 13); a run's broadcast says such a line so too. */
+export const UNCONFIRMED_LINE = 'Sent, not yet confirmed.'
+
 /** The line under a message the agent has not taken yet (design 13): queued during a turn, or sent and not acknowledged. */
 export function promptLine(e: TranscriptEntry): string {
   if (e.state === 'queued') return 'Sends when the turn ends.'
-  if (e.state === 'unconfirmed') return 'Sent, not yet confirmed.'
+  if (e.state === 'unconfirmed') return UNCONFIRMED_LINE
   return ''
 }
 

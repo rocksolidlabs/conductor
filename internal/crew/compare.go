@@ -148,9 +148,14 @@ func (r *run) laneOf(m *member) string {
 // session): in a comparison's run, it carries the member's lane (laneOf),
 // decided here, once, as the session is launched, so the session holds it
 // from its creation (session.CrewRef.Lane). r.lanes and r.plan are set as
-// the run is made and never changed, so no lock is needed.
+// the run is made and never changed, so no lock is needed. A Chat run's
+// reference says so (session.CrewRef.Way), Brakeman's turns aside, which
+// run in their terminals.
 func (r *run) crewRef(m *member, task string, n int) session.CrewRef {
 	ref := session.CrewRef{RunID: r.id, CrewID: r.crewID, Member: m.def.Name, Task: task, Attempt: n}
+	if r.way == WayChat && r.class != ClassBrakeman {
+		ref.Way = WayChat
+	}
 	if r.lanes != nil {
 		ref.Lane = &session.LaneMark{Candidate: r.laneOf(m)}
 	}

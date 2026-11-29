@@ -184,6 +184,15 @@ type Submission struct {
 	// result (Entered, or typed without its Enter) and the error that
 	// ended it, if any.
 	Finished func(SubmitResult, error)
+	// Turn, when set, is told of the agent's turn the line went into, in a
+	// chat: its start (ended false) and its end (ended true, kind KindDone
+	// or KindInterrupted), each once, outside the session's lock. The turn
+	// is the one after those under way when the line was written, or the
+	// one under way when the agent named the line it took; a turn that
+	// began before the line was written is another's, and is not told. A
+	// line never written (withdrawn, the session ended) is told nothing,
+	// nor is one whose session ends before its turn does.
+	Turn func(ended bool, kind string)
 	// Question, when set, makes the line a reply to the question of that id
 	// (Attention.ID, as the person was shown it): it is typed only while
 	// that question is the one shown, nobody is answering it and nobody
@@ -257,6 +266,33 @@ type Submission struct {
 	// refused (ErrNoExpand), nothing written. Read in submitProtocol and,
 	// for the terminal's refusal, in Submit (expand_walk_test.go).
 	Expand bool
+	// RunDelivered says the line is one a crew's run delivers to its member
+	// as part of the run's own working: the member's prompt, a task's line,
+	// a handoff from another member or a managed run's message, a
+	// decision's answer and what goes with it, the reminder, and the
+	// operator's line from the run's message bar (a route only the admin
+	// principal reaches). Only the call sites for those lines set it
+	// (internal/crew, the broadcast route in internal/api), never from the line's
+	// text, a display name or anything a request's body holds, and never
+	// for a run of Brakeman's class. Such a line can carry words that are
+	// neither the operator's nor the crew's author's (another member's
+	// agent wrote a handoff, a person who may answer the run's decisions
+	// wrote an answer); so, in a chat, a skill call in a turn of such lines
+	// is put to the operator, by the skill's name, where a turn with any
+	// other line not the operator's own refuses it without a question
+	// (skillRefusedLocked). It counts only with no sender (By nil) and
+	// relaying nobody (From nil), on a session that is a member of a run
+	// that is not Brakeman's (runMemberLocked); everywhere else the line
+	// counts as any other line not the operator's own.
+	RunDelivered bool
+	// ByPerson says ByName is the display name of the person whose words
+	// the line carries (the run's message bar's sender, a decision's
+	// answerer), not a label of Conductor's own ("crew", "launch"): the
+	// chat's prompt entry says so (TranscriptEntry.ByPerson), and the page
+	// signs the line "<name>, through Conductor" by it, never by the name.
+	// Only the call sites whose name is a person's set it; it says nothing
+	// of who may answer anything.
+	ByPerson bool
 }
 
 // promptOnly reports whether sub is typed only at the agent's prompt: its
@@ -438,6 +474,10 @@ type SubmitResult struct {
 	// (ErrLineStranded) but for a first message; with nothing typed, a line
 	// with UnlessWaiting was held back.
 	NotAtPrompt bool
+	// InTurn is set when, with UnlessWaiting, nothing was queued on a chat
+	// because its turn is under way or lines wait before it, no question
+	// showing: the skip's reason is the turn (NotSentInTurn), not a prompt.
+	InTurn bool
 	// landed, when set, is the Enter's write begun and not finished when
 	// its time ran out: the program has not taken it yet, and it gives the
 	// write's result once it has (landEnter).
@@ -676,6 +716,11 @@ func (s *Local) Submit(ctx context.Context, sub Submission) (SubmitResult, error
 				}
 			}
 		}
+		// Any submission's text written: a crew member's move to its chat
+		// is refused from now on (MoveFresh). Set as the write is asked,
+		// before the writer's guards: a line refused there counts too, the
+		// safer mistake.
+		s.submitted.Store(true)
 		landed, err := s.writeProc(ctx, []byte(data), textWait)
 		if errors.Is(err, errWaiting) {
 			return res, nil

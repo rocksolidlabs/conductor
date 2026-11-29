@@ -3,6 +3,7 @@ package session
 import (
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
 )
@@ -222,14 +223,40 @@ type Attention struct {
 // copy keeps it through a done as the host's session does.
 func (a Attention) Asked() bool { return a.ask }
 
-// CleanName normalises a display name from a client: oneLine at
-// proto.MaxNameLen runes (control characters dropped, surrounding space
-// trimmed), and "guest" when nothing is left.
+// GuestName is the name of a person whose name leaves nothing once cleaned.
+const GuestName = "guest"
+
+// CleanName normalises a display name from a client: its invisible format
+// characters dropped (nameWords), oneLine at proto.MaxNameLen runes (control
+// characters dropped, surrounding space trimmed), and GuestName when nothing
+// is left.
 func CleanName(s string) string {
-	if out := oneLine(s, proto.MaxNameLen); out != "" {
+	if out := oneLine(nameWords(s), proto.MaxNameLen); out != "" {
 		return out
 	}
-	return "guest"
+	return GuestName
+}
+
+// nameWords drops from a name the invisible format characters (Unicode's
+// Cf) a name has no use for: those that override, embed or isolate a
+// direction (U+202A to U+202E, U+2066 to U+2069) and the marks of one
+// (U+200E, U+200F, U+061C), which can turn what is drawn after a name
+// around; the zero-width space and the byte order mark (U+200B, U+FEFF); the
+// word joiner and the invisible operators (U+2060 to U+2064); the soft hyphen
+// (U+00AD); the tag characters; and the rest of Cf. It keeps U+200C ZERO
+// WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER: Persian, Arabic and the
+// Indic scripts need them to part or join letters as a name is written, and
+// emoji sequences to join their parts.
+func nameWords(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\u200c' || r == '\u200d' {
+			return r
+		}
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // MaxAttentionMessage bounds messages from any source.

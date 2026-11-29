@@ -27,6 +27,8 @@ const props = defineProps<{
   /** The member whose start the page has asked for, '' for none: its Start now spins. */
   starting: string
   createTransport: (s: SessionInfo) => () => TerminalTransport
+  /** createTransport's connections are made with the workbench token: the operator's own (a chat tile's permission card, SessionTile). */
+  operator?: boolean
   /** Whether the page may answer a question line (useRunChatAnswer): a tile offers its choices only then. */
   answerable: (line: ChatMessage) => boolean
   answer: (line: ChatMessage, index: number) => Promise<void>
@@ -212,6 +214,7 @@ function small(i: number) {
           :create-transport="props.createTransport(t.session)"
           :receiving="!!props.receiving?.includes(t.name)"
           resume-word
+          :operator="props.operator"
           :data-member="t.name"
           @select="emit('open', t.session.id)"
           @digit="digit(t, $event)"

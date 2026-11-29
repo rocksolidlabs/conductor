@@ -28,8 +28,13 @@ const props = withDefaults(
     answer: (a: Omit<PermissionAnswer, 't' | 'reqId'>) => Promise<boolean>
     /** Rises with each welcome of the connection: an open question whose read failed reads again. */
     epoch?: number
+    /**
+     * A tile of the operator's own page (its connection the operator's, the tile itself taking no answer): the request is answered where
+     * the tile opens (`Open it to answer`), so no line says this viewer cannot answer.
+     */
+    answersElsewhere?: boolean
   }>(),
-  { epoch: 0 },
+  { epoch: 0, answersElsewhere: false },
 )
 
 const open = computed(() => props.entry.state === 'open')
@@ -247,7 +252,8 @@ async function send(choice: 'allow_once' | 'deny') {
         </div>
         <p v-if="waiting" class="text-xs text-muted" data-permission-waiting-line>{{ waiting }}</p>
       </template>
-      <p v-else class="text-xs text-muted" data-permission-operator-only>Only the person who runs this server can answer.</p>
+      <!-- A viewer who cannot answer anywhere (a link's page) is told so; the operator's own tile is answered where it opens. -->
+      <p v-else-if="!answersElsewhere" class="text-xs text-muted" data-permission-operator-only>Only the person who runs this server can answer.</p>
     </template>
     <p v-else class="text-xs text-muted" data-permission-end>{{ end }}</p>
     <p v-if="said" class="text-xs text-error" role="status" data-permission-said>{{ said }}</p>

@@ -101,7 +101,7 @@ export interface Session {
   cols?: number
   /** How many viewers are attached. */
   viewers?: number
-  crew?: { runId: string; crewId: string; member: string }
+  crew?: { runId: string; crewId: string; member: string; way?: 'chat' }
   /** `id` names the question (a reply to it names it). */
   attention?: { state: string; message?: string; source?: string; kind?: string; options?: Array<{ label: string; input: string }>; id?: string; answered?: string; plan?: string; decision?: string }
   /** Who answered the last prompt, and its words. */

@@ -53,7 +53,9 @@ func (s *Local) chatChoice(ctx context.Context, who typist, question string, dat
 			words <- w
 		}}
 	if who.actor {
-		sub.ByName = who.name
+		// An actor's name is the person's who answers through Conductor
+		// (a decision link's, a provider's, one through the host link).
+		sub.ByName, sub.ByPerson = who.name, true
 	} else {
 		sub.By = who.sub
 	}

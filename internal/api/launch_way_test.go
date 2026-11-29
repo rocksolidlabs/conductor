@@ -71,6 +71,10 @@ func TestLaunchAsChatRefusals(t *testing.T) {
 		{"not a string", map[string]any{"way": 1}, http.StatusBadRequest, "invalid_request", ""},
 		{"an added folder", map[string]any{"way": "protocol", "args": []string{"--add-dir=" + t.TempDir()}}, http.StatusConflict, "move_refused", agentproto.AddedFolderWords},
 		{"a flag of the chat's own", map[string]any{"way": "protocol", "args": []string{"--verbose"}}, http.StatusConflict, "move_refused", agentproto.OwnFlagWords("--verbose")},
+		{"a tool-server file", map[string]any{"way": "protocol", "args": []string{"--mcp-config", "/elsewhere.json"}}, http.StatusConflict, "move_refused", agentproto.OwnFlagWords("--mcp-config")},
+		{"a tool-server file in one word", map[string]any{"way": "protocol", "args": []string{"--mcp-config=/elsewhere.json"}}, http.StatusConflict, "move_refused", agentproto.OwnFlagWords("--mcp-config")},
+		{"a permission mode", map[string]any{"way": "protocol", "args": []string{"--permission-mode", "acceptEdits"}}, http.StatusConflict, "move_refused", agentproto.OwnFlagWords("--permission-mode")},
+		{"a worktree, short", map[string]any{"way": "protocol", "args": []string{"-w", "tree"}}, http.StatusConflict, "move_refused", agentproto.OwnFlagWords("-w")},
 		{"a lone --", map[string]any{"way": "protocol", "args": []string{"--", "fix the tests"}}, http.StatusConflict, "move_refused", agentproto.OptionsEndWords},
 	} {
 		code, out := c.launchAs(t, tc.body)
