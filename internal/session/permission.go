@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -703,19 +704,30 @@ func (p *protocolWay) turnCountsLocked() {
 	p.turnLines, p.turnOthers, p.turnForeign = n, n, foreign
 }
 
+// permissionQuestions are a permission question's plain words, by its
+// tool's kind ("" for any other tool's): what the attention says while it
+// shows (permissionWords).
+var permissionQuestions = map[string]string{
+	"skill":   "Run a skill?",
+	"command": "Run a command?",
+	"file":    "Change a file?",
+	"read":    "Read a file?",
+	"":        "Use a tool?",
+}
+
 // permissionWords is the question's plain words, by its tool's.
 func permissionWords(plain string) string {
-	switch plain {
-	case "skill":
-		return "Run a skill?"
-	case "command":
-		return "Run a command?"
-	case "file":
-		return "Change a file?"
-	case "read":
-		return "Read a file?"
+	if w, ok := permissionQuestions[plain]; ok {
+		return w
 	}
-	return "Use a tool?"
+	return permissionQuestions[""]
+}
+
+// PermissionQuestions are every plain words a chat's permission question
+// can be shown with (its attention's message, permissionWords), sorted: for
+// a reader that says each in words of its own (the run's log).
+func PermissionQuestions() []string {
+	return slices.Sorted(maps.Values(permissionQuestions))
 }
 
 // showPermissionsLocked has the attention show the oldest open request

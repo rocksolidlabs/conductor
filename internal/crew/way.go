@@ -199,8 +199,10 @@ func ranAsChat(rec Run) bool {
 }
 
 // permissionAsks is a chat's permission question in the run's log's
-// words, by the question's own (session.permissionWords).
+// words, by the question's own: one for each the session can ask
+// (session.PermissionQuestions).
 var permissionAsks = map[string]string{
+	"Run a skill?":   "asks to run a skill",
 	"Run a command?": "asks to run a command",
 	"Change a file?": "asks to change a file",
 	"Read a file?":   "asks to read a file",

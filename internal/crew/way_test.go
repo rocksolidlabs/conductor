@@ -807,3 +807,30 @@ func TestAnUnconfirmedPromptsTurnIsTakenOnce(t *testing.T) {
 	})
 }
 
+// Every question a chat's permission request can be shown with has words
+// of its own in the run's log, none falling to a tool's by omission, and
+// none of the log's words stands for a question the session does not ask.
+func TestEveryPermissionQuestionHasItsLogWords(t *testing.T) {
+	questions := session.PermissionQuestions()
+	if len(questions) == 0 {
+		t.Fatal("no questions")
+	}
+	seen := map[string]string{}
+	for _, q := range questions {
+		asks, ok := permissionAsks[q]
+		if !ok {
+			t.Errorf("the run's log has no words for %q", q)
+			continue
+		}
+		if other, dup := seen[asks]; dup {
+			t.Errorf("%q and %q both read %q", q, other, asks)
+		}
+		seen[asks] = q
+	}
+	if len(permissionAsks) != len(questions) {
+		t.Errorf("the log's words %v for the session's questions %v", permissionAsks, questions)
+	}
+	if permissionAsks["Run a skill?"] != "asks to run a skill" {
+		t.Errorf("a skill's question: %q", permissionAsks["Run a skill?"])
+	}
+}
