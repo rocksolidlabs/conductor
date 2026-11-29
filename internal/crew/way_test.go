@@ -647,3 +647,163 @@ func TestATurnThatEndsAtOnceCountsAsTheMembersDone(t *testing.T) {
 		stopRun(t, e, run.ID)
 	})
 }
+
+// unconfirmedLine waits until the session has marked its first line
+// unconfirmed: the acknowledgement's bound has passed.
+func unconfirmedLine(t *testing.T, l *session.Local) {
+	t.Helper()
+	waitTrue(t, "the prompt unconfirmed at its bound", func() bool {
+		entries, err := l.Transcript(0, 100)
+		if err != nil {
+			return false
+		}
+		for _, en := range entries {
+			if en.State == session.PromptUnconfirmed {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// A prompt its agent did not acknowledge within the bound is taken once its
+// agent reports a turn of its own, whenever that turn comes: before the
+// prompt's waiter has gone on, or after it waits for the turn and before
+// the member is marked prompted. What the turn's done owes is kept from the
+// prompt's submission and taken once: in a legacy run the member after it
+// starts, and a managed attempt gets its reminder. A stop in the middle
+// leaves nothing kept and takes nothing.
+func TestAnUnconfirmedPromptsTurnIsTakenOnce(t *testing.T) {
+	legacy := func(t *testing.T) (*Engine, *fakeLauncher, *Run) {
+		e, fl := readyEngine(t)
+		fl.acceptWait = time.Millisecond
+		c := testCrew(immediate("lead", "Plan it."), after("tests", "Test it.", "lead"))
+		c.Way = WayChat
+		run, err := e.Launch(t.Context(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e, fl, run
+	}
+	started := func(fl *fakeLauncher, name string) func() bool {
+		return func() bool {
+			fl.mu.Lock()
+			defer fl.mu.Unlock()
+			return fl.locals[name] != nil
+		}
+	}
+	wholeTurn := func(t *testing.T, fp *sessiontest.FakeProtocol) {
+		t.Helper()
+		if !fp.TurnStarted("") || !fp.TurnEnded("done", session.Usage{}) {
+			t.Fatal("the chat's output ended")
+		}
+	}
+	t.Run("a legacy run, the turn before the waiter goes on", func(t *testing.T) {
+		e, fl := readyEngine(t)
+		held, release := heldWaiter(t, e)
+		fl.acceptWait = time.Millisecond
+		c := testCrew(immediate("lead", "Plan it."), after("tests", "Test it.", "lead"))
+		c.Way = WayChat
+		run, err := e.Launch(t.Context(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fp, l := chatOf(t, fl, "lead")
+		sent(t, fp, 1)
+		within(t, "the prompt's waiter at its seam", held)
+		unconfirmedLine(t, l)
+		wholeTurn(t, fp)
+		release()
+		waitTrue(t, "tests started after lead's done", started(fl, "tests"))
+		stopRun(t, e, run.ID)
+	})
+	t.Run("a legacy run, the done before the prompted mark", func(t *testing.T) {
+		e, fl, run := legacy(t)
+		fp, _ := chatOf(t, fl, "lead")
+		sent(t, fp, 1)
+		// The waiter waits for a turn of the agent's own.
+		waitLogged(t, e, run.ID, "sent lead's prompt, and its agent did not confirm taking it", 1, 10*time.Second)
+		wholeTurn(t, fp)
+		waitTrue(t, "tests started after lead's done", started(fl, "tests"))
+		waitLogged(t, e, run.ID, "lead's agent works on its prompt", 1, 10*time.Second)
+		stopRun(t, e, run.ID)
+	})
+	managed := func(t *testing.T, hold bool) {
+		dir := newRepo(t)
+		e, fl, l := managedEngine(t)
+		fl.acceptWait = time.Millisecond
+		var held <-chan struct{}
+		release := func() {}
+		if hold {
+			held, release = heldWaiter(t, e)
+		}
+		run := launchManaged(t, e, chatCrew(dir, work("build", "lead")))
+		fp, local := chatOf(t, fl, attemptName("lead", "build", 1))
+		sent(t, fp, 1)
+		if hold {
+			within(t, "the prompt's waiter at its seam", held)
+			unconfirmedLine(t, local)
+		} else {
+			waitLogged(t, e, run.ID, "sent lead's prompt, and its agent did not confirm taking it", 1, 10*time.Second)
+		}
+		wholeTurn(t, fp)
+		release()
+		l.attemptRowIn(t, run.ID, "build", 1, ledger.AttemptRunning)
+		if got := sent(t, fp, 2); !strings.Contains(got[1].Text, "a done does not finish task") {
+			t.Fatalf("after the done the chat was sent %+v", got)
+		}
+		stopRun(t, e, run.ID)
+	}
+	t.Run("a managed attempt, the turn before the waiter goes on", func(t *testing.T) { managed(t, true) })
+	t.Run("a managed attempt, the done before the prompted mark", func(t *testing.T) { managed(t, false) })
+	t.Run("a stop in the middle", func(t *testing.T) {
+		e, fl := readyEngine(t)
+		held, release := heldWaiter(t, e)
+		fl.acceptWait = time.Millisecond
+		c := testCrew(immediate("lead", "Plan it."), after("tests", "Test it.", "lead"))
+		c.Way = WayChat
+		run, err := e.Launch(t.Context(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fp, l := chatOf(t, fl, "lead")
+		sent(t, fp, 1)
+		within(t, "the prompt's waiter at its seam", held)
+		unconfirmedLine(t, l)
+		wholeTurn(t, fp)
+		stopped := make(chan error, 1)
+		go func() { stopped <- e.Stop(context.Background(), run.ID) }()
+		waitTrue(t, "the run stopping", func() bool {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			r := e.runs[run.ID]
+			return r == nil || r.stopping
+		})
+		release()
+		select {
+		case err := <-stopped:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("the stop did not return")
+		}
+		waitTrue(t, "lead's prompt's watch ended", func() bool {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			return e.runs[run.ID] == nil || e.runs[run.ID].member("lead").watch == nil
+		})
+		e.mu.Lock()
+		if r := e.runs[run.ID]; r != nil {
+			if st := r.member("tests").state.Status; st != MemberPending {
+				e.mu.Unlock()
+				t.Fatalf("tests is %s after a stop", st)
+			}
+		}
+		e.mu.Unlock()
+		if started(fl, "tests")() {
+			t.Fatal("tests started after a stop")
+		}
+	})
+}
+

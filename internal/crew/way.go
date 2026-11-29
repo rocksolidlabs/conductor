@@ -168,33 +168,22 @@ const plannedTerminalWords = "launched from a ticket's plan: its members run in 
 // read), and its members run in their terminals.
 const recordTerminalWords = "resumed from its record: its members run in their terminals."
 
-// acceptedPrompt marks m, whose prompt its chat's agent acknowledged in the
-// session id, prompted and running, its attempt's acknowledgement noted
-// (attempt.acceptedAt, which keeps a done before the attempt is marked
-// running), and the run's log saying so: called as the acknowledgement is
-// told, before the chat's next event. An attempt closed meanwhile, or a
-// prompt whose start ended (ctx), marks nothing.
-func (e *Engine) acceptedPrompt(ctx context.Context, r *run, m *member, id string) {
+// acceptedPrompt takes the prompt w watches as taken, its chat's agent
+// having acknowledged it: m prompted and running, the run's log saying so,
+// and what w kept taken (tookPrompt). Called as the acknowledgement is
+// told, before the chat's next event. A prompt whose start ended (ctx), a
+// watch another prompt replaced, and an attempt closed meanwhile take
+// nothing.
+func (e *Engine) acceptedPrompt(ctx context.Context, r *run, m *member, w *promptWatch) {
 	e.mu.Lock()
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || m.watch != w || w.a != nil && !w.a.closedAt.IsZero() {
 		e.mu.Unlock()
 		return
 	}
-	if sm, ok := e.bySession.Load(id); ok {
-		if a := sm.(sessionMember).a; a != nil {
-			if !a.closedAt.IsZero() {
-				e.mu.Unlock()
-				return
-			}
-			if a.acceptedAt.IsZero() {
-				a.acceptedAt = time.Now().UTC()
-			}
-		}
-	}
-	m.markPrompted()
-	m.state.Status = MemberRunning
+	next := r.tookPrompt(m, w)
 	r.note(session.ActivityStatus, "sent %s's prompt", m.def.Name)
 	e.mu.Unlock()
+	e.startMembers(r, next)
 	m.poke()
 }
 
@@ -499,13 +488,28 @@ func (e *Engine) promptChat(ctx context.Context, r *run, m *member, local *sessi
 	}
 	sent := make(chan chatSent, 1)
 	id := local.Info().ID
+	// What its agent reports of its turns is kept from now on, before the
+	// prompt is handed over, until the prompt is known taken
+	// (promptwatch.go); the watch ends with the prompt unless taken.
+	e.mu.Lock()
+	var a *attempt
+	if sm, ok := e.bySession.Load(id); ok {
+		a = sm.(sessionMember).a
+	}
+	w := m.watchPrompt(id, a)
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		if !w.told {
+			m.endWatch(w)
+		}
+		e.mu.Unlock()
+	}()
 	_, err = local.Submit(ctx, session.Submission{Text: text, ByName: typedBy, RunDelivered: r.delivers(), Finished: func(res session.SubmitResult, err error) {
 		if res.Entered {
-			// Taken by its agent: marked prompted here, as the
-			// acknowledgement is told and before the chat's next event (its
-			// turn's start, its end), so that a turn that ends at once
-			// counts as a done of the member's.
-			e.acceptedPrompt(ctx, r, m, id)
+			// Taken by its agent: marked here, as the acknowledgement is
+			// told and before the chat's next event.
+			e.acceptedPrompt(ctx, r, m, w)
 		}
 		sent <- chatSent{res, err}
 	}})
@@ -535,10 +539,27 @@ func (e *Engine) promptChat(ctx context.Context, r *run, m *member, local *sessi
 		// Marked as it was told (acceptedPrompt).
 		return nil
 	case got.res.Unconfirmed:
-		took := make(chan struct{})
 		e.mu.Lock()
-		m.state.Unconfirmed, m.took = local.Info().ID, took
+		if err := ctx.Err(); err != nil {
+			// Stopped or cancelled as the word came: nothing kept is taken.
+			e.mu.Unlock()
+			return err
+		}
+		if m.watch != w {
+			// Another prompt's, or none: this one is no longer waited on.
+			e.mu.Unlock()
+			return context.Canceled
+		}
+		w.unconfirmed = true
+		m.state.Unconfirmed = id
 		r.note(session.ActivityError, "sent %s's prompt, and its agent did not confirm taking it: it is never sent again; look at its chat", name)
+		took := make(chan struct{})
+		if w.worked {
+			// Its agent reported a turn before the word: taken already.
+			close(took)
+		} else {
+			w.took = took
+		}
 		e.mu.Unlock()
 		select {
 		case <-took:
@@ -549,10 +570,18 @@ func (e *Engine) promptChat(ctx context.Context, r *run, m *member, local *sessi
 			return ctx.Err()
 		}
 		e.mu.Lock()
-		m.markPrompted()
-		m.state.Status = MemberRunning
+		if err := ctx.Err(); err != nil {
+			e.mu.Unlock()
+			return err
+		}
+		if m.watch != w || w.a != nil && !w.a.closedAt.IsZero() {
+			e.mu.Unlock()
+			return context.Canceled
+		}
+		next := r.tookPrompt(m, w)
 		r.note(session.ActivityStatus, "%s's agent works on its prompt", name)
 		e.mu.Unlock()
+		e.startMembers(r, next)
 		m.poke()
 		return nil
 	case errors.Is(got.err, session.ErrSessionEnded) || isClosed(local.Ended()):
@@ -560,16 +589,6 @@ func (e *Engine) promptChat(ctx context.Context, r *run, m *member, local *sessi
 		return nil
 	}
 	return fmt.Errorf("sending its prompt: %w", got.err)
-}
-
-// tookUnconfirmed marks that the agent of m's chat reported a turn of its
-// own after a prompt it did not confirm (promptChat). The caller holds
-// e.mu.
-func (m *member) tookUnconfirmed() {
-	if m.took != nil {
-		close(m.took)
-		m.took = nil
-	}
 }
 
 // inChat says l runs as a chat now.

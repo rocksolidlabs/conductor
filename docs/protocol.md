@@ -4626,7 +4626,7 @@ whose `message` is one of these:
 | resumed from its record | `status` | `resumed from its record: its members run in their terminals.` for a Chat run resumed from its record alone (the record keeps no way) |
 | launched from a plan | `status` | `launched from a ticket's plan: its members run in their terminals.`, once, for a Chat crew's run launched from a ticket's plan (a plan carries no way yet) |
 | chat prompt sent | `status` | `sent <member>'s prompt`, once its agent took it |
-| chat prompt not confirmed | `error` | `sent <member>'s prompt, and its agent did not confirm taking it: it is never sent again; look at its chat`, then `<member>'s agent works on its prompt` once the agent reports a turn of its own |
+| chat prompt not confirmed | `error` | `sent <member>'s prompt, and its agent did not confirm taking it: it is never sent again; look at its chat`, then `<member>'s agent works on its prompt` once the agent reports a turn of its own, before the word or after it; a turn's done reported before the prompt is known taken is kept and counts once it is (its members after it start, a managed attempt is reminded) |
 | resumed | `status` | `<member> resumed its conversation` |
 | relaunched | `status` | `<member> started anew` (its prompt is typed again once it is ready) |
 | ended before its prompt | `status` | `<member> ended before its prompt was typed: <how it ended>` |

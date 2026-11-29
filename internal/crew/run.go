@@ -952,10 +952,10 @@ type member struct {
 	prompted   bool
 	promptedAt time.Time
 	// way is the Way its latest session was launched with (LaunchSpec.Way),
-	// under e.mu; took is closed once the agent of a chat whose prompt was
-	// not confirmed reports a turn of its own (promptChat), nil otherwise.
+	// under e.mu; watch is what the engine keeps of its chat's latest
+	// prompt while it is not yet taken (promptwatch.go), nil otherwise.
 	way    string
-	took   chan struct{}
+	watch  *promptWatch
 	diff   *Diff
 	diffAt time.Time // when diff was read; zero: never
 	// handoffs wait to be typed into the member, oldest first, at most
@@ -2220,13 +2220,16 @@ func (e *Engine) OnActivity(sessionID string, entry session.ActivityEntry, state
 		// where it is answered.
 		e.notePermission(r, m, sessionID, entry.Message)
 	}
+	kept := false
 	if !isHandoff && entry.Type == session.ActivityAttention && (state == session.AttentionWorking || state == session.AttentionDone) {
-		// A turn of its agent's own: a prompt it did not report taking
+		// A turn of its agent's own: kept in its chat's prompt's watch
+		// while that prompt is not yet taken (promptwatch.go), a waiter on
+		// an unconfirmed one woken; a prompt it did not report taking
 		// (MemberState.Unconfirmed) no longer holds the member.
 		e.mu.Lock()
+		kept = m.watchedTurn(sessionID, entry, state, kind)
 		if m.state.Unconfirmed == sessionID {
 			m.state.Unconfirmed = ""
-			m.tookUnconfirmed()
 		}
 		e.mu.Unlock()
 	}
@@ -2242,7 +2245,8 @@ func (e *Engine) OnActivity(sessionID string, entry session.ActivityEntry, state
 		// says it is done (checkpoints.go).
 		go e.unblock(r, sm.a, state)
 	}
-	if !isHandoff && (entry.Type != session.ActivityAttention || state != session.AttentionDone) {
+	if kept || !isHandoff && (entry.Type != session.ActivityAttention || state != session.AttentionDone) {
+		// A done its prompt's watch kept is taken once the prompt is.
 		return
 	}
 	e.mu.Lock()
@@ -2266,10 +2270,7 @@ func (e *Engine) OnActivity(sessionID string, entry session.ActivityEntry, state
 		next = r.startAfter(m, entry.At)
 	}
 	e.mu.Unlock()
-	for _, m := range next {
-		// The outcome is in m's state and the run log.
-		go func() { _ = e.start(r.ctx, r, m) }()
-	}
+	e.startMembers(r, next)
 }
 
 // startAfter reserves the start of the pending members that start after
@@ -2277,7 +2278,17 @@ func (e *Engine) OnActivity(sessionID string, entry session.ActivityEntry, state
 // prompt before at and has not ended, and returns them. The caller holds e.mu
 // and starts them.
 func (r *run) startAfter(done *member, at time.Time) []*member {
-	if !done.prompted || !at.After(done.promptedAt) || done.state.Status == MemberEnded {
+	if !done.prompted || !at.After(done.promptedAt) {
+		return nil
+	}
+	return r.startAfterPrompted(done)
+}
+
+// startAfterPrompted is startAfter for a done known to come after done's
+// prompt (a done its prompt's watch kept, promptwatch.go). The caller holds
+// e.mu.
+func (r *run) startAfterPrompted(done *member) []*member {
+	if done.state.Status == MemberEnded {
 		return nil
 	}
 	var next []*member
