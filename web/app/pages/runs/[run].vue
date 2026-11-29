@@ -467,7 +467,7 @@ async function paletteBroadcast(text: string) {
   try {
     const byName = await broadcastByName(identity.name.value, api.whoami)
     const r = await api.broadcastRun(runId.value, { text: line, members: to, byName })
-    toast.add({ ...messageToast(r, recipients.value), icon: 'i-lucide-megaphone' })
+    toast.add({ ...messageToast(r), icon: 'i-lucide-megaphone' })
   } catch (e) {
     toast.add({ title: 'Not sent', description: (e as Error).message, color: 'error' })
   }

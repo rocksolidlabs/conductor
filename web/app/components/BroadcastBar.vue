@@ -112,7 +112,7 @@ async function send() {
     const r = await api.broadcastRun(run, { text: line, members: to, byName })
     const outcome = sendOutcome(r, to)
     if (outcome !== 'none') sentLine(run, line)
-    if (outcome !== 'all') toast.add({ ...messageToast(r, props.members), icon: 'i-lucide-megaphone' })
+    if (outcome !== 'all') toast.add({ ...messageToast(r), icon: 'i-lucide-megaphone' })
     else if (here()) showSent(sentWords(r.sent))
   } catch (e) {
     toast.add({ title: 'Not sent', description: (e as Error).message, color: 'error', icon: 'i-lucide-triangle-alert' })

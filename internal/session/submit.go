@@ -438,6 +438,10 @@ type SubmitResult struct {
 	// (ErrLineStranded) but for a first message; with nothing typed, a line
 	// with UnlessWaiting was held back.
 	NotAtPrompt bool
+	// InTurn is set when, with UnlessWaiting, nothing was queued on a chat
+	// because its turn is under way or lines wait before it, no question
+	// showing: the skip's reason is the turn (NotSentInTurn), not a prompt.
+	InTurn bool
 	// landed, when set, is the Enter's write begun and not finished when
 	// its time ran out: the program has not taken it yet, and it gives the
 	// write's result once it has (landEnter).

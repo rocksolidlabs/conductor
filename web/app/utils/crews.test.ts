@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentInfo, CrewCheck, CrewInfo, CrewMember, CrewManifest, CrewStart, CrewTask, RunInfo, RunMember, SessionInfo } from '~/composables/useSessions'
 import type { FeedEntry } from './events'
-import { argsFrom, CREW_NAME_MAX, crewNameProblem, memberSaveProblem, moreOptionsLine, permissionItems, SETUP_WORDS, viewLinkHoursWords, changedBetween, refusedAsStale, revisionToSave, elsewhereWords, broadcastByName, broadcastSelection, broadcastSummary, alonePick, messageCount, messageToast, MESSAGE_ALL_TIP, recipientState, sendOutcome, sentWords, togglePick, checkProblems, crewFeed, crewKey, defaultCrew, holdViewLink, joinTileStatus, keepParked, liftSetup, manifestIds, memberNameError, memberNameFrom, memberStatus, pageAfterDelete, manifestMarks, manifestProblems, runCounts, secondsText, sidebarRunFor, startFrom, startValue, summaryOf, takeViewLink, typedSeconds, toCrewInput, toCrewMember, toDraft, taskProblems, taskRowProblems, taskSaveProblems, draftTask, tasksFollowMembers, TASK_LIMITS, ownerOf, ownerWords, ownersFollowPeople, peopleProblems, peopleRowProblems, responsibilityWords, taskPeopleBytes, ownerChoices, OWNER_GONE, OWNER_NONE } from './crews'
+import { argsFrom, CREW_NAME_MAX, crewNameProblem, memberSaveProblem, moreOptionsLine, permissionItems, SETUP_WORDS, viewLinkHoursWords, changedBetween, refusedAsStale, revisionToSave, elsewhereWords, broadcastByName, broadcastSelection, broadcastSummary, alonePick, messageCount, messageToast, MESSAGE_ALL_TIP, recipientState, sendOutcome, sentWords, skipWords, togglePick, checkProblems, crewFeed, crewKey, defaultCrew, holdViewLink, joinTileStatus, keepParked, liftSetup, manifestIds, memberNameError, memberNameFrom, memberStatus, pageAfterDelete, manifestMarks, manifestProblems, runCounts, secondsText, sidebarRunFor, startFrom, startValue, summaryOf, takeViewLink, typedSeconds, toCrewInput, toCrewMember, toDraft, taskProblems, taskRowProblems, taskSaveProblems, draftTask, tasksFollowMembers, TASK_LIMITS, ownerOf, ownerWords, ownersFollowPeople, peopleProblems, peopleRowProblems, responsibilityWords, taskPeopleBytes, ownerChoices, OWNER_GONE, OWNER_NONE } from './crews'
 import type { ManifestList, ManifestShape, TaskShape } from './crews'
 import { changedFields, startSentence, startWords } from './crewWords'
+import { UNCONFIRMED_LINE } from './transcript'
 
 const lead: CrewMember = { name: 'lead', agentId: 'claude', prompt: 'Own the plan for $GOAL.', args: ['--model', 'x'], start: { when: 'immediately' } }
 const tests: CrewMember = { name: 'tests', agentId: 'shell', prompt: '', start: { when: 'after', member: 'lead' } }
@@ -579,8 +580,8 @@ describe('broadcastSelection', () => {
     const pick = togglePick(crew(), null, 'core')
     expect(pick).toEqual(['lead', 'review', 'tests'])
     for (let i = 0; i < 3; i++) expect(broadcastSelection(crew(), pick)).toMatchObject({ all: false, to: ['lead', 'review', 'tests'], button: 'Send to 3' })
-    // Ticked again, nobody is left out: All is on.
-    expect(togglePick(crew(), pick, 'core')).toBeNull()
+    // Ticked again, the pick is the names the person ticked, not All: a member that can get a line later does not join by itself.
+    expect(togglePick(crew(), pick, 'core')).toEqual(['lead', 'review', 'tests', 'core'])
   })
 
   it('lets an answered member join only while All is on', () => {
@@ -648,8 +649,9 @@ describe('alonePick', () => {
     expect(alonePick(crew, ['lead', 'tests'], 'tests')).toEqual(['tests'])
   })
 
-  it('is All when the member is the only one who can get a line, and changes nothing for one that cannot', () => {
-    expect(alonePick([m('lead'), m('review', 'waiting')], ['lead'], 'lead')).toBeNull()
+  it('is that member even when it is the only one who can get a line, and changes nothing for one that cannot', () => {
+    expect(alonePick([m('lead'), m('review', 'waiting')], ['lead'], 'lead')).toEqual(['lead'])
+    expect(alonePick([m('lead'), m('review', 'waiting')], null, 'lead')).toEqual(['lead'])
     expect(alonePick(crew, ['lead'], 'review')).toEqual(['lead'])
   })
 })
@@ -704,12 +706,44 @@ describe('a member in a turn on the message bar', () => {
     // A press on its chip, or a double-click, changes nothing: it cannot be ticked.
     expect(togglePick(members, null, 'review')).toBeNull()
     expect(alonePick(members, null, 'review')).toBeNull()
-    // A turn begun between the read and the send: the server skips it as needs_input; the toast names the turn.
-    const r = { sent: ['lead'], skipped: [{ member: 'review', reason: 'needs_input' as const }] }
-    expect(messageToast(r, members).description).toBe('Sent to lead. Skipped review (in a turn).')
-    // One the bar does not know to be in a turn keeps the server's word.
-    expect(messageToast(r, [{ name: 'review', state: 'ready' }]).description).toBe('Sent to lead. Skipped review (waiting on a prompt).')
-    expect(messageToast(r).description).toBe('Sent to lead. Skipped review (waiting on a prompt).')
+  })
+
+  it("draws the server's own reason: a turn begun after the page last read the member is said as a turn, a question as a question", () => {
+    // The page's facts are old: it last read review as ready, and the server skipped it for its turn.
+    const r = { sent: ['lead'], skipped: [{ member: 'review', reason: 'in_turn' as const }] }
+    expect(messageToast(r).description).toBe('Sent to lead. Skipped review (in a turn).')
+    expect(skipWords('in_turn')).toBe('in a turn')
+    // A question is the question's, whatever the page last read.
+    expect(messageToast({ sent: ['lead'], skipped: [{ member: 'review', reason: 'needs_input' }] }).description).toBe('Sent to lead. Skipped review (waiting on a prompt).')
+  })
+
+  it('keeps a pick of one member alone while the other is in a turn: its turn ending does not make it All', () => {
+    const inTurn = [{ name: 'lead', state: 'ready' as const }, { name: 'review', state: 'in_turn' as const }]
+    const alone = alonePick(inTurn, null, 'lead')
+    expect(alone).toEqual(['lead'])
+    // review's turn ends before Send: the line still goes to lead alone.
+    const after = [{ name: 'lead', state: 'ready' as const }, { name: 'review', state: 'ready' as const }]
+    expect(broadcastSelection(after, alone)).toMatchObject({ all: false, to: ['lead'], button: 'Send to 1' })
+    // So does a pick made by leaving review's chip as it was and ticking lead off and on.
+    const ticked = togglePick(inTurn, togglePick(inTurn, null, 'lead'), 'lead')
+    expect(broadcastSelection(after, ticked).to).toEqual(['lead'])
+    // All is what the person presses.
+    expect(broadcastSelection(after, null).to).toEqual(['lead', 'review'])
+  })
+})
+
+describe('a line still on its way', () => {
+  it("is said in the chat's words, never as sent, and keeps the line in the field", () => {
+    const waiting = { sent: [], skipped: [], unconfirmed: ['lead'] }
+    expect(messageToast(waiting)).toEqual({ title: 'Sent, not yet confirmed.', description: 'Sent, not yet confirmed: lead.', color: 'warning' })
+    expect(UNCONFIRMED_LINE).toBe('Sent, not yet confirmed.')
+    // Nobody is known to have it: the bar keeps the line (sendOutcome none), and says nothing of its own.
+    expect(sendOutcome(waiting, ['lead'])).toBe('none')
+    const some = { sent: ['core'], skipped: [], unconfirmed: ['lead'] }
+    expect(sendOutcome(some, ['core', 'lead'])).toBe('some')
+    expect(messageToast(some)).toEqual({ title: 'Sent to 1 of 2', description: 'Sent to core. Sent, not yet confirmed: lead.', color: 'warning' })
+    // A write that failed is the server's not running.
+    expect(messageToast({ sent: [], skipped: [{ member: 'lead', reason: 'not_running' }] })).toEqual({ title: 'Not sent', description: 'Skipped lead (not running).', color: 'error' })
   })
 })
 

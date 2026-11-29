@@ -198,7 +198,8 @@ test("a member in its terminal: its page's switch draws both sides, Chat not to 
 
 /**
  * A Chat crew's members on the run's page (#1171): `lead`'s prompt holds its turn at the stub's gate, `review`'s puts a Bash call to
- * Conductor's permission route. The message bar leaves `lead` out in its own words; `review`'s tile opens it to answer, in place; its
+ * Conductor's permission route, `core`'s turn ends. The message bar leaves `lead` out in its own words; `core` picked alone stays alone
+ * when `lead`'s turn ends, and its line is said sent once its agent took it; `review`'s tile opens it to answer, in place; its
  * chat signs the crew's prompt `Conductor`; its switch's Terminal side is dimmed and says the crew's way, and a press sends nothing.
  */
 test("a Chat crew's member kept in its terminal: its session carries its run's way, and its switch's Chat side says the member runs in its terminal", async ({ browser }) => {
@@ -250,6 +251,7 @@ test("a Chat crew on its run's page: a member in a turn is left out of the bar, 
     members: [
       { name: 'lead', agentId: 'claude-chat', prompt: 'hold the line', start: { when: 'immediately' } },
       { name: 'review', agentId: 'claude-chat', prompt: 'ask short', start: { when: 'immediately' } },
+      { name: 'core', agentId: 'claude-chat', prompt: 'say hi', start: { when: 'immediately' } },
     ],
   })
   const run = await api.launchCrew(made.crew.id)
@@ -257,7 +259,7 @@ test("a Chat crew on its run's page: a member in a turn is left out of the bar, 
   const ids: Record<string, string> = {}
   const convs: Record<string, string> = {}
   try {
-    for (const name of ['lead', 'review']) {
+    for (const name of ['lead', 'review', 'core']) {
       budget(60_000)
       await expect
         .poll(async () => {
@@ -273,6 +275,7 @@ test("a Chat crew on its run's page: a member in a turn is left out of the bar, 
     await expect.poll(async () => (await api.session(ids.lead!)).attention?.state, { timeout: 30_000, message: 'lead works' }).toBe('working')
     budget(30_000)
     await expect.poll(async () => (await api.session(ids.review!)).attention?.state, { timeout: 30_000, message: 'review asks' }).toBe('needs_input')
+    await expect.poll(async () => (await api.session(ids.core!)).attention?.state, { timeout: 30_000, message: "core's turn ended" }).toBe('done')
 
     budget(60_000)
     const page = await dayPage(browser, { server: own.started, width: 2000, height: 810, path: `/runs/${encodeURIComponent(run.id)}`, ready: '[data-message-bar]' })
@@ -289,7 +292,29 @@ test("a Chat crew on its run's page: a member in a turn is left out of the bar, 
       await expect(lead).toHaveAttribute('data-chip-state', 'in_turn')
       await expect(lead).toHaveAttribute('aria-disabled', 'true')
       await expect(bar.locator('[data-message-chip="review"]')).toHaveAttribute('data-chip-state', 'waiting')
-      await expect(bar.locator('[data-broadcast-send]')).toHaveText('Send to 0')
+      const send = bar.locator('[data-broadcast-send]')
+      await expect(send).toHaveText('Send to 1')
+
+      // core picked alone: lead's turn ending does not bring lead in, and the line goes to core alone, said sent once core's agent took it.
+      budget(8 * 15_000)
+      const core = bar.locator('[data-message-chip="core"]')
+      await core.dblclick()
+      await expect(core).toHaveAttribute('aria-pressed', 'true')
+      await expect(bar.locator('[data-message-chip="all"]')).toHaveAttribute('aria-pressed', 'false')
+      writeFileSync(join(own.home, '.stub-sessions', `${convs.lead}.go`), 'go\n')
+      await expect(lead).toHaveAttribute('data-chip-state', 'off')
+      await expect(lead).toHaveText('lead')
+      await expect(send).toHaveText('Send to 1')
+      const input = bar.locator('input[data-message-field]')
+      await input.fill('core alone, please')
+      const answered = page.waitForResponse((r) => r.url().endsWith('/broadcast') && r.request().method() === 'POST')
+      await input.press('Enter')
+      const res = await answered
+      expect(res.request().postDataJSON()).toMatchObject({ members: ['core'] })
+      expect(await res.json()).toEqual({ sent: ['core'], skipped: [] })
+      await expect(input).toHaveAttribute('placeholder', 'Sent to core.')
+      await expect.poll(() => transcript(convs.core!), { timeout: 15_000, message: 'core got the line' }).toContain('chat: core alone, please')
+      expect(transcript(convs.lead!)).not.toContain('core alone, please')
 
       // review's tile: its request is answered in its chat; the press opens it in place, its card open.
       budget(5 * 15_000)

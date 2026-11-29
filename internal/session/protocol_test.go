@@ -1323,3 +1323,38 @@ func askInStream(f *sessiontest.FakeProtocol, ref, call, tool, input string) {
 	f.ToolStarted(ToolStep{Ref: call, Name: tool, Input: []byte(input)})
 	f.Permission(PermissionRequest{Ref: ref, Call: call, Tool: tool, Input: []byte(input)})
 }
+
+// A line that must not wait (UnlessWaiting: a broadcast, a run chat's line)
+// is not queued on a chat whose turn is under way, nor behind lines that
+// wait, and says it was held back for the turn (InTurn); held back for a
+// question that shows, it says nothing of a turn (#1171).
+func TestUnlessWaitingSaysWhetherTheTurnOrAQuestionHeldItBack(t *testing.T) {
+	s, _, f := protocolSession(t, Options{})
+	f.TurnStarted("")
+	res, err := s.Submit(context.Background(), Submission{Text: "run the suite", ByName: "jd", UnlessWaiting: true})
+	if err != nil || res.Typed || !res.InTurn {
+		t.Fatalf("in a turn: %+v %v", res, err)
+	}
+
+	s2, _, f2 := protocolSession(t, Options{})
+	// A line waits in the queue: a second is held back behind it, for the turn too.
+	gate := make(chan struct{})
+	f2.BeforeSend = func(Message) { <-gate }
+	t.Cleanup(func() { close(gate) })
+	if _, err := s2.Submit(context.Background(), Submission{Text: "first", ByName: "jd"}); !errors.Is(err, ErrSubmitPending) {
+		t.Fatalf("first: %v", err)
+	}
+	res, err = s2.Submit(context.Background(), Submission{Text: "second", ByName: "jd", UnlessWaiting: true})
+	if err != nil || res.Typed || !res.InTurn {
+		t.Fatalf("behind a line: %+v %v", res, err)
+	}
+
+	s3, _, _ := protocolSession(t, Options{})
+	if _, err := s3.TryAskID("Ship it?", SourceAPI, KindPrompt, nil); err != nil {
+		t.Fatal(err)
+	}
+	res, err = s3.Submit(context.Background(), Submission{Text: "run the suite", ByName: "jd", UnlessWaiting: true})
+	if err != nil || res.Typed || res.InTurn {
+		t.Fatalf("a question shows: %+v %v", res, err)
+	}
+}

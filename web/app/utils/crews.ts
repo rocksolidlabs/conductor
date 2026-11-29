@@ -2,6 +2,7 @@ import type { AgentInfo, BroadcastResult, BroadcastSkipReason, CrewCheck, CrewIn
 import type { ActivityEntry } from './protocol'
 import { joinArgv, splitArgs } from './argv'
 import { isEnded } from './attention'
+import { UNCONFIRMED_LINE } from './transcript'
 import { EVENT_INFO, feedTime, markOf, type EventColor, type FeedEntry } from './events'
 
 /** What loading the example crews does, in the words every place that offers it says (the welcome, Crews, the palette's rows). */
@@ -1213,6 +1214,7 @@ export function crewFeed(feed: readonly FeedEntry[], log: readonly ActivityEntry
 
 const SKIP_REASON: Record<BroadcastSkipReason, string> = {
   needs_input: 'waiting on a prompt',
+  in_turn: 'in a turn',
   not_running: 'not running',
   unknown: 'not a member',
   no_enter: 'typed, no Enter: a question came up',
@@ -1224,18 +1226,17 @@ export function skipWords(reason: string): string {
 }
 
 /**
- * The toast after a broadcast: how many got the line, who, and who was skipped and why. The server skips a chat in a turn as it skips
- * one that waits on a prompt (`needs_input`): a member the bar knows is in a turn (`members`, as the bar weighs them now) is skipped
- * in those words, never as waiting on a prompt.
+ * The toast after a broadcast: how many got the line, who, who was skipped and why, in the server's own reason, and whose line was not yet
+ * taken by the server's bound (`unconfirmed`: a chat's line still on its way, said in the words its transcript uses, never as sent).
  */
-export function broadcastSummary(r: BroadcastResult, members: readonly BroadcastMember[] = []): { title: string; description: string; color: 'success' | 'warning' | 'error' } {
-  const total = r.sent.length + r.skipped.length
+export function broadcastSummary(r: BroadcastResult): { title: string; description: string; color: 'success' | 'warning' | 'error' } {
+  const waiting = r.unconfirmed ?? []
+  const total = r.sent.length + r.skipped.length + waiting.length
   const parts: string[] = []
-  const inTurn = (name: string) => members.some((m) => m.name === name && m.state === 'in_turn')
-  const why = (s: BroadcastResult['skipped'][number]) => (s.reason === 'needs_input' && inTurn(s.member) ? CHIP_WHY.in_turn.word : (SKIP_REASON[s.reason] ?? s.reason))
   if (r.sent.length) parts.push(`Sent to ${r.sent.join(', ')}.`)
-  if (r.skipped.length) parts.push(`Skipped ${r.skipped.map((s) => `${s.member} (${why(s)})`).join(', ')}.`)
-  const color = !r.skipped.length ? 'success' : r.sent.length ? 'warning' : 'error'
+  if (waiting.length) parts.push(`${UNCONFIRMED_LINE.replace(/\.$/, '')}: ${waiting.join(', ')}.`)
+  if (r.skipped.length) parts.push(`Skipped ${r.skipped.map((s) => `${s.member} (${SKIP_REASON[s.reason] ?? s.reason})`).join(', ')}.`)
+  const color = !r.skipped.length && !waiting.length ? 'success' : r.sent.length || waiting.length ? 'warning' : 'error'
   return { title: `Sent to ${r.sent.length} of ${total}`, description: parts.join(' '), color }
 }
 
@@ -1403,14 +1404,15 @@ export function broadcastSelection(members: readonly BroadcastMember[], pick: Re
 
 /**
  * The pick after a press on a member's chip: it ticks or leaves out that member, starting from everyone who can get a line while
- * `All` is on. A pick that leaves nobody out who can get a line is `All` again (null). A chip that cannot be ticked changes nothing.
+ * `All` is on. The pick is the names the person ticked, always: it is never `All` again by itself, so a member that can get a line
+ * later (its turn ended, answered, started) joins only by the person's tick or a press of `All`. A chip that cannot be ticked changes
+ * nothing.
  */
 export function togglePick(members: readonly BroadcastMember[], pick: RecipientPick, name: string): RecipientPick {
   const ready = members.filter((m) => m.state === 'ready').map((m) => m.name)
   if (!ready.includes(name)) return pick
   const from = pick ?? ready
-  const next = from.includes(name) ? from.filter((n) => n !== name) : [...from, name]
-  return ready.every((n) => next.includes(n)) ? null : next
+  return from.includes(name) ? from.filter((n) => n !== name) : [...from, name]
 }
 
 /** The line's bound on the server, in bytes, and the length from which the bar shows its count. */
@@ -1428,7 +1430,7 @@ export function messageCount(bytes: number): string {
  */
 export function sendOutcome(r: BroadcastResult, asked: readonly string[]): 'all' | 'some' | 'none' {
   if (!r.sent.length) return 'none'
-  return !r.skipped.length && asked.every((n) => r.sent.includes(n)) ? 'all' : 'some'
+  return !r.skipped.length && !r.unconfirmed?.length && asked.every((n) => r.sent.includes(n)) ? 'all' : 'some'
 }
 
 /** The bar's words after a line every member it named got: `Sent to lead and core.` */
@@ -1437,21 +1439,23 @@ export function sentWords(names: readonly string[]): string {
 }
 
 /**
- * The pick that gives the line to one member alone (a double-click on its chip); `All` (null) when it is the only one who can get a
- * line. A member that cannot get a line changes nothing.
+ * The pick that gives the line to one member alone (a double-click on its chip): that member, even when it is the only one who can get
+ * a line now, so that one whose turn ends, or that is answered, does not join. A member that cannot get a line changes nothing.
  */
 export function alonePick(members: readonly BroadcastMember[], pick: RecipientPick, name: string): RecipientPick {
   const ready = members.filter((m) => m.state === 'ready').map((m) => m.name)
   if (!ready.includes(name)) return pick
-  return ready.length === 1 ? null : [name]
+  return [name]
 }
 
 /**
- * The toast after a line from the bar: broadcastSummary's, but `Not sent` when nobody got the line (the line then stays in the field).
+ * The toast after a line from the bar: broadcastSummary's, but, when nobody is known to have got the line (it then stays in the field),
+ * `Sent, not yet confirmed.` while a line is still on its way, else `Not sent`.
  */
-export function messageToast(r: BroadcastResult, members: readonly BroadcastMember[] = []): { title: string; description: string; color: 'success' | 'warning' | 'error' } {
-  const s = broadcastSummary(r, members)
-  return r.sent.length ? s : { ...s, title: 'Not sent' }
+export function messageToast(r: BroadcastResult): { title: string; description: string; color: 'success' | 'warning' | 'error' } {
+  const s = broadcastSummary(r)
+  if (r.sent.length) return s
+  return { ...s, title: r.unconfirmed?.length ? UNCONFIRMED_LINE : 'Not sent' }
 }
 
 /**
