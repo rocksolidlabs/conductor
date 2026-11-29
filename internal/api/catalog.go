@@ -301,6 +301,9 @@ func (s *Server) storeAgent(a catalog.Agent) (catalog.Agent, catalog.Catalog, *a
 	if err := checkAdapter(a); err != nil {
 		return catalog.Agent{}, catalog.Catalog{}, newAPIError(http.StatusBadRequest, "invalid_agent", err.Error())
 	}
+	if err := s.checkChatRecipe(a); err != nil {
+		return catalog.Agent{}, catalog.Catalog{}, newAPIError(http.StatusBadRequest, "invalid_agent", err.Error())
+	}
 	ov := s.overlay
 	ov.Agents = upsertAgent(ov.Agents, a)
 	ov.Hidden = withoutID(ov.Hidden, a.ID)
@@ -463,6 +466,9 @@ func (s *Server) storeClone(from string, a catalog.Agent) (catalog.Agent, catalo
 	if err := checkAdapter(a); err != nil {
 		return catalog.Agent{}, catalog.Catalog{}, newAPIError(http.StatusBadRequest, "invalid_agent", err.Error())
 	}
+	if err := s.checkChatRecipe(a); err != nil {
+		return catalog.Agent{}, catalog.Catalog{}, newAPIError(http.StatusBadRequest, "invalid_agent", err.Error())
+	}
 	if s.idTaken(a.ID) {
 		return catalog.Agent{}, catalog.Catalog{}, newAPIError(http.StatusConflict, "id_taken", fmt.Sprintf("an agent with the id %s exists; pick another for the copy", a.ID))
 	}
@@ -622,6 +628,30 @@ func checkAdapter(a catalog.Agent) error {
 		return fmt.Errorf("agent %s: %w", a.ID, err)
 	}
 	if err := agentproto.Check(a.Protocol); err != nil {
+		return fmt.Errorf("agent %s: %w", a.ID, err)
+	}
+	return nil
+}
+
+// checkChatRecipe refuses a save or a clone of an agent of Claude Code's
+// protocol whose recipes a chat cannot take (agentproto.CheckChatRecipe),
+// judged as the catalog would hold it (what a leaves out taken from the
+// agent it replaces), so that it is said as the agent is saved, not at a
+// launch. An agent stored before is loaded as it was: a chat refuses it
+// at its start, and its session stays in its terminal. The caller holds
+// catalogEditMu.
+func (s *Server) checkChatRecipe(a catalog.Agent) error {
+	ov := s.overlay
+	ov.Agents = upsertAgent(slices.Clone(ov.Agents), a)
+	trial := s.base.Clone()
+	if err := trial.ApplyOverlay(ov); err != nil {
+		return nil // the catalog's own check says why, as the save commits
+	}
+	held, ok := trial.Get(a.ID)
+	if !ok {
+		held = a
+	}
+	if err := agentproto.CheckChatRecipe(held); err != nil {
 		return fmt.Errorf("agent %s: %w", a.ID, err)
 	}
 	return nil

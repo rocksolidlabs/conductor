@@ -379,7 +379,7 @@ func (h *extHost) Launch(ctx context.Context, r ext.LaunchRequest) (ext.RunRef, 
 	// The try's end is checked once more as the engine is asked (admit):
 	// a lookup the try's end cut short counts as an answer, and the launch
 	// itself runs on to its end once admitted.
-	run, c, release, err := h.s.launchSaved(bctx, r.Crew, r.Label, "", h.gone, crew.LaunchOpts{})
+	run, c, release, err := h.s.launchSaved(bctx, r.Crew, r.Label, "", h.gone, crew.LaunchOpts{}, false)
 	defer release()
 	if err != nil {
 		if h.gone() != nil {
@@ -711,7 +711,7 @@ func (s *Server) submitTo(ctx context.Context, local *session.Local, r ext.Submi
 	// The try's end is the submission's withdrawal, not its context's: a
 	// closed channel the writer sees at once, and that leaves a typed text
 	// held rather than its turn given to the next line.
-	sub := session.Submission{Text: r.Text, ByName: r.By.Name, Question: r.Question, Withdrawn: withdrawn}
+	sub := session.Submission{Text: r.Text, ByName: r.By.Name, ByPerson: true, Question: r.Question, Withdrawn: withdrawn}
 	// A line that answers no question is never typed into one.
 	sub.UnlessWaiting = r.Question == ""
 	got, raw := local.Submit(sctx, sub)

@@ -1,3 +1,4 @@
+import { dropEntry, pushEntry, topEntry } from '~/utils/pageStack'
 import { detectSystem, rowsFor, systemNotes, type Chord, type System } from '../utils/chords'
 
 export interface ShortcutRow {
@@ -134,13 +135,28 @@ export const EDITOR_SHORTCUTS: ShortcutGroup = {
   ],
 }
 
+/** Ctrl+` (#1188): the editor on the Shell tab, the cursor in the shell; from the shell, the cursor back in the agent. */
+export const SHELL_SHORTCUT: ShortcutRow = { keys: ['ctrl', '`'], label: 'The Shell tab, the cursor in the shell; from the shell, back to the agent', terminal: ['ctrl', '`'] }
+
 /** The session page's keys (#303): its own, then the editor's; registered by the session page. */
 export const SESSION_SHORTCUTS: ShortcutGroup = {
   title: 'The session page',
   rows: [
     { keys: ['S'], label: 'Share this session' },
     { keys: ['X'], label: 'Stop this session: the palette asks; Enter stops, Escape cancels', terminal: ['alt', 'X'] },
+    { keys: ['alt', 'Q'], label: "Back to the crew, on a crew member's page", terminal: ['alt', 'Q'] },
+    // The Shell tab (#1188): the same key in the agent's terminal, in the editor and in the shell, which it leaves for the agent's.
+    SHELL_SHORTCUT,
     ...EDITOR_SHORTCUTS.rows,
+  ],
+}
+
+/** A run's page keys (UX3 R22): on a tile's frame, the tile's own; registered by the run page. */
+export const RUN_SHORTCUTS: ShortcutGroup = {
+  title: 'A run',
+  rows: [
+    { keys: ['1'], label: "1–9 answer the question of the tile whose frame has the focus; not in its terminal" },
+    { keys: ['enter'], label: "On a tile's frame: open the member at full size (or Space)" },
   ],
 }
 
@@ -198,16 +214,19 @@ export function usePageAltCodes() {
  */
 export function useShortcutsModal() {
   const open = useState<boolean>('shortcutsOpen', () => false)
-  const pageGroup = useState<ShortcutGroup | null>('shortcutsPageGroup', () => null)
+  // The pages' groups as registered, the last one the page's (pageStack): a member's view inside its run registers over the run's.
+  const pageGroups = useState<ShortcutGroup[]>('shortcutsPageGroups', () => [])
+  const pageGroup = computed(() => topEntry(pageGroups.value))
   // The system the page runs on (#312): the rows show its chords, and the modal says what it takes.
   const system = useState<System>('shortcutsSystem', () => (import.meta.client ? detectSystem(navigator.userAgent, navigator.platform) : 'linux'))
   const desktop = useDesktop()
   const notes = computed(() => systemNotes(system.value, desktop.isDesktop.value ? 'app' : 'browser'))
 
   function registerPage(group: ShortcutGroup | null) {
-    pageGroup.value = group
+    if (!group) return
+    pageGroups.value = pushEntry(pageGroups.value, group)
     onBeforeUnmount(() => {
-      if (pageGroup.value === group) pageGroup.value = null
+      pageGroups.value = dropEntry(pageGroups.value, group)
     })
   }
 

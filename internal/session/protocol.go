@@ -37,6 +37,7 @@ type (
 	FileChange        = way.FileChange
 	Usage             = way.Usage
 	PermissionRequest = way.PermissionRequest
+	Command           = way.Command
 	Verdict           = way.Verdict
 	// ProtocolStart starts a protocol way's child and its driver on the
 	// agent's conversation ("" for a new one).
@@ -113,6 +114,7 @@ const (
 	QueuedWords         = "Sends when the turn ends."
 	TooManyQueuedWords  = "Too many messages are waiting."
 	PermissionCardWords = "Answer this request with its own buttons."
+	NoExpandWords       = "Not sent: here a message goes to the agent as plain text. Send it again, or use Terminal for a command."
 
 	// What a permission request's entry says once it is no longer open,
 	// and what the agent is told with a deny.
@@ -139,6 +141,12 @@ var (
 	ErrNotProtocol error = &wayWords{NotProtocolWords}
 	// ErrNoTurn refuses an interrupt while no turn runs.
 	ErrNoTurn error = &wayWords{NoTurnWords}
+	// ErrNoExpand refuses a line that asks to go without the as-written mark
+	// (Submission.Expand) where it cannot: from any connection but the
+	// operator's own chat connection, with a question, a decision or a
+	// relay, on a driver with no mark, on a session in its terminal.
+	// Nothing is written: the line is never sent otherwise than asked.
+	ErrNoExpand error = &wayWords{NoExpandWords}
 	// ErrTooManyQueued refuses a message while MaxQueuedMessages wait.
 	ErrTooManyQueued error = &wayWords{TooManyQueuedWords}
 	// ErrUnconfirmed is a message's word when the agent did not
@@ -205,6 +213,9 @@ type protocolWay struct {
 	queue       []*queuedMessage
 	sending     bool
 	unconfirmed []*queuedMessage
+	// ownTurns are the written lines whose Submission.Turn waits for their
+	// turn's end, at most maxOwnTurns, oldest first.
+	ownTurns []*queuedMessage
 	// kick wakes the sender.
 	kick chan struct{}
 
@@ -234,9 +245,27 @@ type protocolWay struct {
 	turnEnds  uint64
 	asked     map[string]bool
 	resulted  map[string]bool
-	showing   string
-	under     Attention
-	aside     []asideChange
+	// turnLines counts the lines written to the agent since the last turn
+	// ended, turnOthers those of them that were not the operator's own
+	// (operatorLine), and turnForeign those of the others that were not
+	// the run's either (runLine): a skill call is put to the operator only
+	// in a turn of lines all theirs or the run's (skillRefusedLocked).
+	turnLines   int
+	turnOthers  int
+	turnForeign int
+	// othersOnTheirWay are the lines not the operator's own written and
+	// not yet let go, by ref, each with its class and as it counts at a
+	// turn's end (keptLine); othersLost counts those past their bound,
+	// counted as foreign at the next turn's end (noteWrittenLocked).
+	othersOnTheirWay map[string]keptLine
+	othersLost       int
+	showing          string
+	under            Attention
+	aside            []asideChange
+
+	// commands is the agent's own commands (commands.go): kept with the
+	// chat, gone with it, sent to the operator's own chat connections alone.
+	commands chatCommands
 }
 
 // queuedMessage is a message on its way into the conversation.
@@ -252,6 +281,11 @@ type queuedMessage struct {
 	state string
 	// told says its Finished has been called.
 	told bool
+	// turn is the agent's turn the line went into (Submission.Turn): set
+	// as it is written, and moved to the one under way when the agent
+	// names the line it took; turnBegun says that turn's start was told.
+	turn      uint32
+	turnBegun bool
 }
 
 type openTool struct {
@@ -370,7 +404,7 @@ func (s *Local) enterProtocolGroup(ctx context.Context, start ProtocolStart) (in
 		gen: 1, child: child, driver: driver, readDone: make(chan struct{}),
 		ctx: wctx, cancel: cancel, ready: make(chan struct{}), kick: make(chan struct{}, 1),
 		tools: map[string]*openTool{}, texts: map[string]*openText{},
-		announced: make(chan struct{}), asked: map[string]bool{}, resulted: map[string]bool{},
+		announced: make(chan struct{}), asked: map[string]bool{}, resulted: map[string]bool{}, othersOnTheirWay: map[string]keptLine{},
 	}
 	s.mu.Lock()
 	if s.info.Status.Ended() || s.way.Load() != nil {
@@ -534,12 +568,19 @@ func (s *Local) sendNext(p *protocolWay) bool {
 	// move between the ways begins while the message's credential is
 	// taken and it is sent.
 	p.sending, p.inflight = true, q
+	// Counted for the turn it is written into before it is written: one
+	// whose write fails may have reached the agent.
+	note := p.noteWrittenLocked(q, s.runMemberLocked())
 	d := p.driver
 	s.mu.Unlock()
+	if hook := s.beforeSendHold.Load(); hook != nil {
+		(*hook)()
+	}
 	// The sender's credential, taken and asked as the terminal's writer
 	// takes a write's (newWrite), outside the session's lock: one that no
 	// longer stands withdraws the message, never written, its question's
-	// claim let go so the question waits again.
+	// claim let go so the question waits again, and what was counted for
+	// it taken back.
 	held, err := sendHold(q.sub)
 	if err != nil {
 		s.mu.Lock()
@@ -547,6 +588,7 @@ func (s *Local) sendNext(p *protocolWay) bool {
 		if p.inflight == q {
 			p.inflight = nil
 		}
+		p.unnoteLocked(note)
 		s.reviseLocked(q.seq, func(e *TranscriptEntry) { e.State = PromptWithdrawn }, &out)
 		out.release = append(out.release, questionClaim{id: q.sub.Question, token: q.claim})
 		out.finish(q, SubmitResult{}, err)
@@ -573,7 +615,8 @@ func (s *Local) sendNext(p *protocolWay) bool {
 	p.sending = false
 	if err != nil {
 		// A write that failed may have written some of it: never written
-		// again.
+		// again, and never said taken.
+		p.othersOnceMoreLocked(q.msg.Ref)
 		if p.inflight == q {
 			p.inflight = nil
 		}
@@ -586,6 +629,16 @@ func (s *Local) sendNext(p *protocolWay) bool {
 		s.mu.Unlock()
 		s.sendApplied(out)
 		return true
+	}
+	if q.sub.Turn != nil {
+		// Its turn is the next: none runs while a line is written.
+		if q.state != PromptAccepted {
+			q.turn = p.turns + 1
+		}
+		p.ownTurns = append(p.ownTurns, q)
+		if len(p.ownTurns) > maxOwnTurns {
+			p.ownTurns = p.ownTurns[1:]
+		}
 	}
 	if q.state != PromptAccepted && p.inflight == q {
 		q.state = PromptWritten
@@ -678,6 +731,8 @@ func (s *Local) unconfirmLocked(p *protocolWay, q *queuedMessage, out *applied) 
 	s.reviseLocked(q.seq, func(e *TranscriptEntry) { e.State = PromptUnconfirmed }, out)
 	p.unconfirmed = append(p.unconfirmed, q)
 	if len(p.unconfirmed) > maxUnconfirmedKept {
+		// No longer followed: never said taken here.
+		p.othersOnceMoreLocked(p.unconfirmed[0].msg.Ref)
 		p.unconfirmed = p.unconfirmed[1:]
 	}
 	out.finish(q, SubmitResult{Unconfirmed: true}, ErrUnconfirmed)
@@ -757,6 +812,8 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 		showing = false
 	}
 	if sub.UnlessWaiting && (showing || p.busyLocked() || len(p.queue) > 0) {
+		// Said apart: a question waits for a person, a turn ends by itself.
+		res.InTurn = !showing
 		s.mu.Unlock()
 		return res, nil
 	}
@@ -765,13 +822,33 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 		return res, ErrTooManyQueued
 	}
 	q := &queuedMessage{sub: sub, msg: Message{Ref: NewID(), Text: text}, by: "conductor", byName: CleanName(sub.ByName), state: PromptQueued}
-	shownName := oneLine(sub.ByName, maxPromptName)
-	if from := submissionFrom(sub); from != nil {
-		q.by = "person"
-		if sub.By != nil {
-			q.byName = sub.By.answerer()
-			shownName = oneLine(q.byName, maxPromptName)
+	// I19: the one place a message is sent without the as-written mark.
+	// Only the operator's own chat connection's typed line, naming no
+	// question or decision and relaying nobody, on a driver that has a mark.
+	// Asked anywhere else, the line is refused, never sent as something it
+	// did not ask to be (ErrNoExpand).
+	if sub.Expand {
+		if sub.Question != "" || sub.Decision != "" || sub.From != nil || !p.verbatim || !s.operatorChatLocked(sub.By) {
+			s.mu.Unlock()
+			return res, ErrNoExpand
 		}
+		q.msg.Expand = true
+	}
+	// A person's own line (By: their connection) is theirs; a line someone
+	// sent on for its author (From alone: a people's chat's message) is
+	// Conductor's, carrying its author's name (Submission.ByPerson), the
+	// connection that sent it on what authorises and withdraws it.
+	shownName := oneLine(nameWords(sub.ByName), maxPromptName)
+	if sub.By != nil {
+		q.by = "person"
+		q.byName = sub.By.answerer()
+		shownName = oneLine(nameWords(q.byName), maxPromptName)
+	}
+	if sub.ByPerson && q.by == "conductor" && shownName == "" {
+		// A person's words with no name left once cleaned are a nameless
+		// person's, as everywhere else: never an entry that says byPerson
+		// with no name.
+		shownName = GuestName
 	}
 	if sub.Question != "" {
 		token, err := s.claimLocked(sub.Question, sub.Decision)
@@ -781,7 +858,8 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 		}
 		q.claim = token
 	}
-	e := TranscriptEntry{Kind: EntryPrompt, Turn: p.turns + 1, By: q.by, ByName: shownName, State: PromptQueued}
+	e := TranscriptEntry{Kind: EntryPrompt, Turn: p.turns + 1, By: q.by, ByName: shownName, State: PromptQueued, Expanded: q.msg.Expand,
+		ByPerson: sub.ByPerson && q.by == "conductor"}
 	if sub.Question != "" {
 		// An answer carries the question it answers and never its text:
 		// its sender's own page shows it (the people's chat's rule).
@@ -890,6 +968,7 @@ func (s *Local) restartProtocol(p *protocolWay) {
 	if p.inTurn || p.accepted {
 		s.endTurnLocked(p, "interrupted", Usage{}, &out)
 	}
+	p.othersToNewChildLocked()
 	conv := ""
 	if s.info.AgentSession != nil {
 		conv = s.info.AgentSession.ID
@@ -1017,7 +1096,7 @@ func (s *Local) endProtocolLocked() func() {
 	if p.inflight != nil {
 		pending = append(pending, p.inflight)
 	}
-	p.queue, p.inflight = nil, nil
+	p.queue, p.inflight, p.ownTurns = nil, nil, nil
 	for _, q := range pending {
 		if q.timer != nil {
 			q.timer.Stop()
@@ -1042,8 +1121,12 @@ func (s *Local) endProtocolLocked() func() {
 // activity entries, the entries' TRANSCRIPT frames (sendEntries), the
 // requests' replies, the claims, the submissions' words, the sender woken.
 type applied struct {
-	event    string
-	id       string
+	event string
+	id    string
+	// anyWay sends its entries whichever way the session runs now: a
+	// move's notice, made once the session runs its new way, the terminal
+	// among them.
+	anyWay   bool
 	captured []capturedPiece
 	attn     *attnChange
 	records  []ActivityEntry
@@ -1089,6 +1172,50 @@ type verdictReply struct {
 	d   Protocol
 	ref string
 	v   Verdict
+}
+
+// maxOwnTurns bounds the written lines that wait for their turn's end
+// (protocolWay.ownTurns).
+const maxOwnTurns = 16
+
+// tookInLocked moves q's turn to the one that took it, the agent having
+// named it: the one under way, else the next. The caller holds s.mu.
+func (p *protocolWay) tookInLocked(q *queuedMessage) {
+	if q.sub.Turn == nil {
+		return
+	}
+	q.turn = p.turns + 1
+	if p.inTurn {
+		q.turn = p.turns
+	}
+}
+
+// ownTurnsLocked tells the written lines whose turn (Submission.Turn) it
+// is that turn p.turns began (ended false) or ended with kind: a line whose
+// turn is this one is told its start, and at an end every line whose turn
+// is this one or one before it (a turn whose start the agent did not
+// tell) is told its end, its start first, and is done with. The caller
+// holds s.mu.
+func (p *protocolWay) ownTurnsLocked(ended bool, kind string, out *applied) {
+	kept := p.ownTurns[:0]
+	for _, q := range p.ownTurns {
+		f := q.sub.Turn
+		switch {
+		case !ended && q.turn == p.turns && !q.turnBegun:
+			q.turnBegun = true
+			out.finished = append(out.finished, func() { f(false, "") })
+		case ended && q.turn != 0 && q.turn <= p.turns:
+			if !q.turnBegun {
+				q.turnBegun = true
+				out.finished = append(out.finished, func() { f(false, "") })
+			}
+			out.finished = append(out.finished, func() { f(true, kind) })
+			continue
+		}
+		kept = append(kept, q)
+	}
+	clear(p.ownTurns[len(kept):])
+	p.ownTurns = kept
 }
 
 // finish tells q's Finished res and err, once.
@@ -1145,7 +1272,7 @@ func (s *Local) sendApplied(out applied) {
 		s.Record(e)
 	}
 	for _, e := range out.own {
-		s.recordOwn(e, AttentionNeedsInput)
+		s.recordOwn(e, AttentionNeedsInput, KindPermission)
 	}
 	for _, c := range out.replay {
 		if !c.hasOpt {
@@ -1158,7 +1285,7 @@ func (s *Local) sendApplied(out applied) {
 		s.notifyChange()
 	}
 	if len(out.entries) > 0 {
-		s.sendEntries(out.entries)
+		s.sendEntries(out.entries, out.anyWay)
 	}
 	for _, r := range out.replies {
 		go func() {
@@ -1279,6 +1406,7 @@ func (s *Local) endTurnLocked(p *protocolWay, outcome string, u Usage, out *appl
 	p.turnEnds++
 	clear(p.asked)
 	clear(p.resulted)
+	p.turnCountsLocked()
 	p.announceLocked()
 	d := s.now().Sub(p.turnAt).Milliseconds()
 	if d < 0 {
@@ -1298,6 +1426,7 @@ func (s *Local) endTurnLocked(p *protocolWay, outcome string, u Usage, out *appl
 		kind = KindInterrupted
 	}
 	out.attn = &attnChange{state: AttentionDone, message: message, kind: kind}
+	p.ownTurnsLocked(true, kind, out)
 	p.inTurn, p.accepted, p.ended = false, false, true
 	if s.info.AgentSession != nil {
 		out.conv, out.resumed = s.info.AgentSession.ID, true
@@ -1412,12 +1541,19 @@ func (e protocolEvents) Conversation(id string) {
 	e.s.sendApplied(applied{event: "conversation", conv: id, resumed: resumed})
 }
 
-func (e protocolEvents) Accepted(ref string) {
+func (e protocolEvents) Accepted(ref string) { e.accepted(ref, true) }
+
+// AcceptedUnnamed is Accepted for an acknowledgement that named no
+// message, which the driver took for the oldest it wrote, ref.
+func (e protocolEvents) AcceptedUnnamed(ref string) { e.accepted(ref, false) }
+
+func (e protocolEvents) accepted(ref string, named bool) {
 	if !e.begin() {
 		return
 	}
 	s, p := e.s, e.p
 	out := applied{event: "accepted"}
+	p.othersTakenLocked(ref, named)
 	q := p.inflight
 	switch {
 	case q != nil && q.msg.Ref == ref:
@@ -1427,6 +1563,9 @@ func (e protocolEvents) Accepted(ref string) {
 		p.inflight, p.accepted = nil, true
 		q.state = PromptAccepted
 		s.reviseLocked(q.seq, func(e *TranscriptEntry) { e.State = PromptAccepted }, &out)
+		if named {
+			p.tookInLocked(q)
+		}
 		out.finish(q, SubmitResult{Entered: true}, nil)
 	default:
 		// An acknowledgement after AcceptWait: the message was taken, and
@@ -1436,6 +1575,9 @@ func (e protocolEvents) Accepted(ref string) {
 				p.unconfirmed = append(p.unconfirmed[:i], p.unconfirmed[i+1:]...)
 				p.accepted = true
 				s.reviseLocked(u.seq, func(e *TranscriptEntry) { e.State = PromptAccepted }, &out)
+				if named {
+					p.tookInLocked(u)
+				}
 				break
 			}
 		}
@@ -1456,6 +1598,7 @@ func (e protocolEvents) TurnStarted(string) {
 		p.turnAt = s.now()
 		s.addEntryLocked(TranscriptEntry{Kind: EntryTurn, Turn: p.turns, Phase: "start"}, &out)
 		out.attn = &attnChange{state: AttentionWorking}
+		p.ownTurnsLocked(false, "", &out)
 	}
 	s.mu.Unlock()
 	s.sendApplied(out)
@@ -1683,14 +1826,26 @@ func (s *Local) toolNameLocked(p *protocolWay, ref string) string {
 }
 
 func (e protocolEvents) Permission(r PermissionRequest) {
+	// The walk of a call's strings is for calls that come in an agent's
+	// stream, and is made here, on the driver's goroutine, before the
+	// session's lock is taken: it reads the session's folder and the deny
+	// list, needing no lock, and is bounded (streamFloored). The lock is
+	// then held for the bound, the binding and the rest of the floor.
+	walked := ""
+	if len(r.Input) <= MaxTranscriptPart {
+		walked = e.s.streamFloored(r.Input)
+	}
 	if !e.begin() {
 		return
 	}
 	s, p := e.s, e.p
 	out := applied{event: "permission"}
 	// An in-stream request is judged at once (the driver hands events in
-	// order): a digest of one form, the bound, the floor; then it is the
-	// session's question as a request to the prompt tool is.
+	// order): a digest of one form, the bound, the call it names as the
+	// stream announced it (bindLocked, as a request to the prompt tool is
+	// bound, with no wait: a call not yet shown is none this session is
+	// making), the floor; then it is the session's question as a request to
+	// the prompt tool is.
 	canon, clean := strictCanonical(r.Input)
 	digest := inputDigest(r.Tool, r.Input)
 	if clean {
@@ -1699,7 +1854,12 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	entry := s.permissionEntryLocked(p, r.Call, r.Tool, r.Input, digest, r.Cwd)
 	entry.Ref = cutAt(r.Ref, MaxEntryRef)
 	why := ""
+	var call string
 	switch {
+	case s.skillRefusedLocked(p, r.Tool):
+		// Before any other check: refused with no entry, whatever else it
+		// is.
+		why = SkillOwnLineWords
 	case len(r.Input) > MaxTranscriptPart:
 		// Kept whole or not shown: a part past its bound would be cut
 		// under a digest of the whole.
@@ -1709,8 +1869,21 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	case p.requests+p.inStreamLocked() >= MaxPendingPermissions:
 		// Past the bound: denied, never left waiting.
 		why = TooManyRequestsWords
-	case s.flooredLocked(r.Tool, r.Input):
-		why = FloorWords
+	default:
+		call, why = s.bindInStreamLocked(p, r.Call, r.Tool, digest)
+		if why == "" && walked != "" {
+			why = walked
+		}
+		if why == "" && s.flooredLocked(r.Tool, r.Input) {
+			why = FloorWords
+		}
+	}
+	if why == SkillOwnLineWords {
+		// Refused, nothing put to anyone and no entry: the agent told why.
+		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
+		s.mu.Unlock()
+		s.sendApplied(out)
+		return
 	}
 	if why != "" {
 		entry.State, entry.Why = PermissionDenied, why
@@ -1721,9 +1894,40 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 		s.sendApplied(out)
 		return
 	}
-	s.takeLocked(p, entry, entry.Call, r.Ref, r.Input, nil, &out)
+	// One request per call: a second for it is "Already asked."
+	p.asked[call] = true
+	entry.Call = cutAt(call, MaxEntryRef)
+	s.takeLocked(p, entry, call, r.Ref, r.Input, nil, &out)
 	s.mu.Unlock()
 	s.sendApplied(out)
+}
+
+// bindInStreamLocked is the call an in-stream request names, bound as a
+// request to the prompt tool is (bindLocked: a tool call of the current
+// turn that the stream showed, with that call id, the same name and input
+// digest, no result yet, not asked about before), judged at once: a call
+// the stream has not shown is none this session is making. It returns the
+// call's ref, or the words the request is denied with. The caller holds
+// s.mu.
+func (s *Local) bindInStreamLocked(p *protocolWay, call, tool, digest string) (ref, words string) {
+	if p.stopping {
+		// Every open request was denied as the stop began: none is taken
+		// after.
+		return "", EndedBeforeAnswerWords
+	}
+	if call == "" {
+		// An in-stream request names its call: one that names none is no
+		// call this session is making.
+		return "", NotACallWords
+	}
+	if tool == permissionToolName || len(call) > MaxEntryRef || len(tool) > MaxEventTool || !p.isReady || p.restarting || s.moveDone != nil {
+		return "", NotACallWords
+	}
+	ref, words = s.bindLocked(p, call, tool, digest)
+	if words == "" && ref == "" {
+		words = NotACallWords
+	}
+	return ref, words
 }
 
 func (e protocolEvents) PermissionWithdrawn(ref string) {
@@ -1880,12 +2084,15 @@ func canonicalJSON(input []byte) []byte {
 
 // plainOf is the closed set of a request's plain words by its tool.
 func plainOf(tool string) string {
+	if skillTool(tool) {
+		return "skill"
+	}
 	switch strings.ToLower(tool) {
-	case "bash", "shell", "exec", "command", "commandexecution":
+	case "bash", "shell", "exec", "command", "commandexecution", "execute":
 		return "command"
-	case "edit", "write", "multiedit", "notebookedit", "filechange":
+	case "edit", "write", "multiedit", "notebookedit", "filechange", "delete", "move":
 		return "file"
-	case "read", "grep", "glob", "ls":
+	case "read", "grep", "glob", "ls", "search":
 		return "read"
 	}
 	return "tool"

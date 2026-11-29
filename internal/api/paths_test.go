@@ -309,11 +309,37 @@ func TestGitCheckAnswersByTheLaunchRules(t *testing.T) {
 	if status, out := check(filepath.Join(root, "repo", "pkg")); status != http.StatusOK || out["inRepo"] != true || out["toplevel"] != filepath.Join(root, "repo") || out["hasCommit"] != true {
 		t.Fatalf("repo: %d %v", status, out)
 	}
-	if _, out := check(filepath.Join(root, "fresh")); out["inRepo"] != true || out["hasCommit"] != false || !strings.Contains(out["message"].(string), "without a commit") {
+	// A new folder, and a repository with no commit and nothing staged, are no refusal (the operator's launch makes their first
+	// commit); one with something staged, or with a commit on another branch, is refused as the press refuses it; the check makes
+	// nothing in any.
+	if _, out := check(filepath.Join(root, "fresh")); out["inRepo"] != true || out["hasCommit"] != false || out["message"] != "no commit yet: the operator's launch makes the folder's first commit" {
 		t.Fatalf("fresh: %v", out)
 	}
-	if _, out := check(filepath.Join(root, "plain")); out["inRepo"] != false || out["hasCommit"] != false || !strings.Contains(out["message"].(string), "not in a git repository") {
+	staged := filepath.Join(root, "staged")
+	gitInit(t, staged, false)
+	if err := os.WriteFile(filepath.Join(staged, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, staged, "add", "a.txt")
+	elsewhere := filepath.Join(root, "elsewhere")
+	gitInit(t, elsewhere, true)
+	gitRun(t, elsewhere, "checkout", "-q", "--orphan", "other")
+	for name, dir := range map[string]string{"staged": staged, "a commit on another branch": elsewhere} {
+		if _, out := check(dir); out["inRepo"] != true || out["hasCommit"] != false || out["message"] != "This folder has no commit yet. Make its first commit yourself, then launch" {
+			t.Fatalf("%s: %v", name, out)
+		}
+	}
+	if staged := strings.TrimSpace(gitRun(t, staged, "ls-files", "--cached")); staged != "a.txt" {
+		t.Fatalf("the check changed what was staged: %q", staged)
+	}
+	if _, out := check(filepath.Join(root, "plain")); out["inRepo"] != false || out["hasCommit"] != false || !strings.Contains(out["message"].(string), "makes the folder's first commit") {
 		t.Fatalf("plain: %v", out)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "plain", ".git")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the check made a repository in plain: %v", err)
+	}
+	if n := strings.TrimSpace(gitRun(t, filepath.Join(root, "fresh"), "rev-list", "--all", "--count")); n != "0" {
+		t.Fatalf("the check made a commit in fresh: %s", n)
 	}
 	// Empty is the default working directory; outside the roots is refused as a launch would.
 	if _, out := check(""); out["inRepo"] != false {

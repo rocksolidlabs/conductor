@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ref, type Ref } from 'vue'
 import { useTypedAnswers } from '~/composables/useTypedAnswers'
 import { MAX_TRANSCRIPT_ENTRY, MAX_TRANSCRIPT_PAGE, type TranscriptEntry, type TranscriptReply, type TranscriptRequest } from './protocol'
-import { ANSWERED_WORDS, answerOf, answerShown, chatBlocks, conductorStep, entryValid, lastWords, limitReads, MAX_ENTRY_TEXT, MAX_KEPT_ENTRIES, promptLine, promptText, readPart, stepsLine, Transcript } from './transcript'
+import { ANSWERED_WORDS, answerOf, answerShown, chatBlocks, CONDUCTOR_SIGNATURE, conductorStep, GUEST_NAME, THROUGH_CONDUCTOR, entryValid, fileLine, lastWords, promptParts, limitReads, MAX_ENTRY_TEXT, MAX_KEPT_ENTRIES, OWN_ANSWER_LINE, promptLine, promptSigner, promptText, readPart, stepsLine, Transcript } from './transcript'
 
 // A chat's transcript as the page keeps it (docs/plans/chat-or-terminal.md, designs 5, 6 and 11): each entry at its latest revision
 // by seq, the highest mark held as the next hello's resume point, what is past the wire's bounds refused, a message that answers a
@@ -143,6 +143,9 @@ describe('Transcript', () => {
     expect(t.take({ t: 'entry', entry: e(4, 4, { ref: 'r'.repeat(129) }) })).toBe(false)
     expect(t.take({ t: 'entry', entry: e(5, 5, { kind: 'permission', inputSha256: 'not hex' }) })).toBe(false)
     expect(t.take({ t: 'entry', entry: e(6, 6, { byName: 'n'.repeat(41) }) })).toBe(false)
+    // byPerson is a boolean or absent.
+    expect(entryValid(e(6, 6, { kind: 'prompt', by: 'conductor', byName: 'crew', byPerson: 'yes' as unknown as boolean }))).toBe(false)
+    expect(entryValid(e(6, 6, { kind: 'prompt', by: 'conductor', byName: 'crew', byPerson: true }))).toBe(true)
     // An entry within every field's bound but past the frame's bound for one entry, encoded.
     expect(entryValid(e(7, 7, { kind: 'tool', summary: 'y'.repeat(1024), text: 'z'.repeat(4096), words: 'w'.repeat(500), why: 'v'.repeat(500), path: 'p'.repeat(1024), cwd: 'c'.repeat(1024) }))).toBe(true)
     expect(JSON.stringify(e(7, 7, { kind: 'tool', summary: String.fromCharCode(1).repeat(1024), text: String.fromCharCode(1).repeat(4096) })).length).toBeGreaterThan(MAX_TRANSCRIPT_ENTRY)
@@ -167,6 +170,48 @@ describe('Transcript', () => {
     expect(promptLine(e(4, 4, { kind: 'prompt', state: 'queued' }))).toBe('Sends when the turn ends.')
     expect(promptLine(e(5, 5, { kind: 'prompt', state: 'unconfirmed' }))).toBe('Sent, not yet confirmed.')
     expect(promptLine(e(6, 6, { kind: 'prompt', state: 'accepted' }))).toBe('')
+  })
+
+  it("signsWhoWroteEachMessage: a person's own line by their name, Conductor's own as Conductor, a person's passed on as theirs through Conductor", () => {
+    const p = (o: Partial<TranscriptEntry>) => e(1, 1, { kind: 'prompt', text: 'a line', ...o })
+    const own = { label: CONDUCTOR_SIGNATURE }
+    // A person typed it on their own connection: their name alone, no label.
+    expect(promptSigner(p({ by: 'person', byName: 'Priya' }))).toEqual({ name: 'Priya' })
+    // Conductor wrote it: a crew's prompt, a task's line, a handoff (the server's `crew`), a launch's first message (`launch`), or none;
+    // and any other name the server does not say is a person's, an older server's entry among them: the label alone.
+    expect(promptSigner(p({ by: 'conductor', byName: 'crew' }))).toEqual(own)
+    expect(promptSigner(p({ by: 'conductor', byName: 'launch' }))).toEqual(own)
+    expect(promptSigner(p({ by: 'conductor' }))).toEqual(own)
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya' }))).toEqual(own)
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: false }))).toEqual(own)
+    expect(CONDUCTOR_SIGNATURE).toBe('Conductor')
+    // A person's line that Conductor passed on (a run's message bar, a people's chat's message sent on, a decision's answer), the
+    // server's word alone deciding: the name, then the label `through Conductor`.
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: true }))).toEqual({ name: 'Priya', label: THROUGH_CONDUCTOR })
+    expect(THROUGH_CONDUCTOR).toBe('through Conductor')
+    expect(promptSigner(p({ by: 'conductor', byName: 'crew', byPerson: true }))).toEqual({ name: 'crew', label: THROUGH_CONDUCTOR })
+    // A person's line with no name kept is still a person's, never Conductor's own label: a guest's, as the server names one.
+    expect(promptSigner(p({ by: 'conductor', byName: '', byPerson: true }))).toEqual({ name: GUEST_NAME, label: THROUGH_CONDUCTOR })
+    expect(promptSigner(p({ by: 'conductor', byName: '   ', byPerson: true }))).toEqual({ name: GUEST_NAME, label: THROUGH_CONDUCTOR })
+    expect(promptSigner(p({ by: 'conductor', byPerson: true }))).toEqual({ name: GUEST_NAME, label: THROUGH_CONDUCTOR })
+    expect(GUEST_NAME).toBe('guest')
+    // An answer is signed as any line is; its bubble's words stay the answer's (`Only you see your answer.` to its sender alone).
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: true, answers: 'q-1', text: undefined }))).toEqual({ name: 'Priya', label: THROUGH_CONDUCTOR })
+    expect(OWN_ANSWER_LINE).toBe('Only you see your answer.')
+    // An entry that says neither, from an older server, is signed by nobody.
+    expect(promptSigner(p({ byName: 'Priya' }))).toBeNull()
+    expect(promptSigner(p({ by: 'person' }))).toBeNull()
+  })
+
+  it("signsAHostileNameAsAName: a name that reads like Conductor's signature, or turns the line around, is a name and no label", () => {
+    const p = (o: Partial<TranscriptEntry>) => e(1, 1, { kind: 'prompt', text: 'a line', ...o })
+    const rlo = String.fromCodePoint(0x202e)
+    for (const name of ['Conductor', 'Ada, through Conductor', `Ada${rlo}rotcudnoC hguorht`]) {
+      // Typed on the person's own connection: the name, as text, and nothing Conductor vouches for.
+      expect(promptSigner(p({ by: 'person', byName: name }))).toEqual({ name })
+      // Passed on by Conductor: the same name, then the one label, which is never part of the name.
+      expect(promptSigner(p({ by: 'conductor', byName: name, byPerson: true }))).toEqual({ name, label: THROUGH_CONDUCTOR })
+    }
   })
 })
 
@@ -282,3 +327,42 @@ describe('conductorStep', () => {
   })
 })
 
+
+describe('fileLine', () => {
+  it("says the file, what was done and its counts: `split_test.go changed · +38 −2`, no count it does not have", () => {
+    expect(fileLine({ path: 'internal/refunds/split_test.go', op: 'edit', added: 38, removed: 2 })).toEqual({ name: 'split_test.go', words: 'changed', added: '+38', removed: '\u22122' })
+    expect(fileLine({ path: 'notes.txt', op: 'create', added: 3 })).toEqual({ name: 'notes.txt', words: 'created', added: '+3', removed: '' })
+    expect(fileLine({ path: 'old.go', op: 'delete', removed: 0 })).toEqual({ name: 'old.go', words: 'deleted', added: '', removed: '' })
+    expect(fileLine({ path: '/etc/hosts', outside: true, op: 'edit' }).name).toBe('A file outside the folder')
+  })
+})
+
+describe('promptParts (UX3 R10)', () => {
+  it('expandedPromptParts: a command only at the start, a mention only at a word\'s start, an address is text, nothing for a line sent as written', () => {
+    expect(promptParts({ text: '/compact now', expanded: true })).toEqual([{ kind: 'command', text: '/compact' }, { kind: 'text', text: ' now' }])
+    expect(promptParts({ text: 'Look at @notes.txt and mail a@b', expanded: true })).toEqual([
+      { kind: 'text', text: 'Look at ' },
+      { kind: 'mention', text: '@notes.txt' },
+      { kind: 'text', text: ' and mail a@b' },
+    ])
+    expect(promptParts({ text: 'see /compact', expanded: true })).toEqual([{ kind: 'text', text: 'see /compact' }])
+    expect(promptParts({ text: '/compact @notes.txt', expanded: false })).toEqual([{ kind: 'text', text: '/compact @notes.txt' }])
+    expect(promptParts({ text: '/bad$name', expanded: true })).toEqual([{ kind: 'text', text: '/bad$name' }])
+    expect(promptParts({ text: 'x', answers: 'q1', expanded: true })).toEqual([])
+    // The parts are the text whole: nothing added, nothing lost.
+    const text = '/fix-issue 12 with @src/a.go\nand @b.md'
+    expect(promptParts({ text, expanded: true }).map((p) => p.text).join('')).toBe(text)
+  })
+})
+
+describe('promptParts, as the agent reads a mention (UX3 R10)', () => {
+  it('drawsAQuotedPathWholeAndPunctuationAsText', () => {
+    expect(promptParts({ text: 'read @"my file.txt", then @notes.txt.', expanded: true })).toEqual([
+      { kind: 'text', text: 'read ' },
+      { kind: 'mention', text: '@"my file.txt"' },
+      { kind: 'text', text: ', then ' },
+      { kind: 'mention', text: '@notes.txt' },
+      { kind: 'text', text: '.' },
+    ])
+  })
+})

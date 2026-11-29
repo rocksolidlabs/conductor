@@ -48,7 +48,9 @@ import (
 // (AddWorktree), and Run refuses a worktree add that checks out.
 //
 // The person's own identity and settings in the global configuration still
-// apply; Conductor commits nothing and signs nothing.
+// apply. Conductor commits only a new folder's first commit (Alone,
+// crew.EnsureFirstCommit), with the person's own git in that folder, as
+// they would by hand: their hooks and filters run there (Alone.Person).
 
 // safeConfig is set with -c on every git Conductor runs.
 var safeConfig = []string{
@@ -71,7 +73,8 @@ var safeConfig = []string{
 	// No transport by configuration either (safeEnv's GIT_ALLOW_PROTOCOL
 	// overrides the per-protocol settings).
 	"protocol.allow=never",
-	// No signature check, so no gpg.program.
+	// No signature check, so no gpg.program for a read. A first commit
+	// signs as the person's own settings say (Alone.Person).
 	"log.showSignature=false",
 	// No automatic maintenance or garbage collection.
 	"gc.auto=0",
@@ -87,7 +90,10 @@ var safeEnv = map[string]string{
 	// protocol.allow and protocol.<name>.allow.
 	"GIT_ALLOW_PROTOCOL": "",
 	// A partial clone's missing object is an error rather than a fetch (git
-	// 2.45 and later; before, the fetch stops at GIT_ALLOW_PROTOCOL).
+	// 2.45 and later). An older git starts the fetch, which
+	// GIT_ALLOW_PROTOCOL then refuses, after it has begun: so a look at a
+	// folder Conductor does not vouch for reads no object (the crews'
+	// check reads HEAD by its name alone).
 	"GIT_NO_LAZY_FETCH":   "1",
 	"GIT_TERMINAL_PROMPT": "0",
 	// Reads take no lock and write no index beside the agent's own git.
@@ -459,6 +465,45 @@ func AddWorktree(ctx context.Context, repo, path, branch, rev string) error {
 }
 
 // baseArgs are the options every git Conductor runs starts with.
+// personArgs is baseArgs for a git run as the person's own (Alone.Person):
+// safeConfig but for what a person's add and commit, and the hooks they
+// run, use as the person's own git does (notPersons): their hooks
+// (core.hooksPath), their transports (protocol.allow) and their
+// credential helpers (credential.helper).
+func personArgs() []string {
+	argv := []string{"--no-pager"}
+	for _, kv := range safeConfig {
+		if !notPersons(kv) {
+			argv = append(argv, "-c", kv)
+		}
+	}
+	return argv
+}
+
+// notPersons says the setting kv of safeConfig is one a git run as the
+// person's own does without (personArgs).
+func notPersons(kv string) bool {
+	for _, key := range []string{"core.hooksPath=", "protocol.allow=", "credential.helper="} {
+		if strings.HasPrefix(kv, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// personEnv is safeEnv for a git run as the person's own (Alone.Person):
+// without the transport ban (GIT_ALLOW_PROTOCOL), the ban on a partial
+// clone's fetch (GIT_NO_LAZY_FETCH) and the optional locks' (a hook's own
+// git status), so that a hook's git behaves as the person's; with the C
+// locale and no terminal prompt.
+func personEnv() map[string]string {
+	env := maps.Clone(safeEnv)
+	for _, k := range []string{"GIT_ALLOW_PROTOCOL", "GIT_NO_LAZY_FETCH", "GIT_OPTIONAL_LOCKS"} {
+		delete(env, k)
+	}
+	return env
+}
+
 func baseArgs() []string {
 	argv := make([]string, 0, 1+2*len(safeConfig))
 	argv = append(argv, "--no-pager")
@@ -548,10 +593,18 @@ func ExitStatus(err error) int {
 // process filter the configuration where loc points names (and that none
 // is required), read there just before the command.
 func filterArgs(ctx context.Context, cwd string, loc []string, env map[string]string, args []string) ([]string, error) {
+	return filterArgsBy(ctx, loc, args, func(argv []string, stdout, stderr io.Writer) error {
+		return execGitTo(ctx, cwd, argv, env, stdout, stderr)
+	})
+}
+
+// filterArgsBy is filterArgs with the configuration's look-up run by ex
+// (Alone's runs it as its command runs).
+func filterArgsBy(ctx context.Context, loc, args []string, ex func(argv []string, stdout, stderr io.Writer) error) ([]string, error) {
 	if noFilters[args[0]] {
 		return nil, nil
 	}
-	names, err := filterNamesEnv(ctx, cwd, loc, env)
+	names, err := filterNamesBy(ctx, loc, ex)
 	if err != nil {
 		return nil, err
 	}
@@ -590,10 +643,17 @@ func filterNames(ctx context.Context, cwd string, loc []string) ([]string, error
 
 // filterNamesEnv is filterNames with env set in git's environment.
 func filterNamesEnv(ctx context.Context, cwd string, loc []string, env map[string]string) ([]string, error) {
+	return filterNamesBy(ctx, loc, func(argv []string, stdout, stderr io.Writer) error {
+		return execGitTo(ctx, cwd, argv, env, stdout, stderr)
+	})
+}
+
+// filterNamesBy is filterNames with git run by ex.
+func filterNamesBy(ctx context.Context, loc []string, ex func(argv []string, stdout, stderr io.Writer) error) ([]string, error) {
 	argv := append(baseArgs(), loc...)
 	argv = append(argv, "config", "-z", "--name-only", "--get-regexp", filterKeys)
 	answer, errs := &Head{N: maxFilterAnswer + 1}, &Head{N: maxStderr}
-	err := execGitTo(ctx, cwd, argv, env, answer, errs)
+	err := ex(argv, answer, errs)
 	out, stderr := answer.String(), errs.String()
 	var exit *exec.ExitError
 	switch {

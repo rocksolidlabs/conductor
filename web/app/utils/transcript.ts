@@ -1,6 +1,7 @@
 import { MAX_TRANSCRIPT_ENTRY, MAX_TRANSCRIPT_PAGE, type TranscriptEntry, type TranscriptMessage, type TranscriptReply, type TranscriptRequest, type Welcome } from './protocol'
 import type { MarkView } from './status'
 import { EVENT_INFO, type EventType } from './events'
+import { mentionsIn } from './chatBoxMenu'
 
 // A chat's transcript as the page keeps it (docs/plans/chat-or-terminal.md, designs 5, 6 and 11): the entries the owner sent, each
 // kept at its latest revision by `seq`, the highest `mark` held (the next hello's `transcriptAfter`, so a connection made again is
@@ -39,6 +40,7 @@ export function entryValid(e: unknown): e is TranscriptEntry {
   if (!within(x.words, MAX_ENTRY_WORDS) || !within(x.why, MAX_ENTRY_WORDS) || !within(x.question, MAX_ENTRY_QUESTION)) return false
   if (x.byName !== undefined && (typeof x.byName !== 'string' || Array.from(x.byName).length > MAX_ENTRY_BY_NAME)) return false
   if (x.inputSha256 !== undefined && !/^[0-9a-f]{64}$/.test(x.inputSha256)) return false
+  if (x.byPerson !== undefined && typeof x.byPerson !== 'boolean') return false
   return bytes(JSON.stringify(x)) <= MAX_TRANSCRIPT_ENTRY
 }
 
@@ -269,10 +271,56 @@ export function answerOf(e: Pick<TranscriptEntry, 'answers'>, typed: (question: 
   return answerShown(e, e.answers ? typed(e.answers) || undefined : undefined)
 }
 
+/** The label Conductor signs its own lines with (UX3 R7), as the design signs a crew's prompt. */
+export const CONDUCTOR_SIGNATURE = 'Conductor'
+/** The label after a person's name on a line Conductor passed on for them. */
+export const THROUGH_CONDUCTOR = 'through Conductor'
+/** A person with no name left once cleaned (internal/session: GuestName, CleanName's fall-back). */
+export const GUEST_NAME = 'guest'
+
+/**
+ * A message's signature as the chat draws it: a person's name, drawn as text in a direction isolate of its own, and Conductor's label,
+ * drawn as the app's badge, in a form no name can take. One or both.
+ */
+export interface PromptSignature {
+  name?: string
+  label?: typeof CONDUCTOR_SIGNATURE | typeof THROUGH_CONDUCTOR
+}
+
+/**
+ * Who a message is signed by, under its bubble (UX3 R7): a person's own line (`by` `person`) by their name alone; a line Conductor
+ * wrote for the agent (`by` `conductor`) by Conductor's label, or, when the server says the name is a person's whose words it carries
+ * (`byPerson`: a line from a run's message bar, a people's chat's message sent on, a decision's answer), by that name followed by the
+ * label `through Conductor`, whatever is left of the name (`guest` for none). What Conductor vouches for is the label, never a name: a
+ * person called `Conductor` is a name. An entry of
+ * an older server, which has no `byPerson`, is signed by Conductor's label; one that says neither `by`, by nobody (null).
+ */
+export function promptSigner(e: Pick<TranscriptEntry, 'by' | 'byName' | 'byPerson'>): PromptSignature | null {
+  if (e.by === 'person') return e.byName ? { name: e.byName } : null
+  if (e.by !== 'conductor') return null
+  // `byPerson` alone chooses the label: a person's words are never signed as Conductor's own, a name left empty is a guest's.
+  if (e.byPerson === true) return { name: (e.byName ?? '').trim() || GUEST_NAME, label: THROUGH_CONDUCTOR }
+  return { label: CONDUCTOR_SIGNATURE }
+}
+
+/**
+ * What a chat's open permission card offers its viewer: `buttons` on the operator's own page (its connection the operator's: `answerer`);
+ * `elsewhere` on a tile of the operator's own page, which takes no answer and is answered where it opens (`Open it to answer`), with no
+ * line; `operator-only` to a viewer who cannot answer anywhere (a link's page, a read-only view), told so.
+ */
+export function permissionFoot(v: { tile: boolean; readOnly: boolean; answerer: boolean }): 'buttons' | 'elsewhere' | 'operator-only' {
+  if (!v.answerer) return 'operator-only'
+  if (v.tile) return 'elsewhere'
+  return v.readOnly ? 'operator-only' : 'buttons'
+}
+
+/** A message written to the agent that it has not acknowledged (design 13); a run's broadcast says such a line so too. */
+export const UNCONFIRMED_LINE = 'Sent, not yet confirmed.'
+
 /** The line under a message the agent has not taken yet (design 13): queued during a turn, or sent and not acknowledged. */
 export function promptLine(e: TranscriptEntry): string {
   if (e.state === 'queued') return 'Sends when the turn ends.'
-  if (e.state === 'unconfirmed') return 'Sent, not yet confirmed.'
+  if (e.state === 'unconfirmed') return UNCONFIRMED_LINE
   return ''
 }
 
@@ -433,11 +481,14 @@ export function conductorStep(e: Pick<TranscriptEntry, 'tool' | 'summary'>): { n
   }
 }
 
-/** A file change's one line (design 11): "`main.go` changed." (the path's last part), or its whole path's when it has no folder. */
-export function fileLine(e: Pick<TranscriptEntry, 'path' | 'op' | 'outside'>): { name: string; words: string } {
+/**
+ * A file change's one line (design 11; UX3 R9): "`main.go` changed · +38 −2" (the path's last part, what was done, and the lines
+ * added and removed as the entry counts them: none of them where it gives neither).
+ */
+export function fileLine(e: Pick<TranscriptEntry, 'path' | 'op' | 'outside' | 'added' | 'removed'>): { name: string; words: string; added: string; removed: string } {
   const name = e.outside || !e.path ? 'A file outside the folder' : e.path.split('/').pop() || e.path
-  const words = e.op === 'create' ? 'created.' : e.op === 'delete' ? 'deleted.' : 'changed.'
-  return { name, words }
+  const words = e.op === 'create' ? 'created' : e.op === 'delete' ? 'deleted' : 'changed'
+  return { name, words, added: e.added ? `+${e.added}` : '', removed: e.removed ? `−${e.removed}` : '' }
 }
 
 /** The lines of a change's diff the chat draws at most (design 11); the rest is in the editor's diff tab. */
@@ -533,4 +584,36 @@ export const CHAT_END_SLACK = 48
 /** Whether a chat's scroll shows its end now: what a new entry follows, measured before the entry is drawn. */
 export function atChatEnd(el: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight < CHAT_END_SLACK
+}
+
+/** One part of a message the agent was sent to expand (UX3 R10): its leading command, a file it names, or text. */
+export type PromptPart = { kind: 'text'; text: string } | { kind: 'command'; text: string } | { kind: 'mention'; text: string }
+
+const PART_COMMAND = /^\/([A-Za-z0-9_][A-Za-z0-9_.:-]*)(?=\s|$)/
+
+/**
+ * A message's parts as the conversation draws them (UX3 R10): only for an entry sent for the agent to expand (`expanded`), a leading
+ * `/name` and each `@word` at a word's start; everything else, and every part of an entry sent as written, is text. An address
+ * (a@b) is text.
+ */
+export function promptParts(e: Pick<TranscriptEntry, 'text' | 'expanded' | 'answers'>): PromptPart[] {
+  const text = e.answers ? '' : (e.text ?? '')
+  if (!text) return []
+  if (!e.expanded) return [{ kind: 'text', text }]
+  const parts: PromptPart[] = []
+  let rest = text
+  const cmd = PART_COMMAND.exec(rest)
+  if (cmd) {
+    parts.push({ kind: 'command', text: cmd[0] })
+    rest = rest.slice(cmd[0].length)
+  }
+  let at = 0
+  // Each file as the agent reads it: a quoted path is one mention, a sentence's punctuation after a bare one is text.
+  for (const f of mentionsIn(rest)) {
+    if (f.start > at) parts.push({ kind: 'text', text: rest.slice(at, f.start) })
+    parts.push({ kind: 'mention', text: rest.slice(f.start, f.end) })
+    at = f.end
+  }
+  if (at < rest.length) parts.push({ kind: 'text', text: rest.slice(at) })
+  return parts
 }

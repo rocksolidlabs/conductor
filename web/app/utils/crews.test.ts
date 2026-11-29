@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentInfo, CrewCheck, CrewInfo, CrewMember, CrewManifest, CrewStart, CrewTask, RunInfo, RunMember, SessionInfo } from '~/composables/useSessions'
 import type { FeedEntry } from './events'
-import { argsFrom, CREW_NAME_MAX, crewNameProblem, memberSaveProblem, moreOptionsLine, permissionItems, SETUP_WORDS, viewLinkHoursWords, changedBetween, refusedAsStale, revisionToSave, elsewhereWords, broadcastByName, broadcastSelection, broadcastSummary, checkProblems, crewFeed, crewKey, defaultCrew, holdViewLink, joinTileStatus, keepParked, liftSetup, manifestIds, memberNameError, memberNameFrom, memberStatus, pageAfterDelete, manifestMarks, manifestProblems, runCounts, secondsText, sidebarRunFor, startFrom, startValue, summaryOf, takeViewLink, typedSeconds, toCrewInput, toCrewMember, toDraft, taskProblems, taskRowProblems, taskSaveProblems, draftTask, tasksFollowMembers, TASK_LIMITS, ownerOf, ownerWords, ownersFollowPeople, peopleProblems, peopleRowProblems, responsibilityWords, taskPeopleBytes, ownerChoices, OWNER_GONE, OWNER_NONE } from './crews'
+import { argsFrom, CREW_NAME_MAX, crewNameProblem, memberSaveProblem, moreOptionsLine, permissionItems, SETUP_WORDS, viewLinkHoursWords, changedBetween, refusedAsStale, revisionToSave, elsewhereWords, broadcastByName, broadcastSelection, broadcastSummary, alonePick, messageCount, messageToast, MESSAGE_ALL_TIP, recipientState, sendOutcome, sentWords, skipWords, togglePick, checkProblems, crewFeed, crewKey, defaultCrew, holdViewLink, joinTileStatus, keepParked, liftSetup, manifestIds, memberNameError, memberNameFrom, memberStatus, pageAfterDelete, manifestMarks, manifestProblems, runCounts, secondsText, sidebarRunFor, startFrom, startValue, summaryOf, takeViewLink, typedSeconds, toCrewInput, toCrewMember, toDraft, taskProblems, taskRowProblems, taskSaveProblems, draftTask, tasksFollowMembers, TASK_LIMITS, ownerOf, ownerWords, ownersFollowPeople, peopleProblems, peopleRowProblems, responsibilityWords, taskPeopleBytes, ownerChoices, OWNER_GONE, OWNER_NONE } from './crews'
 import type { ManifestList, ManifestShape, TaskShape } from './crews'
 import { changedFields, startSentence, startWords } from './crewWords'
+import { UNCONFIRMED_LINE } from './transcript'
 
 const lead: CrewMember = { name: 'lead', agentId: 'claude', prompt: 'Own the plan for $GOAL.', args: ['--model', 'x'], start: { when: 'immediately' } }
 const tests: CrewMember = { name: 'tests', agentId: 'shell', prompt: '', start: { when: 'after', member: 'lead' } }
@@ -85,7 +86,7 @@ describe("a comparison's crew in the editor", () => {
 
   it('names the comparison in what changed when only it differs', () => {
     const other = { ...comparison, compare: { ...comparison.compare!, criteria: [{ id: 'speed', text: 'The benchmark runs twice as fast' }] } }
-    expect(changedFields(other, comparison)).toEqual(['Comparison'])
+    expect(changedFields(other, comparison)).toEqual(['Agent trial'])
     expect(crewKey(other)).not.toBe(crewKey(comparison))
   })
 })
@@ -275,14 +276,17 @@ describe("the Setup's words (C8): plain labels over the values a crew stores", (
   })
 
   it("names the server's default with what it is now", () => {
-    expect(permissionItems(false)[0]!.label).toBe("The server's default (now ask)")
-    expect(permissionItems(true)[0]!.label).toBe("The server's default (now skip)")
+    expect(permissionItems(false)[0]!.label).toBe("The server's default (now off)")
+    expect(permissionItems(true)[0]!.label).toBe("The server's default (now on)")
+    expect(permissionItems(false).slice(1).map((i) => i.label)).toEqual(['Off: members ask before acting', 'On: members act without asking'])
+    expect(SETUP_WORDS.permissions).toBe('Yolo')
   })
 
   it('says beside More options what each folded choice is now', () => {
-    expect(moreOptionsLine({ openAfterLaunch: false }, false)).toBe("Stays on this page · Permission prompts: the server's default (ask) · No view link")
-    expect(moreOptionsLine({ openAfterLaunch: true, yolo: true, viewLinkTtlSeconds: 8 * 3600 }, false)).toBe('Opens the run · Permission prompts: skip · A view link for 8 h')
-    expect(moreOptionsLine({ openAfterLaunch: true, yolo: false, viewLinkTtlSeconds: 1800 }, true)).toBe('Opens the run · Permission prompts: ask · A view link for 0.5 h')
+    // Yolo is in view, not folded: the line says nothing of it.
+    expect(moreOptionsLine({ openAfterLaunch: false })).toBe('Stays on this page · No view link')
+    expect(moreOptionsLine({ openAfterLaunch: true, viewLinkTtlSeconds: 8 * 3600 })).toBe('Opens the run · A view link for 8 h')
+    expect(moreOptionsLine({ openAfterLaunch: true, viewLinkTtlSeconds: 1800 })).toBe('Opens the run · A view link for 0.5 h')
     expect(viewLinkHoursWords(undefined)).toBe('8 h')
   })
 })
@@ -562,21 +566,216 @@ describe('joinTileStatus', () => {
 })
 
 describe('broadcastSelection', () => {
-  const m = (name: string, live = true, waiting = false) => ({ name, live, waiting })
+  type State = 'ready' | 'waiting' | 'starting' | 'ended' | 'not_started'
+  const m = (name: string, state: State = 'ready') => ({ name, state })
+  const crew = (review: State = 'ready', tests: State = 'ready') => [m('lead'), m('core'), m('review', review), m('tests', tests)]
 
-  it('selects every member whose session runs, and none that has none', () => {
-    expect(broadcastSelection([m('lead'), m('core'), m('tests', false)], {})).toEqual({ selected: ['lead', 'core'], sending: ['lead', 'core'], waiting: [] })
+  it('gives the line to everyone who can get one by default, All on', () => {
+    const s = broadcastSelection(crew(), null)
+    expect(s).toMatchObject({ all: true, to: ['lead', 'core', 'review', 'tests'], placeholder: 'Write a line for lead, core, review and tests', button: 'Send to 4' })
+    expect(s.chips.map((c) => [c.label, c.on])).toEqual([['lead', true], ['core', true], ['review', true], ['tests', true]])
   })
 
-  it('keeps an untick through every read, and selects a member that starts later', () => {
-    const choices = { core: false }
-    expect(broadcastSelection([m('lead'), m('core'), m('tests', false)], choices).selected).toEqual(['lead'])
-    expect(broadcastSelection([m('lead'), m('core'), m('tests')], choices).selected).toEqual(['lead', 'tests'])
+  it('keeps a member the person left out out across every read, and All off', () => {
+    const pick = togglePick(crew(), null, 'core')
+    expect(pick).toEqual(['lead', 'review', 'tests'])
+    for (let i = 0; i < 3; i++) expect(broadcastSelection(crew(), pick)).toMatchObject({ all: false, to: ['lead', 'review', 'tests'], button: 'Send to 3' })
+    // Ticked again, the pick is the names the person ticked, not All: a member that can get a line later does not join by itself.
+    expect(togglePick(crew(), pick, 'core')).toEqual(['lead', 'review', 'tests', 'core'])
   })
 
-  it('keeps a tick on a member with no session yet, and sends only to those the server will type into', () => {
-    const r = broadcastSelection([m('lead', true, true), m('core'), m('tests', false)], { tests: true })
-    expect(r).toEqual({ selected: ['lead', 'core', 'tests'], sending: ['core'], waiting: ['lead'] })
+  it('lets an answered member join only while All is on', () => {
+    const waiting = crew('waiting')
+    expect(broadcastSelection(waiting, null).to).toEqual(['lead', 'core', 'tests'])
+    expect(broadcastSelection(crew(), null).to).toEqual(['lead', 'core', 'review', 'tests'])
+    const pick = togglePick(waiting, null, 'tests')
+    expect(broadcastSelection(waiting, pick).to).toEqual(['lead', 'core'])
+    // review answered: it comes in not ticked, and the button stays.
+    const after = broadcastSelection(crew(), pick)
+    expect(after).toMatchObject({ all: false, to: ['lead', 'core'], button: 'Send to 2' })
+    expect(after.chips.find((c) => c.name === 'review')).toMatchObject({ label: 'review', on: false })
+  })
+
+  it('lets a member that starts later join only while All is on', () => {
+    const starting = crew('ready', 'starting')
+    expect(broadcastSelection(crew(), null).to).toContain('tests')
+    const pick = togglePick(starting, null, 'core')
+    expect(broadcastSelection(crew(), pick).to).toEqual(['lead', 'review'])
+    // All puts everyone back, tests with them.
+    expect(broadcastSelection(crew(), null).to).toEqual(['lead', 'core', 'review', 'tests'])
+  })
+
+  it('never gives the line to a member that cannot get one, ticked or not, and cannot tick it', () => {
+    const members = crew('waiting', 'ended')
+    expect(broadcastSelection(members, ['lead', 'review', 'tests']).to).toEqual(['lead'])
+    expect(togglePick(members, null, 'review')).toBeNull()
+    expect(togglePick(members, ['lead'], 'review')).toEqual(['lead'])
+  })
+
+  it("draws each chip's state in words, with its tooltip", () => {
+    const s = broadcastSelection([m('lead'), m('core'), m('review', 'waiting'), m('web', 'ended'), m('docs', 'starting'), m('tests', 'not_started')], null)
+    expect(s.chips.map(({ label, on, tip }) => ({ label, on, tip }))).toEqual([
+      { label: 'lead', on: true, tip: '' },
+      { label: 'core', on: true, tip: '' },
+      { label: 'review · answer it first', on: false, tip: 'review waits on your answer. Press to see its question.' },
+      { label: 'web · ended', on: false, tip: 'web has ended.' },
+      { label: 'docs · starting', on: false, tip: 'docs is starting.' },
+      { label: 'tests · not started', on: false, tip: 'tests has not started yet.' },
+    ])
+    expect(s).toMatchObject({ all: true, to: ['lead', 'core'], placeholder: 'Write a line for lead and core', button: 'Send to 2' })
+    expect(MESSAGE_ALL_TIP).toBe('Everyone who can get a line now')
+  })
+
+  it('names who gets the line in the field, a count past four, and says why when nobody does', () => {
+    const six = ['a', 'b', 'c', 'd', 'e'].map((n) => m(n))
+    expect(broadcastSelection(six, null).placeholder).toBe('Write a line for 5 members')
+    expect(broadcastSelection(six.slice(0, 1), null).placeholder).toBe('Write a line for a')
+    expect(broadcastSelection(crew(), []).placeholder).toBe('Pick who gets it')
+    expect(broadcastSelection([m('lead', 'starting'), m('core', 'not_started')], null)).toMatchObject({ to: [], placeholder: 'Nobody can get a line yet: the members are starting', button: 'Send to 0' })
+    expect(broadcastSelection([m('lead', 'waiting'), m('core', 'ended')], null).placeholder).toBe('Nobody can get a line now')
+  })
+})
+
+describe('alonePick', () => {
+  const m = (name: string, state: 'ready' | 'waiting' = 'ready') => ({ name, state })
+  const crew = [m('lead'), m('core'), m('review', 'waiting'), m('tests')]
+
+  it('leaves one member alone, and All puts everyone back after it', () => {
+    const alone = alonePick(crew, null, 'core')
+    expect(alone).toEqual(['core'])
+    expect(broadcastSelection(crew, alone)).toMatchObject({ all: false, to: ['core'], placeholder: 'Write a line for core', button: 'Send to 1' })
+    expect(broadcastSelection(crew, null).to).toEqual(['lead', 'core', 'tests'])
+    // From a pick of the person's own, too.
+    expect(alonePick(crew, ['lead', 'tests'], 'tests')).toEqual(['tests'])
+  })
+
+  it('is that member even when it is the only one who can get a line, and changes nothing for one that cannot', () => {
+    expect(alonePick([m('lead'), m('review', 'waiting')], ['lead'], 'lead')).toEqual(['lead'])
+    expect(alonePick([m('lead'), m('review', 'waiting')], null, 'lead')).toEqual(['lead'])
+    expect(alonePick(crew, ['lead'], 'review')).toEqual(['lead'])
+  })
+})
+
+describe('recipientState', () => {
+  const member = (status: 'pending' | 'starting' | 'running' | 'ended', needsInput = false) => ({ status, needsInput })
+  const session = (status: 'running' | 'starting' | 'exited', waiting = false) => ({ status, attention: waiting ? { state: 'needs_input' } : undefined }) as never
+
+  it('reads a running member as one that can get a line, unless its session waits on a prompt', () => {
+    expect(recipientState(member('running'), session('running'))).toBe('ready')
+    expect(recipientState(member('running'), session('running', true))).toBe('waiting')
+    expect(recipientState(member('running', true), undefined)).toBe('waiting')
+  })
+
+  it('reads why the others cannot', () => {
+    expect(recipientState(member('starting'), session('running'))).toBe('starting')
+    expect(recipientState(member('pending'), session('starting'))).toBe('starting')
+    expect(recipientState(member('pending'), undefined)).toBe('not_started')
+    expect(recipientState(member('ended'), undefined)).toBe('ended')
+    expect(recipientState(member('running'), session('exited'))).toBe('ended')
+    // A trust question before the prompt is a question to answer first.
+    expect(recipientState(member('starting'), session('running', true))).toBe('waiting')
+  })
+
+  it('reads a session the run has not listed yet by its own status', () => {
+    expect(recipientState(undefined, session('running'))).toBe('ready')
+    expect(recipientState(undefined, session('starting'))).toBe('starting')
+  })
+
+  it("reads a member whose chat is in a turn as in a turn: the server gives a chat a line only between its turns", () => {
+    const chat = (state: string) => ({ status: 'running', way: 'protocol', attention: { state } }) as never
+    expect(recipientState(member('running'), chat('working'))).toBe('in_turn')
+    expect(recipientState(undefined, chat('working'))).toBe('in_turn')
+    // Between its turns a chat gets a line; a question comes first; an ended chat is ended.
+    expect(recipientState(member('running'), chat('done'))).toBe('ready')
+    expect(recipientState(member('running'), chat('needs_input'))).toBe('waiting')
+    expect(recipientState(member('ended'), chat('working'))).toBe('ended')
+    // A member in its terminal that works still gets a line: the server types it in.
+    expect(recipientState(member('running'), { status: 'running', attention: { state: 'working' } } as never)).toBe('ready')
+  })
+})
+
+describe('a member in a turn on the message bar', () => {
+  it("is left out, its chip saying it is in a turn, and a line it was skipped for says so, never 'waiting on a prompt'", () => {
+    const members = [
+      { name: 'lead', state: 'ready' as const },
+      { name: 'review', state: 'in_turn' as const },
+    ]
+    const sel = broadcastSelection(members, null)
+    expect(sel.to).toEqual(['lead'])
+    expect(sel.chips[1]).toEqual({ name: 'review', state: 'in_turn', on: false, label: 'review · in a turn', tip: 'review is in a turn.' })
+    // A press on its chip, or a double-click, changes nothing: it cannot be ticked.
+    expect(togglePick(members, null, 'review')).toBeNull()
+    expect(alonePick(members, null, 'review')).toBeNull()
+  })
+
+  it("draws the server's own reason: a turn begun after the page last read the member is said as a turn, a question as a question", () => {
+    // The page's facts are old: it last read review as ready, and the server skipped it for its turn.
+    const r = { sent: ['lead'], skipped: [{ member: 'review', reason: 'in_turn' as const }] }
+    expect(messageToast(r).description).toBe('Sent to lead. Skipped review (in a turn).')
+    expect(skipWords('in_turn')).toBe('in a turn')
+    // A question is the question's, whatever the page last read.
+    expect(messageToast({ sent: ['lead'], skipped: [{ member: 'review', reason: 'needs_input' }] }).description).toBe('Sent to lead. Skipped review (waiting on a prompt).')
+  })
+
+  it('keeps a pick of one member alone while the other is in a turn: its turn ending does not make it All', () => {
+    const inTurn = [{ name: 'lead', state: 'ready' as const }, { name: 'review', state: 'in_turn' as const }]
+    const alone = alonePick(inTurn, null, 'lead')
+    expect(alone).toEqual(['lead'])
+    // review's turn ends before Send: the line still goes to lead alone.
+    const after = [{ name: 'lead', state: 'ready' as const }, { name: 'review', state: 'ready' as const }]
+    expect(broadcastSelection(after, alone)).toMatchObject({ all: false, to: ['lead'], button: 'Send to 1' })
+    // So does a pick made by leaving review's chip as it was and ticking lead off and on.
+    const ticked = togglePick(inTurn, togglePick(inTurn, null, 'lead'), 'lead')
+    expect(broadcastSelection(after, ticked).to).toEqual(['lead'])
+    // All is what the person presses.
+    expect(broadcastSelection(after, null).to).toEqual(['lead', 'review'])
+  })
+})
+
+describe('a line still on its way', () => {
+  it("is said in the chat's words, never as sent; a line handed to anyone leaves the field, one handed to nobody stays", () => {
+    expect(UNCONFIRMED_LINE).toBe('Sent, not yet confirmed.')
+    // All taken: the bar's own words, the field cleared.
+    const all = { sent: ['core', 'lead'], skipped: [] }
+    expect(sendOutcome(all, ['core', 'lead'])).toBe('all')
+    // One taken, one on its way: handed to both, the field cleared, the toast says each.
+    const some = { sent: ['core'], skipped: [], unconfirmed: ['lead'] }
+    expect(sendOutcome(some, ['core', 'lead'])).toBe('some')
+    expect(messageToast(some)).toEqual({ title: 'Sent to 1 of 2', description: 'Sent to core. Sent, not yet confirmed: lead.', color: 'warning' })
+    // All on their way: handed over, the field cleared (a second Send would give it twice), never said sent.
+    const waiting = { sent: [], skipped: [], unconfirmed: ['core', 'lead'] }
+    expect(sendOutcome(waiting, ['core', 'lead'])).toBe('some')
+    expect(messageToast(waiting)).toEqual({ title: 'Sent, not yet confirmed.', description: 'Sent, not yet confirmed: core, lead.', color: 'warning' })
+    // Handed to nobody (each skipped, a write that failed among them): the line stays in the field.
+    const nobody = { sent: [], skipped: [{ member: 'lead', reason: 'not_running' as const }, { member: 'core', reason: 'in_turn' as const }] }
+    expect(sendOutcome(nobody, ['core', 'lead'])).toBe('none')
+    expect(messageToast(nobody)).toEqual({ title: 'Not sent', description: 'Skipped lead (not running), core (in a turn).', color: 'error' })
+  })
+})
+
+describe('sendOutcome', () => {
+  it('says the bar alone when everyone named got the line, and toasts when some or nobody did', () => {
+    expect(sendOutcome({ sent: ['lead', 'core'], skipped: [] }, ['lead', 'core'])).toBe('all')
+    expect(sendOutcome({ sent: ['lead'], skipped: [{ member: 'core', reason: 'needs_input' }] }, ['lead', 'core'])).toBe('some')
+    // A name the server left out of both lists is not a full send.
+    expect(sendOutcome({ sent: ['lead'], skipped: [] }, ['lead', 'core'])).toBe('some')
+    expect(sendOutcome({ sent: [], skipped: [{ member: 'core', reason: 'not_running' }] }, ['core'])).toBe('none')
+    expect(sentWords(['lead', 'core'])).toBe('Sent to lead and core.')
+    expect(sentWords(['a', 'b', 'c', 'd', 'e'])).toBe('Sent to 5 members.')
+  })
+
+  it('counts the bytes from 3,072, against the bound of 4,096', () => {
+    expect(messageCount(3071)).toBe('')
+    expect(messageCount(3072)).toBe('3,072 / 4,096')
+    expect(messageCount(3100)).toBe('3,100 / 4,096')
+    expect(messageCount(5000)).toBe('5,000 / 4,096')
+  })
+})
+
+describe('messageToast', () => {
+  it('says Not sent when nobody got the line, with the reasons, and is broadcastSummary otherwise', () => {
+    expect(messageToast({ sent: [], skipped: [{ member: 'core', reason: 'not_running' }] })).toEqual({ title: 'Not sent', description: 'Skipped core (not running).', color: 'error' })
+    expect(messageToast({ sent: ['core'], skipped: [] })).toEqual(broadcastSummary({ sent: ['core'], skipped: [] }))
   })
 })
 

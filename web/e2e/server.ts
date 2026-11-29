@@ -217,7 +217,7 @@ export const PORT_TRIES = 5
 export const START_WAIT_MS = PORT_TRIES * (HEALTH_WAIT_MS + STOP_WAIT_MS)
 
 /**
- * Starts `conductor serve` with config and a clean environment: PATH (less the real agent CLIs, agentFreePath), LANG, the HOME given, and the CONDUCTOR_* values that place it
+ * Starts `conductor serve` with config and a clean environment: PATH (less the real agent CLIs, agentFreePath), LANG, the HOME given, SHELL bash, and the CONDUCTOR_* values that place it
  * (data directory, public URL, allowed root, default working directory, workbench token); of the caller's own variables only the ones
  * passEnv names, never a CONDUCTOR_* one, so a CONDUCTOR_YOLO or a token set in the shell cannot reach it. It returns once the server
  * at the port is the child: /api/health answers and so does an authenticated /api/whoami with the child's own token. A port probed
@@ -247,6 +247,12 @@ export async function startServer(o: {
    * under its HOME: it finds the stubs and never a real agent CLI (#961).
    */
   realAgents?: boolean
+  /**
+   * The desktop app's key for this run, as the app hands its server the secrets (`serve --secrets-stdin`): the workbench token and
+   * this key on the first line of stdin, in no environment variable. A server so started lets the app allow a folder while it runs
+   * (POST /api/roots with the key in X-Conductor-Desktop-Key), and says so (whoami `folders: app`).
+   */
+  desktopKey?: string
 }): Promise<Started> {
   const lost: string[] = []
   for (let i = 0; i < PORT_TRIES; i++) {
@@ -266,16 +272,21 @@ async function startOn(o: Parameters<typeof startServer>[0], port: number): Prom
   const from = existsSync(o.log) ? statSync(o.log).size : 0
   const out = openSync(o.log, 'a')
   const path = serverPath(o, stubBash().path)
-  const child = spawn(bin, ['serve', '--config', o.config, '--listen', `127.0.0.1:${port}`], {
+  const child = spawn(bin, ['serve', '--config', o.config, '--listen', `127.0.0.1:${port}`, ...(o.desktopKey ? ['--secrets-stdin'] : [])], {
     env: {
       PATH: path,
       LANG: 'C.UTF-8',
       HOME: o.home,
+      // The account's shell, as the server reads it first (internal/loginshell): bash, whatever the account running the suite
+      // uses, so the Shell agent and an agent's side shell start what every spec types into (a zsh with no .zshrc in the suite's
+      // HOME takes the first key for its new-user menu). A caller's passEnv or env sets another.
+      SHELL: '/bin/bash',
       CONDUCTOR_DATA_DIR: o.data,
       CONDUCTOR_PUBLIC_URL: baseURL,
       CONDUCTOR_ALLOWED_ROOTS: o.allowedRoot,
       CONDUCTOR_DEFAULT_CWD: o.defaultCwd,
-      CONDUCTOR_WORKBENCH_TOKEN: token,
+      // With the app's key, the token comes on stdin with it, as the app hands them over; else in its variable.
+      ...(o.desktopKey ? {} : { CONDUCTOR_WORKBENCH_TOKEN: token }),
       CONDUCTOR_REACH: 'off',
       // The suite's sessions stay here: never published to the public switchyard.
       CONDUCTOR_RENDEZVOUS: '0',
@@ -285,8 +296,9 @@ async function startOn(o: Parameters<typeof startServer>[0], port: number): Prom
       ...Object.fromEntries((o.passEnv ?? []).flatMap((k) => (process.env[k] === undefined || k.startsWith('CONDUCTOR_') ? [] : [[k, process.env[k]!]]))),
       ...(o.env ?? {}),
     },
-    stdio: ['ignore', out, out],
+    stdio: [o.desktopKey ? 'pipe' : 'ignore', out, out],
   })
+  if (o.desktopKey) child.stdin?.end(JSON.stringify({ workbenchToken: token, desktopKey: o.desktopKey }) + '\n')
   closeSync(out)
   const exited = new Promise<void>((done) => child.once('exit', () => done()))
   const pid = child.pid

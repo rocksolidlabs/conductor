@@ -3,13 +3,11 @@ package crew
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/session"
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
 )
@@ -17,17 +15,6 @@ import (
 // A member's prompt is typed only into an empty prompt box (#1142): a word
 // a person left in the member's terminal holds it, the run's log says so
 // once, and it is typed alone once the box is empty again.
-
-// claudeShape is the built-in Claude Code's prompt shape.
-func claudeShape(t *testing.T) *regexp.Regexp {
-	t.Helper()
-	a, _ := catalog.Default().Get("claude")
-	re, err := catalog.CompilePattern(a.PromptShape)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return re
-}
 
 // claudeBox is Claude Code's prompt box drawn by hand, as the session's
 // tests draw it (inputbox_test.go): a rule, the ❯ mark and a no-break

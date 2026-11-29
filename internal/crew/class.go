@@ -30,6 +30,13 @@ type LaunchOpts struct {
 	Class   string
 	Request string
 	Origin  *ledger.OriginRow
+	// FirstCommit is set by a launch the operator makes (Crews' Launch,
+	// the command line's up, through the admin's route), with the crew's
+	// folder as the launch opened it: a crew with worktrees in a new folder
+	// gets its first commit there (EnsureFirstCommit) and launches. Every other launch (an agent's, a
+	// Brakeman turn's, a provider's, a continuation's) meets the refusal it
+	// always met.
+	FirstCommit *FirstCommitIn
 }
 
 // The caps of a Brakeman turn's runs: the engine keeps at most
@@ -52,6 +59,9 @@ var requestPattern = regexp.MustCompile(`^br-[1-9][0-9]{0,17}$`)
 // check holds the options to their shapes: a known class, and a request
 // exactly when the class is Brakeman's.
 func (o LaunchOpts) check() error {
+	if o.FirstCommit != nil && (o.Class != "" || o.Origin != nil) {
+		return invalidf("a first commit is made for the operator's own launch alone")
+	}
 	switch o.Class {
 	case "":
 		if o.Request != "" {
@@ -69,6 +79,15 @@ func (o LaunchOpts) check() error {
 	}
 	return nil
 }
+
+// delivers says the lines r delivers to its members as part of its own
+// working carry the run's mark (session.Submission.RunDelivered): a
+// member's prompt, a task's line, a handoff and a message, a decision's
+// line, the reminder. Every run's do but a Brakeman turn's: in a member's
+// chat, a skill call in a turn of such lines is put to the operator, where
+// a Brakeman turn's is refused without a question. class is fixed when the
+// run is made: read with no lock.
+func (r *run) delivers() bool { return r.class != ClassBrakeman }
 
 // runsCap is how many runs of class the engine keeps.
 func runsCap(class string) int {

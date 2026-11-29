@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { renderMarkdown } from '../utils/markdown'
 import type { TranscriptEntry, TranscriptReply, TranscriptRequest } from '../utils/protocol'
-import { atChatEnd, CHAT_END_SLACK, chatBlocks, readPart, stepsLine } from '../utils/transcript'
+import { atChatEnd, CHAT_END_SLACK, chatBlocks, permissionFoot, readPart, stepsLine } from '../utils/transcript'
 
 // A session run as a chat (docs/plans/chat-or-terminal.md, design 11). The app's vitest mounts no component: the rules are the
 // functions ChatView.vue and ToolStepRow.vue draw from, and their source is checked for the bindings that draw them; what a browser
@@ -12,6 +12,10 @@ const view = readFileSync(new URL('./ChatView.vue', import.meta.url), 'utf8')
 const row = readFileSync(new URL('./ToolStepRow.vue', import.meta.url), 'utf8')
 const diff = readFileSync(new URL('./InlineDiff.vue', import.meta.url), 'utf8')
 const words = readFileSync(new URL('./ChatWords.vue', import.meta.url), 'utf8')
+const question = readFileSync(new URL('./PermissionQuestion.vue', import.meta.url), 'utf8')
+const terminal = readFileSync(new URL('./TerminalView.vue', import.meta.url), 'utf8')
+const tile = readFileSync(new URL('./SessionTile.vue', import.meta.url), 'utf8')
+const wall = readFileSync(new URL('./RunWall.vue', import.meta.url), 'utf8')
 const template = (src: string) => src.slice(src.indexOf('<template>'))
 const at = '2026-11-25T12:00:00.000Z'
 const tool = (seq: number): TranscriptEntry => ({ seq, mark: seq, rev: 1, at, kind: 'tool', turn: 1, tool: 'Bash', summary: `step ${seq}`, status: 'ok', durationMs: 1234, outputBytes: 9, ref: `toolu_${seq}`, inputSha256: 'a'.repeat(64) })
@@ -88,15 +92,57 @@ describe('the chat', () => {
     expect(terminal).toContain(':opens-changes="opensChanges"')
     expect(terminal).toContain('opensChanges: false')
     const pages = (p: string) => readFileSync(new URL(`../pages/${p}`, import.meta.url), 'utf8')
-    expect(pages('sessions/[id].vue')).toMatch(/operator\s+opens-changes/)
+    // The session's whole view is SessionView, which its page and a crew's page draw (UX3 R72).
+    const sessionView = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+    expect(sessionView).toMatch(/operator\s+opens-changes/)
     for (const p of ['yard.vue', 'roundhouse.vue', 'join/[token].vue']) expect(pages(p), p).not.toContain('opens-changes')
   })
 
   it("noBarBesideTheQuestion: where the chat shows a permission question, no reply bar repeats it", () => {
     const pages = (p: string) => readFileSync(new URL(`../pages/${p}`, import.meta.url), 'utf8')
-    expect(pages('sessions/[id].vue')).toContain(`<QuickReplyBar v-if="!(way === 'protocol' && answersInChat(attention))"`)
+    // The session's whole view is SessionView, which its page and a crew's page draw (UX3 R72).
+    const sessionView = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+    expect(sessionView).toContain(`<QuickReplyBar v-else-if="!askInChat && !(way === 'protocol' && answersInChat(attention))"`)
+    expect(sessionView).toContain(`<QuickReplyBar v-if="!answersInChat(attention)"`)
     expect(pages('join/[token].vue')).toContain(`<QuickReplyBar v-if="!(joinWay === 'protocol' && answersInChat(attention))"`)
     expect(pages('yard.vue')).toContain(`<QuickReplyBar v-if="!(focused.way === 'protocol' && answersInChat(focused.attention))"`)
+  })
+
+  it('drawsTheAskAboveTheBox: the card for a question sits between the conversation and the box, in the chat\'s column', () => {
+    const t = template(view)
+    const scroll = t.indexOf('data-chat-scroll')
+    const ask = t.indexOf('<slot name="ask" />')
+    const box = t.indexOf('<ChatComposer')
+    expect(scroll).toBeGreaterThan(-1)
+    expect(ask).toBeGreaterThan(scroll)
+    expect(box).toBeGreaterThan(ask)
+    expect(t).toMatch(/<div v-if="\$slots\.ask \|\| controls" class="mx-auto w-full max-w-3xl[^"]*" data-chat-foot>/)
+    // The terminal hands the page's card to its chat, and the session page fills it in Chat alone.
+    const terminal = readFileSync(new URL('./TerminalView.vue', import.meta.url), 'utf8')
+    expect(terminal).toContain('<template v-if="$slots.ask" #ask><slot name="ask" /></template>')
+    const page = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8') // the session's whole view (UX3 R72)
+    expect(page).toContain('<template v-if="askInChat" #ask>')
+  })
+
+  it("drawsATileReadOnly: a chat's tile is the end of the conversation, with no box, no Stop and no answer, always at its end", () => {
+    expect(view).toContain("const controls = computed(() => !props.tile && !props.readOnly && conn.role.value === 'control')")
+    // A tile never answers (permissionFoot: a tile's foot is never buttons).
+    expect(view).toContain("const canAnswer = computed(() => foot.value === 'buttons')")
+    expect(permissionFoot({ tile: true, readOnly: false, answerer: true })).not.toBe('buttons')
+    expect(view).toContain('if (el && !props.tile && !atChatEnd(el)) return')
+    expect(view).toContain(':inert="tile || undefined"')
+    expect(view).toContain(':data-chat-tile="tile ? \'\' : undefined"')
+    // The box is the controls' alone, and the Stop is the box's.
+    expect(template(view)).toMatch(/<ChatComposer\s+v-if="controls"/)
+    expect(terminal).toContain('<ChatView v-else-if="chatShown" tile :connection="conn" read-only :operator="operator" class="absolute inset-0 z-10" />')
+    expect(terminal).not.toContain('Runs as a chat.')
+  })
+
+  it('leavesALineForARequestOutOfView: an open permission card scrolled away is said above the box, with Show it', () => {
+    expect(view).toContain("if (it.kind === 'permission' && it.entry.state === 'open') return it.entry")
+    expect(view).toContain('askAway.value = r.bottom <= s.top || r.top >= s.bottom')
+    expect(view).toContain('@scroll.passive="measureAway"')
+    expect(template(view)).toMatch(/<div v-if="askAway && openAsk"[^>]*data-chat-permission-away>[\s\S]*asks:<\/span> \{\{ plainWords\(openAsk\.plain\) \}\}[\s\S]*label="Show it"[^>]*@click="showQuestion"/)
   })
 
   it("followsOnlyAtTheEnd: where the person is, is measured as a change arrives, before it is drawn; one reading above the end stays", () => {
@@ -104,7 +150,7 @@ describe('the chat', () => {
     expect(atChatEnd({ scrollHeight: 2000, scrollTop: 1500 - CHAT_END_SLACK + 1, clientHeight: 500 })).toBe(true)
     // An input opened at the end grew below: the same place is no longer the end.
     expect(atChatEnd({ scrollHeight: 2800, scrollTop: 1500, clientHeight: 500 })).toBe(false)
-    expect(view).toMatch(/watch\(\s*\(\) => conn\.transcriptVersion\.value,\s*\(\) => \{\s*const el = scroller\.value\s*if \(el && !atChatEnd\(el\)\) return/)
+    expect(view).toMatch(/watch\(\s*\(\) => conn\.transcriptVersion\.value,\s*\(\) => \{\s*const el = scroller\.value\s*(\/\/[^\n]*\s*)?if \(el && !props\.tile && !atChatEnd\(el\)\) return/)
     expect(view).toContain("{ flush: 'pre' },")
     expect(view).not.toContain('atBottom')
     // The browser spec that judges the follow measures the end by the same slack (it cannot import this module).
@@ -115,5 +161,33 @@ describe('the chat', () => {
     expect(view).toContain('const typedAnswers = useTypedAnswers()')
     expect(view).toContain('const answered = (p: TranscriptEntry) => answerOf(p, typedAnswers.of)')
     expect(view).not.toContain('ownAnswer')
+  })
+
+  it("leavesTheOperatorsTileWithoutTheCannotAnswerLine: a tile of the operator's page is answered where it opens; a link's viewer is told", () => {
+    // The two viewers of a member's request on a tile: the operator's own page (the run's, the Yard: its connection the operator's), and a link's.
+    expect(permissionFoot({ tile: true, readOnly: true, answerer: true })).toBe('elsewhere')
+    expect(permissionFoot({ tile: true, readOnly: true, answerer: false })).toBe('operator-only')
+    // On a session's page: the operator answers with the buttons; a link's viewer, or a read-only view, is told who answers.
+    expect(permissionFoot({ tile: false, readOnly: false, answerer: true })).toBe('buttons')
+    expect(permissionFoot({ tile: false, readOnly: false, answerer: false })).toBe('operator-only')
+    expect(permissionFoot({ tile: false, readOnly: true, answerer: true })).toBe('operator-only')
+    // The fact is the connection's own (its chat welcome's `permissionAnswer`), else the page's word (`operator`, the workbench's token).
+    expect(view).toContain('const answerer = computed(() => (chatWelcome.value ? !!conn.welcome.value?.permissionAnswer : props.operator))')
+    expect(view).toContain(':answers-elsewhere="answersElsewhere"')
+    expect(question).toContain('<p v-else-if="!answersElsewhere" class="text-xs text-muted" data-permission-operator-only>Only the person who runs this server can answer.</p>')
+    // The tiles of the workbench's pages carry the word; a link's page draws none of them.
+    expect(terminal).toContain('<ChatView v-else-if="chatShown" tile :connection="conn" read-only :operator="operator" class="absolute inset-0 z-10" />')
+    expect(tile).toContain(':operator="!!props.operator"')
+    expect(wall).toContain(':operator="props.operator"')
+  })
+
+  it("signsEveryMessageAsText: each message's line says who wrote it (promptSigner), in the chat and on its tile, interpolated, never markup", () => {
+    // A name is text inside a direction isolate of its own; Conductor's word is the app's badge, which no name is drawn as.
+    expect(view).toContain('<bdi v-if="promptSigner(p)!.name" data-chat-prompt-name>{{ promptSigner(p)!.name }}</bdi>')
+    expect(view).toContain('<UBadge v-if="promptSigner(p)!.label" :label="promptSigner(p)!.label" size="xs" color="neutral" variant="subtle" data-chat-prompt-label />')
+    expect(template(view).match(/promptSigner\(p\)!\.name/g) ?? []).toHaveLength(2)
+    // The old rule signed a person's line alone; nothing else draws a sender's name.
+    expect(view).not.toContain("p.by === 'person'")
+    expect(template(view).match(/byName/g) ?? []).toHaveLength(0)
   })
 })

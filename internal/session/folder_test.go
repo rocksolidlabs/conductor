@@ -746,3 +746,46 @@ func TestLstatStaysInTheFolder(t *testing.T) {
 		}
 	}
 }
+
+// A folder's copy is the folder it was opened at, through its root: a
+// folder put at its path since is not it, and the copy stands after the
+// first one is closed.
+func TestAFoldersCopyIsTheFolderNotItsPath(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "shop-api")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "mine.txt"), []byte("mine"), 0o644)
+	f, err := OpenFolder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "stranger.txt"), []byte("not mine"), 0o644)
+	c, err := f.Copy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	f.Close()
+	if c.Path() != dir {
+		t.Fatalf("the copy's path %q, want %q", c.Path(), dir)
+	}
+	if _, err := c.Lstat("mine.txt"); err != nil {
+		t.Fatalf("the copy is not the folder it was opened at: %v", err)
+	}
+	if _, err := c.Lstat("stranger.txt"); err == nil {
+		t.Fatal("the copy is the folder at its path now")
+	}
+	// A session gone from the server has no folder to copy.
+	l := &Local{}
+	if _, err := l.FolderCopy(); err == nil {
+		t.Fatal("a copy of no folder")
+	}
+}

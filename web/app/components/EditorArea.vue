@@ -6,9 +6,9 @@ import { lostWords } from '~/utils/nvimLost'
 import type { EditorPaletteState } from '~/utils/editorRows'
 import { heldChanges } from '~/utils/nvimHold'
 import { copyText, makeQuote, quoteLocation, quotePath, rangeWords } from '~/utils/quote'
-import { closeWords, conflictWords, forgetModel, savedAt } from '~/utils/editorModels'
+import { closeWords, conflictWords, forgetModel, savedAt, unsavedNow } from '~/utils/editorModels'
 import { statusLetter, statusTone } from '~/utils/changes'
-import { activateTab, closeTab, cycleTab, fileReadOnlyWords, nvimUnavailableWords, openTab, readKeymap, refusedWords, takeFocus, takeLine, tabsToClose, toggleCollapse, toggleFold, togglePreview, writeKeymap, type CloseScope, type EditorTab, type Keymap, type TabsState } from '~/utils/editorTabs'
+import { activateTab, closeTab, closingSaveTarget, cycleTab, emptyTabs, fileReadOnlyWords, fileTabs, isShellTab, nvimUnavailableWords, openTab, readKeymap, refusedWords, takeFocus, takeLine, tabsToClose, toggleCollapse, toggleFold, togglePreview, writeKeymap, type CloseScope, type EditorTab, type Keymap, type TabsState } from '~/utils/editorTabs'
 import { dirOf, isMarkdownPath } from '~/utils/markdown'
 import { modeWords } from '~/utils/nvimKeys'
 import { crumbsOf } from '~/utils/fileTree'
@@ -42,8 +42,10 @@ const props = defineProps<{
   canAsk?: boolean
   /** How the column lays the editor and the terminal out (#309), when the window is wide enough to choose: the switch shows then. */
   layout?: EditorLayout
+  /** The folder the Shell tab's shell runs in, as the header shows it (#1188); the pane itself is the page's, in the `shell` slot. */
+  shellFolder?: string
 }>()
-const emit = defineEmits<{ comment: [c: { quote: ChatQuote; text: string; toAgent: boolean }]; switchLayout: [] }>()
+const emit = defineEmits<{ comment: [c: { quote: ChatQuote; text: string; toAgent: boolean }]; switchLayout: []; shellShown: [] }>()
 const tabs = defineModel<TabsState>('tabs', { required: true })
 
 interface Loaded {
@@ -156,10 +158,36 @@ async function load(tab: EditorTab) {
 watch(
   active,
   (t) => {
-    if (t && !loaded.has(t.id)) load(t)
+    if (t && !isShellTab(t) && !loaded.has(t.id)) load(t)
   },
   { immediate: true },
 )
+
+/**
+ * The Shell tab's pane (#1188), the page's `shell` slot: mounted once the tab first comes to the front and kept while the editor shows,
+ * hidden behind a file's tab, so that the shell goes on with what it printed; folded or closed with the editor, it attaches again when
+ * it comes back.
+ */
+const shellActive = computed(() => isShellTab(active.value))
+const shellMounted = ref(false)
+watch(
+  () => [shellActive.value, tabs.value.folded, tabs.value.tabs.some(isShellTab)] as const,
+  ([on, folded, has]) => {
+    if (!has || folded) shellMounted.value = false
+    else if (on) shellMounted.value = true
+  },
+  { immediate: true },
+)
+/** The files open, the Shell tab not among them: what the folded bar counts. */
+const files = computed(() => fileTabs(tabs.value))
+const shellInStrip = computed(() => tabs.value.tabs.find(isShellTab) ?? null)
+/** The Shell tab pressed (in the strip, or the folded bar's Shell): in front, and the page puts the cursor in the shell. */
+function showShellTab() {
+  const t = shellInStrip.value
+  if (!t) return
+  tabs.value = activateTab(tabs.value, t.id)
+  emit('shellShown')
+}
 
 /** A tab closed drops what was loaded for it. */
 watch(
@@ -425,6 +453,15 @@ onBeforeUnmount(() => stopListening?.())
 // edits through Neovim instead); Save and Ctrl+S write it on the session's machine, refused when the file changed on disk since it
 // was read (Compare, Reload, Save anyway); a tab with unsaved changes wears a dot and asks before it closes.
 const dirty = reactive(new Set<string>())
+// A tab whose model already holds unsaved edits (kept from an earlier showing of this view) is unsaved from the start, though no
+// editor of it is mounted yet (UX3 R72).
+watch(
+  () => tabs.value.tabs.map((t) => `${t.id}\u0000${t.kind}\u0000${t.path}`).join('\u0001'),
+  () => {
+    for (const t of tabs.value.tabs) if (t.kind === 'file' && !dirty.has(t.id) && unsavedNow(t.path)) dirty.add(t.id)
+  },
+  { immediate: true },
+)
 const saving = ref(false)
 // A save with no answer after 20 s goes on waiting (the transport never gives one up while its connection lives): the bar says so.
 const saveSlow = ref(false)
@@ -439,7 +476,7 @@ const saveError = ref('')
 const conflict = ref<{ tabId: string; header: FileHeader } | null>(null)
 // mine is the editor's text as Compare opened, and version its model's version then: a save from the compare view saves that version.
 const compare = ref<{ tabId: string; disk: string; mine: string; version?: number } | null>(null)
-const closing = ref<{ ids: string[] } | null>(null)
+const closing = ref<{ ids: string[]; whole?: boolean; target?: string } | null>(null)
 const editable = computed(
   () => !!props.write && !!props.canEdit && !nvimOn.value && !fileReadOnly.value && active.value?.kind === 'file' && view.value?.state === 'text' && !view.value.header?.truncated && !!view.value.header?.sha256,
 )
@@ -566,7 +603,7 @@ async function openCompare() {
   const res = await props.request(t.path, false)
   compare.value = { tabId: t.id, disk: res.header.kind === 'file' ? new TextDecoder().decode(res.body) : '', mine, version }
 }
-function closeNow(ids: string[]) {
+function closeNow(ids: string[], whole = false) {
   let st = tabs.value
   for (const id of ids) {
     const t = st.tabs.find((x) => x.id === id)
@@ -576,27 +613,31 @@ function closeNow(ids: string[]) {
     if (compare.value?.tabId === id) compare.value = null
     st = closeTab(st, id)
   }
-  tabs.value = st
+  // The strip's Close all takes the editor away whole, its Shell tab with it (#1188): the shell itself goes on.
+  tabs.value = whole ? emptyTabs() : st
 }
 /** Closes a tab, asking first when it has unsaved changes (it comes to the front to be saved). */
 function requestClose(id: string) {
   if (!dirty.has(id)) return closeNow([id])
   tabs.value = activateTab(tabs.value, id)
-  closing.value = { ids: [id] }
+  closing.value = { ids: [id], target: id }
 }
+/** The strip's × (Close all): every file through the close that asks, then the editor itself, its Shell tab with it (#1188). */
 function requestCloseAll() {
-  requestCloseIds(tabs.value.tabs.map((t) => t.id))
+  const ids = fileTabs(tabs.value).map((t) => t.id)
+  if (!ids.some((id) => dirty.has(id))) return closeNow(ids, true)
+  requestCloseIds(ids, true)
 }
 /**
  * Closes several tabs at once (#330): unsaved among them ask first (the one unsaved brought to the front), else they close now,
  * through closeNow (Codex's round: a clean tab's conflict and compare state goes with it, or a reopened tab would save the stale text).
  */
-function requestCloseIds(ids: string[]) {
+function requestCloseIds(ids: string[], whole = false) {
   if (!ids.length) return
   const unsaved = ids.filter((id) => dirty.has(id))
   if (!unsaved.length) return closeNow(ids)
   if (unsaved.length === 1) tabs.value = activateTab(tabs.value, unsaved[0]!)
-  closing.value = { ids }
+  closing.value = { ids, whole, target: unsaved.length === 1 ? unsaved[0] : undefined }
 }
 /** A tab's menu (#330), as VS Code's: Close, and the others, those to the right or the left, or all, each through the close that asks. */
 function closeScope(id: string, scope: CloseScope) {
@@ -687,7 +728,13 @@ const closingWords = computed(() => {
 })
 const closingOne = computed(() => (closing.value?.ids.filter((id) => dirty.has(id)).length ?? 0) === 1)
 async function closingSave() {
-  const ids = closing.value?.ids ?? []
+  const asked = closing.value
+  // The file the dialog asked about, as it opened, and only while it is the tab in front (its editor holds the text): never whichever
+  // tab another key brought to the front meanwhile, which would save nothing and close the file with its edits (#1188).
+  const target = closingSaveTarget(asked, active.value?.id ?? null)
+  if (!asked || !target) return
+  const ids = asked.ids
+  const whole = !!asked.whole
   if (nvimOn.value) {
     // Neovim holds the file: its own :w, then the tab closes once Neovim says nothing is left unwritten.
     saving.value = true
@@ -695,18 +742,20 @@ async function closingSave() {
     saving.value = false
     if (ok && closing.value) {
       closing.value = null
-      closeNow(ids)
+      closeNow(ids, whole)
     }
     return
   }
   await save()
-  if (active.value && !dirty.has(active.value.id)) {
+  // Closed once that file is saved: its own unsaved mark, not the tab's in front.
+  if (closing.value === asked && !dirty.has(target)) {
     closing.value = null
-    closeNow(ids)
+    closeNow(ids, whole)
   }
 }
 async function closingDiscard() {
   const ids = closing.value?.ids ?? []
+  const whole = !!closing.value?.whole
   closing.value = null
   // The person said Don't save: their Neovims drop what they hold as they end (the orphans, once the tabs have gone), and only
   // theirs, this once: the word goes with this close, whatever it found.
@@ -714,7 +763,7 @@ async function closingDiscard() {
     const t = tabs.value.tabs.find((x) => x.id === id)
     if (t?.kind === 'file') dropConsented.add(t.path)
   }
-  closeNow(ids)
+  closeNow(ids, whole)
   await nextTick()
   dropConsented.clear()
 }
@@ -743,7 +792,8 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault()
     tabs.value = cycleTab(tabs.value, e.shiftKey ? -1 : 1)
   } else if (e.key.toLowerCase() === 'w' && !e.shiftKey && !e.altKey) {
-    if (!active.value) return
+    // The Shell tab is not closed (#1188): Ctrl+W there is the shell's own (a word rubbed out), never the page's.
+    if (!active.value || shellActive.value) return
     e.preventDefault()
     requestClose(active.value.id)
   }
@@ -780,7 +830,9 @@ function askAgent() {
 function saveFromPalette() {
   if (!tabs.value.folded) void save()
 }
-defineExpose({ find: () => editorRef.value?.find(), gotoLine: () => editorRef.value?.gotoLine(), requestClose, closeScope, palette: paletteState, setKeymap, save: saveFromPalette, askAgent })
+/** A Neovim holds changes not written (the keymap is Neovim's and a tab is unsaved): they live with the page's connection alone. */
+const holdsUnsaved = () => nvimOn.value && dirty.size > 0
+defineExpose({ find: () => editorRef.value?.find(), gotoLine: () => editorRef.value?.gotoLine(), requestClose, closeScope, palette: paletteState, setKeymap, save: saveFromPalette, askAgent, holdsUnsaved })
 </script>
 
 <template>
@@ -788,10 +840,14 @@ defineExpose({ find: () => editorRef.value?.find(), gotoLine: () => editorRef.va
     <!-- Folded: one line above the terminal, the tabs still there. -->
     <div v-if="tabs.folded" class="flex h-9 items-center gap-2 px-2 text-xs" data-editor-folded>
       <UIcon name="i-lucide-files" class="size-4 flex-none text-muted" />
-      <span class="font-medium text-highlighted" data-editor-count>{{ tabs.tabs.length === 1 ? '1 file open' : `${tabs.tabs.length} files open` }}</span>
+      <!-- The Shell first (#1188), then the files as ever: a press shows the editor on it. -->
+      <button v-if="shellInStrip" type="button" class="flex flex-none items-center gap-1 rounded bg-elevated px-1.5 py-0.5 text-[11px] font-medium text-highlighted hover:bg-accented" data-editor-folded-shell @click="showShellTab">
+        <UIcon name="i-lucide-square-terminal" class="size-3.5 flex-none" />Shell
+      </button>
+      <span v-if="files.length || !shellInStrip" class="font-medium text-highlighted" data-editor-count>{{ files.length === 1 ? '1 file open' : `${files.length} files open` }}</span>
       <span class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         <!-- Each tab wears its unsaved dot folded as it does in the strip: a held Neovim's change said while folded shows here. -->
-        <button v-for="t in tabs.tabs" :key="t.id" type="button" class="flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] text-muted hover:bg-elevated hover:text-default" :data-editor-folded-tab="t.id" @click="tabs = activateTab(tabs, t.id)">
+        <button v-for="t in files" :key="t.id" type="button" class="flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] text-muted hover:bg-elevated hover:text-default" :data-editor-folded-tab="t.id" @click="tabs = activateTab(tabs, t.id)">
           <span class="truncate">{{ t.title }}</span>
           <span v-if="dirty.has(t.id)" class="size-1.5 flex-none rounded-full bg-primary" aria-label="unsaved" data-editor-dirty />
         </button>
@@ -807,8 +863,21 @@ defineExpose({ find: () => editorRef.value?.find(), gotoLine: () => editorRef.va
       <!-- The tab strip. -->
       <div class="flex h-9 flex-none items-stretch border-b border-default bg-elevated/40" data-editor-tabs>
         <div class="flex min-w-0 flex-1 items-stretch overflow-x-auto">
+          <!-- The Shell tab (#1188): first, no close and no menu of closes; never unsaved. -->
+          <div
+            v-if="shellInStrip"
+            class="flex flex-none items-center border-r border-default px-3 text-xs"
+            :class="shellActive ? 'bg-default text-highlighted' : 'text-muted hover:text-default'"
+            data-editor-shell-tab
+            :data-editor-shell-active="shellActive ? '' : undefined"
+          >
+            <button type="button" class="flex items-center gap-1.5 self-stretch" :aria-pressed="shellActive" @click="showShellTab">
+              <UIcon name="i-lucide-square-terminal" class="size-3.5 flex-none" />
+              <span>Shell</span>
+            </button>
+          </div>
           <!-- A tab's menu (#330): right-click, or Shift+F10 or the Menu key on the focused tab (the tab fires the event itself: Chromium on macOS fires none for them). -->
-          <UContextMenu v-for="t in tabs.tabs" :key="t.id" :items="tabMenu(t.id)" @update:open="(v: boolean) => onTabMenu(t.id, v)">
+          <UContextMenu v-for="t in files" :key="t.id" :items="tabMenu(t.id)" @update:open="(v: boolean) => onTabMenu(t.id, v)">
             <div
               class="group flex max-w-56 flex-none items-center gap-1.5 border-r border-default pl-3 pr-1.5 text-xs"
               :class="t.id === tabs.active ? 'bg-default text-highlighted' : 'text-muted hover:text-default'"
@@ -848,7 +917,11 @@ defineExpose({ find: () => editorRef.value?.find(), gotoLine: () => editorRef.va
       </div>
       <!-- The header: crumbs, the position, the buttons. -->
       <div v-if="active" class="flex h-8 flex-none items-center gap-2 border-b border-default px-3 text-xs">
-        <template v-if="active.kind === 'url'">
+        <!-- The Shell tab's header: the folder it runs in, and nothing else (#1188). A path keeps its end. -->
+        <template v-if="shellActive">
+          <span class="min-w-0 flex-1 truncate text-left font-mono text-muted [direction:rtl]" :title="shellFolder" data-mono="path" data-editor-shell-folder><bdi>{{ shellFolder }}</bdi></span>
+        </template>
+        <template v-else-if="active.kind === 'url'">
           <UIcon name="i-lucide-globe" class="size-3.5 flex-none text-muted" />
           <span class="min-w-0 flex-1 truncate font-mono text-muted" data-editor-url>{{ active.path }}</span>
           <UButton label="New tab" icon="i-lucide-external-link" size="xs" color="neutral" variant="ghost" :to="active.path" target="_blank" rel="noopener noreferrer" />
@@ -944,8 +1017,13 @@ defineExpose({ find: () => editorRef.value?.find(), gotoLine: () => editorRef.va
         <UButton label="Back to editing" size="xs" color="neutral" variant="ghost" @click="compare = null" />
       </div>
       <!-- The body. -->
-      <div class="relative min-h-0 flex-1" :data-editor-state="hostAway ? 'host-away' : (view?.state ?? 'loading')">
-        <div v-if="hostAway" class="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm">
+      <div class="relative min-h-0 flex-1" :data-editor-state="shellActive ? 'shell' : hostAway ? 'host-away' : (view?.state ?? 'loading')">
+        <!-- The Shell tab's pane (#1188): the page's, kept while the editor shows once it has been in front. -->
+        <div v-if="shellMounted" v-show="shellActive" class="absolute inset-0" data-editor-shell-pane>
+          <slot name="shell" />
+        </div>
+        <template v-if="shellActive" />
+        <div v-else-if="hostAway" class="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm">
           <UIcon name="i-lucide-laptop" class="size-6 text-muted" />
           <span class="font-medium text-highlighted">{{ hostAway }} is away</span>
           <span class="max-w-md text-muted">Files, changes and saves come from that machine. They return when it does; the terminal's scrollback stays.</span>

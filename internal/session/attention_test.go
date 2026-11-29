@@ -97,6 +97,31 @@ func TestCleanName(t *testing.T) {
 	}
 }
 
+// A name drops the invisible format characters that would turn what is
+// drawn after it around or hide in it: the overrides, embeddings and
+// isolates of a direction, its marks, the zero-width space, the byte order
+// mark, the word joiner, the soft hyphen, the tags (#1171). It keeps the
+// zero-width joiner and non-joiner, which scripts and emoji need.
+func TestCleanNameDropsTheFormatCharactersANameHasNoUseFor(t *testing.T) {
+	for _, tc := range []struct{ what, in, want string }{
+		{"a right-to-left override", "Ada\u202erotcudnoC", "AdarotcudnoC"},
+		{"every override and embedding", "\u202a\u202b\u202c\u202dAda\u202e", "Ada"},
+		{"the isolates", "\u2066\u2067\u2068Conductor\u2069", "Conductor"},
+		{"the marks of a direction", "A\u200ed\u200fa\u061c", "Ada"},
+		{"a zero-width space and a byte order mark", "\ufeffAd\u200ba", "Ada"},
+		{"the word joiner and an invisible operator", "Ad\u2060a\u2062", "Ada"},
+		{"a soft hyphen", "A\u00adda", "Ada"},
+		{"a tag", "Ada\U000e0041", "Ada"},
+		{"nothing left", "\u202e\u2066", "guest"},
+		{"a non-joiner a script needs", "mi\u200ckhaham", "mi\u200ckhaham"},
+		{"a joiner an emoji needs", "\U0001f469\u200d\U0001f4bb", "\U0001f469\u200d\U0001f4bb"},
+	} {
+		if got := CleanName(tc.in); got != tc.want {
+			t.Errorf("%s: CleanName(%+q) = %+q, want %+q", tc.what, tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestCleanNameIsOneLineWithAGuestDefault(t *testing.T) {
 	if proto.MaxNameLen != 40 {
 		t.Fatalf("MaxNameLen is %d; the cases below are written for 40", proto.MaxNameLen)

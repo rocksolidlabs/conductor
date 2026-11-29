@@ -51,6 +51,12 @@ type createSessionRequest struct {
 	// (session.NameFromMessage). Kept in memory only, never in Info, the
 	// launch or a record: a resume or a clone never types it again.
 	Message string `json:"message,omitempty"`
+	// Way is the way the person's launch runs its agent (issue 1174):
+	// "terminal", the default and what a client that sends none means, or
+	// "protocol", Run as Chat: the session starts in its terminal all the
+	// same (I21) and moves to Chat by itself at the first moment the move
+	// can be made (launch_way.go). A person's launch alone reads it.
+	Way string `json:"way,omitempty"`
 	// login, set by a resume or a Brakeman turn's launch, is the binding
 	// the launch must get again, or Brakeman's folder.
 	login loginWant
@@ -102,6 +108,12 @@ type createSessionRequest struct {
 	// where, set by Launch, is the Runtime the session starts in
 	// (crew.LaunchSpec.Where, runtimeAt): empty is the native one.
 	where ext.Where
+	// memberWay, set by Launch, is the way a crew member's session is
+	// launched to run (crew.LaunchSpec.Way): with crew.WayProtocol the
+	// engine may move it to its chat at its prompt (session.Options
+	// MemberWay), and the version its launch's check qualified is the
+	// chat's gate, never probed again.
+	memberWay string
 	// spawned, set by Launch for a Brakeman turn's member, is handed the
 	// session as soon as its process exists, before it is registered: the
 	// desk keeps it for its process (memberStarted) even when the
@@ -143,6 +155,11 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "first_message_unsupported", "this agent takes no first message: Conductor types one only where it knows the agent's prompt")
 		return
 	}
+	// The way is judged before anything starts: a launch as a chat its
+	// agent cannot run is refused in the switch's words, no process made.
+	if s.refuseLaunchWay(w, r, &req) {
+		return
+	}
 	req.ctx = context.WithoutCancel(r.Context())
 	local, aerr := s.createLocalSession(req, nil)
 	if aerr != nil {
@@ -152,6 +169,13 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	agent, known := s.Catalog().Get(req.AgentID)
 	if known {
 		s.noteIdentity(local, agent)
+	}
+	// Kept for the next opening of Launch agent and the welcome, after a
+	// restart too (last_launch.go): never its arguments, name or task.
+	s.noteLaunch(req.AgentID, req.Cwd, req.Model, req.Way)
+	if req.Way == session.WayProtocol {
+		// Noted before the reply, so the page's first welcome says it.
+		s.noteChatAtLaunch(req.ctx, local)
 	}
 	if req.Message != "" {
 		// The reply says the message waits; it is typed on a goroutine of
@@ -198,7 +222,8 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		s.log.Warn("session start failed", "agent", req.AgentID, "err", fmt.Sprintf("no Runtime of this server is %q", req.where))
 		return nil, newAPIError(http.StatusBadGateway, "start_failed", "could not start the agent process")
 	}
-	agent, ok := s.Catalog().Get(req.AgentID)
+	cat := s.Catalog()
+	agent, ok := cat.Get(req.AgentID)
 	if !ok {
 		if req.agentSHA256 != "" {
 			// An attempt whose approved agent was deleted or hidden since:
@@ -221,6 +246,10 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	if req.agentSHA256 != "" && agentSelection(agent, yolo).SHA256 != req.agentSHA256 {
 		return nil, newAPIError(http.StatusConflict, agentChangedCode, "the agent "+agent.ID+"'s catalog entry is not the one its run's launch took")
 	}
+	// The built-in Shell agent starts the account's shell as it is now
+	// (catalog.AtLaunch); judged after the approved selection, which is
+	// the catalog's entry.
+	agent = cat.AtLaunch(agent)
 	if len(req.Args) > 0 && !agent.AllowArgs && !req.conductorArgs {
 		return nil, newAPIError(http.StatusBadRequest, "args_not_allowed", "this agent does not accept extra arguments")
 	}
@@ -230,6 +259,11 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	for _, a := range req.Args {
 		if strings.ContainsRune(a, 0) || len(a) > 4096 {
 			return nil, newAPIError(http.StatusBadRequest, "invalid_request", "invalid argument")
+		}
+	}
+	if !req.conductorArgs {
+		if aerr := s.needsValue(agent, req.Args); aerr != nil {
+			return nil, aerr
 		}
 	}
 	cwdInput := req.Cwd
@@ -545,6 +579,9 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		// its adapter and the environment the process was given: the
 		// directory the agent itself writes to.
 		Plans: agents.PlansDir(agent.Adapter, pty.Lookup(procEnv), cwd),
+		// A crew member launched to run as a chat (design 14).
+		MemberWay:     req.memberWay,
+		MemberResumes: req.memberWay != "" && req.resume != "",
 	}
 	// The trust question and the startup ones, the questions asked during
 	// the work, the working title, the prompt's report and its shape: as a
@@ -560,7 +597,14 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	if req.spawned != nil {
 		req.spawned(local)
 	}
+	if where != ext.WhereNative {
+		// Its side shell would run where it runs: none is offered
+		// (sideshell.go). Kept before it is listed, so no ask finds it
+		// listed and not yet marked.
+		s.shells.elsewhere.Store(id, struct{}{})
+	}
 	if err := s.registry.AddReserved(local, req.reservation); err != nil {
+		s.shells.elsewhere.Delete(id)
 		unlisted = local
 		s.abandon(rc)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -575,7 +619,7 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		where: where, agent: agent.Copy(), yolo: applied, model: slices.Clone(modelArgs), args: slices.Clone(req.Args),
 		env: chatEnv(procEnv), folder: folder, ref: processRefOf(id, crewRef),
 		termTail: slices.Clone(argv[tailAt:]), termEnv: slices.Clone(procEnv), cols: cols, rows: rows,
-	})
+	}, req.memberWay == crew.WayProtocol)
 	// Its registration complete, its record reconciled once: an exit
 	// before the registry held it is read now.
 	s.registered(rc)
@@ -679,28 +723,32 @@ func launchHook(stage string) {
 // process starts in that folder and its Files tab serves it, whatever its
 // path names later.
 func (s *Server) openCwd(cwd string) (*session.Folder, error) {
-	real, err := s.resolveCwd(cwd)
+	return openCwdIn(cwd, s.roots.list())
+}
+
+// openCwdIn is openCwd under roots, the allowed roots as the holder had
+// them once (rootList.list), so that the check by path and the open go by
+// the same list. Each root's links are resolved at each use, the open's
+// after the path's check.
+func openCwdIn(cwd string, roots []allowedRoot) (*session.Folder, error) {
+	real, err := resolveCwdIn(cwd, roots)
 	if err != nil {
 		return nil, err
 	}
 	var opened error // an open through a root that holds it, failed
 	launchHook("resolved")
-	for _, root := range s.cfg.AllowedRoots {
-		rootReal, err := filepath.EvalSymlinks(root)
-		if err != nil {
+	for _, root := range roots {
+		// The root as allowed: the folder is opened only through that one.
+		rootReal, same, ok := root.resolve()
+		if !ok {
 			continue
 		}
 		rel, err := filepath.Rel(rootReal, real)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
 		}
-		// The root as checked: the folder is opened only through that one.
-		want, err := os.Stat(rootReal)
-		if err != nil {
-			continue
-		}
 		launchHook("root")
-		f, err := session.OpenFolderIn(rootReal, rel, want)
+		f, err := session.OpenFolderInWith(rootReal, rel, same)
 		if err == nil {
 			return f, nil
 		}
@@ -736,6 +784,12 @@ func (e *cwdError) Unwrap() error { return e.err }
 // through its root (openCwd); a check alone (a resume's, the pickers')
 // takes the path.
 func (s *Server) resolveCwd(cwd string) (string, error) {
+	return resolveCwdIn(cwd, s.roots.list())
+}
+
+// resolveCwdIn is resolveCwd under roots, the allowed roots as the holder
+// had them once (rootList.list).
+func resolveCwdIn(cwd string, roots []allowedRoot) (string, error) {
 	abs, err := filepath.Abs(cwd)
 	if err != nil {
 		return "", errors.New("invalid working directory")
@@ -751,9 +805,9 @@ func (s *Server) resolveCwd(cwd string) (string, error) {
 	if err != nil {
 		return "", &cwdError{"working directory is not a directory", err}
 	}
-	for _, root := range s.cfg.AllowedRoots {
-		rootReal, err := filepath.EvalSymlinks(root)
-		if err != nil {
+	for _, root := range roots {
+		rootReal, _, ok := root.resolve()
+		if !ok {
 			continue
 		}
 		if real == rootReal || strings.HasPrefix(real, rootReal+string(filepath.Separator)) {

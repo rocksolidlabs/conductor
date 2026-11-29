@@ -480,7 +480,7 @@ const list = useTemplateRef<{ step: (delta: 1 | -1) => void; leave: () => void; 
 const lastChord = useState<number>('lastChordAt', () => 0)
 /** A dialog, a menu (a chip's) or a list of choices (a filter's) is open: its keys are its own. A tooltip shown is none of them. */
 function overlaid(): boolean {
-  return !!document.querySelector(OVERLAY_SELECTOR)
+  return overlayShown()
 }
 /** The same, read as each key goes down: while it holds, the page has no keys, so a menu's Escape reaches the menu whole (useOverlaid). */
 const overlayOpen = useOverlaid()

@@ -1,6 +1,6 @@
 # Conductor repository contract
 
-Conductor runs coding agents in PTYs and shares browser terminals. One Go module, one Nuxt app, one binary. Read `docs/repository-map.md` for architecture and extension points; `docs/dependencies.md` before changing dependencies. These are on-demand references, not startup imports.
+Conductor runs coding agents in PTYs and shares their terminals, to watch and drive from anywhere. One Go module, one Nuxt app, one binary. Read `docs/repository-map.md` for architecture and extension points; `docs/dependencies.md` before changing dependencies. These are on-demand references, not startup imports.
 
 - Test every affected surface. Server/CLI changes get Go race tests; UI behavior gets vitest and Playwright. Changes spanning both require both. Python tooling runs the scripts suite. See `docs/checks.md`; report unavailable checks accurately.
 - Protocol changes touch three places together: `internal/proto`,
@@ -27,7 +27,8 @@ Conductor runs coding agents in PTYs and shares browser terminals. One Go module
   (an `os.Root`), never a path opened again. Do not bypass either.
 - Keep per-connection bounds (read limits, queues, in-flight file requests).
 - UI components come from Nuxt UI; use the brand palette in `web/app/app.config.ts`
-  and `docs/design/brand.md`. The junction mark is artwork, never a status light.
+  and `docs/design/brand.md`. Screens follow the design system's rules,
+  `docs/design/system.md`. The junction mark is artwork, never a status light.
 - Names follow the railroad: Conductor is the application, Yardmaster the
   agent harness (a crew with tasks runs as its managed run), Dispatch the
   ticketing and project tracking component (its items are tickets; what
@@ -46,6 +47,49 @@ Conductor runs coding agents in PTYs and shares browser terminals. One Go module
   instructions and by-hand checklists follow this; a check that would need
   such a step on WSL is done from a machine that is not WSL, or waits for the
   app. The maintainers have said this twice; do not raise it again.
+
+## UX and UI priorities
+
+Optimize for completing the user's task with fewer unnecessary decisions.
+
+Before adding a screen, adding controls, or restructuring a flow:
+- Identify the user's main task and the information needed to complete it.
+- Where your agent has uxui-principles (an MCP server a person may add:
+  `docs/design/tools.md`), consult it for relevant guidance on cognitive
+  load, Hick's Law, progressive disclosure, and the applicable flow
+  checklist; without it, work from the design system alone. Name a
+  principle by its id; never copy its text.
+- Reuse established interaction patterns and existing components.
+  Outside guidance gives way to `docs/design/system.md` and `PRODUCT.md`.
+
+When designing:
+- Give the main task and its next action clear visual priority.
+- Keep frequent actions visible and easy to reach.
+- Reveal infrequent and advanced options at the point of need. How often
+  a thing is used decides, never how advanced it looks: Yolo stays in view.
+- Choose sensible defaults when a meaningful user decision is unnecessary.
+- Expose implementation settings only when users need to understand or
+  control them.
+- Add controls only when they serve a requested or clearly necessary task.
+- Preserve clear labels, accessibility, discoverability, and recovery.
+- People use Conductor all day: simpler means less to watch, never more
+  presses for daily work. No change makes a session's Chat or Terminal
+  view slower to use. A settings page folds nothing and cuts nothing: its
+  settings are the page.
+
+Before finishing:
+- Inspect the rendered interface and walk through the main task, in a
+  wide, short window (about 2000 x 810) as well as at 1440 and 390: after
+  each change, `make web-build build-go`, then in a terminal of its own
+  `CONDUCTOR_E2E_DAY_OPEN=1 npx playwright test day.spec.ts -g open` in
+  `web/` (the seeded day, `docs/checks.md`; it runs until Ctrl+C, and no
+  other Playwright run starts in that worktree while it does). An agent
+  that cannot open a page says so in the pull request.
+- Review competing actions, redundant information, unnecessary steps,
+  and choices that could be handled by defaults.
+- Apply justified simplifications, then verify affected secondary tasks.
+- Briefly explain, under What changed and why in the pull request, the
+  decisions removed, deferred, or handled by defaults.
 
 ## Working an issue
 
@@ -73,7 +117,8 @@ and moves the board for them.
   one pull request: `Fixes #N` once for each issue, and each issue's
   commits a series of their own, so that one can be reverted alone. No
   pull request, no review round and no by-hand check per row. One review
-  of the whole at the end: a defect a person would hit and any security
+  of the whole at the end, the Codex adversarial review in it (below): a
+  defect a person would hit and any security
   defect are fixed in the pull request (a bug in the stream is fixed in
   the stream, below); a finding that is neither is filed or dropped, not
   chased through more rounds; a second round is for a boundary only.
@@ -81,20 +126,54 @@ and moves the board for them.
   with review rounds and checks of its own; three had merged after a
   night.)
 - **Kept out of a bundle:** a change at a boundary (sign-in, tokens,
-  links, who may answer or act, the host link) gets a pull request of its
-  own, or a part of a bundle that is its own with an adversarial review of
-  its own; a fix people are hitting now ships alone and at once; a ledger
-  migration ships alone, so that it can be reverted alone.
+  links, who may answer or act, the host link, what `.mcp.json` starts)
+  gets a pull request of its own, or a part of a bundle that is its own
+  with an adversarial review of its own; a fix people are hitting now
+  ships alone and at once; a ledger migration ships alone, so that it can
+  be reverted alone.
 - Open a draft PR at the first commit, and tick the template's checklist.
   `Fixes #N` finishes the issue; `Part of #N` leaves it open. Say in the PR
   body which agent or person made it, with a session link when there is one.
+- **Every pull request gets a Codex adversarial review before it is
+  opened, and what is committed afterwards gets one before it is marked
+  ready**: a second model questioning the design, not only the lines. The
+  draft at the first commit is opened once that commit has had its
+  review. For a bundle, the review before ready is the bundle's one
+  review of the whole at the end (above), run when its last part has
+  landed, in passes with a focus each when the bundle is large. A fix
+  made to answer a finding of that review is reviewed again only where
+  the bundle rule allows a second round, at a boundary; Verification
+  names the head the review read and the commits made after it. The
+  review comes from the Codex plugin for Claude Code
+  (`openai/codex-plugin-cc`). A person types
+  `/codex:adversarial-review --base origin/main <focus>`; an agent cannot
+  invoke that command and runs the same review through the plugin's
+  script, from the worktree under review, with the plugin's root read from
+  `~/.claude/plugins/installed_plugins.json`:
+
+  ```bash
+  node "<root>/scripts/codex-companion.mjs" adversarial-review --wait \
+    --base origin/main "<focus: the risks this change touches>"
+  ```
+
+  It reads committed work only, so commit first. A finding is a claim:
+  check it in the code, then fix it or say why not, and list the findings
+  and their answers under Verification (a security finding goes to a
+  draft advisory instead, below). When the review cannot run (no sign-in,
+  or no capacity on a second try), the pull request is not opened, or
+  stays a draft, and a maintainer is told at once: no other review stands
+  in for it, and no pull request is marked ready with this review listed
+  as not run. A maintainer runs it for a contributor's pull request.
+  (2026-11-27: a bundle of some eighty parts was marked ready with the
+  review listed as not run.)
 - Keep the Project board current: an issue goes on it when it is filed
   (Backlog, or Ready), moves to In progress when its branch is cut and to
   In review when its PR is pushed; Done follows the merge by itself. New
   issues do not land on the board on their own.
 - Before every push run the checks for each affected surface
   (`docs/checks.md`). Report a check that did not run as not run, never as
-  passed. Mark the PR ready when it is complete and green.
+  passed. Mark the PR ready when it is complete and green, and its Codex
+  review is answered (above).
 - Answer every review comment: fix it, or reply why not, then resolve the
   thread. A maintainer merges. Merged is done, and GitHub closes the issue.
 - Blocked or handing off: push, leave one PR comment saying what is left,
@@ -798,6 +877,19 @@ add its rule here.
   steps counted on the activity they lost stays with it: a request the
   lost page had on its way (a service worker's) is counted by whichever
   gate is in place when it lands.
+- A thing retired the moment it ends still owes its viewers the end's
+  frames. A session leaves the registry minutes after its end, so its
+  retire, which writes nothing more to anyone, finds nothing owed; an
+  agent's side shell was retired within milliseconds of its exit, and on a
+  loaded runner the status its end had queued was still on the viewer's
+  own goroutine and was dropped: the socket got its 4410 with no status
+  before it (`TestASideShellsExitIsToldAndItStartsAgain`, CI, #281). Close
+  the viewers as at a session's end first (`CloseAllBy` with
+  `ErrSessionEnded`: each is written what is still queued for it), bounded,
+  then retire (`letShellViewersGo`); prove it with the viewer's writer held
+  from before the end until its subscription is closed
+  (`TestASideShellsEndHandsItsViewerTheStatusBeforeTheClose`), which drops
+  the status every run in the old order.
 - Prove a flake fix the way it failed: `go test -race -count=30` (on the
   Mac too when it flaked there), `npx playwright test <spec> --repeat-each
   10`, and once more under load.

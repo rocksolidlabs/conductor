@@ -92,17 +92,28 @@ func OpenFolder(path string) (*Folder, error) {
 // the directory opened must be that one (os.SameFile), so dir replaced in
 // between (a link put at its path or its parents') is refused.
 func OpenFolderIn(dir, rel string, want os.FileInfo) (*Folder, error) {
+	var same func(got os.FileInfo) bool
+	if want != nil {
+		same = func(got os.FileInfo) bool { return os.SameFile(got, want) }
+	}
+	return OpenFolderInWith(dir, rel, same)
+}
+
+// OpenFolderInWith is OpenFolderIn with the judgement of the opened root
+// given whole: same is asked of the root as opened (its handle's stat), and
+// a false refuses the open. A nil same takes the root as it is.
+func OpenFolderInWith(dir, rel string, same func(got os.FileInfo) bool) (*Folder, error) {
 	parent, err := os.OpenRoot(openDirOnly(dir))
 	if err != nil {
 		return nil, err
 	}
 	defer parent.Close()
-	if want != nil {
+	if same != nil {
 		got, err := parent.Stat(".")
 		if err != nil {
 			return nil, err
 		}
-		if !os.SameFile(got, want) {
+		if !same(got) {
 			return nil, errors.New("session: the folder's root changed while it was opened")
 		}
 	}
@@ -133,6 +144,11 @@ func (f *Folder) Path() string {
 // Close closes the folder; what is under way finishes or fails.
 func (f *Folder) Close() error { return f.root.Close() }
 
+// Root opens the folder again as an os.Root of its own, for work in it
+// that names nothing by its path (a crew's first commit,
+// crew.EnsureFirstCommit); the caller closes it.
+func (f *Folder) Root() (*os.Root, error) { return f.root.OpenRoot(".") }
+
 // Lstat describes rel, a path relative to the folder, through the
 // folder's root, a link at its last element not followed: nothing outside
 // the folder is looked at, whatever a link on the way names.
@@ -141,6 +157,28 @@ func (f *Folder) Lstat(rel string) (os.FileInfo, error) { return f.root.Lstat(re
 // Dir opens the folder's directory itself, for a process to start in
 // (pty.Spec.DirFile).
 func (f *Folder) Dir() (*os.File, error) { return f.root.Open(".") }
+
+// Copy opens the folder again as a Folder of its own, through the root it
+// holds and never through its path: what another process started in the
+// same folder takes (an agent's side shell). The caller closes it.
+func (f *Folder) Copy() (*Folder, error) {
+	r, err := f.root.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	return newFolder(f.path, r)
+}
+
+// FolderCopy is the session's folder opened again through the folder the
+// session holds (Folder.Copy), for a process of the operator's own beside
+// the session (the api's side shell); an error once the session has left
+// the server (Retire closed it) or when it has none.
+func (s *Local) FolderCopy() (*Folder, error) {
+	if s.folder == nil {
+		return nil, errFolderGone
+	}
+	return s.folder.Copy()
+}
 
 // FolderDir opens the session's folder as it was opened at its start (its
 // working directory, Options.Folder), wherever its path leads now: what a

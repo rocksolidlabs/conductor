@@ -189,13 +189,14 @@ func TestChatChildLoadsConductorsToolServerAlone(t *testing.T) {
 				t.Errorf("--strict-mcp-config %d times in %q", strict, argv)
 			}
 			own := filepath.Join(agents.HooksDir(c.srv.cfg.DataDir), agentproto.ClaudeProtocolMCP)
-			i := slices.Index(argv, "--mcp-config")
+			// In one word: no word after it can be read as its value.
+			i := slices.Index(argv, "--mcp-config="+own)
 			switch {
 			case !tc.mcp && named != 0:
 				t.Errorf("an MCP config with the server's MCP off in %q", argv)
-			case tc.mcp && (named != 1 || i < 0 || i+2 >= len(argv) || argv[i+1] != own):
-				t.Errorf("want Conductor's own --mcp-config %s once in %q", own, argv)
-			case tc.mcp && argv[i+2] != "--strict-mcp-config":
+			case tc.mcp && (named != 1 || i < 0 || i+1 >= len(argv)):
+				t.Errorf("want Conductor's own --mcp-config=%s once in %q", own, argv)
+			case tc.mcp && argv[i+1] != "--strict-mcp-config":
 				t.Errorf("--strict-mcp-config does not follow Conductor's MCP config in %q", argv)
 			}
 		})
@@ -656,6 +657,24 @@ func TestCatalogRouteShowsTheProtocol(t *testing.T) {
 	}
 	if status, out := e.clone("chat", map[string]any{"id": "chat-three", "name": "Chat three", "command": []string{"/bin/cat"}, "protocol": map[string]any{"name": "nope"}}); status != http.StatusBadRequest {
 		t.Fatalf("a clone with an unknown protocol: %d %v", status, out)
+	}
+	// A recipe a chat cannot take is refused as it is saved and as it is
+	// cloned: a session start with a permission mode beside its id, one
+	// with a second id, and a protocol holding a tool-server file.
+	for name, body := range map[string]map[string]any{
+		"a mode in its start": {"id": "chat-mode", "name": "Chat mode", "command": []string{"/bin/cat"}, "protocol": map[string]any{"name": agentproto.ClaudeStreamJSON},
+			"session": map[string]any{"startArgs": []string{"--session-id", "{id}", "--permission-mode=bypassPermissions"}, "resumeArgs": []string{"--resume", "{id}"}, "idPattern": "^[0-9a-f-]+$"}},
+		"two ids in its start": {"id": "chat-ids", "name": "Chat ids", "command": []string{"/bin/cat"}, "protocol": map[string]any{"name": agentproto.ClaudeStreamJSON},
+			"session": map[string]any{"startArgs": []string{"--session-id", "{id}", "--session-id=11111111-2222-4333-8444-555555555555"}, "resumeArgs": []string{"--resume", "{id}"}, "idPattern": "^[0-9a-f-]+$"}},
+		"a tool-server file in its protocol": {"id": "chat-mcp", "name": "Chat mcp", "command": []string{"/bin/cat"}, "protocol": map[string]any{"name": agentproto.ClaudeStreamJSON, "args": []string{"--mcp-config=/elsewhere.json"}}},
+	} {
+		resp, out := e.do("POST", "/api/catalog", adminToken, body)
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(fmt.Sprint(out), "a chat") {
+			t.Fatalf("%s saved: %d %v", name, resp.StatusCode, out)
+		}
+	}
+	if status, out := e.clone("chat", map[string]any{"id": "chat-four", "name": "Chat four", "command": []string{"/bin/cat"}, "protocol": map[string]any{"name": agentproto.ClaudeStreamJSON, "args": []string{"--permission-mode", "plan"}}}); status != http.StatusBadRequest {
+		t.Fatalf("a clone whose protocol holds a mode: %d %v", status, out)
 	}
 	// {} turns it off.
 	e.save(map[string]any{"id": "chat", "name": "Chat", "command": []string{"/bin/cat"}, "protocol": map[string]any{}})

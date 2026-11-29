@@ -8,7 +8,9 @@ of work, grouped into pull requests as `AGENTS.md` (Working an issue)
 says, with the boundaries kept apart. Codex and each Agent Client
 Protocol agent wait for an answer of their own (rows 10 and 11). The
 rest of what the plan chooses is a table of defaults a maintainer may
-overturn (Defaults this plan is written to).
+overturn (Defaults this plan is written to). Row 12, planned 2026-11-27
+(#1169), lets the operator's own typed line in a chat use the agent's
+`@file` and `/command`, and every other message stay as written (I19).
 
 Written against `main` at `0a60d09f` after reading `internal/session`
 (`local.go`, `submit.go`, `attention.go`, `answeras.go`, `chat.go`,
@@ -280,7 +282,8 @@ type Protocol interface {
 	// a first message has arrived.
 	Begin(ctx context.Context) error
 	// Send writes one message as a new user turn, with the protocol's
-	// as-written mark where Verbatim is true, and returns once its bytes
+	// as-written mark where Verbatim is true, on every message but the
+	// operator's own typed line (m.Expand, I19), and returns once its bytes
 	// are written to the agent's input, or the write failed. A written
 	// message is not a taken one: the agent's acknowledgement arrives as
 	// ProtocolEvents.Accepted with m.Ref.
@@ -328,6 +331,7 @@ type ProtocolEvents interface {
 	Background(running bool)                   // work the agent started still runs after its turn (or no longer does)
 	TurnEnded(outcome string, u Usage)         // "done", "interrupted", "error", "limit"
 	Notice(code, words string)                 // something the agent said that is none of the above
+	Commands(list []Command)                   // the agent's own commands, the whole list (row 12)
 }
 ```
 
@@ -537,11 +541,17 @@ the person's own installed `claude`, never a bundled copy, and no SDK.
 |---|---|---|---|
 | `-p`, `--input-format stream-json`, `--output-format stream-json` (with `--verbose`), `--include-partial-messages`, `--replay-user-messages` ("Re-emit user messages from stdin back on stdout for acknowledgment") | https://code.claude.com/docs/en/cli-reference.md | documented | none needed |
 | a replayed user message carries the `uuid` the client wrote | not stated on the pages read | undocumented | row 4's fixture records it; where it does not, replays are matched to writes in order (one message in flight per session), never by time |
-| `client_composed: true` on a user message: "Claude Code then doesn't expand `@path` mentions, and doesn't run text that starts with `/` as a command"; "Requires ... Claude Code v2.1.248 or later" | https://code.claude.com/docs/en/agent-sdk/typescript.md, SDKUserMessage | documented | **gated**: `MinVersion` is at least 2.1.248; the driver's `Verbatim` is true and `Send` sets it on every message |
+| `client_composed: true` on a user message: "Claude Code then doesn't expand `@path` mentions, and doesn't run text that starts with `/` as a command"; "Requires ... Claude Code v2.1.248 or later" | https://code.claude.com/docs/en/agent-sdk/typescript.md, SDKUserMessage | documented | **gated**: `MinVersion` is at least 2.1.248; the driver's `Verbatim` is true and `Send` sets it on every message but the operator's own typed line (I19, row 12) |
+| a message without `client_composed` is expanded by the agent's own program: a leading `/name` runs as its command, an `@path` attaches the file | the commands: https://code.claude.com/docs/en/slash-commands.md; the `@` over stream-json only by the mark's own sentence (above) | documented for commands; for `@` the inverse of the mark's sentence, observed at 2.1.332 | row 12: only the operator's own typed line goes without the mark (I19); every other message keeps it |
+| the `initialize` answer lists the session's commands (`commands`: name, description, argument hint, aliases) before any message; `system/init` names them at each turn (`slash_commands`) | not stated on the pages read | undocumented, observed at 2.1.332 | row 12: read leniently, each field only when of its type, nothing else of the answer (it carries an account, never read); no list is no menu |
+| `system/commands_changed` carries the whole new list | not stated | undocumented, observed at 2.1.332 | row 12: read as the `initialize` list is; never read, the list stays as it was |
+| a command the session cannot run is answered by the agent's own sentence in an assistant line, with no replay of the message and no model turn | not stated | undocumented, observed at 2.1.332 | row 12: the line is the agent's words, as any; the message is accepted by the result below, else marked unconfirmed after `AcceptWait`, never written again |
+| a `result` names the message it answers (`user_message_uuid`) | not stated | undocumented, observed at 2.1.332 | row 12: a result naming a message written and not yet replayed accepts it; without it the replay alone accepts (I4) |
+| a command the program runs itself (`/compact`) is replayed as a line of `<local-command-stdout>` under an id of the agent's, before the message's own replay | not stated | undocumented, observed at 2.1.332 | row 12: such a line naming no message written is drawn as the agent's words; any other line naming none accepts nothing |
 | an `@` reference "makes no tool call", so `PreToolUse` hooks do not run for it; "Claude Code doesn't include a file that the rule matches" for a `Read` deny rule | https://code.claude.com/docs/en/common-workflows.md | documented | the floor's `Read` and `Edit` deny rules (design 7) |
 | a `-p` run uses a folder's settings-file hooks, its `env` block and its `.mcp.json` servers without a trust dialog | https://code.claude.com/docs/en/permissions.md, What runs before you trust a folder | documented | a chat is started only from a session whose terminal ran the agent's own program in that folder to its prompt (design 9), with the same setting sources: it loads nothing the terminal did not; and `--strict-mcp-config` (below) keeps every tool server but Conductor's out of a chat |
 | `--session-id <uuid>`, `--resume <id>`; a `-p` session resumes by id in the terminal UI: "You can still resume one by passing its session ID to `claude --resume <session-id>`" | https://code.claude.com/docs/en/sessions.md | documented | the move is observed by hand in row 5 before `Moves` is set |
-| `--permission-mode`; "`claude -p` ... with no permission mode set start in Manual mode", and a settings file may change the default | https://code.claude.com/docs/en/permission-modes.md | documented | Conductor always passes the mode |
+| `--permission-mode`; "`claude -p` ... with no permission mode set start in Manual mode", and a settings file may change the default | https://code.claude.com/docs/en/permission-modes.md | documented | Conductor passes the mode, but for a crew member that is not yolo (design 14: it takes its terminal's) |
 | "Deny rules block in every mode, including `bypassPermissions`." | https://code.claude.com/docs/en/permission-modes.md | documented | the floor's deny rules; a mod the person installed can still approve some calls a deny rule refuses (https://code.claude.com/docs/en/permissions.md, Precedence among rules, hooks, and mods): the floor does not hold against the person's own mods |
 | `--permission-prompt-tool mcp__<server>__<tool>`: "an MCP tool to handle permission prompts in non-interactive mode"; its result: "one text block whose text is `{"behavior": "allow"}` or `{"behavior": "deny", "message": "<reason>"}`" | https://code.claude.com/docs/en/cli-reference.md, https://code.claude.com/docs/en/errors.md (Permission prompt tool returned an invalid result) | documented | none needed |
 | the arguments Claude Code calls the prompt tool with (the tool's name, its input, the call's id) | not stated on the pages read | undocumented | row 4 records them in a fixture; the gate refuses a version whose call lacks the tool's name and input |
@@ -567,16 +577,26 @@ stream-json --verbose --include-partial-messages
 conversation read at the move), the model flag the terminal was started
 with, `--permission-mode default` (for a session whose terminal was a
 yolo launch, the catalog's `Yolo.Args` alone, never the adapter's
-`YoloInject` or `InjectFor`), the terminal's launch arguments,
-`--mcp-config <hooks>/claude-protocol-mcp.json` (Conductor's MCP server,
-`timeout` 8 hours), `--permission-prompt-tool mcp__conductor__permission`,
-and exactly one `--settings <hooks>/claude-protocol.json` (the floor:
-design 7; for a yolo session `claude-protocol-yolo.json`, the floor and
-the yolo key in one file). `--strict-mcp-config`, always: Conductor's
+`YoloInject` or `InjectFor`; for a crew member that is not yolo, no
+mode: design 14),
+`--mcp-config=<hooks>/claude-protocol-mcp.json` (Conductor's MCP server,
+`timeout` 8 hours), `--strict-mcp-config`,
+`--permission-prompt-tool=mcp__conductor__permission`, exactly one
+`--settings=<hooks>/claude-protocol.json` (the floor: design 7; for a yolo
+session `claude-protocol-yolo.json`, the floor and the yolo key in one
+file), each in one word, and then the terminal's launch arguments: no word
+of the person's can become one of the chat's flags or their value, nor can
+one of them become the value of a last flag of the person's. A session
+whose arguments hold a lone `--` keeps to its terminal. `--strict-mcp-config`, always: Conductor's
 MCP server is the only tool server a chat's child loads (none with the
 server's MCP off); the person's own tool servers and a folder's stay
-with the session's terminal (#1118). A launch's own `--mcp-config`
-argument is kept for the chat, as its terminal had it. A session whose
+with the session's terminal (#1118). A session whose arguments, or whose
+agent's command, protocol recipe or session recipe's fresh start beyond
+its one `--session-id`, hold a flag that changes the chat's tool servers
+(`--mcp-config` among them, in either form), settings, plugins,
+permission mode or prompts, allowed or denied tools, folder, input or
+output, or conversation keeps to its terminal (`claudeOwnFlags`). A
+session whose
 arguments name an added folder (`--add-dir`) keeps to its terminal: a
 chat's child is started in the session's own folder alone. The move
 asks `ClaudeArgs` before it stops anything, so this refusal and that of
@@ -710,7 +730,11 @@ By kind:
   `state` (`queued`, `written`, `accepted`, `unconfirmed`). A message
   that answers a question carries `answers` (the question's id) and no
   `text`: its text is shown to its sender by their own browser alone,
-  the people's chat's rule (`docs/protocol.md`, Chat; #364).
+  the people's chat's rule (`docs/protocol.md`, Chat; #364). A message
+  sent without the as-written mark carries `expanded: true` (row 12, I19),
+  so every viewer and every test sees how each message went; the app
+  draws a leading `/name` and each `@path` of such a message as chips,
+  and every other message as plain text.
 - **`text`**: the agent's words. `text` at most 4 KiB an entry, cut at a
   character boundary; a longer message continues in the next entry with
   the same `ref`. Streamed: revised at most once per 100 ms per entry,
@@ -823,6 +847,40 @@ test (`internal/proto/transcript_test.go`, `testdata/transcript-max.json`).
   `error{moving}` during a move; the socket's read loop is not held past
   the enqueue, so an `interrupt` sent next is read at once.
   `ws_viewer.go` and `peer.go` do this alike.
+- **Row 12's words (I19).** One test decides all of them, the
+  **operator's own chat connection**: the operator's own connection (the
+  one that answers a permission request: the workbench token's own
+  windows, or an identity provider's principal holding `admin`, with no
+  link, as a controller), attached by the server's own viewer socket
+  (`internal/api/ws_viewer.go`, the only place that tells the session
+  so), on a session that is no crew member's. A peer over the host link
+  or a switchyard, a link of any role, a relayed connection and a quiet
+  one never pass it.
+  - `submit` gains `expand` (bool, optional; absent means the mark; an
+    older owner ignores it). Both sockets hand it to the session as it
+    came. The session sends the line without the mark only where the
+    connection passes the test, the line names no question and no
+    decision and relays nobody, and the driver has a mark; anywhere else
+    the line is refused `not_sent`, nothing written.
+  - `welcome` gains `expand: true` where the connection passes the test
+    and the session is a chat whose driver has a mark; the `way` message
+    says it again to that connection alone after a move (`expand`), so
+    the page never stands in with a word of its own.
+  - TRANSCRIPT gains the message `commands`:
+    `{"t":"commands","rev":n,"commands":[{"name","words"?,"hint"?,"aliases"?}],"more"?:true}`,
+    the agent's own commands as the session keeps them: at most 200
+    (`more` when the agent listed more), a name at most 64 bytes of
+    `[A-Za-z0-9_][A-Za-z0-9_.:-]*` (any other dropped, a duplicate
+    dropped), at most 2 aliases of the same form and 32 bytes each, the
+    agent's words cut to 120 bytes with an ellipsis, the hint to 64,
+    control and hidden characters dropped; within `MaxTranscript`. Sent
+    to connections that pass the test alone, and to no other: after the
+    transcript's replay at the attach, on a change (at most one a second),
+    and after a move to Chat. A link's viewer, a peer and a quiet
+    connection are never sent it: the list names what is installed on
+    the operator's machine. It is kept in memory with the chat, gone with
+    it, and never in `Info`, a log line, the journal, the activity, sync
+    or export.
 - **The resume point is a mark.** `hello` gains `transcriptAfter`
   (uint64, optional): the highest `mark` the client holds. The owner
   replays, after `ready` and the activity and chat replays, every open
@@ -838,8 +896,9 @@ test (`internal/proto/transcript_test.go`, `testdata/transcript-max.json`).
   entry; the mark is one counter.)
 - **`welcome` gains** `way` (`"protocol"`; absent for a terminal
   session, as from an older owner), `noted` (a noted move), `verbatim`,
-  `transcript {first, last, mark}`, `interrupt: true` and
-  `permissionAnswer: true`. A protocol session sends no SCROLLBACK and
+  `transcript {first, last, mark}`, `interrupt: true`,
+  `permissionAnswer: true` and, with row 12, `expand: true`. A protocol
+  session sends no SCROLLBACK and
   `scrollbackBytes` 0.
 - **New error codes:** `not_terminal`, `not_protocol`, `no_turn`,
   `transcript_gone`, `stale_request`, `not_answerer`, `permission` (an
@@ -999,7 +1058,73 @@ is `PermissionWithdrawn`.
    person installed can still approve some calls a deny rule refuses
    (permissions.md); and the folder's own hooks and helpers run as the
    person's account, as they do in the terminal (of tool servers a chat
-   loads Conductor's alone: design 4).
+   loads Conductor's alone: design 4). With row 12, what the operator's
+   own typed `/command` changes (the conversation, the model, the agent's
+   own settings) is the agent's, as it is in its terminal; row 12's
+   by-hand checks state what `/clear`, `/model`, `/mcp` and a settings
+   command do in a chat, and a name they find loading another tool
+   server or changing the permission mode is sent with the mark. What the agent's
+   program does with an operator's `@` of a file under the deny list is
+   read and stated by row 12 before it is built (Row 12, Read and stated
+   before).
+   **A skill the agent runs on its own.** A call of the agent's own
+   skill tool (Claude Code's `Skill`, by which the model runs a folder's
+   command or a skill; Codex and the Agent Client Protocol have none:
+   their skills are files the agent reads, its reads and commands asked
+   as any other) is put to the operator only in a turn whose lines are all
+   the operator's own or the run's. In every other turn it is refused,
+   with no question and no entry: "Folder commands and skills run only
+   from the operator's own line."
+   A line is the operator's own when it was sent on the operator's own
+   connection (the one that answers the chat's questions), relaying
+   nobody. A line is the run's when a crew's run delivers it to its
+   member as part of the run's own work: the member's prompt (also the
+   one sent after its move to a chat), a task's line, a handoff from
+   another member and a managed run's message, a decision's answer and
+   what goes with it (a notice, a request for more information), the
+   reminder that a done is no result, and the operator's line from the
+   run's message bar, which only the operator's own credential can send.
+   The engine marks those lines where it sends them; nothing in a line's
+   text, a name or a request's body makes one the run's. The mark counts
+   only on a line with no sender, relaying nobody, written to a session
+   that is a member of a run, any run but a Brakeman turn's: a run a
+   person launched, a provider's launch of a saved crew, a continuation,
+   and a session an agent formed a crew around (from then on) alike. A
+   Brakeman turn's lines carry no mark. Such a line can carry words that
+   are not the operator's: another member's agent wrote a handoff, a
+   person who may answer the run's decisions wrote an answer. That is why
+   a skill call in its turn is asked and never run without the
+   operator's own Allow once, as every other call of such a turn is.
+   Nothing else is the operator's or the run's: a link's line, a relayed
+   one, a line over the host link, an answer typed for someone, a
+   people's chat message someone else wrote that the operator sends on
+   (it goes for its author, as written), the Launch dialog's first
+   message, Brakeman's, and every line of a session that is no run's
+   member. A turn with no line at all refuses the call too.
+   Every line that is not the operator's own is counted in the turn it
+   is written into, as the run's or as foreign, and carried from a
+   turn's end into the next turn's count with its class, however long
+   ago it was written, until the agent says it took it by the message's
+   own id while no turn runs (it opens the turn that counts it). Said
+   taken while a turn runs (the agent may keep it for the next turn), or
+   by no name (it may be another), it is carried once more and then let
+   go; so is one that can no longer be said taken (its write failed, or
+   the session no longer follows it), and one written to a child that
+   ended is carried into the new child's first turn alone. Past the
+   bound of lines kept, a line counts as foreign, in its own turn and
+   the next. A line never written counts for nothing. So that every
+   skill call reaches this check, the floor of a chat that asks holds an
+   ask rule for each skill tool (`"ask": ["Skill"]`), which Claude Code
+   judges before an allow from any source (the folder's, the person's, a
+   launch's, an answer given in the terminal); a yolo chat's floor has
+   none. What the model does next is asked as any call. Where the call
+   is asked, it is asked as "Run a skill?", its line the skill's name,
+   saying once that a skill can run the tools its own file allows
+   without asking again; like every question it offers Allow once and
+   Deny alone, and the operator alone answers it. Once allowed, the tools
+   the skill's own file allows run without another question. The
+   operator's own typed `/command` (row 12) and a Yolo chat are as
+   before.
 3. **The bound.** At most `MaxPendingPermissions` (8) open or waiting
    per session; past it, denied "Too many requests are waiting; this one
    was denied."
@@ -1111,19 +1236,23 @@ this plan (Out of scope).
 
 ### 8. Yardmaster on the protocol way (step 2)
 
-Step 2 waits for a trust design of its own (The rows, Step 2): a crew's
-member, like every session, starts in its terminal, and how it comes to
-run as a chat without a person pressing Chat is that design's to settle.
-The engine work it needs is planned here, so that design changes only
-how a member's way is chosen. The engine keeps holding `*session.Local`
-(`Launcher`, the lookup). What changes, all through `Local`'s calls
-above:
+Step 2's trust design is design 14, for the maintainers' approval: a
+crew's member, like every session, starts in its terminal, where a
+person answers its folder's trust as today; once the terminal shows the
+agent's prompt with nothing typed, the engine moves it to a chat that
+starts a new conversation and sends the member's prompt there. The
+engine keeps holding `*session.Local` (`Launcher`, the lookup). What
+changes, all through `Local`'s calls above:
 
 - **The way of an attempt.** `LaunchSpec` gains `Way` (`"protocol"` or
-  `""`), set as step 2's design says. A member runs the protocol way
+  `""`), `"protocol"` when the run's way is Chat (the crew's `way`,
+  fixed at launch: design 14). A member runs the protocol way
   only where its agent's installed version is qualified and its run's
   Runtime has pipes, else it stays in its terminal. A managed attempt's
-  way is fixed at its launch. No ledger migration: attempts are fresh
+  way is fixed at its launch; it starts in its terminal and moves at its
+  prompt (design 14, How a member moves); a launch that resumes a
+  conversation (`LaunchSpec.Resume`) moves on that conversation, never
+  on a new one. No ledger migration: attempts are fresh
   sessions and the ledger keeps nothing new; the run's log says which
   way each attempt ran ("build, attempt 2: runs as a chat" or "in its
   terminal: this version of Claude Code can only run in its terminal").
@@ -1132,10 +1261,13 @@ above:
   Runtime has no pipes, and the log says so ("in its terminal: the
   run's Runtime has no pipes").
 - **Readiness is the session's answer.** `AwaitReady`
-  (`internal/crew/run.go:2981`) waits on `Local.Ready()` for a protocol
-  session, bounded by `protocolReadyCap` (60 s); past it, the launch
-  fails with the driver's words. Nothing is "typed anyway" (`readyCap`'s
-  rule stays the terminal's).
+  (`internal/crew/run.go:2981`) holds at the trust question in the
+  terminal as today, then the move waits for the prompt (design 14), then
+  for `Local.Ready()`, bounded by `protocolReadyCap` (60 s); past it, the
+  attempt goes on in a terminal started afresh on a new id, its prompt
+  typed there (design 14's one fallback).
+  Nothing is "typed anyway" into a chat (`readyCap`'s rule stays the
+  terminal's).
 - **A prompt is taken when the agent acknowledges it.** `promptWith`
   (`run.go:1764`) sends the role prompt or the task line (`taskLine`,
   `task.go:3230`) by `Submit` and waits for its `Finished`; the member is
@@ -1200,6 +1332,10 @@ noted and the line says why in one sentence:
   crew), not ended;
 - its agent's catalog entry has a protocol, its driver's `Moves` is
   true, and the installed version is qualified (for a move to Chat);
+- its launch arguments name no added folder and no flag a chat sets
+  itself (design 4: told before anything is stopped, in design 13's
+  words); a crew member with either stays in its running terminal
+  (design 14);
 - the agent's conversation id is known and resumable
   (`Info.AgentSession`), read **at the move** from the session (the
   stream's latest `session_id` for a chat, the hook's latest report for
@@ -1238,9 +1374,9 @@ noted and the line says why in one sentence:
 5. It broadcasts `status` and the `way` control message; viewers draw
    the other view. The terminal's ring and screens begin empty with the
    new process. The transcript stays, with a `notice` entry at the
-   boundary: "Moved to the terminal." or "Moved to Chat. Turns made in
-   the terminal are not shown here. What the agent left running in its
-   terminal was ended."
+   boundary: "Moved to the terminal." or "Moved to Chat. Earlier
+   terminal messages are not shown here, and commands left running in the
+   terminal were stopped."
 6. If the new start fails, the session tries once to resume the way it
    came from; if that fails too, it ends with both failures' words, and
    the conversation stays resumable with Resume.
@@ -1342,13 +1478,32 @@ conversation, and a hand-off of a running turn makes two writers.
   answer."
 - **The box to write in** is `ChatComposer`'s, bound to 4,096 bytes, its
   Send the work area's one filled button, with **Stop** (an
-  `IconButton`, "Stop this turn" in its tooltip) while a turn runs. Its
-  help is one line, shown only where the session's `verbatim` is true:
-  "Sent as written: `@file` and `/command` are not expanded here."; where
-  it is false: "Messages starting with `/` may run as the agent's
-  commands." A message sent during a turn shows "Sends when the turn
-  ends."; one not acknowledged shows "Sent, not yet confirmed.", never
-  sent again.
+  `IconButton`, "Stop this turn" in its tooltip) while a turn runs. With
+  row 12 it has no standing help line. Where the connection's welcome
+  (or, after a move, its `way` message) says `expand`, the box is the
+  operator's: its placeholder reads "Write to the agent. / for its
+  commands, @ for a file." (on a phone, and for everyone else, "Write to
+  the agent"); it sends the line with `expand: true`, and it alone does
+  (the palette's line, the sidebar's reply and the terminal view's
+  submit never send the word); `/` at the start opens a menu of the
+  agent's own commands (at most eight rows: the name in the code font,
+  its hint, the agent's words muted; Tab or Enter completes, Enter on a
+  whole listed name sends at once, Escape closes and keeps the text;
+  "Type a name to see the rest." when more were sent; "No command by
+  that name. It is sent as you typed it." for none); `@` at a word's
+  start opens a menu of files (the files the agent touched first, then
+  the folder's as typed, through the session's file requests; a pick
+  writes `@<path> `; "Finding…", "No file matches.", "More files match.
+  Keep typing."; a name with a space, a quote or a hidden mark is listed
+  and cannot be picked: "Type this path yourself: its name has a space
+  or a mark."); and a mention outside the folder says, while it is in
+  the box, "<path> is outside <folder>. The agent attaches it without
+  asking." Without `expand`, while the line begins with `/` or names a
+  file with `@`, one line reads "Sent as plain text from a shared
+  link." on a link's page. A driver with no mark keeps "Messages
+  starting with `/` may run as the agent's commands." A message sent
+  during a turn shows "Sends when the turn ends."; one not acknowledged
+  shows "Sent, not yet confirmed.", never sent again.
 - **People.** On every session's page, the people's chat and the roster
   are one rail item, **People** (the chat's panel already shows who is
   here), its sheet below xl too; `?tab=chat` and `?tab=people` both open
@@ -1399,7 +1554,8 @@ their diffs, permission questions with their state). A message that
 answers a question shows no text to anyone but its sender (#364's
 rule), and no typed answer is echoed to anyone. A control link may send
 messages and press Stop, as it may type and press keys in a terminal
-today. No link answers a permission request (design 7) or moves a
+today. A control link's messages are sent as written, and it is not
+sent the agent's commands (row 12). No link answers a permission request (design 7) or moves a
 session (design 9). A decision link is a control link here. A decide
 principal has no live connection and sees nothing of a transcript. The
 Share dialog says, for a chat, in one sentence: "People with this link
@@ -1423,8 +1579,14 @@ Every string is one short sentence.
 | a message not acknowledged (`unconfirmed`) | "Sent, not yet confirmed." |
 | a message during a turn | "Sends when the turn ends." |
 | a full queue (`too_many_requests` on `submit`) | "Too many messages are waiting." |
+| the operator's box (row 12), its placeholder | "Write to the agent. / for its commands, @ for a file." |
+| the `/` menu (row 12) | "Type a name to see the rest." / "No command by that name. It is sent as you typed it." |
+| the `@` menu (row 12) | "Finding…" / "No file matches." / "More files match. Keep typing." / "Type this path yourself: its name has a space or a mark." |
+| an operator's mention outside the folder (row 12) | "<path> is outside <folder>. The agent attaches it without asking." |
+| a link's line that begins with `/` or names a file (row 12) | "Sent as plain text from a shared link." |
 | a move pressed during a turn | "Moves to Chat when this turn ends." / "Moves to the terminal when this turn ends." |
-| a noted move that cannot be made (`move_refused`) | "A request is waiting for an answer." / "Background work is still running." / "Crew members stay in their terminals." / "This agent cannot move its conversation yet." / "Sessions on another machine stay in their terminal." / "Sessions launched with an added folder stay in their terminal." / "This session's arguments hold <flag>, which a chat sets itself; it stays in its terminal." |
+| a move to Chat noted at the launch, before the first reply (#1174) | "Moves to Chat after the agent's first reply." |
+| a noted move that cannot be made (`move_refused`) | "A request is waiting for an answer." / "Background work is still running." / "A crew member's way is its run's." / "This agent cannot move its conversation yet." / "Sessions on another machine stay in their terminal." / "Sessions launched with an added folder stay in their terminal." / "This session's arguments hold <flag>; it stays in its terminal." |
 | the session moving (`moving`) | "The session is moving; try again in a moment." |
 | a permission answer from a non-answerer (`not_answerer`) | "Only the person who runs this server can answer." |
 | a permission answer that no longer matches (`stale_request`) | "This request changed or was answered." |
@@ -1434,6 +1596,421 @@ Every string is one short sentence.
 | `transcript_gone` | "That part of the chat is no longer kept." |
 | an older switchyard | "Chats are not published: the switchyard is older than this server." |
 | another Claude Code session holds the conversation | "Another Claude Code session holds this conversation." |
+
+### 14. Step 2's trust design
+
+For the maintainers' approval (Decision before any builder, Step 2's
+trust design). Written on 2026-11-25 against `main` at `f9268319`, and
+revised the same day on `264d5993`, after
+reading `internal/crew` (`run.go`: `promptWith`, `AwaitReady`,
+`readyAt`, `heldWords`; `worktree.go`: `RepoRoots`; `commands.go` and
+`continue.go`, where an attempt's worktree goes; `crew.go`'s `Yolo`;
+`continue.go`'s `Recovered`), `internal/session` (`local.go`:
+`TrustPattern`, `TrustAnswers`, `atPrompt`; `submit.go`:
+`ErrTrustQuestion`; `move.go`: `SwapWay`, `MoveStarts`,
+`CrewStaysWords`), `internal/catalog/defaults.go` (Claude Code's
+`trustPrompt`, `trustAnswers`, `promptShape`), `internal/agents`
+(`TrustArgs`, Codex's alone), `internal/api` (`sessions.go`'s yolo and
+trust arguments, `dispatch_plans.go`'s `agentSelection`),
+`internal/gitcli/run.go`, `docs/features.md` (the crews' trust entries
+and the adapter matrix) and `docs/protocol.md` (the trust question).
+
+**What a member does today.**
+
+- A member starts as every session does, in its terminal
+  (`createLocalSession`); a managed attempt in a fresh worktree of its
+  own, `<crew folder>/.conductor/worktrees/<run>/<task>.<n>`
+  (`commands.go:1237`, `continue.go:1040`), at its task's start commit.
+- Claude Code's trust question is a startup question the screen watch
+  knows by the catalog's `trustPrompt`: attention `needs_input`, source
+  `trust`, its two answers as choices (`defaults.go:121-123`,
+  `local.go:126-139`). While it shows, `AwaitReady` holds the prompt
+  (`readyAt`, `run.go:3099`), `Submit` refuses text
+  (`ErrTrustQuestion`), and the run log says where to answer it
+  (`heldWords`, `run.go:2864`).
+- Only a person answers it: a controller of the member's session (its
+  page, the run page's chat, a control link, its terminal) picks a
+  choice. No rule, router or timer does. "No, exit" ends Claude Code,
+  and the member ends before its prompt.
+- Claude Code takes no per-launch trust (`docs/features.md`, the adapter
+  matrix), and asks even with `--dangerously-skip-permissions` (round
+  4); Codex's per-launch override (`TrustArgs`) is applied only with
+  yolo (`sessions.go:338-344`).
+- Every attempt meets the question only until a person has trusted the
+  repository once: Claude Code keys trust on the repository's root, and
+  a worktree on its main checkout's root (below), so a Yes given in any
+  attempt's worktree covers every later attempt, and every commit.
+
+**What the vendor's pages say** (each read on 2026-11-25):
+
+- Configure permissions, the sections on workspace trust and What runs
+  before you trust a folder (https://code.claude.com/docs/en/permissions.md):
+  trust is kept per repository root, covering the repository but not a
+  repository nested in it; in a worktree, the main checkout's root;
+  outside a repository, the starting folder and its subfolders. The
+  dialog is shown in an interactive terminal session only, never in a
+  `-p` or SDK run. In a `-p` run in a folder never trusted, the settings
+  files' hooks, the `env` block, helper commands and a project skill's
+  hooks are used, and `.mcp.json` servers connect without asking,
+  approved or not; the project's allow rules and added directories are
+  not used, nor a project subagent's own hooks. To keep a repository's
+  content out of a `-p` run the page names the user source alone,
+  `--bare`, `disableAllHooks` passed by `--settings` (a project's
+  settings can turn the user's back on), and `disabledMcpjsonServers`.
+- Security, Additional safeguards (https://code.claude.com/docs/en/security.md):
+  in an interactive session the dialog shows in a folder not yet
+  trusted, and `.mcp.json` servers have an approval prompt of their own;
+  a `-p` run shows neither.
+- Use Claude Code features in the SDK
+  (https://code.claude.com/docs/en/agent-sdk/claude-code-features.md):
+  the `user` source is the person's own settings, `CLAUDE.md`, rules,
+  skills, commands and subagents; `project` is the folder's
+  `.claude/settings.json` and its hooks, `CLAUDE.md` and rules up the
+  parents, and skills, commands and subagents up to the repository's
+  root; `local` is `CLAUDE.local.md` and `.claude/settings.local.json`;
+  none named means all three. Managed settings, `~/.claude.json` and
+  auto memory (one per repository, shared by its worktrees) are read
+  whatever the sources.
+- CLI reference (https://code.claude.com/docs/en/cli-reference.md):
+  `--setting-sources` takes a list of `user`, `project`, `local`;
+  `--strict-mcp-config` skips the servers of `.mcp.json`,
+  `~/.claude.json` and plugins and loads only those `--mcp-config`
+  names.
+- How Claude remembers your project (https://code.claude.com/docs/en/memory.md):
+  project rules are skipped without the `project` source; an import from
+  outside the folder is asked about once per project in an interactive
+  session, and where no dialog shows it loads only if already approved.
+- Hooks (https://code.claude.com/docs/en/hooks.md): edits to a settings
+  file's hooks are normally picked up during a session by a file
+  watcher; the page says nothing of approving a changed hook.
+- Permission modes (https://code.claude.com/docs/en/permission-modes.md):
+  a session takes its mode from the `--permission-mode` flag, else a
+  settings file's `permissions.defaultMode`, else the built-in default,
+  which is `auto` for an interactive session (2.1.283 and later) and
+  Manual for a `-p` run. `--permission-mode auto` works in `-p` where an
+  administrator has not turned it off and the model and provider
+  support it; otherwise the session starts in Manual. In `auto` the
+  classifier runs what it judges safe and denies what it blocks, Claude
+  being told why, until 3 blocks in a row or 20 in all, when it asks
+  again; in a `-p` run a critical-path removal is denied, and the first
+  read outside the working folders is not asked about.
+
+What follows: trust is the person's, per repository, given once and
+not asked again when the repository's hooks, `env` or settings change,
+so a terminal in a trusted repository already runs whatever its commit
+holds, with no question. A chat's child takes no tool server but
+Conductor's own (design 4's `--strict-mcp-config`), so of a trusted
+folder it reads what its terminal's next start reads: the hooks, the
+`env` block and the instructions, with no question in either. In a
+folder never trusted a `-p` start would read all of that with no
+person having looked, which is why a member's terminal comes first.
+
+**What the move already gives** (row 5): a person's session moves to
+Chat after a turn that ended, and its child reads the setting sources
+its terminal read in the same folder, with Conductor's tool server
+alone (design 4). A crew member is refused (`CrewStaysWords`,
+`internal/session/move.go:30`).
+
+**The rule.** A crew member whose run says Chat starts in its terminal,
+and a person answers its folder's trust there, as today. Once the
+terminal shows the agent's own prompt with nothing typed into it, the
+engine moves the member to a chat that starts a new conversation, and
+sends its prompt there. A chat's child loads Conductor's own tool
+server and no other (design 4).
+
+**What a member has in a chat.** Conductor's own tools only: no other
+tool server, the folder's `.mcp.json` servers and the person's own
+alike (design 4, as issue 1118 makes it); the folder's instructions,
+rules, skills and hooks as its terminal has them. A session
+launched with an added folder keeps to its terminal (design 4). A crew that needs a folder's tool servers runs as Terminal.
+
+**How a member moves** (row 9).
+
+1. **At launch.** The attempt launches as today, in its terminal, its
+   `LaunchSpec.Way` `"protocol"`. These keep it in its terminal from
+   the launch, each said in the run's log: an unqualified version (the
+   launch's answer is kept as the session's version gate, so the move
+   never probes again), a Runtime without pipes (design 8), an added
+   folder in its arguments, and an argument that is one of the chat's
+   own flags (design 4: `chatArgsCheck`, its `ErrAddedFolder` and
+   `OwnFlagError`; for a member the recipe's `StartArgs` excepted). A launch that resumes a conversation
+   (`LaunchSpec.Resume`: a continued or recovered run's member, a
+   member resumed by a person) is never moved fresh: step 3's second
+   case.
+2. **The wait for the prompt.** `AwaitReady` holds at the trust question
+   as today. Then the engine waits, with no bound of its own
+   (`readyCap` is not a Chat member's), until `Local.AtPrompt()`
+   (today's `atPrompt`, exported: the whole frame uncut, Claude Code's
+   `promptShape`, no numbered choice on it) holds and no question shows;
+   then step 3. The sign is positive: the move never
+   waits on the trust words being absent, and a screen that is not the
+   prompt by its shape never moves it, numbered or not. In a folder with
+   `.mcp.json` the terminal asks its own question about the folder's
+   tool servers after trust, which Conductor offers no choices for: a
+   person answers it in the terminal, and the member moves once its
+   prompt shows, however long that takes. Today's rule types nothing
+   into a screen that is not the prompt either. While the member waits
+   at a screen that is not its prompt, the run's log says so once.
+3. **The move.** Checked first, with the terminal still running, as
+   design 4's move does for a person: the child's arguments
+   (`chatArgsCheck` over `ClaudeArgs`) and the kept version gate. A refusal leaves the member in its running terminal, its
+   prompt typed there by today's rule, with the refusal's words in the
+   log. Then:
+   - **A fresh launch:** `Local.MoveFresh(MoveStarts)`, the engine's
+     alone (no route reaches it), refused unless the session is a crew
+     member's launched `"protocol"` without `Resume`, nothing was typed
+     and no question shows. **Nothing typed** means: no line was
+     submitted to the session, no turn was reported, and no key of a
+     person's reached the agent's text (`Local.PersonTyped` still open).
+     A startup question's answer through its own choices, and keys a
+     person typed while a screen other than the prompt showed, do not
+     count: `PersonTyped` leaves them open. `MoveFresh` stops the
+     terminal and proves its group gone (design 9, steps 1 and 2), then
+     starts the chat's child with design 4's argv, the session recipe's
+     `StartArgs` on a new id in place of `--resume`; `Info.AgentSession`
+     becomes that id. The terminal's id is never resumed: it holds no
+     turn. A refused `MoveFresh` leaves the member in its terminal, its
+     prompt typed there by today's rule, with one log line saying why.
+   - **A launch that resumes a conversation:** design 9's move
+     (`SwapWay`), made by the engine at the prompt with nothing typed,
+     the conversation the launch resumed standing for a first turn that
+     ended. Its chat resumes that conversation; no prompt is sent, as
+     today for a resumed member.
+   - **The mode.** A member that is not yolo is started with no
+     `--permission-mode` of Conductor's choosing. Where the person's
+     settings set a `permissions.defaultMode`, the chat takes it, as its
+     terminal does. Where they set none, the built-in default differs
+     by the page: `auto` for the terminal, Manual for a `-p` run, so the
+     chat asks the operator for what the terminal's classifier would
+     have judged, as observed (below); should a later version's start
+     given no mode report a mode other than these, the member's chat is
+     started in the stricter of Manual and the mode the terminal's hook
+     events last reported, which for a member moved before its first
+     turn is Manual (none of Conductor's hooks has fired yet). A yolo
+     member takes the catalog's `Yolo.Args`, as design 4.
+4. **Ready.** `Begin`, then `Ready()` within `protocolReadyCap`, then
+   the prompt through `promptWith` (design 8), marked prompted at
+   `Accepted`. The prompt is never typed into the terminal.
+5. **The one fallback.** A chat that does not start, or is not ready
+   within `protocolReadyCap`: its child is ended and proven gone, and a
+   terminal is started afresh (a new id by `StartArgs`, since no
+   conversation exists to resume; its startup watch started again), its
+   prompt typed there; both failing, the attempt fails with both
+   failures' words. For a launch that resumed a conversation, the
+   terminal is started again on that conversation (design 9's way
+   back), and no prompt is typed.
+6. **Later.** A later start of the attempt's chat (the input bound's
+   restart, an interrupt without its receipt) resumes as row 4's does.
+
+Why the prompt is enough for a member: I21's first reply exists so that
+a person's move has a conversation to resume, and a member's chat
+starts its own. What trust needs is the agent's own program to have
+run in that folder to its prompt with every startup question answered,
+which the prompt shows. Between the two starts nothing is typed, and an
+attempt's worktree is its own. The cost is a second start of Claude
+Code per attempt (a few seconds): the folder's `SessionStart` hooks run
+twice, and the tool servers the person approved there run in the
+terminal's start only. With row 9, I21 gains a clause ("or by the
+engine's move of a crew member whose terminal shows the agent's prompt
+with nothing typed"), and design 13's "Crew members stay in their
+terminals." becomes "A crew member's way is its run's."
+
+**The alternatives weighed.**
+
+| Way | Why not |
+|---|---|
+| The move after the first turn ended, a person's rule | the task's first turn is most of an attempt's work, and it would run in the terminal |
+| A chat from the first moment with the user's sources alone (`--setting-sources user --strict-mcp-config`) | it keeps the person's own settings, Conductor's MCP server and the floor; like every chat it has no other tool server, and beyond that it loses the project's `CLAUDE.md` or `AGENTS.md`, rules, skills, subagents, commands and hooks: a crew working without the repository's own rules of work, unlike the same member in its terminal |
+| A chat from the first moment in a folder Conductor saw trusted before | Conductor's own copy of the agent's trust, seen only as a question answered or a start that asked nothing: stale once the person withdraws it, wrong for a copy of the agent with its own configuration folder; the agent's own file is never read |
+| Trust given once per run by the operator at launch | Conductor's own folder trust, which this plan keeps out; Claude Code takes no per-launch trust, so a `-p` start would run the folder's hooks and `env` whatever Conductor recorded; pinned to a commit it is out of date at the next merge, pinned to the repository it is Claude Code's own trust again |
+| The user's sources, with the folder's instructions passed by Conductor as a system prompt | Conductor would redo the agent's loading (imports, parents, rules) and still lose skills, subagents and commands |
+
+**A default of Chat.** For crews, the crew's own choice: the crew editor
+says "Members run as: Terminal | Chat", Terminal by default, and the
+launch sheet and Dispatch's launch show it. No server-wide default in
+this step. A person's own session has no default of Chat: it moves
+after its first reply, as step 1 builds.
+
+**What it asks of a launch.**
+
+- The crew gains `way` beside `yolo` (`internal/crew/crew.go`): `"chat"`
+  or absent, fixed at launch. The crew as launched, which the ledger
+  keeps with the run (`Recovered` reads it), carries it, as it carries
+  `yolo`, so a continued or recovered run keeps its way: no migration.
+- A ticket's plan carries the way to the engine as row 9 builds it: the
+  engine reads a launch's package strictly (`internal/crew/package.go`),
+  so its reading of the way (a new package version read beside the
+  old, or the way carried beside the package as `Planned.For` is) lands
+  in row 9 before row 8's Dispatch writes it. Dispatch writes nothing
+  for Terminal, so every existing package reads and digests as before;
+  its launch compares the way as it compares `yolo`.
+- `agentSelection` takes the way: for Chat its digest also covers the
+  catalog's `protocol` (name and arguments) and the way, so a plan
+  approved for Terminal is never launched as Chat, and a change of the
+  protocol between attempts is `ErrAgentChanged`; for Terminal it is
+  `main`'s.
+- The run's log says each attempt's way and every fallback (below).
+
+**What a person sees** (the run log's words, after the member's name
+and attempt):
+
+| When | Words |
+|---|---|
+| it moved | "runs as a chat." |
+| a resumed member moved | "runs as a chat, on its conversation." |
+| an unqualified version | "in its terminal: this version of Claude Code can only run in its terminal." |
+| a Runtime without pipes | "in its terminal: the run's Runtime has no pipes." |
+| launched with an added folder | "in its terminal: it was launched with an added folder." |
+| an argument the chat sets itself | "in its terminal: its arguments hold `<flag>`." (design 13's words in the log's form) |
+| the trust question shows | today's `heldWords`, then "; once answered, it moves to a chat at its prompt" |
+| another screen than the prompt, once | "its prompt waits: its terminal shows something other than Claude Code's prompt; answer it there." |
+| a person typed first | "in its terminal: a person typed in it first." |
+| the chat did not start, or was not ready | "in its terminal: Claude Code did not start a chat." |
+| a permission question | "asks to run a command: answer it on its session page." (its plain words, design 11) |
+
+On the member's page the switch is a label, "Runs as a chat for its
+run.", and the route refuses a person's move with "A crew member's way
+is its run's." The crew editor says under its choice: "In a chat,
+members have Conductor's tools only: no other tool servers, the
+folder's or yours."
+
+**The adversarial read.** The adversaries: the repository's own content
+(its hooks, settings, `.mcp.json`, `CLAUDE.md`, a manifest file), a
+ticket's text, another crew member.
+
+- **Before trust.** What runs: git with no program the repository
+  names (`internal/gitcli/run.go` sets `core.hooksPath` to the null
+  device); a crew whose manifest is the repository's
+  `conductor.manifest.json` runs its steps at the tree's commit, as
+  today, by the operator's choice; Conductor's own MCP server and hooks;
+  the agent's interactive start, which shows its dialog. No `-p` child
+  starts in a folder before its terminal has shown the prompt.
+- **A worktree of a trusted repository** is trusted at every commit:
+  Claude Code's rule. A branch a member just changed can add a hook, and
+  the next attempt's terminal runs it, as today. The chat loads the
+  same, never more: of tool servers, Conductor's alone.
+- **An added folder** never reaches a chat's child: a session launched
+  with one keeps to its terminal, a chat's child being started in the
+  session's own folder alone (design 4).
+- **A move or a restart** re-reads the folder, as every process start
+  does; Claude Code does not ask again for changed settings in either
+  way, so a hook added during a session runs in the terminal's next turn
+  and in a chat's alike. A folder's `.mcp.json` servers never start in a
+  chat (design 4).
+- **A permission request** is the operator's alone (row 6); the attempt
+  waits, its run saying so, and nobody answering is a deny after
+  `PermissionWait`. Conductor passes the member no mode: it takes the
+  person's `defaultMode`, else Manual (step 3). A yolo member asks no
+  one; in `auto`, where the person's settings choose it, the classifier runs
+  what it judges safe unasked and denies what it blocks (Claude is told
+  why; nobody is asked) until 3 blocks in a row or 20 in all, after
+  which it asks through the permission question, a critical-path
+  removal is denied, and a first read outside the working folders runs
+  without the question a terminal asks; in Manual every call that needs
+  approval reaches the operator. The floor's deny rules hold in every
+  mode. A ticket's text that steers a member to change
+  `.claude/settings.json` meets Claude Code's own question where its
+  mode asks, and the operator; where it does not, it may write, and the
+  hook runs in that member's next turn, whichever its way.
+- **Another member** shares the repository's trust. With isolation
+  `none` it writes the shared folder between a terminal's start and the
+  move, and the chat reads the folder as it is then, as a terminal
+  started then would.
+
+**What it does not promise.** Protection from a trusted repository's own
+content: the person's trust covers every commit and worktree of it. That
+a hook a member adds is noticed. A folder's tool servers, or the
+person's own, in a chat: a member there has Conductor's tools alone, and
+a crew that needs them runs as Terminal. That `auto` asks the operator
+what a person would have been shown in the terminal: a call it blocks is
+denied, not asked. Anything about the main checkout's own local
+settings, managed settings, `~/.claude.json` or auto memory, which the
+agent reads whatever Conductor passes. Any agent but Claude Code: rows
+10 and 11 state their own before they are declared.
+
+**Tests** (Go race unless named):
+
+- Row 8: `TestSelectionDigestNamesProtocolAndWay` beside row 8's two;
+  `TestPackageWayOmittedForTerminal` (`internal/dispatch`: a Terminal
+  plan's package is byte for byte `main`'s).
+- Row 9 (`internal/crew` over `sessiontest.FakeProtocol` unless named):
+  - `TestMemberMovesAtItsPrompt`: no move while the trust question
+    shows; the trust question answered by its choice on the session
+    page, and again by raw keys in the terminal, and the move is made
+    once the screen is the prompt.
+  - `TestMemberMoveNeedsThePromptShape`: the stub's question about a
+    folder's tool servers, after trust, drawn as Claude Code draws it
+    (rows with no numbers, a highlight's mark on one, a confirm footer,
+    no rule pair under it) and in its several-server form (boxes to
+    tick): it holds the move however long it shows, nothing is typed
+    into it, the log notes the wait once, and the member moves once it
+    is answered. Breaks if the move reads the prompt without the
+    agent's prompt shape (a missing numbered choice alone) or takes the
+    trust words' absence for trust.
+  - `TestMemberChatStartsANewConversation`: the child's argv has the
+    recipe's `StartArgs` on a new id, no `--resume`, and
+    `--strict-mcp-config`; `Info.AgentSession` is that id; a member that
+    is not yolo has no `--permission-mode`, a person's chat still
+    `default`.
+  - `TestMemberPromptOnlyInTheChat`: nothing is typed into the
+    terminal; the prompt is sent once, as the chat's first message.
+  - `TestMemberChecksBeforeStopping`: a member whose arguments hold one
+    of the chat's own flags (`OwnFlagError`), or one launched with an
+    added folder (`ErrAddedFolder`): one terminal start, the terminal
+    never stopped, its prompt typed there, the log's line.
+  - `TestMemberRefusedMoveStaysInItsTerminal`: a person's keys reach the
+    prompt before the move: `MoveFresh` is refused, the same terminal
+    process runs on, its prompt is typed once, the log's line.
+  - `TestMoveFreshRefusedAfterInput` (`internal/session`): after a
+    submission, a person's keys at the prompt or a turn, `MoveFresh` is
+    refused; after the trust question answered by its choice or by raw
+    keys, it is not; no route reaches it.
+  - `TestMemberMoveFallsBackToATerminal`: a chat that never starts, and
+    one never ready within `protocolReadyCap`, each give a terminal
+    started afresh with its startup watch and the prompt typed there;
+    breaks if it resumes the empty conversation.
+  - `TestResumedMemberKeepsItsConversation`: a member resumed by a
+    person and a continued run's member, each with a conversation: no
+    `MoveFresh`; the chat's argv carries `--resume` of that
+    conversation; `Info.AgentSession` unchanged; no prompt sent.
+  - `TestChatPackageIsReadByTheEngine`: a Chat launch's package is read
+    and launched as Chat; every existing package still is.
+  - `TestCrewWayFixedAtLaunch`: the launched crew carries the way, and a
+    recovered run keeps it. `TestTerminalCrewUnchanged`: a crew without
+    `way` launches every attempt with `main`'s argv.
+- vitest: `CrewEditor.test.ts`'s `membersRunAs`. Playwright:
+  `crew-chat.spec.ts` gains a stub member that draws Claude Code's trust
+  question first: held, answered on its session page, then moved, its
+  prompt arriving in the chat.
+
+**By hand, with the real agent** (the builder's, recorded in the pull
+request):
+
+- in a repository Claude Code has not trusted, a crew of two chat
+  members whose first attempt asks and later ones do not;
+- whether the terminal asks its question about a folder's tool servers
+  again in each fresh attempt's worktree;
+- the whole frame while that question shows (is the prompt's box drawn
+  under it?), kept as the stub's fixture;
+- whether an interactive start in a folder never trusted runs any of the
+  folder's hooks before its dialog is answered.
+
+Observed 2026-11-25: a chat's child, started with
+`--strict-mcp-config`, started no server named in its folder's
+`.mcp.json`. Observed 2026-11-25: a hook written into a trusted
+folder's settings while a session ran was run by the terminal's next
+turn, by a chat's next turn and by the terminal's next start alike,
+with no question. Observed 2026-11-25 (Claude Code 2.1.332): given no
+mode, a non-interactive start reported `default` and an interactive one
+`auto`; with a default mode set in a settings file each reported that
+mode.
+
+**Size.** Row 8 gains about 2 hours (the package's way, the digest's
+way), to 12; row 9 about 12 (the member's move with its checks before
+the stop, the resumed member's move, the fallbacks, the package's
+reading, the crew's way and its editor, and its boundary's review), to
+28. A person's move refused for an added folder or a flag a chat sets
+itself is built (#1126), outside these hours.
 
 ## Sign-in and the vendors' pages
 
@@ -1483,8 +2060,9 @@ builder: answered for Claude Code on 2026-11-24).
 | From | Event | To |
 |---|---|---|
 | a terminal session at rest after a turn | the move: the terminal stopped, `StartPipes` returned, `Begin` called | `starting` |
+| a crew member's terminal at its prompt, nothing typed | the engine's move (design 14): the terminal stopped, the chat's child started, a fresh launch's on a new id, `Begin` called | `starting` |
 | `starting` | `Begin` returned nil | `ready` (`Ready()` closed) |
-| `starting` | `Begin` failed, the shape check failed, a not-signed-in report, or `protocolReadyCap` passed | the terminal way started again on the same id, with one sentence |
+| `starting` | `Begin` failed, the shape check failed, a not-signed-in report, or `protocolReadyCap` passed | a person's move: the terminal way started again on the same id, with one sentence; a crew member's move: design 14's one fallback (a terminal started afresh on a new id, its prompt typed there; a resumed member's on its conversation) |
 | `ready` | a queued message written, then `Accepted` | `in turn` once `TurnStarted` (attention `working`) |
 | `in turn` | a permission request taken | `in turn` (attention `needs_input`, kind `permission`, the oldest open request shown) until answered or withdrawn |
 | `in turn` | `TurnEnded` | open requests withdrawn, each held request answered; `ready` (attention `done`, or `done` kind `interrupted`); queued messages written in order; a noted move made if its conditions hold |
@@ -1564,12 +2142,25 @@ builder: answered for Claude Code on 2026-11-24).
 - **I18. Open requests hold the attention.** While any permission
   request is open, the attention shows the oldest; no other question
   replaces or withdraws it, and every open one can be answered.
-- **I19. A message is sent as written where the driver can say so.** A
-  driver whose protocol documents an as-written mark (Claude Code's
-  `client_composed`) sets it on every message, and no `@path` is
-  expanded and no `/command` runs from it; a driver with no such mark is
-  declared only once its row states what its agent does with them, and
-  its sessions' `verbatim` is false.
+- **I19. Only the operator's own typed line is left for the agent to
+  expand.** A driver whose protocol documents an as-written mark (Claude
+  Code's `client_composed`) sets it on every message but one kind: a line
+  the operator typed into a chat's box and sent from their own
+  connection (the workbench's own, or an identity provider's principal
+  holding `admin`, attached by the server's own viewer socket; never a
+  link's, a relayed one, a host's peer's or a switchyard's), naming no
+  question, on a session that is no crew member's. In that line the
+  agent's own program attaches the files it names with `@` and runs a
+  `/command` it begins with, as it does in its terminal. Every other
+  message carries the mark, whoever caused it: a link's viewer's line,
+  an answer or a choice, a line of the people's chat sent on to the
+  agent, and everything Conductor composes or relays (a crew's prompt
+  and task line, a handoff, a message, a broadcast, a decision's answer,
+  a launch's first message, an extension's line). The agent's own
+  commands are sent to that same connection alone. A driver with no such
+  mark is declared only once its row states what its agent does with
+  them, and its sessions' `verbatim` is false. Until the page sends the
+  word (row 12, part 4), every message carries the mark.
 - **I20. An open request's question never disappears, and an ended one
   is never drawn open.** An open request's entry and input part are
   never dropped, every replay carries every open request's entry, and a
@@ -1586,8 +2177,9 @@ Three steps, each usable by itself:
   (rows 1 to 7). At its end a person presses Chat on a Claude Code
   session after its first reply, works in the chat, answers its
   permission questions, and presses Terminal to go back.
-- **Step 2, crews as chats** (rows 8 and 9). It waits for a trust design
-  of its own, with an adversarial read of its own. A start that is a
+- **Step 2, crews as chats** (rows 8 and 9). It waits for the
+  maintainers' approval of its trust design, design 14, which carries
+  its adversarial read. A start that is a
   chat from its first moment has no terminal behind it: no agent program
   has asked its own trust question there, and a `-p` start uses a
   folder's hooks, `env` block and `.mcp.json` servers without one
@@ -1598,12 +2190,17 @@ Three steps, each usable by itself:
   skills, and, by the agent SDK's page, its agents and commands:
   https://code.claude.com/docs/en/agent-sdk/claude-code-features.md;
   https://code.claude.com/docs/en/memory.md), or a design of its own.
-  One candidate: a member starts in its terminal to the agent's prompt,
-  then moves. At step 2's end a crew's members run as chats, and a
-  default of Chat may be offered.
+  Design 14 takes the candidate: a member starts in its terminal to the
+  agent's prompt, then moves. At step 2's end a crew whose editor says
+  Chat runs its members as chats.
 - **Step 3, more agents** (rows 10 and 11), each after the maintainers'
   decision on its agents. At its end Codex, then the first Agent Client
   Protocol agents, run as chats the way step 1 does.
+- **Row 12, the operator's own `@file` and `/command` in a chat**
+  (#1169). After step 1, beside steps 2 and 3. At its end the operator's
+  own typed line in a chat goes for the agent to expand, with a menu of
+  the agent's commands on `/` and of the folder's files on `@`, and every
+  other message stays as written.
 
 Each row is a unit of work built with the checks of its surfaces
 (`docs/checks.md`) and leaves `main` green. Grouping into pull requests
@@ -1613,8 +2210,10 @@ list a part of its own with an adversarial review of its own (the
 links); **PR-B** is row 6 alone (who may answer); **bundle 2** is row 7,
 which ends step 1 (the switch is mounted on the page only by row 7);
 **bundle 3** is rows 8 and 9, after step 2's trust design; rows 10 and
-11 are later pull requests. No row migrates the ledger, and no row
-changes the journal's record.
+11 are later pull requests; row 12's server parts are parts of their own,
+each with an adversarial read of its own (what a message may make an
+agent do, and who is sent the agent's commands). No row migrates the
+ledger, and no row changes the journal's record.
 
 Sizes are hours of one builder's work with its review and CI, from
 comparable merged rows: a wire change across `internal/hostagent`,
@@ -1635,14 +2234,15 @@ screens with its specs, several builders, about 5 hours of wall time
 | 5 | 1 | session, api, proto, web: the move between ways, the connection split | `internal/session` (`SwapWay`, the terminal start extracted), `internal/api` (the move route), `internal/proto`, `web/app/utils/protocol.ts`, `docs/protocol.md`, `web/app` (`useSessionConnection.ts`, `TerminalView.vue`, the switch's component, not yet mounted), `web/e2e`, `docs` | row 4 | no | 14 h |
 | 6 | 1 | session, api, cli, proto: the permission request | `internal/session` (the list, the binding, the withdrawals), `internal/api` (the route, `router.go`, `exthost.go`, `inbox.go`, `lane.go`, `compare_doors.go`, `guide.go`), `internal/cli` (`mcp.go`'s concurrent loop and the tool with its own client, `notify.go`'s `--protocol-floor`), `internal/agents` (the floor's settings assets), `internal/proto`, `web/app/utils/protocol.ts`, `docs/protocol.md` | rows 3, 4, 5 | yes: PR-B alone, adversarial read | 18 h |
 | 7 | 1 | web: Chat, the switch mounted, the permission question, People, the other pages | `web/app` (`ChatView.vue`, `ToolStepRow.vue`, `InlineDiff.vue`, `PermissionQuestion.vue`, `utils/hiddenMarks.ts`, `utils/runOrigin.ts`, `utils/transcript.ts`, the session page, `pages/join/[token].vue`, `JoinCrewGrid.vue`, `pages/yard.vue`, `pages/roundhouse.vue`, `SessionTile.vue`, `utils/inspector.ts`, the palette's rows), `web/e2e`, `docs/features.md` | rows 5, 6 | no | 18 h |
-| 8 | 2 | catalog, api, web, and step 2's trust design: the declaration on the Agents page, the digest, how a member comes to run as a chat | `internal/catalog`, `internal/api` (`catalog.go`, `dispatch_plans.go`), `web/app` (`utils/agentForm.ts`), `web/e2e`, `docs` | row 7; step 2's trust design approved | the trust design: an adversarial read of its own | 10 h |
-| 9 | 2 | crew, session, api, signal, hostagent, web: Yardmaster on the protocol way, with a live crew | `internal/crew` (`run.go`, `task.go`, `handoff.go`, `decisions.go`, `messages.go`, `runtime.go`), `internal/session` (`Options.OnActivity`), `internal/api` (`runs.go`, `publish.go`, `server.go`), `internal/signal` (`hub.go`, `hosted.go`), `internal/hostagent/uplink.go`, `web/e2e`, `docs/protocol.md` (run log rows) | rows 6, 8 | no | 16 h |
+| 8 | 2 | catalog, api, dispatch, web: the declaration on the Agents page, the digest and the package's way | `internal/catalog`, `internal/api` (`catalog.go`, `dispatch_plans.go`), `internal/dispatch` (the package's `way`), `web/app` (`utils/agentForm.ts`), `web/e2e`, `docs` | row 7; design 14 approved | no: design 14 carries step 2's adversarial read | 12 h |
+| 9 | 2 | crew, session, api, signal, hostagent, web: Yardmaster on the protocol way, the member's move at its prompt, with a live crew | `internal/crew` (`crew.go`, `run.go`, `task.go`, `handoff.go`, `decisions.go`, `messages.go`, `runtime.go`), `internal/session` (`AtPrompt`, `MoveFresh`, `Options.OnActivity`), `internal/agentproto` (the fresh start's argv), `internal/api` (`runs.go`, `publish.go`, `server.go`, `chat_start.go`), `internal/signal` (`hub.go`, `hosted.go`), `internal/hostagent/uplink.go`, `web/app` (`CrewEditor.vue`, `CrewLaunchSheet.vue`, `DispatchLaunch.vue`), `web/e2e`, `docs/protocol.md` (run log rows, the crew's `way`) | rows 6, 8; issue #1118 (design 4's `--strict-mcp-config`) | yes: the member's mode and the move's refusals decide who answers a member's calls and who is prompted, a part with its own adversarial review | 28 h |
 | 10 | 3 | agentproto, catalog, agents: Codex's app server | `internal/agentproto/codex.go`, `internal/catalog/defaults.go`, `internal/agents/codex.go` (`codexMCPEnv` gains `CONDUCTOR_PROTOCOL`), `web/e2e` (a second stub mode) | row 7; the maintainers' decision on Codex | no | 18 h |
 | 11 | 3 | agentproto, catalog: the Agent Client Protocol client and its first native agents | `internal/agentproto/acp.go`, `internal/catalog/defaults.go`, `web/e2e` | row 7; the maintainers' decision per agent | no | 18 h |
+| 12 | after 1 | session, agentproto, proto, api, hostagent, web: the operator's own typed line expanded, the agent's commands to the operator alone, the box's two menus | `internal/session` (`submit.go`, `protocol.go`, `transcript.go`, `local.go`, `move.go`, `commands.go`), `internal/session/internal/way`, `internal/session/sessiontest`, `internal/agentproto/claude.go`, `claude_decode.go` and fixtures, `internal/proto` (`control.go`, `way.go`, `transcript.go`), `internal/api/ws_viewer.go`, `internal/hostagent/peer.go`, `web/app/utils/protocol.ts`, `web/e2e/stub-protocol.mjs`, `docs/protocol.md`; the page's box (`ChatComposer.vue`, `ChatView.vue`, a menu of its own, `utils/transcript.ts`, `utils/transport/`, `composables/useSessionConnection.ts`) | row 7; the by-hand checks below | yes: the server's two parts each with an adversarial read; the page's parts after them | 30 h |
 
-Step 1 (rows 1 to 7): about 97 hours. Step 2 (rows 8 and 9): about 26
-hours, after its trust design. Step 3 (rows 10 and 11): about 36 hours.
-In all about 159 hours of builders' work.
+Step 1 (rows 1 to 7): about 97 hours. Step 2 (rows 8 and 9): about 40
+hours, after its trust design is approved. Step 3 (rows 10 and 11):
+about 36 hours. In all about 173 hours of builders' work.
 
 **Built at the same time.** Row 1 beside row 2 (they share only
 `sessiontest`, in different files; the second to merge rebases). After
@@ -1650,7 +2250,9 @@ row 2: row 3 beside row 4's driver work (both touch `internal/api`, in
 different files; built in worktrees of their own feeding bundle 1's
 branch); row 4's launch work lands after row 3. Row 5 after row 4; row 6
 after row 5; row 7 after row 6. Rows 10 and 11 beside each other, after
-row 7. Rows 8 and 9 after step 2's trust design.
+row 7. Rows 8 and 9 after step 2's trust design. Row 12 after row 7: its
+server's rule first, then the commands, then the page's three parts (the
+`@` menu, the word sent, the `/` menu).
 
 ### Row 1: a child with pipes beside the Runtime, and its guard
 
@@ -2103,8 +2705,8 @@ prompt, one turn with a tool; whether the MCP server's `timeout` in a
   in a cluster such as `-cp`, or as `-r<id>`), refuses the start. `NoMCP` leaves the MCP config out when the
   server's MCP is off, as a terminal's launch does. With #1118 the argv
   ends its MCP part with `--strict-mcp-config`: a chat's child loads
-  Conductor's own tool server and no other; a launch's own
-  `--mcp-config` argument stays (`TestChatChildLoadsConductorsToolServerAlone`
+  Conductor's own tool server and no other, a launch's own
+  `--mcp-config` refused with the chat's other own flags (`TestChatChildLoadsConductorsToolServerAlone`
   in `internal/api` holds the start's argv with the server's MCP on and
   off).
 - The driver mints a UUID per message (the session's refs are hex) and
@@ -2267,8 +2869,10 @@ start in `local.go`, `internal/api/move.go`, `internal/proto/way.go`,
   ended, never doubled, and the person is told: the switch's line before
   a move to Chat at rest says "Moving to Chat ends what the agent left
   running in its terminal.", and the boundary's notice and activity line
-  after it "Moved to Chat. Turns made in the terminal are not shown here.
-  What the agent left running in its terminal was ended." A chat's
+  after it "Moved to Chat. Earlier terminal messages are not shown here,
+  and commands left running in the terminal were stopped." (#1169; it said
+  "Turns made in the terminal are not shown here. What the agent left
+  running in its terminal was ended." before). A chat's
   background work (its driver's task events) holds a move to the terminal
   ("Background work is still running.").
 - The `way` message gains `why` (at most 200 bytes), beside the plan's
@@ -2632,7 +3236,8 @@ and the tooltip), `e2e/inspector-rail.spec.ts`, `e2e/comments.spec.ts`,
   raw, or marks every line feed), `noFolderWithoutASource` (a Claude
   Code request shows no folder).
 - `ChatComposer.test.ts`: `helpLineByVerbatim` (the "Sent as written"
-  line only where `verbatim` is true).
+  line only where `verbatim` is true; row 12 rewrites it, the standing
+  line gone).
 - `inspector.test.ts`: `peopleIsOneItem` (the rail lists People once, and
   both tabs open it).
 Playwright (with the stub agent):
@@ -2809,29 +3414,72 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   switchyard status says nothing of `transcript`); the Share dialog shows
   the server's own words for it, as the link's rendezvous note.
 
-### Row 8: the declaration on the Agents page, the digest, and step 2's trust design
+**As built, the launch as a chat** (#1174; `internal/api/launch_way.go`,
+`Local.NoteWay` in `internal/session/move.go`, `components/RunAsChoice.vue`,
+`utils/launchWay.ts`, `web/e2e/launch-chat.spec.ts`):
 
-**Scope.** Step 2's trust design (how a crew's member comes to run as a
-chat without a person pressing Chat, and whether a default of Chat is
-offered), written and read adversarially before its code; then the
-Agents page's form carrying `protocol` (`utils/agentForm.ts`,
-`AgentInput`); `agentSelection` digesting the protocol only for a
-protocol launch; and what the trust design asks of a launch. **Must not
-touch** the crew engine.
+- The Launch agent dialog offers **Run as: Terminal | Chat** for an agent
+  whose catalog entry has a protocol, on this server, never for a clone:
+  the header switch's two sides in its order, one press, the arrow keys
+  moving between them, and nothing else: the dialog shows the choice
+  alone, and no line says how a launch as a chat is carried out (a
+  maintainer's word: only what is needed is shown; the session's switch
+  says it while the move waits). It comes back as that agent was last
+  launched in this browser (its storage, a per-viewer convenience: the
+  dialog kept nothing per agent before), written at Launch alone; the
+  first time it is Terminal.
+- `POST /api/sessions` takes `way` (`terminal`, the default and what a
+  launch without it means, or `protocol`: the move route's words, not
+  "chat"). A launch as a chat is judged before anything starts by the
+  move's own conditions on the agent and its arguments (`chatRefusal`,
+  shared with the move's `moveStarts`) and refused `409 move_refused` in
+  the switch's words. I21 holds: the session starts in its terminal, and
+  the launch notes the move before its reply (the first welcome's
+  `noted`); the noted move's own path makes it.
+- The conditions a noted move is made on are judged at the moment of the
+  move (`atRestLocked`): the first reply ended and the launch's first
+  message typed ("Moves to Chat after the agent's first reply.", which the
+  page also says for a welcome's `noted` with no `why`), not a crew
+  member, the conversation known and resumable. A conversation's report
+  and a first message's state try the noted move again.
+- The note on the vendor's terms is shown when a move to Chat noted
+  elsewhere is made by itself, as for a press of Chat: choosing Chat in
+  the dialog is that press.
+
+### Row 8: the declaration on the Agents page, the digest and the package's way
+
+**Scope.** Built once design 14 is approved. The Agents page's form
+carrying `protocol` (`utils/agentForm.ts`, `AgentInput`);
+`agentSelection` taking the way and
+digesting the protocol and the way only for a Chat launch; Dispatch's
+package carrying the way as row 9's engine reads it (design 14), written
+only once that reading has landed, nothing written for Terminal. **Must
+not touch** the crew engine.
 
 **Tests.** Go race: `TestSelectionDigestUnchangedForTerminal`
 (`internal/api`: every terminal launch's digest equals `main`'s, from a
-table of the existing test cases), `TestSelectionDigestNamesProtocol`.
-vitest: `agentForm.test.ts`'s `carriesProtocol`. The trust design's own
-tests, named in it. **10 h**, the trust design's own size to be given
-with it.
+table of the existing test cases), `TestSelectionDigestNamesProtocol`,
+and design 14's row 8 tests (`TestSelectionDigestNamesProtocolAndWay`,
+`TestPackageWayOmittedForTerminal`). vitest: `agentForm.test.ts`'s
+`carriesProtocol`. **12 h.**
 
 ### Row 9: Yardmaster on the protocol way
 
-**Scope.** Design 8 whole, with the member's way set as step 2's trust
-design says: `LaunchSpec.Way`; `runtimeFor` keeping a run in its
+**Scope.** Design 8 whole, with the member's way set as design 14 says:
+the crew's `way` (`"chat"` or absent, fixed at launch in the crew the
+ledger keeps, no migration) and "Members run as: Terminal | Chat" in the
+crew editor, the launch sheet and Dispatch's launch; `LaunchSpec.Way`;
+the member's move at its prompt (`Local.AtPrompt`, `Local.MoveFresh`,
+the checks made before the terminal is stopped, the chat's child on a
+new id by the recipe's `StartArgs`, a resumed member's move on its
+conversation, no mode of Conductor's for a member that is not yolo, the
+one fallback to a terminal started afresh; the engine's reading of a
+Chat launch's package, before row 8's Dispatch writes it); built after
+issue #1118; I21's member clause and
+design 13's "A crew member's way is its run's."; `runtimeFor` keeping a run in its
 registered Runtime and its members in their terminals when that Runtime
-has no pipes; `AwaitReady`'s protocol branch with `protocolReadyCap`;
+has no pipes; the wait for `Ready()` after the move, bounded by
+`protocolReadyCap`;
 `promptWith` waiting on `Finished` and marking prompted at `Accepted`;
 the deliverer woken at a turn's end; `OnActivity`'s `kind` argument
 through `session.Options.OnActivity`, the api's publisher interface and
@@ -2844,8 +3492,10 @@ class.
 
 **Tests.** Go race (`internal/crew` unless named):
 - `TestProtocolMemberReadyIsTheSessions`: the prompt is sent only after
-  `Ready`; past `protocolReadyCap` the launch fails with words, nothing
-  sent.
+  `Ready`; past `protocolReadyCap` nothing is sent into the chat, its
+  child is ended and proven gone, and a terminal started afresh on a new
+  id takes the prompt (design 14's one fallback); the attempt fails, with
+  both failures' words, only when that terminal fails too.
 - `TestProtocolPromptedAtAcceptance`: `attempt.prompted` and the member's
   prompted mark follow `Accepted`, never the write; unconfirmed waits for
   a person.
@@ -2863,15 +3513,57 @@ class.
   registered Runtime without pipes takes stays in it, its members in
   their terminals, the log saying so; breaks if the run is moved to
   native.
+- design 14's row 9 tests: `TestMemberMovesAtItsPrompt`,
+  `TestMemberMoveNeedsThePromptShape`,
+  `TestMemberChatStartsANewConversation`, `TestMemberPromptOnlyInTheChat`,
+  `TestMemberChecksBeforeStopping`, `TestMemberRefusedMoveStaysInItsTerminal`,
+  `TestMoveFreshRefusedAfterInput` (`internal/session`),
+  `TestMemberMoveFallsBackToATerminal`,
+  `TestResumedMemberKeepsItsConversation`,
+  `TestChatPackageIsReadByTheEngine`, `TestCrewWayFixedAtLaunch`,
+  `TestTerminalCrewUnchanged`.
 - the existing tests of `internal/crew`, `internal/session`,
   `internal/api`, `internal/signal` and `internal/hostagent` change only
   at the `OnActivity` call sites' new argument.
+vitest: `CrewEditor.test.ts`'s `membersRunAs`.
 Playwright: `crew-chat.spec.ts`: a managed run of two stub protocol
 members, each attempt's way in the run's log, a task finished by its
-result alone.
+result alone; a member whose stub draws Claude Code's trust question
+first, held, answered on its session page, then moved, its prompt
+arriving in the chat.
 **By hand, with the real agent:** a live crew of the example crew with
 Claude Code members as chats, one permission answered, the run to its
-end; recorded in the features entry. **16 h.**
+end, and design 14's by-hand checks; recorded in the features entry.
+**28 h.**
+
+**As built, row 9** (#1125; `internal/crew/way.go`, `run.go`, `task.go`,
+`planned.go`, `internal/session/member.go`, `internal/api/member_chat.go`,
+`chat_start.go`, `crews.go`; the crew editor's "Members run as"; the spec
+`crew-chat.spec.ts`), after the six screens (UX3, #1174):
+
+- **The way is the crew's** `way`, `"chat"` or absent, fixed at each
+  launch in the crew the ledger keeps; Setup's "Members run as: Terminal
+  | Chat" sets it. The launch sheet says "Members run as: Chat" for a
+  Chat crew alone. Dispatch's launch shows nothing of the way: no plan
+  carries one yet (row 8), so a run from a ticket's plan, as an agent
+  trial, runs its members in their terminals, the run's log saying so
+  once. The engine reads a Chat package's way all the same
+  (`TestChatPackageIsReadByTheEngine`), for when row 8 writes it.
+- **The move** is design 14's, through the six screens' move: the way
+  told to each viewer by `sendWayLocked`, so the operator's own chat
+  connection keeps its mark and the agent's commands. A member's chat
+  puts Conductor's own flags, each in one word, before the launch's own
+  arguments, fresh (`--session-id`) and resumed (`--resume`) alike. A
+  launch whose arguments hold a lone `--` stays in its terminal ("its
+  arguments hold --.").
+- **A member's page** draws the six screens' switch (UX3 R13): both
+  sides, the side it cannot take dimmed, no line under it, no press
+  sent. A person's move of a member is refused "A crew member's way is
+  its run's."; the transcript's notice at the move says "Runs as a chat
+  for its run."
+- **Not built here:** Codex and Agent Client Protocol members (a member's
+  move takes Claude Code alone), and a queue for a run-bar line sent to a
+  member during its chat's turn.
 
 ### Row 10: Codex's app server (after the maintainers' decision)
 
@@ -2898,6 +3590,150 @@ session's question and its reply carries the verdict for its id alone,
 "Sent as written" line is drawn only if it holds), and a second mode of
 the stub with its Playwright run. **18 h.**
 
+**As built, row 10, before the live look** (#1175; `internal/agentproto/codex.go`,
+`codex_argv.go`, its fixtures in `testdata/codex`, `internal/api/chat_start.go`,
+`move.go`, `internal/session/permission.go`, `web/e2e/stub-protocol-codex.mjs`).
+Codex's catalog declaration is not made: `codexMoves` and `codexVerbatim` are
+false and no built-in names `codex-app-server` until the look below.
+
+- `CodexMinVersion` is 0.167.2, the version whose schema
+  (`codex app-server generate-json-schema`, with and without
+  `--experimental`, under an empty `CODEX_HOME`) the driver was written to;
+  `testdata/codex/surface-0.167.2.json` keeps the extract
+  `TestCodexStableSurfaceOnly` holds every written line to. No real run was
+  recorded: the fixtures are hand-built from the schema and the app-server
+  page's order of messages, and say so.
+- `initialize` sends `clientInfo` (`conductor`) and no `capabilities` at all.
+  Its answer's shape check needs a `userAgent`; the version after its first
+  slash (`codex_cli_rs/0.163.0 (...)`, the usage reader's recorded form) is
+  held to `CodexMinVersion` where it names one, and one that names none
+  passes, the probed version having been checked at the start. `Begin` also
+  resumes the thread (`thread/resume` with `excludeTurns`, the session's
+  folder as `cwd`): a thread not resumed stays in the terminal.
+- A message is `turn/start` with one text input, the text as written; the
+  answer to it is `Accepted`, and its refusal a notice. `turn/interrupt`
+  names the turn; asked before the turn's id is known, it is written as the
+  id arrives.
+- What the plan does not say, built to the lenient side: the argv is the
+  command, `app-server --listen stdio://`, the protocol's arguments, the
+  terminal's `-c`, `--config`, `--enable`, `--disable` and
+  `--strict-config`, and Conductor's MCP server as the terminal's launch gave
+  it (`agents.MCPFor`); the model, `-a` and `-s` (a yolo launch: `never` and
+  `danger-full-access`) go to `thread/resume`, the app server taking no such
+  flags; `--no-alt-screen` and `--no-daemon` are dropped; any other argument,
+  a prompt among them, refuses the move with the terminal still running
+  ("This session's arguments hold …, which a chat cannot take; it stays in
+  its terminal."), `--add-dir` in the added folder's words.
+- Approvals: a command's and a file change's, of the session's thread, are
+  handed to the session with the item's id as the call, the tool name the
+  item was announced under (`commandExecution`, `fileChange`) and an input
+  built as the item's was (`{command, cwd}`, the request's own command and
+  folder where it names them; a file change's `changes`, with its
+  `grantRoot` beside them), the request's `cwd` shown. The session takes an
+  in-stream request only for a call the stream announced (design 7, rule 1,
+  shared with the prompt tool's requests: `bindLocked`), judged at once: a
+  call of the current turn, with that id, the same name and canonical
+  input's digest, no result yet; one request per call ("Already asked.").
+  So a command's approval that names a line or a folder other than its
+  item's, a file change's that asks for a root to write under, and one for
+  an item never announced are denied "Not a call this session is making.",
+  and Codex is told `decline`. Allow answers `accept`; a deny and every withdrawal
+  the session makes answer `decline`, never `cancel`, which also interrupts
+  the turn (design 7's "the protocol's own cancel" is row 10's "accept or
+  decline only"). A file change never announced, another thread's request,
+  an MCP server's form, `item/permissions/requestApproval` and
+  `item/tool/requestUserInput` are declined at once (the last three with a
+  notice), and every other request of the server's refused `-32601`.
+- What the driver does not read is declined, never passed on without it:
+  an approval about an item holding a field beyond the ones it reads (in
+  the item, a change, or a change's kind; a kind of change other than add,
+  delete and update); a command approval asking for more than its command
+  (a network context, added permissions, a sub-approval's `approvalId`, a
+  `reason`, an `environmentId`, a kind other than `command`, a field it
+  does not read); a file change's with a `reason`; one naming no item; and
+  a file change's whose item announced no changes. A change that moves a
+  file carries its destination (`kind.move_path`) into the step's and the
+  request's input, the floor and the record (an edit at the destination,
+  the file it left deleted). A request named by an open one's id closes the
+  open one's card. A verdict on a request the driver no longer holds
+  (answered, resolved, replaced) is `ErrNoRequest`, and the session records
+  the request withdrawn, never as given.
+- The floor reads a Codex step's paths: a file change's `changes[].path`,
+  each change's `kind.move_path` and `grantRoot`, a command's `cwd`, and the
+  command line's relative words from that folder as well as from the
+  session's. An in-stream request that names no call is denied, as is one
+  read while a stop is under way, and an answer that arrives during a stop
+  reaches no request.
+- Conductor's MCP server for Codex is not handed `CONDUCTOR_PROTOCOL`, so
+  it lists no permission tool to Codex's model (Codex asks in its own
+  stream); Codex's notify and hooks have the variable from Codex's own
+  environment, which the live look confirms.
+- Items: `commandExecution` (its exit, its output, `declined` as denied),
+  `fileChange` (each change a `file` entry, counted from its diff),
+  `mcpToolCall` (as `mcp__<server>__<tool>`), `dynamicToolCall`, `webSearch`;
+  `agentMessage` streamed by its deltas; reasoning, plans and the rest are
+  no entry; another thread's events (a subagent's) are dropped. A turn's
+  use is the thread's total less the total at its start; a failed turn's
+  `usageLimitExceeded`, `contextWindowExceeded` or `sessionBudgetExceeded` is
+  `limit`; `unauthorized` before a first answer goes back to the terminal
+  ("Codex is not signed in; sign in from its terminal."). Codex's stable
+  surface reports no background work after a turn: `Background` is never
+  told.
+- The words of a failed start are each driver's own (`StartWords`,
+  `NotQualifiedFor`, `NotStartedFor`).
+- The stub's second mode (`stub-protocol-codex.mjs`, reached from
+  `stub-protocol.mjs` by `app-server` or `STUB_PROTOCOL_AGENT=codex`, and
+  from the terminal stub by `app-server` with `CONDUCTOR_PROTOCOL=1`);
+  `TestStubCodexSpeaksTheDriver` holds it to the driver, and
+  `chat-codex.spec.ts` walks a Codex chat (its `fixme` lifted with
+  `CODEX_MOVES` by the declaration).
+
+**Read and stated before Codex is declared, beside the look below:**
+
+- What the floor covers for Codex. Claude Code keeps Conductor's deny rules
+  in every mode; for Codex the floor sees only the steps Codex asks about,
+  and a command its own policy runs unasked (a read inside its sandbox, a
+  safe command, everything under `never`) reaches no floor. Before the
+  declaration, one of two: the chat's child gets a floor it keeps itself
+  (its own configuration puts the deny list's places out of its sandbox's
+  reach, and a launch whose policy asks about nothing is not moved to
+  Chat), or this limit is stated under design 7's "What the floor does not
+  promise". The live look decides which is possible.
+- The fixtures. The live look records a file change's announcement before
+  its approval and replaces the hand-built fixtures; until a recording
+  shows a change set is whole when it is announced, a file change's
+  approval whose announced item has no changes is declined (as built).
+- Whether Codex has a tool by which the model runs a folder's command or a
+  skill (a skill tool). As built it has none: its skills are files it
+  reads, its reads and commands asked as any other. The look reads its own
+  tool list; one that has such a tool adds its name to
+  `session.SkillTools` before the declaration.
+
+**Row 10's live look, before the declaration** (one session of the real
+Codex at `CodexMinVersion` or later, in a throwaway repository): the
+initialize answer's `userAgent` form; whether `codex app-server --listen
+stdio://` is a server of its own or attaches to a running daemon (the TUI's
+`--no-daemon` says one exists); the thread of a terminal session resumed by
+`thread/resume` after the terminal's exit, and back with `codex resume
+<id>`, the writer lock released each way (`Moves`); what a `/`-leading
+message and an `@path` in `turn/start`'s text do (`Verbatim`); whether the
+app server loads the folder's `.codex/config.toml`, `AGENTS.md` and its MCP
+servers as the terminal did (`instructionSources` in the resume's answer);
+whether `-c` overrides and `thread/resume`'s approval and sandbox hold on a
+resumed thread; the approvals' order against `item/started`, a command's
+`command` against its item's; a file change's diff form for an add and a
+delete; whether Conductor's own MCP tools ask through
+`mcpServer/elicitation/request` in a chat; and whether a turn can leave
+work running after `turn/completed`. Then the fixtures are recorded there.
+The same look checks the keys a terminal's `-c` overrides may not carry
+into a chat (the driver's `codexDriverKeys`, today the approval policy,
+the sandbox's, a profile, Conductor's own tool server and any server's
+table or asking) against the installed Codex, and adds the ones it finds:
+the key behind its approve-for-me flag, a project's trust level (trust
+sets the default asking when a resume leaves the policy empty), any
+newer permission-profile keys, and a feature that `--enable` or
+`--disable` turns on or off and that changes asking.
+
 ### Row 11: the Agent Client Protocol client
 
 **Scope.** `agentproto/acp.go`: protocol 1 as design 4 says, `Verbatim`
@@ -2920,6 +3756,353 @@ the question and answers its held reply), `TestACPVerbatimIsDeclared`
 "/compact" is checked against the declaration, and the box draws "Messages
 starting with `/` may run as the agent's commands."), fixtures per agent,
 and the stub's third mode with its Playwright run. **18 h.**
+
+**As built, row 11, before the live looks** (#1176; `internal/agentproto/acp.go`,
+`acp_argv.go`, its fixtures in `testdata/acp`, `internal/api/chat_start.go`,
+`move.go`, `web/e2e/stub-protocol-acp.mjs`). No agent's catalog entry
+declares `acp-v1`, and `acpMoves` holds no agent, until each agent's look
+below.
+
+- One client, protocol 1, the baseline: `initialize` advertises `fs`
+  (`readTextFile`, `writeTextFile` false) and `terminal` false and names
+  `conductor`; every `fs/*`, `terminal/*` and other request the client did
+  not advertise is answered `-32601`. An answer of another protocol version
+  starts no chat.
+- The chat takes up the terminal's session through the protocol:
+  `session/resume` where the agent advertises
+  `sessionCapabilities.resume`, else `session/load` where it advertises
+  `loadSession` (the history a load replays is not shown), each with the
+  session's folder as `cwd` and no MCP server (`mcpServers: []`); an agent
+  that offers neither starts no chat. A refusal with `-32000` (the
+  protocol's auth required) goes back to the terminal ("This agent is not
+  signed in; sign in from its terminal.").
+- The argv is the catalog's command and the protocol recipe's arguments
+  (the agent's own start of its ACP server); a terminal launched with
+  arguments of its own or a model flag refuses the move ("This session's
+  arguments hold …, which a chat cannot take; it stays in its terminal."),
+  an added folder in its own words; a yolo launch's arguments are not
+  carried, so the chat's requests are asked.
+- A message is `session/prompt` with one text block, as written; the
+  agent's first update of the turn, or the prompt's answer, is the message
+  taken; `stopReason` `end_turn` is done, `cancelled` interrupted,
+  `max_tokens` and `max_turn_requests` a limit, `refusal` an error. Stop
+  sends `session/cancel` and answers every pending permission request
+  `cancelled`. `agent_message_chunk` is the agent's words, `tool_call` a
+  step (its `name`, else its `kind`; its `rawInput`, else `{}`; its title
+  the one line), `tool_call_update` its end with its content's text and its
+  diffs as file changes; thoughts, plans, the context's use and the rest
+  are no entry, and an update of another session, or between turns, is
+  dropped.
+- A tool call's input is every field it was shown with (`name`, `title`,
+  `kind`, `rawInput`, `content`, `locations`), whole. A permission request
+  is handed to the session with its `toolCallId` as the call and the step's
+  name and input as announced, the request's own values for those fields
+  over them, so that the session's binding (design 7, rule 1) takes only a
+  request about a call the stream showed as it showed it. What the client
+  does not read is declined, never asked without it: a request about a call
+  announced with a field it does not read or changed by an update since,
+  and one whose `toolCall` or params hold such a field. A verdict on a
+  request it no longer holds is `ErrNoRequest`, recorded withdrawn. The
+  floor judges an ACP call by every place it names (its raw input as a
+  command's and a file tool's, each location's and each diff's path),
+  whatever its kind; `execute` has a command's plain words. An Allow
+  selects the `allow_once` option by its own `optionId`, a Deny the
+  `reject_once` option's or `cancelled`; an `allow_always` or
+  `reject_always` option is never selected. Built differently from design
+  4: a request that offers no `allow_once` is declined at once with a
+  notice ("The agent offered no way to allow this call once; Conductor
+  declined it."), not put to the operator with Deny only: the session's
+  question has no Deny-only form yet. An agent's `$/cancel_request` takes
+  its request back, answered `-32800` as the protocol asks.
+- A call that changes closes its card: an update or a repeated
+  announcement that gives a shown field another value or holds a field the
+  client does not read, an update that sets the call running, and a line
+  too long to read (then every open call) withdraw every open request
+  about it, the agent answered `cancelled`; a later request about a
+  changed call, or about a call the client no longer follows, is declined.
+  An option the client does not read declines the request (a field beyond
+  `optionId`, `name` and `kind`, an empty or repeated id, a kind protocol
+  1 does not name, more than one `allow_once`). A request named by an open
+  one's id closes the open one's card. A call's input is built from the
+  agent's own bytes, never through a decode. A raw input whose keys the
+  client was not taught for the agent at its own look
+  (`ACPRawInputKeys`, by adapter: none yet), or one that is not an object,
+  declines the call's requests; the floor also walks every string the call
+  holds (its raw input, locations, content and title), judged as a command
+  line's words from the session's folder and from each folder the call
+  names (`cwd`, `workdir`, `directory`, ...), and as a path where it looks
+  like one, links followed before `..`.
+- A chat's child takes none of a yolo launch's variables, and none of its
+  arguments: an ACP chat of a yolo launch asks, and begins by saying so
+  ("Yolo stays with the terminal: this chat asks before each step.").
+  Claude Code's and Codex's chats of a yolo launch keep their yolo, which
+  their own arguments carry.
+- An ACP or Codex chat's child is marked `CONDUCTOR_PROTOCOL=<its
+  protocol's name>`, which silences the terminal way's hooks and lists no
+  permission tool (listed only for `CONDUCTOR_PROTOCOL=1`, Claude Code's);
+  the permission route answers a request for a chat of another protocol as
+  no call the session is making.
+- `MovesFor(name, adapter)` is the move's word for an agent: for `acp-v1`
+  the agent's own (`acpMoves`), for every other protocol its driver's. A
+  version is qualified once the identity probe read one; the protocol's
+  version is the gate.
+- The stub's third mode (`stub-protocol-acp.mjs`, reached by `acp` or
+  `--acp`, and from the terminal stub by them with `CONDUCTOR_PROTOCOL=1`);
+  `TestStubACPSpeaksTheClient` holds it to the client, and
+  `chat-acp.spec.ts` walks an ACP chat (its `fixme` lifted with `ACP_MOVES`
+  by the first agent's declaration).
+
+The built-in agents, by their own pages:
+
+| Agent | Its ACP start | Its catalog's session recipe | Chat |
+|---|---|---|---|
+| GitHub Copilot CLI | `copilot --acp` ("public preview") | yes | after its look |
+| Cursor CLI | `agent acp` (the catalog's command is `cursor-agent`) | yes | after its look |
+| OpenCode | `opencode acp` | none | needs a session recipe first: no conversation id is known to take up |
+| Goose | `goose acp` | yes | after its look |
+| Antigravity | `agy acp` | yes | after its look |
+| oh-my-pi | `omp acp` | none | needs a session recipe first |
+| DeepSeek Harness | `dsh --profile acp` ("developer preview") | none | needs a session recipe first |
+| pi, aider, Amp | none of their own | | no Chat: no protocol start the client could speak to |
+
+**Read and stated before each ACP agent is declared, beside its look:**
+what the floor covers for that agent. The floor sees only the calls the
+agent asks about; a call its own configuration runs unasked (an
+auto mode, an allow rule, an allowlist) reaches no floor. Before the
+declaration, one of two: a launch whose agent's own mode asks about nothing
+is kept out of Chat, or the limit is stated for the agent under design 7's
+"What the floor does not promise". The look decides which; and it records
+the raw input's keys the client is taught for the agent. And the agent's
+skill tool, if it has one: the client names a call by the agent's `name`,
+else its `kind`, so an adapter may report a skill tool under a name of its
+own; the look records that name, which goes into `session.SkillTools`
+before the declaration.
+
+**Row 11's live looks, one per agent before its declaration** (the real
+program at its current version, in a throwaway repository, a terminal
+session that had a first turn): the start runs its ACP server on stdio with
+those arguments; its `initialize` answer (protocol 1, `loadSession`,
+`sessionCapabilities.resume`, `authMethods`); that the terminal's own
+session id taken up by `session/resume` or `session/load` is that
+conversation (its earlier turns known to the agent), and that the terminal
+resumed after with the catalog's resume arguments sees the chat's turns
+(`acpMoves`); what its start loads from the folder (its settings, its
+instructions file, its MCP servers) against what its terminal loaded;
+what a message that starts with `/` (one of its `available_commands`) and
+one holding `@path` do; whether every permission request names a
+`toolCallId` the stream showed with the same input (else every request is
+denied); its options' ids and kinds; what a signed-out start answers; and
+whether a turn leaves work running after its answer. Then its fixtures are
+recorded there.
+
+### Row 12: the operator's own `@file` and `/command` in a chat
+
+**Why.** A chat sends every message as written (I19 before this row), so
+`@file` and `/command`, which work in the agent's terminal, do nothing
+in Chat. This row makes the operator's own typed line the one exception,
+decided in one place on the server with a safe default, and gives the
+box a menu of the agent's commands and of the folder's files. Status:
+planned; nothing of it is built.
+
+**Scope, part 1: the rule (a part of its own, adversarial read).** One
+field with the safe zero value at each layer, each set and read in one
+place:
+- `proto.Submit` gains `Expand` (`expand`, optional; `Valid` unchanged).
+  The submit cases of `internal/api/ws_viewer.go` and
+  `internal/hostagent/peer.go` pass it into `session.Submission.Expand`
+  as it came; the session refuses it from a peer (never the operator's
+  own chat connection), so no layer drops it unread.
+- `session.AttachOptions` gains a word that only `internal/api/ws_viewer.go`
+  gives: the client came by the server's own viewer socket.
+- `session.Submission.Expand` is read only in `submitProtocol`, under the
+  session's lock, where the queued message is built: the message goes
+  without the mark only when the submission says `Expand`, its `By` is
+  the operator's own chat connection (design 6: the operator's own
+  connection, by the server's own socket, on a session that is no crew
+  member's), it names no question and no decision, it relays nobody
+  (`From` nil), and the driver has a mark. A terminal session ignores it.
+- `way.Message` gains `Expand`, read only by the Claude Code driver's
+  `Send`, the one writer of a user message: `client_composed: true`
+  unless `Expand`, and with `Expand` the key left out.
+- A source walk (`go/parser`, as `ext/local/boundary_test.go` walks)
+  fails when a file but those sets or reads `Expand`.
+- The prompt entry's `expanded`, the welcome's `expand` and the `way`
+  message's `expand` to that connection alone (design 6).
+- The driver: a `result` naming a message written and not replayed
+  accepts it; a replay line of `<local-command-stdout>` that names no
+  message written is drawn as the agent's words (design 4).
+- The stub agent (`web/e2e/stub-protocol.mjs`) treats a message without
+  `client_composed` as the real agent does (a leading `/name` of its
+  list runs it, `/compact` compacts with no model turn, a `/name` it
+  does not list is answered with its own sentence and no replay, an
+  `@path` of a file in its folder is attached) and writes each message's
+  mark beside its conversation (`<conversation>.marks`).
+- The three places: `internal/proto`, `web/app/utils/protocol.ts`,
+  `docs/protocol.md`.
+
+**Scope, part 2: the commands (a part of its own, adversarial read).**
+`way.Command` and `ProtocolEvents.Commands`; the Claude Code driver reads
+the `initialize` answer's `commands` once its shape check passed, and
+`system/commands_changed` (at most 1,000 entries scanned; each field only
+when of its type; nothing else of the answer), else `system/init`'s
+`slash_commands` names with no words; the session cleans and bounds the
+list (design 6), keeps it on the chat with a `rev` raised by each change,
+replaces it at a child's restart, lets it go with the chat, and sends the
+TRANSCRIPT message `commands` to the operator's own chat connections
+alone (design 6). The stub lists a made-up set in our own words, and a
+file beside its conversation makes it send a change.
+
+**Scope, parts 3 to 5: the page.** The `@` menu (messages still marked:
+the path is plain text the model may read as a visible step); then the
+word sent (`expand: true` from the Chat box alone, by the server's word
+alone, the command and mentions of an `expanded` prompt drawn as chips);
+then the `/` menu from the `commands` message (design 11).
+
+**Tests.** Go race:
+- `TestOnlyTheOperatorsOwnLineIsExpanded` (`internal/session`): a table
+  on a chat over the fake driver: the operator's own chat connection
+  with `Expand` sends `Expand` and an entry `expanded`; the same word
+  from a control link, a view link, a decision link, an owner with no
+  socket word (a host's peer), a quiet connection, a crew member's chat,
+  with `Question`, with `Decision`, with `From`, with no `By`, without
+  the word, and on a driver with no mark: none expanded.
+- `TestExpandIsPerMessage`: a guest's, the operator's and a guest's line
+  queued in one turn keep their own word, in order.
+- `TestAnExpandedLineOfARevokedSenderIsNeverWritten`: the operator's line
+  queued and its connection revoked before the write: never written.
+- `TestChatSendIsNeverExpanded`, `TestAChoiceAndAnAnswerAreNeverExpanded`,
+  and Conductor's own lines (a crew's, a run chat's send, a broadcast).
+- `TestOnlyTheViewersSubmitSetsExpand` (the source walk).
+- `TestClaudeExpandLeavesTheMarkOff`, `TestClaudeAcceptsByTheResult`,
+  `TestClaudeLocalCommandIsTheAgentsWords` (`internal/agentproto`);
+  `TestClaudeSendIsVerbatim` stays as it is.
+- `TestExpandOverTheSocket` (`internal/api`): real sockets: the
+  operator's submit with `expand` is expanded and its welcome says
+  `expand`; a link's is not, and its welcome's bytes hold no such key;
+  after a move the `way` message says it to the operator alone.
+- `TestAPeersSubmitIsNeverExpanded` (`internal/hostagent`): a viewer
+  with no link through a host whose owner is the server's own: no
+  `expand`, no commands, never expanded.
+- `TestSubmitExpand`, the welcome's and the `way` message's bytes
+  without the word, and the commands message's bounds (`internal/proto`,
+  `testdata/commands-max.json`).
+- `TestCommandsBoundedAndCleaned`, `TestCommandsChangedIsCoalesced`,
+  `TestCommandsUnchangedSendNothing`, `TestCommandsGoneWithTheChat`,
+  `TestCommandsGoToTheOperatorAlone` (no link, peer or quiet connection
+  is sent them; `Info`, the listing and the log hold no command's name).
+vitest and Playwright: the page's parts, each with its own (the stub's
+`.marks` file says how each message went).
+
+**Read and stated before part 1 is merged** (by hand, with the real
+agent, on a server with its real floor, in a Manual and in a Yolo
+session; the pull request says each was made and held). Two sentences of
+this plan wait on them and are added only once observed:
+- What the model does with a marked `/name` and a marked `@path` (a
+  folder's command, a built-in such as `/compact`). Once observed, I19
+  gains: "The mark says what the agent's program does with the text, not
+  what the model does with the words: the model reads a marked `/name`
+  and may act on it under the agent's own permission rules."
+- What stops an operator's `@` of a file: the floor's own deny rules
+  against a file under the deny list by absolute path, by `~`, through a
+  link inside the folder, in another letter case where the file system
+  folds it, and as a folder; and a file outside the folder. Once
+  observed, design 7's What the floor does not promise gains: "The
+  operator's own `@` attaches a file with no request to Conductor; only
+  a deny rule stops it, the floor's for Conductor's own files."
+- And: a control link's same lines (marked: the model's own tools and the
+  operator's question, nothing attached); `/compact`, a folder's command
+  with an argument, a command the session cannot run, `/clear` (the
+  conversation's id after it, then a move to the Terminal and back),
+  `/model`, `/context`, `/usage`, `/mcp` and a settings command (the
+  child still loads Conductor's tool server alone and keeps its
+  permission mode, else those names are sent with the mark and this row
+  says so); the agent's interactive commands (`/permissions`, `/add-dir`,
+  `/config`, `/login`): what each does when it arrives unmarked in this
+  mode; a leading `!` and a leading `#` on an unmarked line; a path with
+  a space; a message of several lines that begins
+  with `/name`; the `result` naming its message and the local-command
+  lines at the recorded version; whether leaving `client_composed` out
+  is the same as `false`, and whether `ClaudeMinVersion` behaves as the
+  recorded version does (else it is raised to it). The fixtures recorded
+  there replace the hand-built ones.
+
+**Boundary:** yes. Parts 1 and 2 are each a part of their own with an
+adversarial read; the page's parts come after them. **30 h.**
+
+**As built, row 12, part 1** (#1169; `internal/session/protocol.go`,
+`permission_answer.go`, `move.go`, `local.go`, `internal/agentproto/claude.go`,
+`internal/api/ws_viewer.go`, `internal/proto/control.go` and `way.go`,
+`web/e2e/stub-protocol.mjs`), before the by-hand checks above:
+
+- The operator's own chat connection is one test, `operatorChatLocked`:
+  `operatorAnswers` (owner, no link, a controller), the subscription's
+  `ViewerSocket` (an `AttachOptions` word only `ws_viewer.go` gives), not
+  quiet (a run's chat), and the session's `Crew` nil. The welcome's
+  `expand`, the `way` message's `expand` and the unmarked send all read
+  it; row 12's part 2 sends the commands by it too.
+- `submitProtocol` sets `Message.Expand` at the one line that builds the
+  queued message, judged as the submission is queued, under the session's
+  lock; the entry's `expanded` is the message's. A submission that asks
+  for it where it cannot be honoured (another connection, a question, a
+  decision, a relay, a driver with no mark, a terminal) is refused
+  `ErrNoExpand` (`not_sent`), nothing written: a line is never sent
+  otherwise than it asked, so no layer drops the word it does not honour.
+  `peer.go` passes a viewer's `expand` on as it came, and the session
+  refuses it there (its connection never has `ViewerSocket`). A sender who no longer
+  stands when the message's turn comes withdraws it unwritten, as before.
+  The Go fields are `Submit.Expand`, `Welcome.Expands`, `Way.Expands` and
+  `TranscriptEntry.Expanded` (JSON `expand`, `expand`, `expand`,
+  `expanded`), so that the source walk watches `Expand` and
+  `ViewerSocket` alone (`expand_walk_test.go`: their sets and reads, each
+  counted in its one file).
+- After a move, the session sends each viewer its own `way` frame, the
+  operator's own chat connection's with `expand`.
+- The Claude Code driver writes an expanded message with no
+  `client_composed` key; accepts a message a `result` names
+  (`user_message_uuid`, `user_message_uuids`) that no replay accepted, by
+  that name only; and draws a replay line of `<local-command-stdout>`
+  under an id it did not write as the agent's words (`local:<id>`).
+- No real run was recorded through this driver: the fixture
+  `hand-built-expand.jsonl` is built from a recorded run's shapes at
+  2.1.332 and says so. `ClaudeMinVersion` stays 2.1.331 until the
+  by-hand check says whether that version behaves the same.
+- The stub takes an unmarked message as the fixture does (`/compact`,
+  `/fix-issue`, any other `/name`, `@path` inside its folder) and keeps
+  each message's mark in `<conversation>.marks`.
+
+**As built, row 12, part 2** (#1169; `internal/session/commands.go`,
+`internal/proto/commands.go`, `internal/agentproto/claude.go`,
+`web/app/utils/protocol.ts`, `web/e2e/stub-protocol.mjs`):
+
+- `way.Command` and `ProtocolEvents.Commands(list)`: a driver hands the
+  whole list each time. The Claude Code driver reads the `initialize`
+  answer's `commands` once the shape check passed (the payload's
+  `commands` key alone), each `system/commands_changed` list, and, where
+  neither came, `system/init`'s `slash_commands` names; a list that is
+  not an array of objects with a string name changes nothing, and past
+  1,000 entries the rest is not read.
+- The session (`cleanCommands`) keeps a name only of the shape and bound,
+  once, its aliases of the same rules, never one that is a kept command's
+  name or an alias already given (so a name and an alias never mean two
+  commands), its words
+  and hint on one line with every control, format and line-separator
+  character dropped, cut at a character with `…` for the words; at most
+  200, `more` past them. An unchanged list is not sent again; a change
+  within `CommandsEvery` (1 s) of the last send is held and sent once,
+  the last list, by the session's clock (`Options.Now`, `AfterFunc`).
+  The list lives on the chat (`protocolWay.commands`): a move back to
+  the terminal lets it go, a held send of a chat that went is dropped, a
+  restarted child's list replaces it.
+- Sent by `operatorChatLocked` alone: after the transcript's replay in
+  `AttachWith`, at a change, and after the `way` message of a move, on
+  any chat (a driver with no mark included: who may see the list, not
+  what a line does).
+- `proto.TranscriptCommandsMsg` with `Valid`, `EncodeCommands` (never a
+  frame past its bounds) and `DecodeCommands` (strict); the app's
+  `decodeTranscript` takes `commands` only within the same bounds
+  (`commandsValid`). The stub's `initialize` answer lists a made-up set
+  (`compact`, `clear`, `model`, `fix-issue`) and a change follows each
+  change of `<conversation>.commands`.
 
 ## Decision before any builder
 
@@ -2945,6 +4128,61 @@ with one sentence ("Chat needs this agent to use an API key."), about
 one more hour. Answer (c) for Claude Code ends rows 2 to 9 before they
 begin.
 
+**Step 2's trust design (design 14): answered by a maintainer on
+2026-11-28: (a), (a), (a).** Row 9 is built to them (#1125); row 8, which
+carries the way into a ticket plan's approval, is not built yet, so a
+run from a ticket's plan and an agent trial run their members in their
+terminals. The questions as they were put, three, each answered by
+choosing one. Rows 8 and 9 are written to the first answer of each.
+In every answer a member's chat has Conductor's tool server alone, and
+a session launched with an added folder stays in its terminal.
+
+1. **How a crew's member comes to run as a chat.**
+   (a) In its terminal to the agent's prompt, its trust answered there by
+   a person as today, then moved by the engine before its prompt is sent
+   (design 14): rows 8 and 9 as written. Per attempt it costs a second
+   start of Claude Code (a few seconds, the folder's `SessionStart`
+   hooks run twice), and a folder's question about its tool servers is
+   answered by a person in the terminal before the member moves.
+   Recommended: the agent's own program asks its own questions in the
+   folder first, and the member then works with the project's own
+   instructions. (b) In its terminal through its first turn, then
+   moved, a person's rule: about 3 hours less in row 9, and an attempt's
+   first turn, most of its work, runs in the terminal. (c) A chat from
+   its first moment with the person's own settings alone
+   (`--setting-sources user --strict-mcp-config`): about the same hours
+   (the move's 4 give way to a launch that starts a chat, which step 1
+   does not build, about 5), I21 and Out of scope change, and members
+   work without the project's instructions, rules, skills and hooks.
+   (d) Not in step 2: row 9 is not built, and row 8 keeps the Agents
+   page.
+2. **Where Chat is chosen.** (a) Per crew, "Members run as: Terminal |
+   Chat", Terminal by default, fixed at each launch and carried into a
+   ticket plan's approval; a person's own session keeps Chat after its
+   first reply, with no default. Recommended: the choice sits with the
+   crew, where its members' arguments and yolo are chosen, and nothing
+   changes for a crew that does not ask. (b) As (a), with a server-wide
+   default in Settings that a crew without a choice follows: about 2
+   hours more, and Out of scope's Settings line changes. (c) As (a), with
+   a person's launch "Open as Chat", moved at the prompt by the member's
+   rule: about 4 hours more, and I21 gains a person's clause.
+3. **The permission mode of a member's chat that is not yolo.** (a) As
+   its terminal where the person chose: Conductor passes no mode, so the
+   chat takes the person's own `permissions.defaultMode` as the
+   terminal does; with none set, Claude Code's built-in default for a
+   `-p` run, Manual, where the terminal's is `auto` (observed
+   2026-11-25: design 14). Recommended: a crew behaves in Chat as
+   the person configured it, and with nothing configured it asks the
+   operator more than its terminal would. Where the mode is `auto`, the
+   classifier runs what it judges safe with no question, and denies what
+   it blocks (Claude is told why; nobody is asked) until
+   3 blocks in a row or 20 in all, when it asks the operator; a
+   critical-path removal is denied, and a first read outside the working
+   folders is not asked about. (b) Manual (`default`), as a person's
+   chat: every call that needs approval waits for the operator, and a
+   run of several members waits often. (c) The crew chooses, as its
+   terminal or Manual, as its terminal by default: about 2 hours more.
+
 ## Defaults this plan is written to
 
 Any of these a maintainer may overturn; one line each, the default and
@@ -2966,14 +4204,14 @@ the other answer.
   its signals is the work that follows, issue #1092 ("session: the
   terminal way delivers through the agent's own hooks and reads a turn
   from its signals").
-- **Expanding `@file` and `/command` in a person's own typed message.**
-  A driver that can send as written does so for every message in the
-  first cut.
-- **Conductor's own folder trust, a start that is a chat from its first
-  moment, a Settings choice of where agents run, and a way chosen at
-  launch.** Every session starts in its terminal, where the agent asks
-  its own trust question; step 2's trust design is where a start as a
-  chat would be settled.
+- **A guest's line expanded, and the operator's line from another
+  machine through a switchyard.** Only the operator's own typed line on
+  the server's own socket is left for the agent to expand (I19, row 12).
+- **Conductor's own folder trust, and, for a person's own session, a
+  start that is a chat from its first moment, a Settings choice of where
+  agents run, and a way chosen at launch.** Every session starts in its
+  terminal, where the agent asks its own trust question; a crew's way is
+  design 14's.
 - **A conversation drawn over a terminal session from the agent's own
   files.** Two truths of one session, and `docs/plans/history.md` keeps
   Conductor from opening those files.
