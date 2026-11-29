@@ -2814,12 +2814,14 @@ open deferred item from rounds 1 and 2, then the features below.
   ask sits in Exited, "host away". A run sits once, in the section of its
   busiest member, and its line says "started 08:31 · 4 agents · 2 working ·
   2 finished"; its capsule on the rail reads the same state. A run whose
-  members have ended their turns sits in Working while something of it still
-  comes by itself: a member starting (between two members' turns, the next
-  one's session not listed yet), or a crew with tasks that has not ended,
-  its scheduling paused or not; a crew without tasks whose members all wait
-  for you, or whose other member waits to be started by hand, is in
-  Finished. Each member's row says its own state (#1192). Each section is
+  members have ended their turns, or whose listed sessions have exited, sits
+  in Working while something of it still comes by itself: a member starting
+  (between two members' turns, the next one's session not listed yet), or a
+  crew with tasks that has not ended, between two attempts or with its
+  scheduling paused; a crew without tasks whose members all wait for you, or
+  whose other member waits to be started by hand, is in Finished, or in
+  Exited once its sessions have exited, and so is a run that has ended. Each
+  member's row says its own state (#1192, #1206). Each section is
   drawn only while it has rows; a fold saved for Running folds Working, and
   Finished starts unfolded. The palette's Running group is Finished then
   Working, and its fold actions name the five sections.

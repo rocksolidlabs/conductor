@@ -11,6 +11,8 @@ import { ownServer, type OwnServer } from './own-server'
 // member's start itself: the server runs a git first on its PATH that holds the `git worktree add` of the second member's worktree
 // until the spec lets it go (the engine makes the member's worktree before its session, the member `starting` meanwhile). For
 // members in their terminals (the Claude Code stub) and as chats (the stub with its chat declared), on a server of the spec's own.
+// The same for a run whose busiest row is exited (#1206): the first member's session ended while the second's start is held, the
+// run is in Working, not Exited; once the second's turn has ended it is in Finished, and once both sessions have ended, in Exited.
 test.describe.configure({ mode: 'serial' })
 
 /** The stub's prompt at rest, as the server recognises it (crew-chat.spec.ts's). */
@@ -125,6 +127,93 @@ for (const way of ['terminal', 'chat'] as const) {
       await expect(finished.locator(`[data-sidebar-row="s:${first}"]`)).toHaveAttribute('data-row-state', 'finished')
       await expect(finished).toHaveAttribute('data-row-state', 'finished')
       await expect(working).toHaveCount(0)
+      await expect(block).toHaveCount(1)
+    } finally {
+      writeFileSync(join(marks, 'gate'), '')
+      await page?.context().close()
+      await api.stopRun(run.id)
+      await api.call('DELETE', `/api/crews/${encodeURIComponent(made.crew.id)}`)
+    }
+  })
+
+  test(`members ${way === 'chat' ? 'as chats' : 'in their terminals'}: the first member's session ended and the second starting, the run is in Working, in Exited once both sessions have ended`, async ({ browser }) => {
+    const api = own.api
+    const agentId = way === 'chat' ? 'claude-chat' : 'claude'
+    for (const f of ['arrived', 'gate']) rmSync(join(marks, f), { force: true })
+    writeFileSync(join(marks, 'armed'), '')
+    const made = await api.ok<{ crew: { id: string } }>('POST', '/api/crews', {
+      name: `e2e between sessions ${way}`,
+      goal: '',
+      cwd: own.repo,
+      where: 'server',
+      isolation: 'worktree',
+      openAfterLaunch: false,
+      ...(way === 'chat' ? { way: 'chat' } : {}),
+      members: [
+        { name: 'first', agentId, prompt: 'say hi', start: { when: 'immediately' } },
+        { name: 'second', agentId, prompt: 'say hi', start: { when: 'after', member: 'first' } },
+      ],
+    })
+    const run = await api.launchCrew(made.crew.id)
+    let page: Awaited<ReturnType<typeof dayPage>> | undefined
+    try {
+      // The first member's turn ends; the second's start begins and is held at its worktree; then the first's session is ended.
+      budget(2 * 60_000 + 15_000)
+      let first = ''
+      await expect
+        .poll(async () => {
+          first = member(await api.run(run.id), 'first').sessionId ?? ''
+          return first ? (await api.session(first)).attention?.state : undefined
+        }, { timeout: 60_000, message: "first's turn ended" })
+        .toBe('done')
+      await expect.poll(() => existsSync(join(marks, 'arrived')), { timeout: 60_000, message: "second's start is held at its worktree" }).toBe(true)
+      await api.stopSession(first)
+      await expect.poll(async () => (await api.session(first)).status, { timeout: 15_000, message: "first's session ended" }).toMatch(/^(exited|stopped)$/)
+      const held = await api.run(run.id)
+      expect(member(held, 'second').status, 'second is starting').toBe('starting')
+      expect(member(held, 'second').sessionId ?? '', 'second has no session yet').toBe('')
+      expect(held.stoppedAt ?? '', 'the run has not ended').toBe('')
+
+      budget(60_000)
+      page = await dayPage(browser, { server: own.started, width: 1440, height: 900, path: '/crews' })
+      const list = page.locator('[data-session-list="sidebar"]')
+      const block = list.locator(`[data-sidebar-run-block="${run.id}"]`)
+      const working = list.locator(`[data-sidebar-section="working"] [data-sidebar-run-block="${run.id}"]`)
+      const finished = list.locator(`[data-sidebar-section="finished"] [data-sidebar-run-block="${run.id}"]`)
+      const exitedSection = list.locator('[data-sidebar-section="exited"]')
+      const exited = exitedSection.locator(`[data-sidebar-run-block="${run.id}"]`)
+      // The block is drawn, the first member's row in it and exited, before its absence from Exited is judged.
+      await expect(working.locator(`[data-sidebar-row="s:${first}"]`)).toHaveAttribute('data-row-state', 'exited', { timeout: 15_000 })
+      await expect(working).toHaveAttribute('data-row-state', 'working')
+      await expect(exited).toHaveCount(0)
+      await expect(block).toHaveCount(1)
+      expect(member(await api.run(run.id), 'second').sessionId ?? '', 'second was still held as the sidebar was read').toBe('')
+
+      // Let go: the second member's session starts and takes its turn, which ends; nothing is to come, and the run is in Finished.
+      writeFileSync(join(marks, 'gate'), '')
+      let second = ''
+      budget(60_000)
+      await expect
+        .poll(async () => {
+          second = member(await api.run(run.id), 'second').sessionId ?? ''
+          return second ? (await api.session(second)).attention?.state : undefined
+        }, { timeout: 60_000, message: "second's turn ended" })
+        .toBe('done')
+      budget(15_000)
+      await expect(finished.locator(`[data-sidebar-row="s:${second}"]`)).toHaveAttribute('data-row-state', 'finished', { timeout: 15_000 })
+      await expect(finished.locator(`[data-sidebar-row="s:${first}"]`)).toHaveAttribute('data-row-state', 'exited')
+      await expect(working).toHaveCount(0)
+
+      // The second's session ended too: the crew's members have all ended, the run has, and it is in Exited.
+      budget(2 * 15_000)
+      await api.stopSession(second)
+      await expect.poll(async () => (await api.session(second)).status, { timeout: 15_000, message: "second's session ended" }).toMatch(/^(exited|stopped)$/)
+      await expect(exitedSection).toHaveCount(1, { timeout: 15_000 })
+      if ((await exitedSection.getAttribute('data-folded')) === 'true') await exitedSection.getByRole('button', { name: /^Exited/ }).click()
+      await expect(exited.locator(`[data-sidebar-row="s:${second}"]`)).toHaveAttribute('data-row-state', 'exited', { timeout: 15_000 })
+      await expect(exited).toHaveAttribute('data-row-state', 'exited')
+      await expect(working).toHaveCount(0)
+      await expect(finished).toHaveCount(0)
       await expect(block).toHaveCount(1)
     } finally {
       writeFileSync(join(marks, 'gate'), '')

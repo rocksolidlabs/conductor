@@ -487,6 +487,55 @@ describe('sidebarModel: Finished apart from Working (UX1 PR-14)', () => {
     expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => stopped).finished)).toEqual(['r1[a]'])
   })
 
+  // #1206: the same rule for a run whose busiest row is exited. A run that has not ended and has something still coming by itself
+  // (the next member starting, a run with tasks between two attempts) sits in Working, its exited row keeping its state; a run that
+  // has ended (stopped, a run with tasks that has its outcome, a crew without tasks whose members have all exited) sits in Exited.
+  it('places a run whose busiest row is exited in Working while something of it comes by itself, else in Exited', () => {
+    const lead = { ...member('a'), sessionId: 'a' }
+    const exited = (id: string, m: number, over: Partial<SessionInfo> = {}) => session({ id, ...crew('r1', id), status: 'exited', exitCode: 0, endedAt: at(m), ...over })
+    for (const way of [undefined, 'protocol'] as const) {
+      const as = (id: string, m: number) => exited(id, m, way ? { way } : {})
+      const label = way ?? 'terminal'
+      // Between two members: a's session exited, b is starting (its worktree and session being made), no session of b listed.
+      const starting = run({ members: [lead, { ...member('b'), start: { when: 'after', member: 'a' }, status: 'starting' }] })
+      const between = sidebarModel([as('a', 5)], (id) => (id === 'r1' ? starting : undefined))
+      expect(between.exited, `${label}: between two members`).toEqual([])
+      expect(ids(between.working)).toEqual(['r1[a]'])
+      const block = between.working[0] as RunBlock
+      expect(block.state).toBe('working')
+      expect(block.members[0]!.state).toBe('exited')
+      expect(block.members[0]!.exitWord).toBe('exit 0')
+      expect(railModel(between, [], {}).items[0]!.status?.key).toBe('working')
+      // A crew without tasks whose members have all exited has ended: Exited.
+      const both = run({ members: [lead, { ...member('b'), sessionId: 'b' }] })
+      const gone = sidebarModel([as('a', 5), as('b', 7)], (id) => (id === 'r1' ? both : undefined))
+      expect(ids(gone.exited), `${label}: every member exited`).toEqual(['r1[a,b]'])
+      expect(gone.working).toEqual([])
+      // b waits to be started by hand: nothing comes by itself, Exited.
+      const manual = run({ members: [lead, { ...member('b'), start: { when: 'manual' }, status: 'pending' }] })
+      expect(ids(sidebarModel([as('a', 5)], () => manual).exited), `${label}: a member started by hand`).toEqual(['r1[a]'])
+      // A member that asks: Needs you.
+      const asks = sidebarModel([as('a', 5), session({ id: 'b', attention: { state: 'needs_input', since: at(8) }, ...crew('r1', 'b') })], () => both)
+      expect(ids(asks.needs), `${label}: a member asks`).toEqual(['r1[b,a]'])
+    }
+    // A run with tasks between two attempts: the first attempt's session exited, the next not started yet: Working.
+    const managed = run({ members: [lead], managed: { revision: 3 } })
+    const attempts = sidebarModel([exited('a', 5)], () => managed)
+    expect(ids(attempts.working)).toEqual(['r1[a]'])
+    expect((attempts.working[0] as RunBlock).members[0]!.state).toBe('exited')
+    expect(attempts.exited).toEqual([])
+    // Paused, it has not ended either: Working.
+    expect(ids(sidebarModel([exited('a', 5)], () => run({ members: [lead], managed: { revision: 3 }, paused: true })).working)).toEqual(['r1[a]'])
+    // A run with tasks that has its outcome: Exited.
+    const ended = run({ members: [lead], managed: { revision: 9 }, outcome: 'failed', state: 'finished' })
+    expect(ids(sidebarModel([exited('a', 5)], () => ended).exited)).toEqual(['r1[a]'])
+    // A stopped run has ended, a member left starting or not: Exited.
+    const stopped = run({ members: [lead, { ...member('b'), status: 'starting' }], stoppedAt: '2026-10-01T09:20:00Z', state: 'stopped' })
+    expect(ids(sidebarModel([exited('a', 5, { status: 'stopped' })], () => stopped).exited)).toEqual(['r1[a]'])
+    // A run the store does not hold is judged by its rows alone.
+    expect(ids(sidebarModel([exited('a', 5, crew('r9', 'a'))]).exited)).toEqual(['r9[a]'])
+  })
+
   it('lists the focus rows Finished before Working, none from a folded one', () => {
     const m = sidebarModel([working('w'), done('f', 5)])
     expect(focusRows(m, [], DEFAULT_FOLDS).map((r) => r.id)).toEqual(['s:f', 's:w'])
