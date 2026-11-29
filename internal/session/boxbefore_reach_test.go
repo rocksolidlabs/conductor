@@ -211,19 +211,6 @@ func TestANumberedHeldLineIsNoDialog(t *testing.T) {
 	}
 }
 
-// TestAReportedTurnEndsTheEditHold: the hold standing, no Enter of a
-// person's: the agent reports a turn begun (its hook's working), so the line
-// or what the person made of it was taken: the hold ends and the handoff is
-// delivered.
-func TestAReportedTurnEndsTheEditHold(t *testing.T) {
-	s, p, _, queued, handoff := editHeld(t, Options{})
-	s.SetAttention(AttentionWorking, "", SourceAPI)
-	if !waitFor(10*time.Second, func() bool { return !s.EditHeld() }) {
-		t.Fatal("the hold stands after the agent's turn began")
-	}
-	handedOver(t, s, p, queued, handoff)
-}
-
 // TestTheBoxsInputIsReadToItsRuleOrFooter: a word the session never saw
 // typed on the box's first row, two blank rows (new lines typed there), and
 // the line's echo on the row under them: Claude Code's box read down to its

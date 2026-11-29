@@ -368,10 +368,10 @@ type Local struct {
 	// holdEdit says the hold that follows (holdPending) or stands (held)
 	// is one for a line typed after text that stood in the agent's prompt
 	// box (SubmitResult.TextBefore): a person edits that line, so the hold
-	// ends only at a person's Enter written in the terminal, not a
-	// dialog's (endEditHold), at the agent's report of a turn begun
-	// (setAttention), at the session's end, or when its terminal is
-	// started again (renewTerminalLocked), never at another key.
+	// ends only at a person's sure Enter written in the terminal, not one to
+	// a dialog the session is sure of (endEditHold), at the session's end,
+	// or when its terminal is started again (renewTerminalLocked): never at
+	// another key, nor at any report of the agent's.
 	holdEdit         bool
 	dialogAnswered   string
 	dialogAnsweredAt uint64
@@ -2472,19 +2472,6 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 			plan = abs
 		} else {
 			plan = ""
-		}
-	}
-	if state == AttentionWorking && ReportsTurn(state, source) && s.holdEdit {
-		// The agent reports a turn begun: the line typed after text in its
-		// box, or what a person made of it, was taken. The hold for the
-		// person's edit (holdEdit) ends with it.
-		s.holdEdit = false
-		if s.held != nil {
-			close(s.held)
-			s.held = nil
-		} else if s.holdPending {
-			s.holdPending = false
-			s.releaseStrandedLocked()
 		}
 	}
 	if rules&whileHeld != 0 && (s.held == nil || s.info.Status.Ended() ||
