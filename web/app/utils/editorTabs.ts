@@ -141,10 +141,12 @@ export function openShell(state: TabsState): TabsState {
  * Never makes an editor of an empty strip: the editor opens only when asked.
  */
 export function withShell(state: TabsState, offered: boolean): TabsState {
-  const has = state.tabs.some(isShellTab)
+  const at = state.tabs.findIndex(isShellTab)
+  const has = at >= 0
   if (offered) {
-    if (has || !state.tabs.length) return state
-    return { ...state, tabs: [shellTab(), ...state.tabs] }
+    if (at === 0 || !state.tabs.length) return state
+    // First, wherever a merge of kept tabs put it.
+    return { ...state, tabs: [has ? state.tabs[at]! : shellTab(), ...state.tabs.filter((t) => !isShellTab(t))] }
   }
   if (!has) return state
   const tabs = state.tabs.filter((t) => !isShellTab(t))

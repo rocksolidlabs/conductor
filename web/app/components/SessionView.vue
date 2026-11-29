@@ -358,6 +358,8 @@ const menu = computed(() => [
     : [
         [
           { label: 'Files', icon: 'i-lucide-folder-open', onSelect: showFiles },
+          // The Shell (#1188) beside Files: on a phone the head's buttons fold into More first, so that the name keeps its room.
+          ...(shellOffered.value ? [{ label: 'Shell', icon: 'i-lucide-square-terminal', onSelect: showShell }] : []),
           { label: 'Share', icon: 'i-lucide-share-2', onSelect: () => (share.value = true) },
           ...(canFullscreen ? [{ label: fullscreen.fullscreen.value ? 'Exit fullscreen' : 'Enter fullscreen', icon: fullscreen.fullscreen.value ? 'i-lucide-minimize' : 'i-lucide-maximize', onSelect: fullscreen.toggle }] : []),
         ],
@@ -1073,10 +1075,11 @@ palette.registerPage(() => {
                  Fullscreen are the first items of More (D9), so that the name keeps its room. -->
             <!-- Files and Chat only below xl (#329): at xl the inspector rail has both, with the chat's count; here they said it twice. -->
             <UButton icon="i-lucide-folder-open" color="neutral" variant="outline" aria-label="Files" class="hidden sm:inline-flex xl:hidden" :class="(xl ? inspector && tab === 'explorer' : filesSheet) && 'ring-2 ring-primary/40'" @click="showFiles">Files</UButton>
-            <!-- The Shell (#1188): beside Files, at every width (a 44 px square on a phone); Ctrl+` does the same. -->
-            <IconButton v-if="shellOffered" icon="i-lucide-square-terminal" color="neutral" variant="outline" label="Shell" :kbd="['ctrl', '`']" class="max-sm:size-11 max-sm:justify-center" :class="tabs.active === SHELL_TAB_ID && !tabs.folded && 'ring-2 ring-primary/40'" data-shell-button @click="showShell">
-              <span class="hidden sm:inline">Shell</span>
-            </IconButton>
+            <!-- The Shell (#1188): beside Files, at every width from sm (it stays at xl, where Files moves to the rail); below sm it is
+                 More's, beside Files, as the name keeps its room. Ctrl+` does the same. -->
+            <UTooltip v-if="shellOffered" text="Open your shell here" :kbds="['ctrl', '`']">
+              <UButton icon="i-lucide-square-terminal" color="neutral" variant="outline" class="hidden sm:inline-flex" :class="tabs.active === SHELL_TAB_ID && !tabs.folded && 'ring-2 ring-primary/40'" data-shell-button @click="showShell">Shell</UButton>
+            </UTooltip>
             <UButton icon="i-lucide-share-2" color="neutral" variant="outline" aria-label="Share" class="hidden sm:inline-flex" data-share-button @click="share = true">Share</UButton>
             <!-- The chat (design 2b, 2c): the count while the thread is closed; the inspector's tab at xl, a sheet below. -->
             <IconButton v-if="chat.thread.value.capable" icon="i-lucide-users" color="neutral" variant="outline" label="People" class="xl:hidden" :class="chatShown && 'ring-2 ring-primary/40'" data-chat-button @click="showChat">

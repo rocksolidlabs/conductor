@@ -244,7 +244,8 @@ that order.
   The last file closed leaves the editor on the Shell once it has been
   shown, and takes it away with it when it never was.
 - **The two ways in.** The **Shell** button beside Files in the page's head
-  (at every width; a 44 px square on a phone), and **Ctrl+`** anywhere on
+  (on a phone it is More's item beside Files, where the head's buttons fold
+  first so that the name keeps its room), and **Ctrl+`** anywhere on
   the page, the agent's terminal and the editor included. Either opens the
   editor on the Shell tab with the cursor in the shell; Ctrl+` from the
   shell puts it back in the agent (its terminal, or its chat's box).

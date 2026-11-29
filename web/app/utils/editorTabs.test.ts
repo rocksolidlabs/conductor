@@ -257,6 +257,10 @@ describe('the Shell tab (#1188)', () => {
     s = openTab(s, 'file', '/r/b.go')
     expect(ids(withShell(s, true))).toEqual([SHELL_TAB_ID, 'file:/r/a.go', 'file:/r/b.go'])
     expect(fileTabs(s).map((t) => t.id)).toEqual(['file:/r/a.go', 'file:/r/b.go'])
+    // A merge of the tabs kept for the session that put it after the files: it is first again, as it was.
+    const late = { ...s, tabs: [...fileTabs(s), { ...s.tabs[0]!, shown: true }] }
+    expect(ids(withShell(late, true))).toEqual([SHELL_TAB_ID, 'file:/r/a.go', 'file:/r/b.go'])
+    expect(withShell(late, true).tabs[0]!.shown).toBe(true)
   })
 
   it('is never closed by a tab\'s close, nor among what a tab\'s menu closes', () => {
