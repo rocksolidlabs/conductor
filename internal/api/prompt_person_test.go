@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/session"
+	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
 )
 
 // Who a chat's line is signed by is the server's word, never the name: the
@@ -29,6 +30,14 @@ func TestTheMessageBarsLineSaysItsNameIsAPersons(t *testing.T) {
 	lead.fp.Accepted(prompt.Ref)
 	lead.fp.TurnStarted("")
 	lead.fp.TurnEnded("done", session.Usage{})
+	// The broadcast is sent once lead's agent takes the line: taken as the agent does, as soon as it is written.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		if lead.fp.Await(ctx, func(calls []string) bool { return sessiontest.Count(calls, "send") >= 2 }) {
+			lead.fp.Accepted(lead.fp.Sent()[1].Ref)
+		}
+	}()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		resp, out := e.do("POST", "/api/runs/"+runID+"/broadcast", adminToken, map[string]any{"text": "the notes are due", "byName": "crew"})
