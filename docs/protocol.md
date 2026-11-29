@@ -2087,7 +2087,11 @@ server or host that stops waits for them.
 
 Session `Info` carries `crew{runId, crewId, member}` for a member of a crew
 run (see Crew runs), and no `crew` otherwise; a Brakeman turn's member's
-also carries `brakeman: {request, quiet}` (see Brakeman).
+also carries `brakeman: {request, quiet}` (see Brakeman). A member of a run
+whose members run as chats (Members as chats) carries `way: "chat"`, set at
+the session's creation from the run, whether the member is in its chat or
+in its terminal; any other member carries no `way`, and `"chat"` is its one
+value.
 
 Changes are pushed to attached clients as the `attention` control message and
 to admins as `session` events on `GET /api/events` (Server-Sent Events over a
@@ -8331,7 +8335,7 @@ text; its `launch` (`args` only when the launch
 fits 16 KiB, else `argCount` and `argsSha256` with `argsKept: false`; the
 variables' `envNames`, at most 64, `envCount` and one `envSha256` over the
 sorted `name=value` lines, never a value; `yolo`, `renamed`); its `crew`
-(`runId, crewId, member, task?, attempt?, brakeman?`); `resumedFrom`;
+(`runId, crewId, member, task?, attempt?, brakeman?, way?`); `resumedFrom`;
 `startedAt`; `endedAt` (an observed end: the session's process gone,
 with the status and exit code the session published, or `exited` with no
 exit code when the server's last look at a session leaving it found the

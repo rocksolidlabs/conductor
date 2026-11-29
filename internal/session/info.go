@@ -160,6 +160,12 @@ type CrewRef struct {
 	// a managed run (#334): the task's id and the attempt's number.
 	Task    string `json:"task,omitempty"`
 	Attempt int    `json:"attempt,omitempty"`
+	// Way is the run's way for its members: "chat" when they run as chats
+	// (a Chat crew's run, docs/plans/chat-or-terminal.md design 14), absent
+	// when they run in their terminals. Set at the session's creation from
+	// the run, it says what the member's session cannot: a member of a
+	// Chat run back in its terminal is still one.
+	Way string `json:"way,omitempty"`
 	// Brakeman is set when the session is a Brakeman turn's member
 	// (docs/plans/brakeman.md): the request it does and whether its
 	// questions page no one (quiet, a background turn's). It is set at
