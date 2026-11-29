@@ -44,6 +44,7 @@ const (
 	skipUnknown    = session.NotSentUnknown
 	skipNoEnter    = session.NotSentNoEnter
 	skipInTurn     = session.NotSentInTurn
+	skipBusy       = session.NotSentBusy
 	// unconfirmed is no skip: a member whose line was queued or written and
 	// whose agent had not taken it by the broadcast's bound (a chat's
 	// acknowledgement, a terminal's program slow to read): listed in
@@ -630,10 +631,13 @@ func broadcastLine(text string) string {
 // or into every member: 200 {sent, skipped}, both in the order asked, a name
 // given twice typed once. Each member's line goes in as Local.Submit types
 // (a paste, then Enter 250 ms later), all at once, recorded as input by the
-// admin's display name. A member whose session waits on a prompt is skipped
-// (needs_input), as is one not running (not_running), a name no member has
-// (unknown), and one whose Enter was left out because a prompt came up during
-// the pause (no_enter): its line waits in its input, never typed again.
+// admin's display name. A member whose session waits on a prompt, or whose
+// session's turn is held for a person (a line typed and not entered), is
+// skipped at once (needs_input), as is one not running (not_running), a name
+// no member has (unknown), and one whose Enter was left out because a prompt
+// came up during the pause (no_enter): its line waits in its input, never
+// typed again. One whose session's turn another line held until the bound
+// ran out is skipped too (busy), nothing typed.
 func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 	var req broadcastRequest
 	if err := decodeJSON(w, r, &req); err != nil {
@@ -702,8 +706,11 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 }
 
 // broadcastTo submits line into the member of run with the given name, unless
-// its session waits on a prompt or its chat is in a turn, and returns why it
-// did not, or "". A line the session took to write later (ErrSubmitPending: a
+// its session waits on a prompt, its turn is held for a person
+// (Submission.UnlessHeld: at once, no wait) or its chat is in a turn, and
+// returns why it did not, or "". ctx's end before the text was typed, while
+// the line waited for a turn another line held, is busy, never not_running:
+// the member runs. A line the session took to write later (ErrSubmitPending: a
 // chat queues it at once) is judged by how it ended (Finished), waited for
 // within ctx: written and taken, sent; failed, not running; still on its way
 // at ctx's end, or not acknowledged, unconfirmed.
@@ -729,7 +736,7 @@ func (s *Server) broadcastTo(ctx context.Context, run crew.Run, name, line, byNa
 	// The run's line (Submission.RunDelivered): the route admits the admin
 	// principal alone (launching), the authority that answers a chat's
 	// permission questions; never a Brakeman turn's.
-	res, err := local.Submit(ctx, session.Submission{Text: line, ByName: byName, UnlessWaiting: true, RunDelivered: run.Class != crew.ClassBrakeman, ByPerson: true, Finished: finished})
+	res, err := local.Submit(ctx, session.Submission{Text: line, ByName: byName, UnlessWaiting: true, UnlessHeld: true, RunDelivered: run.Class != crew.ClassBrakeman, ByPerson: true, Finished: finished})
 	if errors.Is(err, session.ErrSubmitPending) {
 		select {
 		case e := <-ended:
@@ -755,6 +762,10 @@ func (s *Server) broadcastTo(ctx context.Context, run crew.Run, name, line, byNa
 		return skipNotRunning
 	}
 	switch {
+	case !res.Typed && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, session.ErrTooManyRequests)):
+		// It runs: ctx's bound ran out while another line held its turn (or
+		// the screen's look), or too many lines wait for it already.
+		return skipBusy
 	case err != nil && !res.Typed:
 		// It ended, or the write failed as its process went.
 		if !errors.Is(err, session.ErrSessionEnded) {

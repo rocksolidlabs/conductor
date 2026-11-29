@@ -590,7 +590,10 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   member that runs as a chat, its agent not having taken it within the
   send's 15 s, is said "Sent, not yet confirmed." for that member, never
   sent; it was handed over, so it leaves the field as a line some got does.
-  One handed to nobody, or failed, says "Not sent" and the line stays in the
+  A member whose terminal holds a line typed and not entered is skipped at
+  once, as one waiting on a prompt is, and one whose terminal was still taking
+  another line when the send's 15 s ran out is skipped as busy, never as not
+  running (#1208). One handed to nobody, or failed, says "Not sent" and the line stays in the
   field. From 3,072 bytes
   the field counts them at its right end ("3,100 / 4,096"); past 4,096 the
   count is red and Send is off.
