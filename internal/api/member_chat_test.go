@@ -54,6 +54,7 @@ func TestAMembersChatArgvAndItsChecks(t *testing.T) {
 	}{
 		{[]string{"--resume", "x"}, "its arguments hold --resume, which a chat sets itself."},
 		{[]string{"--add-dir", "/other"}, "it was launched with an added folder."},
+		{[]string{"--", "/other"}, "its arguments hold --."},
 	} {
 		bad := *l
 		bad.args = c.args

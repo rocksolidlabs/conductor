@@ -27,6 +27,7 @@ import (
 const (
 	memberNotQualifiedWords = "this version of Claude Code can only run in its terminal."
 	memberAddedFolderWords  = "it was launched with an added folder."
+	memberOptionsEndWords   = "its arguments hold --."
 	memberNoPipesWords      = "the run's Runtime has no pipes."
 	memberNoChatWords       = "its agent has no chat."
 	// memberNoPromptWords: an agent whose prompt's shape the catalog does
@@ -48,6 +49,8 @@ func memberReason(err error) error {
 		return &crew.TerminalReason{Words: memberNotQualifiedWords}
 	case errors.Is(err, agentproto.ErrAddedFolder):
 		return &crew.TerminalReason{Words: memberAddedFolderWords}
+	case errors.Is(err, agentproto.ErrOptionsEnd):
+		return &crew.TerminalReason{Words: memberOptionsEndWords}
 	case errors.As(err, &own):
 		return &crew.TerminalReason{Words: memberOwnFlagWords(own.Flag)}
 	case errors.Is(err, errNoPipes):
