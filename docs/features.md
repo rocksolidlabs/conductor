@@ -1154,7 +1154,11 @@ a flag, or its session's start holds one beside its one `--session-id`.
   prompt, while the box's first row after the prompt's mark begins with
   the typed text; edited text waits until a frame of the prompt shows
   that row blank, or until an Enter goes in while the prompt is up, after
-  which the next frame of the prompt lets it go. An Enter does not empty
+  which the next frame of the prompt lets it go. Before the member's first
+  turn an emptied box shows the agent's placeholder, which the screen
+  reads as text (the placeholder is not read by its words), so clearing
+  edited text alone does not let it go there: an Enter in the empty box
+  does, as the log's words say. An Enter does not empty
   the box by itself: an agent still loading keeps the text and drops the
   Enter, and a box that still begins with the text shows it dropped. The
   run's log says once `<member>'s prompt box holds text: send it or clear
