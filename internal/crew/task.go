@@ -674,6 +674,13 @@ type attempt struct {
 	promptedAt time.Time
 	closedAt   time.Time
 	reminded   bool
+	// acceptedAt is when its agent acknowledged its task line in a chat
+	// (promptChat), set as the acknowledgement is told, before the chat's
+	// next event; doneEarly is a done of its agent's that came after that
+	// and before the attempt was marked running, kept to be taken once it
+	// is (keptDone).
+	acceptedAt time.Time
+	doneEarly  *earlyDone
 	// provisional says the attempt has no place yet (dispatch has not
 	// reserved its row): the ledger does not see it, nor count it, until
 	// the reservation is committed, so one refused leaves no row behind.
@@ -2537,7 +2544,29 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 		// marked, and the run's dispatch pauses until a person looks.
 		_ = e.pauseFor(r, err)
 	}
+	e.keptDone(r, m, a)
 	m.poke()
+}
+
+// earlyDone is a done kept for an attempt not yet marked running
+// (attempt.doneEarly): the entry and its attention kind.
+type earlyDone struct {
+	entry session.ActivityEntry
+	kind  string
+}
+
+// keptDone takes the done a's agent reported after taking its task line
+// and before a was marked running, now that it is: as managedActivity
+// takes any done of a running attempt (its reminder, a decision's wait).
+func (e *Engine) keptDone(r *run, m *member, a *attempt) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	d := a.doneEarly
+	a.doneEarly = nil
+	if d == nil || e.runs[r.id] != r {
+		return
+	}
+	e.managedActivity(r, sessionMember{r: r, m: m, a: a}, d.entry, false, d.kind)
 }
 
 func tailWords(tail []byte) string {
@@ -2586,6 +2615,12 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 				e.mu.Unlock()
 			}
 		}()
+		return
+	}
+	if a != nil && a.closedAt.IsZero() && a.state == ledger.AttemptLaunched && !a.acceptedAt.IsZero() && !entry.At.Before(a.acceptedAt) {
+		// Its agent took its task line and ended a turn before the attempt
+		// was marked running: kept, and taken once it is (keptDone).
+		a.doneEarly = &earlyDone{entry: entry, kind: kind}
 		return
 	}
 	if a == nil || !a.closedAt.IsZero() || a.state != ledger.AttemptRunning {

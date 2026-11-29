@@ -168,6 +168,36 @@ const plannedTerminalWords = "launched from a ticket's plan: its members run in 
 // read), and its members run in their terminals.
 const recordTerminalWords = "resumed from its record: its members run in their terminals."
 
+// acceptedPrompt marks m, whose prompt its chat's agent acknowledged in the
+// session id, prompted and running, its attempt's acknowledgement noted
+// (attempt.acceptedAt, which keeps a done before the attempt is marked
+// running), and the run's log saying so: called as the acknowledgement is
+// told, before the chat's next event. An attempt closed meanwhile, or a
+// prompt whose start ended (ctx), marks nothing.
+func (e *Engine) acceptedPrompt(ctx context.Context, r *run, m *member, id string) {
+	e.mu.Lock()
+	if ctx.Err() != nil {
+		e.mu.Unlock()
+		return
+	}
+	if sm, ok := e.bySession.Load(id); ok {
+		if a := sm.(sessionMember).a; a != nil {
+			if !a.closedAt.IsZero() {
+				e.mu.Unlock()
+				return
+			}
+			if a.acceptedAt.IsZero() {
+				a.acceptedAt = time.Now().UTC()
+			}
+		}
+	}
+	m.markPrompted()
+	m.state.Status = MemberRunning
+	r.note(session.ActivityStatus, "sent %s's prompt", m.def.Name)
+	e.mu.Unlock()
+	m.poke()
+}
+
 // ranAsChat says rec, a run's record, ran a member as a chat: its log says
 // so (the record keeps no way of its own).
 func ranAsChat(rec Run) bool {
@@ -468,7 +498,15 @@ func (e *Engine) promptChat(ctx context.Context, r *run, m *member, local *sessi
 		return nil
 	}
 	sent := make(chan chatSent, 1)
+	id := local.Info().ID
 	_, err = local.Submit(ctx, session.Submission{Text: text, ByName: typedBy, Finished: func(res session.SubmitResult, err error) {
+		if res.Entered {
+			// Taken by its agent: marked prompted here, as the
+			// acknowledgement is told and before the chat's next event (its
+			// turn's start, its end), so that a turn that ends at once
+			// counts as a done of the member's.
+			e.acceptedPrompt(ctx, r, m, id)
+		}
 		sent <- chatSent{res, err}
 	}})
 	switch {
@@ -483,6 +521,9 @@ func (e *Engine) promptChat(ctx context.Context, r *run, m *member, local *sessi
 		// as the prompt was handed over.
 		return errors.New("sending its prompt: the session no longer runs as a chat")
 	}
+	if seam := e.promptWaitSeam; seam != nil {
+		seam(id)
+	}
 	var got chatSent
 	select {
 	case got = <-sent:
@@ -491,12 +532,7 @@ func (e *Engine) promptChat(ctx context.Context, r *run, m *member, local *sessi
 	}
 	switch {
 	case got.res.Entered:
-		e.mu.Lock()
-		m.markPrompted()
-		m.state.Status = MemberRunning
-		r.note(session.ActivityStatus, "sent %s's prompt", name)
-		e.mu.Unlock()
-		m.poke()
+		// Marked as it was told (acceptedPrompt).
 		return nil
 	case got.res.Unconfirmed:
 		took := make(chan struct{})

@@ -509,6 +509,10 @@ type Engine struct {
 	// afterAdd, when set, runs once Launch has kept its run and before any
 	// member's start is reserved: a test stops the run there.
 	afterAdd func(runID string)
+	// promptWaitSeam, when set, runs as a chat's prompt has been handed to
+	// its session and before promptChat waits for its word: a test holds
+	// the waiter there.
+	promptWaitSeam func(sessionID string)
 	// compareOpen, when set, lets prepare take a crew with a compare block
 	// that no ticket's package carries (errComparisonNoTicket): the tests
 	// of a compare run's rules launch one without a ticket.
