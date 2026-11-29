@@ -2024,7 +2024,11 @@ program's input, and the session's turn is held for a person
 (`needs_input`, `source:"submit"`, `A line was typed and not entered: type in the terminal to continue`, until keys typed in
 the terminal): the line is answered `input_failed` with `the line was typed
 and not entered: type in the terminal to continue`, and no later line is
-typed after the text. A carriage return whose write began when its wait
+typed after the text. A line typed only into an empty prompt box, left out
+because the box showed it after text that stood there, holds the turn
+until a person's Enter to the agent's prompt, its words
+`A line was typed after text in the prompt box and not entered: edit it in the terminal and press Enter`
+and its answer's `the line was typed after text in the prompt box and not entered: edit it in the terminal and press Enter`. A carriage return whose write began when its wait
 ran out keeps the session's turn until it is written (only then is the
 line entered and the startup watch over) or refused, which holds the
 turn the same way. Its last reading is made after everything else the
@@ -4677,7 +4681,7 @@ whose `message` is one of these:
 | member started | `status` | `<member> started` |
 | member joined | `status` | `<member> joined the run` (added mid-run) |
 | not ready | `status` | `<member> was not ready after 1m0s: typing its prompt anyway` |
-| prompt typed | `status` | `typed <member>'s prompt` |
+| prompt typed | `status` | `typed <member>'s prompt`, for a prompt entered; one typed and its Enter left out has its error alone (the rows below) |
 | trust question | `status` | `<member> asks "<question>": answer it with one of its choices ("<choice>", …) in the run page's chat or on <member>'s session page, or in its terminal; its prompt waits` when the session offers the question's choices (a startup dialog the catalog knows: the folder's trust, the agent's own update), else `<member> asks "<question>": answer it in <member>'s terminal; its prompt waits`; once for each question in one wait for the prompt (`; its handoffs wait` for a member resumed). One dialog is one line however many times the session reads it again in that wait (its screen drawn again, as when a page attaches the member's terminal): words noted in the wait are not noted again, and a reading whose words are the row the dialog is found by (its first choice, the heading not on the screen: `Update now (runs`) is not noted while a reading of its own words is noted or comes at the wait's next look; held at that look with only such a reading, the line is written once without them, `<member> asks a question of its agent's own: answer it …`. Another question in the wait, with other words, has its own line, and a later wait (a later start of the member) notes its questions anew |
 | prompt without its Enter | `error` | `typed <member>'s prompt without its Enter: <member> waits on a question; answer it, then press Enter in its terminal` |
 | Enter again | `status` | `pressed Enter again for <member>: it did not report taking its prompt within 3s` |
