@@ -239,12 +239,24 @@ func chatArgv(l *chatLaunch, conversation, hooks string, mcp bool) ([]string, ag
 	}
 	argv, err := agentproto.ClaudeArgs(agentproto.ClaudeLaunch{
 		Command: l.agent.Command, Protocol: l.agent.Protocol.Args, Conversation: conversation,
-		Model: l.model, Yolo: l.yolo, YoloArgs: yoloArgs, LaunchArgs: l.args, HooksDir: hooks, NoMCP: !mcp,
+		// The recipe's yolo arguments are read whatever the launch's yolo
+		// (agentproto's yoloRecipe), and passed for a yolo launch alone.
+		Model: l.model, Yolo: l.yolo, YoloArgs: recipeYolo(l.agent), LaunchArgs: l.args, HooksDir: hooks, NoMCP: !mcp,
 		// Conductor answers its permission prompts, its floor the one
 		// --settings (design 7).
 		PermissionHost: true,
 	})
 	return argv, agentproto.CodexResume{}, err
+}
+
+// recipeYolo is the catalog's yolo arguments of a, nil for none: what
+// agentproto.ClaudeArgs reads for every launch of a chat, and adds for a
+// yolo one alone.
+func recipeYolo(a catalog.Agent) []string {
+	if a.Yolo == nil {
+		return nil
+	}
+	return slices.Clone(a.Yolo.Args)
 }
 
 // chatArgsCheck is the refusal the chat's child's argv would meet for l's

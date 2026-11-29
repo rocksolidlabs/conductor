@@ -173,11 +173,59 @@ func freshStart(fresh []string, id string) error {
 	return nil
 }
 
+// yoloSkips are the arguments by which Claude Code's catalog entry turns its
+// permission questions off (the built-in's Yolo.Args), in each form its CLI
+// reference gives them: the one exemption from the chat's own flags in a
+// yolo recipe (yoloRecipe).
+var yoloSkips = [][]string{
+	{"--dangerously-skip-permissions"},
+	{"--permission-mode", "bypassPermissions"},
+	{"--permission-mode=bypassPermissions"},
+}
+
+// yoloRecipe holds a recipe's yolo arguments to what a chat takes: at most
+// one of yoloSkips, the one exemption, and every other word as any argument
+// that is not Conductor's (no added folder, no lone --, none of the chat's
+// own flags), so that a second permission flag, or the exemption twice, is
+// refused too.
+func yoloRecipe(args []string) error {
+	rest := make([]string, 0, len(args))
+	skipped := false
+	for i := 0; i < len(args); i++ {
+		n := 0
+		if !skipped {
+			for _, form := range yoloSkips {
+				if i+len(form) <= len(args) && slices.Equal(args[i:i+len(form)], form) {
+					n = len(form)
+					break
+				}
+			}
+		}
+		if n > 0 {
+			skipped = true
+			i += n - 1
+			continue
+		}
+		rest = append(rest, args[i])
+	}
+	switch {
+	case addedFolder(rest):
+		return ErrAddedFolder
+	case endsOptions(rest):
+		return ErrOptionsEnd
+	}
+	if f := ownFlag(rest); f != "" {
+		return &OwnFlagError{Flag: f}
+	}
+	return nil
+}
+
 // CheckChatRecipe says whether an agent of the catalog that declares Claude
 // Code's protocol can run as a chat by its recipes, as a save of it is
-// judged: its protocol's arguments hold none of the chat's own flags, and
-// its session recipe's fresh start, when it has one, is what a crew
-// member's chat takes (freshStart). Its command and a launch's arguments
+// judged: its protocol's arguments hold none of the chat's own flags, its
+// yolo arguments none beside the one that skips its permission questions
+// (yoloRecipe), and its session recipe's fresh start, when it has one, is
+// what a crew member's chat takes (freshStart). Its command and a launch's arguments
 // are a terminal's too, and judged at a chat's start alone. Any other
 // protocol: nil.
 func CheckChatRecipe(a catalog.Agent) error {
@@ -186,6 +234,15 @@ func CheckChatRecipe(a catalog.Agent) error {
 	}
 	if f := ownFlag(a.Protocol.Args); f != "" {
 		return fmt.Errorf("its protocol's args hold %s, which a chat sets itself or does not take", f)
+	}
+	if a.Yolo != nil {
+		var own *OwnFlagError
+		switch err := yoloRecipe(a.Yolo.Args); {
+		case errors.As(err, &own):
+			return fmt.Errorf("its yolo args hold %s beside the one argument that skips its permission questions, which a chat does not take", own.Flag)
+		case err != nil:
+			return fmt.Errorf("its yolo args: %w", err)
+		}
 	}
 	if a.Session != nil && len(a.Session.StartArgs) > 0 {
 		const probe = "00000000-0000-4000-8000-000000000000"
@@ -291,6 +348,9 @@ func ClaudeArgs(l ClaudeLaunch) ([]string, error) {
 		if err := freshStart(l.Fresh, l.Conversation); err != nil {
 			return nil, err
 		}
+	}
+	if err := yoloRecipe(l.YoloArgs); err != nil {
+		return nil, err
 	}
 	var argv []string
 	argv = append(argv, l.Command...)

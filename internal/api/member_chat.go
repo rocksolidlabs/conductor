@@ -83,7 +83,7 @@ func (s *Server) ChatCheck(ctx context.Context, agentID string, args []string) e
 		return &crew.TerminalReason{Words: memberNoPromptWords}
 	}
 	if _, err := agentproto.ClaudeArgs(agentproto.ClaudeLaunch{Command: a.Command, Protocol: a.Protocol.Args, Conversation: memberProbeConversation,
-		Fresh: catalog.Expand(a.Session.StartArgs, memberProbeConversation), Member: true, LaunchArgs: args,
+		Fresh: catalog.Expand(a.Session.StartArgs, memberProbeConversation), Member: true, LaunchArgs: args, YoloArgs: recipeYolo(a),
 		HooksDir: agents.HooksDir(s.cfg.DataDir), NoMCP: !s.cfg.MCP(), PermissionHost: true}); err != nil {
 		return memberReason(err)
 	}
@@ -189,13 +189,9 @@ func (s *Server) freshMemberStarts(local *session.Local, l *chatLaunch, resumeCh
 // new conversation in place of --resume.
 func memberChatArgv(fresh bool) func(l *chatLaunch, conversation, hooks string, mcp bool) ([]string, agentproto.CodexResume, error) {
 	return func(l *chatLaunch, conversation, hooks string, mcp bool) ([]string, agentproto.CodexResume, error) {
-		var yoloArgs []string
-		if l.yolo && l.agent.Yolo != nil {
-			yoloArgs = slices.Clone(l.agent.Yolo.Args)
-		}
 		cl := agentproto.ClaudeLaunch{
 			Command: l.agent.Command, Protocol: l.agent.Protocol.Args, Conversation: conversation,
-			Model: l.model, Yolo: l.yolo, YoloArgs: yoloArgs, LaunchArgs: l.args, HooksDir: hooks, NoMCP: !mcp,
+			Model: l.model, Yolo: l.yolo, YoloArgs: recipeYolo(l.agent), LaunchArgs: l.args, HooksDir: hooks, NoMCP: !mcp,
 			PermissionHost: true, Member: true,
 		}
 		if fresh && l.agent.Session != nil {

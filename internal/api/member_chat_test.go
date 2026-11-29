@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -252,5 +254,69 @@ func TestAKeyRefusedWhileMovingSaysSo(t *testing.T) {
 	until(t, "the moving words", func() bool { return sink.saw(session.MovingWords) })
 	if sink.saw("input could not be delivered") {
 		t.Fatal("said as input that could not be delivered")
+	}
+}
+
+// argsRefused says err is a member's check refusing its arguments (a check
+// may also refuse its agent's version, which these tests do not install).
+func argsRefused(err error) bool {
+	var r *crew.TerminalReason
+	return errors.As(err, &r) && strings.HasPrefix(r.Words, "its arguments hold")
+}
+
+// A recipe's yolo arguments are judged alike in every place a chat's
+// arguments are: its save, its clone, a member's check at its launch
+// (ChatCheck), the move's argv (memberChatArgv) and a person's chat's start
+// (chatArgv). The one exemption is the argument that skips its permission
+// questions, in each of its forms, once; a tool-server file, a second
+// permission flag, or the exemption twice, is refused in all of them.
+func TestYoloArgumentsAgreeInEveryPlace(t *testing.T) {
+	claude, ok := catalog.Default().Get("claude")
+	if !ok {
+		t.Fatal("no built-in Claude Code")
+	}
+	cases := []struct {
+		args    []string
+		refused bool
+	}{
+		{[]string{"--dangerously-skip-permissions"}, false},
+		{[]string{"--permission-mode=bypassPermissions"}, false},
+		{[]string{"--permission-mode", "bypassPermissions"}, false},
+		{[]string{"--dangerously-skip-permissions", "--mcp-config=/elsewhere.json"}, true},
+		{[]string{"--mcp-config", "/elsewhere.json"}, true},
+		{[]string{"--dangerously-skip-permissions", "--permission-mode=plan"}, true},
+		{[]string{"--dangerously-skip-permissions", "--dangerously-skip-permissions"}, true},
+		{[]string{"--permission-mode=bypassPermissions", "--dangerously-skip-permissions"}, true},
+	}
+	var agents []catalog.Agent
+	for i, c := range cases {
+		a := claude.Copy()
+		a.ID = fmt.Sprintf("yolo-%d", i)
+		a.Yolo = &catalog.Yolo{Args: c.args}
+		agents = append(agents, a)
+	}
+	e := newTestEnvAgents(t, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), agents)
+	id := "99999999-8888-4777-8666-555555555555"
+	for i, c := range cases {
+		a := agents[i]
+		body := map[string]any{"id": fmt.Sprintf("saved-%d", i), "name": fmt.Sprintf("Saved %d", i), "command": []string{"claude"}, "adapter": "claude",
+			"protocol": map[string]any{"name": agentproto.ClaudeStreamJSON}, "yolo": map[string]any{"args": c.args}}
+		resp, _ := e.do("POST", "/api/catalog", adminToken, body)
+		cloned, _ := e.clone("yolo-0", map[string]any{"id": fmt.Sprintf("clone-%d", i), "name": fmt.Sprintf("Clone %d", i), "command": []string{"claude"}, "yolo": map[string]any{"args": c.args}})
+		l := &chatLaunch{agent: a, yolo: true, gate: &chatGate{}}
+		_, _, moveErr := memberChatArgv(true)(l, id, "/data/hooks", true)
+		_, _, startErr := chatArgv(l, id, "/data/hooks", true)
+		places := map[string]bool{
+			"the save":         resp.StatusCode == http.StatusBadRequest,
+			"the clone":        cloned == http.StatusBadRequest,
+			"the launch check": argsRefused(e.srv.ChatCheck(t.Context(), a.ID, nil)),
+			"the move's argv":  moveErr != nil,
+			"the chat's start": startErr != nil,
+		}
+		for place, refused := range places {
+			if refused != c.refused {
+				t.Errorf("%q in %s: refused %v, want %v", c.args, place, refused, c.refused)
+			}
+		}
 	}
 }

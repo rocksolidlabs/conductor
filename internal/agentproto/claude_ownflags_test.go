@@ -3,6 +3,7 @@ package agentproto
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rocksolidlabs/conductor/internal/catalog"
@@ -137,5 +138,42 @@ func TestCheckChatRecipe(t *testing.T) {
 	}
 	if err := CheckChatRecipe(codex); err != nil {
 		t.Errorf("Codex: %v", err)
+	}
+}
+
+// A recipe's yolo arguments are read by the chat's own flags with one
+// exemption, the argument that skips its permission questions in each of
+// its forms, once; the chat's start and a save's check agree on each.
+func TestYoloArgumentsAgreeWithASave(t *testing.T) {
+	claude, ok := catalog.Default().Get("claude")
+	if !ok {
+		t.Fatal("no built-in Claude Code")
+	}
+	id := "99999999-8888-4777-8666-555555555555"
+	for args, refused := range map[string][]string{
+		"": {"--dangerously-skip-permissions"}, " ": {"--permission-mode=bypassPermissions"}, "  ": {"--permission-mode", "bypassPermissions"},
+		"--mcp-config":                    {"--dangerously-skip-permissions", "--mcp-config=/elsewhere.json"},
+		"--permission-mode":               {"--dangerously-skip-permissions", "--permission-mode=plan"},
+		"--dangerously-skip-permissions":  {"--dangerously-skip-permissions", "--dangerously-skip-permissions"},
+		"--dangerously-skip-permissions ": {"--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"},
+	} {
+		want := strings.TrimSpace(args)
+		_, err := ClaudeArgs(ClaudeLaunch{Command: []string{"claude"}, Conversation: id, HooksDir: "/data/hooks", Yolo: true, YoloArgs: refused})
+		var own *OwnFlagError
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("%q refused at the start: %v", refused, err)
+		case want != "" && (!errors.As(err, &own) || own.Flag != want):
+			t.Errorf("%q at the start: %v, want %s", refused, err, want)
+		}
+		a := claude.Copy()
+		a.Yolo = &catalog.Yolo{Args: refused}
+		if saved := CheckChatRecipe(a); (saved != nil) != (want != "") {
+			t.Errorf("%q at a save: %v", refused, saved)
+		}
+		// Read for a launch that is not yolo too, as a save reads it.
+		if _, err := ClaudeArgs(ClaudeLaunch{Command: []string{"claude"}, Conversation: id, HooksDir: "/data/hooks", YoloArgs: refused}); (err != nil) != (want != "") {
+			t.Errorf("%q at a launch that is not yolo: %v", refused, err)
+		}
 	}
 }
