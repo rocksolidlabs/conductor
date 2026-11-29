@@ -169,3 +169,26 @@ func TestAPromptTypedWithoutItsEnterIsSaidByItsErrorAlone(t *testing.T) {
 		})
 	}
 }
+
+// TestAMembersReportedTurnRetiresItsReason: the member's prompt typed after
+// a "/" in its box and its Enter left out; no person's Enter, but its agent
+// reports a turn begun (the line, or what a person made of it, was taken):
+// the session's hold ends and the member's reason is retired.
+func TestAMembersReportedTurnRetiresItsReason(t *testing.T) {
+	e, fl, _, _ := boxEngine(t, func(p *sessiontest.FakeProc, l *session.Local, sub *session.Subscription) {
+		drawn(t, p, l, claudeBox("/", 4, false), " /")
+	})
+	fl.echoWait = 30 * time.Second
+	run, err := e.Launch(t.Context(), testCrew(immediate("lead", "Plan it.")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, p := fl.member("lead")
+	text := readWrite(t, p)
+	drawn(t, p, l, claudeBox("/"+text, 4+len([]rune(text)), false), "Plan it.")
+	waitLogged(t, e, run.ID, TextBeforeWords("lead"), 1, 10*time.Second)
+	waitTrue(t, "the member's reason", func() bool { return memberState(t, e, run.ID, "lead").TextBefore })
+	l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
+	waitTrue(t, "the hold ended", func() bool { return !l.EditHeld() })
+	waitTrue(t, "the member's reason retired", func() bool { return !memberState(t, e, run.ID, "lead").TextBefore })
+}
