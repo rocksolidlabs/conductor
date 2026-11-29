@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { renderMarkdown } from '../utils/markdown'
 import type { TranscriptEntry, TranscriptReply, TranscriptRequest } from '../utils/protocol'
-import { atChatEnd, CHAT_END_SLACK, chatBlocks, readPart, stepsLine } from '../utils/transcript'
+import { atChatEnd, CHAT_END_SLACK, chatBlocks, permissionFoot, readPart, stepsLine } from '../utils/transcript'
 
 // A session run as a chat (docs/plans/chat-or-terminal.md, design 11). The app's vitest mounts no component: the rules are the
 // functions ChatView.vue and ToolStepRow.vue draw from, and their source is checked for the bindings that draw them; what a browser
@@ -12,6 +12,10 @@ const view = readFileSync(new URL('./ChatView.vue', import.meta.url), 'utf8')
 const row = readFileSync(new URL('./ToolStepRow.vue', import.meta.url), 'utf8')
 const diff = readFileSync(new URL('./InlineDiff.vue', import.meta.url), 'utf8')
 const words = readFileSync(new URL('./ChatWords.vue', import.meta.url), 'utf8')
+const question = readFileSync(new URL('./PermissionQuestion.vue', import.meta.url), 'utf8')
+const terminal = readFileSync(new URL('./TerminalView.vue', import.meta.url), 'utf8')
+const tile = readFileSync(new URL('./SessionTile.vue', import.meta.url), 'utf8')
+const wall = readFileSync(new URL('./RunWall.vue', import.meta.url), 'utf8')
 const template = (src: string) => src.slice(src.indexOf('<template>'))
 const at = '2026-11-25T12:00:00.000Z'
 const tool = (seq: number): TranscriptEntry => ({ seq, mark: seq, rev: 1, at, kind: 'tool', turn: 1, tool: 'Bash', summary: `step ${seq}`, status: 'ok', durationMs: 1234, outputBytes: 9, ref: `toolu_${seq}`, inputSha256: 'a'.repeat(64) })
@@ -122,14 +126,15 @@ describe('the chat', () => {
 
   it("drawsATileReadOnly: a chat's tile is the end of the conversation, with no box, no Stop and no answer, always at its end", () => {
     expect(view).toContain("const controls = computed(() => !props.tile && !props.readOnly && conn.role.value === 'control')")
-    expect(view).toContain('const canAnswer = computed(() => !props.tile && !props.readOnly')
+    // A tile never answers (permissionFoot: a tile's foot is never buttons).
+    expect(view).toContain("const canAnswer = computed(() => foot.value === 'buttons')")
+    expect(permissionFoot({ tile: true, readOnly: false, answerer: true })).not.toBe('buttons')
     expect(view).toContain('if (el && !props.tile && !atChatEnd(el)) return')
     expect(view).toContain(':inert="tile || undefined"')
     expect(view).toContain(':data-chat-tile="tile ? \'\' : undefined"')
     // The box is the controls' alone, and the Stop is the box's.
     expect(template(view)).toMatch(/<ChatComposer\s+v-if="controls"/)
-    const terminal = readFileSync(new URL('./TerminalView.vue', import.meta.url), 'utf8')
-    expect(terminal).toContain('<ChatView v-else-if="chatShown" tile :connection="conn" read-only class="absolute inset-0 z-10" />')
+    expect(terminal).toContain('<ChatView v-else-if="chatShown" tile :connection="conn" read-only :operator="operator" class="absolute inset-0 z-10" />')
     expect(terminal).not.toContain('Runs as a chat.')
   })
 
@@ -156,6 +161,24 @@ describe('the chat', () => {
     expect(view).toContain('const typedAnswers = useTypedAnswers()')
     expect(view).toContain('const answered = (p: TranscriptEntry) => answerOf(p, typedAnswers.of)')
     expect(view).not.toContain('ownAnswer')
+  })
+
+  it("leavesTheOperatorsTileWithoutTheCannotAnswerLine: a tile of the operator's page is answered where it opens; a link's viewer is told", () => {
+    // The two viewers of a member's request on a tile: the operator's own page (the run's, the Yard: its connection the operator's), and a link's.
+    expect(permissionFoot({ tile: true, readOnly: true, answerer: true })).toBe('elsewhere')
+    expect(permissionFoot({ tile: true, readOnly: true, answerer: false })).toBe('operator-only')
+    // On a session's page: the operator answers with the buttons; a link's viewer, or a read-only view, is told who answers.
+    expect(permissionFoot({ tile: false, readOnly: false, answerer: true })).toBe('buttons')
+    expect(permissionFoot({ tile: false, readOnly: false, answerer: false })).toBe('operator-only')
+    expect(permissionFoot({ tile: false, readOnly: true, answerer: true })).toBe('operator-only')
+    // The fact is the connection's own (its chat welcome's `permissionAnswer`), else the page's word (`operator`, the workbench's token).
+    expect(view).toContain('const answerer = computed(() => (chatWelcome.value ? !!conn.welcome.value?.permissionAnswer : props.operator))')
+    expect(view).toContain(':answers-elsewhere="answersElsewhere"')
+    expect(question).toContain('<p v-else-if="!answersElsewhere" class="text-xs text-muted" data-permission-operator-only>Only the person who runs this server can answer.</p>')
+    // The tiles of the workbench's pages carry the word; a link's page draws none of them.
+    expect(terminal).toContain('<ChatView v-else-if="chatShown" tile :connection="conn" read-only :operator="operator" class="absolute inset-0 z-10" />')
+    expect(tile).toContain(':operator="!!props.operator"')
+    expect(wall).toContain(':operator="props.operator"')
   })
 
   it("signsEveryMessageAsText: each message's line says who wrote it (promptSigner), in the chat and on its tile, interpolated, never markup", () => {

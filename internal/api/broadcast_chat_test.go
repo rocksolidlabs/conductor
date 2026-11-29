@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rocksolidlabs/conductor/ext"
 	"github.com/rocksolidlabs/conductor/internal/crew"
 	"github.com/rocksolidlabs/conductor/internal/session"
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
@@ -97,5 +98,43 @@ func TestBroadcastToAChatInATurnSkipsItForItsTurnAndAskingForItsQuestion(t *test
 	}
 	if n := len(f2.Sent()); n != 0 {
 		t.Fatalf("written %d times into a question", n)
+	}
+}
+
+// A person's words through a provider's submission and through the message
+// bar, whose name is only format characters, are signed by a guest's name
+// with byPerson, never with no name (#1171).
+func TestAPersonsLineWithAFormatOnlyNameIsAGuestsThroughAProviderAndTheBar(t *testing.T) {
+	e := newTestEnv(t, nil)
+	id, l, f := chatSession(t, e)
+	if _, err, _ := e.srv.submitTo(context.Background(), l, ext.SubmitRequest{Session: id, Text: "go on", By: ext.Principal{Subject: "u-1", Name: "\u00ad\u202e\u2066"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "the provider's line written", func() bool { return len(f.Sent()) == 1 })
+	f.Accepted(f.Sent()[0].Ref)
+	// Its turn ends: the chat takes the next line.
+	f.TurnStarted("")
+	f.TurnEnded("done", session.Usage{})
+	run := crew.Run{ID: "run-chat", Members: []crew.MemberState{{Name: "lead", Status: crew.MemberRunning, SessionID: id}}}
+	got := make(chan string, 1)
+	go func() { got <- e.srv.broadcastTo(bounded(t), run, "lead", "and the notes", "\u00ad\u202e\u2066") }()
+	until(t, "the bar's line written", func() bool { return len(f.Sent()) == 2 })
+	f.Accepted(f.Sent()[1].Ref)
+	if r := <-got; r != "" {
+		t.Fatalf("the bar's line: %q", r)
+	}
+	es, _ := l.Transcript(0, session.MaxTranscriptPage)
+	var n int
+	for _, en := range es {
+		if en.Kind != session.EntryPrompt {
+			continue
+		}
+		n++
+		if en.By != "conductor" || en.ByName != session.GuestName || !en.ByPerson {
+			t.Fatalf("a person's line with a format-only name: %+v", en)
+		}
+	}
+	if n != 2 {
+		t.Fatalf("%d prompts", n)
 	}
 }

@@ -223,15 +223,18 @@ type Attention struct {
 // copy keeps it through a done as the host's session does.
 func (a Attention) Asked() bool { return a.ask }
 
+// GuestName is the name of a person whose name leaves nothing once cleaned.
+const GuestName = "guest"
+
 // CleanName normalises a display name from a client: its invisible format
 // characters dropped (nameWords), oneLine at proto.MaxNameLen runes (control
-// characters dropped, surrounding space trimmed), and "guest" when nothing
+// characters dropped, surrounding space trimmed), and GuestName when nothing
 // is left.
 func CleanName(s string) string {
 	if out := oneLine(nameWords(s), proto.MaxNameLen); out != "" {
 		return out
 	}
-	return "guest"
+	return GuestName
 }
 
 // nameWords drops from a name the invisible format characters (Unicode's

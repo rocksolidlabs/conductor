@@ -20,6 +20,8 @@ const props = defineProps<{
   receiving?: boolean
   /** Resume (or Relaunch) is drawn with its word, not as an icon alone. */
   resumeWord?: boolean
+  /** The page's transport is made with the workbench token (the Yard's, a run's page): the operator's own, for a chat's tile. */
+  operator?: boolean
 }>()
 
 const emit = defineEmits<{ select: []; digit: [n: number] }>()
@@ -83,7 +85,7 @@ const label = computed(() => (ask.value ? `${props.session.name} ${markedByPerso
         </UTooltip>
       </div>
       <div class="flex-1 min-h-0" data-tile-terminal>
-        <TerminalView :create-transport="props.createTransport" fit="tile" compact :auto-focus="false" :font-size="TILE_FONT_SIZE" :scrollback="TILE_SCROLLBACK" />
+        <TerminalView :create-transport="props.createTransport" fit="tile" compact :operator="!!props.operator" :auto-focus="false" :font-size="TILE_FONT_SIZE" :scrollback="TILE_SCROLLBACK" />
       </div>
       <!-- The page's own answer to the tile's question (a run's tile: the question whole and its choices), between the terminal and
            the foot: at most half the tile, scrolling inside past that. -->

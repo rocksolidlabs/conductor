@@ -28,6 +28,20 @@ func promptEntries(t *testing.T, l *session.Local) []session.TranscriptEntry {
 // "crew" too (a task's line, a managed run's message from another member)
 // and the operator's request for more information, do not.
 func TestADecisionsAnswerSaysItsNameIsAPersons(t *testing.T) {
+	decisionAnswerSigned(t, "crew", "crew")
+}
+
+// A decision's answer by a person whose name is only format characters is
+// a guest's, with byPerson, never byPerson with no name (#1171).
+func TestADecisionsAnswerWithAFormatOnlyNameIsAGuests(t *testing.T) {
+	decisionAnswerSigned(t, "\u00ad\u202e\u2066", session.GuestName)
+}
+
+// decisionAnswerSigned answers a decision of a Chat run's member by byName
+// and checks the answer's entry says a person's words, signed want, and the
+// run's own lines no person.
+func decisionAnswerSigned(t *testing.T, byName, want string) {
+	t.Helper()
 	dir := newRepo(t)
 	e, fl, ld := decisionEngine(t)
 	run := launchManaged(t, e, chatCrew(dir, work("build", "lead"), work("docs", "writer")))
@@ -44,7 +58,7 @@ func TestADecisionsAnswerSaysItsNameIsAPersons(t *testing.T) {
 	turn(t, lead, sentWith(t, lead, 2, "the docs are in"))
 	d := ask(t, e, b.Attempt.SessionID, approval("q1", "Merge it?"))
 	mirrorOf(t, leadLocal, d.ID)
-	answer(t, e, d.ID, Response{ResponseID: "r1", Choice: choice(0), ExpectedRev: 1, ByName: "crew"})
+	answer(t, e, d.ID, Response{ResponseID: "r1", Choice: choice(0), ExpectedRev: 1, ByName: byName})
 	decisionWhen(t, ld, d.ID, "applied", inState(ledger.DecisionApplied))
 	turnEnds(t, lead, "done")
 	// The answer's entry: the one prompt that is neither the task's line,
@@ -67,7 +81,7 @@ func TestADecisionsAnswerSaysItsNameIsAPersons(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if answered.By != "conductor" || answered.ByName != "crew" || !answered.ByPerson {
+	if answered.By != "conductor" || answered.ByName != want || !answered.ByPerson {
 		t.Fatalf("the answer's entry %+v", answered)
 	}
 	for _, p := range promptEntries(t, leadLocal) {

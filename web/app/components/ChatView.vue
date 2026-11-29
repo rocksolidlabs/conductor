@@ -2,7 +2,7 @@
 import type { SessionConnection } from '~/composables/useSessionConnection'
 import type { PermissionAnswer, TranscriptEntry, TranscriptPartName, TranscriptRequest } from '~/utils/protocol'
 import { ReplyError, type ReplyTaken } from '~/utils/reply'
-import { answerOf, atChatEnd, chatBlocks, limitReads, OWN_ANSWER_LINE, promptLine, promptSigner, promptText, readPart, stepsLine, type ChatTurn } from '~/utils/transcript'
+import { answerOf, atChatEnd, chatBlocks, limitReads, OWN_ANSWER_LINE, permissionFoot, promptLine, promptSigner, promptText, readPart, stepsLine, type ChatTurn } from '~/utils/transcript'
 import { MAX_TRANSCRIPT_IN_FLIGHT } from '~/utils/protocol'
 import { plainWords } from '~/utils/permissionInput'
 import { fromFolder } from '~/utils/chatBoxMenu'
@@ -66,7 +66,12 @@ const running = computed(() => blocks.value.some((b) => b.kind === 'turn' && b.r
 const controls = computed(() => !props.tile && !props.readOnly && conn.role.value === 'control')
 /** The chat's own welcome says both; after a move on this connection the page's word stands in for it. */
 const chatWelcome = computed(() => conn.welcome.value?.way === 'protocol')
-const canAnswer = computed(() => !props.tile && !props.readOnly && (chatWelcome.value ? !!conn.welcome.value?.permissionAnswer : props.operator))
+/** This page's connection is the operator's own: the chat's welcome says so, or, after a move on it, the page's word. */
+const answerer = computed(() => (chatWelcome.value ? !!conn.welcome.value?.permissionAnswer : props.operator))
+const foot = computed(() => permissionFoot({ tile: props.tile, readOnly: props.readOnly, answerer: answerer.value }))
+const canAnswer = computed(() => foot.value === 'buttons')
+/** A tile of the operator's own page: its request is answered where the tile opens, and the card says nothing of who cannot answer. */
+const answersElsewhere = computed(() => foot.value === 'elsewhere')
 const verbatim = computed<boolean | undefined>(() => (chatWelcome.value ? !!conn.welcome.value?.verbatim : props.verbatim))
 const opened = ref(new Set<string>())
 const said = ref('')
@@ -325,7 +330,7 @@ watch(
               <!-- The agent's words, each block rendered by its own component, again only when its text changed. -->
               <ChatWords v-if="it.kind === 'text'" :text="it.text" />
               <InlineDiff v-else-if="it.kind === 'file'" :entry="it.entry" :read="read" :can-open="!readOnly && opensChanges" @open-diff="emit('openDiff', $event)" />
-              <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :read="read" :answer="answer" :epoch="epoch" />
+              <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read="read" :answer="answer" :epoch="epoch" />
             </template>
             <p v-if="b.outcome === 'interrupted'" class="text-xs text-muted" data-chat-turn-stopped>The turn was stopped.</p>
           </section>
