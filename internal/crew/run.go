@@ -606,6 +606,9 @@ type Engine struct {
 	// stopJoined, when set, runs as a Stop begins to wait for another
 	// Stop ending the same finished run: a test counts it there.
 	stopJoined func(runID string)
+	// stopSession, when set, stops a run's session in place of its own
+	// Stop (stopSessions): a test fails a stop there.
+	stopSession func(ctx context.Context, l *session.Local) error
 	// afterVisit, when set, is called by withdraw for each task it visits,
 	// under e.mu: a test counts the visits.
 	afterVisit func(taskID string)
@@ -2554,7 +2557,9 @@ func (e *Engine) Stop(ctx context.Context, runID string) error {
 		e.mu.Lock()
 		if done := r.ending; done != nil {
 			// Another Stop is ending the finished run: this one waits for
-			// it, and goes on from what it left.
+			// its mark to go, then ends the run itself by the path it is on
+			// then, on its own context, and says what it saw done (a
+			// session the other could not stop is tried again).
 			e.mu.Unlock()
 			if f := e.stopJoined; f != nil {
 				f(r.id)
@@ -2563,12 +2568,6 @@ func (e *Engine) Stop(ctx context.Context, runID string) error {
 			case <-done:
 			case <-ctx.Done():
 				return ctx.Err()
-			}
-			e.mu.Lock()
-			finished := r.managed && r.outcome != "" && r.outcomeCommitted() && !r.stopping && r.stoppedAt == nil
-			e.mu.Unlock()
-			if finished {
-				return nil
 			}
 			continue
 		}
@@ -2702,7 +2701,11 @@ func (e *Engine) stopSessions(ctx context.Context, ids []string, svcs []*treeSer
 		if !ok {
 			continue
 		}
-		wg.Go(func() { errs[i] = l.Stop(ctx) })
+		stop := l.Stop
+		if f := e.stopSession; f != nil {
+			stop = func(ctx context.Context) error { return f(ctx, l) }
+		}
+		wg.Go(func() { errs[i] = stop(ctx) })
 	}
 	for _, ts := range svcs {
 		wg.Go(func() { e.stopService(ctx, ts) })
