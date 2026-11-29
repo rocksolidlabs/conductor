@@ -490,9 +490,9 @@ func (e *Engine) promptChat(ctx context.Context, r *run, m *member, local *sessi
 	}
 	sent := make(chan chatSent, 1)
 	id := local.Info().ID
-	// What its agent reports of its turns is kept from now on, before the
-	// prompt is handed over, until the prompt is known taken
-	// (promptwatch.go); the watch ends with the prompt unless taken.
+	// The prompt's own turn is watched from before the prompt is handed
+	// over until the prompt is known taken (promptwatch.go); the watch
+	// ends with the prompt unless taken.
 	e.mu.Lock()
 	var a *attempt
 	if sm, ok := e.bySession.Load(id); ok {
@@ -507,7 +507,11 @@ func (e *Engine) promptChat(ctx context.Context, r *run, m *member, local *sessi
 		}
 		e.mu.Unlock()
 	}()
-	_, err = local.Submit(ctx, session.Submission{Text: text, ByName: typedBy, RunDelivered: r.delivers(), Finished: func(res session.SubmitResult, err error) {
+	_, err = local.Submit(ctx, session.Submission{Text: text, ByName: typedBy, RunDelivered: r.delivers(), Turn: func(ended bool, kind string) {
+		// The prompt's own turn, as the session tells it: what the watch
+		// counts.
+		e.lineTurn(r, m, w, ended, kind)
+	}, Finished: func(res session.SubmitResult, err error) {
 		if res.Entered {
 			// Taken by its agent: marked here, as the acknowledgement is
 			// told and before the chat's next event.
@@ -557,7 +561,7 @@ func (e *Engine) promptChat(ctx context.Context, r *run, m *member, local *sessi
 		r.note(session.ActivityError, "sent %s's prompt, and its agent did not confirm taking it: it is never sent again; look at its chat", name)
 		took := make(chan struct{})
 		if w.worked {
-			// Its agent reported a turn before the word: taken already.
+			// Its own turn began before the word: taken already.
 			close(took)
 		} else {
 			w.took = took

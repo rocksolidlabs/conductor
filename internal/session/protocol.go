@@ -213,6 +213,9 @@ type protocolWay struct {
 	queue       []*queuedMessage
 	sending     bool
 	unconfirmed []*queuedMessage
+	// ownTurns are the written lines whose Submission.Turn waits for their
+	// turn's end, at most maxOwnTurns, oldest first.
+	ownTurns []*queuedMessage
 	// kick wakes the sender.
 	kick chan struct{}
 
@@ -278,6 +281,11 @@ type queuedMessage struct {
 	state string
 	// told says its Finished has been called.
 	told bool
+	// turn is the agent's turn the line went into (Submission.Turn): set
+	// as it is written, and moved to the one under way when the agent
+	// names the line it took; turnBegun says that turn's start was told.
+	turn      uint32
+	turnBegun bool
 }
 
 type openTool struct {
@@ -621,6 +629,16 @@ func (s *Local) sendNext(p *protocolWay) bool {
 		s.mu.Unlock()
 		s.sendApplied(out)
 		return true
+	}
+	if q.sub.Turn != nil {
+		// Its turn is the next: none runs while a line is written.
+		if q.state != PromptAccepted {
+			q.turn = p.turns + 1
+		}
+		p.ownTurns = append(p.ownTurns, q)
+		if len(p.ownTurns) > maxOwnTurns {
+			p.ownTurns = p.ownTurns[1:]
+		}
 	}
 	if q.state != PromptAccepted && p.inflight == q {
 		q.state = PromptWritten
@@ -1078,7 +1096,7 @@ func (s *Local) endProtocolLocked() func() {
 	if p.inflight != nil {
 		pending = append(pending, p.inflight)
 	}
-	p.queue, p.inflight = nil, nil
+	p.queue, p.inflight, p.ownTurns = nil, nil, nil
 	for _, q := range pending {
 		if q.timer != nil {
 			q.timer.Stop()
@@ -1154,6 +1172,50 @@ type verdictReply struct {
 	d   Protocol
 	ref string
 	v   Verdict
+}
+
+// maxOwnTurns bounds the written lines that wait for their turn's end
+// (protocolWay.ownTurns).
+const maxOwnTurns = 16
+
+// tookInLocked moves q's turn to the one that took it, the agent having
+// named it: the one under way, else the next. The caller holds s.mu.
+func (p *protocolWay) tookInLocked(q *queuedMessage) {
+	if q.sub.Turn == nil {
+		return
+	}
+	q.turn = p.turns + 1
+	if p.inTurn {
+		q.turn = p.turns
+	}
+}
+
+// ownTurnsLocked tells the written lines whose turn (Submission.Turn) it
+// is that turn p.turns began (ended false) or ended with kind: a line whose
+// turn is this one is told its start, and at an end every line whose turn
+// is this one or one before it (a turn whose start the agent did not
+// tell) is told its end, its start first, and is done with. The caller
+// holds s.mu.
+func (p *protocolWay) ownTurnsLocked(ended bool, kind string, out *applied) {
+	kept := p.ownTurns[:0]
+	for _, q := range p.ownTurns {
+		f := q.sub.Turn
+		switch {
+		case !ended && q.turn == p.turns && !q.turnBegun:
+			q.turnBegun = true
+			out.finished = append(out.finished, func() { f(false, "") })
+		case ended && q.turn != 0 && q.turn <= p.turns:
+			if !q.turnBegun {
+				q.turnBegun = true
+				out.finished = append(out.finished, func() { f(false, "") })
+			}
+			out.finished = append(out.finished, func() { f(true, kind) })
+			continue
+		}
+		kept = append(kept, q)
+	}
+	clear(p.ownTurns[len(kept):])
+	p.ownTurns = kept
 }
 
 // finish tells q's Finished res and err, once.
@@ -1364,6 +1426,7 @@ func (s *Local) endTurnLocked(p *protocolWay, outcome string, u Usage, out *appl
 		kind = KindInterrupted
 	}
 	out.attn = &attnChange{state: AttentionDone, message: message, kind: kind}
+	p.ownTurnsLocked(true, kind, out)
 	p.inTurn, p.accepted, p.ended = false, false, true
 	if s.info.AgentSession != nil {
 		out.conv, out.resumed = s.info.AgentSession.ID, true
@@ -1500,6 +1563,9 @@ func (e protocolEvents) accepted(ref string, named bool) {
 		p.inflight, p.accepted = nil, true
 		q.state = PromptAccepted
 		s.reviseLocked(q.seq, func(e *TranscriptEntry) { e.State = PromptAccepted }, &out)
+		if named {
+			p.tookInLocked(q)
+		}
 		out.finish(q, SubmitResult{Entered: true}, nil)
 	default:
 		// An acknowledgement after AcceptWait: the message was taken, and
@@ -1509,6 +1575,9 @@ func (e protocolEvents) accepted(ref string, named bool) {
 				p.unconfirmed = append(p.unconfirmed[:i], p.unconfirmed[i+1:]...)
 				p.accepted = true
 				s.reviseLocked(u.seq, func(e *TranscriptEntry) { e.State = PromptAccepted }, &out)
+				if named {
+					p.tookInLocked(u)
+				}
 				break
 			}
 		}
@@ -1529,6 +1598,7 @@ func (e protocolEvents) TurnStarted(string) {
 		p.turnAt = s.now()
 		s.addEntryLocked(TranscriptEntry{Kind: EntryTurn, Turn: p.turns, Phase: "start"}, &out)
 		out.attn = &attnChange{state: AttentionWorking}
+		p.ownTurnsLocked(false, "", &out)
 	}
 	s.mu.Unlock()
 	s.sendApplied(out)

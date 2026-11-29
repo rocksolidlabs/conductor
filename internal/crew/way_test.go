@@ -834,3 +834,214 @@ func TestEveryPermissionQuestionHasItsLogWords(t *testing.T) {
 		t.Errorf("a skill's question: %q", permissionAsks["Run a skill?"])
 	}
 }
+
+// personFirst has the first chat prompt of a run's member go in behind a
+// person's line: as the prompt's wait for the chat's readiness returns, a
+// person's line is written into the chat, taken, and its turn begun, so
+// that the engine's prompt queues behind it. It returns the person's
+// line's message once it is on its way.
+func personFirst(t *testing.T, e *Engine, fl *fakeLauncher) <-chan session.Message {
+	t.Helper()
+	ready := e.await
+	var once sync.Once
+	line := make(chan session.Message, 1)
+	e.await = func(ctx context.Context, l *session.Local, held func(string)) error {
+		err := ready(ctx, l, held)
+		if err != nil || !inChat(l) {
+			return err
+		}
+		once.Do(func() {
+			fl.mu.Lock()
+			var fp *sessiontest.FakeProtocol
+			for _, p := range fl.protos {
+				fp = p
+			}
+			fl.mu.Unlock()
+			if fp == nil {
+				return
+			}
+			if _, err := l.Submit(ctx, session.Submission{Text: "a person's line", ByName: "Grace"}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
+				return
+			}
+			wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			if !fp.Await(wctx, func(calls []string) bool { return sessiontest.Count(calls, "send") >= 1 }) {
+				return
+			}
+			m := fp.Sent()[0]
+			if fp.Accepted(m.Ref) && fp.TurnStarted("") {
+				line <- m
+			}
+		})
+		return nil
+	}
+	return line
+}
+
+// A chat prompt counts its own turn alone. A person's line written into the
+// member's chat before the engine's prompt, its turn under way as the
+// prompt is queued behind it, ends its turn: nobody who waits on the
+// prompt starts and no reminder comes. The prompt is then written, taken
+// (or left unconfirmed at the bound) and its turn ends: the members after
+// it start, once, and a managed attempt is reminded, once. Each through the
+// prompt's waiter held at its seam, and with no sleep.
+func TestAPromptCountsItsOwnTurnAlone(t *testing.T) {
+	for _, unconfirmed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("a legacy run, unconfirmed %v", unconfirmed), func(t *testing.T) {
+			e, fl := readyEngine(t)
+			if unconfirmed {
+				fl.acceptWait = time.Millisecond
+			}
+			line := personFirst(t, e, fl)
+			held, release := heldWaiter(t, e)
+			c := testCrew(immediate("lead", "Plan it."), after("tests", "Test it.", "lead"))
+			c.Way = WayChat
+			run, err := e.Launch(t.Context(), c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fp, _ := chatOf(t, fl, "lead")
+			select {
+			case <-line:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the person's line was not written")
+			}
+			within(t, "the prompt's waiter at its seam", held)
+			// The person's line's turn ends; the prompt is written after it.
+			if !fp.TurnEnded("done", session.Usage{}) {
+				t.Fatal("the chat's output ended")
+			}
+			prompt := sent(t, fp, 2)[1]
+			release()
+			testsStarted := func() int {
+				fl.mu.Lock()
+				defer fl.mu.Unlock()
+				n := 0
+				for _, c := range fl.calls {
+					if c.name == "tests" {
+						n++
+					}
+				}
+				return n
+			}
+			// Reserved under the engine's lock as it is let start: still
+			// pending is not let start.
+			pending := func() bool {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				return e.runs[run.ID].member("tests").state.Status == MemberPending
+			}
+			if n := testsStarted(); n != 0 || !pending() {
+				t.Fatalf("tests let start on another line's turn (%d launches)", n)
+			}
+			if !unconfirmed && !fp.Accepted(prompt.Ref) {
+				t.Fatal("the chat's output ended")
+			}
+			if !fp.TurnStarted("") {
+				t.Fatal("the chat's output ended")
+			}
+			// The prompt is taken (its word, or its own turn's start): what
+			// was kept is taken with it.
+			taken := "sent lead's prompt"
+			if unconfirmed {
+				taken = "lead's agent works on its prompt"
+			}
+			waitLogged(t, e, run.ID, taken, 1, 10*time.Second)
+			if n := testsStarted(); n != 0 || !pending() {
+				t.Fatalf("tests let start before the prompt's turn ended (%d launches)", n)
+			}
+			if !fp.TurnEnded("done", session.Usage{}) {
+				t.Fatal("the chat's output ended")
+			}
+			waitTrue(t, "tests started after lead's prompt's turn", func() bool { return testsStarted() == 1 })
+			// A later turn of lead's starts no one again.
+			if !fp.TurnStarted("") || !fp.TurnEnded("done", session.Usage{}) {
+				t.Fatal("the chat's output ended")
+			}
+			if n := testsStarted(); n != 1 {
+				t.Fatalf("tests started %d times", n)
+			}
+			stopRun(t, e, run.ID)
+		})
+		t.Run(fmt.Sprintf("a managed attempt, unconfirmed %v", unconfirmed), func(t *testing.T) {
+			dir := newRepo(t)
+			e, fl, l := managedEngine(t)
+			if unconfirmed {
+				fl.acceptWait = time.Millisecond
+			}
+			line := personFirst(t, e, fl)
+			held, release := heldWaiter(t, e)
+			run := launchManaged(t, e, chatCrew(dir, work("build", "lead")))
+			fp, local := chatOf(t, fl, attemptName("lead", "build", 1))
+			select {
+			case <-line:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the person's line was not written")
+			}
+			within(t, "the prompt's waiter at its seam", held)
+			if !fp.TurnEnded("done", session.Usage{}) {
+				t.Fatal("the chat's output ended")
+			}
+			prompt := sent(t, fp, 2)[1]
+			release()
+			if !unconfirmed && !fp.Accepted(prompt.Ref) {
+				t.Fatal("the chat's output ended")
+			}
+			if !fp.TurnStarted("") {
+				t.Fatal("the chat's output ended")
+			}
+			l.attemptRowIn(t, run.ID, "build", 1, ledger.AttemptRunning)
+			// The attempt marked running takes what its watch kept.
+			waitTrue(t, "the prompt's watch taken", func() bool {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				return e.runs[run.ID].member("lead").watch == nil
+			})
+			reminded := func() bool {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				for _, tk := range e.runs[run.ID].tasks {
+					for _, a := range tk.attempts {
+						if a.reminded {
+							return true
+						}
+					}
+				}
+				return false
+			}
+			if reminded() {
+				t.Fatal("reminded for the person's line's turn")
+			}
+			if !fp.TurnEnded("done", session.Usage{}) {
+				t.Fatal("the chat's output ended")
+			}
+			got := sent(t, fp, 3)
+			if !strings.Contains(got[2].Text, "a done does not finish task") {
+				t.Fatalf("after the prompt's turn the chat was sent %+v", got)
+			}
+			if n := len(fp.Sent()); n != 3 {
+				t.Fatalf("sent %d messages", n)
+			}
+			// The reminder was asked for after the prompt's own turn ended,
+			// never on the person's line's turn: its entry comes after that
+			// turn's end in the chat.
+			entries, err := local.Transcript(0, 1000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			end, asked := uint64(0), uint64(0)
+			for _, en := range entries {
+				switch {
+				case en.Kind == session.EntryTurn && en.Phase == "end" && en.Turn == 2:
+					end = en.Seq
+				case strings.Contains(en.Text, "a done does not finish task"):
+					asked = en.Seq
+				}
+			}
+			if end == 0 || asked == 0 || asked < end {
+				t.Fatalf("the prompt's turn ended at %d, the reminder asked at %d", end, asked)
+			}
+			stopRun(t, e, run.ID)
+		})
+	}
+}

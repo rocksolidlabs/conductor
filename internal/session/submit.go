@@ -184,6 +184,15 @@ type Submission struct {
 	// result (Entered, or typed without its Enter) and the error that
 	// ended it, if any.
 	Finished func(SubmitResult, error)
+	// Turn, when set, is told of the agent's turn the line went into, in a
+	// chat: its start (ended false) and its end (ended true, kind KindDone
+	// or KindInterrupted), each once, outside the session's lock. The turn
+	// is the one after those under way when the line was written, or the
+	// one under way when the agent named the line it took; a turn that
+	// began before the line was written is another's, and is not told. A
+	// line never written (withdrawn, the session ended) is told nothing,
+	// nor is one whose session ends before its turn does.
+	Turn func(ended bool, kind string)
 	// Question, when set, makes the line a reply to the question of that id
 	// (Attention.ID, as the person was shown it): it is typed only while
 	// that question is the one shown, nobody is answering it and nobody
