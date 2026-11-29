@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/rocksolidlabs/conductor/internal/brakeman"
+	"github.com/rocksolidlabs/conductor/internal/crew"
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/dispatch"
 )
@@ -27,7 +28,14 @@ type repairFixture struct {
 // applied, and the candidate.
 func newRepairFixture(t *testing.T, grant []string, mod func(c map[string]any)) *repairFixture {
 	t.Helper()
-	f := newActFixture(t, grant, mod)
+	return newRepairFixtureShaped(t, grant, mod, nil)
+}
+
+// newRepairFixtureShaped is newRepairFixture with the crew shaped by shape
+// (runsOn: a run that runs on after build's result).
+func newRepairFixtureShaped(t *testing.T, grant []string, mod func(c map[string]any), shape func(*crew.Crew)) *repairFixture {
+	t.Helper()
+	f := newActFixtureShaped(t, grant, mod, shape)
 	run, c := succeededCandidate(t, f.launchTest, func(dir string) string { return commitFile(t, dir, "a.txt", "a\n") })
 	return &repairFixture{actFixture: f, run: run, commit: c}
 }
@@ -233,11 +241,12 @@ func TestARepairOfATargetInTheWrongStateIsRefused(t *testing.T) {
 }
 
 // TestARepairOfARunNotRunOrContinuedIsRefused: a candidate that has not
-// moved, of a run the server stopped, is refused as not running; once
-// that run is continued, as continued, naming the continuation. Neither
-// is recorded: no act, no review.
+// moved, of a run the server stopped while it ran (a finished run's stop
+// leaves it finished, and a repair acts on it), is refused as not
+// running; once that run is continued, as continued, naming the
+// continuation. Neither is recorded: no act, no review.
 func TestARepairOfARunNotRunOrContinuedIsRefused(t *testing.T) {
-	f := newRepairFixture(t, []string{brakeman.ActRequestRepair}, nil)
+	f := newRepairFixtureShaped(t, []string{brakeman.ActRequestRepair}, nil, runsOn)
 	message := func(out map[string]any) string {
 		e, _ := out["error"].(map[string]any)
 		m, _ := e["message"].(string)
