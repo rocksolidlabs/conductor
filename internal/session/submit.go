@@ -151,6 +151,20 @@ var ErrBadSubmit = errors.New("submit: text past 4096 bytes, or a request id pas
 // submission waits for a person to type into the terminal.
 const HeldWords = "A line was typed and not entered: type in the terminal to continue"
 
+// EditHeldWords are HeldWords for the hold that follows a line typed after
+// text that stood in the agent's prompt box (holdEdit): only a person's
+// Enter to the agent's prompt ends it.
+const EditHeldWords = "A line was typed after text in the prompt box and not entered: edit it in the terminal and press Enter"
+
+// heldWordsLocked is the words of the hold of the session's turn standing
+// or about to (HeldWords, EditHeldWords). The caller holds s.mu.
+func (s *Local) heldWordsLocked() string {
+	if s.holdEdit {
+		return EditHeldWords
+	}
+	return HeldWords
+}
+
 // Submission is a line to submit (Local.Submit).
 type Submission struct {
 	// Text is the line. Submit makes each line break, carriage return and
@@ -354,6 +368,30 @@ const LineStrandedWords = "the line was typed and not entered: type in the termi
 // turn (Submit).
 var ErrLineStranded = errors.New(LineStrandedWords)
 
+// LineEditWords are LineStrandedWords for a line typed after text that
+// stood in the agent's prompt box (SubmitResult.TextBefore).
+const LineEditWords = "the line was typed after text in the prompt box and not entered: edit it in the terminal and press Enter"
+
+// errLineStrandedEdit is ErrLineStranded for a line typed after text that
+// stood in the agent's prompt box, in its words (LineEditWords): a kind of
+// ErrLineStranded.
+var errLineStrandedEdit error = lineStrandedEdit{}
+
+type lineStrandedEdit struct{}
+
+func (lineStrandedEdit) Error() string        { return LineEditWords }
+func (lineStrandedEdit) Is(target error) bool { return target == ErrLineStranded }
+
+// strandedWords is the words a sender is told of err, a kind of
+// ErrLineStranded: LineEditWords for a line typed after text in the box,
+// else LineStrandedWords.
+func strandedWords(err error) string {
+	if errors.Is(err, errLineStrandedEdit) {
+		return LineEditWords
+	}
+	return LineStrandedWords
+}
+
 // AnswerWord is the word a reply's line gets once finished (a transport's
 // Submission.Finished): err when it ended with one, nil when it was
 // entered, ErrLineStranded when its text was typed and its Enter not.
@@ -414,7 +452,10 @@ func (st submitState) settle(s *Local, sub Submission) {
 // line ended; it reports whether the line is stranded (the hold follows),
 // and ErrLineStranded is the word for one that ended with no error.
 func (st submitState) strand(s *Local, sub Submission, res SubmitResult, err error) (bool, error) {
-	if !res.Typed || res.Entered {
+	if !res.Typed || res.Entered && !res.TextBefore {
+		// Not typed, or entered; but a line whose confirming Enter was left
+		// out for text that stood before it in the box is held as one whose
+		// first Enter was.
 		return false, err
 	}
 	// A line typed only at the agent's prompt whose Enter the screen
@@ -444,6 +485,9 @@ func (st submitState) strand(s *Local, sub Submission, res SubmitResult, err err
 	s.mu.Unlock()
 	if err == nil {
 		err = ErrLineStranded
+		if res.TextBefore {
+			err = errLineStrandedEdit
+		}
 	}
 	return true, err
 }
@@ -969,6 +1013,49 @@ func (st submitState) withdrawnTyped(res SubmitResult, err error) error {
 	return err
 }
 
+// endEditHold ends the hold for a line typed after text that stood in the
+// agent's prompt box (holdEdit) as a person's keys are written: keys, as
+// the key reader is sure of them, hold an Enter (sureEnter: a carriage
+// return, or the kitty report of an Enter with no modifier, pressed or
+// repeated; never Alt or Shift and Enter, ESC CR, a paste's line break or
+// an Escape still held), and toDialog says the session reads them, as the
+// writer takes them, as going to a dialog (asked or not yet, a startup
+// question on the screen): those end nothing. Then the hold ends as any
+// hold for typed text does (endHoldTyped).
+func (s *Local) endEditHold(data []byte, keys, maybe [][]byte, toDialog bool) {
+	if toDialog || !anyKey(keys, sureEnter) {
+		return
+	}
+	s.mu.Lock()
+	if !s.holdEdit {
+		s.mu.Unlock()
+		return
+	}
+	s.holdEdit = false
+	if s.held == nil {
+		// Before the hold was installed: none follows.
+		if s.holdPending {
+			s.holdPending = false
+			s.releaseStrandedLocked()
+		}
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.endHoldTyped(data, maybe)
+}
+
+// sureEnter reports whether k, a key the key reader is sure of, is a plain
+// Enter: a carriage return, or the kitty keyboard protocol's report of
+// Enter (13) with no modifier, a press or a repeat.
+func sureEnter(k []byte) bool {
+	switch string(k) {
+	case "\r", "\x1b[13u", "\x1b[13;1u", "\x1b[13;1:1u", "\x1b[13;1:2u":
+		return true
+	}
+	return false
+}
+
 // EditHeld reports whether the session's turn is held, or about to be,
 // for a line typed after text that stood in the agent's prompt box, until a
 // person's Enter in the terminal (holdEdit).
@@ -1034,7 +1121,10 @@ func (s *Local) holdTyped() {
 		(*hook)()
 	}
 	s.log.Info("a submission's text was typed and not entered; the next waits for keys typed in the terminal")
-	s.setAttention(AttentionNeedsInput, HeldWords, SourceSubmit, "", nil, whileHeld)
+	s.mu.Lock()
+	words := s.heldWordsLocked()
+	s.mu.Unlock()
+	s.setAttention(AttentionNeedsInput, words, SourceSubmit, "", nil, whileHeld)
 	s.mu.Lock()
 	// The hold's words refused (a question on the screen shows over the
 	// hold, or keys ended the hold as it began): the claim goes now.
@@ -1078,21 +1168,11 @@ func (s *Local) holdTyped() {
 func (s *Local) endHoldTyped(data []byte, maybe [][]byte) {
 	s.mu.Lock()
 	if s.holdEdit {
-		// A line typed after text that stood in the box: only a person's
-		// Enter, not a dialog's, ends its hold (holdEdit).
-		att := s.info.Attention
-		if !anyKey(maybe, isEnterKey) || att.State == AttentionNeedsInput && heldSource(att.Source) {
-			s.mu.Unlock()
-			return
-		}
-		s.holdEdit = false
-		if s.held == nil {
-			// Before the hold was installed: none follows.
-			s.holdPending = false
-			s.releaseStrandedLocked()
-			s.mu.Unlock()
-			return
-		}
+		// A line typed after text that stood in the box: its hold ends only
+		// at a person's sure Enter to the agent's prompt, decided once the
+		// keys' dialog is known (endEditHold).
+		s.mu.Unlock()
+		return
 	}
 	if s.held == nil {
 		s.mu.Unlock()
@@ -1550,23 +1630,38 @@ func (s *Local) pressEnter(ctx context.Context, sub Submission, res SubmitResult
 	}
 	s.resolveLine(sub, st)
 	if sub.Confirm && s.opts.ConfirmSubmit && !s.confirmed(ctx, enterAt) {
-		res.Reentered = s.enterAgain(ctx, func() bool {
+		var refused error
+		res.Reentered, refused = s.enterAgain(ctx, func() error {
+			ok := true
 			switch {
 			case sub.OnlyAtPrompt && sub.PromptHoldsText && res.Typed:
 				// Pressed again only while the text still sits there.
-				return s.atPromptHolding(SubmitLine(sub.Text))
+				ok = s.atPromptHolding(SubmitLine(sub.Text))
 			case s.promptOnly(sub) && res.Typed && st.echo != nil:
 				// Never where the box shows an empty-box line after text
-				// that stood there (boxbefore.go).
+				// that stood there (boxbefore.go): that refusal is the
+				// first Enter's own.
 				before, at := s.enterAfterEcho(SubmitLine(sub.Text), *st.echo)
-				return at && !before
+				if before {
+					return errTextBefore
+				}
+				ok = at
 			case s.promptOnly(sub) && res.Typed:
-				return s.atPromptForEnter(SubmitLine(sub.Text))
+				ok = s.atPromptForEnter(SubmitLine(sub.Text))
 			case s.promptOnly(sub):
-				return s.atPrompt()
+				ok = s.atPrompt()
 			}
-			return true
+			if !ok {
+				return errPromptCame
+			}
+			return nil
 		}, st.echo != nil && res.Typed)
+		if errors.Is(refused, errTextBefore) {
+			// Left out as a first Enter would be: the line said to stand
+			// after text in the box, and the turn held for the person's edit
+			// (strand, holdEdit), the first Enter's word kept.
+			res.NotAtPrompt, res.TextBefore = true, true
+		}
 		// Pressed again, and still no word from the agent that it took
 		// the line within ConfirmWait: nothing more is written, and the
 		// result says so. Not for an agent the session shows in a turn
@@ -1758,7 +1853,22 @@ func (s *Local) textGuard(sub Submission, st submitState) func() error {
 		s.mu.Unlock()
 		showing := att.State == AttentionNeedsInput && !(sub.Decision != "" && att.Decision != "")
 		startup := s.startupLine(sub.OnlyAtPrompt)
-		notAtPrompt := s.promptOnly(sub) && !s.atPrompt()
+		var notAtPrompt bool
+		var echo boxEcho
+		if st.echo != nil {
+			// One reading of the frame for the text's judgement and the
+			// box's region kept as it was before the write (boxbefore.go).
+			frame, _, uncut, _, _ := s.shot.Frame()
+			notAtPrompt = s.promptOnly(sub) && !(uncut && s.promptRead(frame))
+			if uncut {
+				echo = boxEchoOn(frame, s.opts.PromptShape)
+			}
+			if hook := s.afterGuardRead.Load(); hook != nil {
+				(*hook)()
+			}
+		} else {
+			notAtPrompt = s.promptOnly(sub) && !s.atPrompt()
+		}
 		switch {
 		case sub.UnlessWaiting && (showing || dialog || startup != nil):
 			return errWaiting
@@ -1784,7 +1894,7 @@ func (s *Local) textGuard(sub Submission, st submitState) func() error {
 			if st.echo != nil {
 				// What the box shows as the text goes in: the echo of this
 				// write is what differs from it (boxbefore.go).
-				*st.echo = s.boxEchoNow()
+				*st.echo = echo
 			}
 		}
 		if sub.Question != "" {
@@ -1925,14 +2035,16 @@ func (s *Local) inTurn() bool {
 // waits on a prompt, which the Enter must not answer, or atPrompt, asked as
 // the writer takes it, says the screen is not the one the line's first
 // Enter was judged by (the agent's prompt, or its prompt holding the
-// line's text). With last, atPrompt is asked again as the very last thing
-// before the write. It records nothing.
-func (s *Local) enterAgain(ctx context.Context, atPrompt func() bool, last bool) bool {
+// line's text); atPrompt says why it is not, errTextBefore among its words
+// (a line typed only into an empty box after text that stood there), which
+// enterAgain returns. With last, atPrompt is asked again as the very last
+// thing before the write. It records nothing.
+func (s *Local) enterAgain(ctx context.Context, atPrompt func() error, last bool) (bool, error) {
 	s.mu.Lock()
 	skip := s.info.Status.Ended() || s.info.Attention.State == AttentionNeedsInput
 	s.mu.Unlock()
 	if skip {
-		return false
+		return false, nil
 	}
 	// Looked at again as the writer takes it: no prompt or dialog come
 	// meanwhile is answered by it.
@@ -1940,8 +2052,8 @@ func (s *Local) enterAgain(ctx context.Context, atPrompt func() bool, last bool)
 		return att.State == AttentionNeedsInput
 	})
 	again := writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait, guard: func() error {
-		if !atPrompt() {
-			return errPromptCame
+		if err := atPrompt(); err != nil {
+			return err
 		}
 		return guard()
 	}, before: func() { s.keysWritten([]byte{'\r'}) }}
@@ -1949,18 +2061,16 @@ func (s *Local) enterAgain(ctx context.Context, atPrompt func() bool, last bool)
 		// Read again as the very last thing before the write (a line typed
 		// only into an empty box: never entered after text that stood
 		// there, boxbefore.go).
-		again.last = func() error {
-			if !atPrompt() {
-				return errPromptCame
-			}
-			return nil
-		}
+		again.last = atPrompt
 	}
 	if _, err := s.writeProc(ctx, []byte{'\r'}, again); err != nil {
-		return false
+		if errors.Is(err, errTextBefore) {
+			return false, err
+		}
+		return false, nil
 	}
 	s.log.Info("pressed Enter again: the agent did not report taking the prompt", "after", s.opts.ConfirmWait)
-	return true
+	return true, nil
 }
 
 // SubmitLine is the text Submit writes for text: valid UTF-8, each line
@@ -2051,7 +2161,9 @@ func SubmitWord(reqID string, res SubmitResult, err error) []byte {
 		}
 	}
 	if err == nil {
-		if !res.Entered {
+		if res.TextBefore {
+			err = errLineStrandedEdit
+		} else if !res.Entered {
 			err = ErrLineStranded
 		} else {
 			return proto.MustControl(proto.SubmitOK{T: proto.CtlSubmitOK, RequestID: reqID})
