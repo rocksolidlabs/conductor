@@ -5574,6 +5574,9 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   managed run is told once the change that ended it is committed, and a stop
   the ledger refused is the stop's error. A done finishes nothing (one reminder), a handoff is noted
   and never typed, a session ending before its result fails its attempt.
+  Whichever change settles the run (a result's verdict, a last attempt whose
+  session ended, a dispatch that failed, a parked attempt) records
+  `run.finished` with the outcome in its own commit (#1207).
   Every transition goes to the ledger before its side effect. The run reports
   `tasks`, `paused` and `outcome` and is finished by the outcome, not by its
   sessions ending; PauseRun, CancelTask and RetryTask drive it; Stop ends the

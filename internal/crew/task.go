@@ -1238,6 +1238,8 @@ func (e *Engine) commitHeld(ctx context.Context, r *run, first firstTx, judge fu
 		// What the change left with no work under it ends with it (I11), and
 		// the decisions it changed write with it (decisions_wait.go).
 		e.endedWork(r)
+		// The change that settles the run records its end (finishedEvent).
+		t.events = append(t.events, finishedEvent(r, r.pendingEvents, t.events)...)
 		laterMore, laterDone = r.dec.more, r.dec.done
 		r.dec.more, r.dec.done = nil, nil
 		snap = r.drain()
@@ -1506,6 +1508,25 @@ func pausedTx(paused bool, err error) tx {
 		return tx{}
 	}
 	return ev("run.paused", map[string]any{"paused": true, "why": session.CleanMessage(err.Error())})
+}
+
+// finishedEvent is run.finished with the run's outcome when the change
+// whose events are pending and events has set an outcome the run's last
+// committed row does not have yet (ledgerOutcome) and records no
+// run.finished of its own: every change that settles a run records its
+// end, whichever closed its last task (a submitted result's decision, an
+// attempt's session that ended, a dispatch that failed, a park, a pump
+// that found no attempt left, a continuation). The caller holds e.mu, in
+// a transaction's change.
+func finishedEvent(r *run, pending, events []event) []event {
+	if r.previewOnly || r.outcome == "" || r.ledgerOutcome != "" {
+		return nil
+	}
+	told := func(ev event) bool { return ev.kind == "run.finished" }
+	if slices.ContainsFunc(pending, told) || slices.ContainsFunc(events, told) {
+		return nil
+	}
+	return []event{{"run.finished", map[string]any{"outcome": r.outcome}}}
 }
 
 // settleRun derives the run's outcome once every task is terminal and,
