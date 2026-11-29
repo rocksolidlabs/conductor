@@ -393,3 +393,77 @@ func TestARefusalDoesNotShowTheProxy(t *testing.T) {
 		t.Fatalf("the refusal: %q", words)
 	}
 }
+
+// Every part of a proxy's address is masked in the lines git and curl
+// print, whatever form the address takes: with a scheme and credentials,
+// with no scheme, host and port alone, a host alone, an IPv6 literal, a
+// short host; and words that only hold a short host inside them are left
+// as they are.
+func TestEveryPartOfAProxyIsMasked(t *testing.T) {
+	for _, c := range []struct {
+		value          string
+		host, port     string
+		name, password string
+		untouched      []string
+	}{
+		{value: "http://ada:s3cretpw@proxy.invalid:3129", host: "proxy.invalid", port: "3129", name: "ada", password: "s3cretpw"},
+		{value: "ada:s3cretpw@proxy.invalid:3129", host: "proxy.invalid", port: "3129", name: "ada", password: "s3cretpw"},
+		{value: "proxy.invalid:3129", host: "proxy.invalid", port: "3129"},
+		{value: "proxy.invalid", host: "proxy.invalid"},
+		{value: "http://[fd00::1]:3129", host: "fd00::1", port: "3129"},
+		{value: "px:8080", host: "px", port: "8080", untouched: []string{"pxe-boot", "the px.example mirror", "spx"}},
+	} {
+		t.Run(c.value, func(t *testing.T) {
+			t.Setenv("https_proxy", c.value)
+			lines := []string{
+				"fatal: unable to access 'https://example.invalid/mirror.git/': Could not resolve proxy: " + c.host,
+				"Failed to connect to " + c.host + " port " + c.port + " after 3 ms: Couldn't connect to server",
+				"proxy CONNECT aborted by " + c.host + ".",
+				"through " + c.value + " it failed",
+			}
+			if strings.Contains(c.host, ":") {
+				lines = append(lines, "Failed to connect to ["+c.host+"]:"+c.port)
+			}
+			if c.name != "" {
+				lines = append(lines, "credentials "+c.name+":"+c.password+" refused", "user "+c.name+" with password "+c.password)
+			}
+			for _, line := range lines {
+				got := maskProxies(line)
+				for _, part := range []string{c.value, c.host, c.name + ":" + c.password, c.host + ":" + c.port} {
+					if part != ":" && strings.Contains(got, part) {
+						t.Errorf("%q kept %q: %q", line, part, got)
+					}
+				}
+				for _, part := range []string{c.name, c.password} {
+					if part != "" && strings.Contains(got, " "+part+" ") {
+						t.Errorf("%q kept %q: %q", line, part, got)
+					}
+				}
+				if !strings.Contains(got, "[proxy]") || strings.Contains(got, "[[proxy]]") {
+					t.Errorf("%q masked as %q", line, got)
+				}
+			}
+			for _, words := range c.untouched {
+				if got := maskProxies(words); got != words {
+					t.Errorf("%q became %q", words, got)
+				}
+			}
+		})
+	}
+}
+
+// The reviewer's case end to end, a stub in place of the network: a hook
+// that prints git's own line for a proxy it could not resolve refuses the
+// commit, and the refusal shows [proxy], not the proxy's host.
+func TestARefusalDoesNotShowTheProxysHost(t *testing.T) {
+	t.Setenv("https_proxy", "http://ada:s3cretpw@proxy.invalid:3129")
+	dir, in := project(t, withHook(t, "pre-commit", "#!/bin/sh\necho \"fatal: unable to access 'https://example.invalid/mirror.git/': Could not resolve proxy: proxy.invalid\" >&2\nexit 1\n"))
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	fc, err := EnsureFirstCommit(t.Context(), in)
+	if err == nil || fc.Made {
+		t.Fatalf("%+v %v", fc, err)
+	}
+	if words := err.Error(); strings.Contains(words, "proxy.invalid") || !strings.Contains(words, "Could not resolve proxy: [proxy]") {
+		t.Fatalf("the refusal: %q", words)
+	}
+}
