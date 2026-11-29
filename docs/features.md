@@ -300,14 +300,23 @@ that order.
 - **The two ways in.** The **Shell** button beside Files in the page's head
   (on a phone it is More's item beside Files, where the head's buttons fold
   first so that the name keeps its room), and **Ctrl+`** anywhere on
-  the page, the agent's terminal and the editor included. Either opens the
-  editor on the Shell tab with the cursor in the shell; Ctrl+` from the
-  shell puts it back in the agent (its terminal, or its chat's box).
-  xterm.js sends nothing for Ctrl+`, so the key takes nothing from the
-  agent's terminal. The key is in the shortcuts modal
-  (`SHELL_SHORTCUT`). The editor never opens by itself: a page with
-  nothing asked looks as before, and no shell is started until the Shell
-  tab is first shown.
+  the page, the agent's terminal and the editor included, except while a
+  dialog, a menu or a list of choices is open (its keys are its own, as
+  for every key of the page). Either opens the editor on the Shell tab
+  and moves the cursor out of the agent at once: the Shell's pane holds
+  it, taking no text, while the shell starts and connects (keys typed
+  meanwhile go nowhere), and hands it to the shell once the shell takes
+  keys, unless the person moved it elsewhere meanwhile. Pressing the
+  Shell tab, or Shell in the folded bar, does the same. Ctrl+` from the
+  shell puts the cursor back in the agent (its terminal, or its chat's
+  box), bringing the agent back first when it is folded away under the
+  editor (a phone's bar: the editor folds to its strip; the terminal
+  collapsed: the collapse ends). xterm.js sends nothing for Ctrl+`, so
+  the key takes nothing from the agent's terminal. The key is in the
+  shortcuts modal (`SHELL_SHORTCUT`). The editor never opens by itself:
+  a page with nothing asked looks as before, and no shell is started
+  until the Shell tab is first shown. A file's save dialog saves the file
+  it asked about, never the tab in front.
 - **What keeps it and what ends it.** Behind a file's tab the shell stays
   attached; folded ("Terminal only"), with the editor closed or on
   another page it runs on the server, and the tab attaches again with the

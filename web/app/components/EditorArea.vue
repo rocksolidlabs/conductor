@@ -8,7 +8,7 @@ import { heldChanges } from '~/utils/nvimHold'
 import { copyText, makeQuote, quoteLocation, quotePath, rangeWords } from '~/utils/quote'
 import { closeWords, conflictWords, forgetModel, savedAt, unsavedNow } from '~/utils/editorModels'
 import { statusLetter, statusTone } from '~/utils/changes'
-import { activateTab, closeTab, cycleTab, emptyTabs, fileReadOnlyWords, fileTabs, isShellTab, nvimUnavailableWords, openTab, readKeymap, refusedWords, takeFocus, takeLine, tabsToClose, toggleCollapse, toggleFold, togglePreview, writeKeymap, type CloseScope, type EditorTab, type Keymap, type TabsState } from '~/utils/editorTabs'
+import { activateTab, closeTab, closingSaveTarget, cycleTab, emptyTabs, fileReadOnlyWords, fileTabs, isShellTab, nvimUnavailableWords, openTab, readKeymap, refusedWords, takeFocus, takeLine, tabsToClose, toggleCollapse, toggleFold, togglePreview, writeKeymap, type CloseScope, type EditorTab, type Keymap, type TabsState } from '~/utils/editorTabs'
 import { dirOf, isMarkdownPath } from '~/utils/markdown'
 import { modeWords } from '~/utils/nvimKeys'
 import { crumbsOf } from '~/utils/fileTree'
@@ -476,7 +476,7 @@ const saveError = ref('')
 const conflict = ref<{ tabId: string; header: FileHeader } | null>(null)
 // mine is the editor's text as Compare opened, and version its model's version then: a save from the compare view saves that version.
 const compare = ref<{ tabId: string; disk: string; mine: string; version?: number } | null>(null)
-const closing = ref<{ ids: string[]; whole?: boolean } | null>(null)
+const closing = ref<{ ids: string[]; whole?: boolean; target?: string } | null>(null)
 const editable = computed(
   () => !!props.write && !!props.canEdit && !nvimOn.value && !fileReadOnly.value && active.value?.kind === 'file' && view.value?.state === 'text' && !view.value.header?.truncated && !!view.value.header?.sha256,
 )
@@ -620,7 +620,7 @@ function closeNow(ids: string[], whole = false) {
 function requestClose(id: string) {
   if (!dirty.has(id)) return closeNow([id])
   tabs.value = activateTab(tabs.value, id)
-  closing.value = { ids: [id] }
+  closing.value = { ids: [id], target: id }
 }
 /** The strip's × (Close all): every file through the close that asks, then the editor itself, its Shell tab with it (#1188). */
 function requestCloseAll() {
@@ -637,7 +637,7 @@ function requestCloseIds(ids: string[], whole = false) {
   const unsaved = ids.filter((id) => dirty.has(id))
   if (!unsaved.length) return closeNow(ids)
   if (unsaved.length === 1) tabs.value = activateTab(tabs.value, unsaved[0]!)
-  closing.value = { ids, whole }
+  closing.value = { ids, whole, target: unsaved.length === 1 ? unsaved[0] : undefined }
 }
 /** A tab's menu (#330), as VS Code's: Close, and the others, those to the right or the left, or all, each through the close that asks. */
 function closeScope(id: string, scope: CloseScope) {
@@ -728,8 +728,13 @@ const closingWords = computed(() => {
 })
 const closingOne = computed(() => (closing.value?.ids.filter((id) => dirty.has(id)).length ?? 0) === 1)
 async function closingSave() {
-  const ids = closing.value?.ids ?? []
-  const whole = !!closing.value?.whole
+  const asked = closing.value
+  // The file the dialog asked about, as it opened, and only while it is the tab in front (its editor holds the text): never whichever
+  // tab another key brought to the front meanwhile, which would save nothing and close the file with its edits (#1188).
+  const target = closingSaveTarget(asked, active.value?.id ?? null)
+  if (!asked || !target) return
+  const ids = asked.ids
+  const whole = !!asked.whole
   if (nvimOn.value) {
     // Neovim holds the file: its own :w, then the tab closes once Neovim says nothing is left unwritten.
     saving.value = true
@@ -742,7 +747,8 @@ async function closingSave() {
     return
   }
   await save()
-  if (active.value && !dirty.has(active.value.id)) {
+  // Closed once that file is saved: its own unsaved mark, not the tab's in front.
+  if (closing.value === asked && !dirty.has(target)) {
     closing.value = null
     closeNow(ids, whole)
   }

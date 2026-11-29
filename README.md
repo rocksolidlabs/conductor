@@ -440,9 +440,11 @@ or the Menu key on the tab) closes the others, those to the right or the left, o
 VS Code's does; closing the last takes the editor away).
 On an agent's page the editor's first tab is **Shell**: your own shell, in
 the agent's folder (a crew member's own worktree), the shell your account
-uses. The **Shell** button beside Files, or **Ctrl+`** anywhere on the page,
-opens the editor on it with the cursor in the shell; Ctrl+` from the shell
-puts the cursor back in the agent. It has no close, keeps going behind a
+uses. The **Shell** button beside Files (More's on a phone), or **Ctrl+`**
+anywhere on the page but in an open dialog or menu, opens the editor on it
+with the cursor in the shell once it takes keys; Ctrl+` from the shell
+puts the cursor back in the agent, bringing it back first if it is folded
+away. It has no close, keeps going behind a
 file's tab, a fold or another page, and ends with the session or at
 `exit` (**Start again** starts a new one). The editor does not open by
 itself; a share link's page and an ended or hosted session have no Shell.

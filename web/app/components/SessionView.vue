@@ -25,6 +25,7 @@ import { ApiError } from '~/composables/useApi'
 import { READ_SAID, stripRunOf } from '~/utils/memberStrip'
 import type { TabsState } from '~/utils/editorTabs'
 import { recordWithin } from '~/utils/lastLaunch'
+import { OVERLAY_SELECTOR } from '~/composables/useOverlaid'
 
 /**
  * A session's whole view (UX3 R72): its header, its terminal or chat, its editor and its inspector, as the session's page draws it and as
@@ -908,21 +909,31 @@ function onMoreClosed(e: Event) {
   e.preventDefault()
   shellPane.value?.focus()
 }
-/** Back to the agent from the shell: its terminal, or its chat's box. */
-function focusAgent() {
+/**
+ * Back to the agent from the shell: its terminal, or its chat's box. An agent folded away under the editor (a phone's bar, the terminal
+ * collapsed) is brought back first, as its bar does (the editor folds to its strip on a phone; wider, the collapse ends), and takes the
+ * cursor once the column has drawn it: a focus given to it folded is sent on to its bar (EditorColumn's keepFocusOut).
+ */
+async function focusAgent() {
+  const t = tabs.value
+  if (t.tabs.length > 0 && !t.folded && (phone.value || !!t.collapsed)) {
+    tabs.value = phone.value ? toggleFold(t) : toggleCollapse(t)
+    await nextTick()
+  }
   if (way.value === 'protocol') document.querySelector<HTMLElement>('[data-session-agent] [data-chat-input] textarea, [data-session-agent] textarea[data-chat-input]')?.focus()
   else terminal.value?.focus()
 }
 /** Ctrl+` (by the key's place, as VS Code reads it): the Shell, the cursor in it; from the shell, back to the agent. Nothing where no Shell is. */
 function onShellKey(e: KeyboardEvent) {
   if (e.code !== 'Backquote' || !e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing) return
-  if (!shellOffered.value) return
+  // A dialog, a menu or a list of choices open (the page's keys' own rule, useOverlaid): its keys are its own, this one too.
+  if (!shellOffered.value || document.querySelector(OVERLAY_SELECTOR)) return
   e.preventDefault()
   e.stopPropagation()
   if (e.repeat) return
   const pane = document.querySelector('[data-editor-shell-pane]')
   const t = tabs.value
-  if (pane && pane.contains(document.activeElement) && t.active === SHELL_TAB_ID && !t.folded) focusAgent()
+  if (pane && pane.contains(document.activeElement) && t.active === SHELL_TAB_ID && !t.folded) void focusAgent()
   else showShell()
 }
 onMounted(() => window.addEventListener('keydown', onShellKey, true))

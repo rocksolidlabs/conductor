@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activateTab, closeAllTabs, closeTab, cycleTab, editorHeight, emptyTabs, fileTabs, openPreview, openShell, openTab, readSplit, SHELL_TAB_ID, SPLIT_DEFAULT, SPLIT_KEY, tabsToClose, tabTitle, takeFocus, takeLine, toggleCollapse, toggleFold, togglePreview, withShell, writeSplit } from './editorTabs'
+import { activateTab, closeAllTabs, closeTab, closingSaveTarget, cycleTab, editorHeight, emptyTabs, fileTabs, openPreview, openShell, openTab, readSplit, SHELL_TAB_ID, SPLIT_DEFAULT, SPLIT_KEY, tabsToClose, tabTitle, takeFocus, takeLine, toggleCollapse, toggleFold, togglePreview, withShell, writeSplit } from './editorTabs'
 
 describe('the editor tabs', () => {
   it('opens one tab per file, brings an open one to the front at the line asked for, and unfolds', () => {
@@ -299,5 +299,17 @@ describe('the Shell tab (#1188)', () => {
     expect(s.folded).toBe(true)
     s = activateTab(s, SHELL_TAB_ID)
     expect(s.folded).toBe(false)
+  })
+})
+
+describe("the close dialog's Save (#1188)", () => {
+  it('saves the unsaved file it asked about while it is in front, and nothing when another tab came forward under the dialog', () => {
+    expect(closingSaveTarget({ target: 'file:/r/a.go' }, 'file:/r/a.go')).toBe('file:/r/a.go')
+    // Ctrl+` brought the Shell forward: Save saves nothing, and closes nothing.
+    expect(closingSaveTarget({ target: 'file:/r/a.go' }, SHELL_TAB_ID)).toBeNull()
+    expect(closingSaveTarget({ target: 'file:/r/a.go' }, 'file:/r/b.go')).toBeNull()
+    // Several unsaved (no one target): the dialog offers no Save.
+    expect(closingSaveTarget({}, 'file:/r/a.go')).toBeNull()
+    expect(closingSaveTarget(null, 'file:/r/a.go')).toBeNull()
   })
 })

@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, realpathSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Page, WebSocket } from '@playwright/test'
+import type { Page, Route, WebSocket } from '@playwright/test'
 import { endHosted, expect, hostedName, hostedSession, showView, test, type Api, type Session } from './fixtures'
 import { serverBinary, stubBash, stubPath } from './server'
 
@@ -49,6 +49,46 @@ function shellSockets(page: Page, sessionId: string) {
     })
   })
   return sockets
+}
+
+/** The keys the page sent the agent (INPUT frames, 0x02, on its own socket), counted. */
+function agentInputs(page: Page, sessionId: string) {
+  const seen = { count: 0 }
+  page.on('websocket', (ws) => {
+    const path = new URL(ws.url()).pathname
+    if (path !== `/ws/sessions/${sessionId}`) return
+    ws.on('framesent', (f) => {
+      if (typeof f.payload !== 'string' && f.payload[0] === 0x02) seen.count++
+    })
+  })
+  return seen
+}
+
+/**
+ * Each start of the shell held at the route until its round's `release`: what the page shows and does meanwhile is judged with nothing
+ * answered. One route, set before the page loads and kept for the test (a route removed while the page works can leave a request
+ * unanswered).
+ */
+async function holdStarts(page: Page) {
+  const rounds: Array<{ askedFor: Promise<void>; asked: () => void; released: Promise<void>; release: () => void }> = []
+  const round = (n: number) => {
+    while (rounds.length <= n) {
+      let asked!: () => void
+      let release!: () => void
+      const askedFor = new Promise<void>((done) => (asked = done))
+      const released = new Promise<void>((done) => (release = done))
+      rounds.push({ askedFor, asked, released, release })
+    }
+    return rounds[n]!
+  }
+  let next = 0
+  await page.route(/\/api\/sessions\/[^/]+\/shell$/, async (route: Route) => {
+    const r = round(next++)
+    r.asked()
+    await r.released
+    await route.continue()
+  })
+  return round
 }
 
 /** The page drawn and the agent's terminal connected: the page's badge says open, and the head's controls are live. */
@@ -277,4 +317,95 @@ test('a session hosted from another machine has no Shell, and Ctrl+` there does 
     await endHosted(api, name, host)
     closeSync(log)
   }
+})
+
+test('keys typed while the shell starts go nowhere; the cursor goes to the shell once it is up, unless the person went back to the agent', async ({ page, api, state }) => {
+  const s = await launch(api, state.root, 'e2e shell start', 'shell-start')
+  const inputs = agentInputs(page, s.id)
+  const sockets = shellSockets(page, s.id)
+  const round = await holdStarts(page)
+  const start = round(0)
+  await page.goto(`/sessions/${s.id}`)
+  await connected(page)
+  await expect(agentKeys(page)).toBeFocused({ timeout: 30_000 })
+  await page.keyboard.press('Control+Backquote')
+  await start.askedFor
+  const pane = page.locator('[data-editor-shell-pane] [data-shell-state]')
+  await expect(pane).toHaveAttribute('data-shell-state', 'starting')
+  await expect(pane, 'the pane holds the cursor while the shell starts').toBeFocused()
+  const before = inputs.count
+  // Letters the page's keys take (G S Settings, T the fold, X Stop, S Share) and a line for the agent: none reaches anything.
+  await page.keyboard.type('gstx echo held\n')
+  expect(inputs.count, 'nothing typed into the agent').toBe(before)
+  await expect(page).toHaveURL(new RegExp(`/sessions/${s.id}$`))
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(area(page)).toHaveAttribute('data-editor-area', 'open')
+  start.release()
+  await shellReady(page)
+  expect(sockets[0]?.text ?? '', 'nothing typed into the shell').not.toContain('held')
+
+  // Asked again while it starts, then back to the agent: the cursor stays in the agent once the shell is up.
+  const again = round(1)
+  await page.locator('[data-editor-fold]').click()
+  await page.locator('[data-editor-folded-shell]').click()
+  await again.askedFor
+  await expect(pane).toBeFocused()
+  await page.keyboard.press('Control+Backquote')
+  await expect(agentKeys(page)).toBeFocused()
+  again.release()
+  await expect(shellTerminal(page)).toHaveAttribute('data-welcomed', 'true', { timeout: 30_000 })
+  await expect(agentKeys(page), 'the agent keeps the cursor its person chose').toBeFocused()
+})
+
+test("Ctrl+` from the shell brings the agent back when it is folded away, on a phone and collapsed on a desktop, and puts the cursor in it", async ({ page, api, state }) => {
+  const s = await launch(api, state.root, 'e2e shell back', 'shell-back')
+  await page.goto(`/sessions/${s.id}`)
+  await connected(page)
+  await page.locator('[data-shell-button]').click()
+  await shellReady(page)
+  // Collapsed: the agent is a bar under the editor; the key ends the collapse and the agent takes the cursor.
+  await page.locator('[data-editor-collapse-terminal]').click()
+  await expect(page.locator('[data-terminal-slot]')).toHaveAttribute('data-terminal-slot', 'folded')
+  await shellKeys(page).focus()
+  await page.keyboard.press('Control+Backquote')
+  await expect(page.locator('[data-terminal-slot]')).toHaveAttribute('data-terminal-slot', 'open')
+  await expect(agentKeys(page)).toBeFocused()
+
+  // A phone: the editor takes the column and the agent is its bar; the key folds the editor to its strip, the agent in front.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.keyboard.press('Control+Backquote')
+  await shellReady(page)
+  await expect(page.locator('[data-terminal-slot]')).toHaveAttribute('data-terminal-slot', 'folded')
+  await page.keyboard.press('Control+Backquote')
+  await expect(page.locator('[data-editor-folded]')).toBeVisible()
+  await expect(page.locator('[data-terminal-slot]')).toHaveAttribute('data-terminal-slot', 'open')
+  await expect(agentKeys(page)).toBeFocused()
+})
+
+test("Ctrl+` while a file's save dialog is open does nothing, and Save saves that file's edits", async ({ page, api, state }) => {
+  const s = await launch(api, state.root, 'e2e shell save', 'shell-save')
+  const file = join(s.cwd, 'orders.go')
+  await page.goto(`/sessions/${s.id}`)
+  await connected(page)
+  await showView(page, 'explorer')
+  await page.locator(`[data-files-mode] [data-file-node="${file}"]`).click()
+  const tab = area(page).locator(`[data-editor-tab="file:${file}"]`)
+  await expect(tab).toHaveAttribute('data-editor-tab-active', '')
+  const lines = area(page).locator('.monaco-editor .view-lines')
+  await expect(lines).toContainText('package api', { timeout: 30_000 })
+  await lines.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('// edited\n')
+  await expect(tab.locator('[data-editor-dirty]')).toHaveCount(1)
+  await tab.locator('[data-editor-close]').click()
+  const prompt = page.locator('[role="dialog"]', { hasText: 'Save orders.go?' })
+  await expect(prompt).toBeVisible()
+  await page.keyboard.press('Control+Backquote')
+  await expect(prompt).toBeVisible()
+  await expect(tab).toHaveAttribute('data-editor-tab-active', '')
+  await expect(shellTab(page)).not.toHaveAttribute('data-editor-shell-active', '')
+  await prompt.locator('[data-editor-close-save]').click()
+  await expect(prompt).toHaveCount(0)
+  await expect.poll(() => readFileSync(file, 'utf8'), { timeout: 15_000 }).toContain('// edited')
+  await expect(tab).toHaveCount(0)
 })

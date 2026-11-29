@@ -283,6 +283,15 @@ export function refusedWords(message: string): { title: string; words: string; i
   return { icon: 'i-lucide-lock', title: 'Files are for controllers on this session', words: 'This link is view only. Ask for control, or for a controller to open it.' }
 }
 
+/**
+ * The tab the close dialog's Save saves (#1188): the one unsaved tab it asked about, captured as it opened, and only while that tab is
+ * the one in front, whose editor holds its text; else none, and Save saves and closes nothing (the dialog stays). Never the tab in front
+ * as such: a key that brought another tab forward under the dialog made Save save that one and close the file, its edits lost.
+ */
+export function closingSaveTarget(asked: { target?: string } | null, activeId: string | null): string | null {
+  return asked?.target && asked.target === activeId ? asked.target : null
+}
+
 /** What a tab's menu closes (#330), as VS Code's: the others, those to the right, those to the left, or all. */
 export type CloseScope = 'others' | 'right' | 'left' | 'all'
 
