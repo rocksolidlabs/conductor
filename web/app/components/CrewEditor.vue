@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AgentInfo, CrewStart, SessionInfo } from '~/composables/useSessions'
-import { CREW_NAME_MAX, draftMember, manifestIds, memberNameFrom, moreOptionsLine, ownersFollowPeople, permissionItems, SETUP_WORDS, tasksFollowMembers, viewLinkHoursWords, type DraftCrew, type DraftMember, type DraftPerson } from '~/utils/crews'
+import { CREW_NAME_MAX, draftMember, manifestIds, memberNameFrom, MEMBERS_RUN_AS, membersRunAs, moreOptionsLine, ownersFollowPeople, permissionItems, SETUP_WORDS, tasksFollowMembers, viewLinkHoursWords, withMembersRunAs, type DraftCrew, type DraftMember, type DraftPerson } from '~/utils/crews'
 import { startSentence } from '~/utils/crewWords'
 import { withStart } from '~/utils/crewGraph'
 import { isActive } from '~/utils/attention'
@@ -83,6 +83,13 @@ const yoloItems = computed(() => permissionItems(!!props.yoloDefault))
 const yolo = computed({
   get: () => yoloChoice(crew.value.yolo),
   set: (c: YoloChoice) => (crew.value = { ...crew.value, yolo: yoloFromChoice(c) }),
+})
+
+// How the crew's members run: in their terminals, or as chats (design 14). Terminal by default; a launch fixes it on the run.
+const runAsItems = MEMBERS_RUN_AS.items.map((i) => ({ ...i }))
+const runAs = computed({
+  get: () => membersRunAs(crew.value),
+  set: (v: string) => (crew.value = withMembersRunAs(crew.value, v)),
 })
 
 const viewLink = computed({
@@ -237,6 +244,10 @@ function refused(message: string) {
     <!-- Yolo is used all the time: in view, never in the fold (docs/design/system.md). -->
     <UFormField :label="SETUP_WORDS.permissions" name="yolo" data-crew-yolo-field>
       <USelect v-model="yolo" :items="yoloItems" :aria-label="SETUP_WORDS.permissions" class="w-full" data-crew-yolo />
+    </UFormField>
+
+    <UFormField :label="MEMBERS_RUN_AS.label" name="way" :help="MEMBERS_RUN_AS.chatLine" :ui="{ help: 'mt-1 text-xs leading-4' }">
+      <USelect v-model="runAs" :items="runAsItems" :aria-label="MEMBERS_RUN_AS.label" class="w-full sm:w-60" data-crew-way />
     </UFormField>
 
     <!-- The options a crew rarely changes, folded; the line beside the toggle says what each is now. Yolo is not one of them. -->

@@ -48,12 +48,12 @@ func TestARefusedCallToConductorIsSaidInTheRunsLog(t *testing.T) {
 	words := "task build: lead's call to Conductor's task_result was refused by its agent's own permission check or a rule in its settings, " +
 		"though Conductor's launch allows it; look in its terminal (in Claude Code, /permissions)"
 	for range 2 {
-		e.OnActivity(sid, deniedEntry("mcp__conductor__task_result"), "")
+		e.OnActivity(sid, deniedEntry("mcp__conductor__task_result"), "", "")
 	}
 	for _, tool := range []string{"", "Bash", "task_result", "mcp__other__task_result", "mcp__conductor__", "mcp__conductor__*", "conductor__task_result",
 		"mcp__conductor__permission", "mcp__conductor__run_status", "mcp__conductor__message_send",
 		"mcp__conductor__task_result and Bash(*)", "mcp__conductor__task_result\nstopped", "mcp__conductor__task_resul", "mcp__conductor__task_result\t"} {
-		e.OnActivity(sid, deniedEntry(tool), "")
+		e.OnActivity(sid, deniedEntry(tool), "", "")
 	}
 	if n := logExact(t, e, run.ID, words); n != 1 {
 		t.Fatalf("%d lines of %q", n, words)
@@ -63,8 +63,8 @@ func TestARefusedCallToConductorIsSaidInTheRunsLog(t *testing.T) {
 		t.Fatalf("%d lines and %d keys of a refusal, want 1 and 1: %+v", n, k, r.Log)
 	}
 	for _, name := range agents.ProtocolUnaskedTools {
-		e.OnActivity(sid, deniedEntry("mcp__conductor__"+name), "")
-		e.OnActivity(sid, deniedEntry("mcp__conductor__"+name), "")
+		e.OnActivity(sid, deniedEntry("mcp__conductor__"+name), "", "")
+		e.OnActivity(sid, deniedEntry("mcp__conductor__"+name), "", "")
 	}
 	if n, k := logCount(t, e, run.ID, "was refused by"), refusedKeys(e, run.ID); n != 8 || k != 8 {
 		t.Fatalf("%d lines and %d keys for the eight tools, want 8 and 8", n, k)
@@ -147,7 +147,7 @@ func TestAChatsRefusalIsNotSaid(t *testing.T) {
 	}
 	// The engine took the entry as it was handed, on the same goroutine;
 	// and it takes one handed to it now, the session still a chat, alike.
-	e.OnActivity(lead.Info().ID, deniedEntry("mcp__conductor__task_result"), "")
+	e.OnActivity(lead.Info().ID, deniedEntry("mcp__conductor__task_result"), "", "")
 	if n, k := logCount(t, e, run.ID, "was refused by"), refusedKeys(e, run.ID); n != 0 || k != 0 {
 		r, _ := e.Get(run.ID)
 		t.Fatalf("a chat's refusal: %d lines and %d keys: %+v", n, k, r.Log)
