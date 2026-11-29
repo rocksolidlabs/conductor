@@ -25,7 +25,12 @@ func TestEndSessionEndsEveryProcessOfTheSession(t *testing.T) {
 	sid := cmd.Process.Pid
 	t.Cleanup(func() {
 		_, _ = EndSession(sid, false)
-		<-done
+		_ = syscall.Kill(-sid, syscall.SIGKILL)
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Error("the session's leader did not end at the cleanup")
+		}
 	})
 	var left []int
 	deadline := time.Now().Add(20 * time.Second)
