@@ -2222,12 +2222,12 @@ func (e *Engine) OnActivity(sessionID string, entry session.ActivityEntry, state
 	}
 	kept := false
 	if !isHandoff && entry.Type == session.ActivityAttention && (state == session.AttentionWorking || state == session.AttentionDone) {
-		// A turn of its agent's own: kept in its chat's prompt's watch
-		// while that prompt is not yet taken (promptwatch.go), a waiter on
-		// an unconfirmed one woken; a prompt it did not report taking
+		// A turn of its agent's own: a done is not taken while its chat's
+		// prompt's watch stands (promptwatch.go), which counts that
+		// prompt's own turn alone; a prompt it did not report taking
 		// (MemberState.Unconfirmed) no longer holds the member.
 		e.mu.Lock()
-		kept = m.watchedTurn(sessionID, entry, state, kind)
+		kept = state == session.AttentionDone && m.watchedDone(sessionID)
 		if m.state.Unconfirmed == sessionID {
 			m.state.Unconfirmed = ""
 		}

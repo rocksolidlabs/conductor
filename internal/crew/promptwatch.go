@@ -8,43 +8,51 @@ import (
 )
 
 // promptWatch is what the engine keeps of one prompt into a member's chat
-// (promptChat): made under e.mu before the prompt is submitted, it records
-// what the member's agent reports of its turns from then on (work begun, a
-// done) until the engine knows the prompt taken, and keeps the first done
-// until the member, or its attempt, can take it. The prompt's word decides
-// what it is taken as:
+// (promptChat). It is made under e.mu before the prompt is submitted, and
+// counts only the prompt's own turn, as the session tells it
+// (session.Submission.Turn): the turn after those under way when the line
+// was written, or the one the agent took it in when it names the line. A
+// turn of another line (a person's, written before the prompt) is no
+// prompt's: while the watch stands, the member's dones the session reports
+// (OnActivity) are not taken, and the prompt's own done is kept until the
+// member, or its attempt, can take it. The prompt's word decides what it is
+// taken as:
 //
 //   - acknowledged in time (acceptedPrompt): the member is prompted and
 //     running at once; a role prompt's kept done starts the members after
 //     it then, and a task line's waits for its attempt to be marked running
 //     (keptDone), which takes it as any done of a running attempt;
-//   - unconfirmed at the bound: the member is prompted once its agent has
-//     reported a turn of its own, before the word or after it, and what was
-//     kept is taken as above;
-//   - not written (the session ended, the write failed, the start's context
-//     ended): nothing is taken, and the watch goes with the prompt.
+//   - unconfirmed at the bound: the member is prompted once its prompt's own
+//     turn has begun, before the word or after it, and what was kept is
+//     taken as above;
+//   - never written (withdrawn, the session ended, the write failed, the
+//     start's context ended): its turn is never told, nothing is taken, and
+//     the watch goes with the prompt.
 //
-// A done is taken once. A watch belongs to one session (one attempt's, or a
-// member's own for a role prompt): another session's reports are never
-// kept in it, and a new prompt, a stop or a cancel ends it for that prompt
-// alone.
+// A done is taken once: kept and taken by the watch, or, when the watch was
+// taken between the session's report of the done and its word of the
+// prompt's turn's end, taken then by that word (lineTurn). A watch belongs
+// to one session and one prompt: a new prompt, a stop or a cancel ends it
+// for that prompt alone.
 type promptWatch struct {
 	// session is the session the prompt went into, and a the attempt whose
 	// task line it is (nil for a member's role prompt).
 	session string
 	a       *attempt
 	// since is when the prompt was handed over: the member's prompted time
-	// once it is taken, so that a done its agent reported after it, kept
-	// or not, counts (startAfter).
+	// once it is taken, so that a done of its own turn counts (startAfter).
 	since time.Time
-	// worked says the agent reported a turn of its own (working, or done)
-	// since the prompt was handed over.
-	worked bool
-	// done is the first done reported since, not yet taken.
-	done *earlyDone
+	// begun says the prompt's own turn began (its first word, lineTurn);
+	// worked that it began or ended.
+	begun, worked bool
+	// done is its own turn's done, kept and not yet taken; swallowed says a
+	// done the session reported after its turn began was not taken while
+	// the watch stood, for its turn's end to take (lineTurn).
+	done      *earlyDone
+	swallowed bool
 	// told says the prompt is known taken; unconfirmed says its word was
-	// that it went unconfirmed, and took is closed once the agent reports a
-	// turn after that word (nil while no waiter waits).
+	// that it went unconfirmed, and took is closed once its own turn begins
+	// after that word (nil while no waiter waits).
 	told, unconfirmed bool
 	took              chan struct{}
 }
@@ -76,33 +84,73 @@ func (m *member) endWatch(w *promptWatch) {
 	}
 }
 
-// watchedTurn records entry, an attention entry of state (working or done) of the
-// session sessionID in m's watch, when it watches that session: the work
-// noted, a waiter on an unconfirmed prompt woken, and the first done that is
-// no interrupt kept. It reports whether the done is kept, which its caller
-// then does not take: kept while the prompt is not known taken, and, for a
-// task line, while its attempt is open and not yet marked running
-// (keptDone takes it then). The caller holds e.mu.
-func (m *member) watchedTurn(sessionID string, entry session.ActivityEntry, state session.AttentionState, kind string) bool {
+// holds says the watch w keeps a done of its own turn rather than let it be
+// taken now: the prompt is not known taken, or it is a task line whose
+// attempt is open and not yet marked running (keptDone takes it then).
+func (w *promptWatch) holds() bool {
+	return !w.told || w.a != nil && w.a.closedAt.IsZero() && w.a.state == ledger.AttemptLaunched
+}
+
+// watchedDone says whether a done the session sessionID reports (OnActivity)
+// is not to be taken now, its member's watch standing for that session and
+// keeping its dones: one of another line's turn, ignored, or one of its
+// prompt's own, which that turn's end (lineTurn) takes. The caller holds
+// e.mu.
+func (m *member) watchedDone(sessionID string) bool {
 	w := m.watch
-	if w == nil || w.session != sessionID || (state != session.AttentionWorking && state != session.AttentionDone) {
+	if w == nil || w.session != sessionID || !w.holds() {
 		return false
 	}
-	w.worked = true
+	if w.begun {
+		w.swallowed = true
+	}
+	return true
+}
+
+// lineTurn is the session's word of the prompt's own turn (w's): its start
+// (ended false) or its end with kind. Its start marks the turn begun and
+// wakes a waiter on an unconfirmed prompt. Its end keeps the turn's done
+// while w holds; when w was taken after the session reported that done
+// and did not take it (swallowed), the done is taken now, as OnActivity
+// would have: a role prompt's starts the members after it, a running
+// attempt's is taken by managedActivity. A turn a person stopped is no done.
+func (e *Engine) lineTurn(r *run, m *member, w *promptWatch, ended bool, kind string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.runs[r.id] != r {
+		return
+	}
+	w.begun, w.worked = true, true
 	if w.unconfirmed && w.took != nil {
 		close(w.took)
 		w.took = nil
 	}
-	if state != session.AttentionDone {
-		return false
+	if !ended {
+		return
 	}
-	if !w.told || w.a != nil && w.a.closedAt.IsZero() && w.a.state == ledger.AttemptLaunched {
-		if w.done == nil && kind != session.KindInterrupted {
+	done := kind != session.KindInterrupted
+	entry := session.ActivityEntry{At: time.Now().UTC(), Type: session.ActivityAttention, Message: "done"}
+	if m.watch == w && w.holds() {
+		if done && w.done == nil {
 			w.done = &earlyDone{entry: entry, kind: kind}
 		}
-		return true
+		w.swallowed = false
+		return
 	}
-	return false
+	swallowed := w.swallowed
+	w.swallowed = false
+	if !swallowed || !done || r.ctx.Err() != nil {
+		return
+	}
+	if r.managed {
+		if w.a != nil {
+			e.managedActivity(r, sessionMember{r: r, m: m, a: w.a}, entry, false, kind)
+		}
+		return
+	}
+	if m.prompted {
+		e.startMembers(r, r.startAfterPrompted(m))
+	}
 }
 
 // tookPrompt marks the prompt w watches taken: m prompted and running,
