@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -521,14 +522,28 @@ func TestAFinishedRunsStopStartsNothingWhileItWaits(t *testing.T) {
 	stopRun(t, e, run.ID)
 }
 
-// Two Stops of one finished run at once: the second waits for the first,
-// the run is ended once, and both return, the run finished.
+// Two Stops of one finished run at once: the second waits for the first's
+// mark to go, then ends the run itself (its own pass, its own wait), and
+// both return; the run is finished, no stop recorded, and the second pass
+// meets only sessions the first had ended, stopping none again.
 func TestTwoStopsOfAFinishedRunEndItOnce(t *testing.T) {
 	e, l, run, _, release := finishedWithAStartHeld(t)
 	waiting, joined := make(chan struct{}, 2), make(chan struct{}, 1)
 	e.finishedWaiting, e.stopJoined = signal(waiting), signal(joined)
+	var firstDone atomic.Bool
+	var liveAgain atomic.Int32
+	e.stopSession = func(ctx context.Context, s *session.Local) error {
+		if firstDone.Load() && !s.Info().Status.Ended() {
+			liveAgain.Add(1)
+		}
+		return s.Stop(ctx)
+	}
 	first, second := make(chan error, 1), make(chan error, 1)
-	go func() { first <- e.Stop(context.Background(), run.ID) }()
+	go func() {
+		err := e.Stop(context.Background(), run.ID)
+		firstDone.Store(true)
+		first <- err
+	}()
 	within(t, "the first Stop waiting", waiting)
 	go func() { second <- e.Stop(context.Background(), run.ID) }()
 	within(t, "the second Stop waiting for the first", joined)
@@ -538,8 +553,8 @@ func TestTwoStopsOfAFinishedRunEndItOnce(t *testing.T) {
 			t.Fatalf("stop %d: %v", i+1, err)
 		}
 	}
-	if len(waiting) != 0 {
-		t.Fatal("the finished run was ended twice")
+	if n := liveAgain.Load(); n != 0 {
+		t.Fatalf("%d sessions the first Stop had ended were stopped again as live", n)
 	}
 	if r, _ := e.Get(run.ID); r.State != RunFinished || r.Outcome != ledger.OutcomeFailed || r.StoppedAt != nil {
 		t.Fatalf("the run: %s/%q, stopped at %v", r.State, r.Outcome, r.StoppedAt)
@@ -547,6 +562,77 @@ func TestTwoStopsOfAFinishedRunEndItOnce(t *testing.T) {
 	if slices.Contains(l.kinds(run.ID), "run.stopped") {
 		t.Fatalf("a stop was recorded: %v", l.kinds(run.ID))
 	}
+}
+
+// A Stop that joins another of the same finished run says what it saw
+// done: the first Stop's stop of a member's session fails, the process
+// alive, and returns that error; the joined Stop tries the session again
+// on its own context once the first's mark is gone, and returns what its
+// own try got: nil with the session ended, or its own failure.
+func TestAJoinedStopTriesTheSessionsItself(t *testing.T) {
+	for _, ok := range []bool{true, false} {
+		t.Run(map[bool]string{true: "its try stops it", false: "its try fails"}[ok], func(t *testing.T) {
+			dir := newRepo(t)
+			e, fl, l := managedEngine(t)
+			run := launchManaged(t, e, repoCrew(dir, work("build", "lead")))
+			build := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+			commitResult(t, e, build, "built.txt", "yes\n", "built")
+			waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+			l.runRowWhen(t, run.ID, "finished", finishedRowOf(ledger.OutcomeSucceeded))
+			lead := sessionByID(t, fl, build.Attempt.SessionID)
+			atFirst, gate, joined := make(chan struct{}, 1), make(chan struct{}), make(chan struct{}, 1)
+			e.stopJoined = signal(joined)
+			var calls atomic.Int32
+			refused := errors.New("the session did not stop: its process is still alive")
+			e.stopSession = func(ctx context.Context, s *session.Local) error {
+				switch calls.Add(1) {
+				case 1:
+					// The first Stop's try: held until the second has joined,
+					// then refused, the process left alive.
+					atFirst <- struct{}{}
+					<-gate
+					return refused
+				default:
+					if !ok {
+						return refused
+					}
+					return s.Stop(ctx)
+				}
+			}
+			first, second := make(chan error, 1), make(chan error, 1)
+			go func() { first <- e.Stop(context.Background(), run.ID) }()
+			within(t, "the first Stop at the session's stop", atFirst)
+			go func() { second <- e.Stop(context.Background(), run.ID) }()
+			within(t, "the second Stop waiting for the first", joined)
+			close(gate)
+			if err := <-first; !errors.Is(err, refused) {
+				t.Fatalf("the first Stop: %v", err)
+			}
+			err := <-second
+			if n := calls.Load(); n != 2 {
+				t.Fatalf("the session's stop was tried %d times, not once by each Stop", n)
+			}
+			if ok {
+				if err != nil {
+					t.Fatalf("the joined Stop whose try stopped the session: %v", err)
+				}
+				if !lead.Info().Status.Ended() {
+					t.Fatal("the session is up after the joined Stop's try")
+				}
+			} else if !errors.Is(err, refused) {
+				t.Fatalf("the joined Stop whose try failed: %v", err)
+			}
+			if r, _ := e.Get(run.ID); r.State != RunFinished || r.Outcome != ledger.OutcomeSucceeded || r.StoppedAt != nil {
+				t.Fatalf("the run: %s/%q, stopped at %v", r.State, r.Outcome, r.StoppedAt)
+			}
+			e.stopSession = nil
+		})
+	}
+}
+
+// finishedRowOf reports whether a run row is finished with outcome.
+func finishedRowOf(outcome string) func(ledger.RunRow) bool {
+	return func(r ledger.RunRow) bool { return r.State == ledger.RunFinished && r.Outcome == outcome }
 }
 
 // An outcome whose commit is put back leaves the run's end as it was before
