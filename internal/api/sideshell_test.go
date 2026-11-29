@@ -369,8 +369,20 @@ func shellWithJobs(t *testing.T, e *testEnv, id string) (w *wsClient, leader, jo
 	leader = w.printedPID(t, "SH")
 	w.send(proto.Encode(proto.TypeInput, []byte("sleep 1000 & echo \"JOB=$!\"\n")))
 	job = w.printedPID(t, "JOB")
-	w.send(proto.Encode(proto.TypeInput, []byte("nohup sleep 1001 >/dev/null 2>&1 & echo \"KEPT=$!\"\n")))
-	kept = w.printedPID(t, "KEPT")
+	// The nohup job says its pid once nohup has set the hang-up aside (it
+	// writes after nohup has run it): the shell's $! comes before that,
+	// and a hang-up in between would end it as any job.
+	pidFile := filepath.Join(t.TempDir(), "kept.pid")
+	w.send(proto.Encode(proto.TypeInput, []byte("nohup /bin/sh -c 'echo $$ > "+pidFile+".new && mv "+pidFile+".new "+pidFile+" && exec sleep 1001' >/dev/null 2>&1 &\n")))
+	until(t, "the nohup job said its pid", func() bool {
+		b, err := os.ReadFile(pidFile)
+		if err != nil {
+			return false
+		}
+		kept, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		return kept > 0
+	})
+	endJobAtCleanup(t, kept)
 	return w, leader, job, kept
 }
 
