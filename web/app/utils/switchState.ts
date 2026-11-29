@@ -14,6 +14,8 @@ export const MOVING = 'The session is moving; try again in a moment.'
 export const ENDS_TERMINAL_WORK = 'Moving to Chat stops what the agent left running in its terminal.'
 /** A crew's member runs in its terminal (UX3 R13): its Chat side is drawn dimmed, and says this on hover, on focus and at a press. */
 export const MEMBER_TERMINAL = 'Crew members stay in their terminals.'
+/** A member of a crew whose members run as Chat (UX3 R13b): its Terminal side is drawn dimmed, and says this. */
+export const MEMBER_CHAT = "This crew's members run as Chat."
 
 /** What the switch is drawn from: the session's way and its noted move (the welcome, the `way` message), and the page's facts. */
 export interface SwitchFacts {
@@ -79,7 +81,7 @@ export function switchState(f: SwitchFacts): SwitchState {
   const s: SwitchState = { shown: true, selected: f.way, pressable: f.canMove && !f.moving, line: '', noted: f.noted, held: '' }
   if (!f.canMove) return { ...s, noted: '' }
   // A crew's member: both sides drawn as on any agent, the other dimmed with why; no line stands, and no press is sent.
-  if (f.member) return { ...s, pressable: false, noted: '', held: f.way === 'terminal' ? MEMBER_TERMINAL : '' }
+  if (f.member) return { ...s, pressable: false, noted: '', held: f.way === 'terminal' ? MEMBER_TERMINAL : MEMBER_CHAT }
   const other: SessionWay = f.way === 'terminal' ? 'protocol' : 'terminal'
   if (f.moving) s.line = MOVING
   else if (f.refused) s.line = f.refused
