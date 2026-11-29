@@ -15,7 +15,7 @@ const oneList = useNeedsYou()
 const events = useEvents()
 const now = useNow()
 
-const model = computed(() => sidebarModel(live.sessions.value, live.runOf, oneList.items.value))
+const model = computed(() => sidebarModel(live.sessions.value, live.runOf, oneList.items.value, live.runReadFailed))
 const tiles = computed(() =>
   nowTiles({ model: model.value, needs: oneList.list.value, runs: live.runs.value, sessions: live.sessions.value, brakemanSession: bk.state.value?.current?.sessionId, now: now.value }),
 )

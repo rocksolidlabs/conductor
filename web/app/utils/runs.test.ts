@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunInfo, RunMember, SessionInfo } from '~/composables/useSessions'
-import { RUN_EVENT_LIST_AT, RUN_EVENT_WINDOW_MS, RunStore, memberOffer, runOffer, sessionResumeOffered, runLive, runState, type OfferRun, type RunReader } from './runs'
+import { RUN_EVENT_LIST_AT, RUN_EVENT_WINDOW_MS, RUN_READ_MS, RUN_RETRY_MAX_MS, RUN_RETRY_MS, RunStore, memberOffer, runOffer, sessionResumeOffered, runLive, runState, type OfferRun, type RunReader } from './runs'
 
 const member = (p: Partial<RunMember>): RunMember => ({ name: 'lead', agentId: 'claude', start: { when: 'immediately' }, status: 'running', ...p })
 
@@ -213,6 +213,97 @@ describe('RunStore', () => {
     store.apply(run({ id: 'new' }), 5)
     store.applyList([], 3)
     expect([...store.runs.keys()]).toEqual(['new'])
+  })
+
+  // #1206's review: a scheduled read that fails is asked again, with backoff and a cap, until a read answers.
+  it('reads a run whose scheduled read failed again, its waits doubled up to the cap, until a read answers', async () => {
+    vi.useFakeTimers()
+    let fails = 4
+    const r = reader({ get: async (id) => { r.gets.push(id); if (fails-- > 0) throw new Error('down'); return run({ id, state: 'stopped' }) } })
+    const store = new RunStore(r, () => {}, { retryMs: 1_000, retryMaxMs: 3_000 })
+    store.schedule('r1')
+    await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS)
+    expect(r.gets).toHaveLength(1)
+    expect(store.readFailed('r1')).toBe(true)
+    // Then after 1 s, 2 s, and 3 s (the cap) twice.
+    for (const [wait, reads] of [[999, 1], [1, 2], [1_999, 2], [1, 3], [2_999, 3], [1, 4], [2_999, 4], [1, 5]] as const) {
+      await vi.advanceTimersByTimeAsync(wait)
+      expect(r.gets, `after ${wait} ms more`).toHaveLength(reads)
+    }
+    expect(store.readFailed('r1')).toBe(false)
+    expect(store.runs.get('r1')?.state).toBe('stopped')
+    // Answered: nothing is asked again.
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(r.gets).toHaveLength(5)
+    expect([RUN_RETRY_MS, RUN_RETRY_MAX_MS]).toEqual([1_000, 30_000])
+  })
+
+  it('asks no more once cleared, nor once the server says the run is gone', async () => {
+    vi.useFakeTimers()
+    const down = reader({ get: async (id) => { down.gets.push(id); throw new Error('down') } })
+    const cleared = new RunStore(down, () => {})
+    cleared.schedule('r1')
+    await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS)
+    expect(down.gets).toHaveLength(1)
+    cleared.clear()
+    expect(cleared.readFailed('r1')).toBe(false)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(down.gets).toHaveLength(1)
+
+    let first = true
+    const gone = reader({ get: async (id) => { gone.gets.push(id); if (first) { first = false; throw new Error('down') } return null } })
+    const store = new RunStore(gone, () => {})
+    store.apply(run({ id: 'r1' }))
+    store.schedule('r1')
+    await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS + RUN_RETRY_MS)
+    expect(gone.gets).toHaveLength(2)
+    expect(store.runs.has('r1')).toBe(false)
+    expect(store.readFailed('r1')).toBe(false)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(gone.gets).toHaveLength(2)
+  })
+
+  it('aborts a read past its bound, which has then failed and is asked again; a read still on its way has not failed', async () => {
+    vi.useFakeTimers()
+    const signals: AbortSignal[] = []
+    let answer = false
+    const r = reader({ get: (id, signal) => { r.gets.push(id); signals.push(signal!); return answer ? Promise.resolve(run({ id })) : new Promise<RunInfo>(() => {}) } })
+    const store = new RunStore(r, () => {})
+    store.schedule('r1')
+    await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS + RUN_READ_MS - 1)
+    expect(store.readFailed('r1')).toBe(false)
+    expect(signals[0]!.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(signals[0]!.aborted).toBe(true)
+    expect(store.readFailed('r1')).toBe(true)
+    answer = true
+    await vi.advanceTimersByTimeAsync(RUN_RETRY_MS)
+    expect(r.gets).toHaveLength(2)
+    expect(store.readFailed('r1')).toBe(false)
+  })
+
+  it('keeps one chain a run: a later event whose read fails too replaces it, and one whose read answers ends it', async () => {
+    vi.useFakeTimers()
+    let ok = false
+    const r = reader({ get: async (id) => { r.gets.push(id); if (!ok) throw new Error('down'); return run({ id }) } })
+    const store = new RunStore(r, () => {}, { retryMs: 1_000, retryMaxMs: 8_000 })
+    store.schedule('r1')
+    await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS)
+    store.schedule('r1')
+    await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS)
+    expect(r.gets).toHaveLength(2)
+    // One chain, its wait doubled (2 s): nothing at the first chain's 1 s.
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(r.gets).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(r.gets).toHaveLength(3)
+    ok = true
+    store.schedule('r1')
+    await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS)
+    expect(r.gets).toHaveLength(4)
+    expect(store.readFailed('r1')).toBe(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(r.gets).toHaveLength(4)
   })
 
   it('lists the newest first, and forgets all on clear, replies in flight included', async () => {

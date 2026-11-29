@@ -702,7 +702,7 @@ export function usePaletteRows(ctx: PaletteContext) {
 
   /** `#`: live runs with their actions, ended runs, members waiting for Start now, then the saved crews. */
   function runModeGroups(now: number): PaletteGroup<PaletteItem>[] {
-    const model = sidebarModel(attention.sessions.value, attention.runOf)
+    const model = sidebarModel(attention.sessions.value, attention.runOf, [], attention.runReadFailed)
     const blocks = [...model.needs, ...model.finished, ...model.working, ...model.exited].filter((it): it is RunBlock => it.kind === 'run')
     const seen = new Set(blocks.map((b) => b.runId))
     const live = blocks.filter((b) => !b.stoppedAt && b.state !== 'exited')
@@ -965,7 +965,7 @@ export function usePaletteRows(ctx: PaletteContext) {
   function searchGroups(query: string, now: number): PaletteGroup<PaletteItem>[] {
     const page = palette.page.value
     const needsList = oneList.items.value
-    const model = sidebarModel(attention.sessions.value, attention.runOf, needsList)
+    const model = sidebarModel(attention.sessions.value, attention.runOf, needsList, attention.runReadFailed)
     // One Needs you group (the UX review's P3): every item of the one list once, then the sessions by the sidebar's sections.
     const rows = sessionGroups(model, needsList, { answerAll: answerAllItems, session: (s) => sessionItem(s, now), decisions: decisionItems, item: (it) => needsItemRow(it, go) })
     const blocks = [...model.needs, ...model.finished, ...model.working].filter((it): it is RunBlock => it.kind === 'run' && !it.stoppedAt && it.state !== 'exited')

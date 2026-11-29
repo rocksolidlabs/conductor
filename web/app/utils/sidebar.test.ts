@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunInfo, SessionInfo } from '~/composables/useSessions'
 import { DEFAULT_ROUTES } from './events'
 import {
@@ -49,6 +49,7 @@ import {
   type SidebarItem,
 } from './sidebar'
 import type { Decision } from './decisions'
+import { RUN_EVENT_WINDOW_MS, RUN_RETRY_MS, RunStore } from './runs'
 import type { NeedsItem } from './needsYou'
 
 function memory(initial: Record<string, string> = {}): KeyValueStore & { data: Map<string, string> } {
@@ -551,6 +552,61 @@ describe('sidebarModel: Finished apart from Working (UX1 PR-14)', () => {
     expect(stoppedModel.counts).toEqual({ needs: 0, finished: 0, working: 0, exited: 1 })
     // A run the store does not hold is judged by its rows alone.
     expect(ids(sidebarModel([exited('a', 5, crew('r9', 'a'))]).exited)).toEqual(['r9[a]'])
+    // Nor one whose last read failed (its record may be stale): its rows alone, its title still the record's; once read, its record.
+    const failed = sidebarModel([exited('a', 5)], () => managed, [], (id) => id === 'r1')
+    expect(ids(failed.exited)).toEqual(['r1[a]'])
+    expect((failed.exited[0] as RunBlock).title).toBe('API sweep')
+    expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => managed, [], () => true).finished)).toEqual(['r1[a]'])
+    expect(ids(sidebarModel([exited('a', 5)], () => managed, [], () => false).working)).toEqual(['r1[a]'])
+  })
+
+  // #1206's review: a stopped run with tasks whose sessions' exits arrive before its record is read again. The store's read on its
+  // way is no failure: the run stays where it was until the answer. A failed read: judged by its rows at once, settled by the retry.
+  describe('a stopped run whose record comes after its sessions\' exits', () => {
+    afterEach(() => vi.useRealTimers())
+    const lead = { ...member('a'), sessionId: 'a' }
+    const live = run({ members: [lead], managed: { revision: 3 } })
+    const stopped = run({ members: [{ ...lead, status: 'ended' }], managed: { revision: 4 }, stoppedAt: '2026-10-01T09:20:00Z', state: 'stopped' })
+    const exitedA = session({ id: 'a', ...crew('r1', 'a'), status: 'stopped', endedAt: at(9) })
+    const sectionOfRun = (store: RunStore, sessions: SessionInfo[]) => {
+      const m = sidebarModel(sessions, (id) => store.runs.get(id), [], (id) => store.readFailed(id))
+      return (['needs', 'finished', 'working', 'exited'] as const).find((k) => m[k].some((it) => it.kind === 'run' && it.runId === 'r1'))
+    }
+
+    it('stays in Working while the answer is on its way, then sits in Exited, with no jump between', async () => {
+      vi.useFakeTimers()
+      let answer!: (r: RunInfo) => void
+      const store = new RunStore({ get: () => new Promise<RunInfo>((res) => (answer = res)), list: async () => [] }, () => {})
+      store.apply({ ...live, id: 'r1' })
+      const seen: string[] = []
+      const look = () => seen.push(sectionOfRun(store, [exitedA]) ?? '')
+      look()
+      store.schedule('r1')
+      look()
+      await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS)
+      look()
+      answer({ ...stopped, id: 'r1' })
+      await vi.advanceTimersByTimeAsync(0)
+      look()
+      expect(seen).toEqual(['working', 'working', 'working', 'exited'])
+    })
+
+    it('sits in Exited at once when the read failed, and stays there once the retry reads the stop', async () => {
+      vi.useFakeTimers()
+      let tries = 0
+      const store = new RunStore({ get: async () => (++tries === 1 ? Promise.reject(new Error('down')) : { ...stopped, id: 'r1' }), list: async () => [] }, () => {})
+      store.apply({ ...live, id: 'r1' })
+      expect(sectionOfRun(store, [exitedA])).toBe('working')
+      store.schedule('r1')
+      await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS)
+      expect(store.readFailed('r1')).toBe(true)
+      expect(sectionOfRun(store, [exitedA])).toBe('exited')
+      await vi.advanceTimersByTimeAsync(RUN_RETRY_MS)
+      expect(tries).toBe(2)
+      expect(store.readFailed('r1')).toBe(false)
+      expect(store.runs.get('r1')?.stoppedAt).toBeTruthy()
+      expect(sectionOfRun(store, [exitedA])).toBe('exited')
+    })
   })
 
   it('lists the focus rows Finished before Working, none from a folded one', () => {
