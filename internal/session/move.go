@@ -743,8 +743,20 @@ func (s *Local) renewTerminalLocked() {
 	s.paste.state.Store(0)
 	s.paste.tail = nil
 	s.lastOutput = time.Time{}
-	// The new terminal's agent begins with its prompt box empty.
+	// The new terminal's agent begins with its prompt box empty, and a line
+	// typed after text in the old one's box holds the turn no longer.
 	s.box.renew()
+	if s.holdEdit {
+		if s.holdPending {
+			s.holdPending = false
+			s.releaseStrandedLocked()
+		}
+		s.holdEdit = false
+		if s.held != nil {
+			close(s.held)
+			s.held = nil
+		}
+	}
 }
 
 // moved says the move to to is made: the boundary's notice in the

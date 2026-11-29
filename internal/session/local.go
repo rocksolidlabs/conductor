@@ -363,8 +363,15 @@ type Local struct {
 	// (holdTyped): keys meanwhile deal with the question shown as the
 	// hold's end would with the question held over, before the hold is
 	// installed (rawKeys: then none is) or after (endHoldTyped).
-	strandedClaim    questionClaim
-	holdPending      bool
+	strandedClaim questionClaim
+	holdPending   bool
+	// holdEdit says the hold that follows (holdPending) or stands (held)
+	// is one for a line typed after text that stood in the agent's prompt
+	// box (SubmitResult.TextBefore): a person edits that line, so the hold
+	// ends only at a person's Enter written in the terminal, not a
+	// dialog's (endHoldTyped), at the session's end, or when its terminal
+	// is started again (renewTerminalLocked), never at another key.
+	holdEdit         bool
 	dialogAnswered   string
 	dialogAnsweredAt uint64
 	results          map[string]*Answer
@@ -5281,7 +5288,7 @@ func (s *Local) rawKeys(data []byte, maybe [][]byte, onScreen *dialogView, start
 	// A dialog on the screen and not asked yet (onScreen), or a startup
 	// question drawn (startup), took the keys, as a question on the screen
 	// shown would: not the stranded text.
-	entered := s.holdPending && s.held == nil && onScreen == nil && !startup && !heldSource(att.Source) && picksChoice(att.Options, data, maybe)
+	entered := s.holdPending && !s.holdEdit && s.held == nil && onScreen == nil && !startup && !heldSource(att.Source) && picksChoice(att.Options, data, maybe)
 	if entered {
 		s.holdPending = false
 		s.releaseStrandedLocked()
@@ -6492,6 +6499,12 @@ func (s *Local) atPromptHolding(text string) bool {
 // line that is an Enter alone.
 func (s *Local) atPromptForEnter(typed string) bool {
 	frame, _, uncut, _, _ := s.shot.Frame()
+	return s.atPromptForEnterOn(frame, uncut, typed)
+}
+
+// atPromptForEnterOn is atPromptForEnter's rule on one reading of the
+// screen: frame, its text, and uncut whether it is whole.
+func (s *Local) atPromptForEnterOn(frame string, uncut bool, typed string) bool {
 	if !uncut {
 		return false
 	}
