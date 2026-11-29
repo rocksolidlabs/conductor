@@ -2480,6 +2480,13 @@ func (r *run) admit(m Member) error {
 // dropped and the run is marked stopped. The worktrees stay. Stopping a
 // stopped run again changes nothing.
 //
+// A managed run finished by its outcome (every task terminal: succeeded,
+// failed or cancelled) has ended already: its Stop ends what still runs of
+// it (stopFinished) and records no stop, so the run keeps its state and
+// its outcome, in the engine and in the ledger. The look and the claim are
+// one step under the engine's lock, as StopIfRunning's are: a stop claimed
+// before the outcome is set stops the run.
+//
 // A continuation whose first transaction has not committed is no run yet
 // for anyone else: its Stop is refused as of no such run, and the
 // continuation is then never made (unmake).
@@ -2490,7 +2497,78 @@ func (e *Engine) Stop(ctx context.Context, runID string) error {
 	if !ok || e.unmake(r) {
 		return ErrRunNotFound
 	}
+	e.mu.Lock()
+	if r.managed && r.outcome != "" && !r.stopping && r.stoppedAt == nil {
+		return e.stopFinished(ctx, r)
+	}
+	// Claimed here: an outcome set after this is the stop's.
+	r.stopping = true
+	e.mu.Unlock()
 	return e.stop(ctx, r)
+}
+
+// stopFinished is Stop of r, a managed run finished by its outcome: what
+// still runs of it ends as a stop ends it, its previews (their reason the
+// run's stop), the services of its trees and its previews', and the
+// sessions its members keep for a look, and the stop waits for its starts
+// (a generation of prerequisites the finish ended) and its trees being
+// ended. Its context is not cancelled and nothing of a stop is recorded:
+// it stays finished with its outcome, and a command that reopens it
+// starts its next attempt as on any finished run. The caller holds e.mu,
+// which stopFinished lets go.
+func (e *Engine) stopFinished(ctx context.Context, r *run) error {
+	e.endPreviews(r, whyRunStopped)
+	ids, svcs := r.sessionIDs(), e.stopRunServices(r)
+	e.mu.Unlock()
+	errs := e.stopSessions(ctx, ids, svcs)
+	waitFor(ctx, &r.starts)
+	e.waitTrees(ctx, r)
+	return errors.Join(errs...)
+}
+
+// sessionIDs is the session of each of r's members that has one. The
+// caller holds e.mu.
+func (r *run) sessionIDs() []string {
+	var ids []string
+	for _, m := range r.members {
+		if m.state.SessionID != "" {
+			ids = append(ids, m.state.SessionID)
+		}
+	}
+	return ids
+}
+
+// stopRunServices marks the services of r's live trees stopping, its
+// previews' beside the attempts' (preview.go), and returns them to stop.
+// The caller holds e.mu.
+func (e *Engine) stopRunServices(r *run) []*treeService {
+	svcs := r.stopServices()
+	for _, p := range e.previews {
+		if p.r == r && p.t != nil {
+			svcs = p.t.stopServices(svcs)
+		}
+	}
+	return svcs
+}
+
+// stopSessions stops the sessions ids the registry holds and the services
+// svcs, all in one wait, and returns each session's error. The caller
+// holds no lock.
+func (e *Engine) stopSessions(ctx context.Context, ids []string, svcs []*treeService) []error {
+	errs := make([]error, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		l, ok := e.lookup(id)
+		if !ok {
+			continue
+		}
+		wg.Go(func() { errs[i] = l.Stop(ctx) })
+	}
+	for _, ts := range svcs {
+		wg.Go(func() { e.stopService(ctx, ts) })
+	}
+	wg.Wait()
+	return errs
 }
 
 // unmake reports whether r is a continuation whose first transaction has
@@ -2541,40 +2619,13 @@ func (e *Engine) stop(ctx context.Context, r *run) error {
 	r.cancel()
 	waitFor(ctx, &r.starts)
 	e.mu.Lock()
-	var ids []string
-	for _, m := range r.members {
-		if m.state.SessionID != "" {
-			ids = append(ids, m.state.SessionID)
-		}
-	}
+	ids := r.sessionIDs()
 	// The services of the live trees end with the sessions, before the
 	// stop is recorded: the trees' ends follow its commit, and a stop the
 	// ledger refuses hands no tree over (steps.go: stopServices).
-	svcs := r.stopServices()
-	// Its previews' services too (preview.go), beside the attempts'.
-	for _, p := range e.previews {
-		if p.r == r && p.t != nil {
-			svcs = p.t.stopServices(svcs)
-		}
-	}
+	svcs := e.stopRunServices(r)
 	e.mu.Unlock()
-	errs := make([]error, len(ids))
-	var wg sync.WaitGroup
-	for i, id := range ids {
-		l, ok := e.lookup(id)
-		if !ok {
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errs[i] = l.Stop(ctx)
-		}()
-	}
-	for _, ts := range svcs {
-		wg.Go(func() { e.stopService(ctx, ts) })
-	}
-	wg.Wait()
+	errs := e.stopSessions(ctx, ids, svcs)
 	// The handoffs left are dropped; one being typed ends with its session.
 	waitFor(ctx, &r.deliveries)
 	// A managed run's checks, and its prerequisites (r.starts), end with

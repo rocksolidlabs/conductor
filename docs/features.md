@@ -5508,7 +5508,12 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   Every transition goes to the ledger before its side effect. The run reports
   `tasks`, `paused` and `outcome` and is finished by the outcome, not by its
   sessions ending; PauseRun, CancelTask and RetryTask drive it; Stop ends the
-  attempts and waits for the checks. The engine's launch gate is lifted with a
+  attempts and waits for the checks. A run finished by its outcome (succeeded,
+  failed or cancelled) leaves its members' sessions running, in their terminals
+  or as chats, for a look; stopping them, one by one or with the run's Stop
+  (which ends an open preview of it too), records no stop: the run stays
+  finished with its outcome, in the ledger and on every page, through the
+  server's stop and its next start too (#1193). The engine's launch gate is lifted with a
   ledger; the API's stays until row 6 (the routes, tools and CLI). Tests: the
   engine with a fake ledger and fake sessions (`managed_test.go`), the
   registry's reservations, the web run-state mirror. Not here: the agent's
