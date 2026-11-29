@@ -161,6 +161,21 @@ func TestASideShellStartsInItsOwnersFolderAndIsOneForItsOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(dir, "MARK-STRANGER"), nil, 0o644)
+	if runtime.GOOS != "linux" {
+		// Elsewhere a process starts by the folder's path, checked to
+		// still name the folder (ext.TerminalSpec): a path that names
+		// another folder starts nothing. With the folder back at its
+		// path, the shell starts in it.
+		if resp, out := e.do("POST", "/api/sessions/"+id+"/shell", adminToken, nil); resp.StatusCode != http.StatusBadGateway || errorCode(out) != "start_failed" {
+			t.Fatalf("a shell asked for while the folder's path names another: %d %v", resp.StatusCode, out)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(dir+"-moved", dir); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if a := e.startShell(t, id); a["started"] != true || a["cols"] != float64(80) || a["rows"] != float64(24) {
 		t.Fatalf("the first ask: %v", a)
 	}
@@ -172,9 +187,7 @@ func TestASideShellStartsInItsOwnersFolderAndIsOneForItsOwner(t *testing.T) {
 	}
 	w.send(proto.Encode(proto.TypeInput, []byte("ls; echo \"T=${CONDUCTOR_NOTIFY_TOKEN:-none} S=${CONDUCTOR_SESSION_ID:-none} A=${CONDUCTOR_AGENT:-none}\"\n")))
 	got := w.shellPrinted(regexp.MustCompile(`(MARK-[A-Z]+)\n(?s:.*)T=(\S+) S=(\S+) A=(\S+)\n`))
-	if runtime.GOOS == "linux" && got[1] != "MARK-OWNERS" {
-		// Elsewhere a process starts by the folder's path, checked to
-		// still name the folder (ext.TerminalSpec): never another one.
+	if got[1] != "MARK-OWNERS" {
 		t.Fatalf("the shell started in %s's folder", got[1])
 	}
 	if got[2] != "none" || got[3] != "none" || got[4] != "none" {
