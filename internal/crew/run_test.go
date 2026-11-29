@@ -85,6 +85,8 @@ type fakeLauncher struct {
 	pauses map[string]time.Duration
 	// inputWait is every session's Options.InputWait; the default when zero.
 	inputWait time.Duration
+	// echoWait is every session's Options.EchoWait; the default when zero.
+	echoWait time.Duration
 	// A member launched with LaunchSpec.Way WayProtocol starts in its
 	// terminal, as every session does, with Claude Code's prompt shape
 	// unless shape is set, its screen drawn by chatScreen (Claude Code's
@@ -206,7 +208,7 @@ func (f *fakeLauncher) Launch(ctx context.Context, spec LaunchSpec) (*session.Lo
 	p := sessiontest.NewFakeProc()
 	info := session.Info{ID: session.NewID(), Name: name, AgentID: spec.AgentID, Cwd: spec.Cwd, Crew: &ref, Cols: 80, Rows: 24, Command: command}
 	opts := session.Options{Log: quietLog, OnActivity: f.activity, OnChange: f.change,
-		SubmitPause: pause, TrustPattern: f.trust, TrustAnswers: f.trustAnswers, Questions: f.questions, InputWait: f.inputWait, PromptShape: f.shape,
+		SubmitPause: pause, TrustPattern: f.trust, TrustAnswers: f.trustAnswers, Questions: f.questions, InputWait: f.inputWait, EchoWait: f.echoWait, PromptShape: f.shape,
 		WorkingTitle: f.workingTitle, TitleSettle: f.titleSettle, ConfirmSubmit: f.confirm, ConfirmWait: f.confirmWait, AcceptWait: f.acceptWait}
 	onLaunch := f.onLaunch
 	if spec.Way == WayProtocol {

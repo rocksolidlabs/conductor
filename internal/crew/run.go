@@ -197,6 +197,14 @@ func BoxHoldsText(member string, edited bool) string {
 	return member + "'s prompt box holds text: send it or clear it"
 }
 
+// TextBeforeWords is what the run's log says, an error, of a member whose
+// prompt was typed after text that stood in its prompt box and not entered
+// with it (session.SubmitResult.TextBefore): a person edits it in the
+// member's terminal and presses Enter.
+func TextBeforeWords(member string) string {
+	return "typed " + member + "'s prompt without its Enter: text stood in " + member + "'s prompt box before it; edit it in its terminal and press Enter"
+}
+
 // Diff is what a member's worktree adds and removes against the commit it
 // began from, in lines: tracked changes against the base, uncommitted
 // included (DiffStat).
@@ -244,6 +252,11 @@ type MemberState struct {
 	// Brakeman desk's words of a turn that did not start say first. Not in
 	// the run's JSON.
 	BoxHeld bool `json:"-"`
+	// TextBefore is set once a member's line was typed after text that
+	// stood in its prompt box and its Enter left out (TextBeforeWords):
+	// what the Brakeman desk's words of a turn that did not start say
+	// first. Not in the run's JSON.
+	TextBefore bool `json:"-"`
 	// Unconfirmed is the session a prompt was typed into, entered and
 	// entered again, whose agent, one that reports taking a prompt, never
 	// reported taking it (session.SubmitResult.Unconfirmed): while that is
@@ -1993,7 +2006,10 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 				}
 				e.mu.Lock()
 				m.markPrompted()
-				if res.NotAtPrompt {
+				if res.TextBefore {
+					m.state.TextBefore = true
+					r.note(session.ActivityError, "%s", TextBeforeWords(name))
+				} else if res.NotAtPrompt {
 					r.note(session.ActivityError, "typed %s's prompt without its Enter: %s's screen was not its prompt when the Enter was due; press Enter in its terminal", name, name)
 				} else {
 					r.note(session.ActivityError, "typed %s's prompt without its Enter: %s waits on a question; answer it, then press Enter in its terminal", name, name)
@@ -2055,6 +2071,12 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 			// prompted then (BeforeEnter), never before: a done before
 			// its Enter starts nothing.
 			r.note(session.ActivityStatus, "%s's prompt waits for %s to take its input: it is entered once it has", name, name)
+		case !res.Entered && res.TextBefore:
+			// Typed after text that stood in the member's prompt box: never
+			// entered with it, and never typed again.
+			m.markPrompted()
+			m.state.TextBefore = true
+			r.note(session.ActivityError, "%s", TextBeforeWords(name))
 		case !res.Entered && res.NotAtPrompt:
 			// The screen was not the agent's prompt as the Enter was due:
 			// the prompt waits in the agent's input, and is never typed

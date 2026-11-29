@@ -75,6 +75,19 @@ func (e *Engine) OnChange(info session.Info) {
 		}
 		e.mu.Unlock()
 	}
+	// A line typed after text that stood in the member's box: its reason
+	// goes once the session no longer holds its turn for it (a person's
+	// Enter in its terminal, its end).
+	e.mu.Lock()
+	textBefore := sm.m.state.TextBefore && sm.m.state.SessionID == info.ID
+	e.mu.Unlock()
+	if textBefore {
+		if l, ok := e.lookup(info.ID); !ok || !l.EditHeld() {
+			e.mu.Lock()
+			sm.m.state.TextBefore = false
+			e.mu.Unlock()
+		}
+	}
 	sm.m.poke()
 	// The last member's session ending finishes the run.
 	if info.Status.Ended() {

@@ -75,6 +75,7 @@ func bkAgents() []catalog.Agent {
 		{ID: "bkunknown", Name: "bkunknown", Command: []string{"/bin/sh", "-c", bkUnknownScript}, Adapter: "claude", AllowArgs: true, Questions: builtInQuestions("claude"), PromptShape: builtInShape("claude")},
 		{ID: "bkdialog", Name: "bkdialog", Command: []string{"/bin/sh", "-c", bkDialogScript}, Adapter: "claude", AllowArgs: true, Questions: builtInQuestions("claude"), PromptShape: builtInShape("claude")},
 		{ID: "bkprompt", Name: "bkprompt", Command: []string{"/bin/sh", "-c", bkPromptScript}, Adapter: "claude", AllowArgs: true, Questions: builtInQuestions("claude"), PromptShape: builtInShape("claude")},
+		{ID: "bkslash", Name: "bkslash", Command: []string{"/bin/sh", "-c", bkSlashScript}, Adapter: "claude", AllowArgs: true, Questions: builtInQuestions("claude"), PromptShape: builtInShape("claude")},
 		{ID: "bktheme", Name: "bktheme", Command: []string{"/bin/sh", "-c", bkThemeScript}, Adapter: "claude", AllowArgs: true, Questions: builtInQuestions("claude"), PromptShape: builtInShape("claude")},
 		{ID: "bklogin", Name: "bklogin", Command: []string{"/bin/sh", "-c", bkLoginScript}, Adapter: "claude", AllowArgs: true, Questions: builtInQuestions("claude"), PromptShape: builtInShape("claude")},
 		{ID: "bkcodexprompt", Name: "bkcodexprompt", Command: []string{"/bin/sh", "-c", bkCodexPromptScript}, Adapter: "codex", AllowArgs: true, Questions: builtInQuestions("codex"), PromptShape: builtInShape("codex")},
@@ -120,6 +121,13 @@ const bkDialogScript = bkRecord + `printf "  Select a sign-in method\r\n\r\n ❯
 // after the marker and a "Try …" placeholder, a rule, its footer. Its
 // terminal is kept as bkSignInScript's is.
 const bkPromptScript = bkRecord + `r=$(printf '─%.0s' $(seq 60)); printf " ▐▛███▛█   Claude Code v2.1.319\r\n\r\n%s\r\n❯\302\240Try \"create a util logging.py that...\"\r\n%s\r\n  ? for shortcuts\r\n" "$r" "$r"; ` + bkKeep
+
+// bkSlashScript is bkPromptScript's agent with a "/" standing in its box
+// (as a slash command begun), the caret after it, its terminal echoing what
+// it reads there (raw, with echo): a line typed into the box shows after
+// the "/", the box's rows under it room for it to wrap. Its terminal is
+// kept as bkSignInScript's is.
+const bkSlashScript = `stty raw echo; : > "typed-$CONDUCTOR_BRAKEMAN.txt"; r=$(printf '─%.0s' $(seq 60)); printf " ▐▛███▛█   Claude Code v2.1.319\r\n\r\n%s\r\n❯\302\240/\r\n\r\n\r\n\r\n\r\n\r\n\r\n%s\r\n  ? for shortcuts\033[4;4H" "$r" "$r"; ` + bkKeep
 
 // bkCodexPromptScript is Codex 0.163.0 at its composer as it draws it in a
 // PTY (#714): a › row with its placeholder, its status line and its
