@@ -2830,7 +2830,8 @@ open deferred item from rounds 1 and 2, then the features below.
   scheduling paused; a crew without tasks whose members all wait for you, or
   whose other member waits to be started by hand, is in Finished, or in
   Exited once its sessions have exited, and so is a run that has ended. Each
-  member's row says its own state (#1192, #1206). Each section is
+  member's row says its own state (#1192, #1206); such a run counts one in
+  Working's number, and a folded Working shows it by a working mark. Each section is
   drawn only while it has rows; a fold saved for Running folds Working, and
   Finished starts unfolded. The palette's Running group is Finished then
   Working, and its fold actions name the five sections.

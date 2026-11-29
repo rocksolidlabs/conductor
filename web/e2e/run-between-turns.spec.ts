@@ -187,6 +187,20 @@ for (const way of ['terminal', 'chat'] as const) {
       await expect(working).toHaveAttribute('data-row-state', 'working')
       await expect(exited).toHaveCount(0)
       await expect(block).toHaveCount(1)
+      // Working counts the run itself, never `Working · 0` over it (the spec's server runs nothing else meanwhile).
+      const workingSection = list.locator('[data-sidebar-section="working"]')
+      await expect(workingSection.locator('[data-section-count]')).toHaveText('· 1')
+      // Folded, and the fold saved across a load, its summary leads with a working mark before the member's exited one.
+      await workingSection.getByRole('button', { name: /^Working/ }).click()
+      await expect(workingSection).toHaveAttribute('data-folded', 'true')
+      budget(15_000)
+      await page.reload()
+      await expect(workingSection).toHaveAttribute('data-folded', 'true', { timeout: 15_000 })
+      await expect(workingSection.locator('[data-section-preview] [data-status-mark]')).toHaveCount(2)
+      expect(await workingSection.locator('[data-section-preview] [data-status-mark]').evaluateAll((els) => els.map((e) => e.getAttribute('data-status-mark')))).toEqual(['working', 'exited'])
+      await expect(workingSection.locator('[data-section-count]')).toHaveText('· 1')
+      await workingSection.getByRole('button', { name: /^Working/ }).click()
+      await expect(working.locator(`[data-sidebar-row="s:${first}"]`)).toHaveAttribute('data-row-state', 'exited')
       expect(member(await api.run(run.id), 'second').sessionId ?? '', 'second was still held as the sidebar was read').toBe('')
 
       // Let go: the second member's session starts and takes its turn, which ends; nothing is to come, and the run is in Finished.

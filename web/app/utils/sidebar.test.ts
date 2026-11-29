@@ -506,11 +506,15 @@ describe('sidebarModel: Finished apart from Working (UX1 PR-14)', () => {
       expect(block.members[0]!.state).toBe('exited')
       expect(block.members[0]!.exitWord).toBe('exit 0')
       expect(railModel(between, [], {}).items[0]!.status?.key).toBe('working')
+      // Working counts the run itself (never `Working · 0` over it), Exited not its member; folded, its working mark leads.
+      expect(between.counts, `${label}: the counts`).toEqual({ needs: 0, finished: 0, working: 1, exited: 0 })
+      expect(sectionPreview(between.working)).toEqual(['working', 'exited'])
       // A crew without tasks whose members have all exited has ended: Exited.
       const both = run({ members: [lead, { ...member('b'), sessionId: 'b' }] })
       const gone = sidebarModel([as('a', 5), as('b', 7)], (id) => (id === 'r1' ? both : undefined))
       expect(ids(gone.exited), `${label}: every member exited`).toEqual(['r1[a,b]'])
       expect(gone.working).toEqual([])
+      expect(gone.counts).toEqual({ needs: 0, finished: 0, working: 0, exited: 2 })
       // b waits to be started by hand: nothing comes by itself, Exited.
       const manual = run({ members: [lead, { ...member('b'), start: { when: 'manual' }, status: 'pending' }] })
       expect(ids(sidebarModel([as('a', 5)], () => manual).exited), `${label}: a member started by hand`).toEqual(['r1[a]'])
@@ -524,14 +528,27 @@ describe('sidebarModel: Finished apart from Working (UX1 PR-14)', () => {
     expect(ids(attempts.working)).toEqual(['r1[a]'])
     expect((attempts.working[0] as RunBlock).members[0]!.state).toBe('exited')
     expect(attempts.exited).toEqual([])
-    // Paused, it has not ended either: Working.
-    expect(ids(sidebarModel([exited('a', 5)], () => run({ members: [lead], managed: { revision: 3 }, paused: true })).working)).toEqual(['r1[a]'])
+    expect(attempts.counts).toEqual({ needs: 0, finished: 0, working: 1, exited: 0 })
+    expect(sectionPreview(attempts.working)).toEqual(['working', 'exited'])
+    // Paused, it has not ended either: Working, counted once.
+    const paused = sidebarModel([exited('a', 5), exited('b', 6, crew('r1', 'b'))], () => run({ members: [lead, { ...member('b'), sessionId: 'b' }], managed: { revision: 3 }, paused: true }))
+    expect(ids(paused.working)).toEqual(['r1[a,b]'])
+    expect(paused.counts).toEqual({ needs: 0, finished: 0, working: 1, exited: 0 })
+    // A run with working members counts them, its marks as they are; a finished run, its finished members.
+    const busy = sidebarModel([session({ id: 'a', ...crew('r1', 'a'), turns: true, attention: { state: 'working', source: 'api', since: at(1) } }), exited('b', 6, crew('r1', 'b'))], () => managed)
+    expect(busy.counts).toEqual({ needs: 0, finished: 0, working: 1, exited: 0 })
+    expect(sectionPreview(busy.working)).toEqual(['working', 'exited'])
+    const done2 = sidebarModel([done('a', 5, crew('r1', 'a')), done('b', 6, crew('r1', 'b'))], () => run({ members: [lead, { ...member('b'), sessionId: 'b' }] }))
+    expect(done2.counts).toEqual({ needs: 0, finished: 2, working: 0, exited: 0 })
+    expect(sectionPreview(done2.finished)).toEqual(['finished', 'finished'])
     // A run with tasks that has its outcome: Exited.
     const ended = run({ members: [lead], managed: { revision: 9 }, outcome: 'failed', state: 'finished' })
     expect(ids(sidebarModel([exited('a', 5)], () => ended).exited)).toEqual(['r1[a]'])
     // A stopped run has ended, a member left starting or not: Exited.
     const stopped = run({ members: [lead, { ...member('b'), status: 'starting' }], stoppedAt: '2026-10-01T09:20:00Z', state: 'stopped' })
-    expect(ids(sidebarModel([exited('a', 5, { status: 'stopped' })], () => stopped).exited)).toEqual(['r1[a]'])
+    const stoppedModel = sidebarModel([exited('a', 5, { status: 'stopped' })], () => stopped)
+    expect(ids(stoppedModel.exited)).toEqual(['r1[a]'])
+    expect(stoppedModel.counts).toEqual({ needs: 0, finished: 0, working: 0, exited: 1 })
     // A run the store does not hold is judged by its rows alone.
     expect(ids(sidebarModel([exited('a', 5, crew('r9', 'a'))]).exited)).toEqual(['r9[a]'])
   })
