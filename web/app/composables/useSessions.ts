@@ -49,9 +49,10 @@ export interface SessionInfo {
   /** The crew run the session is a member of; missing for a session launched on its own. */
   /**
    * The run the session is a member of. A Brakeman turn's member carries `brakeman`: the request it does, and whether its questions
-   * page no one (`quiet`, a background turn's), set from the session's creation.
+   * page no one (`quiet`, a background turn's), set from the session's creation. `way` is `chat` for a member of a run whose members run
+   * as chats, in its chat or back in its terminal, and absent for a member of any other run.
    */
-  crew?: { runId: string; crewId: string; member: string; brakeman?: { request: string; quiet: boolean }; task?: string; attempt?: number }
+  crew?: { runId: string; crewId: string; member: string; brakeman?: { request: string; quiet: boolean }; task?: string; attempt?: number; way?: 'chat' }
   attention?: Attention
   /**
    * The session's agent reports its turns: it has reported a working or a done of its own (its hooks, its window title, its program

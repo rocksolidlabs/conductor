@@ -70,14 +70,15 @@ launch tests "/work" yolo=false
 
 // A crew with no way runs as it did before a member could run as a chat:
 // the same writes into its terminals, the same lines in the run's log, the
-// same ledger events and rows, and every launch with no way.
+// same ledger events and rows, and every launch with no way, its
+// member's crew reference naming none.
 func TestTerminalCrewUnchanged(t *testing.T) {
 	got, launchers := terminalRun(t)
 	for _, fl := range launchers {
 		fl.mu.Lock()
 		for _, call := range fl.calls {
-			if call.way != "" {
-				t.Errorf("%s was launched with way %q", call.name, call.way)
+			if call.way != "" || call.ref.Way != "" {
+				t.Errorf("%s was launched with way %q, its crew reference's %q", call.name, call.way, call.ref.Way)
 			}
 		}
 		fl.mu.Unlock()

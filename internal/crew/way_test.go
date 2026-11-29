@@ -384,7 +384,8 @@ func TestProtocolTurnFinishesNoTask(t *testing.T) {
 }
 
 // The run's log says each attempt's way (I16): a chat's, and a member
-// kept in its terminal with why, in the plan's words.
+// kept in its terminal with why, in the plan's words; the member's crew
+// reference names the run's way either way.
 func TestRunLogSaysTheWay(t *testing.T) {
 	const notQualified = "This version of Claude Code can only run in its terminal."
 	for _, tc := range []struct {
@@ -410,10 +411,15 @@ func TestRunLogSaysTheWay(t *testing.T) {
 			run := launchManaged(t, e, chatCrew(dir, work("build", "lead")))
 			waitLogged(t, e, run.ID, tc.line, 1, 10*time.Second)
 			fl.mu.Lock()
-			way := fl.calls[0].way
+			way, refWay := fl.calls[0].way, fl.calls[0].ref.Way
 			fl.mu.Unlock()
 			if way != tc.way {
 				t.Fatalf("launched with way %q, want %q", way, tc.way)
+			}
+			// In its chat or kept in its terminal, the member's session says
+			// its run's members run as chats.
+			if refWay != WayChat {
+				t.Fatalf("its crew reference's way: %q", refWay)
 			}
 			if tc.way == "" && logCount(t, e, run.ID, "runs as a chat") != 0 {
 				t.Fatal("a member in its terminal said to run as a chat")
@@ -481,10 +487,17 @@ func TestCrewWayFixedAtLaunch(t *testing.T) {
 	fp2, _ := chatOf(t, fl2, attemptName("lead", "build", 2))
 	sent(t, fp2, 1)
 	fl2.mu.Lock()
-	way := fl2.calls[0].way
+	way, refWay := fl2.calls[0].way, fl2.calls[0].ref.Way
 	fl2.mu.Unlock()
 	if way != WayProtocol {
 		t.Fatalf("the continuation's attempt launched with way %q", way)
+	}
+	// The member's session says its run's way, whichever way it runs.
+	fl.mu.Lock()
+	firstWay := fl.calls[0].ref.Way
+	fl.mu.Unlock()
+	if firstWay != WayChat || refWay != WayChat {
+		t.Fatalf("the crew references' ways: %q, %q", firstWay, refWay)
 	}
 	stopRun(t, e2, next.ID)
 }

@@ -363,8 +363,11 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   member's way back, in place of Back to the list. On a very wide window the
   strip shares the session's header row (UX3 R12b).
 - **A member's Terminal | Chat** (UX3 R13). A crew's member shows the same
-  Terminal | Chat switch as any agent; its Chat side is dimmed and says "Crew
-  members run in their terminals." on hover, on focus and when pressed.
+  Terminal | Chat switch as any agent; the side it cannot take is dimmed and
+  says why on hover, on focus and when pressed: "This crew's members run in
+  their terminals.", "This crew's members run as Chat." (a Chat crew's
+  member in its chat) or "This member runs in its terminal." (a Chat crew's
+  member in its terminal), told by the run's way its session carries.
   Nothing is sent.
 - **A run link's member says Back to the crew in words** (UX3 R17): on a
   crew's run link (a guest's page) the member's way back reads "Back to the
@@ -795,13 +798,12 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   (`"chat"`, absent for Terminal), fixed at each launch: the crew as
   launched, which the ledger keeps with the run, carries it, so a
   continued run keeps it. The launch sheet says "Members run as: Chat"
-  (or Terminal) and changes nothing. A plan does
-  not carry a way yet: a run from a ticket's plan runs its members in
-  their terminals for now, Dispatch's launch saying so for a Chat crew
-  ("A run from a ticket's plan runs its members in their terminals for
-  now.") and the run's log once. For a Chat crew that is not yolo, the
-  launch sheet's permission line says "Permission prompts: in a chat,
-  the members follow your own permission mode in the agent's settings".
+  for a Chat crew, nothing for a Terminal one, and changes nothing; its
+  Yolo line is the six screens'. A plan does not carry a way yet: a run
+  from a ticket's plan, as an agent trial, runs its members in their
+  terminals, the run's log saying once "launched from a ticket's plan:
+  its members run in their terminals."; Dispatch's launch shows nothing
+  of the way.
 - **How a member comes to be a chat.** Every member starts in its
   terminal, as every session does, and a person answers its folder's
   trust there. Once its terminal shows the agent's own prompt by its
@@ -832,7 +834,7 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   Claude Code can only run in its terminal.", "… the run's Runtime has no
   pipes." (a run a registered Runtime without pipes takes stays in that
   Runtime), "… it was launched with an added folder.", "… its arguments
-  hold `<flag>`, which a chat sets itself.", "… Conductor cannot tell
+  hold --.", "… its arguments hold `<flag>`, which a chat sets itself.", "… Conductor cannot tell
   when its agent's prompt shows." (an agent whose catalog entry gives no
   prompt shape), "… a person typed in it first." (a line, or a person's
   text typed into its terminal whatever it showed, came before the move;
@@ -845,13 +847,14 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   says "runs as a chat." ("runs as a chat, on its conversation." for a
   resumed one).
 - **The limits.** A crew run resumed from its record alone (after the
-  server forgot it) runs its members in their terminals: the record does
-  not keep the run's way, and the run's log says so. Brakeman's turns run
+  server forgot it) runs its members in their terminals, the run's log
+  saying "resumed from its record: its members run in their terminals." Brakeman's turns run
   in their terminals. A person's move of a crew member is refused ("A crew
   member's way is its run's."): a member's page draws the switch as any
   session's, the side it cannot take dimmed, and sends no press. A stop or a cancel during a member's move ends it at
   once: nothing starts after it. A pause holds the run's scheduling and
-  leaves a member's move, as every running member, under way.
+  leaves a member's move, as every running member, under way. The
+  transcript's notice at the move says "Runs as a chat for its run."
 - **By hand, not yet made** (the maintainers' record, with the real
   agent): a live crew of the example crew with Claude Code members as
   chats, one permission answered, the run to its end; a repository Claude

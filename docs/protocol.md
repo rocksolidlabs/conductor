@@ -2087,7 +2087,11 @@ server or host that stops waits for them.
 
 Session `Info` carries `crew{runId, crewId, member}` for a member of a crew
 run (see Crew runs), and no `crew` otherwise; a Brakeman turn's member's
-also carries `brakeman: {request, quiet}` (see Brakeman).
+also carries `brakeman: {request, quiet}` (see Brakeman). A member of a run
+whose members run as chats (Members as chats) carries `way: "chat"`, set at
+the session's creation from the run, whether the member is in its chat or
+in its terminal; any other member carries no `way`, and `"chat"` is its one
+value.
 
 Changes are pushed to attached clients as the `attention` control message and
 to admins as `session` events on `GET /api/events` (Server-Sent Events over a
@@ -4610,11 +4614,11 @@ whose `message` is one of these:
 | prompt refused | `status` | `<member>'s prompt waits: <why>` when the session refuses the prompt, nothing typed, while it shows no question (a startup screen: `the agent is not at its prompt yet: nothing was typed`, `the agent's screen shows what may be a question: nothing was typed; answer it in its terminal`, or a startup question's pattern the session has not asked), once for each in one wait for the prompt, for every member; the prompt is tried again a poll later |
 | no yolo recipe | `status` | `<member>: yolo is on, but <agent name> has no yolo recipe: launched without one` |
 | runs as a chat | `status` | `<member>: runs as a chat.` for a member of a Chat run moved to its chat, once the chat is ready (Members as chats); `<member>: runs as a chat, on its conversation.` for a resumed one; a managed run's attempt is named `<member> (task <task>, attempt <n>)` in this line, the next one and the other screen's line of the one after; the trust question's line keeps the member's name alone, as today's does |
-| in its terminal | `status` | `<member>: in its terminal: <why>` for a member of a Chat run kept in its terminal, at its launch or at its move, why one of `this version of Claude Code can only run in its terminal.` (its agent's installed version cannot run as a chat), `the run's Runtime has no pipes.` (the Runtime that took the run cannot start a chat: the run stays in it), `it was launched with an added folder.`, `its arguments hold <flag>, which a chat sets itself.`, `its agent has no chat.` (its catalog entry declares no protocol), `Conductor cannot tell when its agent's prompt shows.` (its catalog entry gives no prompt shape, which the move waits for), `this server cannot run its agent as a chat.` (an engine whose launcher has no chat: never the server's own), `a person typed in it first.` (a line reached it, or a person typed text into its terminal, whatever it showed, before the move: keys that only answer or move within a dialog, and keys while a startup question shows, are none) and `Claude Code did not start a chat.` (its chat did not start, or was not ready within 60 s: a terminal started afresh takes its prompt) |
+| in its terminal | `status` | `<member>: in its terminal: <why>` for a member of a Chat run kept in its terminal, at its launch or at its move, why one of `this version of Claude Code can only run in its terminal.` (its agent's installed version cannot run as a chat), `the run's Runtime has no pipes.` (the Runtime that took the run cannot start a chat: the run stays in it), `it was launched with an added folder.`, `its arguments hold --.` (a lone `--` among them), `its arguments hold <flag>, which a chat sets itself.`, `its agent has no chat.` (its catalog entry declares no protocol), `Conductor cannot tell when its agent's prompt shows.` (its catalog entry gives no prompt shape, which the move waits for), `this server cannot run its agent as a chat.` (an engine whose launcher has no chat: never the server's own), `a person typed in it first.` (a line reached it, or a person typed text into its terminal, whatever it showed, before the move: keys that only answer or move within a dialog, and keys while a startup question shows, are none) and `Claude Code did not start a chat.` (its chat did not start, or was not ready within 60 s: a terminal started afresh takes its prompt) |
 | waits to move | `status` | the trust question's line (above) ends `; once answered, it moves to a chat at its prompt` for a member that moves at its prompt; `<member>: its prompt waits: its terminal shows something other than Claude Code's prompt; answer it there.`, once, when its screen has been another one for 8 looks in a row (2 s), never for a moment |
 | permission question | `status` | `<member>: asks to run a command: answer it on its session page.` (`asks to change a file`, `asks to read a file`, `asks to use a tool`) when a member's chat asks a permission question |
-| resumed from its record | `status` | `resumed from its record: its members run in their terminals; the record does not keep the run's way` for a Chat run resumed from its record alone |
-| launched from a plan | `status` | `launched from a ticket's plan, which does not carry the crew's way yet: its members run in their terminals`, once, for a Chat crew's run launched from a ticket's plan |
+| resumed from its record | `status` | `resumed from its record: its members run in their terminals.` for a Chat run resumed from its record alone (the record keeps no way) |
+| launched from a plan | `status` | `launched from a ticket's plan: its members run in their terminals.`, once, for a Chat crew's run launched from a ticket's plan (a plan carries no way yet) |
 | chat prompt sent | `status` | `sent <member>'s prompt`, once its agent took it |
 | chat prompt not confirmed | `error` | `sent <member>'s prompt, and its agent did not confirm taking it: it is never sent again; look at its chat`, then `<member>'s agent works on its prompt` once the agent reports a turn of its own |
 | resumed | `status` | `<member> resumed its conversation` |
@@ -8331,7 +8335,7 @@ text; its `launch` (`args` only when the launch
 fits 16 KiB, else `argCount` and `argsSha256` with `argsKept: false`; the
 variables' `envNames`, at most 64, `envCount` and one `envSha256` over the
 sorted `name=value` lines, never a value; `yolo`, `renamed`); its `crew`
-(`runId, crewId, member, task?, attempt?, brakeman?`); `resumedFrom`;
+(`runId, crewId, member, task?, attempt?, brakeman?, way?`); `resumedFrom`;
 `startedAt`; `endedAt` (an observed end: the session's process gone,
 with the status and exit code the session published, or `exited` with no
 exit code when the server's last look at a session leaving it found the

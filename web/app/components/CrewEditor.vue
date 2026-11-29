@@ -259,7 +259,7 @@ function refused(message: string) {
       <USelect v-model="yolo" :items="yoloItems" :aria-label="SETUP_WORDS.permissions" class="w-full" data-crew-yolo />
     </UFormField>
 
-    <UFormField :label="MEMBERS_RUN_AS.label" name="way" :help="MEMBERS_RUN_AS.chatLine" :ui="{ help: 'mt-1 text-xs leading-4' }">
+    <UFormField :label="MEMBERS_RUN_AS.label" name="way">
       <USelect v-model="runAs" :items="runAsItems" :aria-label="MEMBERS_RUN_AS.label" class="w-full sm:w-60" data-crew-way />
     </UFormField>
     <ChatNote v-if="terms.note.value && runAs === 'chat'" :site="terms.note.value.site" :host="termsHost" @vue:mounted="terms.drawn()" @dismiss="terms.dismiss()" />
