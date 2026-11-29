@@ -265,8 +265,8 @@ func TestAVetoBeforeTheStartupRuleForgetsNothing(t *testing.T) {
 // TestAnEnterAtADigitBoxReleasesNothing (the paper read's second
 // sequence): "1" and Enter written while Claude Code loads (it keeps the
 // digit and drops the Enter), the box drawn with the digit, then one write
-// of "a", Left and Enter: the model is edited and not released, since the
-// screen as that Enter went in was not the agent's prompt by today's
+// of "a", Left and Enter: the model is edited and does not let it go, since
+// the screen as that Enter went in was not the agent's prompt by today's
 // reading; the box drawn holding "1a", the empty-box line is held as
 // edited text, nothing typed after it.
 func TestAnEnterAtADigitBoxReleasesNothing(t *testing.T) {
@@ -275,8 +275,8 @@ func TestAnEnterAtADigitBoxReleasesNothing(t *testing.T) {
 	typeKeys(t, s, p, sub, "1\r")
 	drawFrame(t, s, p, claudeHolding("1", false))
 	typeKeys(t, s, p, sub, "a\x1b[D\r")
-	if st := s.box.state(); !st.edited || st.released {
-		t.Fatalf("after the Enter at the digit's box: %+v, want edited and not released", st)
+	if st := s.box.state(); !st.edited || st.typed == "" {
+		t.Fatalf("after the Enter at the digit's box: %+v, want edited text kept", st)
 	}
 	refusedWhole(t, s, p, emptyBoxLine, "the line at the digit's box")
 	drawFrame(t, s, p, claudeHolding("1a", false))

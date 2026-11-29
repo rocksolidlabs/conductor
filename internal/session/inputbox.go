@@ -52,11 +52,15 @@ import (
 //   - the text is edited (ErrBoxHoldsEditedText), until one of two things:
 //     a whole frame of the prompt whose first row is blank after the mark,
 //     or an Enter written while the agent's prompt was up (the whole frame
-//     on the screen as it went in showed it), after which the next whole
-//     frame of the prompt lets it go: that Enter sent the text, or went
-//     into a cleared box. An Enter written before the prompt showed (the
-//     agent loading) lets nothing go. A placeholder the agent draws in an
-//     empty box cannot be told from text there.
+//     on the screen as it went in showed it), which lets it go there and
+//     then, under the model's lock, keys after it new text: that Enter sent
+//     the text, or went into a cleared box. That release is best effort
+//     (an Enter can reach a dialog drawn between the look and the write, or
+//     be the agent's new line); where it is wrong, a line typed only into an
+//     empty box is still never entered after what stood there
+//     (boxbefore.go). An Enter written before the prompt showed (the agent
+//     loading) lets nothing go. A placeholder the agent draws in an empty
+//     box cannot be told from text there.
 //
 // Nothing typed is never held, whatever the agent draws: no agent, built-in
 // or custom, waits for good on an untouched session. An agent with no
@@ -68,7 +72,10 @@ import (
 // begin with holds until it is sent or deleted; edited text ended with
 // the agent's own new-line key and then Enter is let go though text
 // stays; the simple editor's model is not the agent's, so an agent that
-// binds these keys otherwise is read wrong.
+// binds these keys otherwise is read wrong, and a key that recalls or
+// completes text is not followed: there a line typed only into an empty box
+// is typed after what stood in the box and not sent (boxbefore.go). A key's
+// release (the kitty keyboard protocol's event 3) is no key.
 
 // maxBoxRunes bounds the text the box's model keeps: past it, edited.
 const maxBoxRunes = 256
@@ -98,13 +105,10 @@ type inputBox struct {
 	mu sync.Mutex
 	// typed is the text and edited that the model no longer knows it.
 	// entered says an Enter went in after it, written before the agent's
-	// prompt was judged to have taken or dropped it (settle); released
-	// that an Enter went in after edited text while the agent's prompt was
-	// up: the next whole frame of the prompt lets it go.
-	typed    []rune
-	edited   bool
-	entered  bool
-	released bool
+	// prompt was judged to have taken or dropped it (settle).
+	typed   []rune
+	edited  bool
+	entered bool
 	// mark is the screen's feeds seen as the last key that changed the
 	// model went in: only a frame fed after it shows what it did.
 	mark uint64
@@ -115,9 +119,9 @@ type inputBox struct {
 
 // boxState is the model at one moment.
 type boxState struct {
-	typed                     string
-	edited, entered, released bool
-	mark                      uint64
+	typed           string
+	edited, entered bool
+	mark            uint64
 }
 
 // empty reports whether nothing is typed.
@@ -137,12 +141,12 @@ type boxView struct {
 func (b *inputBox) state() boxState {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return boxState{typed: string(b.typed), edited: b.edited, entered: b.entered, released: b.released, mark: b.mark}
+	return boxState{typed: string(b.typed), edited: b.edited, entered: b.entered, mark: b.mark}
 }
 
 // reset empties the model; the caller holds mu.
 func (b *inputBox) reset() {
-	b.typed, b.edited, b.entered, b.released = nil, false, false, false
+	b.typed, b.edited, b.entered = nil, false, false
 }
 
 // renew empties the model for a terminal started again (renewTerminalLocked):
@@ -240,13 +244,12 @@ func (b *inputBox) remark(mark, fed uint64) {
 }
 
 // settle judges an Enter that went in on the screen as it is, a whole
-// frame of the prompt drawn after it: one after edited text at the prompt
-// (released) has let the text go; one after plain text was dropped where
+// frame of the prompt drawn after it: one after plain text was dropped where
 // the box still begins with the text (entered cleared), and sent where it
 // does not (the text forgotten). Anything else leaves the model as it is.
 // The caller holds mu.
 func (b *inputBox) settle(view func() boxView) {
-	if !b.entered && !b.released {
+	if !b.entered {
 		return
 	}
 	v := view()
@@ -254,8 +257,6 @@ func (b *inputBox) settle(view func() boxView) {
 		return
 	}
 	switch {
-	case b.released:
-		b.reset()
 	case !b.edited && v.ok && boxBeginsWith(v.after, string(b.typed)):
 		b.entered = false
 	case !b.edited:
@@ -289,8 +290,9 @@ func (b *inputBox) apply(k boxKey, view func() boxView) bool {
 		}
 		if b.edited && view().prompt {
 			// At the agent's prompt: it sends the text, or goes into a
-			// cleared box.
-			b.released = true
+			// cleared box. The text is let go now, whether the agent draws
+			// anything for it or not; keys after it are new text.
+			b.reset()
 		} else {
 			b.entered = true
 		}
@@ -301,11 +303,10 @@ func (b *inputBox) apply(k boxKey, view func() boxView) bool {
 		// nothing typed: nothing.
 		return false
 	}
-	if b.entered || b.released {
+	if b.entered {
 		// After an Enter not judged yet: whether it sent what came before
-		// is not known, and an Enter at the prompt lets go of no key after
-		// it.
-		b.edited, b.released = true, false
+		// is not known.
+		b.edited = true
 		return true
 	}
 	switch k.op {
@@ -441,6 +442,9 @@ func escapeKey(data []byte, paste *bool) (int, boxKey) {
 			return n, none
 		case final == 'u' && !strings.HasPrefix(params, "?"):
 			return n, kittyKey(params)
+		case keyReleased(params):
+			// A key's release (a cursor key's, a function key's): no key.
+			return n, none
 		case final == 'R' || final == 'c' || final == 'n' || final == 't' || final == 'I' || final == 'O' ||
 			final == 'y' || final == 'u':
 			// A terminal's own reports: a cursor position, its attributes,
@@ -472,6 +476,9 @@ func escapeKey(data []byte, paste *bool) (int, boxKey) {
 // but shift are those keys; anything else is a key the model does not
 // follow.
 func kittyKey(params string) boxKey {
+	if keyReleased(params) {
+		return boxKey{op: opNone}
+	}
 	code, mods, _ := strings.Cut(params, ";")
 	code, _, _ = strings.Cut(code, ":")
 	mods, _, _ = strings.Cut(mods, ":")
@@ -495,6 +502,19 @@ func kittyKey(params string) boxKey {
 		return boxKey{op: opRune, r: rune(n)}
 	}
 	return boxKey{op: opOther}
+}
+
+// keyReleased reports whether params, a key's report in the kitty keyboard
+// protocol (CSI code;mods:event and its final byte), is a key's release
+// (event 3): no key. A repeat (event 2) is the key, as a press is.
+func keyReleased(params string) bool {
+	_, mods, ok := strings.Cut(params, ";")
+	if !ok {
+		return false
+	}
+	mods, _, _ = strings.Cut(mods, ";")
+	_, event, ok := strings.Cut(mods, ":")
+	return ok && event == "3"
 }
 
 // atoiSmall is s's value as a decimal number of at most 7 digits.
@@ -619,9 +639,6 @@ func (s *Local) boxRefusal() error {
 	}
 	_, _, after, ok := boxFirstRow(v.Text, shape)
 	switch {
-	case st.released:
-		// An Enter at the prompt after edited text: sent, or into a box
-		// cleared.
 	case !st.edited && ok && boxBeginsWith(after, st.typed):
 		if st.entered {
 			// The box still begins with it: its Enter was dropped.
