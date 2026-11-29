@@ -131,11 +131,16 @@ var jobPID = regexp.MustCompile(`JOB=(\d+)\n`)
 
 // A side shell starts in its owner's folder, as its owner's own folder
 // (opened through the one the owner holds: a folder put at its path since
-// is not it), with the server's allowlisted environment and nothing of
-// Conductor's in it; asked again it is the same one, and it goes on with
-// no viewer and replays what it printed meanwhile.
+// is not it), with the environment the server gives a terminal (a variable
+// its envPassthrough names is in it) and nothing of Conductor's, named there
+// or not; asked again it is the same one, and it goes on with no viewer and
+// replays what it printed meanwhile.
 func TestASideShellStartsInItsOwnersFolderAndIsOneForItsOwner(t *testing.T) {
-	e := newTestEnv(t, nil)
+	t.Setenv("SHOP_API_REGION", "passed-through")
+	t.Setenv("CONDUCTOR_SHOP_SECRET", "never-passed")
+	e := newTestEnv(t, func(c *config.Config) {
+		c.EnvPassthrough = []string{"SHOP_API_REGION", "CONDUCTOR_SHOP_SECRET"}
+	})
 	shellStub(t, e)
 	dir := filepath.Join(e.root, "shop-api")
 	if err := os.Mkdir(dir, 0o755); err != nil {
@@ -185,13 +190,16 @@ func TestASideShellStartsInItsOwnersFolderAndIsOneForItsOwner(t *testing.T) {
 	if welcome["sessionId"] != id || welcome["role"] != "control" || welcome["fileView"] != false || welcome["fileEdit"] != nil || welcome["cwd"] != nil || welcome["decisions"] != nil {
 		t.Fatalf("the welcome: %v", welcome)
 	}
-	w.send(proto.Encode(proto.TypeInput, []byte("ls; echo \"T=${CONDUCTOR_NOTIFY_TOKEN:-none} S=${CONDUCTOR_SESSION_ID:-none} A=${CONDUCTOR_AGENT:-none}\"\n")))
-	got := w.shellPrinted(regexp.MustCompile(`(MARK-[A-Z]+)\n(?s:.*)T=(\S+) S=(\S+) A=(\S+)\n`))
+	w.send(proto.Encode(proto.TypeInput, []byte("ls; echo \"T=${CONDUCTOR_NOTIFY_TOKEN:-none} S=${CONDUCTOR_SESSION_ID:-none} A=${CONDUCTOR_AGENT:-none} C=${CONDUCTOR_SHOP_SECRET:-none} P=${SHOP_API_REGION:-none}\"\n")))
+	got := w.shellPrinted(regexp.MustCompile(`(MARK-[A-Z]+)\n(?s:.*)T=(\S+) S=(\S+) A=(\S+) C=(\S+) P=(\S+)\n`))
 	if got[1] != "MARK-OWNERS" {
 		t.Fatalf("the shell started in %s's folder", got[1])
 	}
-	if got[2] != "none" || got[3] != "none" || got[4] != "none" {
-		t.Fatalf("Conductor's variables reached the shell: %q", got[2:])
+	if got[2] != "none" || got[3] != "none" || got[4] != "none" || got[5] != "none" {
+		t.Fatalf("Conductor's variables reached the shell: %q", got[2:6])
+	}
+	if got[6] != "passed-through" {
+		t.Fatalf("a variable the server's envPassthrough names: the shell has %q", got[6])
 	}
 	// Asked again: the one that runs.
 	if a := e.startShell(t, id); a["started"] != false || a["cols"] != float64(100) || a["rows"] != float64(30) {

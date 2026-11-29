@@ -2927,8 +2927,9 @@ address it by the owner's id.
 The shell is the account's login shell (the Shell agent's choice,
 `internal/loginshell`) started in the owner's folder, opened again through
 the one the owner holds (a crew member's or a trial's agent's own
-worktree for theirs), with the server's allowlisted environment and no
-Conductor variable. One per owner: it runs with no viewer and replays its
+worktree for theirs), with the environment the server gives a terminal
+(the allowlist and what the server's `envPassthrough` names; nothing an
+agent's entry adds) and no Conductor variable. One per owner: it runs with no viewer and replays its
 scrollback to the next. It ends with its owner, at the server's stop and
 at its own exit, with every process of its terminal session: a hang-up to
 its group first (an interactive shell passes it on to its jobs), then

@@ -179,9 +179,12 @@ func (s *Server) startSideShell(owner *session.Local, cols, rows uint16) (*sideS
 	if x.argv != nil {
 		argv = x.argv()
 	}
-	// The server's allowlisted environment alone (pty.BuildEnv): no
-	// Conductor variable, no token, nothing a launch adds for an agent.
-	env := pty.BuildEnv(pty.ParentEnv(), nil, nil, nil)
+	// The environment the server gives a terminal (pty.BuildEnv): the
+	// allowlist and the variables the server's own envPassthrough names,
+	// as the person set them for every session; nothing a launch adds for
+	// an agent (its entry's env and envPassthrough), no Conductor variable
+	// and no token.
+	env := pty.BuildEnv(pty.ParentEnv(), s.cfg.EnvPassthrough, nil, nil)
 	term, err := s.native.StartTerminal(context.Background(), ext.TerminalSpec{
 		Argv: argv, Dir: folder.Path(), DirFile: dirFile, Env: env, Cols: cols, Rows: rows,
 		Ref: ext.ProcessRef{Session: id},

@@ -245,8 +245,10 @@ that order.
   captures, messages, schedules or watches sessions is never handed it.
   Where: the agent's folder, opened again through the one the session
   holds (a crew member's or a trial's agent's own worktree), never by its
-  path. What: the shell the Shell agent would start, with the server's
-  allowlisted environment and no Conductor variable or token. When it
+  path. What: the shell the Shell agent would start, with the environment
+  the server gives a terminal (the allowlist and what the server's
+  `envPassthrough` names; nothing an agent's entry adds) and no Conductor
+  variable or token. When it
   ends: with the agent's session, at the server's stop, and at `exit`
   (the page is told, and may start it again); every process of its
   terminal session ends with it, a job that ignored the hang-up too, and
