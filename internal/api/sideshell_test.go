@@ -13,8 +13,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -22,7 +24,6 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/rocksolidlabs/conductor/internal/config"
-	"github.com/rocksolidlabs/conductor/internal/proc"
 	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/session"
 )
@@ -126,8 +127,6 @@ func gone(pid int) bool {
 	i := bytes.LastIndexByte(b, ')')
 	return i >= 0 && i+2 < len(b) && (b[i+2] == 'Z' || b[i+2] == 'X')
 }
-
-var jobPID = regexp.MustCompile(`JOB=(\d+)\n`)
 
 // A side shell starts in its owner's folder, as its owner's own folder
 // (opened through the one the owner holds: a folder put at its path since
@@ -336,24 +335,58 @@ func TestASideShellIsTheOperatorsAlone(t *testing.T) {
 	}
 }
 
-// A side shell ends with its owner, with every process it started: a job
-// in a group of its own and one that ignores the hang-up are ended too.
-// The owner ended, the shell is refused on both routes, as for an ended
-// session.
-func TestASideShellEndsWithItsOwnerAndLeavesNothing(t *testing.T) {
+// endJobAtCleanup ends pid, a job a test's shell printed, when the test is
+// over, unless it has gone: registered as soon as the pid is read, before
+// anything can fail.
+func endJobAtCleanup(t *testing.T, pid int) {
+	t.Helper()
+	if pid <= 0 {
+		t.Fatalf("no pid read: %d", pid)
+	}
+	t.Cleanup(func() {
+		if !gone(pid) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+}
+
+// printedPID reads the number the shell printed after name= .
+func (w *wsClient) printedPID(t *testing.T, name string) int {
+	t.Helper()
+	pid, _ := strconv.Atoi(w.shellPrinted(regexp.MustCompile(name + `=(\d+)\n`))[1])
+	endJobAtCleanup(t, pid)
+	return pid
+}
+
+// shellWithJobs starts id's shell and in it an ordinary background job and
+// one started with nohup, and returns the shell's pid and the jobs'.
+func shellWithJobs(t *testing.T, e *testEnv, id string) (w *wsClient, leader, job, kept int) {
+	t.Helper()
+	e.startShell(t, id)
+	w = dialShell(t, e, id, adminToken)
+	w.hello(80, 24)
+	w.send(proto.Encode(proto.TypeInput, []byte("echo \"SH=$$\"\n")))
+	leader = w.printedPID(t, "SH")
+	w.send(proto.Encode(proto.TypeInput, []byte("sleep 1000 & echo \"JOB=$!\"\n")))
+	job = w.printedPID(t, "JOB")
+	w.send(proto.Encode(proto.TypeInput, []byte("nohup sleep 1001 >/dev/null 2>&1 & echo \"KEPT=$!\"\n")))
+	kept = w.printedPID(t, "KEPT")
+	return w, leader, job, kept
+}
+
+// A side shell ends with its owner as a closed terminal ends: the shell is
+// hung up and passes the hang-up to its jobs, so an ordinary background
+// job ends with it, and one started with nohup goes on after the shell has
+// gone (the test then ends it). The owner ended, the shell is refused on
+// both routes, as for an ended session.
+func TestASideShellEndsWithItsOwnerAsAClosedTerminalDoes(t *testing.T) {
 	e := newTestEnv(t, nil)
 	shellStub(t, e)
+	var sent []bool
+	var mu sync.Mutex
+	e.srv.shells.hungUp = func(ok bool) { mu.Lock(); sent = append(sent, ok); mu.Unlock() }
 	id := e.createSession("cat")
-	e.startShell(t, id)
-	w := dialShell(t, e, id, adminToken)
-	w.hello(80, 24)
-	w.send(proto.Encode(proto.TypeInput, []byte("sleep 1000 & echo \"JOB=$!\"\n")))
-	first, _ := strconv.Atoi(w.shellPrinted(jobPID)[1])
-	w.send(proto.Encode(proto.TypeInput, []byte("(trap '' HUP; exec sleep 1001) & echo \"JOB=$!\"\n")))
-	second, _ := strconv.Atoi(w.shellPrinted(jobPID)[1])
-	e.srv.shells.mu.Lock()
-	leader := e.srv.shells.by[id].pid
-	e.srv.shells.mu.Unlock()
+	w, leader, job, kept := shellWithJobs(t, e, id)
 	d, _ := e.srv.registry.Get(id)
 	if err := d.Stop(context.Background()); err != nil {
 		t.Fatal(err)
@@ -361,10 +394,15 @@ func TestASideShellEndsWithItsOwnerAndLeavesNothing(t *testing.T) {
 	if c := w.closeCode(); c != proto.CloseSessionEnded {
 		t.Fatalf("the shell's socket closed %d, want %d", c, proto.CloseSessionEnded)
 	}
-	until(t, "every process of the shell ended", func() bool { return gone(leader) && gone(first) && gone(second) })
-	if left, err := proc.SessionLeft(leader); err == nil && len(left) > 0 {
-		t.Fatalf("left in the shell's terminal session: %v", left)
+	until(t, "the shell and its ordinary job ended", func() bool { return gone(leader) && gone(job) })
+	if gone(kept) {
+		t.Fatal("the job started with nohup ended with the shell")
 	}
+	mu.Lock()
+	if len(sent) != 1 || !sent[0] {
+		t.Errorf("the hang-ups sent: %v, want one", sent)
+	}
+	mu.Unlock()
 	resp, out := e.do("POST", "/api/sessions/"+id+"/shell", adminToken, nil)
 	if resp.StatusCode != http.StatusConflict || errorCode(out) != "session_ended" {
 		t.Fatalf("a shell beside an ended session: %d %v", resp.StatusCode, out)
@@ -375,17 +413,19 @@ func TestASideShellEndsWithItsOwnerAndLeavesNothing(t *testing.T) {
 	}
 }
 
-// exit ends the shell, the socket is told (the status, then 4410), its
-// jobs end with it, and it starts again when asked.
+// exit ends the shell, the socket is told (the status, then 4410), no
+// hang-up is sent to the shell that has gone, and it starts again when
+// asked.
 func TestASideShellsExitIsToldAndItStartsAgain(t *testing.T) {
 	e := newTestEnv(t, nil)
 	shellStub(t, e)
+	var sent []bool
+	var mu sync.Mutex
+	e.srv.shells.hungUp = func(ok bool) { mu.Lock(); sent = append(sent, ok); mu.Unlock() }
 	id := e.createSession("cat")
 	e.startShell(t, id)
 	w := dialShell(t, e, id, adminToken)
 	w.hello(80, 24)
-	w.send(proto.Encode(proto.TypeInput, []byte("(trap '' HUP; exec sleep 1002) & echo \"JOB=$!\"\n")))
-	job, _ := strconv.Atoi(w.shellPrinted(jobPID)[1])
 	w.send(proto.Encode(proto.TypeInput, []byte("exit\n")))
 	st := w.expectControl(proto.CtlStatus)
 	if st["status"] != string(session.StatusExited) {
@@ -394,13 +434,17 @@ func TestASideShellsExitIsToldAndItStartsAgain(t *testing.T) {
 	if c := w.closeCode(); c != proto.CloseSessionEnded {
 		t.Fatalf("closed %d, want %d", c, proto.CloseSessionEnded)
 	}
-	until(t, "the job the shell left ended", func() bool { return gone(job) })
 	// Until it is asked again there is none.
 	until(t, "the shell let go", func() bool {
 		e.srv.shells.mu.Lock()
 		defer e.srv.shells.mu.Unlock()
 		return e.srv.shells.by[id] == nil
 	})
+	mu.Lock()
+	if slices.Contains(sent, true) {
+		t.Errorf("a hang-up was sent to a shell that had gone: %v", sent)
+	}
+	mu.Unlock()
 	if c := dialShell(t, e, id, adminToken).closeCode(); c != proto.CloseSessionEnded {
 		t.Fatalf("no shell running: closed %d, want %d", c, proto.CloseSessionEnded)
 	}
@@ -413,25 +457,167 @@ func TestASideShellsExitIsToldAndItStartsAgain(t *testing.T) {
 	again.shellPrinted(regexp.MustCompile(`AGAIN-YES`))
 }
 
-// The server's stop ends every side shell and what it started.
+// The server's stop ends every side shell as a closed terminal ends: an
+// ordinary job ends with it, a nohup one goes on.
 func TestTheServersStopEndsTheSideShells(t *testing.T) {
 	e := newTestEnv(t, nil)
 	shellStub(t, e)
 	id := e.createSession("cat")
-	e.startShell(t, id)
-	w := dialShell(t, e, id, adminToken)
-	w.hello(80, 24)
-	w.send(proto.Encode(proto.TypeInput, []byte("(trap '' HUP; exec sleep 1003) & echo \"JOB=$!\"\n")))
-	job, _ := strconv.Atoi(w.shellPrinted(jobPID)[1])
-	e.srv.shells.mu.Lock()
-	leader := e.srv.shells.by[id].pid
-	e.srv.shells.mu.Unlock()
+	w, leader, job, kept := shellWithJobs(t, e, id)
 	ctx, cancel := context.WithTimeout(context.Background(), testWait)
 	defer cancel()
 	e.srv.Shutdown(ctx)
-	until(t, "the shell and its job ended", func() bool { return gone(leader) && gone(job) })
+	until(t, "the shell and its ordinary job ended", func() bool { return gone(leader) && gone(job) })
+	if gone(kept) {
+		t.Fatal("the job started with nohup ended with the shell")
+	}
 	if c := w.closeCode(); c != websocket.StatusGoingAway && c != proto.CloseSessionEnded {
 		t.Fatalf("closed %d at the server's stop", c)
+	}
+}
+
+// heldStarts holds every side shell's start at its seam until released,
+// and tells each one held.
+type heldStarts struct {
+	at      chan string
+	release chan struct{}
+}
+
+func holdStarts(e *testEnv) *heldStarts {
+	h := &heldStarts{at: make(chan string, 8), release: make(chan struct{})}
+	e.srv.shells.beforeStart = func(id string) {
+		h.at <- id
+		<-h.release
+	}
+	return h
+}
+
+func (h *heldStarts) reached(t *testing.T) {
+	t.Helper()
+	select {
+	case <-h.at:
+	case <-time.After(testWait):
+		t.Fatal("no start reached its seam")
+	}
+}
+
+// ask posts id's shell on a goroutine of its own; the answer comes on the
+// channel.
+func (e *testEnv) askShell(id string) <-chan [2]any {
+	out := make(chan [2]any, 1)
+	go func() {
+		req, _ := http.NewRequest("POST", e.http.URL+"/api/sessions/"+id+"/shell", nil)
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		resp, err := e.client.Do(req)
+		if err != nil {
+			out <- [2]any{0, err.Error()}
+			return
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		out <- [2]any{resp.StatusCode, string(b)}
+	}()
+	return out
+}
+
+func shellAnswerOf(t *testing.T, ch <-chan [2]any) (int, string) {
+	t.Helper()
+	select {
+	case a := <-ch:
+		code, _ := a[0].(int)
+		body, _ := a[1].(string)
+		return code, body
+	case <-time.After(testWait + shellStartWait):
+		t.Fatal("no answer")
+	}
+	return 0, ""
+}
+
+// Two asks at once for one owner make one shell: the second waits for the
+// first's start and answers the same shell.
+func TestTwoAsksAtOnceMakeOneSideShell(t *testing.T) {
+	e := newTestEnv(t, nil)
+	shellStub(t, e)
+	id := e.createSession("cat")
+	h := holdStarts(e)
+	first := e.askShell(id)
+	h.reached(t)
+	second := e.askShell(id)
+	// The second is waiting for the first's start, which no other ask
+	// holds up: another owner's start goes on meanwhile.
+	other := e.createSession("cat")
+	third := e.askShell(other)
+	h.reached(t)
+	close(h.release)
+	c1, b1 := shellAnswerOf(t, first)
+	c2, b2 := shellAnswerOf(t, second)
+	c3, _ := shellAnswerOf(t, third)
+	if c1 != http.StatusOK || c2 != http.StatusOK || c3 != http.StatusOK {
+		t.Fatalf("the answers: %d %s; %d %s; %d", c1, b1, c2, b2, c3)
+	}
+	if strings.Contains(b1, `"started":true`) == strings.Contains(b2, `"started":true`) {
+		t.Fatalf("one of the two asks starts it: %s / %s", b1, b2)
+	}
+	select {
+	case id := <-h.at:
+		t.Fatalf("a second start for %s", id)
+	default:
+	}
+}
+
+// The server's stop while a start is held returns within its bound, takes
+// no lock the start holds, and the start, once let go, ends what it made
+// and is refused: no shell is left.
+func TestTheServersStopWhileASideShellStartsLeavesNone(t *testing.T) {
+	e := newTestEnv(t, nil)
+	shellStub(t, e)
+	id := e.createSession("cat")
+	h := holdStarts(e)
+	ask := e.askShell(id)
+	h.reached(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	stopped := make(chan struct{})
+	go func() { e.srv.closeSideShells(ctx); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(testWait):
+		t.Fatal("the stop waited for the held start past its bound")
+	}
+	close(h.release)
+	if code, body := shellAnswerOf(t, ask); code != http.StatusBadGateway || !strings.Contains(body, "start_failed") {
+		t.Fatalf("a start that completed after the stop began: %d %s", code, body)
+	}
+	e.srv.shells.mu.Lock()
+	n, m := len(e.srv.shells.by), len(e.srv.shells.starting)
+	e.srv.shells.mu.Unlock()
+	if n != 0 || m != 0 {
+		t.Fatalf("left: %d shells, %d starts", n, m)
+	}
+}
+
+// An owner that ends while its shell's start is held gets none: the start
+// ends what it made and is refused as for an ended session.
+func TestAnOwnerThatEndsWhileItsShellStartsGetsNone(t *testing.T) {
+	e := newTestEnv(t, nil)
+	shellStub(t, e)
+	id := e.createSession("cat")
+	h := holdStarts(e)
+	ask := e.askShell(id)
+	h.reached(t)
+	d, _ := e.srv.registry.Get(id)
+	if err := d.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	close(h.release)
+	if code, body := shellAnswerOf(t, ask); code != http.StatusConflict || !strings.Contains(body, "session_ended") {
+		t.Fatalf("a shell whose owner ended as it started: %d %s", code, body)
+	}
+	e.srv.shells.mu.Lock()
+	n := len(e.srv.shells.by)
+	e.srv.shells.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d shells left", n)
 	}
 }
 
