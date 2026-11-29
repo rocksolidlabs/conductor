@@ -2748,7 +2748,10 @@ open deferred item from rounds 1 and 2, then the features below.
   its own mark. A host away that asks stays in Needs you; one that does not
   ask sits in Exited, "host away". A run sits once, in the section of its
   busiest member, and its line says "started 08:31 · 4 agents · 2 working ·
-  2 finished"; its capsule on the rail reads the same state. Each section is
+  2 finished"; its capsule on the rail reads the same state. A run that has
+  not ended is never in Finished: between two members' turns (the first's
+  ended, the next not started), or with every member's turn ended, it sits
+  in Working, its members' rows each saying their own state (#1192). Each section is
   drawn only while it has rows; a fold saved for Running folds Working, and
   Finished starts unfolded. The palette's Running group is Finished then
   Working, and its fold actions name the five sections.

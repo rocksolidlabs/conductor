@@ -9,6 +9,7 @@ import { askedWhere } from './decisions'
 import type { NeedsItem } from './needsYou'
 import { agentInitials, relativeTime } from './sessions'
 import { clockTime } from './crewWords'
+import { runLive, runState } from './runs'
 import { blockStatus, joinedStatus, sessionStatus, statusOfKey, statusTally, type StatusKey, type StatusView } from './status'
 
 /** The desktop sidebar's two modes: everything, or an icon rail. */
@@ -352,7 +353,8 @@ export function sectionOf(state: RowState): ListSection {
 }
 
 /**
- * The list: every run as one block where its most urgent member belongs, never split; loose sessions by their own state. In a
+ * The list: every run as one block where its most urgent member belongs, never split, and never in Finished while the run has not
+ * ended (runState); loose sessions by their own state. In a
  * section the loose rows come first, then the blocks, each newest signal first. `runOf` is the live store's run (its name, start,
  * members and their order); a run it does not know is named by its crew's id.
  *
@@ -392,6 +394,11 @@ export function sidebarModel(sessions: readonly SessionInfo[], runOf: (runId: st
     const place = (r: SessionRow) => order.get(r.session.crew?.member ?? '') ?? Number.MAX_SAFE_INTEGER
     const members = [...rows].sort((a, b) => RANK[a.state] - RANK[b.state] || place(a) - place(b) || b.session.createdAt.localeCompare(a.session.createdAt))
     const items = itemsByRun.get(runId) ?? []
+    // A run that has not ended (runState: running, or waiting on a prompt) is never in Finished, whatever its members do: between
+    // two members' turns (one finished, the next not started, so with no session listed) it is Working. A member that asks still
+    // puts it in Needs you; each member's row keeps its own state.
+    const busiest = items.length ? 'needs' : blockState(members)
+    const state: RowState = busiest === 'finished' && run && runLive(runState(run, sessions).state) ? 'working' : busiest
     blocks.push({
       kind: 'run',
       id: `run:${runId}`,
@@ -400,7 +407,7 @@ export function sidebarModel(sessions: readonly SessionInfo[], runOf: (runId: st
       startedAt: run?.startedAt,
       stoppedAt: run?.stoppedAt,
       agents: run ? run.members.length : rows.length,
-      state: items.length ? 'needs' : blockState(members),
+      state,
       needs: members.filter((m) => m.state === 'needs').length + items.length,
       members,
       items,
