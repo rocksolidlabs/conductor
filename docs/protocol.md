@@ -2925,16 +2925,25 @@ address it by the owner's id.
   server's stop, `1001` may come first).
 
 The shell is the account's login shell (the Shell agent's choice,
-`internal/loginshell`) started in the owner's folder, opened again through
-the one the owner holds (a crew member's or a trial's agent's own
-worktree for theirs), with the server's allowlisted environment and no
-Conductor variable. One per owner: it runs with no viewer and replays its
-scrollback to the next. It ends with its owner, at the server's stop and
-at its own exit, with every process of its terminal session: a hang-up to
-its group first (an interactive shell passes it on to its jobs), then
-whatever is left in the session (a job that ignored it, one a shell left),
-then its group as a session's. A restarted server has none. Nothing it
-prints is recorded or sent anywhere but to its own viewers.
+`internal/loginshell`) started in the owner's folder (a crew member's or a
+trial's agent's own worktree for theirs): on Linux in the folder the
+owner's session holds open; elsewhere by that folder's path, checked as
+it starts to still name the folder. It has the environment the server
+gives a terminal (the allowlist and what the server's `envPassthrough`
+names; nothing an agent's entry adds) and no Conductor variable. One per
+owner: it runs with no viewer and replays its scrollback to the next; a
+second ask while its start is under way waits for that start and answers
+the same shell. It ends with its owner, at the server's stop and at its
+own exit, as a closed terminal ends: the shell is hung up (SIGHUP to its
+group, sent only while its first process is not yet reaped) and passes
+the hang-up to its jobs; then it is stopped as a session is. A job that
+ignores the hang-up (`nohup`, `disown`), one that left the terminal's
+session, and the jobs of a shell that passes no hang-up on, go on as they
+would from any terminal. A start that completes once the server's stop
+has begun, or its owner has ended, is ended at once and refused. A
+restarted server has none. The shell keeps its own history file as any
+terminal of the person's does; Conductor records nothing of what is typed
+or printed, and sends it nowhere but to the shell's own viewers.
 
 ## Decision links
 

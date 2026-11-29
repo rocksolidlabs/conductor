@@ -15,7 +15,6 @@ import (
 	"github.com/rocksolidlabs/conductor/ext"
 	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/loginshell"
-	"github.com/rocksolidlabs/conductor/internal/proc"
 	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/pty"
 	"github.com/rocksolidlabs/conductor/internal/session"
@@ -38,15 +37,23 @@ import (
 const maxShellBody = 1 << 10
 
 // shellHangupWait is how long a side shell's end lets the shell take the
-// hang-up (passing it on to its jobs) before its group is ended as a
-// session's is.
+// hang-up (passing it on to its jobs) and go, and lets the terminal see
+// it gone, before it is stopped as a session is.
 const shellHangupWait = 2 * time.Second
+
+// shellStartWait bounds how long an ask waits for the start of the same
+// owner's shell that another ask has under way: the account's lookup's
+// bound and its WaitDelay (loginshell), with the process's start's room.
+const shellStartWait = 15 * time.Second
 
 // sideShells is the server's side shells, one at most per owner.
 type sideShells struct {
 	mu sync.Mutex
 	// by is each owner's shell, by the owner's id, until it has ended.
 	by map[string]*sideShell
+	// starting is each owner's start under way: its slot, taken under mu
+	// before the lookup and the start, which run outside it.
+	starting map[string]*shellStart
 	// closed says the server is stopping: no shell starts from then on.
 	closed bool
 	// elsewhere holds the ids of the server sessions that run on a Runtime
@@ -55,19 +62,32 @@ type sideShells struct {
 	elsewhere sync.Map
 	// argv is the shell's argv, loginshell.Argv but in tests.
 	argv func() []string
+	// Tests' seams: beforeStart runs outside mu as a start begins, with the
+	// owner's id (a test holds a start there); hungUp is told what each
+	// hang-up an end asked for did (sent or not).
+	beforeStart func(id string)
+	hungUp      func(sent bool)
+}
+
+// shellStart is one owner's start under way; done is closed once it has
+// settled, sh or err set.
+type shellStart struct {
+	done chan struct{}
+	sh   *sideShell
+	err  *apiError
 }
 
 // sideShell is one owner's shell.
 type sideShell struct {
 	local *session.Local
-	// pid is its first process's, the leader of its process group; sid is
-	// its terminal session's (pid, when it leads one of its own), 0 for
-	// none known.
-	pid, sid int
+	// hang hangs its terminal up, as a closed terminal does (the native
+	// Runtime's terminal, pty.Process.Hangup: only while its first process
+	// is not reaped); nil for a terminal that offers none.
+	hang interface{ Hangup() bool }
 	// stop is closed to end it (the server's stop), once (stopOnce).
 	stop     chan struct{}
 	stopOnce sync.Once
-	// gone is closed once its end is done: its processes ended, it is out
+	// gone is closed once its end is done: its terminal closed, it is out
 	// of sideShells.by and its viewers closed.
 	gone chan struct{}
 }
@@ -145,21 +165,94 @@ func (s *Server) shellOwner(id string) (*session.Local, *apiError) {
 }
 
 // startSideShell starts owner's shell, at cols by rows (80 by 24 for 0),
-// or returns the one that runs (started false).
+// or returns the one that runs (started false). The owner's slot is taken
+// under the lock; the lookup of the account's shell and the process's
+// start run outside it, so neither the server's stop nor another owner's
+// ask waits for them; and the start settles under the lock again. An ask
+// for the same owner meanwhile waits for that start, at most
+// shellStartWait, and answers what it made. A start that completes once
+// the server's stop has begun, or its owner has ended, is ended at once
+// and refused.
 func (s *Server) startSideShell(owner *session.Local, cols, rows uint16) (*sideShell, bool, *apiError) {
 	x := &s.shells
-	x.mu.Lock()
-	defer x.mu.Unlock()
 	info := owner.Info()
 	id := info.ID
+	x.mu.Lock()
 	if sh := x.by[id]; sh != nil && !sh.local.Info().Status.Ended() {
+		x.mu.Unlock()
 		return sh, false, nil
 	}
+	if st := x.starting[id]; st != nil {
+		x.mu.Unlock()
+		select {
+		case <-st.done:
+		case <-time.After(shellStartWait):
+			return nil, false, errShellStart
+		}
+		if st.err != nil {
+			return nil, false, st.err
+		}
+		return st.sh, false, nil
+	}
 	if x.closed {
+		x.mu.Unlock()
 		return nil, false, errShellStart
 	}
 	if info.Status.Ended() {
+		x.mu.Unlock()
 		return nil, false, errShellOwnerEnded
+	}
+	st := &shellStart{done: make(chan struct{})}
+	if x.starting == nil {
+		x.starting = map[string]*shellStart{}
+	}
+	x.starting[id] = st
+	x.mu.Unlock()
+
+	sh, aerr := s.launchSideShell(owner, id, cols, rows)
+	x.mu.Lock()
+	delete(x.starting, id)
+	if aerr == nil && (x.closed || owner.Info().Status.Ended()) {
+		// Too late: the server's stop began, or the owner ended, while it
+		// started. Ended here, refused as the ask would be now.
+		aerr = errShellOwnerEnded
+		if x.closed {
+			aerr = errShellStart
+		}
+		x.mu.Unlock()
+		s.endSideShell(sh)
+		sh.local.Retire()
+		close(sh.gone)
+		st.err = aerr
+		close(st.done)
+		return nil, false, aerr
+	}
+	if aerr != nil {
+		x.mu.Unlock()
+		st.err = aerr
+		close(st.done)
+		return nil, false, aerr
+	}
+	if x.by == nil {
+		x.by = map[string]*sideShell{}
+	}
+	x.by[id] = sh
+	st.sh = sh
+	x.mu.Unlock()
+	close(st.done)
+	s.log.Info("side shell started", "session", id)
+	// Among what the server started on its own: its stop, and a test's
+	// WaitBackground, wait for the shell's end.
+	s.track(func() { s.watchSideShell(id, owner, sh) })
+	return sh, true, nil
+}
+
+// launchSideShell starts the process of owner's shell and its session,
+// outside the shells' lock.
+func (s *Server) launchSideShell(owner *session.Local, id string, cols, rows uint16) (*sideShell, *apiError) {
+	x := &s.shells
+	if x.beforeStart != nil {
+		x.beforeStart(id)
 	}
 	if cols == 0 || rows == 0 {
 		cols, rows = 80, 24
@@ -168,29 +261,32 @@ func (s *Server) startSideShell(owner *session.Local, cols, rows uint16) (*sideS
 	// member's or a trial's agent's own worktree for theirs.
 	folder, err := owner.FolderCopy()
 	if err != nil {
-		return nil, false, errShellOwnerEnded
+		return nil, errShellOwnerEnded
 	}
 	dirFile, err := folder.Dir()
 	if err != nil {
 		folder.Close()
-		return nil, false, errShellOwnerEnded
+		return nil, errShellOwnerEnded
 	}
+	defer dirFile.Close()
 	argv := loginshell.Argv()
 	if x.argv != nil {
 		argv = x.argv()
 	}
-	// The server's allowlisted environment alone (pty.BuildEnv): no
-	// Conductor variable, no token, nothing a launch adds for an agent.
-	env := pty.BuildEnv(pty.ParentEnv(), nil, nil, nil)
+	// The environment the server gives a terminal (pty.BuildEnv): the
+	// allowlist and the variables the server's own envPassthrough names,
+	// as the person set them for every session; nothing a launch adds for
+	// an agent (its entry's env and envPassthrough), no Conductor variable
+	// and no token.
+	env := pty.BuildEnv(pty.ParentEnv(), s.cfg.EnvPassthrough, nil, nil)
 	term, err := s.native.StartTerminal(context.Background(), ext.TerminalSpec{
 		Argv: argv, Dir: folder.Path(), DirFile: dirFile, Env: env, Cols: cols, Rows: rows,
 		Ref: ext.ProcessRef{Session: id},
 	})
-	dirFile.Close()
 	if err != nil {
 		folder.Close()
 		s.log.Warn("side shell start failed", "session", id, "err", err)
-		return nil, false, errShellStart
+		return nil, errShellStart
 	}
 	local := session.NewLocal(session.Info{
 		ID:      id,
@@ -211,30 +307,17 @@ func (s *Server) startSideShell(owner *session.Local, cols, rows uint16) (*sideS
 		Log:             s.log.With("sideShell", true),
 		Folder:          folder,
 	})
-	sh := &sideShell{local: local, pid: term.Process().PID, stop: make(chan struct{}), gone: make(chan struct{})}
-	if !proc.LeadsSession(sh.pid) {
-		// Not a terminal session of its own (a Runtime that starts it
-		// otherwise): its group alone is ended, never a session by number.
-		sh.sid = 0
-	} else {
-		sh.sid = sh.pid
+	sh := &sideShell{local: local, stop: make(chan struct{}), gone: make(chan struct{})}
+	if h, ok := term.(interface{ Hangup() bool }); ok {
+		sh.hang = h
 	}
-	if x.by == nil {
-		x.by = map[string]*sideShell{}
-	}
-	x.by[id] = sh
-	s.log.Info("side shell started", "session", id, "pid", sh.pid)
-	// Among what the server started on its own: its stop, and a test's
-	// WaitBackground, wait for the shell's end.
-	s.track(func() { s.watchSideShell(id, owner, sh) })
-	return sh, true, nil
+	return sh, nil
 }
 
 // watchSideShell ends sh with its owner, and lets it go once it has ended
-// however it did (exit, the owner's end, the server's stop): its
-// processes ended (endSideShell), out of the map, its viewers closed as at
-// a session's end. The shell's own exit is its first process's: a job it
-// left holds the terminal open, and is ended with it.
+// however it did (exit, the owner's end, the server's stop): its terminal
+// closed (endSideShell), out of the map, its viewers closed as at a
+// session's end.
 func (s *Server) watchSideShell(id string, owner *session.Local, sh *sideShell) {
 	select {
 	case <-sh.local.ProcessDone():
@@ -252,57 +335,45 @@ func (s *Server) watchSideShell(id string, owner *session.Local, sh *sideShell) 
 	close(sh.gone)
 }
 
-// endSideShell ends sh's processes, all of them. A shell still running is
-// hung up first, as a closed terminal hangs one up: an interactive shell
-// passes the hang-up on to its jobs, each in a group of its own, and ends.
-// Then whatever is left in its terminal session is ended (a job that took
-// no hang-up, one under a shell that passes none on, one the shell left
-// at its exit, holding the terminal open), so the terminal closes and the
-// session machinery sees the shell's end as it came (exited); then its
-// group is ended as a session's is (Stop), which does nothing to a shell
-// that has ended, and the terminal session is looked at once more.
+// endSideShell ends sh as a closed terminal ends: a shell still running is
+// hung up (its group sent SIGHUP, which an interactive shell passes on to
+// its jobs before it goes), and given shellHangupWait to go; then it is
+// stopped as a session is (SIGTERM, SIGKILL after the grace, the terminal
+// closed), which sends nothing to a shell that has gone. A job that
+// ignores the hang-up (nohup, disown), one that left the terminal's
+// session, and the jobs of a shell that passes no hang-up on, go on as
+// they would from any terminal. The hang-up is sent only while the shell's
+// first process is not reaped (pty.Process.Hangup), never to a number
+// that may be another's.
 func (s *Server) endSideShell(sh *sideShell) {
 	select {
 	case <-sh.local.ProcessDone():
 	default:
-		_ = proc.Hangup(sh.pid)
-		select {
-		case <-sh.local.ProcessDone():
-		case <-time.After(shellHangupWait):
+		if sh.hang != nil {
+			sent := sh.hang.Hangup()
+			if s.shells.hungUp != nil {
+				s.shells.hungUp(sent)
+			}
 		}
 	}
-	s.endShellSession(sh)
+	// The shell goes, and its terminal's end reaches the session (a job
+	// still holding the terminal keeps it from ending: the stop below
+	// closes it).
+	wait := time.NewTimer(shellHangupWait)
+	defer wait.Stop()
 	select {
 	case <-sh.local.Ended():
-	case <-time.After(shellHangupWait):
+	case <-wait.C:
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_ = sh.local.Stop(ctx)
-	s.endShellSession(sh)
-}
-
-// endShellSession ends what is left in sh's terminal session.
-func (s *Server) endShellSession(sh *sideShell) {
-	if sh.sid == 0 {
-		return
-	}
-	reaped := false
-	select {
-	case <-sh.local.ProcessDone():
-		reaped = true
-	default:
-	}
-	if n, err := proc.EndSession(sh.sid, reaped); err != nil {
-		s.log.Debug("side shell's terminal session not listed", "pid", sh.pid, "err", err)
-	} else if n > 0 {
-		s.log.Info("side shell's jobs ended", "pid", sh.pid, "processes", n)
-	}
 }
 
 // closeSideShells ends every side shell, at the server's stop, as its
-// owner's end would (endSideShell), and waits for each within ctx; none
-// starts after.
+// owner's end would (endSideShell), and waits within ctx for each and for
+// every start under way (which ends what it made); none starts after. It
+// takes the lock only to read and mark, never across a start.
 func (s *Server) closeSideShells(ctx context.Context) {
 	s.shells.mu.Lock()
 	s.shells.closed = true
@@ -310,9 +381,21 @@ func (s *Server) closeSideShells(ctx context.Context) {
 	for _, sh := range s.shells.by {
 		shells = append(shells, sh)
 	}
+	starts := make([]*shellStart, 0, len(s.shells.starting))
+	for _, st := range s.shells.starting {
+		starts = append(starts, st)
+	}
 	s.shells.mu.Unlock()
 	for _, sh := range shells {
 		sh.stopOnce.Do(func() { close(sh.stop) })
+	}
+	// A start under way settles, and ends what it made itself (closed).
+	for _, st := range starts {
+		select {
+		case <-st.done:
+		case <-ctx.Done():
+			return
+		}
 	}
 	for _, sh := range shells {
 		select {

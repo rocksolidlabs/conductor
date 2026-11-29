@@ -4,8 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // script writes an executable file named name in a folder of its own.
@@ -136,5 +141,41 @@ func TestTheRecordsAreRead(t *testing.T) {
 	}
 	if got := dsclShell("No such key: UserShell\n"); got != "" {
 		t.Fatalf("dsclShell of a refusal = %q, want none", got)
+	}
+}
+
+// The account's lookup ends within its bound and WaitDelay even when a
+// helper of getent's keeps its output open, and answers nothing then.
+func TestTheAccountsLookupIsNotHeldByAHelperThatKeepsItsOutput(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS asks dscl by its path; the bound is the same code")
+	}
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "helper.pid")
+	// getent starts a helper that holds the output, and waits itself.
+	fake := "#!/bin/sh\nsleep 300 &\necho $! > " + pidFile + "\nwait\n"
+	if err := os.WriteFile(filepath.Join(dir, "getent"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(func() {
+		if b, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	const bound = 200 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), bound)
+	defer cancel()
+	done := make(chan string, 1)
+	go func() { done <- accountShell(ctx) }()
+	select {
+	case got := <-done:
+		if got != "" {
+			t.Fatalf("a lookup cut off by its bound answered %q", got)
+		}
+	case <-time.After(bound + lookupWaitDelay + 20*time.Second): // the caps, and room for a loaded machine
+		t.Fatal("the lookup was held past its bound by a helper that kept its output open")
 	}
 }

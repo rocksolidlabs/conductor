@@ -217,7 +217,7 @@ export const PORT_TRIES = 5
 export const START_WAIT_MS = PORT_TRIES * (HEALTH_WAIT_MS + STOP_WAIT_MS)
 
 /**
- * Starts `conductor serve` with config and a clean environment: PATH (less the real agent CLIs, agentFreePath), LANG, the HOME given, and the CONDUCTOR_* values that place it
+ * Starts `conductor serve` with config and a clean environment: PATH (less the real agent CLIs, agentFreePath), LANG, the HOME given, SHELL bash, and the CONDUCTOR_* values that place it
  * (data directory, public URL, allowed root, default working directory, workbench token); of the caller's own variables only the ones
  * passEnv names, never a CONDUCTOR_* one, so a CONDUCTOR_YOLO or a token set in the shell cannot reach it. It returns once the server
  * at the port is the child: /api/health answers and so does an authenticated /api/whoami with the child's own token. A port probed
@@ -277,9 +277,9 @@ async function startOn(o: Parameters<typeof startServer>[0], port: number): Prom
       PATH: path,
       LANG: 'C.UTF-8',
       HOME: o.home,
-      // The Shell agent and an agent's side shell start the account's shell (#1188): bash here, whatever the machine's account uses,
-      // so that a spec's keys meet the same shell on every machine (a zsh with no startup file under this HOME asks its first key);
-      // the live check passes the caller's own SHELL (passEnv), set after.
+      // The account's shell, as the server reads it first (internal/loginshell): bash, whatever the account running the suite
+      // uses, so the Shell agent and an agent's side shell start what every spec types into (a zsh with no .zshrc in the suite's
+      // HOME takes the first key for its new-user menu). A caller's passEnv or env sets another.
       SHELL: '/bin/bash',
       CONDUCTOR_DATA_DIR: o.data,
       CONDUCTOR_PUBLIC_URL: baseURL,

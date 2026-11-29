@@ -16,6 +16,12 @@ import (
 // choice goes on to bash, then sh.
 const lookupWait = 2 * time.Second
 
+// lookupWaitDelay is how long the lookup's command is waited for past its
+// bound once it is killed: a helper of its own that still holds its
+// output open is let go then, so the lookup ends within lookupWait and
+// this.
+const lookupWaitDelay = 500 * time.Millisecond
+
 // Fallbacks, in order, when neither SHELL nor the account's record names a
 // shell that can be run.
 const (

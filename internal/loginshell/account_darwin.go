@@ -15,7 +15,11 @@ func accountShell(ctx context.Context) string {
 	if err != nil || u.Username == "" {
 		return ""
 	}
-	out, err := exec.CommandContext(ctx, "/usr/bin/dscl", ".", "-read", "/Users/"+u.Username, "UserShell").Output()
+	cmd := exec.CommandContext(ctx, "/usr/bin/dscl", ".", "-read", "/Users/"+u.Username, "UserShell")
+	// A helper that keeps its output open is not waited for past the
+	// bound (os/exec's WaitDelay).
+	cmd.WaitDelay = lookupWaitDelay
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

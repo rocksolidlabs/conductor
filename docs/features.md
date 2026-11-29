@@ -243,16 +243,23 @@ that order.
   exactly as for a session that does not exist, and no listing, count or
   event says one runs. It is in no registry: what lists, records, shares,
   captures, messages, schedules or watches sessions is never handed it.
-  Where: the agent's folder, opened again through the one the session
-  holds (a crew member's or a trial's agent's own worktree), never by its
-  path. What: the shell the Shell agent would start, with the server's
-  allowlisted environment and no Conductor variable or token. When it
+  Where: the agent's folder (a crew member's or a trial's agent's own
+  worktree): on Linux the folder the agent's session holds open;
+  elsewhere by that folder's path, checked as it starts to still name the
+  folder. What: the shell the Shell agent would start, with the environment
+  the server gives a terminal (the allowlist and what the server's
+  `envPassthrough` names; nothing an agent's entry adds) and no Conductor
+  variable or token. When it
   ends: with the agent's session, at the server's stop, and at `exit`
-  (the page is told, and may start it again); every process of its
-  terminal session ends with it, a job that ignored the hang-up too, and
-  a restarted server has none. Never recorded: nothing it prints reaches
-  History, an activity entry, an event, a notification, Brakeman or a
-  capture; it goes to its own viewers alone. Not offered beside an ended
+  (the page is told, and may start it again), as a closed terminal ends:
+  the shell is hung up and passes the hang-up to its jobs; a job that
+  ignores it (`nohup`, `disown`), one that left the terminal's session,
+  and the jobs of a shell that passes no hang-up on, go on as they would
+  from any terminal. A restarted server has none. Never recorded: nothing
+  typed or printed in it reaches History, an activity entry, an event, a
+  notification, Brakeman or a capture; it goes to its own viewers alone.
+  The shell keeps its own history file as any terminal of the person's
+  does. Not offered beside an ended
   session or a hosted one (`shell_not_here`), nor beside a session on
   another Runtime.
 - **The Shell agent starts the account's shell** (Launch agent, then
