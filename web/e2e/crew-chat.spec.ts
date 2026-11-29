@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { dayPage, expect, logged, member, task, test, type Run } from './fixtures'
 import { ownServer, type OwnServer } from './own-server'
@@ -191,5 +191,101 @@ test("a member in its terminal: its page's switch draws both sides, Chat not to 
     await expect(page.locator('[data-way-line]')).toHaveCount(0)
   } finally {
     await page.context().close()
+  }
+})
+
+/**
+ * A Chat crew's members on the run's page (#1171): `lead`'s prompt holds its turn at the stub's gate, `review`'s puts a Bash call to
+ * Conductor's permission route. The message bar leaves `lead` out in its own words; `review`'s tile opens it to answer, in place; its
+ * chat signs the crew's prompt `Conductor`; its switch's Terminal side is dimmed and says the crew's way, and a press sends nothing.
+ */
+test("a Chat crew on its run's page: a member in a turn is left out of the bar, a member's permission request opens it, its prompt signed Conductor", async ({ browser }) => {
+  const api = own.api
+  const made = await api.ok<{ crew: { id: string } }>('POST', '/api/crews', {
+    name: 'e2e chat members',
+    goal: '',
+    cwd: own.repo,
+    where: 'server',
+    isolation: 'none',
+    openAfterLaunch: false,
+    way: 'chat',
+    members: [
+      { name: 'lead', agentId: 'claude-chat', prompt: 'hold the line', start: { when: 'immediately' } },
+      { name: 'review', agentId: 'claude-chat', prompt: 'ask short', start: { when: 'immediately' } },
+    ],
+  })
+  const run = await api.launchCrew(made.crew.id)
+  runs.push(run.id)
+  const ids: Record<string, string> = {}
+  const convs: Record<string, string> = {}
+  try {
+    for (const name of ['lead', 'review']) {
+      budget(60_000)
+      await expect
+        .poll(async () => {
+          ids[name] = member(await api.run(run.id), name).sessionId ?? ''
+          return ids[name] ? (await api.session(ids[name])).way : undefined
+        }, { timeout: 60_000, message: `${name} runs as a chat` })
+        .toBe('protocol')
+      convs[name] = (await api.session(ids[name]!)).agentSession?.id ?? ''
+    }
+    // lead's turn waits at the gate; review asks to run a command.
+    budget(60_000)
+    await expect.poll(() => existsSync(join(own.home, '.stub-sessions', `${convs.lead}.held`)), { timeout: 30_000, message: "lead's turn is held" }).toBe(true)
+    await expect.poll(async () => (await api.session(ids.lead!)).attention?.state, { timeout: 30_000, message: 'lead works' }).toBe('working')
+    budget(30_000)
+    await expect.poll(async () => (await api.session(ids.review!)).attention?.state, { timeout: 30_000, message: 'review asks' }).toBe('needs_input')
+
+    budget(60_000)
+    const page = await dayPage(browser, { server: own.started, width: 2000, height: 810, path: `/runs/${encodeURIComponent(run.id)}`, ready: '[data-message-bar]' })
+    try {
+      const moves: string[] = []
+      page.on('request', (r) => {
+        if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/way')) moves.push(r.url())
+      })
+      // The bar: lead in a turn, left out in its own words; review answers first; nobody gets the line.
+      budget(4 * 15_000)
+      const bar = page.locator('[data-message-bar]')
+      const lead = bar.locator('[data-message-chip="lead"]')
+      await expect(lead).toHaveText('lead · in a turn')
+      await expect(lead).toHaveAttribute('data-chip-state', 'in_turn')
+      await expect(lead).toHaveAttribute('aria-disabled', 'true')
+      await expect(bar.locator('[data-message-chip="review"]')).toHaveAttribute('data-chip-state', 'waiting')
+      await expect(bar.locator('[data-broadcast-send]')).toHaveText('Send to 0')
+
+      // review's tile: its request is answered in its chat; the press opens it in place, its card open.
+      budget(5 * 15_000)
+      const open = page.locator('[data-member="review"] [data-run-tile-answer="open"]')
+      await expect(open).toHaveText('Open it to answer')
+      await open.click()
+      await expect.poll(() => new URL(page.url()).searchParams.get('session')).toBe(ids.review)
+      const chat = page.locator('[data-chat-view]')
+      await expect(chat.locator('[data-permission-question][data-permission-state="open"]')).toBeVisible()
+      // The crew's prompt, which Conductor wrote, is signed Conductor.
+      const first = chat.locator('[data-chat-prompt]').first()
+      await expect(first.locator('[data-chat-prompt-text]')).toHaveText('ask short')
+      await expect(first.locator('[data-chat-prompt-by]')).toHaveText('Conductor')
+
+      // Its switch: Chat selected, Terminal dimmed with the crew's way, no line; a press says it for a moment and moves nothing.
+      budget(5 * 15_000)
+      const sw = page.locator('[data-way-switch]')
+      await expect(sw).toHaveAttribute('data-way', 'protocol')
+      const terminal = sw.locator('[data-way-side="terminal"]')
+      await expect(sw.locator('[data-way-side="protocol"]')).toHaveAttribute('aria-pressed', 'true')
+      await expect(terminal).toHaveAttribute('aria-disabled', 'true')
+      await expect(page.locator('[data-way-line]')).toHaveCount(0)
+      await terminal.hover()
+      await expect(page.getByRole('tooltip', { includeHidden: true })).toContainText("This crew's members run as Chat.")
+      await terminal.focus()
+      await page.keyboard.press('Enter')
+      await expect(page.locator('[data-way-line]')).toHaveText("This crew's members run as Chat.")
+      await expect(sw).toHaveAttribute('data-way', 'protocol')
+      expect(moves).toEqual([])
+    } finally {
+      await page.context().close()
+    }
+  } finally {
+    // The held turn let go before the run is stopped.
+    if (convs.lead) writeFileSync(join(own.home, '.stub-sessions', `${convs.lead}.go`), 'go\n')
   }
 })
