@@ -949,7 +949,8 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   prompt shape), "… a person typed in it first." (a line, or a person's
   text typed into its terminal whatever it showed, came before the move;
   a key that comes once the move has begun is refused; its prompt then
-  goes into its terminal once its box is empty, #1142), "… Claude Code
+  goes into its terminal once its box is empty, #1142; said at once, before
+  any wait for its prompt, also where its box shows tracked input, #1191), "… Claude Code
   did not start a chat." (a chat that does not
   start, or is not ready within 60 s: its terminal is started afresh on
   a new conversation, its prompt typed there; both failing, the attempt
@@ -1159,6 +1160,22 @@ a flag, or its session's start holds one beside its one `--session-id`.
   keys otherwise is read wrong. The launch's first message, handoffs, the
   later lines to a task, the run's broadcast, chat to a member, decision
   answers and the app's reply box are typed as before.
+- **A box that shows tracked input (#1191).** The prompt shapes take no
+  box whose first row looks like a dialog's choice, so a box holding a
+  digit, `1.` or `1. fix the bug` is not the agent's prompt. Where the
+  box's first row, after the mark, shows exactly the plain text the
+  session saw go into the terminal (keys it wrote that it did not know to
+  be going to a dialog: evidence of tracked input, not of who typed it;
+  every Unicode space a plain one, the spaces at its ends left out), and
+  the screen with that text read as a word is the prompt, the box shows
+  tracked input. That only refuses: a member's prompt waits with the
+  box's words, and a member of a Chat run stays in its terminal at once,
+  the run's log saying "in its terminal: a person typed in it first.", no
+  move asked, its prompt typed there once its box is empty. The screen is
+  still not the agent's prompt: every other line, an Enter alone among
+  them, is refused there in today's words. Text longer than the box's
+  first row, and text edited with the keys the model does not follow, are
+  not read so.
 
 ## Hosts: the machines this server knows, and who holds each run (HS2, #1032; 2026-11-22)
 
