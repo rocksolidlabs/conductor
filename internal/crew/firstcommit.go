@@ -569,10 +569,16 @@ func (f *firstCommitter) measure(ctx context.Context, g gitAt) (nested []string,
 // maxGitWords bounds what of git's own line a refusal carries.
 const maxGitWords = 300
 
+// msgBehindProxy is what a refusal says in place of git's line while a
+// proxy is set in the environment (behindProxy).
+const msgBehindProxy = "git did not succeed. Make the folder's first commit yourself to see why, then launch"
+
 // failed is the refusal of a step of the first commit that err failed:
 // ctx's when it ended, else in words: a git past its bound said so, else
-// git's own line, the person's proxy masked (maskProxies), cut to
-// maxGitWords.
+// git's own line, cut to maxGitWords. While a proxy is set in the
+// environment (behindProxy) it carries no line of git's or of a hook's,
+// none of which can then be told from one that shows the proxy's address
+// or what it holds: the step's own words and msgBehindProxy alone.
 func (f *firstCommitter) failed(ctx context.Context, what string, err error) error {
 	switch {
 	case ctx.Err() != nil:
@@ -585,7 +591,10 @@ func (f *firstCommitter) failed(ctx context.Context, what string, err error) err
 	if errors.As(err, &fc) || errors.As(err, &re) {
 		return err
 	}
-	words := maskProxies(err.Error())
+	if behindProxy() {
+		return &firstCommitError{what + ": " + msgBehindProxy}
+	}
+	words := err.Error()
 	if len(words) > maxGitWords {
 		words = strings.ToValidUTF8(words[:maxGitWords], "") + "…"
 	}

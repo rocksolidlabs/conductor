@@ -377,93 +377,62 @@ func TestAChecksGitGetsNoProxy(t *testing.T) {
 	}
 }
 
-// A refusal whose git line holds the person's proxy address does not show
-// it, nor the name and password it carries.
-func TestARefusalDoesNotShowTheProxy(t *testing.T) {
-	for k, v := range proxies {
-		t.Setenv(k, v)
-	}
-	dir, in := project(t, withHook(t, "pre-commit", "#!/bin/sh\necho 'fatal: unable to reach the mirror through http://ada:s3cretpw@proxy.invalid:3129 (ada:s3cretpw)' >&2\nexit 1\n"))
-	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-	fc, err := EnsureFirstCommit(t.Context(), in)
-	if err == nil || fc.Made {
-		t.Fatalf("%+v %v", fc, err)
-	}
-	if words := err.Error(); strings.Contains(words, "s3cretpw") || strings.Contains(words, "proxy.invalid") || !strings.Contains(words, "[proxy]") {
-		t.Fatalf("the refusal: %q", words)
-	}
-}
+// hookSays is what a failing hook or filter prints in the refusal tests:
+// the proxy's address, its host, the name, the password, the password
+// encoded, and a quoted password.
+const hookSays = "fatal: through http://ada:s3cret%21pw@proxy.invalid:3129 host proxy.invalid user ada password s3cret!pw encoded s3cret%21pw password='s3cret!pw'"
 
-// Every part of a proxy's address is masked in the lines git and curl
-// print, whatever form the address takes: with a scheme and credentials,
-// with no scheme, host and port alone, a host alone, an IPv6 literal, a
-// short host; and words that only hold a short host inside them are left
-// as they are.
-func TestEveryPartOfAProxyIsMasked(t *testing.T) {
+// While a proxy is set in the environment, a first commit git or a hook
+// refuses is refused in fixed words alone: none of the hook's or the
+// filter's output is in it, for a pre-commit hook that says no and for a
+// clean filter that fails in the add.
+func TestARefusalBehindAProxyCarriesNoLineOfGits(t *testing.T) {
 	for _, c := range []struct {
-		value          string
-		host, port     string
-		name, password string
-		untouched      []string
+		name, config, want string
 	}{
-		{value: "http://ada:s3cretpw@proxy.invalid:3129", host: "proxy.invalid", port: "3129", name: "ada", password: "s3cretpw"},
-		{value: "ada:s3cretpw@proxy.invalid:3129", host: "proxy.invalid", port: "3129", name: "ada", password: "s3cretpw"},
-		{value: "proxy.invalid:3129", host: "proxy.invalid", port: "3129"},
-		{value: "proxy.invalid", host: "proxy.invalid"},
-		{value: "http://[fd00::1]:3129", host: "fd00::1", port: "3129"},
-		{value: "px:8080", host: "px", port: "8080", untouched: []string{"pxe-boot", "the px.example mirror", "spx"}},
+		{"a hook", "", "the folder's first commit could not be made: " + msgBehindProxy},
+		{"a filter", ada + "[filter \"fail\"]\n\tclean = sh -c \"echo \\\\\"" + hookSays + "\\\\\" >&2; exit 1\"\n\trequired = true\n", "the folder's files could not be added to its first commit: " + msgBehindProxy},
 	} {
-		t.Run(c.value, func(t *testing.T) {
-			t.Setenv("https_proxy", c.value)
-			lines := []string{
-				"fatal: unable to access 'https://example.invalid/mirror.git/': Could not resolve proxy: " + c.host,
-				"Failed to connect to " + c.host + " port " + c.port + " after 3 ms: Couldn't connect to server",
-				"proxy CONNECT aborted by " + c.host + ".",
-				"through " + c.value + " it failed",
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("https_proxy", "http://ada:s3cret%21pw@proxy.invalid:3129")
+			config := c.config
+			if c.name == "a hook" {
+				config = withHook(t, "pre-commit", "#!/bin/sh\necho \""+hookSays+"\" >&2\nexit 1\n")
 			}
-			if strings.Contains(c.host, ":") {
-				lines = append(lines, "Failed to connect to ["+c.host+"]:"+c.port)
+			dir, in := project(t, config)
+			if c.name == "a filter" {
+				writeFile(t, filepath.Join(dir, ".gitattributes"), "*.txt filter=fail\n")
 			}
-			if c.name != "" {
-				lines = append(lines, "credentials "+c.name+":"+c.password+" refused", "user "+c.name+" with password "+c.password)
+			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+			fc, err := EnsureFirstCommit(t.Context(), in)
+			if err == nil || fc.Made || err.Error() != c.want {
+				t.Fatalf("%+v %q, want %q", fc, err, c.want)
 			}
-			for _, line := range lines {
-				got := maskProxies(line)
-				for _, part := range []string{c.value, c.host, c.name + ":" + c.password, c.host + ":" + c.port} {
-					if part != ":" && strings.Contains(got, part) {
-						t.Errorf("%q kept %q: %q", line, part, got)
-					}
-				}
-				for _, part := range []string{c.name, c.password} {
-					if part != "" && strings.Contains(got, " "+part+" ") {
-						t.Errorf("%q kept %q: %q", line, part, got)
-					}
-				}
-				if !strings.Contains(got, "[proxy]") || strings.Contains(got, "[[proxy]]") {
-					t.Errorf("%q masked as %q", line, got)
+			for _, part := range []string{"proxy.invalid", "ada", "s3cret", "%21", "password", "through"} {
+				if strings.Contains(err.Error(), part) {
+					t.Fatalf("the refusal holds %q: %q", part, err.Error())
 				}
 			}
-			for _, words := range c.untouched {
-				if got := maskProxies(words); got != words {
-					t.Errorf("%q became %q", words, got)
-				}
-			}
+			noCommit(t, dir)
 		})
 	}
 }
 
-// The reviewer's case end to end, a stub in place of the network: a hook
-// that prints git's own line for a proxy it could not resolve refuses the
-// commit, and the refusal shows [proxy], not the proxy's host.
-func TestARefusalDoesNotShowTheProxysHost(t *testing.T) {
-	t.Setenv("https_proxy", "http://ada:s3cretpw@proxy.invalid:3129")
-	dir, in := project(t, withHook(t, "pre-commit", "#!/bin/sh\necho \"fatal: unable to access 'https://example.invalid/mirror.git/': Could not resolve proxy: proxy.invalid\" >&2\nexit 1\n"))
-	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
-	fc, err := EnsureFirstCommit(t.Context(), in)
-	if err == nil || fc.Made {
-		t.Fatalf("%+v %v", fc, err)
-	}
-	if words := err.Error(); strings.Contains(words, "proxy.invalid") || !strings.Contains(words, "Could not resolve proxy: [proxy]") {
-		t.Fatalf("the refusal: %q", words)
+// With only no_proxy set (no proxy to keep out of sight), and with no
+// proxy variable at all, a refusal carries git's line as before, a line
+// that has nothing to do with a proxy (pxe-boot/config) untouched.
+func TestARefusalWithNoProxyCarriesGitsLine(t *testing.T) {
+	for _, c := range []string{"no_proxy alone", "none"} {
+		t.Run(c, func(t *testing.T) {
+			for _, k := range []string{"http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"} {
+				t.Setenv(k, "")
+			}
+			if c == "no_proxy alone" {
+				t.Setenv("no_proxy", "localhost,px")
+			}
+			dir, in := project(t, withHook(t, "pre-commit", "#!/bin/sh\necho 'fatal: cannot read pxe-boot/config for px' >&2\nexit 1\n"))
+			writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+			refused(t, in, "the folder's first commit could not be made: git commit: fatal: cannot read pxe-boot/config for px")
+		})
 	}
 }

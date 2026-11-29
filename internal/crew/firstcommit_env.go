@@ -1,9 +1,7 @@
 package crew
 
 import (
-	"net/url"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -208,8 +206,8 @@ var gitEnvironment = map[string]envGroup{
 	// An address can carry a name and a password: it is the person's own,
 	// handed to the person's own git and hooks alone (personEnvironment,
 	// the Person runs: never a check's git nor any other child), and never
-	// shown: a refusal that carries git's line has it masked
-	// (maskProxies).
+	// shown: while one is set, a refusal carries no line of git's or of a
+	// hook's at all (behindProxy).
 	"http_proxy":  envPassed,
 	"HTTP_PROXY":  envPassed,
 	"https_proxy": envPassed,
@@ -313,133 +311,15 @@ func passedVariable(name string) bool {
 // proxyVariables are the proxy variables of gitEnvironment.
 var proxyVariables = []string{"http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"}
 
-// maskProxies is words with every part of each proxy address of the
-// server's environment put as [proxy] (proxyParts): git's line in a
-// refusal, curl's ("Could not resolve proxy: <host>", "Failed to connect
-// to <host> port <port>") or a hook's, never shows the person's proxy.
-// The longest part is put first, so that a shorter one leaves nothing of
-// a longer behind; a part is never looked for inside a [proxy] already
-// put. no_proxy's entries are the hosts the person does not send through
-// the proxy, no part of its address, and are left as they are.
-func maskProxies(words string) string {
-	var parts []proxyPart
+// behindProxy says a proxy variable the table passes is set, and not
+// empty, in the server's environment: a refusal then carries no line of
+// git's or of a hook's (refusedWords). no_proxy alone names no proxy to
+// keep out of sight.
+func behindProxy() bool {
 	for _, name := range proxyVariables {
-		if v := os.Getenv(name); v != "" && !strings.HasPrefix(strings.ToLower(name), "no_") {
-			parts = append(parts, proxyParts(v)...)
+		if !strings.HasPrefix(strings.ToLower(name), "no_") && os.Getenv(name) != "" {
+			return true
 		}
 	}
-	slices.SortStableFunc(parts, func(a, b proxyPart) int { return len(b.text) - len(a.text) })
-	for _, p := range parts {
-		words = maskOutside(words, p)
-	}
-	return words
-}
-
-// proxyPart is a part of a proxy's address and how it is found: as it
-// stands (whole), or only where it stands as a whole host, name or
-// password (bounded, by what cannot be part of one: hostChars).
-type proxyPart struct {
-	text    string
-	whole   bool
-	hostish string
-}
-
-// proxyParts are the parts of a proxy's address v, read as git and curl
-// read it (a scheme or none, a name and a password or not, a port or
-// not, an IPv6 host in brackets): the whole value, name:password,
-// host:port, the host (in brackets too, for an IPv6 one), the name and
-// the password.
-func proxyParts(v string) []proxyPart {
-	parts := []proxyPart{{text: v, whole: true}}
-	raw := v
-	if !strings.Contains(raw, "://") {
-		raw = "http://" + raw
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return parts
-	}
-	rest := strings.SplitN(strings.SplitN(raw, "://", 2)[1], "/", 2)[0]
-	if at := strings.LastIndex(rest, "@"); at >= 0 {
-		parts = append(parts, proxyPart{text: rest[:at], whole: true})
-	}
-	host := u.Hostname()
-	chars := hostChars
-	if strings.Contains(host, ":") {
-		chars = ipv6Chars
-		parts = append(parts, proxyPart{text: "[" + host + "]", hostish: chars})
-	}
-	if u.Host != "" && u.Host != host {
-		parts = append(parts, proxyPart{text: u.Host, hostish: chars})
-	}
-	if host != "" {
-		parts = append(parts, proxyPart{text: host, hostish: chars})
-	}
-	if u.User != nil {
-		if name := u.User.Username(); name != "" {
-			parts = append(parts, proxyPart{text: name, hostish: userChars})
-		}
-		if pw, ok := u.User.Password(); ok && pw != "" {
-			parts = append(parts, proxyPart{text: pw, hostish: userChars})
-		}
-	}
-	return parts
-}
-
-// What can be part of a host name (letters, digits, '.' and '-'; and ':'
-// for an IPv6 address), and of a name or a password as a line shows it:
-// a part is masked only where the characters on either side of it are
-// none of these (a host may be followed by a sentence's last '.').
-const (
-	hostChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-"
-	ipv6Chars = hostChars + ":"
-	userChars = hostChars + "_~%+!$&'*="
-)
-
-// maskOutside puts p as [proxy] in words, outside the [proxy] already put.
-func maskOutside(words string, p proxyPart) string {
-	segments := strings.Split(words, "[proxy]")
-	for i, seg := range segments {
-		if p.whole {
-			segments[i] = strings.ReplaceAll(seg, p.text, "[proxy]")
-		} else {
-			segments[i] = maskBounded(seg, p.text, p.hostish)
-		}
-	}
-	return strings.Join(segments, "[proxy]")
-}
-
-// maskBounded puts part as [proxy] in s wherever it stands whole: the
-// character before it and the one after it are not in chars (a '.' after
-// it counts as none when what follows the '.' is not in chars either).
-// A host is found whatever its case.
-func maskBounded(s, part, chars string) string {
-	if part == "" {
-		return s
-	}
-	in := func(i int) bool { return i >= 0 && i < len(s) && strings.IndexByte(chars, s[i]) >= 0 }
-	lower, find := strings.ToLower(s), strings.ToLower(part)
-	if len(lower) != len(s) {
-		lower, find = s, part
-	}
-	var b strings.Builder
-	from := 0
-	for {
-		at := strings.Index(lower[from:], find)
-		if at < 0 {
-			b.WriteString(s[from:])
-			return b.String()
-		}
-		at += from
-		end := at + len(find)
-		after := in(end) && !(s[end] == '.' && !in(end+1))
-		if in(at-1) || after {
-			b.WriteString(s[from : at+1])
-			from = at + 1
-			continue
-		}
-		b.WriteString(s[from:at])
-		b.WriteString("[proxy]")
-		from = end
-	}
+	return false
 }

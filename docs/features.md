@@ -763,7 +763,9 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   when your git has no name for you at all, that one commit is made as
   `Conductor <conductor@noreply.invalid>`, nothing written to your
   settings. When your git refuses (a signature that fails, a hook that says
-  no), the launch says so in git's own words and nothing is committed; a
+  no), the launch says so in git's own words (when you are behind a proxy
+  set in the environment, it says so without git's own words) and nothing
+  is committed; a
   commit git made before a hook after it failed is made, and the launch goes
   on. It is not done, and nothing is touched, when
   something is already staged in the folder's repository ("This folder has
