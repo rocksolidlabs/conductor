@@ -472,8 +472,12 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   empties and reads "Sent to lead and core." for four seconds, then names who
   gets the next line again, and a screen reader hears it once. A line only
   some got keeps the toast that names who was skipped and why ("Sent to 1 of
-  2", "Skipped core (waiting on a prompt)."). One that reached nobody, or
-  failed, says "Not sent" and the line stays in the field. From 3,072 bytes
+  2", "Skipped core (waiting on a prompt)."). A line still on its way to a
+  member that runs as a chat, its agent not having taken it within the
+  send's 15 s, is said "Sent, not yet confirmed." for that member, never
+  sent; it was handed over, so it leaves the field as a line some got does.
+  One handed to nobody, or failed, says "Not sent" and the line stays in the
+  field. From 3,072 bytes
   the field counts them at its right end ("3,100 / 4,096"); past 4,096 the
   count is red and Send is off.
 - **The message bar's rest** (UX3 R23b, #1168). A double-click on a member's

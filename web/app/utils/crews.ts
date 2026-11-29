@@ -1425,11 +1425,13 @@ export function messageCount(bytes: number): string {
 }
 
 /**
- * What became of a line from the bar: `all` when every member it named got it, `some` when only some did, `none` when nobody did. Only
- * `all` is said in the bar alone (sentWords); the others are toasts (messageToast).
+ * What became of a line from the bar: `all` when every member it named took it, `some` when it was handed to some (taken, or still on
+ * its way: `unconfirmed`) and not taken by all, `none` when it was handed to nobody (every member skipped). Only `all` is said in the
+ * bar alone (sentWords); the others are toasts (messageToast). The bar keeps the line in its field for `none` alone.
  */
 export function sendOutcome(r: BroadcastResult, asked: readonly string[]): 'all' | 'some' | 'none' {
-  if (!r.sent.length) return 'none'
+  // A line still on its way was handed over (queued for a chat, typed for a terminal): a second Send would give it twice.
+  if (!r.sent.length && !r.unconfirmed?.length) return 'none'
   return !r.skipped.length && !r.unconfirmed?.length && asked.every((n) => r.sent.includes(n)) ? 'all' : 'some'
 }
 
@@ -1449,8 +1451,8 @@ export function alonePick(members: readonly BroadcastMember[], pick: RecipientPi
 }
 
 /**
- * The toast after a line from the bar: broadcastSummary's, but, when nobody is known to have got the line (it then stays in the field),
- * `Sent, not yet confirmed.` while a line is still on its way, else `Not sent`.
+ * The toast after a line from the bar: broadcastSummary's, but, when no member is known to have taken it, `Sent, not yet confirmed.`
+ * while it is on its way to one (handed over: the field is cleared), else `Not sent` (handed to nobody: the line stays in the field).
  */
 export function messageToast(r: BroadcastResult): { title: string; description: string; color: 'success' | 'warning' | 'error' } {
   const s = broadcastSummary(r)
