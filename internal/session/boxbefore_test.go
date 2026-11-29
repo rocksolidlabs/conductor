@@ -334,7 +334,8 @@ func TestAnEchoNotDrawnWithinTheWaitIsJudgedAsBefore(t *testing.T) {
 // TestAConfirmingEnterIsLeftOutAfterTextInTheBox: a line typed at the
 // empty box's start, entered; its agent does not report taking it, and by
 // the time its Enter is pressed again the box shows the line after text:
-// the second Enter is left out, and what the first made true stands.
+// the second Enter is left out, and what the first made true stands; the
+// result says the text stood before it, as a first Enter's refusal does.
 func TestAConfirmingEnterIsLeftOutAfterTextInTheBox(t *testing.T) {
 	s, p := newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude"), EchoWait: 30 * time.Second, ConfirmSubmit: true, ConfirmWait: 50 * time.Millisecond}))
 	drawFrame(t, s, p, claudePlaceholderBox)
@@ -360,7 +361,7 @@ func TestAConfirmingEnterIsLeftOutAfterTextInTheBox(t *testing.T) {
 		t.Fatalf("the Enter: %q", got)
 	}
 	got := <-done
-	if got.err != nil || !got.res.Entered || got.res.Reentered {
+	if !errors.Is(got.err, ErrLineStranded) || !got.res.Entered || got.res.Reentered || !got.res.TextBefore {
 		t.Fatalf("the line: %+v %v", got.res, got.err)
 	}
 	nothingIn(t, s, p)

@@ -53,6 +53,47 @@ func boxRegion(text string, shape *regexp.Regexp) (content string, ok bool) {
 	if !ok {
 		return "", false
 	}
+	return regionAt(text, first), true
+}
+
+// boxRegionFor is boxRegion for a frame that may show line, a line's text:
+// where the frame as it is gives no box (a long line wraps past the rows a
+// shape takes), the box is found on the frame with the line's last place
+// put back as one word (promptHolds), as promptHolding finds the prompt
+// holding a text, and the region is read from the frame as it is, from that
+// row down. One reader for both: the Enter's permission through the prompt
+// holding the text never comes without it.
+func boxRegionFor(text, line string, shape *regexp.Regexp) (content string, ok bool) {
+	if content, ok := boxRegion(text, shape); ok || shape == nil {
+		return content, ok
+	}
+	words := strings.Fields(line)
+	if len(words) == 0 {
+		return "", false
+	}
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = regexp.QuoteMeta(w)
+	}
+	re, err := regexp.Compile(strings.Join(quoted, `\s+`))
+	if err != nil {
+		return "", false
+	}
+	all := re.FindAllStringIndex(text, -1)
+	if len(all) == 0 {
+		return "", false
+	}
+	at := all[len(all)-1]
+	first, ok := boxFirstRowAt(text[:at[0]]+promptHolds+text[at[1]:], shape)
+	if !ok || first > strings.Count(text[:at[0]], "\n") {
+		return "", false
+	}
+	return regionAt(text, first), true
+}
+
+// regionAt is the content of the input region whose first row is row first
+// of text (boxRegion).
+func regionAt(text string, first int) string {
 	lines := strings.Split(text, "\n")
 	row := strings.TrimLeft(lines[first], " ")
 	_, n := utf8.DecodeRuneInString(row)
@@ -64,7 +105,7 @@ func boxRegion(text string, shape *regexp.Regexp) (content string, ok bool) {
 		}
 		rows = append(rows, line)
 	}
-	return strings.TrimSpace(strings.Join(rows, "\n")), true
+	return strings.TrimSpace(strings.Join(rows, "\n"))
 }
 
 // boxEndsWith reads content, an input region's (boxRegion), for text, a
@@ -116,24 +157,34 @@ func boxEchoOn(frame string, shape *regexp.Regexp) boxEcho {
 // written (was: no frame that still reads so shows anything of this
 // write), ends with text with something visible before it.
 func textBeforeOn(frame string, uncut bool, text string, was boxEcho, shape *regexp.Regexp) bool {
-	if !uncut {
-		return false
-	}
-	now := boxEchoOn(frame, shape)
-	if !now.ok || now == was {
-		return false
-	}
-	found, before := boxEndsWith(now.content, text)
+	found, before := lineInBox(frame, uncut, text, was, shape)
 	return found && before
 }
 
-// boxEchoNow is the region as the screen reads now.
-func (s *Local) boxEchoNow() boxEcho {
+// lineInBox reads frame, whole (uncut), for text in the box's input region
+// (boxRegionFor), the region reading otherwise than was: found and before
+// as boxEndsWith says. A frame whose region still reads was shows nothing
+// of this write.
+func lineInBox(frame string, uncut bool, text string, was boxEcho, shape *regexp.Regexp) (found, before bool) {
+	if !uncut {
+		return false, false
+	}
+	content, ok := boxRegionFor(plainSpaces(frame), text, shape)
+	now := boxEcho{content, ok}
+	if !ok || now == was {
+		return false, false
+	}
+	return boxEndsWith(content, text)
+}
+
+// boxEchoNow is the region as the screen reads now, and whether the frame
+// is whole (a frame that is not whole shows no region).
+func (s *Local) boxEchoNow() (boxEcho, bool) {
 	frame, _, uncut, _, _ := s.shot.Frame()
 	if !uncut {
-		return boxEcho{}
+		return boxEcho{}, false
 	}
-	return boxEchoOn(frame, s.opts.PromptShape)
+	return boxEchoOn(frame, s.opts.PromptShape), true
 }
 
 // enterAfterEcho is the Enter's reading for a line typed only into an empty
@@ -141,12 +192,23 @@ func (s *Local) boxEchoNow() boxEcho {
 // after something that stood there (textBeforeOn), else as every line's
 // Enter is (atPromptForEnterOn), both on one reading of the frame. ok says
 // the Enter may be written.
+//
+// The prompt holding the text (promptHolding: the text put back as one
+// word) never allows the Enter by itself: only where the box's region is
+// read and shows the text with nothing but spaces before it.
 func (s *Local) enterAfterEcho(typed string, was boxEcho) (textBefore, ok bool) {
 	frame, _, uncut, _, _ := s.shot.Frame()
-	if textBeforeOn(frame, uncut, typed, was, s.opts.PromptShape) {
+	found, before := lineInBox(frame, uncut, typed, was, s.opts.PromptShape)
+	if found && before {
 		return true, false
 	}
-	return false, s.atPromptForEnterOn(frame, uncut, typed)
+	if !uncut {
+		return false, false
+	}
+	if s.promptRead(frame) {
+		return false, true
+	}
+	return false, found && len(strings.Fields(typed)) > 0 && promptHolding(frame, typed, s.promptRead)
 }
 
 // awaitBoxEcho waits, up to Options.EchoWait, for the box's input region to
@@ -159,7 +221,12 @@ func (s *Local) awaitBoxEcho(ctx context.Context, was boxEcho) {
 	defer deadline.Stop()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
-	for s.boxEchoNow() == was {
+	for {
+		// A frame that is not whole is no echo: the wait goes on.
+		if now, whole := s.boxEchoNow(); whole && now != was {
+			return
+		}
+		s.echoLooks.Add(1)
 		select {
 		case <-deadline.C:
 			return

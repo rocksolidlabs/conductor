@@ -557,6 +557,13 @@ type Local struct {
 	// (pressEnter), before it looks at anything; beforeWritten as keys
 	// written (input) come to what follows their write, with the keys.
 	beforeEnter atomic.Pointer[func()]
+	// afterGuardRead, when set, runs as a line typed only into an empty
+	// box has had its text's guard read the frame (textGuard): a test's
+	// seam to draw a frame after that reading.
+	afterGuardRead atomic.Pointer[func()]
+	// echoLooks counts the looks of the wait for a line's echo in the box
+	// (awaitBoxEcho): a test's seam to know the wait has looked.
+	echoLooks atomic.Int64
 	// entered keeps the numbered lines the session entered, as the agent's
 	// history shows them (enteredRows).
 	entered enteredRows
@@ -3981,6 +3988,13 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			s.asked.Hold()
 		}
 		toDialog = choice || ownAnswer || startupAnswer || heldAnswer || startupOnScreen || onScreenHeld || words != "" && answering
+		if typed && !quiet && question == "" && !isTerminalReport(data) {
+			// The hold for a line typed after text in the box ends only at a
+			// person's sure Enter to the agent's prompt: never one that goes
+			// to a dialog, the session's or one on the screen not asked yet.
+			dialog := toDialog || onScreen != nil || startup || shown.State == AttentionNeedsInput && heldSource(shown.Source)
+			s.endEditHold(data, keys, maybe, dialog)
+		}
 	}
 	// written is what follows the keys once written: the viewer typing,
 	// the screen looked at again, and a reply's question resolved by the
