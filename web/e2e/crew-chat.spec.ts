@@ -23,6 +23,8 @@ test.beforeAll(async () => {
   own = await ownServer('crew-chat', {
     agents: [
       { id: 'claude-chat', from: 'claude', env: CHAT, protocol: { name: 'claude-stream-json' }, promptShape: STUB_PROMPT },
+      // A version no chat runs on: a Chat crew's member of it is kept in its terminal at its launch.
+      { id: 'claude-old', from: 'claude', env: { ...CHAT, STUB_CLAUDE_VERSION: '2.0.0' }, protocol: { name: 'claude-stream-json' }, promptShape: STUB_PROMPT },
       {
         id: 'claude-trust',
         from: 'claude',
@@ -199,6 +201,42 @@ test("a member in its terminal: its page's switch draws both sides, Chat not to 
  * Conductor's permission route. The message bar leaves `lead` out in its own words; `review`'s tile opens it to answer, in place; its
  * chat signs the crew's prompt `Conductor`; its switch's Terminal side is dimmed and says the crew's way, and a press sends nothing.
  */
+test("a Chat crew's member kept in its terminal: its session carries its run's way, and its switch's Chat side says the member runs in its terminal", async ({ browser }) => {
+  const api = own.api
+  const crewId = await chatCrew('e2e chat crew, old agent', [{ name: 'solo', agentId: 'claude-old', task: 'build' }])
+  const run = await api.launchCrew(crewId)
+  runs.push(run.id)
+  let r: Run = run
+  budget(30_000)
+  await expect
+    .poll(async () => {
+      r = await api.run(run.id)
+      // The line is noted as the attempt is launched, before its session is the member's: wait for both.
+      return logged(r, 'solo (task build, attempt 1): in its terminal: this version of Claude Code can only run in its terminal.') && !!member(r, 'solo').sessionId
+    }, { timeout: 30_000, message: 'the member kept in its terminal, the run saying why, its session started' })
+    .toBe(true)
+  const id = member(r, 'solo').sessionId ?? ''
+  const s = await api.session(id)
+  expect(s.way).toBeUndefined()
+  expect(s.crew?.way).toBe('chat')
+  budget(60_000)
+  const page = await dayPage(browser, { server: own.started })
+  try {
+    budget(30_000)
+    await page.goto(`/sessions/${encodeURIComponent(id)}`)
+    budget(4 * 15_000)
+    const sw = page.locator('[data-way-switch]')
+    await expect(sw).toHaveAttribute('data-way', 'terminal')
+    const chat = sw.locator('[data-way-side="protocol"]')
+    await expect(chat).toHaveAttribute('aria-disabled', 'true')
+    await expect(page.locator('[data-way-line]')).toHaveCount(0)
+    await chat.hover()
+    await expect(page.getByRole('tooltip', { includeHidden: true })).toContainText('This member runs in its terminal.')
+  } finally {
+    await page.context().close()
+  }
+})
+
 test("a Chat crew on its run's page: a member in a turn is left out of the bar, a member's permission request opens it, its prompt signed Conductor", async ({ browser }) => {
   const api = own.api
   const made = await api.ok<{ crew: { id: string } }>('POST', '/api/crews', {

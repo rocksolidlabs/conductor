@@ -416,6 +416,7 @@ const switchFacts = computed<SwitchFacts>(() => ({
   refused: refusal.value?.words || undefined,
   // A crew's member runs the way its crew runs it (UX3 R13): its other side is drawn dimmed, with why.
   member: !!current.value?.crew,
+  memberChat: current.value?.crew?.way === 'chat',
 }))
 const switched = computed(() => switchState(switchFacts.value))
 // A press of a side that cannot be taken shows why, for a moment, as the line; nothing is sent.

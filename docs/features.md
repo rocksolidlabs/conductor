@@ -363,8 +363,11 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   member's way back, in place of Back to the list. On a very wide window the
   strip shares the session's header row (UX3 R12b).
 - **A member's Terminal | Chat** (UX3 R13). A crew's member shows the same
-  Terminal | Chat switch as any agent; its Chat side is dimmed and says "Crew
-  members run in their terminals." on hover, on focus and when pressed.
+  Terminal | Chat switch as any agent; the side it cannot take is dimmed and
+  says why on hover, on focus and when pressed: "This crew's members run in
+  their terminals.", "This crew's members run as Chat." (a Chat crew's
+  member in its chat) or "This member runs in its terminal." (a Chat crew's
+  member in its terminal), told by the run's way its session carries.
   Nothing is sent.
 - **A run link's member says Back to the crew in words** (UX3 R17): on a
   crew's run link (a guest's page) the member's way back reads "Back to the
