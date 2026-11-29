@@ -355,15 +355,14 @@ export function sectionOf(state: RowState): ListSection {
 
 /**
  * Whether something of a run that has not ended still comes by itself, with no person's word: a member starting (its worktree and
- * session being made, its session not listed yet: the next member's start after another's turn), or the tasks of a managed run the
- * engine still schedules and checks. A managed run whose scheduling is paused waits for a person to resume it, as its page ("scheduling
- * paused") and the Crews table ("Paused") say: nothing comes of it by itself but an attempt already starting. A member that waits to
- * be started by hand (pending) comes on no one's word but a person's.
+ * session being made, its session not listed yet: the next member's start after another's turn), or a run with tasks, paused or
+ * not: its page and the Crews table say it is Running, its scheduling paused or not, and nothing lists it as waiting on anyone. A
+ * member that waits to be started by hand (pending) comes on no one's word but a person's.
  */
 export function runComesOn(run: RunInfo, sessions: readonly SessionInfo[]): boolean {
   if (!runLive(runState(run, sessions).state)) return false
   if (run.members.some((m) => memberStatus(run, m, sessions) === 'starting')) return true
-  return !!run.managed && !run.paused
+  return !!run.managed
 }
 
 /**

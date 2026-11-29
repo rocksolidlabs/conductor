@@ -471,10 +471,10 @@ describe('sidebarModel: Finished apart from Working (UX1 PR-14)', () => {
     // A managed run that has not ended, its rows finished: its engine still schedules its tasks, Working.
     const managed = run({ members: [lead], managed: { revision: 3 } })
     expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => managed).working)).toEqual(['r1[a]'])
-    // Paused, it waits for a person to resume it (its page says "scheduling paused"): where its members are, Finished.
+    // Paused, it is still a run with tasks that has not ended (its page says Running, scheduling paused): Working.
     const paused = run({ members: [lead], managed: { revision: 3 }, paused: true })
-    expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => paused).finished)).toEqual(['r1[a]'])
-    // Paused with an attempt starting: that start goes on, Working.
+    expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => paused).working)).toEqual(['r1[a]'])
+    // Paused with an attempt starting: Working.
     const pausedStarting = run({ members: [lead, { ...member('b'), status: 'starting' }], managed: { revision: 3 }, paused: true })
     expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => pausedStarting).working)).toEqual(['r1[a]'])
     // A managed run that has ended (its outcome): Finished.
