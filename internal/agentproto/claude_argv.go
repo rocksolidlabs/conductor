@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/rocksolidlabs/conductor/internal/catalog"
 )
 
 // The files of the hooks directory a chat's child of Claude Code reads.
@@ -37,17 +39,48 @@ var claudeStreamArgs = []string{
 }
 
 // claudeOwnFlags are the flags a chat's child gets from the driver alone,
-// or must never get: an argument of the terminal's (or of the catalog's
-// protocol recipe) that is one of them, alone or with "=value", is refused,
-// so that the child reads one --settings, the same setting sources as its
-// terminal, its sign-in, and the permission mode the driver passes.
+// or must never get from anyone else: an argument of the terminal's, of a
+// crew member's, of the catalog's command or protocol recipe, or of its
+// session recipe's fresh start beyond its one session id, that is one of
+// them, alone, with "=value" or (a short flag) within a cluster, is refused,
+// so that the session keeps to its terminal. They are, by what they change
+// (Claude Code's CLI reference): its tool servers, its settings and
+// plugins, its permission mode and who answers its permission prompts, the
+// tools it may or may not use, its folder, its input and output, and which
+// conversation it holds or whether it is a chat at all.
 var claudeOwnFlags = []string{
+	// Tool servers: a file or string of servers, the strict choice, the
+	// servers a channel listens to, and the browser's and an editor's
+	// connections, each a tool server of its own.
+	"--mcp-config", "--strict-mcp-config", "--channels", "--dangerously-load-development-channels", "--chrome", "--ide",
+	// Settings and plugins: a settings file, the sources read, the minimal
+	// and the safe start, and a plugin from a folder or an address.
+	"--settings", "--setting-sources", "--bare", "--safe-mode", "--plugin-dir", "--plugin-url",
+	// Agents whose definitions carry tools, tool servers and a mode.
+	"--agent", "--agents",
+	// The permission mode, its bypass in either form, the old auto switch,
+	// and who answers the prompts.
+	"--permission-mode", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--enable-auto-mode",
+	"--permission-prompt-tool", "--permission-prompts",
+	// The tools allowed or denied, in both spellings, the built-in set and
+	// the restricted start.
+	"--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--restricted",
+	// Its folder: a worktree of its own, and the terminal multiplexer that
+	// goes with it (an added folder has a refusal of its own, ErrAddedFolder).
+	"--worktree", "-w", "--tmux",
+	// Its input and output: print mode, the formats, and what the stream
+	// carries.
 	"-p", "--print", "--input-format", "--output-format", "--verbose",
-	"--include-partial-messages", "--replay-user-messages",
-	"--resume", "-r", "--continue", "-c", "--session-id", "--fork-session",
-	"--permission-mode", "--permission-prompt-tool", "--permission-prompts",
-	"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
-	"--settings", "--setting-sources", "--strict-mcp-config", "--bare",
+	"--include-partial-messages", "--replay-user-messages", "--include-hook-events", "--json-schema",
+	"--forward-subagent-text", "--prompt-suggestions",
+	// Which conversation, and whether it is a chat at all: a resume, a
+	// continue, an id, a fork, a pull request's sessions, a conversation
+	// not kept, and the starts that make it something else (a background
+	// agent, a cloud session, a cloud session taken up here, the desktop
+	// app, a shell job, hooks alone, Remote Control).
+	"--resume", "-r", "--continue", "-c", "--session-id", "--fork-session", "--from-pr", "--no-session-persistence",
+	"--bg", "--background", "--cloud", "--remote", "--environment", "--teleport", "--desktop", "--exec", "--init-only",
+	"--remote-control", "--rc",
 }
 
 // ErrAddedFolder is ClaudeArgs's refusal of a launch whose arguments name
@@ -93,7 +126,80 @@ func (e *OwnFlagError) Error() string {
 // OwnFlagWords is what a person reads when a session whose arguments hold
 // flag is asked to move to Chat (the plan's words, design 13).
 func OwnFlagWords(flag string) string {
-	return "This session's arguments hold " + flag + ", which a chat sets itself; it stays in its terminal."
+	return "This session's arguments hold " + flag + "; it stays in its terminal."
+}
+
+// sessionIDFlag is the flag of a session recipe's fresh start that names
+// the new conversation's id: the one flag of the chat's own a fresh start
+// may hold (freshStart).
+const sessionIDFlag = "--session-id"
+
+// ErrFreshStart is a chat's refusal of a session recipe's fresh start that
+// does not name the new conversation by one --session-id.
+var ErrFreshStart = errors.New("agentproto: the session recipe's start names no new conversation by one --session-id")
+
+// freshStart holds a session recipe's fresh start, as expanded on the new
+// conversation id, to what a crew member's chat takes: exactly one
+// --session-id naming id ("--session-id id" or "--session-id=id"), the one
+// exemption from the chat's own flags; every other word as any argument
+// that is not Conductor's (no added folder, no lone --, none of the chat's
+// own flags), so a second --session-id is refused too.
+func freshStart(fresh []string, id string) error {
+	rest := make([]string, 0, len(fresh))
+	named := 0
+	for i := 0; i < len(fresh); i++ {
+		switch a := fresh[i]; {
+		case a == sessionIDFlag && i+1 < len(fresh) && fresh[i+1] == id && named == 0:
+			named++
+			i++
+		case a == sessionIDFlag+"="+id && named == 0:
+			named++
+		default:
+			rest = append(rest, a)
+		}
+	}
+	switch {
+	case addedFolder(rest):
+		return ErrAddedFolder
+	case endsOptions(rest):
+		return ErrOptionsEnd
+	}
+	if f := ownFlag(rest); f != "" {
+		return &OwnFlagError{Flag: f}
+	}
+	if named != 1 {
+		return ErrFreshStart
+	}
+	return nil
+}
+
+// CheckChatRecipe says whether an agent of the catalog that declares Claude
+// Code's protocol can run as a chat by its recipes, as a save of it is
+// judged: its protocol's arguments hold none of the chat's own flags, and
+// its session recipe's fresh start, when it has one, is what a crew
+// member's chat takes (freshStart). Its command and a launch's arguments
+// are a terminal's too, and judged at a chat's start alone. Any other
+// protocol: nil.
+func CheckChatRecipe(a catalog.Agent) error {
+	if a.Protocol.Off() || a.Protocol.Name != ClaudeStreamJSON {
+		return nil
+	}
+	if f := ownFlag(a.Protocol.Args); f != "" {
+		return fmt.Errorf("its protocol's args hold %s, which a chat sets itself or does not take", f)
+	}
+	if a.Session != nil && len(a.Session.StartArgs) > 0 {
+		const probe = "00000000-0000-4000-8000-000000000000"
+		var own *OwnFlagError
+		switch err := freshStart(catalog.Expand(a.Session.StartArgs, probe), probe); {
+		case errors.As(err, &own):
+			return fmt.Errorf("its session's startArgs hold %s beside its one --session-id, which a chat does not take", own.Flag)
+		case errors.Is(err, ErrFreshStart):
+			return errors.New("its session's startArgs must name the new conversation by one --session-id to run as a chat")
+		case err != nil:
+			return fmt.Errorf("its session's startArgs: %w", err)
+		}
+	}
+	return nil
 }
 
 // addedFolderFlag is the CLI reference's flag that adds a working
@@ -176,9 +282,14 @@ func ClaudeArgs(l ClaudeLaunch) ([]string, error) {
 			return nil, ErrOptionsEnd
 		}
 	}
-	for _, set := range [][]string{l.Protocol, l.Model, l.LaunchArgs} {
+	for _, set := range [][]string{l.Command[1:], l.Protocol, l.Model, l.LaunchArgs} {
 		if f := ownFlag(set); f != "" {
 			return nil, &OwnFlagError{Flag: f}
+		}
+	}
+	if len(l.Fresh) > 0 {
+		if err := freshStart(l.Fresh, l.Conversation); err != nil {
+			return nil, err
 		}
 	}
 	var argv []string
@@ -284,10 +395,10 @@ func ownFlag(args []string) string {
 
 // Claude Code's documented short flags (its CLI reference): -p (--print),
 // -r (--resume), -c (--continue), -n (--name), -v (--version), -w
-// (--worktree). Of them -p, -r and -c are the chat's own; -r, -n and -w
+// (--worktree). Of them -p, -r, -c and -w are the chat's own; -r, -n and -w
 // take a value, which a cluster may carry attached ("-rID", "-nname").
 const (
-	claudeShortOwn   = "prc"
+	claudeShortOwn   = "prcw"
 	claudeShortValue = "rnw"
 )
 

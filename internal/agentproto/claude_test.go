@@ -132,7 +132,7 @@ func TestClaudeArgvRefusesAnAddedFolder(t *testing.T) {
 	if _, err := ClaudeArgs(ClaudeLaunch{Command: []string{"claude"}, Conversation: conv, HooksDir: hooks, LaunchArgs: []string{"--settings=/x.json"}}); !errors.As(err, &own) || own.Flag != "--settings" {
 		t.Errorf("a flag of the chat's own: %v", err)
 	}
-	if OwnFlagWords("--settings") != "This session's arguments hold --settings, which a chat sets itself; it stays in its terminal." {
+	if OwnFlagWords("--settings") != "This session's arguments hold --settings; it stays in its terminal." {
 		t.Errorf("the own flag's words: %q", OwnFlagWords("--settings"))
 	}
 }
@@ -947,23 +947,23 @@ func TestClaudeTypeClashChangesNothing(t *testing.T) {
 }
 
 // The terminal's arguments may not set the chat's own flags in their
-// documented short forms either: -p, -r and -c, alone, in a cluster of
-// short flags, or with -r's value attached. A short flag that takes a
-// value ends the cluster, so "-nproject" is a name and no -p.
+// documented short forms either: -p, -r, -c and -w, alone, in a cluster of
+// short flags, or with -r's or -w's value attached. A short flag that takes
+// a value ends the cluster, so "-nproject" is a name and no -p.
 func TestClaudeArgsRefuseShortFlags(t *testing.T) {
 	launch := func(args ...string) error {
 		_, err := ClaudeArgs(ClaudeLaunch{Command: []string{"claude"}, Conversation: "11111111-2222-4333-8444-555555555555", HooksDir: "/data/hooks", LaunchArgs: args})
 		return err
 	}
 	for _, bad := range [][]string{
-		{"-p"}, {"-r"}, {"-c"}, {"-cp"}, {"-pc"}, {"-vp"}, {"-r11111111-2222-4333-8444-555555555555"}, {"-rname"}, {"--add-dir=/x", "-c"},
+		{"-p"}, {"-r"}, {"-c"}, {"-cp"}, {"-pc"}, {"-vp"}, {"-r11111111-2222-4333-8444-555555555555"}, {"-rname"}, {"--add-dir=/x", "-c"}, {"-wtree"}, {"-w", "tree"},
 	} {
 		if err := launch(bad...); err == nil {
 			t.Errorf("%q taken", bad)
 		}
 	}
 	for _, good := range [][]string{
-		{"-n", "proj"}, {"-nproject"}, {"-wtree"}, {"-w", "tree"}, {"-v"}, {"-5"}, {"--model=opus"}, {"-"},
+		{"-n", "proj"}, {"-nproject"}, {"-nw"}, {"-v"}, {"-5"}, {"--model=opus"}, {"-"},
 	} {
 		if err := launch(good...); err != nil {
 			t.Errorf("%q refused: %v", good, err)

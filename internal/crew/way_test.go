@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -576,4 +577,73 @@ func TestAChatCrewsPlannedRunSaysItRunsInTerminals(t *testing.T) {
 		fl.mu.Unlock()
 		stopRun(t, e, run.ID)
 	}
+}
+
+// heldWaiter holds promptChat's wait for its prompt's word at its seam,
+// for the first prompt only, until the returned func is called.
+func heldWaiter(t *testing.T, e *Engine) (held <-chan struct{}, release func()) {
+	t.Helper()
+	at, gate := make(chan struct{}), make(chan struct{})
+	var first sync.Once
+	e.promptWaitSeam = func(string) {
+		hold := false
+		first.Do(func() { hold = true })
+		if hold {
+			close(at)
+			<-gate
+		}
+	}
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	return at, release
+}
+
+// A chat's agent that takes its prompt and ends its turn at once, before
+// the prompt's waiter has gone on, has had its prompt: the acknowledgement
+// marks it as it is told. In a legacy run the member after it starts, the
+// waiter still held; a managed attempt, marked running once the waiter
+// goes on, gets its reminder for that done.
+func TestATurnThatEndsAtOnceCountsAsTheMembersDone(t *testing.T) {
+	t.Run("a legacy run", func(t *testing.T) {
+		e, fl := readyEngine(t)
+		held, release := heldWaiter(t, e)
+		c := testCrew(immediate("lead", "Plan it."), after("tests", "Test it.", "lead"))
+		c.Way = WayChat
+		run, err := e.Launch(t.Context(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fp, _ := chatOf(t, fl, "lead")
+		msg := sent(t, fp, 1)[0]
+		within(t, "the prompt's waiter at its seam", held)
+		if !fp.Accepted(msg.Ref) || !fp.TurnStarted("") || !fp.TurnEnded("done", session.Usage{}) {
+			t.Fatal("the chat's output ended")
+		}
+		waitTrue(t, "tests started after lead's done, lead's waiter held", func() bool {
+			fl.mu.Lock()
+			defer fl.mu.Unlock()
+			return fl.locals["tests"] != nil
+		})
+		release()
+		stopRun(t, e, run.ID)
+	})
+	t.Run("a managed attempt", func(t *testing.T) {
+		dir := newRepo(t)
+		e, fl, l := managedEngine(t)
+		held, release := heldWaiter(t, e)
+		run := launchManaged(t, e, chatCrew(dir, work("build", "lead")))
+		fp, _ := chatOf(t, fl, attemptName("lead", "build", 1))
+		msg := sent(t, fp, 1)[0]
+		within(t, "the prompt's waiter at its seam", held)
+		if !fp.Accepted(msg.Ref) || !fp.TurnStarted("") || !fp.TurnEnded("done", session.Usage{}) {
+			t.Fatal("the chat's output ended")
+		}
+		release()
+		l.attemptRowIn(t, run.ID, "build", 1, ledger.AttemptRunning)
+		if got := sent(t, fp, 2); !strings.Contains(got[1].Text, "a done does not finish task") {
+			t.Fatalf("after the done the chat was sent %+v", got)
+		}
+		stopRun(t, e, run.ID)
+	})
 }

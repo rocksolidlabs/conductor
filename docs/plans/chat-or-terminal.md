@@ -590,8 +590,13 @@ one of them become the value of a last flag of the person's. A session
 whose arguments hold a lone `--` keeps to its terminal. `--strict-mcp-config`, always: Conductor's
 MCP server is the only tool server a chat's child loads (none with the
 server's MCP off); the person's own tool servers and a folder's stay
-with the session's terminal (#1118). A launch's own `--mcp-config`
-argument is kept for the chat, as its terminal had it. A session whose
+with the session's terminal (#1118). A session whose arguments, or whose
+agent's command, protocol recipe or session recipe's fresh start beyond
+its one `--session-id`, hold a flag that changes the chat's tool servers
+(`--mcp-config` among them, in either form), settings, plugins,
+permission mode or prompts, allowed or denied tools, folder, input or
+output, or conversation keeps to its terminal (`claudeOwnFlags`). A
+session whose
 arguments name an added folder (`--add-dir`) keeps to its terminal: a
 chat's child is started in the session's own folder alone. The move
 asks `ClaudeArgs` before it stops anything, so this refusal and that of
@@ -1581,7 +1586,7 @@ Every string is one short sentence.
 | a link's line that begins with `/` or names a file (row 12) | "Sent as plain text from a shared link." |
 | a move pressed during a turn | "Moves to Chat when this turn ends." / "Moves to the terminal when this turn ends." |
 | a move to Chat noted at the launch, before the first reply (#1174) | "Moves to Chat after the agent's first reply." |
-| a noted move that cannot be made (`move_refused`) | "A request is waiting for an answer." / "Background work is still running." / "A crew member's way is its run's." / "This agent cannot move its conversation yet." / "Sessions on another machine stay in their terminal." / "Sessions launched with an added folder stay in their terminal." / "This session's arguments hold <flag>, which a chat sets itself; it stays in its terminal." |
+| a noted move that cannot be made (`move_refused`) | "A request is waiting for an answer." / "Background work is still running." / "A crew member's way is its run's." / "This agent cannot move its conversation yet." / "Sessions on another machine stay in their terminal." / "Sessions launched with an added folder stay in their terminal." / "This session's arguments hold <flag>; it stays in its terminal." |
 | the session moving (`moving`) | "The session is moving; try again in a moment." |
 | a permission answer from a non-answerer (`not_answerer`) | "Only the person who runs this server can answer." |
 | a permission answer that no longer matches (`stale_request`) | "This request changed or was answered." |
@@ -1856,7 +1861,7 @@ and attempt):
 | an unqualified version | "in its terminal: this version of Claude Code can only run in its terminal." |
 | a Runtime without pipes | "in its terminal: the run's Runtime has no pipes." |
 | launched with an added folder | "in its terminal: it was launched with an added folder." |
-| an argument the chat sets itself | "in its terminal: its arguments hold `<flag>`, which a chat sets itself." (design 13's words in the log's form) |
+| an argument the chat sets itself | "in its terminal: its arguments hold `<flag>`." (design 13's words in the log's form) |
 | the trust question shows | today's `heldWords`, then "; once answered, it moves to a chat at its prompt" |
 | another screen than the prompt, once | "its prompt waits: its terminal shows something other than Claude Code's prompt; answer it there." |
 | a person typed first | "in its terminal: a person typed in it first." |
@@ -2700,8 +2705,8 @@ prompt, one turn with a tool; whether the MCP server's `timeout` in a
   in a cluster such as `-cp`, or as `-r<id>`), refuses the start. `NoMCP` leaves the MCP config out when the
   server's MCP is off, as a terminal's launch does. With #1118 the argv
   ends its MCP part with `--strict-mcp-config`: a chat's child loads
-  Conductor's own tool server and no other; a launch's own
-  `--mcp-config` argument stays (`TestChatChildLoadsConductorsToolServerAlone`
+  Conductor's own tool server and no other, a launch's own
+  `--mcp-config` refused with the chat's other own flags (`TestChatChildLoadsConductorsToolServerAlone`
   in `internal/api` holds the start's argv with the server's MCP on and
   off).
 - The driver mints a UUID per message (the session's refs are hex) and

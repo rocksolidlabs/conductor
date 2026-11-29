@@ -3830,14 +3830,19 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// now (PersonTyped).
 			s.notePersonTyped()
 		}
-		if typed && !quiet && question == "" && !isTerminalReport(data) && s.opts.MemberWay == WayProtocol && !dialogKeys(maybe) &&
+		if typed && !quiet && question == "" && !isTerminalReport(data) && s.opts.MemberWay == WayProtocol &&
+			(!dialogKeys(maybe) || s.opts.PromptShape != nil && s.atPrompt()) &&
 			!startup && !(shown.State == AttentionNeedsInput && shown.Source == SourceTrust) {
 			// A person's text in a crew member's terminal, whatever its
 			// screen shows (the agent may show it in its prompt once drawn):
 			// its move to its chat is refused from now on (MoveFresh),
-			// marked by last as the keys are written. Keys that only answer
-			// or move within a dialog, and keys while a startup question
-			// shows, do not count.
+			// marked by last as the keys are written, under the lock the
+			// move begins under. Keys that only answer or move within a
+			// dialog count too while the screen is the agent's prompt, where
+			// a digit, a space or an arrow that recalls an earlier prompt
+			// changes its text; they do not count while the screen shows
+			// anything else (a dialog, the catalog's or not), nor do keys
+			// while a startup question shows.
 			memberTyped = true
 		}
 		// A reply's keys to the startup question shown (claimed as the

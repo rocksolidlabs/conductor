@@ -52,7 +52,11 @@ func TestAMembersChatArgvAndItsChecks(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--resume", "x"}, "its arguments hold --resume, which a chat sets itself."},
+		{[]string{"--resume", "x"}, "its arguments hold --resume."},
+		{[]string{"--mcp-config", "/elsewhere.json"}, "its arguments hold --mcp-config."},
+		{[]string{"--mcp-config=/elsewhere.json"}, "its arguments hold --mcp-config."},
+		{[]string{"--permission-mode=bypassPermissions"}, "its arguments hold --permission-mode."},
+		{[]string{"--plugin-dir", "/plugins"}, "its arguments hold --plugin-dir."},
 		{[]string{"--add-dir", "/other"}, "it was launched with an added folder."},
 		{[]string{"--", "/other"}, "its arguments hold --."},
 	} {
@@ -72,6 +76,61 @@ func TestAMembersChatArgvAndItsChecks(t *testing.T) {
 		if got := memberReason(err).Error(); got != want {
 			t.Fatalf("%v: %q, want %q", err, got, want)
 		}
+	}
+}
+
+// A member whose agent's recipe a chat cannot take runs in its terminal,
+// the run's log saying why, as its launch is checked (ChatCheck) and as its
+// move is (MemberMove): a fresh start with a permission mode, a tool-server
+// file or two ids, and a command holding one of the chat's own flags; and
+// one whose own arguments name a tool-server file, in both forms.
+func TestAMemberWhoseRecipeOrArgumentsAChatCannotTakeRunsInItsTerminal(t *testing.T) {
+	claude, ok := catalog.Default().Get("claude")
+	if !ok {
+		t.Fatal("no built-in Claude Code")
+	}
+	recipe := func(id string, f func(a *catalog.Agent)) catalog.Agent {
+		a := claude.Copy()
+		a.ID = id
+		f(&a)
+		return a
+	}
+	agents := []catalog.Agent{
+		recipe("mode-start", func(a *catalog.Agent) {
+			a.Session.StartArgs = []string{"--session-id", catalog.IDArg, "--permission-mode=bypassPermissions"}
+		}),
+		recipe("mcp-start", func(a *catalog.Agent) {
+			a.Session.StartArgs = []string{"--session-id", catalog.IDArg, "--mcp-config", "/elsewhere.json"}
+		}),
+		recipe("two-ids", func(a *catalog.Agent) {
+			a.Session.StartArgs = []string{"--session-id", catalog.IDArg, "--session-id", "11111111-2222-4333-8444-555555555555"}
+		}),
+		recipe("plugin-command", func(a *catalog.Agent) { a.Command = []string{"claude", "--plugin-dir=/plugins"} }),
+		recipe("member-claude", func(*catalog.Agent) {}),
+	}
+	e := newTestEnvAgents(t, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), agents)
+	for id, want := range map[string]string{
+		"mode-start":     "its arguments hold --permission-mode.",
+		"mcp-start":      "its arguments hold --mcp-config.",
+		"two-ids":        "its arguments hold --session-id.",
+		"plugin-command": "its arguments hold --plugin-dir.",
+	} {
+		var r *crew.TerminalReason
+		if err := e.srv.ChatCheck(t.Context(), id, nil); !errors.As(err, &r) || r.Words != want {
+			t.Errorf("%s: ChatCheck = %v, want %q", id, err, want)
+		}
+	}
+	for _, args := range [][]string{{"--mcp-config", "/elsewhere.json"}, {"--mcp-config=/elsewhere.json"}} {
+		var r *crew.TerminalReason
+		if err := e.srv.ChatCheck(t.Context(), "member-claude", args); !errors.As(err, &r) || r.Words != "its arguments hold --mcp-config." {
+			t.Errorf("%q: ChatCheck = %v", args, err)
+		}
+	}
+	// The move asks the same of the launch it keeps, before anything stops.
+	l := &chatLaunch{agent: agents[0], gate: &chatGate{}}
+	var r *crew.TerminalReason
+	if _, _, err := memberChatArgv(true)(l, "99999999-8888-4777-8666-555555555555", "/data/hooks", true); !errors.As(memberReason(err), &r) || r.Words != "its arguments hold --permission-mode." {
+		t.Errorf("the move's argv of a recipe with a mode: %v", err)
 	}
 }
 
