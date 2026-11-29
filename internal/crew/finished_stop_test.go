@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/session"
@@ -81,8 +82,8 @@ func finishedAs(outcome string) func(ledger.RunRow) bool {
 }
 
 // heldFinished fails unless the engine holds the run finished with
-// outcome, never stopped.
-func heldFinished(t *testing.T, e *Engine, runID, outcome, after string) Run {
+// outcome, never stopped, its end at ended (any when zero).
+func heldFinished(t *testing.T, e *Engine, runID, outcome string, ended time.Time, after string) Run {
 	t.Helper()
 	r, ok := e.Get(runID)
 	if !ok {
@@ -90,6 +91,9 @@ func heldFinished(t *testing.T, e *Engine, runID, outcome, after string) Run {
 	}
 	if r.State != RunFinished || r.Outcome != outcome || r.StoppedAt != nil {
 		t.Fatalf("after %s the run is %s/%q, stopped at %v", after, r.State, r.Outcome, r.StoppedAt)
+	}
+	if r.FinishedAt == nil || !ended.IsZero() && !r.FinishedAt.Equal(ended) {
+		t.Fatalf("after %s the run's end is %v, not %v", after, r.FinishedAt, ended)
 	}
 	return r
 }
@@ -127,6 +131,13 @@ func TestAFinishedRunKeepsItsOutcomeWhateverBecomesOfItsMembersSessions(t *testi
 				}
 				waitOutcome(t, e, run.ID, outcome)
 				ledgerRun(t, ld, run.ID, "finished "+outcome, finishedAs(outcome))
+				// Its end: the moment its outcome was set, which the ledger's
+				// row keeps as its close.
+				ended := *heldFinished(t, e, run.ID, outcome, time.Time{}, "its outcome").FinishedAt
+				if row := ledgerRun(t, ld, run.ID, "closed at its end", finishedAs(outcome)); !row.ClosedAt.Equal(ended) {
+					t.Fatalf("the row closed at %v, the run ended at %v", row.ClosedAt, ended)
+				}
+				lines := len(heldFinished(t, e, run.ID, outcome, ended, "its outcome").Log)
 				lead := sessionByID(t, fl, build.Attempt.SessionID)
 				if lead.Info().Status.Ended() {
 					t.Fatal("the lead's session ended with the run: it stays for a look")
@@ -140,7 +151,7 @@ func TestAFinishedRunKeepsItsOutcomeWhateverBecomesOfItsMembersSessions(t *testi
 					r, _ := e.Get(run.ID)
 					return slices.ContainsFunc(r.Members, func(m MemberState) bool { return m.Name == "lead" && m.Status == MemberEnded })
 				})
-				heldFinished(t, e, run.ID, outcome, "the lead's session's stop")
+				heldFinished(t, e, run.ID, outcome, ended, "the lead's session's stop")
 
 				// A provider's stop finds nothing running.
 				if err := e.StopIfRunning(t.Context(), run.ID, "stopped by a provider"); !errors.Is(err, ErrRunNotRunning) {
@@ -153,13 +164,18 @@ func TestAFinishedRunKeepsItsOutcomeWhateverBecomesOfItsMembersSessions(t *testi
 				if err := e.Stop(t.Context(), run.ID); err != nil {
 					t.Fatal(err)
 				}
-				r := heldFinished(t, e, run.ID, outcome, "the run's Stop")
+				r := heldFinished(t, e, run.ID, outcome, ended, "the run's Stop")
+				if len(r.Log) <= lines {
+					t.Fatalf("the stops added no line to the run's log (%d lines, %d before)", len(r.Log), lines)
+				}
 				for _, m := range r.Members {
 					if m.SessionID != "" && !sessionByID(t, fl, m.SessionID).Info().Status.Ended() {
 						t.Fatalf("member %s's session %s is still up after the run's Stop", m.Name, m.SessionID)
 					}
 				}
-				ledgerRun(t, ld, run.ID, "finished "+outcome+" after the Stop", finishedAs(outcome))
+				if row := ledgerRun(t, ld, run.ID, "finished "+outcome+" after the Stop", finishedAs(outcome)); !row.ClosedAt.Equal(ended) {
+					t.Fatalf("after the Stop the row closed at %v, the run ended at %v", row.ClosedAt, ended)
+				}
 				if kinds := sqlKinds(t, ld, run.ID); slices.Contains(kinds, "run.stopped") {
 					t.Fatalf("the Stop of a finished run wrote a stop: %v", kinds)
 				}
@@ -169,15 +185,20 @@ func TestAFinishedRunKeepsItsOutcomeWhateverBecomesOfItsMembersSessions(t *testi
 				if err := e.Stop(t.Context(), run.ID); err != nil {
 					t.Fatal(err)
 				}
-				heldFinished(t, e, run.ID, outcome, "the server's stop")
+				heldFinished(t, e, run.ID, outcome, ended, "the server's stop")
 				_, _, ld2 := restart(t, e, ld, ldir, run.ID)
 				ledgerRun(t, ld2, run.ID, "finished "+outcome+" after the restart", finishedAs(outcome))
 				loaded, ok, err := SQLLedger(ld2).Load(t.Context(), run.ID)
 				if err != nil || !ok {
 					t.Fatalf("the restarted ledger's run: %v %v", ok, err)
 				}
-				if rec := Recovered(Run{}, loaded); rec.State != RunFinished || rec.Outcome != outcome || rec.StoppedAt != nil {
-					t.Fatalf("after the restart the run reads %s/%q, stopped at %v", rec.State, rec.Outcome, rec.StoppedAt)
+				if rec := Recovered(Run{}, loaded); rec.State != RunFinished || rec.Outcome != outcome || rec.StoppedAt != nil || rec.FinishedAt == nil || !rec.FinishedAt.Equal(ended) {
+					t.Fatalf("after the restart the run reads %s/%q, stopped at %v, ended at %v (not %v)", rec.State, rec.Outcome, rec.StoppedAt, rec.FinishedAt, ended)
+				}
+				// A record written before (its journal's) says the ledger's end.
+				late := ended.Add(time.Hour)
+				if rec := Recovered(Run{ID: run.ID, State: RunFinished, FinishedAt: &late}, loaded); rec.FinishedAt == nil || !rec.FinishedAt.Equal(ended) {
+					t.Fatalf("a record's end over the ledger's: %v", rec.FinishedAt)
 				}
 				if kinds := sqlKinds(t, ld2, run.ID); slices.Contains(kinds, "run.stopped") {
 					t.Fatalf("the restart wrote a stop: %v", kinds)
@@ -209,4 +230,33 @@ func TestARunningRunWhoseMembersAreStoppedIsStopped(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A run reopened by a command has no end until it finishes again, then the
+// moment of that finish.
+func TestAReopenedRunsEndIsItsNextFinish(t *testing.T) {
+	dir := newRepo(t)
+	e, _, l := managedEngine(t)
+	run := launchManaged(t, e, repoCrew(dir, work("build", "lead")))
+	waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	if err := e.CancelTask(t.Context(), run.ID, "build"); err != nil {
+		t.Fatal(err)
+	}
+	first := *waitOutcome(t, e, run.ID, ledger.OutcomeCancelled).FinishedAt
+	if err := e.RetryTask(t.Context(), run.ID, "build"); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := e.Get(run.ID); r.Outcome != "" || r.FinishedAt != nil {
+		t.Fatalf("the reopened run: %q, ended at %v", r.Outcome, r.FinishedAt)
+	}
+	a := waitTaskWhere(t, e, run.ID, "build", "attempt 2 running", func(ts TaskState) bool {
+		return ts.Attempt != nil && ts.Attempt.N == 2 && ts.Attempt.State == ledger.AttemptRunning
+	})
+	commitResult(t, e, a, "built.txt", "yes\n", "built")
+	again := *waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded).FinishedAt
+	if !again.After(first) {
+		t.Fatalf("finished again at %v, first at %v", again, first)
+	}
+	l.runRowWhen(t, run.ID, "closed at its second finish", func(r ledger.RunRow) bool { return r.State == ledger.RunFinished && r.ClosedAt.Equal(again) })
+	stopRun(t, e, run.ID)
 }

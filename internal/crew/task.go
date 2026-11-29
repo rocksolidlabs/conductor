@@ -1537,6 +1537,11 @@ func (e *Engine) settleRun(r *run) {
 // when all succeeded, cancelled when one was cancelled and none failed,
 // failed otherwise; "" while a task is not terminal. The caller holds e.mu.
 func (r *run) settle() {
+	r.setOutcome(r.outcomeNow())
+}
+
+// outcomeNow is the outcome settle derives. The caller holds e.mu.
+func (r *run) outcomeNow() string {
 	failed, cancelled := false, false
 	doomed := r.doomed()
 	for _, t := range r.tasks {
@@ -1550,22 +1555,33 @@ func (r *run) settle() {
 			// Blocked for good behind a failed or cancelled need, or still
 			// waiting: told apart by the needs.
 			if !doomed[t] {
-				r.outcome = ""
-				return
+				return ""
 			}
 		default:
-			r.outcome = ""
-			return
+			return ""
 		}
 	}
 	switch {
 	case failed:
-		r.outcome = ledger.OutcomeFailed
+		return ledger.OutcomeFailed
 	case cancelled:
-		r.outcome = ledger.OutcomeCancelled
-	default:
-		r.outcome = ledger.OutcomeSucceeded
+		return ledger.OutcomeCancelled
 	}
+	return ledger.OutcomeSucceeded
+}
+
+// setOutcome sets r's outcome, and with it the moment the run finished
+// (finishedAt): set when an outcome is first set, kept while it stands,
+// whatever is logged or ends after, and none once the run is reopened. The
+// caller holds e.mu.
+func (r *run) setOutcome(outcome string) {
+	switch {
+	case outcome == "":
+		r.finishedAt = time.Time{}
+	case r.outcome == "" || r.finishedAt.IsZero():
+		r.finishedAt = time.Now().UTC()
+	}
+	r.outcome = outcome
 }
 
 // doomed is, for every task, whether it waits behind a need that failed or
@@ -2125,7 +2141,11 @@ func (r *run) runRow(crewJSON string) ledger.RunRow {
 	if r.pkg != nil {
 		row.Ticket, row.Package = r.pkg.p.Ticket.ID, r.pkg.raw
 	}
-	if state != ledger.RunRunning {
+	switch {
+	case state == ledger.RunFinished && !r.finishedAt.IsZero():
+		// The moment its outcome was set, whatever commits after.
+		row.ClosedAt = r.finishedAt
+	case state != ledger.RunRunning:
 		row.ClosedAt = time.Now().UTC()
 	}
 	return row

@@ -319,10 +319,14 @@ type Run struct {
 	// paused it when the run did (a project manifest's step, the ledger);
 	// Outcome, once every task is terminal, is succeeded, failed or
 	// cancelled; Tasks are its tasks (task.go).
-	Paused    bool        `json:"paused,omitempty"`
-	PausedWhy string      `json:"pausedWhy,omitempty"`
-	Outcome   string      `json:"outcome,omitempty"`
-	Tasks     []TaskState `json:"tasks,omitempty"`
+	Paused    bool   `json:"paused,omitempty"`
+	PausedWhy string `json:"pausedWhy,omitempty"`
+	Outcome   string `json:"outcome,omitempty"`
+	// FinishedAt is when a managed run's outcome was set: its end, which
+	// nothing logged or ended after it moves (its members' sessions
+	// stopped later among them); absent while it has no outcome.
+	FinishedAt *time.Time  `json:"finishedAt,omitempty"`
+	Tasks      []TaskState `json:"tasks,omitempty"`
 	// Manifest is a managed run's project manifest and how its
 	// prerequisites go (steps.go); absent without one. Cleaning counts its
 	// trees being ended: Outcome set means every attempt is closed, not
@@ -738,9 +742,11 @@ type run struct {
 	pausedWhy string
 	active    int
 	outcome   string
-	checks    sync.WaitGroup
-	revision  int64
-	crewJSON  string // the crew as launched, for the ledger's run row
+	// finishedAt is when outcome was set (setOutcome); zero while none.
+	finishedAt time.Time
+	checks     sync.WaitGroup
+	revision   int64
+	crewJSON   string // the crew as launched, for the ledger's run row
 	// compare is the crew's compare block as launched (compare.go), nil
 	// for a run of no comparison, and lanes its tasks' lanes
 	// (compareLanes): set as the run is made and never changed.
@@ -3028,6 +3034,10 @@ func (r *run) snapshot(withDiffs, withChat bool) Run {
 		out.Managed = &Managed{Revision: r.revision}
 		out.Paused, out.PausedWhy = r.paused, r.pausedWhy
 		out.Outcome = r.outcome
+		if !r.finishedAt.IsZero() {
+			at := r.finishedAt
+			out.FinishedAt = &at
+		}
 		out.Tasks = r.taskStates()
 		out.Manifest = r.manifestState()
 		out.Cleaning = r.trees.n

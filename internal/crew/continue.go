@@ -1164,6 +1164,13 @@ func Recovered(rec Run, from Loaded) Run {
 	}
 	rec.Managed = &Managed{Revision: from.Run.Revision}
 	rec.Paused, rec.PausedWhy, rec.Outcome, rec.NeedsInput = from.Run.Paused, from.Run.PausedWhy, from.Run.Outcome, 0
+	// Its end is the ledger's: the moment its outcome was set, as its row
+	// keeps it.
+	rec.FinishedAt = nil
+	if from.Run.State == ledger.RunFinished && from.Run.Outcome != "" && !from.Run.ClosedAt.IsZero() {
+		at := from.Run.ClosedAt
+		rec.FinishedAt = &at
+	}
 	// Nothing runs after the server's end: a tree it left ending is the
 	// recovery's (ledger.Recover), not the run's, and so is a prerequisite
 	// it left running, which the recovery interrupted. The prerequisites

@@ -364,19 +364,25 @@ export function clockTime(at: string | number, o: { seconds?: boolean; locale?: 
 
 /**
  * How long a run took, in words (C12): "20 min so far" while it goes, "3 min", "under a minute", "1 h 4 min", "2 days". It ends at
- * its stop, at a run with tasks' outcome (its log's last line), or at its last member's end.
+ * its stop, at a run with tasks' outcome (its finishedAt, else its log's last line), or at its last member's end.
  */
-export function tookWords(run: Pick<RunInfo, 'startedAt' | 'stoppedAt' | 'members' | 'state' | 'outcome' | 'log'>, live: boolean, now = Date.now()): string {
+export function tookWords(run: Pick<RunInfo, 'startedAt' | 'stoppedAt' | 'members' | 'state' | 'outcome' | 'finishedAt' | 'log'>, live: boolean, now = Date.now()): string {
   if (Number.isNaN(Date.parse(run.startedAt))) return ''
   const words = lengthWords(runSpan(run, live, now))
   return live ? `${words} so far` : words
 }
 
-/** How long a run went, in ms: to now while it goes, else to its stop, to a run with tasks' outcome (its log's last line), or to its last member's end. */
-export function runSpan(run: Pick<RunInfo, 'startedAt' | 'stoppedAt' | 'members' | 'state' | 'outcome' | 'log'>, live: boolean, now: number): number {
+/**
+ * How long a run went, in ms: to now while it goes, else to its stop, to a run with tasks' outcome (the moment it was set, finishedAt,
+ * which its members' sessions stopped later do not move; a record from an older server has its log's last line), or to its last
+ * member's end.
+ */
+export function runSpan(run: Pick<RunInfo, 'startedAt' | 'stoppedAt' | 'members' | 'state' | 'outcome' | 'finishedAt' | 'log'>, live: boolean, now: number): number {
   const start = Date.parse(run.startedAt)
   if (Number.isNaN(start)) return 0
   if (live) return Math.max(0, now - start)
+  const finished = run.outcome && run.finishedAt ? Date.parse(run.finishedAt) : NaN
+  if (!run.stoppedAt && !Number.isNaN(finished) && finished >= start) return finished - start
   if (!run.stoppedAt && run.outcome && run.log.length) {
     const end = Math.max(...run.log.map((e) => Date.parse(e.at)).filter((t) => !Number.isNaN(t)))
     if (Number.isFinite(end) && end >= start) return end - start
