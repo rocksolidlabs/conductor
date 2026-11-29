@@ -1499,6 +1499,19 @@ export const MEMBERS_RUN_AS = {
   ],
 } as const
 
+/**
+ * The agent's site the note on Chat's terms links to, for a crew's Setup: the one site of the members' agents that run as chats, or none
+ * where they have none, or several.
+ */
+export function chatTermsSite(members: ReadonlyArray<Pick<CrewMember, 'agentId'>>, agents: ReadonlyArray<Pick<AgentInfo, 'id' | 'site' | 'protocol'>>): string | undefined {
+  const sites = new Set<string>()
+  for (const m of members) {
+    const a = agents.find((x) => x.id === m.agentId)
+    if (a?.protocol && a.site?.startsWith('https://')) sites.add(a.site)
+  }
+  return sites.size === 1 ? [...sites][0] : undefined
+}
+
 /** The crew's "Members run as" choice: `chat` for a crew whose way is chat, else `terminal`. */
 export function membersRunAs(c: Pick<CrewInput, 'way'>): 'terminal' | 'chat' {
   return c.way === 'chat' ? 'chat' : 'terminal'

@@ -24,7 +24,6 @@ import { joinTop } from '~/utils/changes'
 import { ApiError } from '~/composables/useApi'
 import { READ_SAID, stripRunOf } from '~/utils/memberStrip'
 import type { TabsState } from '~/utils/editorTabs'
-import { recordWithin } from '~/utils/lastLaunch'
 
 /**
  * A session's whole view (UX3 R72): its header, its terminal or chat, its editor and its inspector, as the session's page draws it and as
@@ -454,51 +453,21 @@ watch(
  * The note on the vendor's terms (design 11), once: the first time a person presses Chat. It is drawn in the chat, under the move's
  * notice (ChatView's ChatNote), where it covers nothing, until closed; under its sentence, that the chat has Conductor's tools only.
  * Marked shown once it was drawn, in this browser and in the server's record of the last launch (which outlasts a restart; in the
- * desktop app this page's storage does not), never at the press: a move refused or gone back leaves it to show at the next.
+ * desktop app this page's storage does not), never at the press: a move refused or gone back leaves it to show at the next
+ * (useChatTerms, which a crew's Setup shares).
  */
-const TERMS_KEY = 'conductor.chatTermsNoted'
-const chatNote = ref<{ site?: string } | null>(null)
-function termsNotedHere(): boolean {
-  try {
-    return localStorage.getItem(TERMS_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-async function noteTerms() {
-  if (termsNotedHere() || chatNote.value) return
-  const rec = await recordWithin(() => api.lastLaunch())
-  if (rec?.chatNoted) {
-    try {
-      localStorage.setItem(TERMS_KEY, '1')
-    } catch {
-      /* a browser that keeps nothing asks the server each time */
-    }
-    return
-  }
-  chatNote.value = { site: agentInfo.value?.site?.startsWith('https://') ? agentInfo.value.site : undefined }
-}
-let termsMarked = false
-/** Marks the note shown, once it is drawn in the chat. */
-function markTermsDrawn() {
-  if (termsMarked) return
-  termsMarked = true
-  try {
-    localStorage.setItem(TERMS_KEY, '1')
-  } catch {
-    /* kept on the server alone */
-  }
-  void api.chatNoted().catch(() => {})
-}
+const terms = useChatTerms()
+const chatNote = terms.note
+const noteTerms = () => terms.ask(agentInfo.value?.site)
 watch(
   [way, chatNote],
   ([w, n]) => {
-    if (w !== 'protocol' || !n || termsMarked) return
+    if (w !== 'protocol' || !n || terms.marked()) return
     // Drawn with the chat: looked for over the next frames, as the chat mounts.
     let frames = 0
     const look = () => {
       if (!chatNote.value || way.value !== 'protocol') return
-      if (document.querySelector('[data-chat-terms]')) return markTermsDrawn()
+      if (document.querySelector('[data-chat-terms]')) return terms.drawn()
       if (++frames < 120) requestAnimationFrame(look)
     }
     requestAnimationFrame(look)
@@ -1080,7 +1049,7 @@ palette.registerPage(() => {
                 :draft-key="id"
                 :asked="chatAsked"
                 @reply="reply"
-                @dismiss-note="chatNote = null"
+                @dismiss-note="terms.dismiss()"
                 :verbatim="current?.way === 'protocol' ? !!current.verbatim : undefined"
                 @nvim="editor.onNvim"
                 @welcome="onWelcome"
