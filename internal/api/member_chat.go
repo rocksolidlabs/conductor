@@ -36,9 +36,10 @@ const (
 )
 
 // memberOwnFlagWords is the run's log's words for a member whose
-// arguments hold flag, a chat's own.
+// arguments (its launch's, its agent's command or protocol, or its session
+// recipe's start) hold flag, one a chat sets itself or does not take.
 func memberOwnFlagWords(flag string) string {
-	return "its arguments hold " + flag + ", which a chat sets itself."
+	return "its arguments hold " + flag + "."
 }
 
 // memberReason is err, a member's chat refused, as the run's log says it.

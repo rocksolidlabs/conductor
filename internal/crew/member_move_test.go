@@ -293,7 +293,7 @@ func TestMemberPromptOnlyInTheChat(t *testing.T) {
 // log saying why.
 func TestMemberChecksBeforeStopping(t *testing.T) {
 	for why, words := range map[string]string{
-		"a flag of the chat's": "its arguments hold --resume, which a chat sets itself.",
+		"a flag of the chat's": "its arguments hold --resume.",
 		"an added folder":      "it was launched with an added folder.",
 	} {
 		t.Run(why, func(t *testing.T) {

@@ -814,9 +814,9 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   question about a folder's tool servers) holds it until a person
   answers it in the terminal. A member resumed on its conversation
   moves to a chat on that conversation and is sent no prompt.
-- **What a member has in a chat.** Conductor's own tools only, unless
-  its own arguments name one (`--mcp-config`): no other tool server, the
-  folder's `.mcp.json` servers and the person's own alike; the folder's instructions, rules, skills and hooks as its
+- **What a member has in a chat.** Conductor's own tools only: no other
+  tool server, the folder's `.mcp.json` servers and the person's own
+  alike, and a member whose arguments name one stays in its terminal; the folder's instructions, rules, skills and hooks as its
   terminal has them. A member that is not yolo is given no permission
   mode of Conductor's: it takes the person's own default mode, else
   Claude Code's for a chat (Manual), and asks the operator through the
@@ -828,7 +828,11 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   Claude Code can only run in its terminal.", "… the run's Runtime has no
   pipes." (a run a registered Runtime without pipes takes stays in that
   Runtime), "… it was launched with an added folder.", "… its arguments
-  hold --.", "… its arguments hold `<flag>`, which a chat sets itself.", "… Conductor cannot tell
+  hold --.", "… its arguments hold `<flag>`." (a flag that changes the chat's tool
+  servers, settings, plugins, permission mode or prompts, allowed or
+  denied tools, folder, input or output, or conversation, in its launch's
+  arguments, its agent's command or protocol, or its session recipe's
+  start beside its one session id), "… Conductor cannot tell
   when its agent's prompt shows." (an agent whose catalog entry gives no
   prompt shape), "… a person typed in it first." (a line, or a person's
   text typed into its terminal whatever it showed, came before the move;
@@ -863,8 +867,11 @@ The design system's rules (`docs/design/system.md`) say what holds, and
 A Claude Code session can run as a chat (`docs/plans/chat-or-terminal.md`,
 designs 11 and 12). Every session still starts in its terminal. In Chat the
 agent has Conductor's own tools. The person's own tool servers and a folder's
-stay with the session's terminal. A launch's own `--mcp-config` argument is
-kept for the chat, as its terminal had it.
+stay with the session's terminal, and a session launched with its own
+`--mcp-config`, or another flag that would change the chat's tool servers,
+settings or permissions, stays in its terminal. An agent of Claude Code's
+protocol is refused as it is saved when its protocol's arguments hold such
+a flag, or its session's start holds one beside its one `--session-id`.
 
 - **The switch.** The session's header has **Terminal | Chat** after its name
   (below `sm`, two items of More). Before the agent's first reply it says "Chat

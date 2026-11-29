@@ -25,7 +25,7 @@ func TestStaysInTerminalAgreesWithClaudeArgs(t *testing.T) {
 	for _, f := range claudeOwnFlags {
 		yes = append(yes, f, f+"=x")
 	}
-	yes = append(yes, "--add-dir", "--add-dir=/tmp", "-cp")
+	yes = append(yes, "--add-dir", "--add-dir=/tmp", "-cp", "-pw", "-wtree")
 	for _, arg := range yes {
 		if !StaysInTerminal(ClaudeStreamJSON, arg) {
 			t.Errorf("%s: not marked", arg)
@@ -34,7 +34,7 @@ func TestStaysInTerminalAgreesWithClaudeArgs(t *testing.T) {
 			t.Errorf("%s: marked, and ClaudeArgs takes it", arg)
 		}
 	}
-	for _, arg := range []string{"--effort", "--effort=high", "--model", "--allowedTools", "-n", "--add-dirs"} {
+	for _, arg := range []string{"--effort", "--effort=high", "--model", "--fallback-model=sonnet", "--name=x", "-n", "-nw", "--add-dirs", "--mcp-configs", "--debug"} {
 		if StaysInTerminal(ClaudeStreamJSON, arg) {
 			t.Errorf("%s: marked", arg)
 		}
@@ -123,7 +123,7 @@ func TestALoneDoubleDashKeepsATerminal(t *testing.T) {
 
 // What Claude Code's driver adds comes before the person's words, each flag
 // in one word, whatever the person's words are: a last flag that wants a
-// value, a list flag and plain words after it, a tool server of their own.
+// value, a list flag and plain words after it.
 // Before them nothing of the person's, after them nothing of the driver's.
 func TestTheDriversOwnFlagsComeFirstEachInOneWord(t *testing.T) {
 	hooks := filepath.Join(t.TempDir(), "hooks")
@@ -140,9 +140,9 @@ func TestTheDriversOwnFlagsComeFirstEachInOneWord(t *testing.T) {
 			nil,
 			{"--effort", "high"},
 			{"--append-system-prompt"},
-			{"--allowedTools", "Bash", "Edit"},
-			{"--allowedTools", "Bash", "Edit", "fix the tests"},
-			{"--mcp-config", "/elsewhere.json", "--append-system-prompt"},
+			{"--fallback-model", "sonnet", "opus"},
+			{"--fallback-model", "sonnet", "opus", "fix the tests"},
+			{"--name", "lead", "--append-system-prompt"},
 			{"--add-dirs"},
 		} {
 			l := ClaudeLaunch{Command: []string{"claude"}, Conversation: "c0ffee-1", HooksDir: hooks, LaunchArgs: words, PermissionHost: true, NoMCP: c.noMCP, Yolo: c.yolo, YoloArgs: []string{"--dangerously-skip-permissions"}}
