@@ -232,6 +232,29 @@ that order.
 
 ## A shell of your own beside every agent, and the Shell agent's own shell (#1188; 2026-11-28)
 
+- **A shell of the operator's own beside every agent** (the server's
+  half; the editor's Shell tab is the app's). One per agent's server
+  session, asked for by the page (`POST /api/sessions/{id}/shell`, start
+  it or get the one that runs) and attached to as a terminal
+  (`GET /ws/sessions/{id}/shell`), both addressed by the agent's session
+  id (docs/protocol.md, An agent's side shell). Who: the operator alone,
+  the authority that may launch a session; a share link of any role, a
+  run's link, a host, the agent's own token and no token are answered
+  exactly as for a session that does not exist, and no listing, count or
+  event says one runs. It is in no registry: what lists, records, shares,
+  captures, messages, schedules or watches sessions is never handed it.
+  Where: the agent's folder, opened again through the one the session
+  holds (a crew member's or a trial's agent's own worktree), never by its
+  path. What: the shell the Shell agent would start, with the server's
+  allowlisted environment and no Conductor variable or token. When it
+  ends: with the agent's session, at the server's stop, and at `exit`
+  (the page is told, and may start it again); every process of its
+  terminal session ends with it, a job that ignored the hang-up too, and
+  a restarted server has none. Never recorded: nothing it prints reaches
+  History, an activity entry, an event, a notification, Brakeman or a
+  capture; it goes to its own viewers alone. Not offered beside an ended
+  session or a hosted one (`shell_not_here`), nor beside a session on
+  another Runtime.
 - **The Shell agent starts the account's shell** (Launch agent, then
   Shell). It is chosen as each session starts, never once for the
   server's life (`internal/loginshell`, `Argv`): the server environment's

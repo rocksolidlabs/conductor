@@ -2832,6 +2832,10 @@ that matches neither an empty id nor one that begins with a dash.
   operator you trust: `rendezvous.enabled: false` (Settings → Switchyard in
   the desktop app) keeps sessions off it, and `conductor switchyard` on a
   machine of your own keeps that trust in-house.
+- The Shell tab beside an agent is a shell of the server user's own, in the
+  agent's folder: the workbench token's alone. A share link of any role, a
+  run's link, a host or an agent never reaches it or learns that it runs,
+  and nothing it prints is recorded.
 - Editing the catalog is as powerful as the server user. An admin can add or
   replace any agent, built-in and configured ones included, with any argv and
   env, and it runs as the user running `conductor serve`; `disableDefaults` or

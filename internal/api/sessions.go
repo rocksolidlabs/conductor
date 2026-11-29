@@ -588,7 +588,14 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	if req.spawned != nil {
 		req.spawned(local)
 	}
+	if where != ext.WhereNative {
+		// Its side shell would run where it runs: none is offered
+		// (sideshell.go). Kept before it is listed, so no ask finds it
+		// listed and not yet marked.
+		s.shells.elsewhere.Store(id, struct{}{})
+	}
 	if err := s.registry.AddReserved(local, req.reservation); err != nil {
+		s.shells.elsewhere.Delete(id)
 		unlisted = local
 		s.abandon(rc)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
