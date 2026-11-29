@@ -41,6 +41,11 @@ const maxShellBody = 1 << 10
 // it gone, before it is stopped as a session is.
 const shellHangupWait = 2 * time.Second
 
+// shellKillWait is how long the server's stop waits, past its deadline,
+// for a shell it has sent its SIGKILL: the kill's own wait for the reap
+// (pty.KillWait), and a second for the end's last steps.
+const shellKillWait = pty.KillWait + time.Second
+
 // shellStartWait bounds how long an ask waits for the start of the same
 // owner's shell that another ask has under way: the account's lookup's
 // bound and its WaitDelay (loginshell), with the process's start's room.
@@ -67,19 +72,37 @@ type sideShells struct {
 	// hang-up an end asked for did (sent or not).
 	beforeStart func(id string)
 	hungUp      func(sent bool)
+	// refused runs, outside mu, as a start refused late begins to end what
+	// it made, with that shell (a test holds the end there); closing runs
+	// once the server's stop has read what to end.
+	refused func(sh *sideShell)
+	closing func(starts, shells int)
 }
 
 // shellStart is one owner's start under way; done is closed once it has
-// settled, sh or err set.
+// settled, sh or err set, and, for a start refused late, once what it made
+// has been ended. ctx is the life of what it makes (the shell's own):
+// cancelled once the server's stop has passed its deadline, when what is
+// left is ended at once (closeSideShells).
 type shellStart struct {
-	done chan struct{}
-	sh   *sideShell
-	err  *apiError
+	done   chan struct{}
+	sh     *sideShell
+	err    *apiError
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // sideShell is one owner's shell.
 type sideShell struct {
 	local *session.Local
+	// pid is its first process's, for the log and the tests: never
+	// signalled by its number (hang, and the session's Stop, do that
+	// through the terminal's own lifecycle).
+	pid int
+	// ctx is cancelled once the server's stop has passed its deadline:
+	// its end then ends it at once (endSideShell); cancel lets it go.
+	ctx    context.Context
+	cancel context.CancelFunc
 	// hang hangs its terminal up, as a closed terminal does (the native
 	// Runtime's terminal, pty.Process.Hangup: only while its first process
 	// is not reaped); nil for a terminal that offers none.
@@ -203,32 +226,45 @@ func (s *Server) startSideShell(owner *session.Local, cols, rows uint16) (*sideS
 		return nil, false, errShellOwnerEnded
 	}
 	st := &shellStart{done: make(chan struct{})}
+	st.ctx, st.cancel = context.WithCancel(context.Background())
 	if x.starting == nil {
 		x.starting = map[string]*shellStart{}
 	}
 	x.starting[id] = st
 	x.mu.Unlock()
 
-	sh, aerr := s.launchSideShell(owner, id, cols, rows)
+	sh, aerr := s.launchSideShell(owner, st, cols, rows)
 	x.mu.Lock()
-	delete(x.starting, id)
 	if aerr == nil && (x.closed || owner.Info().Status.Ended()) {
 		// Too late: the server's stop began, or the owner ended, while it
-		// started. Ended here, refused as the ask would be now.
+		// started. Ended here, refused as the ask would be now. Its slot
+		// stays taken until what it made has ended, so the server's stop
+		// finds it and waits for it (and, past its deadline, has it ended
+		// at once through st.ctx); then, under the lock, it is let go with
+		// its waiters.
 		aerr = errShellOwnerEnded
 		if x.closed {
 			aerr = errShellStart
 		}
 		x.mu.Unlock()
+		if x.refused != nil {
+			x.refused(sh)
+		}
 		s.endSideShell(sh)
 		sh.local.Retire()
 		close(sh.gone)
+		st.cancel()
+		x.mu.Lock()
+		delete(x.starting, id)
 		st.err = aerr
+		x.mu.Unlock()
 		close(st.done)
 		return nil, false, aerr
 	}
+	delete(x.starting, id)
 	if aerr != nil {
 		x.mu.Unlock()
+		st.cancel()
 		st.err = aerr
 		close(st.done)
 		return nil, false, aerr
@@ -249,8 +285,9 @@ func (s *Server) startSideShell(owner *session.Local, cols, rows uint16) (*sideS
 
 // launchSideShell starts the process of owner's shell and its session,
 // outside the shells' lock.
-func (s *Server) launchSideShell(owner *session.Local, id string, cols, rows uint16) (*sideShell, *apiError) {
+func (s *Server) launchSideShell(owner *session.Local, st *shellStart, cols, rows uint16) (*sideShell, *apiError) {
 	x := &s.shells
+	id := owner.Info().ID
 	if x.beforeStart != nil {
 		x.beforeStart(id)
 	}
@@ -279,7 +316,7 @@ func (s *Server) launchSideShell(owner *session.Local, id string, cols, rows uin
 	// an agent (its entry's env and envPassthrough), no Conductor variable
 	// and no token.
 	env := pty.BuildEnv(pty.ParentEnv(), s.cfg.EnvPassthrough, nil, nil)
-	term, err := s.native.StartTerminal(context.Background(), ext.TerminalSpec{
+	term, err := s.native.StartTerminal(st.ctx, ext.TerminalSpec{
 		Argv: argv, Dir: folder.Path(), DirFile: dirFile, Env: env, Cols: cols, Rows: rows,
 		Ref: ext.ProcessRef{Session: id},
 	})
@@ -307,7 +344,7 @@ func (s *Server) launchSideShell(owner *session.Local, id string, cols, rows uin
 		Log:             s.log.With("sideShell", true),
 		Folder:          folder,
 	})
-	sh := &sideShell{local: local, stop: make(chan struct{}), gone: make(chan struct{})}
+	sh := &sideShell{local: local, pid: term.Process().PID, ctx: st.ctx, cancel: st.cancel, stop: make(chan struct{}), gone: make(chan struct{})}
 	if h, ok := term.(interface{ Hangup() bool }); ok {
 		sh.hang = h
 	}
@@ -332,6 +369,7 @@ func (s *Server) watchSideShell(id string, owner *session.Local, sh *sideShell) 
 	}
 	s.shells.mu.Unlock()
 	sh.local.Retire()
+	sh.cancel()
 	close(sh.gone)
 }
 
@@ -344,8 +382,15 @@ func (s *Server) watchSideShell(id string, owner *session.Local, sh *sideShell) 
 // session, and the jobs of a shell that passes no hang-up on, go on as
 // they would from any terminal. The hang-up is sent only while the shell's
 // first process is not reaped (pty.Process.Hangup), never to a number
-// that may be another's.
+// that may be another's. Once the server's stop has passed its deadline
+// (sh.ctx), the wait ends and the stop's SIGKILL is sent at once, as the
+// server's stop ends a session at its deadline.
 func (s *Server) endSideShell(sh *sideShell) {
+	// The end's own bound, cut short once the server's stop passes its
+	// deadline (sh.ctx): the hang-up's wait ends then, and the stop goes
+	// to its SIGKILL at once.
+	ctx, cancel := context.WithTimeout(sh.ctx, 30*time.Second)
+	defer cancel()
 	select {
 	case <-sh.local.ProcessDone():
 	default:
@@ -364,45 +409,70 @@ func (s *Server) endSideShell(sh *sideShell) {
 	select {
 	case <-sh.local.Ended():
 	case <-wait.C:
+	case <-ctx.Done():
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	_ = sh.local.Stop(ctx)
 }
 
 // closeSideShells ends every side shell, at the server's stop, as its
-// owner's end would (endSideShell), and waits within ctx for each and for
-// every start under way (which ends what it made); none starts after. It
-// takes the lock only to read and mark, never across a start.
+// owner's end would (endSideShell), and waits for each and for every start
+// under way, a start refused late still ending what it made among them;
+// none starts after. Once ctx's deadline passes, every one still running
+// is sent its SIGKILL through its own lifecycle, and the stop returns
+// once that is done (shellKillWait at most past the deadline), as the
+// server's stop ends its sessions at its deadline. It takes the lock only
+// to read and mark, never across a start.
 func (s *Server) closeSideShells(ctx context.Context) {
-	s.shells.mu.Lock()
-	s.shells.closed = true
-	shells := make([]*sideShell, 0, len(s.shells.by))
-	for _, sh := range s.shells.by {
+	x := &s.shells
+	x.mu.Lock()
+	x.closed = true
+	shells := make([]*sideShell, 0, len(x.by))
+	for _, sh := range x.by {
 		shells = append(shells, sh)
 	}
-	starts := make([]*shellStart, 0, len(s.shells.starting))
-	for _, st := range s.shells.starting {
+	starts := make([]*shellStart, 0, len(x.starting))
+	for _, st := range x.starting {
 		starts = append(starts, st)
 	}
-	s.shells.mu.Unlock()
+	x.mu.Unlock()
+	// Past ctx's deadline, what is left is ended at once: each shell's end,
+	// and a start's end of what it made, take their SIGKILL then.
+	for _, sh := range shells {
+		context.AfterFunc(ctx, sh.cancel)
+	}
+	for _, st := range starts {
+		context.AfterFunc(ctx, st.cancel)
+	}
+	if x.closing != nil {
+		x.closing(len(starts), len(shells))
+	}
 	for _, sh := range shells {
 		sh.stopOnce.Do(func() { close(sh.stop) })
 	}
-	// A start under way settles, and ends what it made itself (closed).
-	for _, st := range starts {
+	// Each is waited for within ctx, and past it for as long as its kill
+	// takes (shellKillWait): the stop returns with every shell's process
+	// sent its SIGKILL and, but for one the kernel holds, reaped. A start
+	// held in what no kill reaches (the account's lookup, within its own
+	// bound) is waited for as long, then left to end what it makes itself:
+	// it finds the stop begun.
+	waitFor := func(ch <-chan struct{}) {
 		select {
-		case <-st.done:
-		case <-ctx.Done():
+		case <-ch:
 			return
+		case <-ctx.Done():
+		}
+		t := time.NewTimer(shellKillWait)
+		defer t.Stop()
+		select {
+		case <-ch:
+		case <-t.C:
 		}
 	}
+	for _, st := range starts {
+		waitFor(st.done)
+	}
 	for _, sh := range shells {
-		select {
-		case <-sh.gone:
-		case <-ctx.Done():
-			return
-		}
+		waitFor(sh.gone)
 	}
 }
 
