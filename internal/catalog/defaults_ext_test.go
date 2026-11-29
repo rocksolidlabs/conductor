@@ -1,6 +1,8 @@
 package catalog_test
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -16,6 +18,12 @@ import (
 // which is no call for attention. (An external test: internal/agents imports
 // the catalog.)
 func TestDefaultsHaveAdaptersAndValidSignals(t *testing.T) {
+	// The shell is the account's own (catalog.AtLaunch): SHELL names it.
+	zsh := filepath.Join(t.TempDir(), "zsh")
+	if err := os.WriteFile(zsh, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", zsh)
 	want := []struct {
 		id      string
 		command []string
@@ -35,7 +43,7 @@ func TestDefaultsHaveAdaptersAndValidSignals(t *testing.T) {
 		{"goose", []string{"goose"}, "goose", catalog.Signal{Kind: "bell"}, "i-lucide-feather"},
 		{"amp", []string{"amp"}, "amp", catalog.Signal{Kind: "hook"}, "i-lucide-zap"},
 		{"dsh", []string{"dsh"}, "dsh", catalog.Signal{Kind: "none"}, "i-lucide-cpu"},
-		{"shell", []string{"/bin/bash", "-l"}, "", catalog.Signal{Kind: "none"}, "i-lucide-terminal"},
+		{"shell", []string{zsh, "-l"}, "", catalog.Signal{Kind: "none"}, "i-lucide-terminal"},
 	}
 	list := catalog.Default().List()
 	if len(list) != len(want) {

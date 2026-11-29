@@ -2487,6 +2487,35 @@ func TestCatalogLaunchesAnOverriddenBuiltIn(t *testing.T) {
 	}
 }
 
+// The built-in Shell agent starts the account's shell as the session
+// starts, as a login shell: SHELL changed after the catalog was read names
+// the one started.
+func TestTheBuiltInShellStartsTheAccountsShellAsTheSessionStarts(t *testing.T) {
+	stub := func(name string) string {
+		p := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\necho \"RAN-"+name+" $1\"\nexec /bin/cat\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	t.Setenv("SHELL", stub("zsh"))
+	e := newTestEnv(t, nil)
+	srv, err := New(e.srv.cfg, catalog.Default(), e.srv.log, nil, e.srv.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := e.serve(srv)
+	ksh := stub("ksh")
+	t.Setenv("SHELL", ksh)
+	id := b.createSession("shell")
+	c := dialViewer(t, b, id, adminToken)
+	c.hello(80, 24)
+	c.expectOutput("RAN-ksh -l")
+	if d, _ := b.srv.registry.Get(id); !slices.Equal(d.Info().Command, []string{ksh, "-l"}) {
+		t.Fatalf("command %q, want %q", d.Info().Command, []string{ksh, "-l"})
+	}
+}
+
 // Every agent can be hidden: the catalog is then empty, launches are refused
 // as for an unknown agent, a restart comes up empty, and Restore brings one back.
 func TestCatalogHidesDownToNothing(t *testing.T) {

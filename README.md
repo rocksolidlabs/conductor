@@ -2690,8 +2690,11 @@ first, then give that directory as `--data-dir` to `conductor export` or
 Built-in entries, one for each agent with a hook adapter (see
 [Events and hooks](#events-and-hooks)): `claude`, `codex`, `agy`, `copilot`,
 `cursor` (runs `cursor-agent`), `opencode`, `pi`, `omp`, `aider`, `goose`,
-`amp` and `dsh`, then `shell` (`/bin/bash -l`, which takes no extra
-arguments). Add your own or override an entry by ID:
+`amp` and `dsh`, then `shell` (the account's own shell as a login shell,
+chosen as each session starts: `SHELL`, else the system's record of the
+account, else `/bin/bash -l`; it takes no extra arguments). Add your own or
+override an entry by ID (an override of `shell` starts exactly its own
+command):
 
 **Identity.** The catalog lists each agent as available when a program of
 its command's name is on the server's `PATH`; a name proves little (`goose`

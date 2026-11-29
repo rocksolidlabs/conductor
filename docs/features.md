@@ -230,6 +230,32 @@ that order.
   link grants. Content appears only after the guest joins.
 - **No Runs nav item** until there is something behind it.
 
+## A shell of your own beside every agent, and the Shell agent's own shell (#1188; 2026-11-28)
+
+- **The Shell agent starts the account's shell** (Launch agent, then
+  Shell). It is chosen as each session starts, never once for the
+  server's life (`internal/loginshell`, `Argv`): the server environment's
+  `SHELL` when it is an absolute path to a file that can be run; else the
+  shell the system's record of the account names (`getent passwd <uid>` on
+  Linux, which reads every source the name service has, and `/etc/passwd`
+  where getent is missing; `dscl . -read /Users/<name> UserShell` on
+  macOS), held to the same rule and asked for at most 2 s; else
+  `/bin/bash` when it is there; else `/bin/sh`. It starts as a login
+  shell: `-l` for bash, zsh, fish, ksh, mksh, dash, sh, ash, tcsh and csh,
+  and no flag for a shell not named there. There is no setting.
+- **A Shell agent of a person's own is theirs.** The built-in entry is
+  the one chosen at the start (`catalog.AtLaunch`): an entry with the id
+  `shell` in the config file, or one saved from the Agents page over the
+  built-in, starts exactly the command it holds. The catalog lists the
+  built-in with the shell chosen as it was read, so the Agents page and
+  the installed check name the shell that runs.
+- **The desktop app.** The app starts the server with the environment it
+  was given (`serverEnv` in `desktop/src/env.ts` keeps all of it but
+  `CONDUCTOR_*`), `SHELL` with it where the system set one; inside WSL
+  the server sees the distribution's own environment. Where no `SHELL`
+  reaches the server, the account's record answers, so no change in the
+  app was needed.
+
 ## The six screens made simpler (UX3, #1174; 2026-11-27)
 
 The screens a person uses all day, redesigned on the owner's plan: less to

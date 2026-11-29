@@ -1,5 +1,7 @@
 package catalog
 
+import "github.com/rocksolidlabs/conductor/internal/loginshell"
+
 // uuidPattern is the shape of a UUID as the agents print it.
 const uuidPattern = `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
 
@@ -465,12 +467,15 @@ func defaults() []Agent {
 			Yolo:   &Yolo{Env: map[string]string{"DSH_PERMISSION_MODE": "danger-full-access"}},
 		},
 		{
-			ID:          "shell",
+			ID:          ShellID,
 			Name:        "Shell",
 			Description: "Interactive login shell.",
-			Command:     []string{"/bin/bash", "-l"},
-			AllowArgs:   false,
-			Icon:        "i-lucide-terminal",
+			// The account's own shell (SHELL, else the system's record of
+			// the account), as a login shell: chosen again as each session
+			// starts (Catalog.AtLaunch), so this is what the catalog shows.
+			Command:   loginshell.Argv(),
+			AllowArgs: false,
+			Icon:      "i-lucide-terminal",
 			// Readline rings the bell on a failed completion or a backspace
 			// at the start of the line: no call for attention while a person
 			// types.
