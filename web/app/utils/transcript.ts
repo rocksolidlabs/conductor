@@ -40,6 +40,7 @@ export function entryValid(e: unknown): e is TranscriptEntry {
   if (!within(x.words, MAX_ENTRY_WORDS) || !within(x.why, MAX_ENTRY_WORDS) || !within(x.question, MAX_ENTRY_QUESTION)) return false
   if (x.byName !== undefined && (typeof x.byName !== 'string' || Array.from(x.byName).length > MAX_ENTRY_BY_NAME)) return false
   if (x.inputSha256 !== undefined && !/^[0-9a-f]{64}$/.test(x.inputSha256)) return false
+  if (x.byPerson !== undefined && typeof x.byPerson !== 'boolean') return false
   return bytes(JSON.stringify(x)) <= MAX_TRANSCRIPT_ENTRY
 }
 
@@ -272,23 +273,19 @@ export function answerOf(e: Pick<TranscriptEntry, 'answers'>, typed: (question: 
 
 /** The name Conductor writes its own lines under (UX3 R7), as the design signs a crew's prompt. */
 export const CONDUCTOR_SIGNATURE = 'Conductor'
-/**
- * The names the server gives what Conductor writes by itself (internal/crew: `typedBy` for a crew's prompt, a task's line, a handoff
- * and a Brakeman turn's; `FirstMessageBy` for a launch's first message), and none: no person sent such a line.
- */
-const CONDUCTOR_OWN_NAMES = new Set(['', 'crew', 'launch'])
 
 /**
  * Who a message is signed by, under its bubble (UX3 R7): a person's own line (`by` `person`) by their name; a line Conductor wrote for
- * the agent (`by` `conductor`) `Conductor`, or `<name>, through Conductor` when a person's name rides on it (a line from a run's
- * message bar, a decision's answer), never the bare name, which says that person sent it from their own connection. Empty for an
- * entry that says neither (an older server's).
+ * the agent (`by` `conductor`) `Conductor`, or `<name>, through Conductor` when the server says the name is a person's whose words it
+ * carries (`byPerson`: a line from a run's message bar, a decision's answer), never the bare name, which says that person sent it
+ * from their own connection. The name alone decides nothing: a person may be called anything. An entry of an older server, which has
+ * no `byPerson`, is signed `Conductor`; one that says neither `by`, by nobody.
  */
-export function promptSigner(e: Pick<TranscriptEntry, 'by' | 'byName'>): string {
+export function promptSigner(e: Pick<TranscriptEntry, 'by' | 'byName' | 'byPerson'>): string {
   if (e.by === 'person') return e.byName ?? ''
   if (e.by !== 'conductor') return ''
   const name = (e.byName ?? '').trim()
-  return CONDUCTOR_OWN_NAMES.has(name) ? CONDUCTOR_SIGNATURE : `${name}, through ${CONDUCTOR_SIGNATURE}`
+  return e.byPerson === true && name !== '' ? `${name}, through ${CONDUCTOR_SIGNATURE}` : CONDUCTOR_SIGNATURE
 }
 
 /** A message written to the agent that it has not acknowledged (design 13); a run's broadcast says such a line so too. */

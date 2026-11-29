@@ -711,7 +711,7 @@ func (s *Server) submitTo(ctx context.Context, local *session.Local, r ext.Submi
 	// The try's end is the submission's withdrawal, not its context's: a
 	// closed channel the writer sees at once, and that leaves a typed text
 	// held rather than its turn given to the next line.
-	sub := session.Submission{Text: r.Text, ByName: r.By.Name, Question: r.Question, Withdrawn: withdrawn}
+	sub := session.Submission{Text: r.Text, ByName: r.By.Name, ByPerson: true, Question: r.Question, Withdrawn: withdrawn}
 	// A line that answers no question is never typed into one.
 	sub.UnlessWaiting = r.Question == ""
 	got, raw := local.Submit(sctx, sub)

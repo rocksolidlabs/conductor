@@ -468,7 +468,7 @@ func (e *Engine) promptChat(ctx context.Context, r *run, m *member, local *sessi
 		return nil
 	}
 	sent := make(chan chatSent, 1)
-	_, err = local.Submit(ctx, session.Submission{Text: text, ByName: typedBy, Finished: func(res session.SubmitResult, err error) {
+	_, err = local.Submit(ctx, session.Submission{Text: text, ByName: typedBy, RunDelivered: r.delivers(), Finished: func(res session.SubmitResult, err error) {
 		sent <- chatSent{res, err}
 	}})
 	switch {

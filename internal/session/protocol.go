@@ -243,16 +243,18 @@ type protocolWay struct {
 	asked     map[string]bool
 	resulted  map[string]bool
 	// turnLines counts the lines written to the agent since the last turn
-	// ended, and turnOthers those of them that were not the operator's own
-	// (operatorLine): a skill call is the operator's only in a turn of lines
-	// all theirs (skillRefusedLocked).
-	turnLines  int
-	turnOthers int
+	// ended, turnOthers those of them that were not the operator's own
+	// (operatorLine), and turnForeign those of the others that were not
+	// the run's either (runLine): a skill call is put to the operator only
+	// in a turn of lines all theirs or the run's (skillRefusedLocked).
+	turnLines   int
+	turnOthers  int
+	turnForeign int
 	// othersOnTheirWay are the lines not the operator's own written and
-	// not yet let go, by ref, each as it counts at a turn's end
-	// (otherLine); othersLost counts those past their bound, counted at the
-	// next turn's end (noteWrittenLocked).
-	othersOnTheirWay map[string]otherLine
+	// not yet let go, by ref, each with its class and as it counts at a
+	// turn's end (keptLine); othersLost counts those past their bound,
+	// counted as foreign at the next turn's end (noteWrittenLocked).
+	othersOnTheirWay map[string]keptLine
 	othersLost       int
 	showing          string
 	under            Attention
@@ -394,7 +396,7 @@ func (s *Local) enterProtocolGroup(ctx context.Context, start ProtocolStart) (in
 		gen: 1, child: child, driver: driver, readDone: make(chan struct{}),
 		ctx: wctx, cancel: cancel, ready: make(chan struct{}), kick: make(chan struct{}, 1),
 		tools: map[string]*openTool{}, texts: map[string]*openText{},
-		announced: make(chan struct{}), asked: map[string]bool{}, resulted: map[string]bool{}, othersOnTheirWay: map[string]otherLine{},
+		announced: make(chan struct{}), asked: map[string]bool{}, resulted: map[string]bool{}, othersOnTheirWay: map[string]keptLine{},
 	}
 	s.mu.Lock()
 	if s.info.Status.Ended() || s.way.Load() != nil {
@@ -560,7 +562,7 @@ func (s *Local) sendNext(p *protocolWay) bool {
 	p.sending, p.inflight = true, q
 	// Counted for the turn it is written into before it is written: one
 	// whose write fails may have reached the agent.
-	note := p.noteWrittenLocked(q)
+	note := p.noteWrittenLocked(q, s.runMemberLocked())
 	d := p.driver
 	s.mu.Unlock()
 	if hook := s.beforeSendHold.Load(); hook != nil {
@@ -830,7 +832,8 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 		}
 		q.claim = token
 	}
-	e := TranscriptEntry{Kind: EntryPrompt, Turn: p.turns + 1, By: q.by, ByName: shownName, State: PromptQueued, Expanded: q.msg.Expand}
+	e := TranscriptEntry{Kind: EntryPrompt, Turn: p.turns + 1, By: q.by, ByName: shownName, State: PromptQueued, Expanded: q.msg.Expand,
+		ByPerson: sub.ByPerson && q.by == "conductor"}
 	if sub.Question != "" {
 		// An answer carries the question it answers and never its text:
 		// its sender's own page shows it (the people's chat's rule).

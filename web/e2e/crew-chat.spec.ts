@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readStub } from './chat-fixtures'
 import { dayPage, expect, logged, member, task, test, type Run } from './fixtures'
 import { ownServer, type OwnServer } from './own-server'
 
@@ -350,5 +351,56 @@ test("a Chat crew on its run's page: a member in a turn is left out of the bar, 
   } finally {
     // The held turn let go before the run is stopped.
     if (convs.lead) writeFileSync(join(own.home, '.stub-sessions', `${convs.lead}.go`), 'go\n')
+  }
+})
+
+test("a skill the member's agent calls in a turn its crew's line started is asked of the operator by its name; the run's page opens the member to answer it", async ({ browser }) => {
+  const api = own.api
+  // A crew of one member started at once, its prompt the line whose turn calls the skill tool (the stub's "ask skill").
+  const made = await api.ok<{ crew: { id: string } }>('POST', '/api/crews', {
+    name: 'e2e chat skill',
+    goal: 'write the notes',
+    cwd: own.repo,
+    where: 'server',
+    isolation: 'none',
+    openAfterLaunch: false,
+    way: 'chat',
+    members: [{ name: 'solo', agentId: 'claude-chat', prompt: 'Plan the notes, then ask skill', start: { when: 'immediately' } }],
+  })
+  const run = await api.launchCrew(made.crew.id)
+  runs.push(run.id)
+  let id = ''
+  budget(30_000)
+  await expect
+    .poll(async () => (id = member(await api.run(run.id), 'solo').sessionId ?? ''), { timeout: 30_000, message: "the member's session" })
+    .not.toBe('')
+  budget(30_000)
+  await expect.poll(async () => (await api.session(id)).way, { timeout: 30_000, message: 'the member moved to its chat' }).toBe('protocol')
+  const conv = (await api.session(id)).agentSession?.id ?? ''
+  budget(60_000)
+  const page = await dayPage(browser, { server: own.started, path: `/runs/${encodeURIComponent(run.id)}`, ready: '[data-message-bar]' })
+  try {
+    // The run's page: the member's tile asks, and its button opens the member's chat in place to answer.
+    budget(30_000)
+    const open = page.locator('[data-member="solo"] [data-run-tile-answer="open"]')
+    await expect(open).toHaveText('Open it to answer', { timeout: 30_000 })
+    await open.click()
+    budget(15_000)
+    await expect.poll(() => new URL(page.url()).searchParams.get('session')).toBe(id)
+    // In the member's chat: the question by the skill's name, with what an Allow grants, Allow once and Deny alone.
+    const q = page.locator('[data-chat-view] [data-permission-question][data-permission-state="open"]')
+    budget(30_000)
+    await expect(q).toBeVisible({ timeout: 30_000 })
+    await expect(q.locator('[data-permission-words]')).toHaveText('Run a skill?')
+    await expect(q.locator('[data-permission-tool]')).toHaveText('Skill')
+    await expect(q.locator('[data-permission-whole]')).toContainText('hello')
+    await expect(q.locator('[data-permission-skill-grant]')).toHaveText('A skill can run the tools its own file allows without asking again.')
+    await expect(q.locator('[data-permission-buttons] button')).toHaveText(['Allow once', 'Deny'])
+    await q.locator('[data-permission-allow]').click()
+    budget(30_000)
+    await expect.poll(() => readStub(own, conv, 'allowed'), { timeout: 30_000, message: 'the allow delivered to the agent' }).not.toBe('')
+    expect(readStub(own, conv, 'denied')).toBe('')
+  } finally {
+    await page.context().close()
   }
 })

@@ -143,6 +143,9 @@ describe('Transcript', () => {
     expect(t.take({ t: 'entry', entry: e(4, 4, { ref: 'r'.repeat(129) }) })).toBe(false)
     expect(t.take({ t: 'entry', entry: e(5, 5, { kind: 'permission', inputSha256: 'not hex' }) })).toBe(false)
     expect(t.take({ t: 'entry', entry: e(6, 6, { byName: 'n'.repeat(41) }) })).toBe(false)
+    // byPerson is a boolean or absent.
+    expect(entryValid(e(6, 6, { kind: 'prompt', by: 'conductor', byName: 'crew', byPerson: 'yes' as unknown as boolean }))).toBe(false)
+    expect(entryValid(e(6, 6, { kind: 'prompt', by: 'conductor', byName: 'crew', byPerson: true }))).toBe(true)
     // An entry within every field's bound but past the frame's bound for one entry, encoded.
     expect(entryValid(e(7, 7, { kind: 'tool', summary: 'y'.repeat(1024), text: 'z'.repeat(4096), words: 'w'.repeat(500), why: 'v'.repeat(500), path: 'p'.repeat(1024), cwd: 'c'.repeat(1024) }))).toBe(true)
     expect(JSON.stringify(e(7, 7, { kind: 'tool', summary: String.fromCharCode(1).repeat(1024), text: String.fromCharCode(1).repeat(4096) })).length).toBeGreaterThan(MAX_TRANSCRIPT_ENTRY)
@@ -173,15 +176,24 @@ describe('Transcript', () => {
     const p = (o: Partial<TranscriptEntry>) => e(1, 1, { kind: 'prompt', text: 'a line', ...o })
     // A person typed it on their own connection.
     expect(promptSigner(p({ by: 'person', byName: 'Priya' }))).toBe('Priya')
-    // Conductor wrote it: a crew's prompt, a task's line, a handoff (the server's `crew`), a launch's first message (`launch`), or none.
+    // Conductor wrote it: a crew's prompt, a task's line, a handoff (the server's `crew`), a launch's first message (`launch`), or none;
+    // and any other name the server does not say is a person's, an older server's entry among them.
     expect(promptSigner(p({ by: 'conductor', byName: 'crew' }))).toBe('Conductor')
     expect(promptSigner(p({ by: 'conductor', byName: 'launch' }))).toBe('Conductor')
     expect(promptSigner(p({ by: 'conductor' }))).toBe('Conductor')
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya' }))).toBe('Conductor')
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: false }))).toBe('Conductor')
     expect(CONDUCTOR_SIGNATURE).toBe('Conductor')
-    // A person's line that Conductor passed on (a run's message bar, a decision's answer): never the bare name.
-    expect(promptSigner(p({ by: 'conductor', byName: 'Priya' }))).toBe('Priya, through Conductor')
+    // A person's line that Conductor passed on (a run's message bar, a decision's answer), the server's word alone deciding: never
+    // the bare name, and a person whose name is `crew` or `launch` signed as the person they are.
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: true }))).toBe('Priya, through Conductor')
+    expect(promptSigner(p({ by: 'conductor', byName: 'crew', byPerson: true }))).toBe('crew, through Conductor')
+    expect(promptSigner(p({ by: 'conductor', byName: 'launch', byPerson: true }))).toBe('launch, through Conductor')
+    // A person's line with no name kept is Conductor's.
+    expect(promptSigner(p({ by: 'conductor', byName: '', byPerson: true }))).toBe('Conductor')
+    expect(promptSigner(p({ by: 'conductor', byPerson: true }))).toBe('Conductor')
     // An answer is signed as any line is; its bubble's words stay the answer's (`Only you see your answer.` to its sender alone).
-    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', answers: 'q-1', text: undefined }))).toBe('Priya, through Conductor')
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: true, answers: 'q-1', text: undefined }))).toBe('Priya, through Conductor')
     expect(OWN_ANSWER_LINE).toBe('Only you see your answer.')
     // An entry that says neither, from an older server, is signed by nobody.
     expect(promptSigner(p({ byName: 'Priya' }))).toBe('')

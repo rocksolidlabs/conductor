@@ -1066,33 +1066,60 @@ is `PermissionWithdrawn`.
    skill tool (Claude Code's `Skill`, by which the model runs a folder's
    command or a skill; Codex and the Agent Client Protocol have none:
    their skills are files the agent reads, its reads and commands asked
-   as any other) is refused, with no question and no entry, in a turn
-   that is not the operator's own: "Folder commands and skills run only
-   from the operator's own line." A turn is the operator's own when at
-   least one line was written to the agent since the last turn ended and
-   every one of them was sent on the operator's own connection (the one
-   that answers the chat's questions), relaying nobody; a link's line, a
-   relayed one, every line Conductor writes itself (a first message, a
-   crew's, Brakeman's, a run's), and a people's chat message someone else
-   wrote that the operator sends on (it goes for its author, as written)
-   are not. A line that is not the operator's own is counted in the turn
-   it is written into, and carried from a turn's end into the next turn's
-   count, however long ago it was written, until the agent says it took
-   it by the message's own id while no turn runs (it opens the turn that
-   counts it). Said taken while a turn runs (the agent may keep it for the
-   next turn), or by no name (it may be another), it is carried once more
-   and then let go; so is one that can no longer be said taken (its write
-   failed, or the session no longer follows it), and one written to a
-   child that ended is carried into the new child's first turn alone. So that every skill
-   call reaches this check, the floor of a chat that asks holds an ask
-   rule for each skill tool (`"ask": ["Skill"]`), which Claude Code judges
-   before an allow from any source (the folder's, the person's, a
+   as any other) is put to the operator only in a turn whose lines are all
+   the operator's own or the run's. In every other turn it is refused,
+   with no question and no entry: "Folder commands and skills run only
+   from the operator's own line."
+   A line is the operator's own when it was sent on the operator's own
+   connection (the one that answers the chat's questions), relaying
+   nobody. A line is the run's when a crew's run delivers it to its
+   member as part of the run's own work: the member's prompt (also the
+   one sent after its move to a chat), a task's line, a handoff from
+   another member and a managed run's message, a decision's answer and
+   what goes with it (a notice, a request for more information), the
+   reminder that a done is no result, and the operator's line from the
+   run's message bar, which only the operator's own credential can send.
+   The engine marks those lines where it sends them; nothing in a line's
+   text, a name or a request's body makes one the run's. The mark counts
+   only on a line with no sender, relaying nobody, written to a session
+   that is a member of a run, any run but a Brakeman turn's: a run a
+   person launched, a provider's launch of a saved crew, a continuation,
+   and a session an agent formed a crew around (from then on) alike. A
+   Brakeman turn's lines carry no mark. Such a line can carry words that
+   are not the operator's: another member's agent wrote a handoff, a
+   person who may answer the run's decisions wrote an answer. That is why
+   a skill call in its turn is asked and never run without the
+   operator's own Allow once, as every other call of such a turn is.
+   Nothing else is the operator's or the run's: a link's line, a relayed
+   one, a line over the host link, an answer typed for someone, a
+   people's chat message someone else wrote that the operator sends on
+   (it goes for its author, as written), the Launch dialog's first
+   message, Brakeman's, and every line of a session that is no run's
+   member. A turn with no line at all refuses the call too.
+   Every line that is not the operator's own is counted in the turn it
+   is written into, as the run's or as foreign, and carried from a
+   turn's end into the next turn's count with its class, however long
+   ago it was written, until the agent says it took it by the message's
+   own id while no turn runs (it opens the turn that counts it). Said
+   taken while a turn runs (the agent may keep it for the next turn), or
+   by no name (it may be another), it is carried once more and then let
+   go; so is one that can no longer be said taken (its write failed, or
+   the session no longer follows it), and one written to a child that
+   ended is carried into the new child's first turn alone. Past the
+   bound of lines kept, a line counts as foreign, in its own turn and
+   the next. A line never written counts for nothing. So that every
+   skill call reaches this check, the floor of a chat that asks holds an
+   ask rule for each skill tool (`"ask": ["Skill"]`), which Claude Code
+   judges before an allow from any source (the folder's, the person's, a
    launch's, an answer given in the terminal); a yolo chat's floor has
-   none. What the model does next is asked as any call. In the operator's own turn the call is asked as
-   "Run a skill?", its line the skill's name, saying once that a skill
-   can run the tools its own file allows without asking again; like
-   every question it offers Allow once and Deny alone. The operator's
-   own typed `/command` (row 12) and a Yolo chat are as before.
+   none. What the model does next is asked as any call. Where the call
+   is asked, it is asked as "Run a skill?", its line the skill's name,
+   saying once that a skill can run the tools its own file allows
+   without asking again; like every question it offers Allow once and
+   Deny alone, and the operator alone answers it. Once allowed, the tools
+   the skill's own file allows run without another question. The
+   operator's own typed `/command` (row 12) and a Yolo chat are as
+   before.
 3. **The bound.** At most `MaxPendingPermissions` (8) open or waiting
    per session; past it, denied "Too many requests are waiting; this one
    was denied."

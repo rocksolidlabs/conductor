@@ -726,7 +726,10 @@ func (s *Server) broadcastTo(ctx context.Context, run crew.Run, name, line, byNa
 	}
 	ended := make(chan ending, 1)
 	finished := func(res session.SubmitResult, err error) { ended <- ending{res, err} }
-	res, err := local.Submit(ctx, session.Submission{Text: line, ByName: byName, UnlessWaiting: true, Finished: finished})
+	// The run's line (Submission.RunDelivered): the route admits the admin
+	// principal alone (launching), the authority that answers a chat's
+	// permission questions; never a Brakeman turn's.
+	res, err := local.Submit(ctx, session.Submission{Text: line, ByName: byName, UnlessWaiting: true, RunDelivered: run.Class != crew.ClassBrakeman, ByPerson: true, Finished: finished})
 	if errors.Is(err, session.ErrSubmitPending) {
 		select {
 		case e := <-ended:

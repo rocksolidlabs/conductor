@@ -257,6 +257,33 @@ type Submission struct {
 	// refused (ErrNoExpand), nothing written. Read in submitProtocol and,
 	// for the terminal's refusal, in Submit (expand_walk_test.go).
 	Expand bool
+	// RunDelivered says the line is one a crew's run delivers to its member
+	// as part of the run's own working: the member's prompt, a task's line,
+	// a handoff from another member or a managed run's message, a
+	// decision's answer and what goes with it, the reminder, and the
+	// operator's line from the run's message bar (a route only the admin
+	// principal reaches). Only the call sites for those lines set it
+	// (internal/crew, the broadcast route in internal/api), never from the line's
+	// text, a display name or anything a request's body holds, and never
+	// for a run of Brakeman's class. Such a line can carry words that are
+	// neither the operator's nor the crew's author's (another member's
+	// agent wrote a handoff, a person who may answer the run's decisions
+	// wrote an answer); so, in a chat, a skill call in a turn of such lines
+	// is put to the operator, by the skill's name, where a turn with any
+	// other line not the operator's own refuses it without a question
+	// (skillRefusedLocked). It counts only with no sender (By nil) and
+	// relaying nobody (From nil), on a session that is a member of a run
+	// that is not Brakeman's (runMemberLocked); everywhere else the line
+	// counts as any other line not the operator's own.
+	RunDelivered bool
+	// ByPerson says ByName is the display name of the person whose words
+	// the line carries (the run's message bar's sender, a decision's
+	// answerer), not a label of Conductor's own ("crew", "launch"): the
+	// chat's prompt entry says so (TranscriptEntry.ByPerson), and the page
+	// signs the line "<name>, through Conductor" by it, never by the name.
+	// Only the call sites whose name is a person's set it; it says nothing
+	// of who may answer anything.
+	ByPerson bool
 }
 
 // promptOnly reports whether sub is typed only at the agent's prompt: its
