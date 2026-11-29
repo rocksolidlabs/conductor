@@ -143,12 +143,13 @@ test('a member whose stub asks the trust question first is held, answered on its
     // Moved once its prompt shows, in place: the same session, now a chat, its prompt the chat's first message.
     budget(30_000)
     await expect.poll(async () => (await api.session(id)).way, { timeout: 30_000, message: 'the member moved to its chat' }).toBe('protocol')
-    // On its page the switch is a label of its run's way, with no side to press, and says so.
+    // On its page the switch draws both sides as on any agent's session: Chat selected, Terminal not to be taken, no line under it.
     budget(30_000)
     const header = page.locator('[data-way-switch]')
-    await expect(header.locator('[data-way-label]')).toHaveText('Chat')
-    await expect(header.locator('[data-way-side]')).toHaveCount(0)
-    await expect(page.locator('[data-way-line]')).toHaveText('Runs as a chat for its run.')
+    await expect(header).toHaveAttribute('data-way', 'protocol')
+    await expect(header.locator('[data-way-side="protocol"]')).toHaveAttribute('aria-pressed', 'true')
+    await expect(header.locator('[data-way-side="terminal"]')).toBeDisabled()
+    await expect(page.locator('[data-way-line]')).toHaveCount(0)
     const conv = (await api.session(id)).agentSession?.id ?? ''
     budget(30_000)
     await expect.poll(() => transcript(conv), { timeout: 30_000, message: 'its prompt in the chat' }).toContain('chat: Conductor task "build", attempt 1')
@@ -166,7 +167,7 @@ test('a member whose stub asks the trust question first is held, answered on its
   }
 })
 
-test("a member in its terminal: its page's switch has no side to press, and says a crew member's way is its run's", async ({ browser }) => {
+test("a member in its terminal: its page's switch draws both sides, Chat not to be taken, and no line under it", async ({ browser }) => {
   const api = own.api
   const crewId = await chatCrew('e2e terminal crew', [{ name: 'solo', agentId: 'claude-chat', task: 'build' }], 'terminal')
   const run = await api.launchCrew(crewId)
@@ -184,9 +185,10 @@ test("a member in its terminal: its page's switch has no side to press, and says
     await page.goto(`/sessions/${encodeURIComponent(id)}`)
     budget(45_000)
     const header = page.locator('[data-way-switch]')
-    await expect(header.locator('[data-way-label]')).toHaveText('Terminal')
-    await expect(header.locator('[data-way-side]')).toHaveCount(0)
-    await expect(page.locator('[data-way-line]')).toHaveText("A crew member's way is its run's.")
+    await expect(header).toHaveAttribute('data-way', 'terminal')
+    await expect(header.locator('[data-way-side="terminal"]')).toHaveAttribute('aria-pressed', 'true')
+    await expect(header.locator('[data-way-side="protocol"]')).toBeDisabled()
+    await expect(page.locator('[data-way-line]')).toHaveCount(0)
   } finally {
     await page.context().close()
   }
