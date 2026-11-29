@@ -960,7 +960,8 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   when its agent's prompt shows." (an agent whose catalog entry gives no
   prompt shape), "… a person typed in it first." (a line, or a person's
   text typed into its terminal whatever it showed, came before the move;
-  a key that comes once the move has begun is refused), "… Claude Code
+  a key that comes once the move has begun is refused; its prompt then
+  goes into its terminal once its box is empty, #1142), "… Claude Code
   did not start a chat." (a chat that does not
   start, or is not ready within 60 s: its terminal is started afresh on
   a new conversation, its prompt typed there; both failing, the attempt
@@ -1133,6 +1134,43 @@ a flag, or its session's start holds one beside its one `--session-id`.
   question the session reads off the screen (its choices, a reply naming
   it); a session whose agent has no prompt shape. A hosted session follows
   the rule through the shape its host is sent with the agent's recipe.
+- **A crew member's prompt goes only into an empty box (#1142).** A
+  member's role prompt, an attempt's task line and a Brakeman turn's line,
+  for an agent with a prompt shape, wait while the agent's prompt box
+  shows text typed into the member's terminal and not sent. What was
+  typed is followed from the terminal's first write (while the agent
+  loads too), a person's keys from any viewer and a line Conductor typed,
+  by a simple line editor's model: characters are appended (a paste's
+  text too), Backspace takes the last, Ctrl-W the last word, Ctrl-U and
+  Ctrl-C clear. Any other key that moves the caret or edits elsewhere
+  (the cursor keys, Home, End, Tab, a new line, an Alt key, a mouse
+  press, a paste of more than one line) makes the text "edited"; with
+  nothing typed it changes nothing. Keys that go to a dialog the session
+  shows (a question's choice, a startup question's answer typed in the
+  terminal) do not count, and a terminal started again (a member's chat
+  that did not start) begins with its box empty. The line waits while no
+  frame has been drawn since the last key, or, on a whole frame of the
+  prompt, while the box's first row after the prompt's mark begins with
+  the typed text; edited text waits until a frame of the prompt shows
+  that row blank, or until an Enter goes in while the prompt is up, after
+  which the next frame of the prompt lets it go. An Enter does not empty
+  the box by itself: an agent still loading keeps the text and drops the
+  Enter, and a box that still begins with the text shows it dropped. The
+  run's log says once `<member>'s prompt box holds text: send it or clear
+  it` (for edited text, whose clearing a fresh box's placeholder hides,
+  `…: send it, or clear it and press Enter`); the line is tried again a
+  poll later, and typed and entered alone once the box no longer shows
+  the text. A Brakeman turn held so until its start bound ends with "its
+  prompt box holds text a person typed: send it or clear it in its
+  terminal". A terminal no one typed in is never held, whatever its agent
+  draws, nor an agent with no prompt shape. Limits: a text the agent's
+  own placeholder begins with ("T" before Claude Code's "Try …") holds
+  until it is sent or deleted; edited text ended with the agent's own
+  new-line key and then Enter is let go though text stays in the box; the
+  simple editor's model is not the agent's, so an agent that binds these
+  keys otherwise is read wrong. The launch's first message, handoffs, the
+  later lines to a task, the run's broadcast, chat to a member, decision
+  answers and the app's reply box are typed as before.
 
 ## Hosts: the machines this server knows, and who holds each run (HS2, #1032; 2026-11-22)
 
