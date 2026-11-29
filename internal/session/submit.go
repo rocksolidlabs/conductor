@@ -257,6 +257,23 @@ type Submission struct {
 	// refused (ErrNoExpand), nothing written. Read in submitProtocol and,
 	// for the terminal's refusal, in Submit (expand_walk_test.go).
 	Expand bool
+	// RunDelivered says the line is one a crew's run delivers to its member
+	// as part of the run's own working: the member's prompt, a task's line,
+	// a handoff from another member or a managed run's message, a
+	// decision's answer and what goes with it, the reminder. Only the run
+	// engine's call sites for those lines set it, never from the line's
+	// text, a display name or anything a request's body holds, and never
+	// for a run of Brakeman's class. Such a line can carry words that are
+	// neither the operator's nor the crew's author's (another member's
+	// agent wrote a handoff, a person who may answer the run's decisions
+	// wrote an answer); so, in a chat, a skill call in a turn of such lines
+	// is put to the operator, by the skill's name, where a turn with any
+	// other line not the operator's own refuses it without a question
+	// (skillRefusedLocked). It counts only with no sender (By nil) and
+	// relaying nobody (From nil), on a session that is a member of a run
+	// that is not Brakeman's (runMemberLocked); everywhere else the line
+	// counts as any other line not the operator's own.
+	RunDelivered bool
 }
 
 // promptOnly reports whether sub is typed only at the agent's prompt: its
