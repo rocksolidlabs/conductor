@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CloseCode } from '~/utils/protocol'
+import { CloseCode, ERR_SHELL_NOT_HERE } from '~/utils/protocol'
 import type { CloseInfo } from '~/utils/transport/types'
 
 /**
@@ -26,7 +26,7 @@ let gone = false
 onBeforeUnmount(() => (gone = true))
 
 /** The refusals that mean this session has no shell to give: the page shows none (docs/protocol.md, the Shell's route). */
-const NO_SHELL = new Set(['session_ended', 'shell_not_here', 'switchyard', 'not_found'])
+const NO_SHELL = new Set(['session_ended', ERR_SHELL_NOT_HERE, 'switchyard', 'not_found'])
 
 async function start() {
   state.value = 'starting'
