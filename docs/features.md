@@ -1182,7 +1182,8 @@ a flag, or its session's start holds one beside its one `--session-id`.
   box's first row, after the mark, shows exactly the plain text the
   session saw go into the terminal (keys it wrote that it did not know to
   be going to a dialog: evidence of tracked input, not of who typed it;
-  every Unicode space a plain one, the spaces at its ends left out), and
+  every Unicode space a plain one, a typed space the agent leaves as an
+  unwritten cell read as one, the spaces at its ends left out), and
   the screen with that text read as a word is the prompt, the box shows
   tracked input. That only refuses: a member's prompt waits with the
   box's words, and a member of a Chat run stays in its terminal at once,

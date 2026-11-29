@@ -439,3 +439,49 @@ func TestALetterAtTheTrustQuestionLetsTheMemberMove(t *testing.T) {
 		t.Fatalf("after the move: way %s, conversation %+v", s.Way(), as)
 	}
 }
+
+// TestTheBoxAsClaudeCodeDrawsItIsAWitness: the box's first row as Claude
+// Code 2.1.332 draws it, cell by cell: the mark, a no-break space, the
+// typed text and nothing after it; a typed space is no cell written (the
+// cursor moves on, the cell stays unwritten), so a trailing one leaves no
+// trace and one between leaves an unwritten cell. For each text a person
+// typed, the box drawn so shows tracked input; the empty box's dim
+// placeholder is none, for no text and for a "T" typed, and the screen
+// with a digit alone, or a digit and a dot, is still not the agent's
+// prompt by today's reading.
+func TestTheBoxAsClaudeCodeDrawsItIsAWitness(t *testing.T) {
+	dimPlaceholder := claudeBox([]string{"\x1b[2m" + claudePlaceholder + "\x1b[22m"}, 1, 3, false)
+	for _, tc := range []struct {
+		typed, row string
+		prompt     bool
+	}{
+		{"1", "1", false},
+		{"1 ", "1", false},
+		{"1 2", "1\x1b[C2", true},
+		{"1.", "1.", false},
+		{"1. ", "1.", false},
+		{"1. f", "1.\x1b[Cf", false},
+		{"pear", "pear", true},
+	} {
+		t.Run(tc.typed, func(t *testing.T) {
+			s, p := newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude")}))
+			sub := controller(t, s, "ann")
+			drawFrame(t, s, p, dimPlaceholder)
+			if _, occupied := s.promptReading(); occupied {
+				t.Fatal("the placeholder, nothing typed: a witness")
+			}
+			typeKeys(t, s, p, sub, tc.typed)
+			drawFrame(t, s, p, claudeBox([]string{tc.row}, 1, 3+len(tc.typed), false))
+			at, occupied := s.promptReading()
+			if !occupied || at != tc.prompt || s.AtPrompt() != tc.prompt {
+				t.Fatalf("the box holding %q (%q on the screen): prompt %v, witness %v", tc.typed, s.ScreenLines(24)[1], at, occupied)
+			}
+		})
+	}
+	s, p := newLocalWith(t, quiet(Options{PromptShape: builtInShape(t, "claude")}))
+	typeKeys(t, s, p, controller(t, s, "ann"), "T")
+	drawFrame(t, s, p, dimPlaceholder)
+	if _, occupied := s.promptReading(); occupied {
+		t.Fatal("a T against the dim placeholder: a witness")
+	}
+}
