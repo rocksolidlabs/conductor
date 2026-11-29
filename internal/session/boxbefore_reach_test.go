@@ -145,26 +145,129 @@ func TestOnlyASureEnterEndsTheEditHold(t *testing.T) {
 	}
 }
 
-// TestAnEnterToADialogDoesNotEndTheEditHold: a numbered dialog drawn over
-// the box while the startup watch lasts, not asked of anyone (no question
-// stands for it): the person's Enter goes to it and ends nothing, the
-// handoff still waiting. The dialog gone, the box shows the line again: the
-// person's Enter at the prompt ends the hold and the handoff goes.
+// TestAnEnterToADialogDoesNotEndTheEditHold: a dialog the catalog knows
+// (Claude Code's permission dialog) drawn over the box, the watcher of the
+// questions asked during the work held at its seam so that it is not asked
+// yet: the person's Enter goes to it and ends nothing, the handoff still
+// waiting. The dialog gone, the box shows the line again: the person's
+// Enter at the prompt ends the hold and the handoff goes.
 func TestAnEnterToADialogDoesNotEndTheEditHold(t *testing.T) {
-	s, p, sub, queued, handoff := editHeld(t, Options{TrustPattern: memberTrust, TrustAnswers: memberTrustAnswers})
-	if !s.trust.Watching() {
-		t.Fatal("the startup watch is over: the test proves nothing")
-	}
-	drawFrame(t, s, p, "\x1b[?2026h\x1b[2J\x1b[H"+pickFrame+"\x1b[?2026l")
+	s, p, sub, queued, handoff := editHeld(t, Options{Questions: claudeQuestions(t)})
+	release := gate(t, s.asked)
+	drawFrame(t, s, p, "\x1b[?2026h\x1b[2J\x1b[H"+claudePermission+"\x1b[?2026l")
 	if att := s.Info().Attention; att.Source != SourceSubmit {
 		t.Fatalf("the dialog reached the attention: %+v: the test proves nothing", att)
 	}
 	typeKeys(t, s, p, sub, "\r")
 	stillHeld(t, s, p, "after an Enter to the dialog")
+	release()
 	drawFrame(t, s, p, claudeHolding("/"+boxLine, false))
+	if !waitFor(10*time.Second, func() bool {
+		a := s.Info().Attention
+		return a.State == AttentionNeedsInput && a.Source == SourceSubmit
+	}) {
+		t.Fatalf("the hold does not show again: %+v", s.Info().Attention)
+	}
 	stillHeld(t, s, p, "the box showing the line again")
 	typeKeys(t, s, p, sub, "\r")
 	handedOver(t, s, p, queued, handoff)
+}
+
+// TestANumberedHeldLineIsNoDialog: the held line edited to begin "1. " (a
+// numbered list) while the startup watch lasts, the person's plain Enter
+// sends it: the hold ends, and the handoff is delivered once the agent has
+// drawn its box again. So it is with that numbered line standing in the
+// agent's history above an empty prompt as the Enter goes in, a row the
+// startup watch reads as a possible choice.
+func TestANumberedHeldLineIsNoDialog(t *testing.T) {
+	numbered := "1. read the brief and begin"
+	for _, tc := range []struct {
+		name, frame string
+		choice      bool
+	}{
+		{"the box holding the numbered line", claudeHolding(numbered, false), false},
+		{"the numbered line in the history above an empty prompt", "\x1b[?2026h\x1b[2J\x1b[H> " + numbered + "\r\n" + rule80 + "\r\n❯\u00a0\r\n" + rule80 + "\r\n  ? for shortcuts\x1b[?2026l", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, p, sub, queued, handoff := editHeld(t, Options{TrustPattern: memberTrust, TrustAnswers: memberTrustAnswers})
+			if !s.trust.Watching() {
+				t.Fatal("the startup watch is over: the test proves nothing")
+			}
+			drawFrame(t, s, p, tc.frame)
+			if tc.choice && !s.startupMayShow() {
+				t.Fatal("the numbered row is read as no choice: the test proves nothing")
+			}
+			// The agent draws its box again as it takes the Enter, before
+			// the handoff, waiting for the turn, looks at the screen.
+			var once atomic.Bool
+			p.onBytes = func(b []byte) {
+				if string(b) == "\r" && once.CompareAndSwap(false, true) {
+					drawsOn(s, p, strings.TrimPrefix(claudeBlankBox, "\x1b[?2026h\x1b[?25l\x1b[2J\x1b[H"))
+				}
+			}
+			typeKeys(t, s, p, sub, "\r")
+			handedOver(t, s, p, queued, handoff)
+		})
+	}
+}
+
+// TestAReportedTurnEndsTheEditHold: the hold standing, no Enter of a
+// person's: the agent reports a turn begun (its hook's working), so the line
+// or what the person made of it was taken: the hold ends and the handoff is
+// delivered.
+func TestAReportedTurnEndsTheEditHold(t *testing.T) {
+	s, p, _, queued, handoff := editHeld(t, Options{})
+	s.SetAttention(AttentionWorking, "", SourceAPI)
+	if !waitFor(10*time.Second, func() bool { return !s.EditHeld() }) {
+		t.Fatal("the hold stands after the agent's turn began")
+	}
+	handedOver(t, s, p, queued, handoff)
+}
+
+// TestTheBoxsInputIsReadToItsRuleOrFooter: a word the session never saw
+// typed on the box's first row, two blank rows (new lines typed there), and
+// the line's echo on the row under them: Claude Code's box read down to its
+// rule, Codex's composer down to its footer, both see the word before the
+// line, and the Enter is left out. An untouched line the agent draws with a
+// blank row inside it is entered, as before.
+func TestTheBoxsInputIsReadToItsRuleOrFooter(t *testing.T) {
+	composer := func(rows ...string) string {
+		return "\x1b[?2026h\x1b[2J\x1b[H  >_ OpenAI Codex (v0.163.0)\r\n\r\n› " + strings.Join(rows, "\r\n  ") + "\r\n\r\n  ? for shortcuts\x1b[?2026l"
+	}
+	for _, tc := range []struct {
+		agent              string
+		before, echo, lone string
+		loneLine           string
+	}{
+		{"claude", claudeBox([]string{"pear", "", ""}, 1, 7, false), claudeBox([]string{"pear", "", "", boxLine}, 4, 3+len(boxLine), false),
+			claudeBox([]string{"read the", "", "brief"}, 3, 8, false), "read the brief"},
+		{"codex", composer("pear", "", ""), composer("pear", "", "", boxLine), composer("read the", "", "brief"), "read the brief"},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			s, p, _ := boxSession(t, tc.agent, Options{})
+			drawFrame(t, s, p, tc.before)
+			res, err := submitDrawn(t, s, p, tc.echo)
+			heldAfterText(t, s, p, res, err, "the line under two blank rows after a word")
+
+			s, p, _ = boxSession(t, tc.agent, Options{})
+			if tc.agent == "claude" {
+				drawFrame(t, s, p, claudePlaceholderBox)
+			} else {
+				drawFrame(t, s, p, codexPlaceholderBox)
+			}
+			done := make(chan boxSubmitted, 1)
+			go func() {
+				res, err := s.Submit(t.Context(), Submission{Text: tc.loneLine, ByName: "crew", EmptyBox: true})
+				done <- boxSubmitted{res, err}
+			}()
+			if got := written(t, p); got != tc.loneLine {
+				t.Fatalf("written %q", got)
+			}
+			drawFrame(t, s, p, tc.lone)
+			got := <-done
+			enteredAlone(t, s, p, got.res, got.err, "the untouched line with a blank row inside it")
+		})
+	}
 }
 
 // TestARefusedConfirmingEnterHoldsAsAFirstOne: the line typed at the box's

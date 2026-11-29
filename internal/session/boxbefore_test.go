@@ -255,7 +255,8 @@ func TestAnEmptyBoxLineAtTheBoxsStartIsEnteredAsBefore(t *testing.T) {
 // line is no evidence: Claude Code's untouched box holding "shortcuts" over
 // its "? for shortcuts" footer is found with nothing before it, and Codex's
 // composer holding "pearshortcuts" is found after "pear". A line wrapped at
-// a word is found; a row blank inside the box ends the region; a frame whose
+// a word is found; a blank row inside the box is in the region, the rows
+// under its rule and Codex's footer and status row are not; a frame whose
 // region still reads as it did as the text was written shows nothing of
 // this write (a placeholder that holds the line's words before the echo).
 func TestTheBoxsInputRegionIsReadForTheLine(t *testing.T) {
@@ -284,7 +285,10 @@ func TestTheBoxsInputRegionIsReadForTheLine(t *testing.T) {
 		{"a word the footer repeats, Codex's composer occupied", codex, "shortcuts", composer("pearshortcuts"), empty, true, true},
 		{"wrapped at a word", claude, "read the brief and begin the work", box("read the brief and", "begin the work"), empty, true, false},
 		{"wrapped at a word, after a word", claude, "read the brief and begin the work", box("pear read the brief and", "begin the work"), empty, true, true},
-		{"a blank row inside the box ends the region", claude, boxLine, box("pear", "", boxLine), empty, false, false},
+		{"a blank row inside the box is in the region", claude, boxLine, box("pear", "", boxLine), empty, true, true},
+		{"rows under the box's rule are not in it", claude, boxLine, box("") + "\n  pear " + boxLine, empty, false, false},
+		{"Codex's footer and status row are not in it", codex, "shortcuts", "› pear\n\n  shortcuts status\n  ? for shortcuts", empty, false, false},
+		{"a blank row inside Codex's composer is in it", codex, boxLine, "› pear\n\n  " + boxLine + "\n\n  ? for shortcuts", empty, true, true},
 		{"above the box alone", claude, boxLine, "> " + boxLine + "\n" + box(""), empty, false, false},
 		{"in a menu under the box alone", claude, boxLine, box("/") + "\n  /" + boxLine + "   run it", empty, false, false},
 		{"Codex's composer, at its start", codex, boxLine, composer(boxLine), empty, true, false},

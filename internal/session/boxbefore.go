@@ -93,18 +93,46 @@ func boxRegionFor(text, line string, shape *regexp.Regexp) (content string, ok b
 
 // regionAt is the content of the input region whose first row is row first
 // of text (boxRegion).
+//
+// The region is the agent's input by its own box: a box closed by a rule
+// under it (Claude Code's) is every row from its first down to that rule,
+// blank rows among them; a box with none (Codex's composer) is every row
+// from its first down to the footer, the shape's last row (the frame ends
+// with it), the blank rows that part the input from the footer, and what
+// stands between them and the footer (a status row), left out, and blank
+// rows inside the input kept. Nothing under the rule or in the footer is in
+// it.
 func regionAt(text string, first int) string {
 	lines := strings.Split(text, "\n")
 	row := strings.TrimLeft(lines[first], " ")
 	_, n := utf8.DecodeRuneInString(row)
-	rows := []string{row[n:]}
-	for _, line := range lines[first+1:] {
-		t := strings.TrimSpace(line)
-		if t == "" || strings.Trim(t, "─━ ") == "" {
+	end := len(lines)
+	ruled := false
+	for i := first + 1; i < len(lines); i++ {
+		if t := strings.TrimSpace(lines[i]); t != "" && strings.Trim(t, "─━ ") == "" {
+			end, ruled = i, true
 			break
 		}
-		rows = append(rows, line)
 	}
+	if !ruled {
+		// The footer: the frame's last row that is not blank.
+		footer := len(lines) - 1
+		for footer > first && strings.TrimSpace(lines[footer]) == "" {
+			footer--
+		}
+		end = footer
+		if footer == first {
+			end = first + 1
+		}
+		// The last blank row above the footer parts the input from it.
+		for i := end - 1; i > first; i-- {
+			if strings.TrimSpace(lines[i]) == "" {
+				end = i
+				break
+			}
+		}
+	}
+	rows := append([]string{row[n:]}, lines[first+1:end]...)
 	return strings.TrimSpace(strings.Join(rows, "\n"))
 }
 

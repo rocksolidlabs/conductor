@@ -369,8 +369,9 @@ type Local struct {
 	// is one for a line typed after text that stood in the agent's prompt
 	// box (SubmitResult.TextBefore): a person edits that line, so the hold
 	// ends only at a person's Enter written in the terminal, not a
-	// dialog's (endHoldTyped), at the session's end, or when its terminal
-	// is started again (renewTerminalLocked), never at another key.
+	// dialog's (endEditHold), at the agent's report of a turn begun
+	// (setAttention), at the session's end, or when its terminal is
+	// started again (renewTerminalLocked), never at another key.
 	holdEdit         bool
 	dialogAnswered   string
 	dialogAnsweredAt uint64
@@ -2473,6 +2474,19 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 			plan = ""
 		}
 	}
+	if state == AttentionWorking && ReportsTurn(state, source) && s.holdEdit {
+		// The agent reports a turn begun: the line typed after text in its
+		// box, or what a person made of it, was taken. The hold for the
+		// person's edit (holdEdit) ends with it.
+		s.holdEdit = false
+		if s.held != nil {
+			close(s.held)
+			s.held = nil
+		} else if s.holdPending {
+			s.holdPending = false
+			s.releaseStrandedLocked()
+		}
+	}
 	if rules&whileHeld != 0 && (s.held == nil || s.info.Status.Ended() ||
 		s.info.Attention.State == AttentionNeedsInput && heldSource(s.info.Attention.Source)) {
 		// The hold shows only while it stands, and never in place of a
@@ -3992,7 +4006,12 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// The hold for a line typed after text in the box ends only at a
 			// person's sure Enter to the agent's prompt: never one that goes
 			// to a dialog, the session's or one on the screen not asked yet.
-			dialog := toDialog || onScreen != nil || startup || shown.State == AttentionNeedsInput && heldSource(shown.Source)
+			// Only the readings sure of a dialog: a question the session
+			// shows, a dialog it reads on the screen, a startup question
+			// the catalog knows; never any numbered row read as a choice
+			// while the startup watch lasts (startupMayShow), which the
+			// held line itself can be.
+			dialog := toDialog || onScreen != nil || shown.State == AttentionNeedsInput && heldSource(shown.Source)
 			s.endEditHold(data, keys, maybe, dialog)
 		}
 	}
