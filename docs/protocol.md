@@ -5568,7 +5568,12 @@ record: the run page offers these and no others), `paused` and, once every task 
 (`succeeded` when all succeeded, `cancelled` when one was cancelled and none
 failed, `failed` otherwise): the run is `finished` then, its idle sessions
 kept for a look until a stop; a managed run is not finished by its sessions
-ending. Each member carries the `task` and `attempt` its latest session is.
+ending. With its outcome comes `finishedAt` (RFC 3339, UTC, one timestamp):
+the moment the outcome was set, its end, which nothing logged or ended after
+it moves (its members' sessions stopped later among them), the ledger's row
+keeping it as its `closed_at` so a record after a restart says the same; it
+is absent while the run has no outcome, and gone when a command reopens
+the run. Each member carries the `task` and `attempt` its latest session is.
 
 Where an attempt ran (C10, docs/plans/runtime.md). Every process of a
 managed run starts through one Runtime, chosen once when the run is made or

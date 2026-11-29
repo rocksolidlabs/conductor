@@ -332,10 +332,14 @@ type Run struct {
 	// paused it when the run did (a project manifest's step, the ledger);
 	// Outcome, once every task is terminal, is succeeded, failed or
 	// cancelled; Tasks are its tasks (task.go).
-	Paused    bool        `json:"paused,omitempty"`
-	PausedWhy string      `json:"pausedWhy,omitempty"`
-	Outcome   string      `json:"outcome,omitempty"`
-	Tasks     []TaskState `json:"tasks,omitempty"`
+	Paused    bool   `json:"paused,omitempty"`
+	PausedWhy string `json:"pausedWhy,omitempty"`
+	Outcome   string `json:"outcome,omitempty"`
+	// FinishedAt is when a managed run's outcome was set: its end, which
+	// nothing logged or ended after it moves (its members' sessions
+	// stopped later among them); absent while it has no outcome.
+	FinishedAt *time.Time  `json:"finishedAt,omitempty"`
+	Tasks      []TaskState `json:"tasks,omitempty"`
 	// Manifest is a managed run's project manifest and how its
 	// prerequisites go (steps.go); absent without one. Cleaning counts its
 	// trees being ended: Outcome set means every attempt is closed, not
@@ -751,9 +755,14 @@ type run struct {
 	pausedWhy string
 	active    int
 	outcome   string
-	checks    sync.WaitGroup
-	revision  int64
-	crewJSON  string // the crew as launched, for the ledger's run row
+	// finishedAt is when outcome was set (setOutcome); zero while none.
+	finishedAt time.Time
+	// ledgerOutcome is the outcome as the run's last committed row has it:
+	// an outcome set and not yet committed differs from it (Stop).
+	ledgerOutcome string
+	checks        sync.WaitGroup
+	revision      int64
+	crewJSON      string // the crew as launched, for the ledger's run row
 	// compare is the crew's compare block as launched (compare.go), nil
 	// for a run of no comparison, and lanes its tasks' lanes
 	// (compareLanes): set as the run is made and never changed.
@@ -2521,13 +2530,37 @@ func (e *Engine) Stop(ctx context.Context, runID string) error {
 	}
 	e.mu.Lock()
 	if r.managed && r.outcome != "" && !r.stopping && r.stoppedAt == nil {
-		return e.stopFinished(ctx, r)
+		if r.outcomeCommitted() {
+			return e.stopFinished(ctx, r)
+		}
+		// An outcome whose transaction has not committed: what runs ends
+		// now, as for a finished run, and the transaction decides once it
+		// has ended (r.txMu orders them): committed, the run stays
+		// finished; rolled back, or carried uncommitted, the run is
+		// stopped as any running run is.
+		err := e.stopFinished(ctx, r)
+		r.txMu.Lock()
+		e.mu.Lock()
+		if r.managed && r.outcome != "" && r.outcomeCommitted() && !r.stopping && r.stoppedAt == nil {
+			e.mu.Unlock()
+			r.txMu.Unlock()
+			return err
+		}
+		r.stopping = true
+		e.mu.Unlock()
+		r.txMu.Unlock()
+		return errors.Join(err, e.stop(ctx, r))
 	}
 	// Claimed here: an outcome set after this is the stop's.
 	r.stopping = true
 	e.mu.Unlock()
 	return e.stop(ctx, r)
 }
+
+// outcomeCommitted reports whether r's outcome is the one its last
+// committed row has: no transaction carrying it is under way, failed or
+// to come. The caller holds e.mu.
+func (r *run) outcomeCommitted() bool { return r.outcome == r.ledgerOutcome && !r.committing }
 
 // stopFinished is Stop of r, a managed run finished by its outcome: what
 // still runs of it ends as a stop ends it, its previews (their reason the
@@ -3050,6 +3083,10 @@ func (r *run) snapshot(withDiffs, withChat bool) Run {
 		out.Managed = &Managed{Revision: r.revision}
 		out.Paused, out.PausedWhy = r.paused, r.pausedWhy
 		out.Outcome = r.outcome
+		if !r.finishedAt.IsZero() {
+			at := r.finishedAt
+			out.FinishedAt = &at
+		}
 		out.Tasks = r.taskStates()
 		out.Manifest = r.manifestState()
 		out.Cleaning = r.trees.n

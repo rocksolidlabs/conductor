@@ -921,6 +921,8 @@ export interface RunInfo {
   cleaning?: number
   /** A managed run's outcome once every task is terminal: it is `finished` then, its idle sessions kept for a look. */
   outcome?: 'succeeded' | 'failed' | 'cancelled'
+  /** When a managed run's outcome was set: its end, which nothing logged or ended after it moves; absent while it has none. */
+  finishedAt?: string
   /** A managed run's tasks, in the crew's order. */
   tasks?: RunTask[]
   /** The crew's people as launched, fixed for the run; absent for a crew without (and for the record of a run without tasks). */

@@ -30,15 +30,23 @@ func TestAFinishedRunsStopKeepsItsOutcomeThroughARestart(t *testing.T) {
 	}
 	// finished checks the run as read, and as the list at path lists it
 	// (the engine's runs; the crew's, which holds its records too).
+	// ended is the run's end as first read: its finishedAt, which every
+	// read after says the same.
+	ended := ""
 	finished := func(e *testEnv, r map[string]any, path, after string) {
 		t.Helper()
 		if r["state"] != "finished" || r["outcome"] != "succeeded" || r["stoppedAt"] != nil {
 			t.Fatalf("after %s the run is %v/%v, stopped at %v", after, r["state"], r["outcome"], r["stoppedAt"])
 		}
+		if at, _ := r["finishedAt"].(string); at == "" || ended != "" && at != ended {
+			t.Fatalf("after %s the run ended at %q, not %q", after, at, ended)
+		} else {
+			ended = at
+		}
 		_, out := e.do("GET", path, adminToken, nil)
 		for _, raw := range out["runs"].([]any) {
 			if l := raw.(map[string]any); l["id"] == run.ID {
-				if l["state"] != "finished" || l["outcome"] != "succeeded" || l["stoppedAt"] != nil {
+				if l["state"] != "finished" || l["outcome"] != "succeeded" || l["stoppedAt"] != nil || l["finishedAt"] != ended {
 					t.Fatalf("after %s the list says %v/%v, stopped at %v", after, l["state"], l["outcome"], l["stoppedAt"])
 				}
 				return
@@ -57,6 +65,8 @@ func TestAFinishedRunsStopKeepsItsOutcomeThroughARestart(t *testing.T) {
 			t.Fatalf("session %s ended with the run: its member keeps it for a look", sid)
 		}
 	}
+	_, out := e.do("GET", "/api/runs/"+run.ID, adminToken, nil)
+	finished(e, out["run"].(map[string]any), "/api/runs", "its outcome")
 
 	resp, out := e.do("POST", "/api/runs/"+run.ID+"/stop", adminToken, nil)
 	if resp.StatusCode != http.StatusOK {

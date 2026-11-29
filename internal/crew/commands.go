@@ -408,6 +408,7 @@ type cmdMark struct {
 	tasks                 []taskMark
 	pause                 pauseMark
 	outcome               string
+	finishedAt            time.Time
 	endPending            bool
 	active                int
 	cancels, stops, trees int
@@ -444,7 +445,7 @@ type treeMark struct {
 
 // markOf is r as a task command may change it. The caller holds e.mu.
 func (r *run) markOf() cmdMark {
-	m := cmdMark{pause: r.pauseMarkOf(), outcome: r.outcome, endPending: r.endPending, active: r.active,
+	m := cmdMark{pause: r.pauseMarkOf(), outcome: r.outcome, finishedAt: r.finishedAt, endPending: r.endPending, active: r.active,
 		cancels: len(r.pendingCancels), stops: len(r.pendingStops), trees: len(r.pendingTrees)}
 	for _, t := range r.tasks {
 		tm := taskMark{t: t, state: t.state, reason: t.reason, extra: t.extra, result: t.result, repair: t.repair, imported: t.imported, blocker: t.blocker}
@@ -481,6 +482,7 @@ func (m cmdMark) restore(r *run) {
 		r.outcome = m.outcome
 		r.markRun()
 	}
+	r.finishedAt = m.finishedAt
 	r.endPending, r.active = m.endPending, m.active
 	r.pendingCancels = r.pendingCancels[:min(m.cancels, len(r.pendingCancels))]
 	r.pendingStops = r.pendingStops[:min(m.stops, len(r.pendingStops))]
@@ -671,7 +673,7 @@ func (e *Engine) cancelTask(r *run, t *task) []event {
 // already in its new state.
 func (e *Engine) reopenRun(r *run, cause string) {
 	if r.outcome != "" {
-		r.outcome = ""
+		r.setOutcome("")
 		r.markRun()
 	}
 	r.reopenPrerequisites()
@@ -1077,6 +1079,7 @@ func (e *Engine) Recheck(ctx context.Context, runID, actor string, cmd Command, 
 	var made *attempt
 	var was struct {
 		state, reason, outcome string
+		finishedAt             time.Time
 		pause                  pauseMark
 	}
 	return e.act(ctx, runID, actor, cmd, TaskRecheck, recheckArgs(rq), func(r *run) (*task, []event, error) {
@@ -1088,7 +1091,7 @@ func (e *Engine) Recheck(ctx context.Context, runID, actor string, cmd Command, 
 		if err != nil {
 			return t, nil, err
 		}
-		was.state, was.reason, was.outcome, was.pause = t.state, t.reason, r.outcome, r.pauseMarkOf()
+		was.state, was.reason, was.outcome, was.finishedAt, was.pause = t.state, t.reason, r.outcome, r.finishedAt, r.pauseMarkOf()
 		a, events := e.recheckTask(r, t, m, fc, actor)
 		made = a
 		return t, events, nil
@@ -1114,6 +1117,7 @@ func (e *Engine) Recheck(ctx context.Context, runID, actor string, cmd Command, 
 			r.outcome = was.outcome
 			r.markRun()
 		}
+		r.finishedAt = was.finishedAt
 		r.restorePause(was.pause)
 		r.markTask(t)
 		r.ready()
