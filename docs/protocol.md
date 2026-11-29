@@ -2936,7 +2936,9 @@ second ask while its start is under way waits for that start and answers
 the same shell. It ends with its owner, at the server's stop and at its
 own exit, as a closed terminal ends: the shell is hung up (SIGHUP to its
 group, sent only while its first process is not yet reaped) and passes
-the hang-up to its jobs; then it is stopped as a session is. A job that
+the hang-up to its jobs; then it is stopped as a session is. At the
+server's stop, a shell still running when the stop's deadline passes is
+sent SIGKILL then, before the stop returns. A job that
 ignores the hang-up (`nohup`, `disown`), one that left the terminal's
 session, and the jobs of a shell that passes no hang-up on, go on as they
 would from any terminal. A start that completes once the server's stop

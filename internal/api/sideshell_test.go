@@ -840,3 +840,153 @@ func TestNothingASideShellPrintsIsRecorded(t *testing.T) {
 		t.Fatal("the owner's notification is in none of the server's files: the look looks nowhere")
 	}
 }
+
+// stubbornShell makes the side shell a program that ignores the hang-up
+// and SIGTERM: only a SIGKILL ends it.
+func stubbornShell(t *testing.T, e *testEnv) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "stubborn-shell")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\ntrap '' HUP TERM\nwhile :; do sleep 1; done\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.shells.argv = func() []string { return []string{p} }
+}
+
+// shellPID is id's running shell's first process, ended by its pid when
+// the test is over unless it has gone.
+func (e *testEnv) shellPID(t *testing.T, id string) int {
+	t.Helper()
+	e.srv.shells.mu.Lock()
+	sh := e.srv.shells.by[id]
+	e.srv.shells.mu.Unlock()
+	if sh == nil {
+		t.Fatal("no shell running")
+	}
+	endJobAtCleanup(t, sh.pid)
+	return sh.pid
+}
+
+// The server's stop whose deadline comes before the hang-up's wait ends a
+// shell that ignores the hang-up and SIGTERM: by the time the stop has
+// returned, the shell has been sent its SIGKILL and reaped, and none is
+// left.
+func TestTheServersStopEndsAStubbornSideShellAtItsDeadline(t *testing.T) {
+	e := newTestEnv(t, nil)
+	stubbornShell(t, e)
+	id := e.createSession("cat")
+	e.startShell(t, id)
+	pid := e.shellPID(t, id)
+	ctx, cancel := context.WithTimeout(context.Background(), shellHangupWait/10)
+	defer cancel()
+	stopped := make(chan struct{})
+	go func() { e.srv.closeSideShells(ctx); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(shellHangupWait/10 + shellKillWait + testWait): // the stop's bound, and room for a loaded machine
+		t.Fatal("the stop did not return")
+	}
+	if !gone(pid) {
+		t.Fatal("the shell still runs once the server's stop has returned")
+	}
+	e.srv.shells.mu.Lock()
+	n := len(e.srv.shells.by)
+	e.srv.shells.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d shells left", n)
+	}
+}
+
+// refusedStart holds a start refused late (its owner ended as it started)
+// where it begins to end what it made: it returns that shell, and lets
+// the end go on when release is closed.
+func refusedStart(t *testing.T, e *testEnv) (sh *sideShell, ask <-chan [2]any, release chan struct{}) {
+	t.Helper()
+	id := e.createSession("cat")
+	h := holdStarts(e)
+	at := make(chan *sideShell, 1)
+	release = make(chan struct{})
+	e.srv.shells.refused = func(sh *sideShell) {
+		at <- sh
+		<-release
+	}
+	ask = e.askShell(id)
+	h.reached(t)
+	d, _ := e.srv.registry.Get(id)
+	if err := d.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	close(h.release)
+	select {
+	case sh = <-at:
+	case <-time.After(testWait):
+		t.Fatal("the start was not refused")
+	}
+	endJobAtCleanup(t, sh.pid)
+	return sh, ask, release
+}
+
+// The server's stop that comes while a start refused late is ending what
+// it made finds that start and waits for it: it returns with nothing left.
+func TestTheServersStopWaitsForARefusedStartsEnd(t *testing.T) {
+	e := newTestEnv(t, nil)
+	shellStub(t, e)
+	sh, ask, release := refusedStart(t, e)
+	found := make(chan int, 1)
+	e.srv.shells.closing = func(starts, shells int) { found <- starts }
+	ctx, cancel := context.WithTimeout(context.Background(), testWait)
+	defer cancel()
+	stopped := make(chan struct{})
+	go func() { e.srv.closeSideShells(ctx); close(stopped) }()
+	if n := <-found; n != 1 {
+		t.Fatalf("the stop found %d starts, want the one ending what it made", n)
+	}
+	close(release)
+	select {
+	case <-stopped:
+	case <-time.After(testWait + shellKillWait):
+		t.Fatal("the stop did not return")
+	}
+	if !gone(sh.pid) {
+		t.Fatal("the refused start's shell still runs once the stop has returned")
+	}
+	if code, body := shellAnswerOf(t, ask); code != http.StatusConflict || !strings.Contains(body, "session_ended") {
+		t.Fatalf("the refused start: %d %s", code, body)
+	}
+	e.srv.shells.mu.Lock()
+	n, m := len(e.srv.shells.by), len(e.srv.shells.starting)
+	e.srv.shells.mu.Unlock()
+	if n != 0 || m != 0 {
+		t.Fatalf("left: %d shells, %d starts", n, m)
+	}
+}
+
+// With its deadline shorter than that end's hold, the stop has the
+// refused start's shell, one that ignores the hang-up and SIGTERM, sent
+// its SIGKILL as soon as the end goes on, and returns with it gone.
+func TestTheServersDeadlineEndsARefusedStartsStubbornShell(t *testing.T) {
+	e := newTestEnv(t, nil)
+	stubbornShell(t, e)
+	sh, ask, release := refusedStart(t, e)
+	found := make(chan int, 1)
+	e.srv.shells.closing = func(starts, shells int) { found <- starts }
+	ctx, cancel := context.WithTimeout(context.Background(), shellHangupWait/10)
+	defer cancel()
+	stopped := make(chan struct{})
+	go func() { e.srv.closeSideShells(ctx); close(stopped) }()
+	if n := <-found; n != 1 {
+		t.Fatalf("the stop found %d starts, want the one ending what it made", n)
+	}
+	<-ctx.Done()
+	close(release)
+	select {
+	case <-stopped:
+	case <-time.After(shellHangupWait/10 + shellKillWait + testWait):
+		t.Fatal("the stop did not return")
+	}
+	if !gone(sh.pid) {
+		t.Fatal("the refused start's shell still runs once the stop has returned")
+	}
+	if code, _ := shellAnswerOf(t, ask); code != http.StatusConflict {
+		t.Fatalf("the refused start: %d", code)
+	}
+}
