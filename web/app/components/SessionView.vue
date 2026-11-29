@@ -25,7 +25,7 @@ import { ApiError } from '~/composables/useApi'
 import { READ_SAID, stripRunOf } from '~/utils/memberStrip'
 import type { TabsState } from '~/utils/editorTabs'
 import { recordWithin } from '~/utils/lastLaunch'
-import { OVERLAY_SELECTOR } from '~/composables/useOverlaid'
+import { overlayShown } from '~/composables/useOverlaid'
 
 /**
  * A session's whole view (UX3 R72): its header, its terminal or chat, its editor and its inspector, as the session's page draws it and as
@@ -926,8 +926,9 @@ async function focusAgent() {
 /** Ctrl+` (by the key's place, as VS Code reads it): the Shell, the cursor in it; from the shell, back to the agent. Nothing where no Shell is. */
 function onShellKey(e: KeyboardEvent) {
   if (e.code !== 'Backquote' || !e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing) return
-  // A dialog, a menu or a list of choices open (the page's keys' own rule, useOverlaid): its keys are its own, this one too.
-  if (!shellOffered.value || document.querySelector(OVERLAY_SELECTOR)) return
+  // A dialog, a menu or a list of choices open (the page's keys' own rule, useOverlaid): its keys are its own, this one too. One
+  // kept in the page hidden, as an editor keeps its closed list of suggestions, is not open (overlayShown).
+  if (!shellOffered.value || overlayShown()) return
   e.preventDefault()
   e.stopPropagation()
   if (e.repeat) return

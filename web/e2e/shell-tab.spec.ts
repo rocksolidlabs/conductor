@@ -382,6 +382,30 @@ test("Ctrl+` from the shell brings the agent back when it is folded away, on a p
   await expect(agentKeys(page)).toBeFocused()
 })
 
+test("Ctrl+` opens the Shell after an editor's list of suggestions was shown and closed", async ({ page, api, state }) => {
+  const s = await launch(api, state.root, 'e2e shell suggest', 'shell-suggest')
+  const file = join(s.cwd, 'orders.go')
+  await page.goto(`/sessions/${s.id}`)
+  await connected(page)
+  await showView(page, 'explorer')
+  await page.locator(`[data-files-mode] [data-file-node="${file}"]`).click()
+  const lines = area(page).locator('.monaco-editor .view-lines')
+  await expect(lines).toContainText('package api', { timeout: 30_000 })
+  await lines.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('pa')
+  await page.keyboard.press('Control+Space')
+  // The editor's list of suggestions shown, then closed: the editor keeps it in the page, hidden, for the next time.
+  const suggest = area(page).locator('.monaco-editor .suggest-widget')
+  await expect(suggest).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(suggest).toBeHidden()
+  await expect.poll(() => suggest.locator('[role="listbox"]').count(), { message: 'the closed list is still in the page: what the key must not take for an open one' }).toBeGreaterThan(0)
+  await page.keyboard.press('Control+Backquote')
+  await expect(shellTab(page)).toHaveAttribute('data-editor-shell-active', '')
+  await shellReady(page)
+})
+
 test("Ctrl+` while a file's save dialog is open does nothing, and Save saves that file's edits", async ({ page, api, state }) => {
   const s = await launch(api, state.root, 'e2e shell save', 'shell-save')
   const file = join(s.cwd, 'orders.go')
