@@ -58,3 +58,37 @@ func TestAMembersPromptAfterTextInItsBoxIsTypedAndNotEntered(t *testing.T) {
 		t.Fatalf("typed again: %q", got)
 	}
 }
+
+// TestAMembersRefusedConfirmingEnterSaysSoAndHolds: the member's prompt
+// typed at its box's start and entered; its agent, one that reports taking
+// a prompt, does not, and by the time the Enter is to be pressed again the
+// box shows the prompt after a "/": the confirming Enter is left out, the
+// run's log says the text stood before it, once, the member keeps that
+// reason, and its session holds its turn for a person.
+func TestAMembersRefusedConfirmingEnterSaysSoAndHolds(t *testing.T) {
+	e, fl, _, _ := boxEngine(t, func(p *sessiontest.FakeProc, l *session.Local, sub *session.Subscription) {
+		drawn(t, p, l, claudeBox(placeholder, 3, false), "Try")
+	})
+	fl.echoWait, fl.confirm, fl.confirmWait = 30*time.Second, true, 5*time.Second
+	run, err := e.Launch(t.Context(), testCrew(immediate("lead", "Plan it.")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, p := fl.member("lead")
+	text := readWrite(t, p)
+	drawn(t, p, l, claudeBox(text, 3+len([]rune(text)), false), "Plan it.")
+	if got := readWrite(t, p); got != "\r" {
+		t.Fatalf("the Enter: %q", got)
+	}
+	drawn(t, p, l, claudeBox("/"+text, 4+len([]rune(text)), false), " /")
+	waitLogged(t, e, run.ID, TextBeforeWords("lead"), 1, 30*time.Second)
+	if st := memberState(t, e, run.ID, "lead"); !st.TextBefore {
+		t.Fatalf("the member: %+v", st)
+	}
+	if !l.EditHeld() {
+		t.Fatal("the session's turn is not held for the person's edit")
+	}
+	if got := typed(p); len(got) != 0 {
+		t.Fatalf("written after the refusal: %q", got)
+	}
+}

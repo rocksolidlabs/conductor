@@ -2080,9 +2080,10 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 			// prompted then (BeforeEnter), never before: a done before
 			// its Enter starts nothing.
 			r.note(session.ActivityStatus, "%s's prompt waits for %s to take its input: it is entered once it has", name, name)
-		case !res.Entered && res.TextBefore:
-			// Typed after text that stood in the member's prompt box: never
-			// entered with it, and never typed again.
+		case res.TextBefore:
+			// Typed after text that stood in the member's prompt box (its
+			// first Enter left out, or its confirming one): never entered
+			// with it, and never typed again.
 			m.markPrompted()
 			m.state.TextBefore = true
 			r.note(session.ActivityError, "%s", TextBeforeWords(name))
