@@ -319,8 +319,11 @@ func TestMemberChecksBeforeStopping(t *testing.T) {
 }
 
 // A person's keys at the member's prompt before the move: the move is
-// refused, the same terminal runs on, its prompt typed there once, the
-// run's log saying why.
+// refused, the same terminal runs on, the run's log saying why. The
+// person's "x" stands in the member's prompt box, so its prompt waits,
+// the run's log saying the box holds text (#1142), nothing typed after
+// the "x"; once the person deletes it and the box is drawn empty, the
+// prompt is typed and entered there alone, once.
 func TestMemberRefusedMoveStaysInItsTerminal(t *testing.T) {
 	dir := newRepo(t)
 	e, fl, _ := chatEngine(t, newScreens())
@@ -351,8 +354,22 @@ func TestMemberRefusedMoveStaysInItsTerminal(t *testing.T) {
 	if got := readWrite(t, p); got != "x" {
 		t.Fatalf("the person's key: %q", got)
 	}
+	_ = p.Print(claudePromptFrame + claudeRule + "\r\n❯ x\r\n" + claudeRule + "\r\n  ? for shortcuts")
 	close(release)
 	waitLogged(t, e, run.ID, "lead (task build, attempt 1): in its terminal: "+typedFirstWords, 1, 10*time.Second)
+	waitLogged(t, e, run.ID, boxLine, 1, 10*time.Second)
+	select {
+	case b := <-p.Input:
+		t.Fatalf("written while the box holds the person's key: %q", b)
+	default:
+	}
+	if err := local.Input(control(t, local), []byte("\x7f")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readWrite(t, p); got != "\x7f" {
+		t.Fatalf("the person's Backspace: %q", got)
+	}
+	drawClaudePrompt(name, p, local)
 	if got := waitTyped(t, p, 10*time.Second); got != taskLine(c.Tasks[0], 1)+"\r" {
 		t.Fatalf("typed %q", got)
 	}
