@@ -1825,7 +1825,7 @@ func (e *Engine) pump(r *run) {
 		// A Check again's verification, whatever the pause.
 		e.startRechecks(r)
 	}
-	if !r.managed || r.stopping || r.paused || r.prereq != prereqPassed || r.ctx.Err() != nil {
+	if !r.managed || r.holdsStarts() || r.paused || r.prereq != prereqPassed || r.ctx.Err() != nil {
 		// Nothing is dispatched until the prerequisites passed, whatever
 		// pumps the run meanwhile (steps.go).
 		return
@@ -3260,6 +3260,9 @@ func (e *Engine) RetryTask(ctx context.Context, runID, taskID string) error {
 		}
 		if refused = e.pastDeadline(r, TaskRetry); refused != nil {
 			return tx{} // past the run's deadline: no attempt starts
+		}
+		if refused = r.endingRefusal(TaskRetry); refused != nil {
+			return tx{} // a Stop ends what runs of it: nothing starts
 		}
 		if refused = r.retryNeedsRoom(t, "retry"); refused != nil {
 			return tx{}

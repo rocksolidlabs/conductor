@@ -1790,7 +1790,7 @@ func (e *Engine) startPrerequisites(r *run) {
 	if r.prereqs > 0 || r.prereq != prereqPending {
 		return
 	}
-	if r.stopping || r.ctx.Err() != nil || r.outcome != "" {
+	if r.holdsStarts() || r.ctx.Err() != nil || r.outcome != "" {
 		r.prereq = prereqInterrupted
 		return
 	}

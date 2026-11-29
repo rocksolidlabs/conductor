@@ -394,7 +394,7 @@ func (e *Engine) markContinuing(runID, label string) (*run, string, error) {
 		return nil, "", ErrRunUnsettled
 	case !old.managed:
 		return nil, "", fmt.Errorf("%w: a legacy run is resumed, not continued", ErrTaskState)
-	case old.stopping && !old.stopDone:
+	case old.stopping && !old.stopDone, old.ending != nil:
 		return nil, "", ErrRunStopped
 	case old.stoppedAt == nil && old.outcome == "":
 		return nil, "", ErrRunRunning

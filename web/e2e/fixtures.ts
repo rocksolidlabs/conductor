@@ -47,6 +47,8 @@ export interface Run {
   /** The run's trees being ended (their services stopped, their cleanup run), EN1. */
   cleaning?: number
   outcome?: string
+  /** When its outcome was set: its end, absent while it has none. */
+  finishedAt?: string
   tasks?: RunTask[]
   /** The crew's people as launched (HM1): never started; absent for a crew without. */
   people?: Array<{ name: string; responsibilities?: string[]; note?: string }>
