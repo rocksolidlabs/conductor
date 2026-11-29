@@ -21,7 +21,8 @@ func TestRecheckTakenIsTheCommandsRule(t *testing.T) {
 	mark := filepath.Join(t.TempDir(), "passes")
 	build := work("build", "lead")
 	build.Checks = []Check{markedCheck("test", mark)}
-	run := launchManaged(t, e, repoCrew(dir, build))
+	// docs runs on beside build, so the run runs until it is stopped.
+	run := launchManaged(t, e, repoCrew(dir, build, work("docs", "writer")))
 	failed := spend(t, e, run.ID, "build", "built.txt")
 	c3 := failed.Attempt.Result
 	ctx := context.Background()

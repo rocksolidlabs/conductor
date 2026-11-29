@@ -342,7 +342,8 @@ func TestRecheckAfterAFailureBeforeTheChecks(t *testing.T) {
 func TestRecheckRefusesATaskThatDidNotFailInItsVerification(t *testing.T) {
 	dir := newRepo(t)
 	e, fl, l := managedEngine(t)
-	run := launchManaged(t, e, repoCrew(dir, work("build", "lead"), review("review", "critic", "build")))
+	// docs runs on beside build, so the run runs until it is stopped.
+	run := launchManaged(t, e, repoCrew(dir, work("build", "lead"), review("review", "critic", "build"), work("docs", "writer")))
 	running := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
 	if rc, err := recheck(e, run.ID, "r0", "build", 1, ""); !errors.Is(err, ErrTaskState) || rc.Refusal != RefusalTaskState || !strings.Contains(err.Error(), "it is running") {
 		t.Fatalf("a running task: %+v %v", rc, err)
