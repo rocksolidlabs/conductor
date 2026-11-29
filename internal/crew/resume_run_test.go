@@ -19,6 +19,11 @@ func stopRun(t *testing.T, e *Engine, runID string) {
 		t.Fatal(err)
 	}
 	got, _ := e.Get(runID)
+	if got.Managed != nil && got.Outcome != "" && got.StoppedAt == nil && got.State == RunFinished {
+		// A managed run finished by its outcome stays finished: its Stop
+		// ends what still runs of it and records no stop.
+		return
+	}
 	if got.StoppedAt == nil || got.State != RunStopped {
 		t.Fatalf("not stopped: %+v", got)
 	}
