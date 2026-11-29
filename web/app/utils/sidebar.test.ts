@@ -424,8 +424,9 @@ describe('sidebarModel: Finished apart from Working (UX1 PR-14)', () => {
     expect(m.counts.working).toBe(4)
   })
 
-  it('places a run of finished members in Finished, its capsule finished too', () => {
-    const r1 = run({ members: [member('a'), member('b')] })
+  it('places a run that has ended with finished members in Finished, its capsule finished too', () => {
+    // A managed run finished by its outcome, its members' sessions kept for a look, each finished its turn.
+    const r1 = run({ members: [member('a'), member('b')], managed: { revision: 4 }, outcome: 'succeeded', state: 'finished' })
     const m = sidebarModel([done('a', 5, crew('r1', 'a')), done('b', 6, crew('r1', 'b'))], (id) => (id === 'r1' ? r1 : undefined))
     expect(ids(m.finished)).toEqual(['r1[a,b]'])
     expect(m.working).toEqual([])
@@ -434,6 +435,38 @@ describe('sidebarModel: Finished apart from Working (UX1 PR-14)', () => {
     const mixed = sidebarModel([done('a', 5, crew('r1', 'a')), session({ id: 'b', ...crew('r1', 'b') })], (id) => (id === 'r1' ? r1 : undefined))
     expect(ids(mixed.working)).toEqual(['r1[b,a]'])
     expect(railModel(mixed, [], {}).items[0]!.status?.key).toBe('running')
+  })
+
+  // #1192: a run that has not ended is never in Finished, whatever its members do. Between two members' turns, the first's ended
+  // and the second not started (pending, no session listed), the run is Working; so is a run not ended whose every member has
+  // finished a turn. Each member's row keeps its own state, and a member that asks still puts the run in Needs you.
+  it('never places a run that has not ended in Finished: between two turns it is Working', () => {
+    const pending = { ...member('b'), start: { when: 'after' as const, member: 'a' }, status: 'pending' as const }
+    for (const way of [undefined, 'protocol'] as const) {
+      const first = done('a', 5, { ...crew('r1', 'a'), ...(way ? { way } : {}) })
+      const between = run({ members: [{ ...member('a'), sessionId: 'a' }, pending] })
+      const m = sidebarModel([first], (id) => (id === 'r1' ? between : undefined))
+      expect(m.finished, `${way ?? 'terminal'}: between two turns`).toEqual([])
+      expect(ids(m.working)).toEqual(['r1[a]'])
+      const block = m.working[0] as RunBlock
+      expect(block.state).toBe('working')
+      expect(block.members[0]!.state).toBe('finished')
+      expect(railModel(m, [], {}).items[0]!.status?.key).toBe('working')
+      expect(m.counts).toEqual({ needs: 0, finished: 0, working: 1, exited: 0 })
+      // The second member's turn ended too: the run has not ended, and stays in Working.
+      const both = run({ members: [{ ...member('a'), sessionId: 'a' }, { ...member('b'), sessionId: 'b' }] })
+      const after = sidebarModel([first, done('b', 7, { ...crew('r1', 'b'), ...(way ? { way } : {}) })], (id) => (id === 'r1' ? both : undefined))
+      expect(after.finished).toEqual([])
+      expect(ids(after.working)).toEqual(['r1[a,b]'])
+      // A member that asks puts the run in Needs you, as before.
+      const asks = sidebarModel([first, session({ id: 'b', attention: { state: 'needs_input', since: at(8) }, ...crew('r1', 'b') })], (id) => (id === 'r1' ? both : undefined))
+      expect(ids(asks.needs)).toEqual(['r1[b,a]'])
+    }
+    // A run the store does not hold is judged by its members alone.
+    expect(ids(sidebarModel([done('a', 5, crew('r9', 'a'))]).finished)).toEqual(['r9[a]'])
+    // A stopped run has ended: its finished members' block is in Finished.
+    const stopped = run({ members: [member('a')], stoppedAt: '2026-10-01T09:20:00Z', state: 'stopped' })
+    expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => stopped).finished)).toEqual(['r1[a]'])
   })
 
   it('lists the focus rows Finished before Working, none from a folded one', () => {
