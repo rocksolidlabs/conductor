@@ -1184,8 +1184,9 @@ a flag, or its session's start holds one beside its one `--session-id`.
   record of keys is wrong (an earlier prompt recalled with Up, a key that
   went somewhere Conductor did not know), the member's line is typed, and
   Conductor reads the agent's input box on the screen (its first row and
-  the rows under it down to a blank row or its rule; never a footer, a
-  menu or the conversation above): where the box, redrawn after the line
+  the rows under it, blank rows among them, down to the rule that closes
+  Claude Code's box or the footer under Codex's composer; never a footer,
+  a menu under the box or the conversation above): where the box, redrawn after the line
   went in, shows the line with anything but spaces before it, its Enter
   is left out, and its confirming Enter too. The line stays after that
   text, not sent; the run's log says, as an error, `typed <member>'s
@@ -1195,9 +1196,11 @@ a flag, or its session's start holds one beside its one `--session-id`.
   without its Enter); the member's session shows "A line was typed after
   text in the prompt box and not entered: edit it in the terminal and
   press Enter", and holds its turn until a person's Enter to the agent's prompt in its
-  terminal (no other key of theirs ends it, not Shift+Enter nor an Enter
-  that answers a dialog, so a handoff waiting for the member is never
-  typed into the line they are editing), then its next lines go. A Brakeman turn
+  terminal, or until its agent reports a turn begun (no other key of
+  theirs ends it, not Shift+Enter nor an Enter that answers a dialog the
+  session knows, so a handoff waiting for the member is never typed into
+  the line they are editing), then its next lines go. An agent that
+  reports no turns gets the person's Enter alone. A Brakeman turn
   that ends so says "its line was typed after text that stood in its
   prompt box and was not sent". This only ever withholds an Enter. It
   holds where the agent draws the line whole in its box within a second
