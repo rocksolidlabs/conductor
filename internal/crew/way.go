@@ -271,8 +271,11 @@ func (e *Engine) toChat(ctx context.Context, r *run, m *member, local *session.L
 // another screen is said once), asks the launcher for the move's starts
 // with the terminal still running (its checks refuse first), and moves:
 // fresh, a new conversation (Local.MoveFresh); else on the conversation
-// the launch resumed (Local.MoveResumed). It says in the run's log why a
-// member stays in its terminal. The caller holds no lock of the engine's.
+// the launch resumed (Local.MoveResumed). Before each look for the prompt
+// it asks whether the member keeps its terminal (Local.KeepsTerminal: a
+// person typed in it, or its box shows tracked input): then it stays there
+// at once, no move asked. It says in the run's log why a member stays in
+// its terminal. The caller holds no lock of the engine's.
 func (e *Engine) moveMember(ctx context.Context, r *run, m *member, local *session.Local, c ChatChecker, lines *heldLines, fresh bool) error {
 	e.mu.Lock()
 	label := memberLabel(m)
@@ -289,6 +292,14 @@ func (e *Engine) moveMember(ctx context.Context, r *run, m *member, local *sessi
 		// The positive sign alone: the agent's prompt by its shape, no
 		// question showing. A dialog's words being gone is never it.
 		for {
+			if local.KeepsTerminal() {
+				// A person's text was typed into it, or its box shows
+				// tracked input (a digit there is no prompt by its shape):
+				// it stays in its terminal at once, no move asked, and its
+				// prompt is typed there by the terminal's rule.
+				note(session.ActivityStatus, "%s: in its terminal: %s", label, typedFirstWords)
+				return nil
+			}
 			att := local.Info().Attention
 			if att.State == session.AttentionNeedsInput {
 				looks = 0
