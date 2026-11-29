@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -136,6 +137,41 @@ func TestMoveFreshRefusedAfterInput(t *testing.T) {
 			moveWaitFor(t, "the prompt with the text", s.AtPrompt)
 			refused(t, s, f, ts)
 		})
+	}
+	// Keys a dialog takes count at the agent's own prompt, where they change
+	// its text: a digit and a space, and Up recalling an earlier prompt, for
+	// a fresh member and a resumed one alike.
+	for _, resumes := range []bool{false, true} {
+		for how, keys := range map[string][]string{"a digit and a space": {"2", " "}, "Up": {"\x1b[A"}} {
+			t.Run(fmt.Sprintf("%s at the prompt, resumed %v", how, resumes), func(t *testing.T) {
+				s, p := memberSession(t, resumes)
+				f, ts := sessiontest.NewFakeProtocol(), &terminals{}
+				ts.cleanup(t)
+				draw(t, s, p, claudePromptRow(""))
+				moveWaitFor(t, "the prompt", s.AtPrompt)
+				sub, err := s.Attach("", RoleControl, "", 80, 24, newChanSink(false))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, k := range keys {
+					if err := s.Input(sub, []byte(k)); err != nil {
+						t.Fatal(err)
+					}
+					untilIdle(t, s)
+				}
+				move := s.MoveFresh
+				if resumes {
+					move = s.MoveResumed
+				}
+				var r *MoveRefusal
+				if err := move(memberStarts(f, ts)); !errors.As(err, &r) || r.Words != TypedFirstWords {
+					t.Fatalf("move = %v, want refused: %s", err, TypedFirstWords)
+				}
+				if s.Way() != WayTerminal || len(f.Calls()) != 0 || len(ts.started()) != 0 {
+					t.Fatalf("a refused move started something: way %s, calls %v, terminals %v", s.Way(), f.Calls(), ts.started())
+				}
+			})
+		}
 	}
 	t.Run("a dialog's keys that began a turn", func(t *testing.T) {
 		// A digit and Enter typed while the agent loads mark nothing as
