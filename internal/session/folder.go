@@ -158,6 +158,28 @@ func (f *Folder) Lstat(rel string) (os.FileInfo, error) { return f.root.Lstat(re
 // (pty.Spec.DirFile).
 func (f *Folder) Dir() (*os.File, error) { return f.root.Open(".") }
 
+// Copy opens the folder again as a Folder of its own, through the root it
+// holds and never through its path: what another process started in the
+// same folder takes (an agent's side shell). The caller closes it.
+func (f *Folder) Copy() (*Folder, error) {
+	r, err := f.root.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	return newFolder(f.path, r)
+}
+
+// FolderCopy is the session's folder opened again through the folder the
+// session holds (Folder.Copy), for a process of the operator's own beside
+// the session (the api's side shell); an error once the session has left
+// the server (Retire closed it) or when it has none.
+func (s *Local) FolderCopy() (*Folder, error) {
+	if s.folder == nil {
+		return nil, errFolderGone
+	}
+	return s.folder.Copy()
+}
+
 // FolderDir opens the session's folder as it was opened at its start (its
 // working directory, Options.Folder), wherever its path leads now: what a
 // read of the folder after the session's end must go through (the session

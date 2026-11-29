@@ -8,7 +8,24 @@
  * split with the terminal is a fraction of the column, kept per browser.
  * Pure: the page keeps the state, this moves it.
  */
-export type TabKind = 'file' | 'url' | 'diff'
+export type TabKind = 'file' | 'url' | 'diff' | 'shell'
+
+/**
+ * The Shell tab (#1188): the operator's own shell in the agent's folder, the first tab of the editor on an agent's page that offers one.
+ * It is never closed by a tab's close (its ×, Ctrl+W, a tab's menu, the palette's), never counted with the files and never unsaved; it
+ * goes only with the whole area (the strip's Close all) or when the page offers no shell any more (the session ended).
+ */
+export const SHELL_TAB_ID = 'shell'
+export function shellTab(shown = false): EditorTab {
+  return { id: SHELL_TAB_ID, kind: 'shell', path: '', title: 'Shell', ...(shown ? { shown: true } : {}) }
+}
+export function isShellTab(t: Pick<EditorTab, 'id'> | null | undefined): boolean {
+  return t?.id === SHELL_TAB_ID
+}
+/** The tabs that are files, links and diffs: what "N files open" counts and what a close may close. */
+export function fileTabs(state: TabsState): EditorTab[] {
+  return state.tabs.filter((t) => !isShellTab(t))
+}
 
 export interface EditorTab {
   /** `file:<path>` or `url:<url>`: one tab per thing open. */
@@ -30,6 +47,11 @@ export interface EditorTab {
   preview?: boolean
   /** The tab's preview takes the focus once it shows (Preview plan, #432); cleared as it is taken. */
   takeFocus?: boolean
+  /**
+   * The Shell tab has been in front in this editor's life (#1188): the last file's close then leaves the editor on it. One never shown
+   * goes with the last file, so that an editor opened for a file closes with it as it always has.
+   */
+  shown?: boolean
 }
 
 export interface TabsState {
@@ -95,15 +117,52 @@ export function takeFocus(state: TabsState, id: string): TabsState {
 
 export function activateTab(state: TabsState, id: string): TabsState {
   if (!state.tabs.some((t) => t.id === id)) return state
-  return { ...state, active: id, folded: false }
+  return shownIfShell({ ...state, active: id, folded: false })
 }
 
-/** Closes a tab; the one after it (else before it) takes its place. */
+/** The Shell tab in front is marked shown (#1188). */
+function shownIfShell(state: TabsState): TabsState {
+  if (state.active !== SHELL_TAB_ID || state.tabs.find(isShellTab)?.shown) return state
+  return { ...state, tabs: state.tabs.map((t) => (isShellTab(t) ? { ...t, shown: true } : t)) }
+}
+
+/**
+ * The editor on the Shell tab (#1188, the Shell button and Ctrl+`): the tab first in the strip, made if the editor had none (the editor
+ * opening with it alone when nothing was open), in front, the editor unfolded. The terminal's collapse stays as it was.
+ */
+export function openShell(state: TabsState): TabsState {
+  const tabs = state.tabs.some(isShellTab) ? state.tabs : [shellTab(), ...state.tabs]
+  return shownIfShell({ ...state, tabs, active: SHELL_TAB_ID, folded: false })
+}
+
+/**
+ * The Shell tab as the page offers it (#1188): first in a strip that holds anything while the page offers a shell, so that an editor
+ * opened for a file has it too; gone, and an editor that held it alone gone with it, once the page offers none (the session ended).
+ * Never makes an editor of an empty strip: the editor opens only when asked.
+ */
+export function withShell(state: TabsState, offered: boolean): TabsState {
+  const at = state.tabs.findIndex(isShellTab)
+  const has = at >= 0
+  if (offered) {
+    if (at === 0 || !state.tabs.length) return state
+    // First, wherever a merge of kept tabs put it.
+    return { ...state, tabs: [has ? state.tabs[at]! : shellTab(), ...state.tabs.filter((t) => !isShellTab(t))] }
+  }
+  if (!has) return state
+  const tabs = state.tabs.filter((t) => !isShellTab(t))
+  if (!tabs.length) return emptyTabs()
+  return { ...state, tabs, active: state.active === SHELL_TAB_ID ? tabs[0]!.id : state.active }
+}
+
+/** Closes a tab; the one after it (else before it) takes its place. The Shell tab is not closed this way (#1188). */
 export function closeTab(state: TabsState, id: string): TabsState {
+  if (id === SHELL_TAB_ID) return state
   const i = state.tabs.findIndex((t) => t.id === id)
   if (i < 0) return state
   const tabs = state.tabs.filter((t) => t.id !== id)
-  // The last tab's close empties the area: unfolded, and the terminal's collapse gone with it (#432).
+  // The last tab's close empties the area: unfolded, and the terminal's collapse gone with it (#432). The last file's close leaves the
+  // Shell tab alone in front when it has been shown (#1188), and takes it with it when it never was.
+  if (tabs.length === 1 && isShellTab(tabs[0]) && !tabs[0]!.shown) return emptyTabs()
   if (!tabs.length) return emptyTabs()
   let active = state.active
   if (active === id) active = tabs[Math.min(i, tabs.length - 1)]?.id ?? null
@@ -119,7 +178,7 @@ export function cycleTab(state: TabsState, step: 1 | -1 = 1): TabsState {
   if (state.tabs.length < 2) return state
   const i = state.tabs.findIndex((t) => t.id === state.active)
   const next = state.tabs[(i + step + state.tabs.length) % state.tabs.length]!
-  return { ...state, active: next.id, folded: false }
+  return shownIfShell({ ...state, active: next.id, folded: false })
 }
 
 /** Folds the editor to its strip, or back (T); the terminal's collapse goes with it, the terminal taking the column. */
@@ -224,20 +283,33 @@ export function refusedWords(message: string): { title: string; words: string; i
   return { icon: 'i-lucide-lock', title: 'Files are for controllers on this session', words: 'This link is view only. Ask for control, or for a controller to open it.' }
 }
 
+/**
+ * The tab the close dialog's Save saves (#1188): the one unsaved tab it asked about, captured as it opened, and only while that tab is
+ * the one in front, whose editor holds its text; else none, and Save saves and closes nothing (the dialog stays). Never the tab in front
+ * as such: a key that brought another tab forward under the dialog made Save save that one and close the file, its edits lost.
+ */
+export function closingSaveTarget(asked: { target?: string } | null, activeId: string | null): string | null {
+  return asked?.target && asked.target === activeId ? asked.target : null
+}
+
 /** What a tab's menu closes (#330), as VS Code's: the others, those to the right, those to the left, or all. */
 export type CloseScope = 'others' | 'right' | 'left' | 'all'
 
-/** The ids `scope` closes from the tab `id`, in strip order; a tab the strip does not hold closes nothing but `all`. */
+/**
+ * The ids `scope` closes from the tab `id`, in strip order; a tab the strip does not hold closes nothing but `all`. The Shell tab is
+ * never among them (#1188).
+ */
 export function tabsToClose(state: TabsState, id: string, scope: CloseScope): string[] {
-  if (scope === 'all') return state.tabs.map((t) => t.id)
+  const ids = (tabs: EditorTab[]) => tabs.filter((t) => !isShellTab(t)).map((t) => t.id)
+  if (scope === 'all') return ids(state.tabs)
   const i = state.tabs.findIndex((t) => t.id === id)
   if (i < 0) return []
   switch (scope) {
     case 'others':
-      return state.tabs.filter((t) => t.id !== id).map((t) => t.id)
+      return ids(state.tabs.filter((t) => t.id !== id))
     case 'right':
-      return state.tabs.slice(i + 1).map((t) => t.id)
+      return ids(state.tabs.slice(i + 1))
     case 'left':
-      return state.tabs.slice(0, i).map((t) => t.id)
+      return ids(state.tabs.slice(0, i))
   }
 }

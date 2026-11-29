@@ -438,6 +438,16 @@ Several files are tabs (Ctrl+Tab and Ctrl+Shift+Tab switch, Ctrl+W or ×
 closes, the strip's × closes all, and a tab's menu (right-click, or Shift+F10
 or the Menu key on the tab) closes the others, those to the right or the left, or all, as
 VS Code's does; closing the last takes the editor away).
+On an agent's page the editor's first tab is **Shell**: your own shell, in
+the agent's folder (a crew member's own worktree), the shell your account
+uses. The **Shell** button beside Files (More's on a phone), or **Ctrl+`**
+anywhere on the page but in an open dialog or menu, opens the editor on it
+with the cursor in the shell once it takes keys; Ctrl+` from the shell
+puts the cursor back in the agent, bringing it back first if it is folded
+away. It has no close, keeps going behind a
+file's tab, a fold or another page, and ends with the session or at
+`exit` (**Start again** starts a new one). The editor does not open by
+itself; a share link's page and an ended or hosted session have no Shell.
 **T** (Alt+T while typing in the terminal) folds the editor to its tab strip
 and brings it back. The header shows the breadcrumb, the position, copy
 path and open raw; for a Markdown file, **Preview** (Alt+P) shows it
@@ -771,7 +781,8 @@ types a line into a running session; **Answer all** at the top of Needs
 you answers the same question asked by several sessions in one go; **Stop
 every session that is done** and **Clear the new-event badges** sit under
 **>**. On a session page **S** shares it and **X** asks to stop it
-(**Alt+X** in its terminal); **G S** opens Settings in the desktop app
+(**Alt+X** in its terminal), and **Ctrl+`** opens its Shell tab, or from
+the shell goes back to the agent; **G S** opens Settings in the desktop app
 (**Alt+,**). A link can name a view: `?tab=files|chat|activity|people`
 on a session page, `?view=grid|graph|timeline|tasks` on a run page (`&task=`
 names the task shown),
@@ -2690,8 +2701,11 @@ first, then give that directory as `--data-dir` to `conductor export` or
 Built-in entries, one for each agent with a hook adapter (see
 [Events and hooks](#events-and-hooks)): `claude`, `codex`, `agy`, `copilot`,
 `cursor` (runs `cursor-agent`), `opencode`, `pi`, `omp`, `aider`, `goose`,
-`amp` and `dsh`, then `shell` (`/bin/bash -l`, which takes no extra
-arguments). Add your own or override an entry by ID:
+`amp` and `dsh`, then `shell` (the account's own shell as a login shell,
+chosen as each session starts: `SHELL`, else the system's record of the
+account, else `/bin/bash -l`; it takes no extra arguments). Add your own or
+override an entry by ID (an override of `shell` starts exactly its own
+command):
 
 **Identity.** The catalog lists each agent as available when a program of
 its command's name is on the server's `PATH`; a name proves little (`goose`
@@ -2829,6 +2843,15 @@ that matches neither an empty id nor one that begins with a dash.
   operator you trust: `rendezvous.enabled: false` (Settings → Switchyard in
   the desktop app) keeps sessions off it, and `conductor switchyard` on a
   machine of your own keeps that trust in-house.
+- The Shell tab beside an agent is a shell of the server user's own, in the
+  agent's folder (on Linux the folder the agent's session holds open;
+  elsewhere by its path, checked as the shell starts): the workbench
+  token's alone. A share link of any role, a run's link, a host or an
+  agent never reaches it or learns that it runs. It ends with the agent's
+  session, at the server's stop and at `exit`, as a closed terminal ends:
+  its jobs get the hang-up, and one that ignores it (`nohup`, `disown`)
+  goes on. The shell keeps its own history file as any terminal of yours
+  does; Conductor records nothing of what is typed or printed in it.
 - Editing the catalog is as powerful as the server user. An admin can add or
   replace any agent, built-in and configured ones included, with any argv and
   env, and it runs as the user running `conductor serve`; `disableDefaults` or

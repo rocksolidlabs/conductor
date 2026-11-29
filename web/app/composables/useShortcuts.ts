@@ -135,6 +135,9 @@ export const EDITOR_SHORTCUTS: ShortcutGroup = {
   ],
 }
 
+/** Ctrl+` (#1188): the editor on the Shell tab, the cursor in the shell; from the shell, the cursor back in the agent. */
+export const SHELL_SHORTCUT: ShortcutRow = { keys: ['ctrl', '`'], label: 'The Shell tab, the cursor in the shell; from the shell, back to the agent', terminal: ['ctrl', '`'] }
+
 /** The session page's keys (#303): its own, then the editor's; registered by the session page. */
 export const SESSION_SHORTCUTS: ShortcutGroup = {
   title: 'The session page',
@@ -142,6 +145,8 @@ export const SESSION_SHORTCUTS: ShortcutGroup = {
     { keys: ['S'], label: 'Share this session' },
     { keys: ['X'], label: 'Stop this session: the palette asks; Enter stops, Escape cancels', terminal: ['alt', 'X'] },
     { keys: ['alt', 'Q'], label: "Back to the crew, on a crew member's page", terminal: ['alt', 'Q'] },
+    // The Shell tab (#1188): the same key in the agent's terminal, in the editor and in the shell, which it leaves for the agent's.
+    SHELL_SHORTCUT,
     ...EDITOR_SHORTCUTS.rows,
   ],
 }

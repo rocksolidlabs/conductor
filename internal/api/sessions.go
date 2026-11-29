@@ -222,7 +222,8 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		s.log.Warn("session start failed", "agent", req.AgentID, "err", fmt.Sprintf("no Runtime of this server is %q", req.where))
 		return nil, newAPIError(http.StatusBadGateway, "start_failed", "could not start the agent process")
 	}
-	agent, ok := s.Catalog().Get(req.AgentID)
+	cat := s.Catalog()
+	agent, ok := cat.Get(req.AgentID)
 	if !ok {
 		if req.agentSHA256 != "" {
 			// An attempt whose approved agent was deleted or hidden since:
@@ -245,6 +246,10 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	if req.agentSHA256 != "" && agentSelection(agent, yolo).SHA256 != req.agentSHA256 {
 		return nil, newAPIError(http.StatusConflict, agentChangedCode, "the agent "+agent.ID+"'s catalog entry is not the one its run's launch took")
 	}
+	// The built-in Shell agent starts the account's shell as it is now
+	// (catalog.AtLaunch); judged after the approved selection, which is
+	// the catalog's entry.
+	agent = cat.AtLaunch(agent)
 	if len(req.Args) > 0 && !agent.AllowArgs && !req.conductorArgs {
 		return nil, newAPIError(http.StatusBadRequest, "args_not_allowed", "this agent does not accept extra arguments")
 	}
@@ -592,7 +597,14 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	if req.spawned != nil {
 		req.spawned(local)
 	}
+	if where != ext.WhereNative {
+		// Its side shell would run where it runs: none is offered
+		// (sideshell.go). Kept before it is listed, so no ask finds it
+		// listed and not yet marked.
+		s.shells.elsewhere.Store(id, struct{}{})
+	}
 	if err := s.registry.AddReserved(local, req.reservation); err != nil {
+		s.shells.elsewhere.Delete(id)
 		unlisted = local
 		s.abandon(rc)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
