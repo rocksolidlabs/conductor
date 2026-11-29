@@ -60,7 +60,9 @@ import (
 //
 // Nothing typed is never held, whatever the agent draws: no agent, built-in
 // or custom, waits for good on an untouched session. An agent with no
-// prompt shape is never held, and its keys are not followed.
+// prompt shape is never held, and its keys are not followed. A terminal
+// started again (a crew member's chat that did not start, a session moved
+// back to its terminal) begins with the model empty.
 //
 // Known limits: a typed text that the agent's own placeholder happens to
 // begin with holds until it is sent or deleted; edited text ended with
@@ -141,6 +143,16 @@ func (b *inputBox) state() boxState {
 // reset empties the model; the caller holds mu.
 func (b *inputBox) reset() {
 	b.typed, b.edited, b.entered, b.released = nil, false, false, false
+}
+
+// renew empties the model for a terminal started again (renewTerminalLocked):
+// its agent is a new process, and no key written to the one before is in
+// its box.
+func (b *inputBox) renew() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.reset()
+	b.paste = false
 }
 
 // forget empties the model, unless a key changed it since the reading

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -538,4 +539,47 @@ func TestAStartupAnswerTypedInTheTerminalIsNotTextInTheBox(t *testing.T) {
 	if st := s.box.state(); st.typed != "x" {
 		t.Fatalf("a letter at the dialog: %+v", st)
 	}
+}
+
+// TestATerminalStartedAgainBeginsWithAnEmptyBox: a crew member that runs
+// as a chat, a "T" typed in its terminal while its trust question shows
+// (no text that keeps it from its chat), its trust answered, its chat not
+// started: the terminal started afresh draws its fresh box, whose
+// placeholder begins with the "T" typed into the terminal before, and the
+// line is typed and entered alone into it. The keys written to the
+// terminal before are in no box of the new one.
+func TestATerminalStartedAgainBeginsWithAnEmptyBox(t *testing.T) {
+	s, p := memberSession(t, false)
+	ts := &terminals{}
+	ts.cleanup(t)
+	draw(t, s, p, memberTrustFrame)
+	moveWaitFor(t, "the trust question shown", func() bool {
+		att := s.Info().Attention
+		return att.State == AttentionNeedsInput && att.Source == SourceTrust && att.ID != ""
+	})
+	sub := controller(t, s, "ann")
+	typeKeys(t, s, p, sub, "T")
+	if st := s.box.state(); st.typed != "T" {
+		t.Fatalf("the letter at the trust question: %+v", st)
+	}
+	if err := s.AnswerInput(t.Context(), sub, s.Info().Attention.ID, []byte(memberTrustAnswers[0].Input)); err != nil {
+		t.Fatal(err)
+	}
+	untilIdle(t, s)
+	draw(t, s, p, claudePromptRow(""))
+	moveWaitFor(t, "the trust question gone", func() bool { return s.Info().Attention.State != AttentionNeedsInput })
+	noChat := ProtocolStart(func(context.Context, string) (Child, Protocol, error) {
+		return nil, nil, errors.New("the chat's child did not start")
+	})
+	if err := s.MoveFresh(MoveStarts{Protocol: noChat, Terminal: ts.start, Gone: GroupGone}); !errors.Is(err, ErrMoveFellBack) {
+		t.Fatalf("MoveFresh = %v, want the fallback", err)
+	}
+	ts.mu.Lock()
+	fresh := ts.procs[0]
+	ts.mu.Unlock()
+	if st := s.box.state(); !st.empty() {
+		t.Fatalf("the terminal started afresh: %+v", st)
+	}
+	drawFrame(t, s, fresh, claudePlaceholderBox)
+	typedAlone(t, s, fresh, "the fresh terminal's box")
 }
