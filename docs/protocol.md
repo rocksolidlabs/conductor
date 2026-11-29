@@ -9594,6 +9594,18 @@ asks for `expand` is refused `not_sent`, nothing written, never sent
 with the mark in its place. Only the operator's own chat connection's
 welcome and `way` message say `expand`.
 
+A prompt entry says who sent it: `by` `person` (a line a person sent on
+their own connection, `byName` theirs) or `conductor` (a line Conductor
+wrote for the agent). On a `conductor` prompt `byPerson: true` (optional,
+absent from an older owner) says `byName` is the person whose words the
+line carries: the run's message bar's sender, a decision's answerer, an
+answer typed for someone through a decision link, a provider or the host
+link. Every other `conductor` prompt (a crew's prompt, a task's line, a
+handoff, a reminder, a launch's first message) has none, whatever its
+`byName` (`crew`, `launch`). The page signs a `conductor` prompt
+`<byName>, through Conductor` when `byPerson` is set and its name is not
+empty, and `Conductor` otherwise; never by the name alone.
+
 A view role (a view link) reads the whole transcript and sends no
 message and no `interrupt` (`read_only`, also at the relay, which passes
 such a viewer's `hello`, `ping`, `chat`, `file_get` and `transcript_get`

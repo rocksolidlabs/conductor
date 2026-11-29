@@ -276,6 +276,14 @@ type Submission struct {
 	// that is not Brakeman's (runMemberLocked); everywhere else the line
 	// counts as any other line not the operator's own.
 	RunDelivered bool
+	// ByPerson says ByName is the display name of the person whose words
+	// the line carries (the run's message bar's sender, a decision's
+	// answerer), not a label of Conductor's own ("crew", "launch"): the
+	// chat's prompt entry says so (TranscriptEntry.ByPerson), and the page
+	// signs the line "<name>, through Conductor" by it, never by the name.
+	// Only the call sites whose name is a person's set it; it says nothing
+	// of who may answer anything.
+	ByPerson bool
 }
 
 // promptOnly reports whether sub is typed only at the agent's prompt: its

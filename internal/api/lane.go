@@ -1007,7 +1007,7 @@ func (s *Server) laneAnswer(ctx context.Context, linkID, sessionID string, sc la
 			err = local.AnswerAs(opCtx, ref.Question, m.Input, session.Actor{Name: name, ReqID: reqID, Withdrawn: ctx.Done(), Hold: hold})
 		} else {
 			done := make(chan error, 1)
-			_, err = local.Submit(opCtx, session.Submission{Text: m.Text, Question: ref.Question, ByName: name, ReqID: reqID, Withdrawn: ctx.Done(), Hold: hold,
+			_, err = local.Submit(opCtx, session.Submission{Text: m.Text, Question: ref.Question, ByName: name, ByPerson: true, ReqID: reqID, Withdrawn: ctx.Done(), Hold: hold,
 				Finished: func(res session.SubmitResult, e error) { done <- session.AnswerWord(res, e) }})
 			if errors.Is(err, session.ErrSubmitPending) {
 				select {

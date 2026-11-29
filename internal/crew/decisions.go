@@ -2950,7 +2950,7 @@ func (e *Engine) typeAnswer(r *run, m *member, l *session.Local, al *answerLine,
 		}
 		return false
 	}
-	sub := session.Submission{Text: al.text, ByName: al.byName, Decision: al.d.id(), RunDelivered: r.delivers(), Finished: func(res session.SubmitResult, err error) {
+	sub := session.Submission{Text: al.text, ByName: al.byName, Decision: al.d.id(), RunDelivered: r.delivers(), ByPerson: !al.notice, Finished: func(res session.SubmitResult, err error) {
 		// Accepted while the program took it slowly (ErrSubmitPending): how
 		// it ended, and the mirror withdrawn only now, off the session's
 		// goroutine (lineDone commits a delivery row).
