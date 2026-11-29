@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page, Route } from '@playwright/test'
-import { expect, readAgain, standingRoute, task, test, type Api, type Run } from './fixtures'
+import { expect, notYet, readAgain, standingRoute, task, test, type Api, type Run } from './fixtures'
 import { freeProjectKey, makeProject, makeTicket, opOf, storedTicket } from './dispatch-helpers'
 
 // Crews, a ticket's launch and Brakeman on their accounts (docs/plans/capacity.md, Program item AC1, PR-7). A managed crew of a
@@ -97,9 +97,22 @@ function budget(...caps: number[]) {
   info.setTimeout(info.timeout + caps.reduce((a, b) => a + b, 0))
 }
 
-/** The app's router, through the page itself. */
+/**
+ * The app's router, through the page itself. The push is started, never awaited across the move it makes: an answer awaited there
+ * was once rejected in the words "Execution context was destroyed" (CI, #281), and what the next page draws is each caller's own
+ * wait. A start whose answer the page lost is made again (notYet): a push to the address the page is going to changes nothing.
+ */
 const navigate = (page: Page, path: string) =>
-  page.evaluate((u) => (document.querySelector('#__nuxt') as unknown as { __vue_app__: { config: { globalProperties: { $router: { push: (u: string) => Promise<unknown> } } } } }).__vue_app__.config.globalProperties.$router.push(u), path)
+  expect
+    .poll(() =>
+      notYet(() =>
+        page.evaluate((u) => {
+          void (document.querySelector('#__nuxt') as unknown as { __vue_app__: { config: { globalProperties: { $router: { push: (u: string) => Promise<unknown> } } } } }).__vue_app__.config.globalProperties.$router.push(u)
+          return true
+        }, path),
+      ),
+    )
+    .toBe(true)
 
 /** Asks for a crew's launch from the app-wide palette, on a page that has drawn its layout: the crew's row, then `before`, then Enter. */
 async function paletteLaunch(page: Page, crew: { id: string; name: string }, before: () => Promise<void> = async () => {}) {
