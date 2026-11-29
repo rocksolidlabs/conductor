@@ -342,6 +342,8 @@ func (e *Engine) act(ctx context.Context, runID, actor string, cmd Command, inte
 			cmdErr = err
 		} else if err := e.pastDeadline(r, intent); err != nil {
 			cmdErr = err
+		} else if err := r.endingRefusal(intent); err != nil {
+			cmdErr = err
 		} else if err := selected(); err != nil {
 			cmdErr = err
 		} else if cmd.ExpectedRevision > 0 && (cmd.ExpectedRevision != before || r.revision != before+1) {
@@ -1131,7 +1133,7 @@ func (e *Engine) Recheck(ctx context.Context, runID, actor string, cmd Command, 
 // ask again need among them (retryNeedsRoom), so the prepared request
 // (RecheckTaken) answers what the command would. The caller holds e.mu.
 func (r *run) recheckOf(t *task, rq RecheckRequest) (ledger.AttemptRow, *member, error) {
-	if r.stopping || r.stoppedAt != nil {
+	if r.holdsStarts() || r.stoppedAt != nil {
 		return ledger.AttemptRow{}, nil, fmt.Errorf("%w: the run is stopped: continue it, then check again in its continuation", ErrTaskState)
 	}
 	if t.def.Kind != TaskWork {
@@ -1262,7 +1264,7 @@ func (e *Engine) recheckTask(r *run, t *task, m *member, fc ledger.AttemptRow, a
 // scheduling. One closed meanwhile (a stop) is let go. The caller holds
 // e.mu, in the pump, on the state as committed.
 func (e *Engine) startRechecks(r *run) {
-	if len(r.rechecks) == 0 || r.stopping || r.prereq != prereqPassed || r.ctx.Err() != nil {
+	if len(r.rechecks) == 0 || r.holdsStarts() || r.prereq != prereqPassed || r.ctx.Err() != nil {
 		return
 	}
 	for _, a := range r.rechecks {
@@ -1292,6 +1294,9 @@ func (e *Engine) recheckRecorded(r *run, a *attempt) {
 		e.beforeRecheck(r.id)
 	}
 	e.verifyRecorded(r, a)
+	if e.afterRecheck != nil {
+		e.afterRecheck(r.id)
+	}
 }
 
 // TaskContext is an attempt's task as written for its session: task.md

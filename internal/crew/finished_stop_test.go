@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -341,5 +344,246 @@ func TestAStopDuringTheOutcomesCommitEndsFinishedOrStopped(t *testing.T) {
 				t.Fatalf("build runs on: %+v", ts)
 			}
 		})
+	}
+}
+
+// endingOf reports whether a Stop is ending what runs of the finished run
+// (its mark, which holds every start).
+func endingOf(e *Engine, runID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r := e.runs[runID]
+	return r != nil && r.ending != nil
+}
+
+// credentialCancel cancels taskID as a credential-bound command, whose
+// change the ledger refuses is put back.
+func credentialCancel(e *Engine, runID, id, taskID string) error {
+	_, err := e.Cancel(context.Background(), runID, "link:x", Command{ID: id, Stands: func() error { return nil }}, taskID)
+	return err
+}
+
+// A Stop that meets the outcome of a cancel whose commit then fails, while
+// the run's prerequisites still run: the commit puts the prerequisites back
+// as they were, and the Stop, deciding on the commit before it waits for
+// anything, stops the run as a running run's stop does: its context
+// cancelled, so the prerequisite ends with it (its gate never opened), the
+// stop recorded, nothing running, and a continuation taken.
+func TestARolledBackOutcomesStopEndsTheRunsPrerequisites(t *testing.T) {
+	dir := newRepo(t)
+	e, _, l := managedEngine(t)
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Cleanup(func() { open(t, gate) })
+	run := launchManaged(t, e, repoManifestCrew(dir, Manifest{Prerequisites: []Check{shStep("tools", gated(gate))}}, work("build", "lead")))
+	waitFake(t, "the prerequisite running", func() bool {
+		rows := l.prereqRows(run.ID)
+		return len(rows) == 1 && rows[0].State == ledger.CheckRunning
+	})
+	l.mu.Lock()
+	l.blockOn, l.blocked, l.release = "run.finished", make(chan struct{}, 1), make(chan struct{})
+	l.mu.Unlock()
+	cancelled := make(chan error, 1)
+	go func() { cancelled <- credentialCancel(e, run.ID, "c1", "build") }()
+	within(t, "the outcome's commit at the gate", l.blocked)
+	stopped := make(chan error, 1)
+	go func() { stopped <- e.Stop(context.Background(), run.ID) }()
+	waitFake(t, "the Stop ending the run", func() bool { return endingOf(e, run.ID) })
+	l.mu.Lock()
+	l.failOn, l.failOnce = "run.finished", true
+	l.mu.Unlock()
+	close(l.release)
+	if err := <-cancelled; err == nil {
+		t.Fatal("the cancel's commit failed, and the cancel said nothing")
+	}
+	// The Stop returns with the prerequisite's gate shut: the stop ended it.
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatalf("the stop: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the Stop waited for the prerequisite its rolled-back outcome put back")
+	}
+	r, _ := e.Get(run.ID)
+	if r.State != RunStopped || r.StoppedAt == nil {
+		t.Fatalf("the run: %s/%q, stopped at %v", r.State, r.Outcome, r.StoppedAt)
+	}
+	l.runRowWhen(t, run.ID, "stopped", func(r ledger.RunRow) bool { return r.State == ledger.RunStopped })
+	waitFake(t, "the prerequisite interrupted", func() bool {
+		rows := l.prereqRows(run.ID)
+		return len(rows) == 1 && rows[0].State == ledger.CheckInterrupted
+	})
+	e.mu.Lock()
+	rr := e.runs[run.ID]
+	left, done, ctxErr := rr.prereqs, rr.stopDone, rr.ctx.Err()
+	e.mu.Unlock()
+	if left != 0 || !done || ctxErr == nil {
+		t.Fatalf("after the stop: %d prerequisites' generations, stop done %v, context %v", left, done, ctxErr)
+	}
+	next, err := e.ContinueRun(t.Context(), run.ID, "")
+	if err != nil {
+		t.Fatalf("the continuation: %v", err)
+	}
+	stopRun(t, e, next.ID)
+}
+
+// holdRecheckEnds holds each Check again's start, its verification ended
+// and its outcome committed, until release (afterRecheck): held is
+// signalled as it is.
+func holdRecheckEnds(t *testing.T, e *Engine) (held chan struct{}, release func()) {
+	t.Helper()
+	held, gate := make(chan struct{}, 1), make(chan struct{})
+	e.afterRecheck = func(string) {
+		select {
+		case held <- struct{}{}:
+		default:
+		}
+		<-gate
+	}
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	return held, release
+}
+
+// signal is a seam's channel: each call sends without waiting.
+func signal(ch chan struct{}) func(string) {
+	return func(string) {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// finishedWithAStartHeld is a run whose task's attempts are spent, checked
+// again and failed again, the run finished failed and committed, the
+// Check again's start held after its verification (its last Done not yet
+// run).
+func finishedWithAStartHeld(t *testing.T) (*Engine, *fakeLedger, Run, string, func()) {
+	t.Helper()
+	dir := newRepo(t)
+	e, _, l := managedEngine(t)
+	build := work("build", "lead")
+	build.Checks = []Check{markedCheck("test", filepath.Join(t.TempDir(), "passes"))}
+	run := launchManaged(t, e, repoCrew(dir, build))
+	c3 := spend(t, e, run.ID, "build", "built.txt").Attempt.Result
+	waitOutcome(t, e, run.ID, ledger.OutcomeFailed)
+	held, release := holdRecheckEnds(t, e)
+	if _, err := recheck(e, run.ID, "r1", "build", 3, c3); err != nil {
+		t.Fatal(err)
+	}
+	within(t, "the Check again's start held after its verification", held)
+	waitTask(t, e, run.ID, "build", ledger.TaskFailed, 4)
+	l.runRowWhen(t, run.ID, "finished failed again", func(r ledger.RunRow) bool {
+		return r.State == ledger.RunFinished && r.Outcome == ledger.OutcomeFailed
+	})
+	waitFake(t, "the outcome committed", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		r := e.runs[run.ID]
+		return r.outcome == ledger.OutcomeFailed && r.outcomeCommitted()
+	})
+	return e, l, run, c3, release
+}
+
+// While a finished run's Stop waits for a start in flight (a Check again's,
+// its last Done held), a command that would start an attempt (Retry, Check
+// again) is refused as a run being stopped refuses it and starts nothing;
+// once the start ends the Stop returns, and the same command is taken.
+func TestAFinishedRunsStopStartsNothingWhileItWaits(t *testing.T) {
+	e, _, run, c3, release := finishedWithAStartHeld(t)
+	waiting := make(chan struct{}, 1)
+	e.finishedWaiting = signal(waiting)
+	stopped := make(chan error, 1)
+	go func() { stopped <- e.Stop(context.Background(), run.ID) }()
+	within(t, "the Stop waiting for the run's starts", waiting)
+	if err := e.RetryTask(t.Context(), run.ID, "build"); !errors.Is(err, ErrRunStopped) {
+		t.Fatalf("a retry while the Stop waits: %v", err)
+	}
+	if _, err := recheck(e, run.ID, "r2", "build", 4, c3); err == nil || !strings.Contains(err.Error(), "the run is stopped") {
+		t.Fatalf("a Check again while the Stop waits: %v", err)
+	}
+	if ts := taskOf(t, e, run.ID, "build"); ts.State != ledger.TaskFailed || ts.Attempts != 4 {
+		t.Fatalf("a command started work while the Stop waits: %+v", ts)
+	}
+	release()
+	if err := <-stopped; err != nil {
+		t.Fatalf("the stop: %v", err)
+	}
+	if r, _ := e.Get(run.ID); r.State != RunFinished || r.Outcome != ledger.OutcomeFailed || r.StoppedAt != nil {
+		t.Fatalf("the run after its stop: %s/%q, stopped at %v", r.State, r.Outcome, r.StoppedAt)
+	}
+	if err := e.RetryTask(t.Context(), run.ID, "build"); err != nil {
+		t.Fatalf("a retry once the Stop returned: %v", err)
+	}
+	waitTaskWhere(t, e, run.ID, "build", "attempt 5 under way", func(ts TaskState) bool { return ts.Attempt != nil && ts.Attempt.N == 5 })
+	stopRun(t, e, run.ID)
+}
+
+// Two Stops of one finished run at once: the second waits for the first,
+// the run is ended once, and both return, the run finished.
+func TestTwoStopsOfAFinishedRunEndItOnce(t *testing.T) {
+	e, l, run, _, release := finishedWithAStartHeld(t)
+	waiting, joined := make(chan struct{}, 2), make(chan struct{}, 1)
+	e.finishedWaiting, e.stopJoined = signal(waiting), signal(joined)
+	first, second := make(chan error, 1), make(chan error, 1)
+	go func() { first <- e.Stop(context.Background(), run.ID) }()
+	within(t, "the first Stop waiting", waiting)
+	go func() { second <- e.Stop(context.Background(), run.ID) }()
+	within(t, "the second Stop waiting for the first", joined)
+	release()
+	for i, ch := range []chan error{first, second} {
+		if err := <-ch; err != nil {
+			t.Fatalf("stop %d: %v", i+1, err)
+		}
+	}
+	if len(waiting) != 0 {
+		t.Fatal("the finished run was ended twice")
+	}
+	if r, _ := e.Get(run.ID); r.State != RunFinished || r.Outcome != ledger.OutcomeFailed || r.StoppedAt != nil {
+		t.Fatalf("the run: %s/%q, stopped at %v", r.State, r.Outcome, r.StoppedAt)
+	}
+	if slices.Contains(l.kinds(run.ID), "run.stopped") {
+		t.Fatalf("a stop was recorded: %v", l.kinds(run.ID))
+	}
+}
+
+// An outcome whose commit is put back leaves the run's end as it was before
+// that outcome was set: none for a run that ran, the earlier finish's for a
+// finished run a command reopened.
+func TestARolledBackOutcomeLeavesTheRunsEndAsItWas(t *testing.T) {
+	dir := newRepo(t)
+	e, _, l := managedEngine(t)
+	run := launchManaged(t, e, repoCrew(dir, work("build", "lead"), work("docs", "writer")))
+	waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	waitAttempt(t, e, run.ID, "docs", ledger.AttemptRunning)
+	if err := e.CancelTask(t.Context(), run.ID, "docs"); err != nil {
+		t.Fatal(err)
+	}
+	// The last task's cancel sets an outcome; its commit fails and is put back.
+	l.mu.Lock()
+	l.failOn, l.failOnce = "run.finished", true
+	l.mu.Unlock()
+	if err := credentialCancel(e, run.ID, "c1", "build"); err == nil {
+		t.Fatal("the cancel's commit failed, and the cancel said nothing")
+	}
+	if r, _ := e.Get(run.ID); r.Outcome != "" || r.FinishedAt != nil {
+		t.Fatalf("a running run after the put-back: %q, ended at %v", r.Outcome, r.FinishedAt)
+	}
+	// Finished, then reopened by a retry whose commit is put back: its end
+	// is the first finish's.
+	if err := credentialCancel(e, run.ID, "c2", "build"); err != nil {
+		t.Fatal(err)
+	}
+	ended := *waitOutcome(t, e, run.ID, ledger.OutcomeCancelled).FinishedAt
+	l.mu.Lock()
+	l.failOn, l.failOnce = "task.retried", true
+	l.mu.Unlock()
+	if _, err := e.Retry(context.Background(), run.ID, "link:x", Command{ID: "r1", Stands: func() error { return nil }}, "build"); err == nil {
+		t.Fatal("the retry's commit failed, and the retry said nothing")
+	}
+	if r, _ := e.Get(run.ID); r.Outcome != ledger.OutcomeCancelled || r.FinishedAt == nil || !r.FinishedAt.Equal(ended) {
+		t.Fatalf("the finished run after the put-back: %q, ended at %v, not %v", r.Outcome, r.FinishedAt, ended)
 	}
 }

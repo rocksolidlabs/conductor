@@ -615,7 +615,7 @@ func (e *Engine) RequestChanges(ctx context.Context, runID, actor string, cmd Co
 		if t == nil {
 			return nil, nil, ErrTaskNotFound
 		}
-		if r.stopping || r.stoppedAt != nil {
+		if r.holdsStarts() || r.stoppedAt != nil {
 			return t, nil, fmt.Errorf("%w: continue it, then request changes in its continuation", ErrRunStopped)
 		}
 		events, err := e.repairCandidate(r, t, rq)

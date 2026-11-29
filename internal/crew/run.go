@@ -596,6 +596,16 @@ type Engine struct {
 	// committed and before its verification starts (recheckRecorded): a
 	// test ends the server there.
 	beforeRecheck func(runID string)
+	// afterRecheck, when set, runs once a Check again's verification has
+	// ended and before its start is let go (recheckRecorded): a test holds
+	// a start of a finished run there.
+	afterRecheck func(runID string)
+	// finishedWaiting, when set, runs as a finished run's Stop begins to
+	// wait for its starts and trees (stopFinished): a test acts there.
+	finishedWaiting func(runID string)
+	// stopJoined, when set, runs as a Stop begins to wait for another
+	// Stop ending the same finished run: a test counts it there.
+	stopJoined func(runID string)
 	// afterVisit, when set, is called by withdraw for each task it visits,
 	// under e.mu: a test counts the visits.
 	afterVisit func(taskID string)
@@ -760,9 +770,14 @@ type run struct {
 	// ledgerOutcome is the outcome as the run's last committed row has it:
 	// an outcome set and not yet committed differs from it (Stop).
 	ledgerOutcome string
-	checks        sync.WaitGroup
-	revision      int64
-	crewJSON      string // the crew as launched, for the ledger's run row
+	// ending is set while a Stop ends what runs of the run finished by its
+	// outcome (stopFinished), and closed and let go once that Stop's wait
+	// for the run's starts has returned: until then nothing of the run
+	// starts (holdsStarts), as nothing of a run being stopped does.
+	ending   chan struct{}
+	checks   sync.WaitGroup
+	revision int64
+	crewJSON string // the crew as launched, for the ledger's run row
 	// compare is the crew's compare block as launched (compare.go), nil
 	// for a run of no comparison, and lanes its tasks' lanes
 	// (compareLanes): set as the run is made and never changed.
@@ -1739,7 +1754,7 @@ func (r *run) member(name string) *member {
 // the start in r.starts, which the caller ends with r.starts.Done. The caller
 // holds e.mu, so no start is counted once a stop waits for them.
 func (r *run) reserve(m *member) bool {
-	if r.stopping || m.state.Status != MemberPending {
+	if r.holdsStarts() || m.state.Status != MemberPending {
 		return false
 	}
 	m.state.Status = MemberStarting
@@ -2528,33 +2543,36 @@ func (e *Engine) Stop(ctx context.Context, runID string) error {
 	if !ok || e.unmake(r) {
 		return ErrRunNotFound
 	}
-	e.mu.Lock()
-	if r.managed && r.outcome != "" && !r.stopping && r.stoppedAt == nil {
-		if r.outcomeCommitted() {
+	for {
+		e.mu.Lock()
+		if done := r.ending; done != nil {
+			// Another Stop is ending the finished run: this one waits for
+			// it, and goes on from what it left.
+			e.mu.Unlock()
+			if f := e.stopJoined; f != nil {
+				f(r.id)
+			}
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			e.mu.Lock()
+			finished := r.managed && r.outcome != "" && r.outcomeCommitted() && !r.stopping && r.stoppedAt == nil
+			e.mu.Unlock()
+			if finished {
+				return nil
+			}
+			continue
+		}
+		if r.managed && r.outcome != "" && !r.stopping && r.stoppedAt == nil {
 			return e.stopFinished(ctx, r)
 		}
-		// An outcome whose transaction has not committed: what runs ends
-		// now, as for a finished run, and the transaction decides once it
-		// has ended (r.txMu orders them): committed, the run stays
-		// finished; rolled back, or carried uncommitted, the run is
-		// stopped as any running run is.
-		err := e.stopFinished(ctx, r)
-		r.txMu.Lock()
-		e.mu.Lock()
-		if r.managed && r.outcome != "" && r.outcomeCommitted() && !r.stopping && r.stoppedAt == nil {
-			e.mu.Unlock()
-			r.txMu.Unlock()
-			return err
-		}
+		// Claimed here: an outcome set after this is the stop's.
 		r.stopping = true
 		e.mu.Unlock()
-		r.txMu.Unlock()
-		return errors.Join(err, e.stop(ctx, r))
+		return e.stop(ctx, r)
 	}
-	// Claimed here: an outcome set after this is the stop's.
-	r.stopping = true
-	e.mu.Unlock()
-	return e.stop(ctx, r)
 }
 
 // outcomeCommitted reports whether r's outcome is the one its last
@@ -2562,23 +2580,83 @@ func (e *Engine) Stop(ctx context.Context, runID string) error {
 // to come. The caller holds e.mu.
 func (r *run) outcomeCommitted() bool { return r.outcome == r.ledgerOutcome && !r.committing }
 
-// stopFinished is Stop of r, a managed run finished by its outcome: what
-// still runs of it ends as a stop ends it, its previews (their reason the
-// run's stop), the services of its trees and its previews', and the
-// sessions its members keep for a look, and the stop waits for its starts
-// (a generation of prerequisites the finish ended) and its trees being
-// ended. Its context is not cancelled and nothing of a stop is recorded:
-// it stays finished with its outcome, and a command that reopens it
-// starts its next attempt as on any finished run. The caller holds e.mu,
-// which stopFinished lets go.
+// stopFinished is Stop of r, a managed run with an outcome: nothing of
+// it starts from now (r.ending) until the stop has waited for its starts.
+// What still runs of it ends at once, as a stop ends it: its previews
+// (their reason the run's stop), the services of its trees and its
+// previews', and the sessions its members keep for a look. An outcome
+// whose transaction has not committed is then decided first, under the
+// run's transaction lock, before anything is waited for: put back, or
+// still uncommitted, the run is stopped as any running run is (its context
+// cancelled, then its starts waited for, the stop recorded). Committed,
+// the stop waits for its starts (a generation of prerequisites the finish
+// ended) and its trees being ended; its context is not cancelled and
+// nothing of a stop is recorded: it stays finished with its outcome, and a
+// command that reopens it, once the stop returned, starts its next attempt
+// as on any finished run. The caller holds e.mu, which stopFinished lets
+// go.
 func (e *Engine) stopFinished(ctx context.Context, r *run) error {
+	done := make(chan struct{})
+	r.ending = done
+	committed := r.outcomeCommitted()
 	e.endPreviews(r, whyRunStopped)
 	ids, svcs := r.sessionIDs(), e.stopRunServices(r)
 	e.mu.Unlock()
 	errs := e.stopSessions(ctx, ids, svcs)
-	waitFor(ctx, &r.starts)
+	if !committed {
+		r.txMu.Lock()
+		e.mu.Lock()
+		if !(r.outcome != "" && r.outcomeCommitted() && !r.stopping && r.stoppedAt == nil) {
+			// Put back: the stop claims the run as any running run's does,
+			// and its own context is the caller's, unspent.
+			r.stopping, r.ending = true, nil
+			close(done)
+			e.mu.Unlock()
+			r.txMu.Unlock()
+			return errors.Join(append(errs, e.stop(ctx, r))...)
+		}
+		e.mu.Unlock()
+		r.txMu.Unlock()
+	}
+	if f := e.finishedWaiting; f != nil {
+		f(r.id)
+	}
+	// The starts are waited for on a goroutine that lets the mark go once
+	// its Wait has returned, whatever ctx says: no start is counted (Add)
+	// while a Wait of r.starts may still be waiting.
+	waited := make(chan struct{})
+	go func() {
+		r.starts.Wait()
+		e.mu.Lock()
+		if r.ending == done {
+			r.ending = nil
+		}
+		e.mu.Unlock()
+		close(done)
+		close(waited)
+	}()
+	select {
+	case <-waited:
+	case <-ctx.Done():
+	}
 	e.waitTrees(ctx, r)
 	return errors.Join(errs...)
+}
+
+// holdsStarts reports whether nothing of r starts now: it is being
+// stopped, or a Stop ends what runs of it, finished (r.ending). The caller
+// holds e.mu.
+func (r *run) holdsStarts() bool { return r.stopping || r.ending != nil }
+
+// endingRefusal refuses a command that would start an attempt (Retry,
+// Accept anyway, Check again, Request changes) while a Stop ends what runs
+// of the finished run, as a run being stopped refuses it. The caller holds
+// e.mu.
+func (r *run) endingRefusal(intent string) error {
+	if r.ending != nil && startsAttempts[intent] {
+		return ErrRunStopped
+	}
+	return nil
 }
 
 // sessionIDs is the session of each of r's members that has one. The
