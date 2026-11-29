@@ -66,6 +66,9 @@ type Options struct {
 	// agent's catalog entry (the Shell agent's sessions, and an agent's
 	// side shell), never from the program's name.
 	HangUpFirst bool
+	// HangupWait is how long such a stop waits for the session's end
+	// after the hang-up; HangupWait when zero.
+	HangupWait time.Duration
 	// Tokens, when set, is the set SetAgentToken adds the hash of a token
 	// it is given to. A launch adds its token's hash itself, at the mint,
 	// and hands the entry over (TakeAgentToken): the session holds it from
@@ -691,6 +694,9 @@ func NewLocal(info Info, proc Process, opts Options) *Local {
 	}
 	if opts.StopGrace <= 0 {
 		opts.StopGrace = 5 * time.Second
+	}
+	if opts.HangupWait <= 0 {
+		opts.HangupWait = HangupWait
 	}
 	if opts.SubmitPause <= 0 {
 		opts.SubmitPause = SubmitPause
@@ -6345,7 +6351,8 @@ func (s *Local) Stop(ctx context.Context) error {
 	return err
 }
 
-// HangupWait is how long the stop of a session that ends as a closed
+// HangupWait is how long, unless its Options say another
+// (Options.HangupWait), the stop of a session that ends as a closed
 // terminal ends (Options.HangUpFirst) lets its program take the hang-up
 // and go, and lets the terminal's end reach the session, before it is
 // stopped as every session is.
@@ -6359,8 +6366,8 @@ type hanger interface{ Hangup() bool }
 // hangUp is the first step of the stop of a session that ends as a closed
 // terminal ends: its terminal is hung up (SIGHUP to its first process's
 // group, which an interactive shell passes on to its jobs before it goes),
-// and the session waits for its end at most HangupWait, cut short as ctx
-// ends. A terminal that offers no hang-up, or whose first process has been
+// and the session waits for its end at most Options.HangupWait, cut short
+// as ctx ends. A terminal that offers no hang-up, or whose first process has been
 // reaped, is sent nothing and not waited for. What the stop does next
 // (SIGTERM, SIGKILL after the grace, the terminal closed) sends nothing to
 // a program that has gone, and closes a terminal a job still holds. A job
@@ -6372,7 +6379,7 @@ func (s *Local) hangUp(ctx context.Context) {
 	if !ok || !h.Hangup() {
 		return
 	}
-	wait := time.NewTimer(HangupWait)
+	wait := time.NewTimer(s.opts.HangupWait)
 	defer wait.Stop()
 	select {
 	case <-s.ended:

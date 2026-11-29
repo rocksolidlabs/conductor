@@ -77,11 +77,13 @@ func TestAStopHangsUpFirstASessionThatEndsAsATerminal(t *testing.T) {
 }
 
 // A program that does not go at the hang-up is waited for no longer than
-// the stop's context: once it ends, the stop goes on to stop it as every
-// session is stopped.
+// the stop's context: the hang-up's wait is set far past anything the
+// test may take, the context is ended once the terminal has been hung up,
+// and the terminal's stop follows. The test's bounds only bound a hang.
 func TestTheHangupsWaitEndsWithTheStopsContext(t *testing.T) {
 	p := newHangupProc(false)
-	s := newHangupLocal(t, p, true)
+	s := NewLocal(Info{ID: "sess", Cwd: realDir(t, t.TempDir()), Cols: 80, Rows: 24}, p, Options{HangUpFirst: true, HangupWait: time.Hour})
+	t.Cleanup(func() { p.exit() })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stopped := make(chan error, 1)
@@ -97,7 +99,7 @@ func TestTheHangupsWaitEndsWithTheStopsContext(t *testing.T) {
 	cancel()
 	select {
 	case <-stopped:
-	case <-time.After(time.Minute): // bounds a hang
+	case <-time.After(time.Minute): // bounds a hang: the hang-up's own wait is an hour
 		t.Fatal("the stop did not return once its context ended")
 	}
 	if got := p.noted(); !slices.Equal(got, []string{"hangup", "stop"}) {
