@@ -540,7 +540,7 @@ func TestResumedMemberKeepsItsConversation(t *testing.T) {
 // A Chat run resumed from its record alone runs its members in their
 // terminals, the record keeping no way, and its log says so; a Terminal
 // run's resume says nothing of it.
-func TestARecordsResumeSaysItsWayIsNotKept(t *testing.T) {
+func TestARecordsResumeSaysItsMembersRunInTerminals(t *testing.T) {
 	for _, chat := range []bool{true, false} {
 		e, fl := readyEngine(t)
 		rec := Run{ID: "api-sweep-0000beef", CrewID: "api-sweep", Name: "API sweep", Goal: "ship /v1/users", Cwd: "/work", Isolation: IsolationNone, State: RunStopped,

@@ -159,14 +159,14 @@ const (
 const notPromptLooks = 8
 
 // plannedTerminalWords is what a Chat crew's run launched from a ticket's
-// plan says once: the plan carries no way yet, and its members run in their
-// terminals.
-const plannedTerminalWords = "launched from a ticket's plan, which does not carry the crew's way yet: its members run in their terminals"
+// plan says once: its members run in their terminals (a plan carries no
+// way yet).
+const plannedTerminalWords = "launched from a ticket's plan: its members run in their terminals."
 
 // recordTerminalWords is what a Chat run resumed from its record alone says:
 // the record keeps no way (a run's record keeps the type older builds
 // read), and its members run in their terminals.
-const recordTerminalWords = "resumed from its record: its members run in their terminals; the record does not keep the run's way"
+const recordTerminalWords = "resumed from its record: its members run in their terminals."
 
 // ranAsChat says rec, a run's record, ran a member as a chat: its log says
 // so (the record keeps no way of its own).

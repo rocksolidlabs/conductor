@@ -143,7 +143,7 @@ const notes = computed(() => sheetNotes(rows.value, viewOf))
           </div>
         </div>
         <p class="mt-3 text-sm text-muted" data-crew-launch-yolo>{{ launchYoloWords(crew.yolo, crew.inherits) }}</p>
-        <p class="mt-1 text-sm text-muted" :data-crew-launch-way="crew.way === 'chat' ? 'chat' : 'terminal'">{{ membersRunAsLine(crew.way) }}</p>
+        <p v-if="membersRunAsLine(crew.way)" class="mt-1 text-sm text-muted" data-crew-launch-way="chat">{{ membersRunAsLine(crew.way) }}</p>
         <!-- Everything else the sheet knows, one press away: the sessions per login, and each member's usage as the server read it. -->
         <details class="group mt-3 text-sm" data-crew-launch-details>
           <summary class="flex w-fit cursor-pointer list-none items-center gap-1 rounded-xs text-muted outline-none hover:text-default focus-visible:ring-2 focus-visible:ring-primary max-sm:min-h-11 [&::-webkit-details-marker]:hidden" data-crew-launch-details-open>

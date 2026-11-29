@@ -1488,9 +1488,8 @@ export function permissionItems(serverDefault: boolean): Array<{ label: string; 
 }
 
 /**
- * How a crew's members run (docs/plans/chat-or-terminal.md, design 14): "Members run as: Terminal | Chat", Terminal by default, the line
- * under it saying what a member has in a chat. A launch fixes it on the run; the launch sheet shows it (Dispatch's launch shows
- * PLANNED_TERMINAL_LINE for a Chat crew instead).
+ * How a crew's members run (docs/plans/chat-or-terminal.md, design 14): "Members run as: Terminal | Chat", Terminal by default. A launch
+ * fixes it on the run; the launch sheet shows it for a Chat crew alone.
  */
 export const MEMBERS_RUN_AS = {
   label: 'Members run as',
@@ -1498,7 +1497,6 @@ export const MEMBERS_RUN_AS = {
     { label: 'Terminal', value: 'terminal' },
     { label: 'Chat', value: 'chat' },
   ],
-  chatLine: "In a chat, members have Conductor's tools only: no other tool servers, the folder's or yours.",
 } as const
 
 /** The crew's "Members run as" choice: `chat` for a crew whose way is chat, else `terminal`. */
@@ -1514,16 +1512,10 @@ export function withMembersRunAs<C extends Pick<CrewInput, 'way'>>(c: C, as: str
   return out
 }
 
-/** What the launch sheet says of how the members run: "Members run as: Chat" (it does not change it). */
+/** What the launch sheet says of a Chat crew's members: "Members run as: Chat" (it does not change it); nothing for a Terminal crew. */
 export function membersRunAsLine(way: string | undefined): string {
-  return `${MEMBERS_RUN_AS.label}: ${way === 'chat' ? 'Chat' : 'Terminal'}`
+  return way === 'chat' ? `${MEMBERS_RUN_AS.label}: Chat` : ''
 }
-
-/**
- * What Dispatch's launch says of a Chat crew's run from a ticket's plan: a plan carries no way yet, so its members run in their terminals,
- * and the crew's choice is not shown as the run's way.
- */
-export const PLANNED_TERMINAL_LINE = "A run from a ticket's plan runs its members in their terminals for now."
 
 /** A view link's hours as the Setup says them: 8 by default, else its own. */
 export function viewLinkHoursWords(ttlSeconds: number | undefined): string {
