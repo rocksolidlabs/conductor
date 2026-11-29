@@ -668,6 +668,15 @@ func (s *Local) Submit(ctx context.Context, sub Submission) (SubmitResult, error
 		}
 		return res, ErrQuestion
 	}
+	// A line typed only into an empty prompt box is held while the box
+	// shows tracked input (boxShowsTracked), a box no prompt shape takes
+	// among them (a digit in it): a veto alone, which changes nothing, so
+	// every check after it runs as it would without it.
+	if sub.EmptyBox {
+		if _, occupied := s.promptReading(); occupied {
+			return res, ErrBoxHoldsText
+		}
+	}
 	// While the startup questions' watch lasts, the line is typed only at
 	// the agent's prompt: never into a startup question the screen still
 	// shows, answered or not, nor into what may be one (startupLine).
