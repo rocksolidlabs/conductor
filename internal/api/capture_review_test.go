@@ -189,7 +189,9 @@ func TestRequestAChangeRepairsWithTheCapture(t *testing.T) {
 // ticket holds, and a run the server no longer runs without the person's
 // word (continuation_needed). Nothing is kept: no send, no review.
 func TestRequestAChangeIsRefusedBeforeItIsKept(t *testing.T) {
-	l := newLaunchTest(t, nil, nil)
+	// The run runs on after build's result (runsOn), so its stop below
+	// makes a stopped run: a finished run's stop leaves it finished.
+	l := newLaunchTest(t, nil, runsOn)
 	run, c1 := succeededCandidate(t, l, func(dir string) string { return commitFile(t, dir, "a.txt", "a\n") })
 	cand := candName(run, "build", 1, c1)
 	n, f := capturedOf(run, c1, "Covered.", nil, false)
