@@ -582,6 +582,11 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		// A crew member launched to run as a chat (design 14).
 		MemberWay:     req.memberWay,
 		MemberResumes: req.memberWay != "" && req.resume != "",
+		// The Shell agent's session, whatever shell its entry starts, ends
+		// as a closed terminal ends: its shell is hung up first, so that
+		// its jobs end with it (session.Options.HangUpFirst). Decided by
+		// the catalog entry it was launched from, never by the program.
+		HangUpFirst: agent.ID == catalog.ShellID,
 	}
 	// The trust question and the startup ones, the questions asked during
 	// the work, the working title, the prompt's report and its shape: as a

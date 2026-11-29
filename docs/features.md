@@ -273,6 +273,18 @@ that order.
   `/bin/bash` when it is there; else `/bin/sh`. It starts as a login
   shell: `-l` for bash, zsh, fish, ksh, mksh, dash, sh, ash, tcsh and csh,
   and no flag for a shell not named there. There is no setting.
+- **A Shell agent's session ends as a closed terminal ends** (#1189),
+  however it is stopped (Stop, the server's stop, its run's stop): the
+  shell is hung up first and passes the hang-up to its jobs, so its
+  background jobs end with it; then, after at most 2 s, it is stopped as
+  every session is. A job that ignores the hang-up (`nohup`, `disown`),
+  one that left the terminal's session, and the jobs of a shell that
+  passes no hang-up on, go on as they would from any terminal. It is the
+  Shell agent's catalog entry that decides, whatever shell it starts (a
+  person's own entry too), never the program's name; every other agent's
+  session is stopped as before (SIGTERM, SIGKILL after the grace). A
+  hosted session is stopped by its host as before, whatever it runs, and
+  so is a session on a Runtime whose terminal cannot be hung up.
 - **A Shell agent of a person's own is theirs.** The built-in entry is
   the one chosen at the start (`catalog.AtLaunch`): an entry with the id
   `shell` in the config file, or one saved from the Agents page over the
@@ -5513,7 +5525,12 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   Every transition goes to the ledger before its side effect. The run reports
   `tasks`, `paused` and `outcome` and is finished by the outcome, not by its
   sessions ending; PauseRun, CancelTask and RetryTask drive it; Stop ends the
-  attempts and waits for the checks. The engine's launch gate is lifted with a
+  attempts and waits for the checks. A run finished by its outcome (succeeded,
+  failed or cancelled) leaves its members' sessions running, in their terminals
+  or as chats, for a look; stopping them, one by one or with the run's Stop
+  (which ends an open preview of it too), records no stop: the run stays
+  finished with its outcome, in the ledger and on every page, through the
+  server's stop and its next start too (#1193). The engine's launch gate is lifted with a
   ledger; the API's stays until row 6 (the routes, tools and CLI). Tests: the
   engine with a fake ledger and fake sessions (`managed_test.go`), the
   registry's reservations, the web run-state mirror. Not here: the agent's

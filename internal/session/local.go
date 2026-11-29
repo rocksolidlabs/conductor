@@ -59,6 +59,13 @@ type Options struct {
 	Log       *slog.Logger
 	// StopGrace is the SIGTERM grace period before SIGKILL.
 	StopGrace time.Duration
+	// HangUpFirst says the session ends as a closed terminal ends (Stop):
+	// its terminal is hung up first, so that an interactive shell passes
+	// the hang-up on to its jobs and goes, and only then is it stopped as
+	// every session is. Whoever launches the session decides it from the
+	// agent's catalog entry (the Shell agent's sessions, and an agent's
+	// side shell), never from the program's name.
+	HangUpFirst bool
 	// Tokens, when set, is the set SetAgentToken adds the hash of a token
 	// it is given to. A launch adds its token's hash itself, at the mint,
 	// and hands the entry over (TakeAgentToken): the session holds it from
@@ -6285,7 +6292,9 @@ func (s *Local) handOverSize() {
 	s.hub.Broadcast(proto.MustControl(proto.Resize{T: proto.CtlResize, Cols: s.info.Cols, Rows: s.info.Rows, By: s.sizer}))
 }
 
-// Stop terminates the process.
+// Stop terminates the process. A session that ends as a closed terminal
+// ends (Options.HangUpFirst) is hung up first (hangUp); every other
+// session is sent SIGTERM at once.
 //
 // The guard is the process, not the status: a stop returns at once only
 // once the process is reaped (ProcessDone). A session marked ended whose
@@ -6327,10 +6336,49 @@ func (s *Local) Stop(ctx context.Context) error {
 			return nil
 		}
 	default:
+		if s.opts.HangUpFirst {
+			s.hangUp(ctx)
+		}
 	}
 	err := s.proc.Stop(ctx, s.opts.StopGrace)
 	s.markEnded(StatusStopped)
 	return err
+}
+
+// HangupWait is how long the stop of a session that ends as a closed
+// terminal ends (Options.HangUpFirst) lets its program take the hang-up
+// and go, and lets the terminal's end reach the session, before it is
+// stopped as every session is.
+const HangupWait = 2 * time.Second
+
+// hanger is a terminal that can be hung up as a closed terminal is
+// (pty.Process.Hangup, the native Runtime's terminal): it says whether the
+// hang-up was sent.
+type hanger interface{ Hangup() bool }
+
+// hangUp is the first step of the stop of a session that ends as a closed
+// terminal ends: its terminal is hung up (SIGHUP to its first process's
+// group, which an interactive shell passes on to its jobs before it goes),
+// and the session waits for its end at most HangupWait, cut short as ctx
+// ends. A terminal that offers no hang-up, or whose first process has been
+// reaped, is sent nothing and not waited for. What the stop does next
+// (SIGTERM, SIGKILL after the grace, the terminal closed) sends nothing to
+// a program that has gone, and closes a terminal a job still holds. A job
+// that ignores the hang-up (nohup, disown), one that left the terminal's
+// session, and the jobs of a shell that passes no hang-up on, go on as
+// they would from any terminal.
+func (s *Local) hangUp(ctx context.Context) {
+	h, ok := s.term.get().(hanger)
+	if !ok || !h.Hangup() {
+		return
+	}
+	wait := time.NewTimer(HangupWait)
+	defer wait.Stop()
+	select {
+	case <-s.ended:
+	case <-wait.C:
+	case <-ctx.Done():
+	}
 }
 
 // ProcessDone is closed once the session's process has exited and been
