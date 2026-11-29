@@ -170,25 +170,73 @@ func TestAPromptTypedWithoutItsEnterIsSaidByItsErrorAlone(t *testing.T) {
 	}
 }
 
-// TestAMembersReportedTurnRetiresItsReason: the member's prompt typed after
-// a "/" in its box and its Enter left out; no person's Enter, but its agent
-// reports a turn begun (the line, or what a person made of it, was taken):
-// the session's hold ends and the member's reason is retired.
-func TestAMembersReportedTurnRetiresItsReason(t *testing.T) {
-	e, fl, _, _ := boxEngine(t, func(p *sessiontest.FakeProc, l *session.Local, sub *session.Subscription) {
-		drawn(t, p, l, claudeBox("/", 4, false), " /")
+// TestNoReportOfTheAgentsEndsTheEditHold: the member's prompt typed after a
+// "/" in its box and its Enter left out, the box still showing the "/" and
+// the prompt, a line queued for the session's turn. Then, each in turn, the
+// agent's reports: a hook's working for a turn already under way, a title's
+// and a status's working, a hook's done delivered late. After each the hold
+// stands, the member keeps its reason, nothing is written and the queued
+// line still waits. A person's plain Enter at the prompt ends the hold: the
+// reason is retired and the queued line goes.
+func TestNoReportOfTheAgentsEndsTheEditHold(t *testing.T) {
+	var sub *session.Subscription
+	e, fl, _, subs := boxEngine(t, func(p *sessiontest.FakeProc, l *session.Local, s *session.Subscription) {
+		drawn(t, p, l, claudeBox("/", 4, false), "\u00a0/")
 	})
 	fl.echoWait = 30 * time.Second
 	run, err := e.Launch(t.Context(), testCrew(immediate("lead", "Plan it.")))
 	if err != nil {
 		t.Fatal(err)
 	}
+	sub = <-subs
 	l, p := fl.member("lead")
 	text := readWrite(t, p)
 	drawn(t, p, l, claudeBox("/"+text, 4+len([]rune(text)), false), "Plan it.")
 	waitLogged(t, e, run.ID, TextBeforeWords("lead"), 1, 10*time.Second)
 	waitTrue(t, "the member's reason", func() bool { return memberState(t, e, run.ID, "lead").TextBefore })
-	l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
+	queued := make(chan error, 1)
+	go func() {
+		_, err := l.Submit(t.Context(), session.Submission{Text: "a handoff from the reviewer", ByName: "crew"})
+		queued <- err
+	}()
+	stands := func(what string) {
+		t.Helper()
+		if !l.EditHeld() || !memberState(t, e, run.ID, "lead").TextBefore {
+			t.Fatalf("after %s: held %v, reason %v", what, l.EditHeld(), memberState(t, e, run.ID, "lead").TextBefore)
+		}
+		select {
+		case b := <-p.Input:
+			t.Fatalf("after %s: written %q", what, b)
+		case err := <-queued:
+			t.Fatalf("after %s: the queued line went: %v", what, err)
+		default:
+		}
+	}
+	stands("the prompt left out")
+	for _, r := range []struct {
+		what   string
+		state  session.AttentionState
+		source string
+	}{
+		{"a hook's working for a turn under way", session.AttentionWorking, session.SourceAPI},
+		{"a title's working", session.AttentionWorking, session.SourceTitle},
+		{"a status's working", session.AttentionWorking, session.SourceStatus},
+		{"a hook's done delivered late", session.AttentionDone, session.SourceAPI},
+	} {
+		l.SetAttention(r.state, "", r.source)
+		stands(r.what)
+	}
+	keys(t, l, sub, "\r")
+	if got := readWrite(t, p); got != "\r" {
+		t.Fatalf("the person's Enter: %q", got)
+	}
 	waitTrue(t, "the hold ended", func() bool { return !l.EditHeld() })
+	drawn(t, p, l, claudeBox("", 3, false), "? for shortcuts")
+	if got := waitTyped(t, p, 10*time.Second); got != "a handoff from the reviewer\r" {
+		t.Fatalf("the queued line: %q", got)
+	}
+	if err := <-queued; err != nil {
+		t.Fatalf("the queued line: %v", err)
+	}
 	waitTrue(t, "the member's reason retired", func() bool { return !memberState(t, e, run.ID, "lead").TextBefore })
 }
