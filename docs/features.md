@@ -1191,9 +1191,10 @@ a flag, or its session's start holds one beside its one `--session-id`.
   text, not sent; the run's log says, as an error, `typed <member>'s
   prompt without its Enter: text stood in <member>'s prompt box before
   it; edit it in its terminal and press Enter`; the member's session
-  holds its turn until a person's Enter in its terminal (no other key of
-  theirs ends it, so a handoff waiting for the member is never typed into
-  the line they are editing), then its next lines go. A Brakeman turn
+  holds its turn until a person's Enter to the agent's prompt in its
+  terminal (no other key of theirs ends it, not Shift+Enter nor an Enter
+  that answers a dialog, so a handoff waiting for the member is never
+  typed into the line they are editing), then its next lines go. A Brakeman turn
   that ends so says "its line was typed after text that stood in its
   prompt box and was not sent". This only ever withholds an Enter. It
   holds where the agent draws the line whole in its box within a second
