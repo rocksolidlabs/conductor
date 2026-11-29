@@ -271,21 +271,32 @@ export function answerOf(e: Pick<TranscriptEntry, 'answers'>, typed: (question: 
   return answerShown(e, e.answers ? typed(e.answers) || undefined : undefined)
 }
 
-/** The name Conductor writes its own lines under (UX3 R7), as the design signs a crew's prompt. */
+/** The label Conductor signs its own lines with (UX3 R7), as the design signs a crew's prompt. */
 export const CONDUCTOR_SIGNATURE = 'Conductor'
+/** The label after a person's name on a line Conductor passed on for them. */
+export const THROUGH_CONDUCTOR = 'through Conductor'
 
 /**
- * Who a message is signed by, under its bubble (UX3 R7): a person's own line (`by` `person`) by their name; a line Conductor wrote for
- * the agent (`by` `conductor`) `Conductor`, or `<name>, through Conductor` when the server says the name is a person's whose words it
- * carries (`byPerson`: a line from a run's message bar, a decision's answer), never the bare name, which says that person sent it
- * from their own connection. The name alone decides nothing: a person may be called anything. An entry of an older server, which has
- * no `byPerson`, is signed `Conductor`; one that says neither `by`, by nobody.
+ * A message's signature as the chat draws it: a person's name, drawn as text in a direction isolate of its own, and Conductor's label,
+ * drawn as the app's badge, in a form no name can take. One or both.
  */
-export function promptSigner(e: Pick<TranscriptEntry, 'by' | 'byName' | 'byPerson'>): string {
-  if (e.by === 'person') return e.byName ?? ''
-  if (e.by !== 'conductor') return ''
+export interface PromptSignature {
+  name?: string
+  label?: typeof CONDUCTOR_SIGNATURE | typeof THROUGH_CONDUCTOR
+}
+
+/**
+ * Who a message is signed by, under its bubble (UX3 R7): a person's own line (`by` `person`) by their name alone; a line Conductor
+ * wrote for the agent (`by` `conductor`) by Conductor's label, or, when the server says the name is a person's whose words it carries
+ * (`byPerson`: a line from a run's message bar, a people's chat's message sent on, a decision's answer), by that name followed by the
+ * label `through Conductor`. What Conductor vouches for is the label, never a name: a person called `Conductor` is a name. An entry of
+ * an older server, which has no `byPerson`, is signed by Conductor's label; one that says neither `by`, by nobody (null).
+ */
+export function promptSigner(e: Pick<TranscriptEntry, 'by' | 'byName' | 'byPerson'>): PromptSignature | null {
+  if (e.by === 'person') return e.byName ? { name: e.byName } : null
+  if (e.by !== 'conductor') return null
   const name = (e.byName ?? '').trim()
-  return e.byPerson === true && name !== '' ? `${name}, through ${CONDUCTOR_SIGNATURE}` : CONDUCTOR_SIGNATURE
+  return e.byPerson === true && name !== '' ? { name, label: THROUGH_CONDUCTOR } : { label: CONDUCTOR_SIGNATURE }
 }
 
 /** A message written to the agent that it has not acknowledged (design 13); a run's broadcast says such a line so too. */

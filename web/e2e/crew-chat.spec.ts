@@ -328,7 +328,8 @@ test("a Chat crew on its run's page: a member in a turn is left out of the bar, 
       // The crew's prompt, which Conductor wrote, is signed Conductor.
       const first = chat.locator('[data-chat-prompt]').first()
       await expect(first.locator('[data-chat-prompt-text]')).toHaveText('ask short')
-      await expect(first.locator('[data-chat-prompt-by]')).toHaveText('Conductor')
+      await expect(first.locator('[data-chat-prompt-by] [data-chat-prompt-label]')).toHaveText('Conductor')
+      await expect(first.locator('[data-chat-prompt-by] [data-chat-prompt-name]')).toHaveCount(0)
 
       // Its switch: Chat selected, Terminal dimmed with the crew's way, no line; a press says it for a moment and moves nothing.
       budget(5 * 15_000)

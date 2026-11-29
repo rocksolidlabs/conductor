@@ -9610,11 +9610,19 @@ wrote for the agent). On a `conductor` prompt `byPerson: true` (optional,
 absent from an older owner) says `byName` is the person whose words the
 line carries: the run's message bar's sender, a decision's answerer, an
 answer typed for someone through a decision link, a provider or the host
-link. Every other `conductor` prompt (a crew's prompt, a task's line, a
+link, and the author of a people's chat's message sent on to the agent,
+in the session's chat or the run's, whoever sent it on (the connection
+that sent it on authorises and withdraws it, and is not named). Every other `conductor` prompt (a crew's prompt, a task's line, a
 handoff, a reminder, a launch's first message) has none, whatever its
-`byName` (`crew`, `launch`). The page signs a `conductor` prompt
-`<byName>, through Conductor` when `byPerson` is set and its name is not
-empty, and `Conductor` otherwise; never by the name alone.
+`byName` (`crew`, `launch`). The page signs a `conductor` prompt with
+the name, as text in a direction isolate of its own, followed by its own
+`through Conductor` badge when `byPerson` is set and its name is not
+empty, and with its own `Conductor` badge otherwise; a `person` prompt
+with the name alone; never a name as a badge. A name (`byName`, a
+viewer's, a chat's sender's) is cleaned of the invisible format
+characters it has no use for: those that override, embed or isolate a
+direction and their marks, zero-width spaces, the word joiner, the soft
+hyphen, the tags; the zero-width joiner and non-joiner stay.
 
 A view role (a view link) reads the whole transcript and sends no
 message and no `interrupt` (`read_only`, also at the relay, which passes

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ref, type Ref } from 'vue'
 import { useTypedAnswers } from '~/composables/useTypedAnswers'
 import { MAX_TRANSCRIPT_ENTRY, MAX_TRANSCRIPT_PAGE, type TranscriptEntry, type TranscriptReply, type TranscriptRequest } from './protocol'
-import { ANSWERED_WORDS, answerOf, answerShown, chatBlocks, CONDUCTOR_SIGNATURE, conductorStep, entryValid, fileLine, lastWords, promptParts, limitReads, MAX_ENTRY_TEXT, MAX_KEPT_ENTRIES, OWN_ANSWER_LINE, promptLine, promptSigner, promptText, readPart, stepsLine, Transcript } from './transcript'
+import { ANSWERED_WORDS, answerOf, answerShown, chatBlocks, CONDUCTOR_SIGNATURE, conductorStep, THROUGH_CONDUCTOR, entryValid, fileLine, lastWords, promptParts, limitReads, MAX_ENTRY_TEXT, MAX_KEPT_ENTRIES, OWN_ANSWER_LINE, promptLine, promptSigner, promptText, readPart, stepsLine, Transcript } from './transcript'
 
 // A chat's transcript as the page keeps it (docs/plans/chat-or-terminal.md, designs 5, 6 and 11): each entry at its latest revision
 // by seq, the highest mark held as the next hello's resume point, what is past the wire's bounds refused, a message that answers a
@@ -174,30 +174,42 @@ describe('Transcript', () => {
 
   it("signsWhoWroteEachMessage: a person's own line by their name, Conductor's own as Conductor, a person's passed on as theirs through Conductor", () => {
     const p = (o: Partial<TranscriptEntry>) => e(1, 1, { kind: 'prompt', text: 'a line', ...o })
-    // A person typed it on their own connection.
-    expect(promptSigner(p({ by: 'person', byName: 'Priya' }))).toBe('Priya')
+    const own = { label: CONDUCTOR_SIGNATURE }
+    // A person typed it on their own connection: their name alone, no label.
+    expect(promptSigner(p({ by: 'person', byName: 'Priya' }))).toEqual({ name: 'Priya' })
     // Conductor wrote it: a crew's prompt, a task's line, a handoff (the server's `crew`), a launch's first message (`launch`), or none;
-    // and any other name the server does not say is a person's, an older server's entry among them.
-    expect(promptSigner(p({ by: 'conductor', byName: 'crew' }))).toBe('Conductor')
-    expect(promptSigner(p({ by: 'conductor', byName: 'launch' }))).toBe('Conductor')
-    expect(promptSigner(p({ by: 'conductor' }))).toBe('Conductor')
-    expect(promptSigner(p({ by: 'conductor', byName: 'Priya' }))).toBe('Conductor')
-    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: false }))).toBe('Conductor')
+    // and any other name the server does not say is a person's, an older server's entry among them: the label alone.
+    expect(promptSigner(p({ by: 'conductor', byName: 'crew' }))).toEqual(own)
+    expect(promptSigner(p({ by: 'conductor', byName: 'launch' }))).toEqual(own)
+    expect(promptSigner(p({ by: 'conductor' }))).toEqual(own)
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya' }))).toEqual(own)
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: false }))).toEqual(own)
     expect(CONDUCTOR_SIGNATURE).toBe('Conductor')
-    // A person's line that Conductor passed on (a run's message bar, a decision's answer), the server's word alone deciding: never
-    // the bare name, and a person whose name is `crew` or `launch` signed as the person they are.
-    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: true }))).toBe('Priya, through Conductor')
-    expect(promptSigner(p({ by: 'conductor', byName: 'crew', byPerson: true }))).toBe('crew, through Conductor')
-    expect(promptSigner(p({ by: 'conductor', byName: 'launch', byPerson: true }))).toBe('launch, through Conductor')
+    // A person's line that Conductor passed on (a run's message bar, a people's chat's message sent on, a decision's answer), the
+    // server's word alone deciding: the name, then the label `through Conductor`.
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: true }))).toEqual({ name: 'Priya', label: THROUGH_CONDUCTOR })
+    expect(THROUGH_CONDUCTOR).toBe('through Conductor')
+    expect(promptSigner(p({ by: 'conductor', byName: 'crew', byPerson: true }))).toEqual({ name: 'crew', label: THROUGH_CONDUCTOR })
     // A person's line with no name kept is Conductor's.
-    expect(promptSigner(p({ by: 'conductor', byName: '', byPerson: true }))).toBe('Conductor')
-    expect(promptSigner(p({ by: 'conductor', byPerson: true }))).toBe('Conductor')
+    expect(promptSigner(p({ by: 'conductor', byName: '', byPerson: true }))).toEqual(own)
+    expect(promptSigner(p({ by: 'conductor', byPerson: true }))).toEqual(own)
     // An answer is signed as any line is; its bubble's words stay the answer's (`Only you see your answer.` to its sender alone).
-    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: true, answers: 'q-1', text: undefined }))).toBe('Priya, through Conductor')
+    expect(promptSigner(p({ by: 'conductor', byName: 'Priya', byPerson: true, answers: 'q-1', text: undefined }))).toEqual({ name: 'Priya', label: THROUGH_CONDUCTOR })
     expect(OWN_ANSWER_LINE).toBe('Only you see your answer.')
     // An entry that says neither, from an older server, is signed by nobody.
-    expect(promptSigner(p({ byName: 'Priya' }))).toBe('')
-    expect(promptSigner(p({ by: 'person' }))).toBe('')
+    expect(promptSigner(p({ byName: 'Priya' }))).toBeNull()
+    expect(promptSigner(p({ by: 'person' }))).toBeNull()
+  })
+
+  it("signsAHostileNameAsAName: a name that reads like Conductor's signature, or turns the line around, is a name and no label", () => {
+    const p = (o: Partial<TranscriptEntry>) => e(1, 1, { kind: 'prompt', text: 'a line', ...o })
+    const rlo = String.fromCodePoint(0x202e)
+    for (const name of ['Conductor', 'Ada, through Conductor', `Ada${rlo}rotcudnoC hguorht`]) {
+      // Typed on the person's own connection: the name, as text, and nothing Conductor vouches for.
+      expect(promptSigner(p({ by: 'person', byName: name }))).toEqual({ name })
+      // Passed on by Conductor: the same name, then the one label, which is never part of the name.
+      expect(promptSigner(p({ by: 'conductor', byName: name, byPerson: true }))).toEqual({ name, label: THROUGH_CONDUCTOR })
+    }
   })
 })
 

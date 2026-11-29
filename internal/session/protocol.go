@@ -816,13 +816,15 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 		}
 		q.msg.Expand = true
 	}
-	shownName := oneLine(sub.ByName, maxPromptName)
-	if from := submissionFrom(sub); from != nil {
+	// A person's own line (By: their connection) is theirs; a line someone
+	// sent on for its author (From alone: a people's chat's message) is
+	// Conductor's, carrying its author's name (Submission.ByPerson), the
+	// connection that sent it on what authorises and withdraws it.
+	shownName := oneLine(nameWords(sub.ByName), maxPromptName)
+	if sub.By != nil {
 		q.by = "person"
-		if sub.By != nil {
-			q.byName = sub.By.answerer()
-			shownName = oneLine(q.byName, maxPromptName)
-		}
+		q.byName = sub.By.answerer()
+		shownName = oneLine(nameWords(q.byName), maxPromptName)
 	}
 	if sub.Question != "" {
 		token, err := s.claimLocked(sub.Question, sub.Decision)

@@ -301,7 +301,10 @@ watch(
                 <span v-if="answered(p)!.own" class="text-[11px] text-muted" data-chat-answer-line>{{ OWN_ANSWER_LINE }}</span>
               </template>
               <!-- Who wrote it (UX3 R7): a person's own line by their name, Conductor's as Conductor's, drawn as text. -->
-              <span v-if="promptSigner(p)" class="text-[11px] text-muted" data-chat-prompt-by>{{ promptSigner(p) }}</span>
+              <span v-if="promptSigner(p)" class="flex items-center gap-1 text-[11px] text-muted" data-chat-prompt-by>
+                <bdi v-if="promptSigner(p)!.name" data-chat-prompt-name>{{ promptSigner(p)!.name }}</bdi>
+                <UBadge v-if="promptSigner(p)!.label" :label="promptSigner(p)!.label" size="xs" color="neutral" variant="subtle" data-chat-prompt-label />
+              </span>
               <span v-if="promptLine(p)" class="text-[11px] text-muted" data-chat-prompt-line>{{ promptLine(p) }}</span>
             </div>
             <p v-if="tile && stepsLine(b)" class="flex items-center gap-1.5 text-muted" data-chat-steps data-chat-steps-line>
