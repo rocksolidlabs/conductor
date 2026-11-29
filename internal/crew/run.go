@@ -744,9 +744,12 @@ type run struct {
 	outcome   string
 	// finishedAt is when outcome was set (setOutcome); zero while none.
 	finishedAt time.Time
-	checks     sync.WaitGroup
-	revision   int64
-	crewJSON   string // the crew as launched, for the ledger's run row
+	// ledgerOutcome is the outcome as the run's last committed row has it:
+	// an outcome set and not yet committed differs from it (Stop).
+	ledgerOutcome string
+	checks        sync.WaitGroup
+	revision      int64
+	crewJSON      string // the crew as launched, for the ledger's run row
 	// compare is the crew's compare block as launched (compare.go), nil
 	// for a run of no comparison, and lanes its tasks' lanes
 	// (compareLanes): set as the run is made and never changed.
@@ -2505,13 +2508,37 @@ func (e *Engine) Stop(ctx context.Context, runID string) error {
 	}
 	e.mu.Lock()
 	if r.managed && r.outcome != "" && !r.stopping && r.stoppedAt == nil {
-		return e.stopFinished(ctx, r)
+		if r.outcomeCommitted() {
+			return e.stopFinished(ctx, r)
+		}
+		// An outcome whose transaction has not committed: what runs ends
+		// now, as for a finished run, and the transaction decides once it
+		// has ended (r.txMu orders them): committed, the run stays
+		// finished; rolled back, or carried uncommitted, the run is
+		// stopped as any running run is.
+		err := e.stopFinished(ctx, r)
+		r.txMu.Lock()
+		e.mu.Lock()
+		if r.managed && r.outcome != "" && r.outcomeCommitted() && !r.stopping && r.stoppedAt == nil {
+			e.mu.Unlock()
+			r.txMu.Unlock()
+			return err
+		}
+		r.stopping = true
+		e.mu.Unlock()
+		r.txMu.Unlock()
+		return errors.Join(err, e.stop(ctx, r))
 	}
 	// Claimed here: an outcome set after this is the stop's.
 	r.stopping = true
 	e.mu.Unlock()
 	return e.stop(ctx, r)
 }
+
+// outcomeCommitted reports whether r's outcome is the one its last
+// committed row has: no transaction carrying it is under way, failed or
+// to come. The caller holds e.mu.
+func (r *run) outcomeCommitted() bool { return r.outcome == r.ledgerOutcome && !r.committing }
 
 // stopFinished is Stop of r, a managed run finished by its outcome: what
 // still runs of it ends as a stop ends it, its previews (their reason the

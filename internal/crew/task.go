@@ -1378,6 +1378,9 @@ func (e *Engine) commitHeld(ctx context.Context, r *run, first firstTx, judge fu
 	// The greater: a continuation's mark moves a run's revision outside
 	// the run's own transactions (startContinued reads it back).
 	r.revision = max(r.revision, rev)
+	if snap.run != nil {
+		r.ledgerOutcome = snap.run.Outcome
+	}
 	// The run's first transaction committed (a continuation's too): a
 	// context provider is told of its base, once the engine's lock is let
 	// go below.

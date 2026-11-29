@@ -260,3 +260,84 @@ func TestAReopenedRunsEndIsItsNextFinish(t *testing.T) {
 	l.runRowWhen(t, run.ID, "closed at its second finish", func(r ledger.RunRow) bool { return r.State == ledger.RunFinished && r.ClosedAt.Equal(again) })
 	stopRun(t, e, run.ID)
 }
+
+// A Stop that comes while the change setting the run's outcome is being
+// committed stops what runs at once, and the commit decides the rest: let
+// through, the run is finished with its outcome and no stop is recorded;
+// failed (a credential-bound cancel's change put back), the run is
+// stopped as a running run is,
+// the stop recorded, nothing running.
+func TestAStopDuringTheOutcomesCommitEndsFinishedOrStopped(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the commit lands", true: "the commit fails"}[fails], func(t *testing.T) {
+			dir := newRepo(t)
+			e, fl, l := managedEngine(t)
+			run := launchManaged(t, e, repoCrew(dir, work("build", "lead")))
+			build := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+			_, p := fl.attemptSession(t, build)
+			// The cancel of the last task sets the outcome; its commit is
+			// held at the gate.
+			l.mu.Lock()
+			l.blockOn, l.blocked, l.release = "run.finished", make(chan struct{}, 1), make(chan struct{})
+			l.mu.Unlock()
+			cancelled := make(chan error, 1)
+			go func() {
+				// Credential-bound: a change its ledger refuses is put back.
+				_, err := e.Cancel(context.Background(), run.ID, "link:x", Command{ID: "c1", Stands: func() error { return nil }}, "build")
+				cancelled <- err
+			}()
+			within(t, "the outcome's commit at the gate", l.blocked)
+			if r, _ := e.Get(run.ID); r.Outcome != ledger.OutcomeCancelled {
+				t.Fatalf("the change under commit: %q", r.Outcome)
+			}
+			stopped := make(chan error, 1)
+			go func() { stopped <- e.Stop(context.Background(), run.ID) }()
+			// The member's session ends at once, the commit still held.
+			within(t, "the session stopped while the commit is held", p.Done())
+			if fails {
+				l.mu.Lock()
+				l.failOn, l.failOnce = "run.finished", true
+				l.mu.Unlock()
+			}
+			close(l.release)
+			cerr := <-cancelled
+			if err := <-stopped; err != nil {
+				t.Fatalf("the stop: %v", err)
+			}
+			r, _ := e.Get(run.ID)
+			if !fails {
+				if cerr != nil {
+					t.Fatalf("the cancel: %v", cerr)
+				}
+				if r.State != RunFinished || r.Outcome != ledger.OutcomeCancelled || r.StoppedAt != nil {
+					t.Fatalf("the run: %s/%q, stopped at %v", r.State, r.Outcome, r.StoppedAt)
+				}
+				l.runRowWhen(t, run.ID, "finished cancelled", func(r ledger.RunRow) bool { return r.State == ledger.RunFinished && r.Outcome == ledger.OutcomeCancelled })
+				if slices.Contains(l.kinds(run.ID), "run.stopped") {
+					t.Fatalf("a stop was recorded: %v", l.kinds(run.ID))
+				}
+				return
+			}
+			if cerr == nil {
+				t.Fatal("the cancel's commit failed, and the cancel said nothing")
+			}
+			if r.State != RunStopped || r.StoppedAt == nil || r.Outcome != "" {
+				t.Fatalf("the run: %s/%q, stopped at %v", r.State, r.Outcome, r.StoppedAt)
+			}
+			l.runRowWhen(t, run.ID, "stopped", func(r ledger.RunRow) bool { return r.State == ledger.RunStopped })
+			if !slices.Contains(l.kinds(run.ID), "run.stopped") {
+				t.Fatalf("no stop recorded: %v", l.kinds(run.ID))
+			}
+			for _, m := range r.Members {
+				if m.SessionID != "" {
+					if l, ok := e.lookup(m.SessionID); ok && !l.Info().Status.Ended() {
+						t.Fatalf("member %s's session %s runs on", m.Name, m.SessionID)
+					}
+				}
+			}
+			if ts := taskOf(t, e, run.ID, "build"); ts.State == ledger.TaskRunning {
+				t.Fatalf("build runs on: %+v", ts)
+			}
+		})
+	}
+}
