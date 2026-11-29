@@ -1153,8 +1153,11 @@ a flag, or its session's start holds one beside its one `--session-id`.
   frame has been drawn since the last key, or, on a whole frame of the
   prompt, while the box's first row after the prompt's mark begins with
   the typed text; edited text waits until a frame of the prompt shows
-  that row blank, or until an Enter goes in while the prompt is up, after
-  which the next frame of the prompt lets it go. Before the member's first
+  that row blank, or until an Enter goes in while the prompt is up, which
+  lets it go there and then, whether the agent draws anything for it or
+  not (best effort: an Enter can reach a dialog drawn between the look and
+  the key). A key's release, in terminals that report one, is no key.
+  Before the member's first
   turn an emptied box shows the agent's placeholder, which the screen
   reads as text (the placeholder is not read by its words), so clearing
   edited text alone does not let it go there: an Enter in the empty box
@@ -1173,9 +1176,31 @@ a flag, or its session's start holds one beside its one `--session-id`.
   until it is sent or deleted; edited text ended with the agent's own
   new-line key and then Enter is let go though text stays in the box; the
   simple editor's model is not the agent's, so an agent that binds these
-  keys otherwise is read wrong. The launch's first message, handoffs, the
+  keys otherwise is read wrong, and a key that recalls or completes text
+  (Up, Tab) is not followed. The launch's first message, handoffs, the
   later lines to a task, the run's broadcast, chat to a member, decision
   answers and the app's reply box are typed as before.
+- **Never entered after text that stood in the box (#1142).** Where that
+  record of keys is wrong (an earlier prompt recalled with Up, a key that
+  went somewhere Conductor did not know), the member's line is typed, and
+  Conductor reads the agent's input box on the screen (its first row and
+  the rows under it down to a blank row or its rule; never a footer, a
+  menu or the conversation above): where the box, redrawn after the line
+  went in, shows the line with anything but spaces before it, its Enter
+  is left out, and its confirming Enter too. The line stays after that
+  text, not sent; the run's log says, as an error, `typed <member>'s
+  prompt without its Enter: text stood in <member>'s prompt box before
+  it; edit it in its terminal and press Enter`; the member's session
+  holds its turn until a person's Enter in its terminal (no other key of
+  theirs ends it, so a handoff waiting for the member is never typed into
+  the line they are editing), then its next lines go. A Brakeman turn
+  that ends so says "its line was typed after text that stood in its
+  prompt box and was not sent". This only ever withholds an Enter. It
+  holds where the agent draws the line whole in its box within a second
+  and visible text stands before it. Limits: a line the agent shows
+  otherwise than typed (a long paste it folds), or does not draw within
+  that wait, is entered as every line is; text standing only after the
+  line, and spaces before it, are not noticed.
 - **A box that shows tracked input (#1191).** The prompt shapes take no
   box whose first row looks like a dialog's choice, so a box holding a
   digit, `1.` or `1. fix the bug` is not the agent's prompt. Where the
