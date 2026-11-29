@@ -1886,6 +1886,9 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 	// pending says its prompt was accepted while the program took it
 	// slowly (session.ErrSubmitPending): marked prompted by its Enter.
 	pending := false
+	// leftOut says its prompt was typed and its Enter left out: the error
+	// that says so is the run's only line of it, no plain "typed" after it.
+	leftOut := false
 	if hasPrompt {
 		var res session.SubmitResult
 		// unrecognised holds a Brakeman turn's line, typed only into its
@@ -2086,17 +2089,20 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 			// with it, and never typed again.
 			m.markPrompted()
 			m.state.TextBefore = true
+			leftOut = true
 			r.note(session.ActivityError, "%s", TextBeforeWords(name))
 		case !res.Entered && res.NotAtPrompt:
 			// The screen was not the agent's prompt as the Enter was due:
 			// the prompt waits in the agent's input, and is never typed
 			// again.
 			m.markPrompted()
+			leftOut = true
 			r.note(session.ActivityError, "typed %s's prompt without its Enter: %s's screen was not its prompt when the Enter was due; press Enter in its terminal", name, name)
 		case !res.Entered:
 			// A question came up during the pause: the prompt waits in the
 			// agent's input, and is never typed again.
 			m.markPrompted()
+			leftOut = true
 			r.note(session.ActivityError, "typed %s's prompt without its Enter: %s waits on a question; answer it, then press Enter in its terminal", name, name)
 		case res.Reentered:
 			r.note(session.ActivityStatus, "pressed Enter again for %s: it did not report taking its prompt within %v", name, session.ConfirmWait)
@@ -2116,7 +2122,7 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 	}
 	m.state.Status = MemberRunning
 	switch {
-	case pending:
+	case pending, leftOut:
 		r.touch()
 	case hasPrompt:
 		r.note(session.ActivityStatus, "typed %s's prompt", name)

@@ -92,3 +92,80 @@ func TestAMembersRefusedConfirmingEnterSaysSoAndHolds(t *testing.T) {
 		t.Fatalf("written after the refusal: %q", got)
 	}
 }
+
+// exactLog counts the entries of a run's log whose message is msg.
+func exactLog(t *testing.T, e *Engine, runID, msg string) int {
+	t.Helper()
+	r, ok := e.Get(runID)
+	if !ok {
+		t.Fatalf("run %s not found", runID)
+	}
+	n := 0
+	for _, en := range r.Log {
+		if en.Message == msg {
+			n++
+		}
+	}
+	return n
+}
+
+// TestAPromptTypedWithoutItsEnterIsSaidByItsErrorAlone: where a member's
+// prompt is typed and its Enter left out (the screen not its prompt when
+// the Enter was due; a question come in the pause; text that stood before
+// it in its box), the run's log holds the error that says so, once, and no
+// plain "typed lead's prompt" after it. A prompt entered keeps that line.
+func TestAPromptTypedWithoutItsEnterIsSaidByItsErrorAlone(t *testing.T) {
+	plain := "typed lead's prompt"
+	for _, tc := range []struct {
+		name, words string
+		after       func(p *sessiontest.FakeProc, l *session.Local, text string)
+	}{
+		{"the screen not its prompt", "typed lead's prompt without its Enter: lead's screen was not its prompt when the Enter was due; press Enter in its terminal",
+			func(p *sessiontest.FakeProc, l *session.Local, _ string) {
+				_ = p.Print("\x1b[2J\x1b[H  Acme Agent 9.0\r\n\r\n  You are not signed in.\r\n")
+			}},
+		{"a question in the pause", "typed lead's prompt without its Enter: lead waits on a question; answer it, then press Enter in its terminal",
+			func(_ *sessiontest.FakeProc, l *session.Local, _ string) {
+				l.SetAttention(session.AttentionNeedsInput, "Allow?", session.SourceAPI)
+			}},
+		{"text before it in its box", TextBeforeWords("lead"),
+			func(p *sessiontest.FakeProc, l *session.Local, text string) {
+				_ = p.Print(claudeBox("/"+text, 4+len([]rune(text)), false))
+			}},
+		{"entered", "",
+			func(p *sessiontest.FakeProc, l *session.Local, text string) {
+				_ = p.Print(claudeBox(text, 3+len([]rune(text)), false))
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, fl, _, _ := boxEngine(t, func(p *sessiontest.FakeProc, l *session.Local, sub *session.Subscription) {
+				drawn(t, p, l, claudeBox(placeholder, 3, false), "Try")
+			})
+			fl.echoWait = 30 * time.Second
+			run, err := e.Launch(t.Context(), testCrew(immediate("lead", "Plan it.")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, p := fl.member("lead")
+			tc.after(p, l, readWrite(t, p))
+			if tc.words == "" {
+				if got := readWrite(t, p); got != "\r" {
+					t.Fatalf("the Enter: %q", got)
+				}
+				waitLogged(t, e, run.ID, plain, 1, 10*time.Second)
+				if n := exactLog(t, e, run.ID, plain); n != 1 {
+					t.Fatalf("the plain line %d times:\n%s", n, logLines(e, run.ID))
+				}
+				return
+			}
+			waitLogged(t, e, run.ID, tc.words, 1, 10*time.Second)
+			waitStatus(t, e, run.ID, "lead", MemberRunning, 10*time.Second)
+			if n := exactLog(t, e, run.ID, plain); n != 0 {
+				t.Fatalf("the plain line after the error %d times:\n%s", n, logLines(e, run.ID))
+			}
+			if n := exactLog(t, e, run.ID, tc.words); n != 1 {
+				t.Fatalf("the error %d times:\n%s", n, logLines(e, run.ID))
+			}
+		})
+	}
+}
