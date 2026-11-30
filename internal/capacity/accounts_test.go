@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -693,4 +694,126 @@ func TestAddRefusesTheSameDirectoryByIdentity(t *testing.T) {
 	if _, _, err := s.Add(f, "claude", "New", "/home/u/new", rev); err != nil {
 		t.Errorf("another directory refused: %v", err)
 	}
+}
+
+// aliasFacts answers SameDirectory as a file system on which
+// /home/u/link leads to /home/u/target would.
+func aliasFacts() *fakeFacts {
+	f := newFacts()
+	one := map[string]string{"/home/u/link": "dir", "/home/u/target": "dir"}
+	f.same = func(folder string, others []string) (int, error) {
+		for i, o := range others {
+			if one[folder] != "" && one[folder] == one[o] {
+				return i, nil
+			}
+		}
+		return -1, nil
+	}
+	return f
+}
+
+// countAccounts is how many accounts the document holds.
+func countAccounts(t *testing.T, s *Store) int {
+	t.Helper()
+	d, err := s.Accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(d.Accounts)
+}
+
+// The add's look at the folders' identity fails closed. An add naming a
+// rev the document is not at is refused stale_rev at once, even when the
+// document reaches that rev before the write (another add of the
+// directory's other name committed in between, at the seam): one account.
+// A read of the document that fails is the add's error, and nothing is
+// written, though the document reads again before the write. An add at
+// the document's rev is taken. Two adds at once, at one rev, of two names
+// of one directory: exactly one account.
+func TestTheAddsLookAtTheFoldersFailsClosed(t *testing.T) {
+	t.Run("a rev the document reaches only after the look", func(t *testing.T) {
+		f := aliasFacts()
+		s := openAt(t, t.TempDir(), Options{Now: clockAt(t0)})
+		if _, _, err := s.Add(f, "codex", "Other", "/home/u/other", 0); err != nil {
+			t.Fatal(err)
+		}
+		s.precheck = func() {
+			s.precheck = nil
+			if _, _, err := s.Add(f, "claude", "Target", "/home/u/target", 1); err != nil {
+				t.Errorf("the add in between: %v", err)
+			}
+		}
+		if _, _, err := s.Add(f, "claude", "Link", "/home/u/link", 2); code(err) != CodeStaleRev {
+			t.Errorf("an add naming rev 2 at rev 1: %v, want stale_rev", err)
+		}
+		if n := countAccounts(t, s); n != 1 {
+			t.Errorf("%d accounts, want 1 (the other adapter's)", n)
+		}
+	})
+	t.Run("a read of the document that fails", func(t *testing.T) {
+		f := aliasFacts()
+		dir := t.TempDir()
+		s := openAt(t, dir, Options{Now: clockAt(t0)})
+		if _, _, err := s.Add(f, "claude", "Target", "/home/u/target", 0); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, Dir, AccountsFile)
+		good, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Were the look to let the add go on, the document reads again.
+		s.precheck = func() { _ = os.WriteFile(path, good, 0o600) }
+		if _, _, err := s.Add(f, "claude", "Link", "/home/u/link", 1); err == nil {
+			t.Error("an add whose look could not read the document was taken")
+		}
+		if now, _ := os.ReadFile(path); string(now) != "{not json" {
+			t.Errorf("the document was written: %s", now)
+		}
+		if err := os.WriteFile(path, good, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n := countAccounts(t, s); n != 1 {
+			t.Errorf("%d accounts, want 1", n)
+		}
+	})
+	t.Run("an add at the document's rev", func(t *testing.T) {
+		f := aliasFacts()
+		s := openAt(t, t.TempDir(), Options{Now: clockAt(t0)})
+		if _, rev, err := s.Add(f, "claude", "Target", "/home/u/target", 0); err != nil || rev != 1 {
+			t.Fatalf("the add: %d %v", rev, err)
+		}
+	})
+	t.Run("two adds at once of two names of one directory", func(t *testing.T) {
+		f := aliasFacts()
+		s := openAt(t, t.TempDir(), Options{Now: clockAt(t0)})
+		looked, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		s.precheck = func() {
+			first := false
+			once.Do(func() { first = true })
+			if first {
+				close(looked)
+				<-release
+			}
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := s.Add(f, "claude", "Link", "/home/u/link", 0)
+			done <- err
+		}()
+		<-looked
+		_, _, second := s.Add(f, "claude", "Target", "/home/u/target", 0)
+		close(release)
+		first := <-done
+		if (first == nil) == (second == nil) {
+			t.Errorf("the adds answered %v and %v: exactly one is taken", first, second)
+		}
+		if n := countAccounts(t, s); n != 1 {
+			t.Errorf("%d accounts, want 1", n)
+		}
+	})
 }

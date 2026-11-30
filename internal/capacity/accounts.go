@@ -293,6 +293,7 @@ type Store struct {
 	owned    bool                    // Own has run
 	reserved map[string]int          // account id -> launches under way
 	seam     func(name string) error // this package's tests: asked before each save, its error the save's
+	precheck func()                  // this package's tests: told as an add's look at the folders has let it go on, before its write
 }
 
 // Open opens capacity/ in the data directory (made 0700) and reads both
@@ -435,6 +436,11 @@ func (s *Store) Accounts() (Accounts, error) {
 	return s.load()
 }
 
+// staleRev is the refusal of a write that names a rev the document is not at.
+func staleRev(at, named int64) error {
+	return &Error{Code: CodeStaleRev, Words: fmt.Sprintf("the accounts changed since they were read: they are at rev %d, the write names %d", at, named)}
+}
+
 // update is every write: under the lock, read the document, check the
 // rev the caller read, let change make the new one, bump the rev once,
 // check it and its encoded size, and save it before answering.
@@ -449,7 +455,7 @@ func (s *Store) update(expectedRev int64, change func(d *Accounts) error) (Accou
 		return Accounts{}, err
 	}
 	if d.Rev != expectedRev {
-		return Accounts{}, &Error{Code: CodeStaleRev, Words: fmt.Sprintf("the accounts changed since they were read: they are at rev %d, the write names %d", d.Rev, expectedRev)}
+		return Accounts{}, staleRev(d.Rev, expectedRev)
 	}
 	if err := change(&d); err != nil {
 		return Accounts{}, err
@@ -499,6 +505,9 @@ func (s *Store) Add(f Facts, adapter, label, folder string, expectedRev int64) (
 	if err := s.sameDirectory(f, adapter, folder, expectedRev); err != nil {
 		return Account{}, 0, err
 	}
+	if s.precheck != nil {
+		s.precheck()
+	}
 	var out Account
 	d, err := s.update(expectedRev, func(d *Accounts) error {
 		if len(d.Accounts) >= MaxAccounts {
@@ -529,12 +538,26 @@ func (s *Store) Add(f Facts, adapter, label, folder string, expectedRev int64) (
 
 // sameDirectory refuses an add of folder when it is the same directory as
 // an account's folder of adapter in the document at expectedRev, or when
-// that cannot be told. It leaves to the write every refusal it can make
-// itself: a stale rev, a folder not in an account folder's shape, one an
+// that cannot be told. It fails closed: a document it cannot read is that
+// error, and one not at expectedRev is stale_rev, as the write answers it,
+// so no add the write goes on to save skips the comparison; the write's
+// own check of the rev then refuses a change made after it. It leaves to
+// the write the refusals it makes itself whatever the document: a store
+// it does not own, a folder not in an account folder's shape, one an
 // account holds as spelt.
 func (s *Store) sameDirectory(f Facts, adapter, folder string, expectedRev int64) error {
-	d, err := s.Accounts()
-	if err != nil || d.Rev != expectedRev || checkFolder(folder) != nil {
+	s.mu.Lock()
+	owned := s.owned
+	d, err := s.load()
+	s.mu.Unlock()
+	switch {
+	case !owned:
+		return nil
+	case err != nil:
+		return err
+	case d.Rev != expectedRev:
+		return staleRev(d.Rev, expectedRev)
+	case checkFolder(folder) != nil:
 		return nil
 	}
 	var others []Account
