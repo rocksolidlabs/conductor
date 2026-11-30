@@ -817,3 +817,54 @@ func TestTheAddsLookAtTheFoldersFailsClosed(t *testing.T) {
 		}
 	})
 }
+
+// The add's look at the folders refuses a store that does not own the
+// document at once, in the write's words, though the store may own it by
+// the write (Own changes no rev): disowned, then owned again at the seam
+// before the write, an add of an account's directory by another name is
+// refused accounts_not_owner, and the document holds one account. A
+// non-owner's add is refused as ever; an owner's is taken.
+func TestTheAddsLookAtTheFoldersRefusesANonOwner(t *testing.T) {
+	f := aliasFacts()
+	s := openAt(t, t.TempDir(), Options{Now: clockAt(t0)})
+	if _, _, err := s.Add(f, "claude", "Target", "/home/u/target", 0); err != nil {
+		t.Fatal(err)
+	}
+	s.Disown()
+	s.precheck = func() {
+		if err := s.Own(); err != nil {
+			t.Errorf("Own at the seam: %v", err)
+		}
+	}
+	_, _, err := s.Add(f, "claude", "Link", "/home/u/link", 1)
+	var e *Error
+	if !errors.As(err, &e) || e.Code != CodeNotOwner || e.Words != NotOwnerWords {
+		t.Errorf("the alias add of a store owned only by the write: %v, want accounts_not_owner", err)
+	}
+	if n := countAccounts(t, s); n != 1 {
+		t.Errorf("%d accounts, want 1", n)
+	}
+	s.precheck = nil
+	// An answer of SameDirectory that names no account asked about is no
+	// answer: refused as not told.
+	if err := s.Own(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []int{-2, 1} {
+		f.same = func(string, []string) (int, error) { return bad, nil }
+		if _, _, err := s.Add(f, "claude", "Other", "/home/u/other", 1); err == nil || !strings.Contains(err.Error(), "could not tell") {
+			t.Errorf("SameDirectory answering %d: %v, want the add refused as not told", bad, err)
+		}
+	}
+	f = aliasFacts()
+	s.Disown()
+	if _, _, err := s.Add(f, "claude", "Other", "/home/u/other", 1); code(err) != CodeNotOwner {
+		t.Errorf("a non-owner's add: %v, want accounts_not_owner", err)
+	}
+	if err := s.Own(); err != nil {
+		t.Fatal(err)
+	}
+	if _, rev, err := s.Add(f, "claude", "Other", "/home/u/other", 1); err != nil || rev != 2 {
+		t.Errorf("an owner's add: %d %v", rev, err)
+	}
+}

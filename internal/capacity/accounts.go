@@ -538,13 +538,14 @@ func (s *Store) Add(f Facts, adapter, label, folder string, expectedRev int64) (
 
 // sameDirectory refuses an add of folder when it is the same directory as
 // an account's folder of adapter in the document at expectedRev, or when
-// that cannot be told. It fails closed: a document it cannot read is that
-// error, and one not at expectedRev is stale_rev, as the write answers it,
-// so no add the write goes on to save skips the comparison; the write's
-// own check of the rev then refuses a change made after it. It leaves to
-// the write the refusals it makes itself whatever the document: a store
-// it does not own, a folder not in an account folder's shape, one an
-// account holds as spelt.
+// that cannot be told. It fails closed, each refusal the write's own: a
+// store that does not own the document is accounts_not_owner (it may own
+// it by the write: Own changes no rev), a document it cannot read is that
+// error, and one not at expectedRev is stale_rev, so no add the write goes
+// on to save skips the comparison; the write's own checks of ownership and
+// rev then refuse a change made after it. It leaves to the write the
+// refusals it makes itself of the document it compared: a folder not in
+// an account folder's shape (Validate), one an account holds as spelt.
 func (s *Store) sameDirectory(f Facts, adapter, folder string, expectedRev int64) error {
 	s.mu.Lock()
 	owned := s.owned
@@ -552,7 +553,7 @@ func (s *Store) sameDirectory(f Facts, adapter, folder string, expectedRev int64
 	s.mu.Unlock()
 	switch {
 	case !owned:
-		return nil
+		return notOwner()
 	case err != nil:
 		return err
 	case d.Rev != expectedRev:
@@ -579,9 +580,10 @@ func (s *Store) sameDirectory(f Facts, adapter, folder string, expectedRev int64
 	}
 	i, err := f.SameDirectory(folder, folders)
 	switch {
-	case err != nil:
+	case err != nil || i < -1 || i >= len(others):
+		// No answer, or one that names no account asked about: not told.
 		return invalid("folder", UntoldWords, adapter)
-	case i >= 0 && i < len(others):
+	case i >= 0:
 		return invalid("folder", "the account %q of %s has this folder already", others[i].Label, adapter)
 	}
 	return nil
