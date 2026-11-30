@@ -563,6 +563,14 @@ add its rule here.
   viewer, and a run's roster built in between left out a person who had
   it (2026-11-08, #281). Keep the entry before `ready` (`Hub.enter`), and
   wait for the roster that names everyone, not the first one sent.
+  A screen a test drew is not yet the screen the session judges by: the
+  terminal's lines a test waits on and the session's reading of the screen
+  are fed apart, the reading after. A test that drew an empty prompt box
+  and let one of the engine's tries go met the old reading on a loaded
+  runner, and waited for a next try that nothing started
+  (`TestAWordSentWithinTheQuietPeriodIsNeverAsked`, CI, 2026-11-29,
+  #1205). Step the tries until the state the test needs, each try seen to
+  end (`typedOnce` in `internal/crew`), never one step and a wait.
 - A control that only hurries what the page does by itself races it.
   Read it again beside a read the page asks again on its own (a failed
   re-read, retried with backoff) can vanish before the click lands, and
