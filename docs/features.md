@@ -2841,8 +2841,10 @@ open deferred item from rounds 1 and 2, then the features below.
   member's row says its own state (#1192, #1206); such a run counts one in
   Working's number, and a folded Working shows it by a working mark. A run
   whose record the app could not read is placed by its rows alone until a
-  read answers; the app reads it again, after a second and then up to half
-  a minute apart, each read given up after 15 s. Each section is
+  read asked after the failure answers; the app reads it again, after a
+  second and then up to half a minute apart, each read given up after 15 s.
+  A failed read of the whole list of runs is asked again the same way, and
+  a slow one is waited for. Each section is
   drawn only while it has rows; a fold saved for Running folds Working, and
   Finished starts unfolded. The palette's Running group is Finished then
   Working, and its fold actions name the five sections.

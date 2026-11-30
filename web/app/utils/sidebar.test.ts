@@ -591,6 +591,39 @@ describe('sidebarModel: Finished apart from Working (UX1 PR-14)', () => {
       expect(seen).toEqual(['working', 'working', 'working', 'exited'])
     })
 
+    // #1206's second review: a failure older than the one marked changes nothing, and an answer asked before the marked failure's
+    // read neither clears the mark nor ends the re-read.
+    it('keeps the mark of the newest failure: an older failure and an answer asked before it leave the run judged by its rows', async () => {
+      vi.useFakeTimers()
+      const gets: Array<{ resolve: (r: RunInfo) => void; reject: (e: Error) => void }> = []
+      const store = new RunStore({ get: () => new Promise<RunInfo>((resolve, reject) => gets.push({ resolve, reject })), list: async () => [] }, () => {})
+      store.apply({ ...live, id: 'r1' })
+      store.schedule('r1')
+      await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS) // A, scheduled
+      const b = store.read('r1') // B, a page's
+      store.schedule('r1')
+      await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS) // C, scheduled after a stop elsewhere
+      expect(gets).toHaveLength(3)
+      const [a, bb, c] = gets as [(typeof gets)[0], (typeof gets)[0], (typeof gets)[0]]
+      c.reject(new Error('down'))
+      await vi.advanceTimersByTimeAsync(0)
+      a.reject(new Error('down'))
+      await vi.advanceTimersByTimeAsync(0)
+      bb.resolve({ ...live, id: 'r1' })
+      await b
+      expect(store.readFailed('r1')).toBe(true)
+      expect(sectionOfRun(store, [exitedA])).toBe('exited')
+      // The re-read is still on: once (C's chain, 1 s), and its answer places the run by its record.
+      await vi.advanceTimersByTimeAsync(RUN_RETRY_MS)
+      expect(gets).toHaveLength(4)
+      gets[3]!.resolve({ ...live, id: 'r1' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.readFailed('r1')).toBe(false)
+      expect(sectionOfRun(store, [exitedA])).toBe('working')
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(gets).toHaveLength(4)
+    })
+
     it('sits in Exited at once when the read failed, and stays there once the retry reads the stop', async () => {
       vi.useFakeTimers()
       let tries = 0

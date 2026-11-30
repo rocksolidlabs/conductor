@@ -306,6 +306,94 @@ describe('RunStore', () => {
     expect(r.gets).toHaveLength(4)
   })
 
+  // #1206's second review: a list read takes as long as it takes, and one that fails is asked again until a list read answers.
+  it("reads the list again after a snapshot's list read failed, until it answers, and no more after", async () => {
+    vi.useFakeTimers()
+    let fail = true
+    const r = reader({ list: async () => { r.lists++; if (fail) { fail = false; throw new Error('down') } return [run({ id: 'x' })] } })
+    const store = new RunStore(r, () => {})
+    await expect(store.readAll()).rejects.toThrow('down')
+    expect(r.lists).toBe(1)
+    expect(store.runs.size).toBe(0)
+    await vi.advanceTimersByTimeAsync(RUN_RETRY_MS - 1)
+    expect(r.lists).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(r.lists).toBe(2)
+    expect([...store.runs.keys()]).toEqual(['x'])
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(r.lists).toBe(2)
+  })
+
+  it("applies a list read slower than the bound of a run's read", async () => {
+    vi.useFakeTimers()
+    let answer!: (l: RunInfo[]) => void
+    const r = reader({ list: () => { r.lists++; return new Promise<RunInfo[]>((res) => (answer = res)) } })
+    const store = new RunStore(r, () => {})
+    const read = store.readAll()
+    await vi.advanceTimersByTimeAsync(RUN_READ_MS + 5_000)
+    answer([run({ id: 'slow' })])
+    await read
+    expect([...store.runs.keys()]).toEqual(['slow'])
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(r.lists).toBe(1)
+  })
+
+  it('asks the list no more once cleared, and keeps one chain that a later list read replaces', async () => {
+    vi.useFakeTimers()
+    const down = reader({ list: async () => { down.lists++; throw new Error('down') } })
+    const cleared = new RunStore(down, () => {})
+    await cleared.readAll().catch(() => {})
+    cleared.clear()
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(down.lists).toBe(1)
+
+    // A later list read that fails too takes the chain's place: one chain, its wait doubled (2 s), nothing at the first's 1 s.
+    let ok = false
+    const r = reader({ list: async () => { r.lists++; if (!ok) throw new Error('down'); return [run({ id: 'x' })] } })
+    const store = new RunStore(r, () => {})
+    await store.readAll().catch(() => {})
+    await store.readAll().catch(() => {})
+    expect(r.lists).toBe(2)
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(r.lists).toBe(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(r.lists).toBe(3)
+    // A later list read that answers ends it.
+    ok = true
+    await store.readAll()
+    expect(r.lists).toBe(4)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(r.lists).toBe(4)
+  })
+
+  it('never lets an older list answer land over a newer one', async () => {
+    const answers: Array<(l: RunInfo[]) => void> = []
+    const store = new RunStore(reader({ list: () => new Promise<RunInfo[]>((res) => answers.push(res)) }), () => {})
+    const older = store.readAll()
+    const newer = store.readAll()
+    answers[1]!([run({ id: 'x', state: 'stopped' })])
+    await newer
+    answers[0]!([run({ id: 'x', state: 'running' }), run({ id: 'y' })])
+    await older
+    expect(store.runs.get('x')?.state).toBe('stopped')
+  })
+
+  it('judges the runs named in a window by their rows while the list read failed, until the list answers', async () => {
+    vi.useFakeTimers()
+    let fail = true
+    const r = reader({ list: async () => { r.lists++; if (fail) { fail = false; throw new Error('down') } return [run({ id: 'r0' })] } })
+    const store = new RunStore(r, () => {})
+    for (let i = 0; i <= RUN_EVENT_LIST_AT; i++) store.schedule(`r${i}`)
+    await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS)
+    expect(r.gets).toEqual([])
+    expect(store.readFailed('r0') && store.readFailed(`r${RUN_EVENT_LIST_AT}`)).toBe(true)
+    await vi.advanceTimersByTimeAsync(RUN_RETRY_MS)
+    expect(r.lists).toBe(2)
+    expect(r.gets).toEqual([])
+    for (let i = 0; i <= RUN_EVENT_LIST_AT; i++) expect(store.readFailed(`r${i}`)).toBe(false)
+    expect([...store.runs.keys()]).toEqual(['r0'])
+  })
+
   it('lists the newest first, and forgets all on clear, replies in flight included', async () => {
     let release!: (r: RunInfo) => void
     const store = new RunStore(reader({ get: () => new Promise<RunInfo>((res) => (release = res)) }), () => {})
