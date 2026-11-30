@@ -83,3 +83,75 @@ func TestPersonKeyAtIsAPersonsLastKey(t *testing.T) {
 		t.Fatalf("Conductor's own line moved it: %v, was %v", got, at)
 	}
 }
+
+// The box's ask is never kept under a hold of the turn, and nothing of it
+// comes back (#1205, C3-1), in this order: the ask up; the member's line
+// typed and its Enter left out (here its sender withdrawn in its pause),
+// so that the hold starts while the ask still shows; the engine ends the
+// ask (its line was typed); a person's keys end the hold. Then nothing
+// shows, the session keeps no question, and the ask is gone.
+func TestABoxAskUnderAHoldNeverComesBack(t *testing.T) {
+	s, p := newLocalWith(t, Options{ScrollbackBytes: 4096, InputWait: 5 * time.Second, SubmitPause: time.Hour})
+	owner := ownerOf(t, s)
+	s.AskBox(false)
+	ask := s.Info().Attention
+	if ask.Source != SourceBox {
+		t.Fatalf("the ask: %+v", ask)
+	}
+	gone := make(chan struct{})
+	line := submitAsync(s, Submission{Text: "Task t1: read the brief", ByName: "crew", Withdrawn: gone})
+	if got := written(t, p); got != "Task t1: read the brief" {
+		t.Fatalf("written %q", got)
+	}
+	close(gone)
+	if got := returnsWithin(t, 5*time.Second, "the line", func() submitted { return <-line }); !got.res.Typed || got.res.Entered {
+		t.Fatalf("the line: %+v, %v", got.res, got.err)
+	}
+	heldShows(t, s)
+	s.EndBoxAsk()
+	if err := s.Input(owner, []byte{0x15}); err != nil {
+		t.Fatal(err)
+	}
+	if got := written(t, p); got != "\x15" {
+		t.Fatalf("the person's keys: %q", got)
+	}
+	heldCleared(t, s)
+	info := s.Info()
+	if info.Attention.State != AttentionNone || slices.Contains(info.Kept, ask.ID) || len(info.Kept) != 0 {
+		t.Fatalf("after the hold: %+v, kept %q", info.Attention, info.Kept)
+	}
+	s.mu.Lock()
+	left := s.boxAsk.ID != "" || s.heldOver.ID == ask.ID || s.own.ID == ask.ID
+	s.mu.Unlock()
+	if left {
+		t.Fatal("the box's ask is kept in the session")
+	}
+}
+
+// The box's ask changes nothing a line meets (#1205, C3-2): a line that
+// must not answer a prompt (UnlessWaiting: a run chat's send, the
+// palette's) is typed and entered while the ask shows, as with none; and
+// an ask raised in a line's pause, as its Enter is taken, leaves the Enter
+// as it is: written.
+func TestABoxAskChangesNothingALineMeets(t *testing.T) {
+	s, p := newLocalWith(t, quiet(Options{}))
+	s.AskBox(false)
+	res, err := s.Submit(t.Context(), Submission{Text: "go on", ByName: "jd", UnlessWaiting: true})
+	if err != nil || !res.Entered {
+		t.Fatalf("a line that must not answer a prompt: %+v, %v", res, err)
+	}
+	if got := written(t, p) + written(t, p); got != "go on\r" {
+		t.Fatalf("written %q", got)
+	}
+	s.EndBoxAsk()
+	res, err = s.Submit(t.Context(), Submission{Text: "next", ByName: "crew", BeforeEnter: func() { s.AskBox(true) }})
+	if err != nil || !res.Entered {
+		t.Fatalf("a line whose pause met the ask: %+v, %v", res, err)
+	}
+	if got := written(t, p) + written(t, p); got != "next\r" {
+		t.Fatalf("written %q", got)
+	}
+	if att := s.Info().Attention; att.Source != SourceBox || att.Message != BoxMayHoldWords {
+		t.Fatalf("the ask raised in the pause: %+v", att)
+	}
+}

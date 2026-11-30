@@ -156,3 +156,25 @@ func TestInboxBoxAskOffersNoAnswer(t *testing.T) {
 		t.Fatalf("after its end: %+v", att)
 	}
 }
+
+// A running member whose task line waits on its prompt box, its session
+// asking for the box: the bar's line goes to it not at all (needs_input),
+// as to one waiting on a prompt, though the ask is no attention of the
+// session's own that Submit would refuse at. Its ask ended, the line is
+// typed.
+func TestBroadcastToARunningMemberThatAsksForItsBoxIsNeedsInput(t *testing.T) {
+	e := newTestEnv(t, nil)
+	id := sessionHex("box-running")
+	fs := newFakeSession(t, e, id, session.Options{SubmitPause: time.Millisecond})
+	fs.l.AskBox(false)
+	if got := e.srv.broadcastTo(t.Context(), broadcastRun(id), "lead", "stand by", "jd"); got != skipNeedsInput {
+		t.Fatalf("asking for its box: %q, want %q", got, skipNeedsInput)
+	}
+	if got := fs.written(); len(got) != 0 {
+		t.Fatalf("written %q", got)
+	}
+	fs.l.EndBoxAsk()
+	if got := e.srv.broadcastTo(t.Context(), broadcastRun(id), "lead", "stand by", "jd"); got != "" {
+		t.Fatalf("its ask ended: %q", got)
+	}
+}

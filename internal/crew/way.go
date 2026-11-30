@@ -300,7 +300,9 @@ func (e *Engine) moveMember(ctx context.Context, r *run, m *member, local *sessi
 				note(session.ActivityStatus, "%s: in its terminal: %s", label, typedFirstWords)
 				return nil
 			}
-			att := local.Info().Attention
+			// The session's own attention: the box's ask says nothing of
+			// the terminal (session.Local.AgentAttention).
+			att := local.AgentAttention()
 			if att.State == session.AttentionNeedsInput {
 				looks = 0
 				if att.Source == session.SourceTrust || att.Source == session.SourceQuestion {

@@ -1215,7 +1215,11 @@ prompt box may hold text: send it, or clear it and press Enter in the
 terminal`; it rises at the first try of the line at which the terminal has
 had no key from a person for ten seconds (a person still typing is not
 asked; a box sent or cleared within them never is), and its words change
-only at such a try too; no hold of the turn stands behind it, the line is
+only at such a try too; it is Conductor's own and changes nothing in what
+is typed into the terminal, when, or what is held (a line's checks, the
+member's readiness and a report's weighing read the session's own
+attention); a question or a hold of the session's own shows over it, and a
+hold is never put over it; no hold of the turn stands behind it, the line is
 tried again each poll, and once up the ask stays whatever keys come, and goes (the empty state, `source:"box"`) once the
 line is typed, the run stops or the session ends; nothing answers it but a person at the terminal: an `answer`
 naming it is refused, `question_answered`, it goes into no chat, and a

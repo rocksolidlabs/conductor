@@ -72,7 +72,7 @@ const (
 // a session in the protocol way, which has none, never applies.
 func readsScreen(source string) bool {
 	switch source {
-	case SourceBell, SourceOSC, SourcePattern, SourceTrust, SourceQuestion, SourceSubmit, SourceBox, SourceTitle, SourceStatus, SourceScreen:
+	case SourceBell, SourceOSC, SourcePattern, SourceTrust, SourceQuestion, SourceSubmit, SourceTitle, SourceStatus, SourceScreen:
 		return true
 	}
 	return false

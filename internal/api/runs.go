@@ -720,9 +720,12 @@ func (s *Server) broadcastTo(ctx context.Context, run crew.Run, name, line, byNa
 		return skipUnknown
 	}
 	m := run.Members[i]
-	if m.Status == crew.MemberStarting && m.SessionID != "" {
-		// A member whose prompt waits on its prompt box: its session asks
-		// for a person (source box), as one waiting on a prompt does.
+	if (m.Status == crew.MemberStarting || m.Status == crew.MemberRunning) && m.SessionID != "" {
+		// A member whose prompt or task line waits on its prompt box: its
+		// session asks for a person (source box), and the bar's line goes
+		// to it as to one waiting on a prompt: not at all. The ask is no
+		// attention of the session's own, which Submit judges, so it is
+		// looked at here.
 		if local, ok := s.lookupLocal(m.SessionID); ok {
 			if att := local.Info().Attention; att.State == session.AttentionNeedsInput && att.Source == session.SourceBox {
 				return skipNeedsInput

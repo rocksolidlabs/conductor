@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/rocksolidlabs/conductor/internal/proto"
 )
 
 // The agent's prompt box, as far as the session can tell whether it holds
@@ -99,18 +101,33 @@ const BoxMayHoldWords = "The prompt box may hold text: send it, or clear it and 
 
 // AskBox shows that a crew member's line waits on the agent's prompt box
 // (SourceBox: needs_input with BoxHoldsWords, or BoxMayHoldWords for
-// edited text): a person sends the text or clears it in the terminal. It
-// takes no wait's place (a question, a report that the agent waits, the
-// hold of the turn), and changes nothing once the session has ended; asked
-// again with the same words while it shows, it changes nothing either. It
-// holds no turn and refuses no line: the member's line is tried again as
-// before, and its caller ends it (EndBoxAsk).
+// edited text): a person sends the text or clears it in the terminal. The
+// ask is shown over the session's own attention (attentionLocked) and is
+// none of it: what decides what is typed into the terminal, when it is
+// entered and what is held (a submission's checks, readiness, the rules a
+// report is weighed by, the hold of the turn) reads the session's own
+// attention as it would with no ask. It is raised only while the session
+// asks nothing of its own and has not ended, on a terminal; asked again
+// with the same words it changes nothing, with the other words it is a
+// new ask. A wait of the session's own shows over it while it stands. It
+// stands until its caller ends it (EndBoxAsk).
 func (s *Local) AskBox(edited bool) {
 	words := BoxHoldsWords
 	if edited {
 		words = BoxMayHoldWords
 	}
-	_ = s.setAttention(AttentionNeedsInput, words, SourceBox, "", nil, unlessAsked|unlessEnded)
+	s.mu.Lock()
+	if s.info.Status.Ended() || s.way.Load() != nil || s.info.Attention.State == AttentionNeedsInput || s.boxAsk.Message == words {
+		s.mu.Unlock()
+		return
+	}
+	now := s.activity.Stamp(1)
+	s.boxAsk = Attention{State: AttentionNeedsInput, Message: words, Source: SourceBox, Since: &now, ID: NewID()}
+	s.signalAttention()
+	s.hub.Broadcast(proto.MustControl(attentionMessage(s.attentionLocked())))
+	s.mu.Unlock()
+	s.recordOwn(ActivityEntry{At: now, Type: ActivityAttention, Message: words}, AttentionNeedsInput, "")
+	s.notifyChange()
 }
 
 // PersonKeyAt is when the last of a person's keys went into the agent's
@@ -125,15 +142,34 @@ func (s *Local) PersonKeyAt() time.Time {
 	return s.box.keyAt
 }
 
-// EndBoxAsk withdraws the ask AskBox showed, if it still shows: the
-// member's line was typed, or its wait ended (the run stopped, the session
-// ended). Anything else shown stays.
+// AgentAttention is the session's own attention, the box's ask aside
+// (AskBox): what the agent and the screen last said. A crew member's
+// readiness for its line, and a member's move to its chat, are judged by
+// it, as they are with no ask.
+func (s *Local) AgentAttention() Attention {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	att := s.info.Attention
+	if att.State == AttentionNeedsInput && att.ID != "" && att.ID == s.consumed {
+		att.Answered = AnsweredTerminal
+	}
+	return att
+}
+
+// EndBoxAsk ends the box's ask (AskBox), shown or not: the member's line
+// was typed, or its wait ended (the run stopped, the session ended).
+// Nothing of it is left in the session; anything else stays as it is.
 func (s *Local) EndBoxAsk() {
 	s.mu.Lock()
-	att := s.info.Attention
-	shown := att.State == AttentionNeedsInput && att.Source == SourceBox
+	if s.boxAsk.ID == "" {
+		s.mu.Unlock()
+		return
+	}
+	shown := s.attentionLocked().ID == s.boxAsk.ID
+	s.boxAsk = Attention{}
 	if shown {
-		s.withdrawShownLocked(SourceBox)
+		s.signalAttention()
+		s.hub.Broadcast(proto.MustControl(attentionMessage(s.attentionLocked())))
 	}
 	s.mu.Unlock()
 	if shown {

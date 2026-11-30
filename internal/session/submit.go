@@ -1175,7 +1175,7 @@ func (s *Local) holdTyped() {
 		s.info.Attention = Attention{State: AttentionNone, Source: SourceInput}
 		s.settleLocked(s.info.Attention)
 		s.signalAttention()
-		s.hub.Broadcast(proto.MustControl(attentionMessage(s.info.Attention)))
+		s.hub.Broadcast(proto.MustControl(attentionMessage(s.attentionLocked())))
 	}
 	s.mu.Unlock()
 	if shown {

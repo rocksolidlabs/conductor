@@ -410,3 +410,101 @@ func TestTheBoxAskSaysTheRunLogsLine(t *testing.T) {
 		}
 	}
 }
+
+// The box's ask says nothing of whether the member's terminal is ready
+// (#1205, C3-2): with it up and the box cleared, the line waits for the
+// readiness rule exactly as with no ask, on the wait's own clock and its
+// ticks: output just drawn is not quiet; bracketed paste turned on and
+// then off is between two screens. Nothing is typed until the rule holds;
+// then the line is typed once, inside the paste the agent has on.
+func TestABoxAskLeavesTheMembersReadinessAsItWas(t *testing.T) {
+	for _, pasteOff := range []bool{false, true} {
+		name := "fresh output"
+		if pasteOff {
+			name = "paste seen then off"
+		}
+		t.Run(name, func(t *testing.T) {
+			e, fl := newEngine(t)
+			fl.shape = claudeShape(t)
+			e.boxNow = func() time.Time { return time.Now().Add(time.Hour) }
+			var clock atomic.Int64
+			ticks := make(chan time.Time)
+			ready := readyWait{poll: time.Hour, quiet: time.Second, ticks: ticks, clock: func() time.Time { return time.Unix(0, clock.Load()) }}
+			gate := make(chan struct{})
+			e.await = func(ctx context.Context, l *session.Local, held func(string)) error {
+				select {
+				case <-gate:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				return ready.await(ctx, l, held)
+			}
+			subs := make(chan *session.Subscription, 1)
+			fl.onLaunch = func(_ string, p *sessiontest.FakeProc, l *session.Local) {
+				sub, err := l.Attach("", session.RoleControl, "", 80, 24, nopSink{})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				_ = p.Print("\x1b[?2004h")
+				keys(t, l, sub, "pear")
+				drawn(t, p, l, claudeBox("pear", 7, true), "pear")
+				// Quiet long since: the first try is ready, and refused at the box.
+				clock.Store(l.LastOutputAt().Add(2 * time.Second).UnixNano())
+				subs <- sub
+				close(gate)
+			}
+			if _, err := e.Launch(t.Context(), testCrew(immediate("lead", "Plan it."))); err != nil {
+				t.Fatal(err)
+			}
+			sub := <-subs
+			l, p := fl.member("lead")
+			waitTrue(t, "lead's session asking for its box", func() bool { return boxAsks(l, session.BoxHoldsWords) })
+			if got := strings.Join(typed(p), ""); got != "pear" {
+				t.Fatalf("typed: %q", got)
+			}
+			// From now the output is fresh on the wait's clock: the next try
+			// waits for a tick, and takes one only from its wait.
+			tick := func() {
+				t.Helper()
+				select {
+				case ticks <- time.Now():
+				case <-time.After(10 * time.Second):
+					t.Fatal("the readiness wait took no tick: it did not wait")
+				}
+			}
+			clock.Store(l.LastOutputAt().UnixNano())
+			tick()
+			keys(t, l, sub, "\x15")
+			if got := readWrite(t, p); got != "\x15" {
+				t.Fatalf("the person's Ctrl-U: %q", got)
+			}
+			frame := claudeBox(placeholder, 3, true)
+			if pasteOff {
+				frame += "\x1b[?2004l"
+			}
+			drawn(t, p, l, frame, "Try")
+			clock.Store(l.LastOutputAt().UnixNano())
+			tick()
+			tick()
+			if pasteOff {
+				// Quiet now, but between two screens: still not ready.
+				clock.Store(l.LastOutputAt().Add(2 * time.Second).UnixNano())
+				tick()
+				tick()
+			}
+			if got := typed(p); len(got) != 0 {
+				t.Fatalf("typed before the terminal was ready: %q", got)
+			}
+			if pasteOff {
+				drawn(t, p, l, "\x1b[?2004h"+claudeBox(placeholder, 3, true), "Try")
+			}
+			clock.Store(l.LastOutputAt().Add(2 * time.Second).UnixNano())
+			tick()
+			if got := waitTyped(t, p, 10*time.Second); got != "\x1b[200~Plan it.\x1b[201~\r" {
+				t.Fatalf("typed %q", got)
+			}
+			waitTrue(t, "the ask gone", func() bool { return !boxAsking(l) })
+		})
+	}
+}

@@ -3488,6 +3488,17 @@ type readyWait struct {
 	// chatCap, when set, is the bound of the wait for a chat's readiness
 	// in place of protocolReadyCap (awaitChat): a test fires it.
 	chatCap func() <-chan time.Time
+	// clock, when set, is the wait's clock in place of the wall's: a test
+	// says how long the output has been quiet at each look.
+	clock func() time.Time
+}
+
+// now is the wait's clock.
+func (w readyWait) now() time.Time {
+	if w.clock != nil {
+		return w.clock()
+	}
+	return time.Now()
 }
 
 var productReady = readyWait{poll: readyPoll, quiet: readyQuiet, min: readyMin}
@@ -3498,7 +3509,7 @@ func (w readyWait) await(ctx context.Context, l *session.Local, held func(questi
 		// A chat is ready when the session says so, and only then.
 		return awaitChat(ctx, l, w.chatCap)
 	}
-	start := time.Now()
+	start := w.now()
 	ticks := w.ticks
 	if ticks == nil {
 		tick := time.NewTicker(w.poll)
@@ -3512,9 +3523,11 @@ func (w readyWait) await(ctx context.Context, l *session.Local, held func(questi
 			return session.ErrSessionEnded
 		default:
 		}
-		att := l.Info().Attention
+		// The box's ask is Conductor's own and says nothing of the
+		// terminal: what it took the place of is judged (AgentAttention).
+		att := l.AgentAttention()
 		seen, on := l.BracketedPaste()
-		now := time.Now()
+		now := w.now()
 		ready, capped, hold := w.at(readiness{state: att.State, source: att.Source, lastOutput: l.LastOutputAt(), pasteSeen: seen, pasteOn: on}, start, now)
 		switch {
 		case hold:
