@@ -954,7 +954,9 @@ func (s *Local) markEnded(status Status) {
 	// process, in the critical section that ends it, so nothing ever sees an
 	// ended session that still needs input. Its history stays in the activity
 	// log.
-	cleared := s.info.Attention.State != AttentionNone
+	// What was shown goes, the box's ask (AskBox) with it.
+	cleared := s.attentionLocked().State != AttentionNone
+	s.boxAsk = Attention{}
 	if cleared {
 		s.info.Attention = Attention{}
 		s.signalAttention()
@@ -3399,8 +3401,10 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 		lapse = time.AfterFunc(time.Until(until), sub.expire)
 	}
 	s.hub.Broadcast(s.viewersFrame())
-	if s.info.Attention.State != AttentionNone {
-		sub.send(proto.MustControl(attentionMessage(s.attentionLocked())))
+	// What the viewer is shown: the attention Info reports, the box's ask
+	// over the session's own (attentionLocked).
+	if att := s.attentionLocked(); att.State != AttentionNone {
+		sub.send(proto.MustControl(attentionMessage(att)))
 	}
 	var joined ChatMessage
 	var told bool

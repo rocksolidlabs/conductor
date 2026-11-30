@@ -1,9 +1,12 @@
 package session
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/rocksolidlabs/conductor/internal/proto"
 )
 
 // The box's ask (AskBox, #1205) takes no wait's place: over a question the
@@ -153,5 +156,58 @@ func TestABoxAskChangesNothingALineMeets(t *testing.T) {
 	}
 	if att := s.Info().Attention; att.Source != SourceBox || att.Message != BoxMayHoldWords {
 		t.Fatalf("the ask raised in the pause: %+v", att)
+	}
+}
+
+// attentionsBefore is the attention frames sink was sent before its first
+// control frame of type typ.
+func attentionsBefore(t *testing.T, sink *chanSink, typ string) []map[string]any {
+	t.Helper()
+	if waitControl(sink, func(m map[string]any) bool { return m["t"] == typ }) == nil {
+		t.Fatalf("no %s frame", typ)
+	}
+	var out []map[string]any
+	for i := 0; i < sink.count(); i++ {
+		f, err := proto.Decode(sink.frame(i))
+		if err != nil || f.Type != proto.TypeControl {
+			continue
+		}
+		var m map[string]any
+		if json.Unmarshal(f.Payload, &m) != nil {
+			continue
+		}
+		if m["t"] == typ {
+			break
+		}
+		if m["t"] == proto.CtlAttention {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// A viewer that attaches while the box's ask shows over an attention of
+// the session's own that is none is sent the ask, as Info reports it
+// (#1205, C4-1); nothing else changed after the ask. Once the session has
+// ended, nothing shows: the ask goes with the end.
+func TestAViewerAttachingWhileTheBoxAsksIsSentTheAsk(t *testing.T) {
+	s, p := newLocalWith(t, quiet(Options{}))
+	s.AskBox(false)
+	ask := s.Info().Attention
+	sink := newChanSink(false)
+	sub, err := s.AttachWith(AttachOptions{Role: RoleControl, Name: "ann", Cols: 80, Rows: 24}, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After everything the attach sent: a frame of the test's own.
+	sub.send(proto.MustControl(proto.Simple{T: "marker"}))
+	got := attentionsBefore(t, sink, "marker")
+	if len(got) != 1 || got[0]["source"] != SourceBox || got[0]["id"] != ask.ID || got[0]["message"] != BoxHoldsWords || got[0]["state"] != string(AttentionNeedsInput) {
+		t.Fatalf("attention frames on attach: %v", got)
+	}
+	p.exit()
+	<-s.Ended()
+	if att := s.Info().Attention; att.State != AttentionNone {
+		t.Fatalf("an ended session shows %+v", att)
 	}
 }
