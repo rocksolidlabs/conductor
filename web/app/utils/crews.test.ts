@@ -402,6 +402,15 @@ describe('broadcastSummary', () => {
       color: 'error',
     })
   })
+
+  // #1208: a line whose wait for the member's turn ran out on the server is skipped `busy`, never `not_running`.
+  it('says a member the send found busy is busy, to try again, and a reason it does not know as the server sent it', () => {
+    expect(skipWords('busy')).toBe('busy, try again')
+    expect(broadcastSummary({ sent: [], skipped: [{ member: 'lead', reason: 'busy' }] })).toEqual({ title: 'Sent to 0 of 1', description: 'Skipped lead (busy, try again).', color: 'error' })
+    expect(messageToast({ sent: ['core'], skipped: [{ member: 'lead', reason: 'busy' }] })).toEqual({ title: 'Sent to 1 of 2', description: 'Sent to core. Skipped lead (busy, try again).', color: 'warning' })
+    expect(skipWords('later_reason')).toBe('later_reason')
+    expect(broadcastSummary({ sent: [], skipped: [{ member: 'lead', reason: 'later_reason' as never }] }).description).toBe('Skipped lead (later_reason).')
+  })
 })
 
 describe('broadcastByName', () => {
@@ -691,6 +700,21 @@ describe('recipientState', () => {
     expect(recipientState(member('ended'), chat('working'))).toBe('ended')
     // A member in its terminal that works still gets a line: the server types it in.
     expect(recipientState(member('running'), { status: 'running', attention: { state: 'working' } } as never)).toBe('ready')
+  })
+
+  // #1208, #1205: a member whose turn is held for a person (a line typed and not entered: `needs_input` from `submit`) and one whose
+  // prompt waits on its box (`needs_input` from `box`) read to the bar as any member that asks: its chip says `answer it first`.
+  it('reads a member whose turn is held, or whose prompt waits on its box, as one that asks', () => {
+    for (const source of ['submit', 'box']) {
+      for (const way of [undefined, 'protocol']) {
+        const s = { status: 'running', ...(way ? { way } : {}), attention: { state: 'needs_input', source, message: 'Type it in the terminal' } } as never
+        expect(recipientState(member('running'), s), `${source} ${way ?? 'terminal'}`).toBe('waiting')
+        expect(recipientState(member('starting'), s)).toBe('waiting')
+        const chips = broadcastSelection([{ name: 'lead', state: recipientState(member('running'), s) }, { name: 'core', state: 'ready' }], null)
+        expect(chips.chips[0]).toMatchObject({ name: 'lead', on: false, label: 'lead · answer it first' })
+        expect(chips.to).toEqual(['core'])
+      }
+    }
   })
 })
 

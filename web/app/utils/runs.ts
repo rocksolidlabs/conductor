@@ -5,6 +5,19 @@ import { memberStatus, type MemberStatus } from './crews'
 export const RUN_EVENT_WINDOW_MS = 250
 /** More runs than this named in one window are read with one GET /api/runs rather than one read each. */
 export const RUN_EVENT_LIST_AT = 8
+/** The longest a read of the store waits for its answer: past it the read is aborted and has failed. */
+export const RUN_READ_MS = 15_000
+/** The wait before a run whose scheduled read failed is read again, doubled at each failure up to RUN_RETRY_MAX_MS. */
+export const RUN_RETRY_MS = 1_000
+export const RUN_RETRY_MAX_MS = 30_000
+
+/** The store's timings, set as it is made (a test's are its own). */
+export interface RunStoreTimings {
+  windowMs: number
+  readMs: number
+  retryMs: number
+  retryMaxMs: number
+}
 
 export type RunState = RunInfo['state']
 
@@ -71,17 +84,21 @@ export function sessionResumeOffered(s: Pick<SessionInfo, 'crew'>, runOf: (id: s
   return !s.crew || memberOffer('ended', runOf(s.crew.runId)) === 'resume'
 }
 
-/** How the store reads runs: one (null when the server does not have it), or every run. */
+/** How the store reads runs: one (null when the server does not have it), or every run; `signal` aborts the request at the store's bound. */
 export interface RunReader {
-  get(id: string): Promise<RunInfo | null>
-  list(): Promise<RunInfo[]>
+  get(id: string, signal?: AbortSignal): Promise<RunInfo | null>
+  list(signal?: AbortSignal): Promise<RunInfo[]>
 }
 
 /**
  * The runs the browser knows, by id, and the reads that keep them current. Every read takes a ticket as it is asked; its answer replaces a
  * run only when no later read or removal of that run has been applied, so a slow, older reply never replaces a newer one. The runs named by
  * run events, and the runs of member sessions that changed, are gathered for RUN_EVENT_WINDOW_MS and read then: one read each, or a single
- * list when more than RUN_EVENT_LIST_AT are named. `changed` is called after every change, for the page state to follow.
+ * list when more than RUN_EVENT_LIST_AT are named. Every read is bounded (RUN_READ_MS: past it the request is aborted and the read has
+ * failed). A run whose scheduled read failed is read again, after RUN_RETRY_MS doubled at each failure up to RUN_RETRY_MAX_MS, until a
+ * read of it answers (the server's run, or that the server has none), or the store is cleared: one chain a run, which a later read's
+ * answer ends. Until then `readFailed` says so, and the sidebar judges the run by its rows alone. `changed` is called after every
+ * change, for the page state to follow.
  */
 export class RunStore {
   readonly runs = new Map<string, RunInfo>()
@@ -92,12 +109,24 @@ export class RunStore {
   private floor = 0
   private pending = new Set<string>()
   private timer: ReturnType<typeof setTimeout> | undefined
+  /** By run: the ticket of its scheduled read that failed, while no later read or removal of it has been applied. */
+  private failed = new Map<string, number>()
+  /** By run: its chain of reads again, the timer of the next and the wait before it. */
+  private retries = new Map<string, { timer: ReturnType<typeof setTimeout>; delay: number }>()
+  private readonly timings: RunStoreTimings
 
   constructor(
     private readonly reader: RunReader,
     private readonly changed: () => void,
-    private readonly windowMs = RUN_EVENT_WINDOW_MS,
-  ) {}
+    timings: Partial<RunStoreTimings> = {},
+  ) {
+    this.timings = { windowMs: RUN_EVENT_WINDOW_MS, readMs: RUN_READ_MS, retryMs: RUN_RETRY_MS, retryMaxMs: RUN_RETRY_MAX_MS, ...timings }
+  }
+
+  /** Whether the last scheduled read of the run failed, and no read of it has answered since: what is held of it may be stale. */
+  readFailed(id: string): boolean {
+    return this.failed.has(id)
+  }
 
   /** The runs, newest first. */
   list(): RunInfo[] {
@@ -131,8 +160,11 @@ export class RunStore {
 
   /** Reads one run now; resolves to it, or null when the server does not have it. A failure is thrown and changes nothing. */
   async read(id: string): Promise<RunInfo | null> {
-    const ticket = ++this.ticket
-    const run = await this.reader.get(id)
+    return this.readAt(id, ++this.ticket)
+  }
+
+  private async readAt(id: string, ticket: number): Promise<RunInfo | null> {
+    const run = await this.bounded((signal) => this.reader.get(id, signal))
     if (run?.record) {
       // A record of a run the server no longer holds: the page that asked
       // gets it, the live runs do not (nothing of it is live), and a run of
@@ -148,43 +180,99 @@ export class RunStore {
   /** Reads every run now. A failure is thrown and changes nothing. */
   async readAll(): Promise<void> {
     const ticket = ++this.ticket
-    this.applyList(await this.reader.list(), ticket)
+    this.applyList(await this.bounded((signal) => this.reader.list(signal)), ticket)
   }
 
   /** Gathers a run to read at the end of the window. */
   schedule(id: string): void {
     this.pending.add(id)
-    if (this.timer === undefined) this.timer = setTimeout(() => void this.flush(), this.windowMs)
+    if (this.timer === undefined) this.timer = setTimeout(() => void this.flush(), this.timings.windowMs)
   }
 
-  /** Reads what the window gathered; a read that fails waits for the next event or snapshot. */
+  /** Reads what the window gathered; a run whose read fails is read again (failedAt). */
   async flush(): Promise<void> {
     this.timer = undefined
     const ids = [...this.pending]
     this.pending.clear()
     if (!ids.length) return
     if (ids.length > RUN_EVENT_LIST_AT) {
-      await this.readAll().catch(() => {})
+      const ticket = ++this.ticket
+      try {
+        this.applyList(await this.bounded((signal) => this.reader.list(signal)), ticket)
+      } catch {
+        for (const id of ids) this.failedAt(id, ticket)
+      }
       return
     }
-    await Promise.all(ids.map((id) => this.read(id).catch(() => null)))
+    await Promise.all(ids.map((id) => this.readScheduled(id)))
   }
 
-  /** Forgets everything: another token may be another server. Replies still on their way are dropped by their tickets. */
+  /** Forgets everything: another token may be another server. Replies still on their way are dropped by their tickets, and no run is read again. */
   clear(): void {
     clearTimeout(this.timer)
     this.timer = undefined
     this.pending.clear()
+    for (const r of this.retries.values()) clearTimeout(r.timer)
+    this.retries.clear()
+    this.failed.clear()
     this.floor = ++this.ticket
     this.applied.clear()
     this.runs.clear()
     this.changed()
   }
 
-  /** Marks `id` as answered by `ticket`, unless a later ticket was applied to it. */
+  private async readScheduled(id: string): Promise<void> {
+    const ticket = ++this.ticket
+    try {
+      await this.readAt(id, ticket)
+    } catch {
+      this.failedAt(id, ticket)
+    }
+  }
+
+  /**
+   * A scheduled read of `id` with `ticket` failed: unless a later read or removal of it was applied (or the store cleared), the run is
+   * marked so and read again after the chain's next wait. The run's one chain: its timer replaced, its wait doubled up to the cap.
+   */
+  private failedAt(id: string, ticket: number): void {
+    if (ticket < this.floor || (this.applied.get(id) ?? 0) > ticket) return
+    const fresh = !this.failed.has(id)
+    this.failed.set(id, ticket)
+    const prev = this.retries.get(id)
+    if (prev) clearTimeout(prev.timer)
+    const delay = prev ? Math.min(prev.delay * 2, this.timings.retryMaxMs) : this.timings.retryMs
+    this.retries.set(id, { timer: setTimeout(() => void this.readScheduled(id), delay), delay })
+    if (fresh) this.changed()
+  }
+
+  /** `work` with an abort signal, bounded by the store's read bound: past it the signal aborts and the read is refused. */
+  private async bounded<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const ctl = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const bound = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        ctl.abort()
+        reject(new Error(`no answer within ${this.timings.readMs} ms`))
+      }, this.timings.readMs)
+    })
+    try {
+      return await Promise.race([work(ctl.signal), bound])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /** Marks `id` as answered by `ticket`, unless a later ticket was applied to it; an answer ends its chain of reads again. */
   private take(id: string, ticket: number): boolean {
     if (ticket < this.floor || (this.applied.get(id) ?? 0) > ticket) return false
     this.applied.set(id, ticket)
+    // An answer asked after the failed read ends the chain; one asked before it says nothing of what came since.
+    if ((this.failed.get(id) ?? 0) < ticket) {
+      const r = this.retries.get(id)
+      if (r) clearTimeout(r.timer)
+      this.retries.delete(id)
+      this.failed.delete(id)
+    }
     return true
   }
 }

@@ -376,9 +376,10 @@ export function runComesOn(run: RunInfo, sessions: readonly SessionInfo[]): bool
  * header, before its members, and puts the run in Needs you in the same call, whatever its members do: a run whose task failed while
  * its members work, a stopped run with an open decision. A run that waits with no session listed (a gate held before any attempt,
  * sessions aged out of the listing) gets a block of its own, its header and its items. A plan, and an item whose run the store does
- * not hold, is a loose row of Needs you.
+ * not hold, is a loose row of Needs you. `readFailed` names a run whose last read failed (RunStore.readFailed): what is held of it may
+ * be stale, so its promotion to Working is judged by its rows alone, its title, start and order still the held record's.
  */
-export function sidebarModel(sessions: readonly SessionInfo[], runOf: (runId: string) => RunInfo | undefined = () => undefined, needs: readonly NeedsItem[] = []): SidebarModel {
+export function sidebarModel(sessions: readonly SessionInfo[], runOf: (runId: string) => RunInfo | undefined = () => undefined, needs: readonly NeedsItem[] = [], readFailed: (runId: string) => boolean = () => false): SidebarModel {
   const loose: SessionRow[] = []
   const byRun = new Map<string, SessionRow[]>()
   for (const s of sessions) {
@@ -410,9 +411,9 @@ export function sidebarModel(sessions: readonly SessionInfo[], runOf: (runId: st
     // A run whose busiest row is finished or exited sits in Working while something of it still comes by itself (runComesOn):
     // between two members' turns, the next one starting with no session listed yet; a run with tasks between two attempts, the
     // first one's session exited. A member that asks still puts it in Needs you; each member's row keeps its own state; a run the
-    // store does not hold is judged by its members alone.
+    // store does not hold, or whose last read failed (its record may be stale: a stop not yet read), is judged by its members alone.
     const busiest = items.length ? 'needs' : blockState(members)
-    const state: RowState = (busiest === 'finished' || busiest === 'exited') && run && runComesOn(run, sessions) ? 'working' : busiest
+    const state: RowState = (busiest === 'finished' || busiest === 'exited') && run && !readFailed(runId) && runComesOn(run, sessions) ? 'working' : busiest
     blocks.push({
       kind: 'run',
       id: `run:${runId}`,
@@ -435,7 +436,13 @@ export function sidebarModel(sessions: readonly SessionInfo[], runOf: (runId: st
     out[key] = [...rows, ...bs]
   }
   out.counts.needs = loose.filter((r) => r.state === 'needs').length + looseItems.length + blocks.reduce((n, b) => n + b.needs, 0)
-  for (const key of ['finished', 'working'] as const) out.counts[key] = out[key].reduce((n, it) => n + (it.kind === 'run' ? it.members.filter((m) => m.state !== 'exited').length : 1), 0)
+  // A run block counts its members that are not exited; in Working at least 1, the run itself being what works there (a run that comes
+  // on with every listed session exited, runComesOn).
+  const live = (b: RunBlock, key: 'finished' | 'working') => {
+    const n = b.members.filter((m) => m.state !== 'exited').length
+    return key === 'working' ? Math.max(1, n) : n
+  }
+  for (const key of ['finished', 'working'] as const) out.counts[key] = out[key].reduce((n, it) => n + (it.kind === 'run' ? live(it, key) : 1), 0)
   out.counts.exited = out.exited.reduce((n, it) => n + (it.kind === 'run' ? it.members.length : 1), 0)
   return out
 }
@@ -489,10 +496,15 @@ export function blockRows(block: Pick<RunBlock, 'members'> & Partial<Pick<RunBlo
   return { members: asking, more: { count: rest.length, words: [`and ${rest.length} more`, tally].filter(Boolean).join(' · ') } }
 }
 
-/** The status keys a folded section shows as marks (utils/status.ts, sessionStatus): a run contributes its items' and its members'; an item is `needs`. At most six. */
+/**
+ * The status keys a folded section shows as marks (utils/status.ts, sessionStatus): a run contributes its items' and its members'; an
+ * item is `needs`. A run in Working none of whose members is (it comes on by itself, runComesOn) leads with a working mark, as its
+ * capsule on the rail. At most six.
+ */
 export function sectionPreview(items: readonly SidebarItem[]): StatusKey[] {
   const out: StatusKey[] = []
   for (const it of items) {
+    if (it.kind === 'run' && it.state === 'working' && !it.items.length && !it.members.some((m) => sectionOf(m.state) === 'working')) out.push('working')
     if (it.kind === 'run') out.push(...it.items.map((): StatusKey => 'needs'), ...it.members.map((m) => sessionStatus(m.session).key))
     else if (it.kind === 'item') out.push('needs')
     else out.push(sessionStatus(it.session).key)

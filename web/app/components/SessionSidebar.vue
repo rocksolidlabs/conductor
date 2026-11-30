@@ -57,7 +57,7 @@ watch(
   () => attention.sessions.value.map((s) => s.id),
   (ids) => rowDrafts.keep(ids),
 )
-const model = computed(() => sidebarModel(filterSessions(attention.sessions.value, query.value), attention.runOf, filterNeeds(oneList.items.value, query.value)))
+const model = computed(() => sidebarModel(filterSessions(attention.sessions.value, query.value), attention.runOf, filterNeeds(oneList.items.value, query.value), attention.runReadFailed))
 // The pinned sessions, first (utils/pins.ts): a pin no longer listed is let go a week after its pinning, once the list is read.
 const uiState = useUiState()
 const pinned = computed(() => pinRows(uiState.pins.value, attention.sessions.value, now.value))

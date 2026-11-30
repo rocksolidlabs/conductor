@@ -1218,6 +1218,7 @@ const SKIP_REASON: Record<BroadcastSkipReason, string> = {
   not_running: 'not running',
   unknown: 'not a member',
   no_enter: 'typed, no Enter: a question came up',
+  busy: 'busy, try again',
 }
 
 /** Why a member was skipped, in words: a broadcast's reason, or a run chat's `not_sent`. */
