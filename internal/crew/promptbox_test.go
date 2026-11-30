@@ -74,6 +74,22 @@ func drawn(t *testing.T, p *sessiontest.FakeProc, l *session.Local, frame, want 
 	}
 }
 
+// redrawn is drawn for a frame whose word the frame before it showed too:
+// it prints frame into lead's terminal and waits for the screen to show
+// want and to show gone, a word of the frame before alone, no more. A wait
+// for want alone would pass on the frame before, the new one not yet read.
+func redrawn(t *testing.T, p *sessiontest.FakeProc, l *session.Local, frame, want, gone string) {
+	t.Helper()
+	_ = p.Print(frame)
+	shown := func() bool {
+		screen := strings.Join(l.ScreenLines(24), "\n")
+		return strings.Contains(screen, want) && !strings.Contains(screen, gone)
+	}
+	if !boxUntil(10*time.Second, shown) {
+		t.Errorf("the screen never showed %q without %q: %q", want, gone, l.ScreenLines(24))
+	}
+}
+
 // keys types keys as a person in lead's terminal.
 func keys(t *testing.T, l *session.Local, sub *session.Subscription, k string) {
 	t.Helper()

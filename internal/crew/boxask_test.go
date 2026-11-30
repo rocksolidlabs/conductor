@@ -121,12 +121,13 @@ const maxTypingTries = 20
 // typedOnce lets tries go, one at a time, until the member's line is typed
 // into p, and returns what p was written up to and including its Enter
 // (writes already there first: a person's keys). A try that meets the box
-// before the session's screen reading has the frame the test drew (that
-// reading is fed on the session's own goroutine, after the terminal's
-// lines the test waits on) is refused there and waits for its next step:
-// so each try is stepped and seen to end, refused (the next one waits for
-// its step) or typed, each within the code's own caps (the readiness
-// wait's readyCap, a try's poll), never one step and a wait on the clock.
+// as it was before the test's last frame (the session reads what the
+// program prints on a goroutine of its own, and a wait for a word the
+// frame before showed too does not wait for it: redrawn) is refused there
+// and waits for its next step: so each try is stepped and seen to end,
+// refused (the next one waits for its step) or typed, each within the
+// code's own caps (the readiness wait's readyCap, a try's poll), never one
+// step and a wait on the clock.
 func (r *askRig) typedOnce(t *testing.T, p *sessiontest.FakeProc) string {
 	t.Helper()
 	var got string
@@ -295,7 +296,7 @@ func TestAWordSentWithinTheQuietPeriodIsNeverAsked(t *testing.T) {
 	waitLogged(t, r.e, run, boxLine, 1, 10*time.Second)
 	r.try(t)
 	keys(t, l, r.sub, "\r")
-	drawn(t, p, l, claudeBox("", 3, false), "shortcuts")
+	redrawn(t, p, l, claudeBox("", 3, false), "shortcuts", "pear")
 	r.at(l, inQuiet)
 	if got := waitTyped(t, p, 10*time.Second); got != "pear\r" {
 		t.Fatalf("the person's keys: %q", got)
