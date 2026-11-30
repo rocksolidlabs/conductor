@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from './history'
 import { EndedReads, listedKey, withListedEnds } from './endedSessions'
+import { ApiError } from '~/composables/useApi'
 
 // #1213: the one read of the ended sessions that the start screen and the sidebar's Exited share: read again only when what the
 // server lists changes the list, one read in flight and one queued, each bounded, a reset dropping what an older read brings back.
@@ -57,65 +58,151 @@ describe('withListedEnds', () => {
   })
 })
 
+/** A read the test answers, fails or holds: each request's signal kept, and how many are open at once. */
+function reads(o: ConstructorParameters<typeof EndedReads>[2] = {}) {
+  const sent: Array<{ signal: AbortSignal } & ReturnType<typeof held<SessionSummary[]>>> = []
+  const applied: string[][] = []
+  let open = 0
+  let most = 0
+  const r = new EndedReads(
+    (signal) => {
+      const h = held<SessionSummary[]>()
+      open++
+      most = Math.max(most, open)
+      const end = () => (open = Math.max(0, open - 1))
+      signal.addEventListener('abort', end, { once: true })
+      h.p.then(end, end)
+      sent.push({ signal, ...h })
+      return h.p
+    },
+    (got) => applied.push(got.map((x) => x.id)),
+    o,
+  )
+  return { r, sent, applied, most: () => most }
+}
+
 describe('EndedReads', () => {
   it('keeps one read in flight and one queued: a burst of changes is two reads, the last answer applied', async () => {
-    const replies: Array<ReturnType<typeof held<SessionSummary[]>>> = []
-    const applied: string[][] = []
-    const reads = new EndedReads(
-      () => {
-        const h = held<SessionSummary[]>()
-        replies.push(h)
-        return h.p
-      },
-      (got) => applied.push(got.map((r) => r.id)),
-    )
-    const first = reads.changed()
-    void reads.changed()
-    void reads.changed()
-    const last = reads.changed()
-    expect(replies).toHaveLength(1)
-    replies[0]!.ok([record('a')])
-    await vi.waitFor(() => expect(replies).toHaveLength(2))
-    replies[1]!.ok([record('a'), record('b')])
+    const { r, sent, applied } = reads()
+    const first = r.changed()
+    void r.changed()
+    void r.changed()
+    const last = r.changed()
+    expect(sent).toHaveLength(1)
+    sent[0]!.ok([record('a')])
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    sent[1]!.ok([record('a'), record('b')])
     await Promise.all([first, last])
-    expect(reads.reads).toBe(2)
+    expect(r.reads).toBe(2)
     expect(applied).toEqual([['a'], ['a', 'b']])
   })
 
-  it('gives up on a read past its wait and offers nothing, and reads again after', async () => {
+  // S2: a read past its bound is ended, and the next starts only once it has: one request open at any moment.
+  it('aborts a read held past its bound, and starts the next only after it: never two requests open', async () => {
     vi.useFakeTimers()
-    const applied: string[][] = []
-    let calls = 0
-    const reads = new EndedReads(
-      () => {
-        calls++
-        return calls === 1 ? new Promise<SessionSummary[]>(() => {}) : Promise.resolve([record('a')])
-      },
-      (got) => applied.push(got.map((r) => r.id)),
-      1000,
-    )
-    const hung = reads.changed()
-    await vi.advanceTimersByTimeAsync(1000)
+    const { r, sent, most } = reads({ waitMs: 1000 })
+    r.show()
+    const hung = r.changed()
+    void r.changed()
+    await vi.advanceTimersByTimeAsync(999)
+    expect(sent[0]!.signal.aborted).toBe(false)
+    expect(sent).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(sent[0]!.signal.aborted).toBe(true)
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    sent[1]!.ok([record('a')])
     await hung
-    expect(applied).toEqual([[]])
-    await reads.changed()
-    expect(applied).toEqual([[], ['a']])
+    expect(most()).toBe(1)
+    expect(r.open).toBe(0)
   })
 
-  it('offers nothing for a read that fails (a history that is off)', async () => {
-    const applied: string[][] = []
-    const reads = new EndedReads(() => Promise.reject(new Error('history is off')), (got) => applied.push(got.map((r) => r.id)))
-    await reads.changed()
-    expect(applied).toEqual([[]])
+  // S1: a read that fails is asked again, backing off to a cap, and the rows of the last answer stay meanwhile.
+  it('asks a failed read again after 1 s, doubling up to 30 s, the last answer kept on screen, until a read answers', async () => {
+    vi.useFakeTimers()
+    const { r, sent, applied } = reads()
+    r.show()
+    void r.changed()
+    sent[0]!.ok([record('a')])
+    await vi.waitFor(() => expect(applied).toEqual([['a']]))
+    void r.changed()
+    sent[1]!.fail(new Error('connection lost'))
+    await vi.advanceTimersByTimeAsync(0)
+    // Nothing applied for the failure: the rows of the last answer stay.
+    expect(applied).toEqual([['a']])
+    const waits: number[] = []
+    for (let i = 2; i < 9; i++) {
+      let waited = 0
+      while (sent.length <= i) {
+        await vi.advanceTimersByTimeAsync(1000)
+        waited += 1000
+      }
+      waits.push(waited)
+      sent[i]!.fail(new Error('connection lost'))
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    expect(waits).toEqual([1000, 2000, 4000, 8000, 16000, 30000, 30000])
+    expect(applied).toEqual([['a']])
+    // One answers: applied, and the chain ends there.
+    await vi.advanceTimersByTimeAsync(30000)
+    sent[9]!.ok([record('a'), record('b')])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(applied).toEqual([['a'], ['a', 'b']])
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent).toHaveLength(10)
   })
 
-  it('drops what a read sent before a reset brings back', async () => {
-    const h = held<SessionSummary[]>()
-    const applied: string[][] = []
-    const reads = new EndedReads(() => h.p, (got) => applied.push(got.map((r) => r.id)))
-    const before = reads.changed()
-    reads.reset()
-    h.ok([record('old-token')])
+  it('ends the chain at a reset, and when no place shows the list; a place showing it again reads at once', async () => {
+    vi.useFakeTimers()
+    const { r, sent, applied } = reads()
+    const gone = r.show()
+    void r.changed()
+    sent[0]!.fail(new Error('connection lost'))
+    await vi.advanceTimersByTimeAsync(0)
+    r.reset()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent).toHaveLength(1)
+    expect(applied).toEqual([[]])
+    void r.changed()
+    sent[1]!.fail(new Error('connection lost'))
+    await vi.advanceTimersByTimeAsync(0)
+    gone()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent).toHaveLength(2)
+    r.show()
+    expect(sent).toHaveLength(3)
+  })
+
+  it('takes a server that keeps no history as an answer: nothing offered, nothing asked again', async () => {
+    vi.useFakeTimers()
+    const { r, sent, applied } = reads()
+    r.show()
+    void r.changed()
+    sent[0]!.ok([record('a')])
+    await vi.advanceTimersByTimeAsync(0)
+    void r.changed()
+    sent[1]!.fail(new ApiError(404, 'history_unavailable', 'this server keeps no history'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(applied).toEqual([['a'], []])
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent).toHaveLength(2)
+  })
+
+  it('sends nothing while no token is held', async () => {
+    let ready = false
+    const { r, sent } = reads({ ready: () => ready })
+    await r.changed()
+    expect(sent).toHaveLength(0)
+    ready = true
+    void r.changed()
+    expect(sent).toHaveLength(1)
+  })
+
+  it('aborts the read under way at a reset and drops what it brings back', async () => {
+    const { r, sent, applied } = reads()
+    const before = r.changed()
+    r.reset()
+    expect(sent[0]!.signal.aborted).toBe(true)
+    sent[0]!.ok([record('old-token')])
     await before
     expect(applied).toEqual([[]])
   })

@@ -4,7 +4,7 @@ import type { ListedSession, SessionSummary } from './history'
 // rows (welcomeResumeRows) from it. Pure: the composable (useEndedSessions.ts) reads and watches, these decide.
 
 /**
- * How long one read of the records may take before it counts as failed: past it the read is given up on, so a request that never
+ * How long one read of the records may take before it counts as failed: past it the request is aborted, so a request that never
  * answers never holds every later read behind it. It only bounds a hang: the route answers in milliseconds.
  */
 export const ENDED_READ_WAIT_MS = 20_000
@@ -30,26 +30,78 @@ export function withListedEnds(records: readonly SessionSummary[], ends: Readonl
   return records.map((r) => (!r.endedAt && !r.lostAt && ends.has(r.id) ? { ...r, endedAt: ends.get(r.id) } : r))
 }
 
+/** The first wait before a failed read is asked again, doubled at each failure up to the most. */
+export const ENDED_RETRY_FIRST_MS = 1000
+export const ENDED_RETRY_MOST_MS = 30_000
+
+/** Whether a read's error is the server's answer that it keeps no history (404 `history_unavailable`): an answer, not a failure. */
+export function historyOff(e: unknown): boolean {
+  const a = e as { status?: number; code?: string } | null
+  return a?.status === 404 && a.code === 'history_unavailable'
+}
+
+export interface EndedReadsOptions {
+  /** A read's bound: past it the request is aborted. */
+  waitMs?: number
+  retryFirstMs?: number
+  retryMostMs?: number
+  /** Whether a read may go now (a workbench token held); a read asked while not is not sent. */
+  ready?: () => boolean
+}
+
 /**
- * The reads of the records: one in flight and one queued behind it, so a burst of changes costs two reads; each given up past
- * `waitMs`; a reset drops what a read sent before it brings back. `apply` gets the records, or [] for a read that failed (a history
- * that is off, no token): the places that draw them then draw nothing more than before.
+ * The reads of the records (#1213). One request in flight, in truth: each read has its own abort signal, aborted at its bound
+ * (`waitMs`) and by a reset, and the next starts only once the one before has ended; one more is queued behind it, so a burst of
+ * changes costs two reads. `apply` gets the records of a read that answered, and [] for the answer that the server keeps no history
+ * (historyOff) and at a reset. A read that FAILED (an error, or its bound) applies nothing, so what the last read that answered
+ * showed stays, and is asked again after `retryFirstMs`, doubling up to `retryMostMs`: one chain, ended by a read that answers, a
+ * reset, or the last place that shows the list going (`show`). A place that shows the list again while the last read failed reads at once.
  */
 export class EndedReads {
   private running: Promise<void> | null = null
   private again = false
   private generation = 0
-  /** How many reads were sent, for the tests. */
+  private request: AbortController | null = null
+  private retry: ReturnType<typeof setTimeout> | undefined
+  private delay: number
+  private shown = 0
+  private failing = false
+  private readonly waitMs: number
+  private readonly retryFirstMs: number
+  private readonly retryMostMs: number
+  private readonly ready: () => boolean
+  /** How many reads were sent, and how many requests are open now, for the tests. */
   reads = 0
+  open = 0
 
   constructor(
-    private readonly read: () => Promise<SessionSummary[]>,
+    private readonly read: (signal: AbortSignal) => Promise<SessionSummary[]>,
     private readonly apply: (records: SessionSummary[]) => void,
-    private readonly waitMs = ENDED_READ_WAIT_MS,
-  ) {}
+    o: EndedReadsOptions = {},
+  ) {
+    this.waitMs = o.waitMs ?? ENDED_READ_WAIT_MS
+    this.retryFirstMs = o.retryFirstMs ?? ENDED_RETRY_FIRST_MS
+    this.retryMostMs = o.retryMostMs ?? ENDED_RETRY_MOST_MS
+    this.ready = o.ready ?? (() => true)
+    this.delay = this.retryFirstMs
+  }
 
-  /** Reads again: one read in flight, one queued behind it; resolves once the reads asked so far have answered. */
+  /** A place shows the list; the function returned says it no longer does. The last one going ends the retries. */
+  show(): () => void {
+    this.shown++
+    if (this.failing && this.retry === undefined) void this.changed()
+    let done = false
+    return () => {
+      if (done) return
+      done = true
+      if (--this.shown === 0) this.stopRetry()
+    }
+  }
+
+  /** Reads again: one read in flight, one queued behind it; resolves once the reads asked so far have ended. */
   changed(): Promise<void> {
+    this.stopRetry()
+    if (!this.ready()) return Promise.resolve()
     if (this.running) {
       this.again = true
       return this.running
@@ -58,44 +110,79 @@ export class EndedReads {
       do {
         this.again = false
         await this.once()
-      } while (this.again)
+      } while (this.again && this.ready())
     })().finally(() => {
       this.running = null
     })
     return this.running
   }
 
-  /** Another workbench token: nothing read through the old one is applied. */
+  /** Another workbench token: the read under way is aborted, the retries end, nothing read through the old token is applied. */
   reset(): void {
     this.generation++
+    this.request?.abort()
+    this.stopRetry()
+    this.failing = false
+    this.delay = this.retryFirstMs
     this.apply([])
+  }
+
+  private stopRetry() {
+    if (this.retry !== undefined) clearTimeout(this.retry)
+    this.retry = undefined
   }
 
   private async once(): Promise<void> {
     const gen = this.generation
+    const request = new AbortController()
+    this.request = request
     this.reads++
-    let got: SessionSummary[] = []
+    this.open++
+    const bound = setTimeout(() => request.abort(new Error('the records did not answer')), this.waitMs)
+    let outcome: { records: SessionSummary[] } | { off: true } | { failed: true }
     try {
-      got = await this.bounded(this.read())
-    } catch {
-      got = []
+      outcome = { records: await untilAborted(this.read(request.signal), request.signal) }
+    } catch (e) {
+      outcome = !request.signal.aborted && historyOff(e) ? { off: true } : { failed: true }
+    } finally {
+      clearTimeout(bound)
+      this.open--
+      if (this.request === request) this.request = null
     }
-    if (gen === this.generation) this.apply(got)
+    if (gen !== this.generation) return
+    if ('failed' in outcome) {
+      this.failing = true
+      if (this.shown > 0 && !this.again) {
+        const wait = this.delay
+        this.delay = Math.min(this.delay * 2, this.retryMostMs)
+        this.retry = setTimeout(() => {
+          this.retry = undefined
+          void this.changed()
+        }, wait)
+      }
+      return
+    }
+    this.failing = false
+    this.delay = this.retryFirstMs
+    this.apply('off' in outcome ? [] : outcome.records)
   }
+}
 
-  private bounded<T>(p: Promise<T>): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('the records did not answer')), this.waitMs)
-      p.then(
-        (v) => {
-          clearTimeout(t)
-          resolve(v)
-        },
-        (e) => {
-          clearTimeout(t)
-          reject(e)
-        },
-      )
-    })
-  }
+/** A read's promise, ended by its signal's abort (a request that heeds the signal ends then too). */
+function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const aborted = () => reject(signal.reason)
+    if (signal.aborted) return aborted()
+    signal.addEventListener('abort', aborted, { once: true })
+    p.then(
+      (v) => {
+        signal.removeEventListener('abort', aborted)
+        resolve(v)
+      },
+      (e) => {
+        signal.removeEventListener('abort', aborted)
+        reject(e)
+      },
+    )
+  })
 }
