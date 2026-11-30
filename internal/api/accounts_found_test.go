@@ -483,3 +483,30 @@ func TestAccountsFoundOneLookServesTwoAdapters(t *testing.T) {
 		t.Errorf("%s was looked at %d times, want once", dir, starts)
 	}
 }
+
+// A directory that is already a login is not offered under another name:
+// a link to an active account's folder and one to a retired account's
+// are not offered; two entries naming one directory by two spellings (the
+// folder and a link to it) are one row, the first spelling by the
+// entries' order, with both names.
+func TestAccountsFoundKnowsADirectoryByItsIdentity(t *testing.T) {
+	dirs := folders(t, 3)
+	active, retired, shared := dirs[0], dirs[1], dirs[2]
+	base := realRoot(t, t.TempDir())
+	link := func(name, to string) string {
+		l := filepath.Join(base, name)
+		if err := os.Symlink(to, l); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	toActive, toRetired, toShared := link("to-active", active), link("to-retired", retired), link("to-shared", shared)
+	e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), claudeEntries(toActive, toRetired, shared, toShared))
+	e.expect(t, "POST", "/api/accounts", map[string]any{"adapter": "claude", "label": "Active", "folder": active, "expectedRev": accountsRev(t, e)}, http.StatusCreated, "")
+	out := e.expect(t, "POST", "/api/accounts", map[string]any{"adapter": "claude", "label": "Retired", "folder": retired, "expectedRev": accountsRev(t, e)}, http.StatusCreated, "")
+	e.expect(t, "POST", "/api/accounts/"+out["account"].(map[string]any)["id"].(string)+"/retire", map[string]any{"expectedRev": accountsRev(t, e)}, http.StatusOK, "")
+	want := []string{shared + " Claude 2, Claude 3"}
+	if got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude"); !slices.Equal(got, want) {
+		t.Fatalf("the found folders: %q, want %q", got, want)
+	}
+}

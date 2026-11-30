@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -102,8 +103,9 @@ const (
 	maxFoundNames   = 8
 )
 
-// foundCheckWait bounds one listing's looks at the found folders, all of
-// them together: a folder on a mount that does not answer leaves the reply
+// foundCheckWait bounds one listing's looks at folders (the found
+// folders' checks and the accounts' folders beside them), all of them
+// together: a folder on a mount that does not answer leaves the reply
 // waiting no longer than this.
 const foundCheckWait = 2 * time.Second
 
@@ -130,10 +132,12 @@ type foundChecks struct {
 }
 
 // folderLook is one look at a folder: whether it passed the account
-// folder's check. done closes once it is set.
+// folder's check, and what it is (os.Stat, links followed) for its
+// identity. done closes once both are set.
 type folderLook struct {
 	done chan struct{}
 	pass bool
+	info os.FileInfo
 }
 
 // foundCandidate is a folder an entry sets, before its look.
@@ -151,12 +155,22 @@ type foundCandidate struct {
 // doubled or trailing separator) in an account folder's shape
 // (capacity.CheckFolder), never cleaned: what the person adds is the
 // folder the entry uses, spelt as it spells it. Left out: a value not so;
-// a folder an account of the adapter (a retired one too) holds, as spelt
-// (the add refuses those); one the account folder's own check refuses
+// a folder an account of the adapter (a retired one too) holds, by its
+// spelling or, from the look, by the file system's identity (a link to
+// it); one the account folder's own check refuses
 // (capacityFacts.CheckAccountDir); one whose look has not answered within
-// the bound. No other value of an entry's environment is read, and a
-// value left out is said nowhere: no log line, no error. At most
-// maxFoundFolders, in the adapters' order and then the catalog's.
+// the bound. Two candidates of one adapter that are one directory are one
+// row: the first spelling by the entries' order, with every entry's name.
+// No other value of an entry's environment is read, and a value left out
+// is said nowhere: no log line, no error. At most maxFoundFolders, in the
+// adapters' order and then the catalog's.
+//
+// An account's folder whose look does not answer within the bound, or
+// that cannot be looked at (gone, unreadable), excludes nothing by
+// identity. That is the safe side: a folder that is not there is no
+// directory a candidate could be; and one on a mount that does not
+// answer, a candidate that is the same directory is on that mount too,
+// so its own look does not answer and it is left out.
 func (s *Server) foundLogins(ctx context.Context, doc capacity.Accounts) map[string][]foundLogin {
 	var cands []foundCandidate
 	at := map[[2]string]int{} // adapter and value -> its candidate
@@ -194,22 +208,59 @@ func (s *Server) foundLogins(ctx context.Context, doc capacity.Accounts) map[str
 	if len(cands) == 0 {
 		return map[string][]foundLogin{}
 	}
-	// The folders to look at: every candidate's, each once.
+	// The folders to look at: every candidate's, and the folders of the
+	// accounts of the adapters that have one, for their identity.
 	dirs := []string{}
 	of := map[string]bool{}
+	need := func(d string) {
+		if !of[d] {
+			of[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	adapters := map[string]bool{}
 	for _, c := range cands {
-		if !of[c.row.Folder] {
-			of[c.row.Folder] = true
-			dirs = append(dirs, c.row.Folder)
+		need(c.row.Folder)
+		adapters[c.adapter] = true
+	}
+	for _, a := range doc.Accounts {
+		if adapters[a.Adapter] {
+			need(a.Folder)
 		}
 	}
 	looks := s.lookAt(ctx, dirs)
 	out := map[string][]foundLogin{}
+	type kept struct {
+		adapter string
+		info    os.FileInfo
+		i       int // its row in out[adapter]
+	}
+	var rows []kept
 	n := 0
 	for _, c := range cands {
-		if l := looks[c.row.Folder]; l == nil || !l.pass || n >= maxFoundFolders {
+		l := looks[c.row.Folder]
+		if l == nil || !l.pass || l.info == nil {
 			continue
 		}
+		same := func(folder string) bool {
+			o := looks[folder]
+			return o != nil && o.info != nil && os.SameFile(o.info, l.info)
+		}
+		if slices.ContainsFunc(doc.Accounts, func(a capacity.Account) bool { return a.Adapter == c.adapter && same(a.Folder) }) {
+			continue
+		}
+		if k := slices.IndexFunc(rows, func(k kept) bool { return k.adapter == c.adapter && os.SameFile(k.info, l.info) }); k >= 0 {
+			r := &out[c.adapter][rows[k].i]
+			for _, name := range c.row.Entries {
+				r.addName(name)
+			}
+			r.More += c.row.More
+			continue
+		}
+		if n >= maxFoundFolders {
+			continue
+		}
+		rows = append(rows, kept{adapter: c.adapter, info: l.info, i: len(out[c.adapter])})
 		out[c.adapter] = append(out[c.adapter], c.row)
 		n++
 	}
@@ -258,9 +309,13 @@ func (s *Server) lookAt(ctx context.Context, dirs []string) map[string]*folderLo
 				f.seam(dir)
 			}
 			pass := facts.CheckAccountDir(dir) == nil
+			info, err := os.Stat(dir)
+			if err != nil {
+				info = nil
+			}
 			f.mu.Lock()
 			delete(f.under, dir)
-			l.pass = pass
+			l.pass, l.info = pass, info
 			f.mu.Unlock()
 			close(l.done)
 		})
@@ -268,7 +323,7 @@ func (s *Server) lookAt(ctx context.Context, dirs []string) map[string]*folderLo
 			f.mu.Lock()
 			delete(f.under, dir)
 			f.mu.Unlock()
-			close(l.done) // answered: no pass
+			close(l.done) // answered: no pass, no identity
 		}
 		pending[i] = l
 	}
