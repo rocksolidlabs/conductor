@@ -608,6 +608,11 @@ type Engine struct {
 	// committed and before its verification starts (recheckRecorded): a
 	// test ends the server there.
 	beforeRecheck func(runID string)
+	// beforeEndedNote, when set, runs as an attempt's session has ended and
+	// before the run's log says so (watchAttempt), with the attempt's task
+	// and number: a test holds the line back there. Set before the engine
+	// launches a run: read without a lock.
+	beforeEndedNote func(task string, n int)
 	// beforeSpentCommit, when set, runs as the commit of a task the pump
 	// failed for its attempts spent begins (commitSpent), before it takes
 	// the run's transaction lock: a test holds it there.

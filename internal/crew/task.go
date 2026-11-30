@@ -2026,6 +2026,9 @@ func (e *Engine) watchAttempt(r *run, a *attempt, local *session.Local) {
 	case <-r.ctx.Done():
 		return
 	}
+	if f := e.beforeEndedNote; f != nil {
+		f(a.t.def.ID, a.n)
+	}
 	now := time.Now().UTC()
 	e.mu.Lock()
 	m := a.m
