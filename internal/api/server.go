@@ -886,7 +886,7 @@ func New(cfg *config.Config, cat catalog.Catalog, log *slog.Logger, web http.Han
 		if !cfg.Switchyard.Enabled {
 			s.brakeman = s.openBrakemanDesk(st)
 			s.usageReaders = o.usageReaders
-			s.found = foundChecks{wait: foundCheckWait, seam: o.foundCheck, under: map[string]bool{}}
+			s.found = foundChecks{wait: cmp.Or(o.foundWait, foundCheckWait), seam: o.foundCheck, join: o.foundJoin, under: map[string]*folderLook{}}
 			s.capacity = s.openCapacity(st)
 			s.sessionRecords = s.openSessionRecords(st)
 			// The history's indexer, which opens the index off the start

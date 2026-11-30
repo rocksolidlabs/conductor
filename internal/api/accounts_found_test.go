@@ -242,69 +242,115 @@ func TestAccountsFoundFitTheReplysBound(t *testing.T) {
 	}
 }
 
-// withFoundCheck has the server tell f each found login folder as its
-// check starts, on the check's goroutine.
+// withFoundCheck has the server tell f each folder a listing looks at as
+// its look starts, on the look's goroutine.
 func withFoundCheck(f func(dir string)) Option {
 	return func(o *options) { o.foundCheck = f }
 }
 
-// A folder whose check does not answer (a mount that does not) holds no
-// read of the accounts past the listing's one bound: its check held at
-// the seam, the reply goes out with the other folders and without it; a
-// second read while it is still held does not check it again, and does
-// not wait for it; once it answers, it is listed. The held check is let
-// go before the server's end, which waits for it.
-func TestAccountsFoundChecksAreBounded(t *testing.T) {
-	dirs := folders(t, 3)
-	held := dirs[1]
-	reached, release := make(chan struct{}), make(chan struct{})
-	var mu sync.Mutex
-	checks := map[string]int{}
-	seam := func(dir string) {
-		mu.Lock()
-		checks[dir]++
-		first := dir == held && checks[dir] == 1
-		mu.Unlock()
-		if first {
-			close(reached)
-			<-release
+// withFoundJoin has the server tell f each folder a listing finds a look
+// of under way and waits for.
+func withFoundJoin(f func(dir string)) Option {
+	return func(o *options) { o.foundJoin = f }
+}
+
+// withFoundWait sets the listing's bound on its looks.
+func withFoundWait(d time.Duration) Option {
+	return func(o *options) { o.foundWait = d }
+}
+
+// lookSeam holds the first look at held at the seam until release, and
+// counts every look started and every join, by folder.
+type lookSeam struct {
+	held             string
+	reached, release chan struct{}
+	joined           chan string
+	mu               sync.Mutex
+	starts, joins    map[string]int
+}
+
+func newLookSeam(held string) *lookSeam {
+	return &lookSeam{held: held, reached: make(chan struct{}), release: make(chan struct{}), joined: make(chan string, 64), starts: map[string]int{}, joins: map[string]int{}}
+}
+
+func (l *lookSeam) start(dir string) {
+	l.mu.Lock()
+	l.starts[dir]++
+	first := dir == l.held && l.starts[dir] == 1
+	l.mu.Unlock()
+	if first {
+		close(l.reached)
+		<-l.release
+	}
+}
+
+func (l *lookSeam) join(dir string) {
+	l.mu.Lock()
+	l.joins[dir]++
+	l.mu.Unlock()
+	l.joined <- dir
+}
+
+func (l *lookSeam) count(dir string) (starts, joins int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.starts[dir], l.joins[dir]
+}
+
+// awaitJoin waits for a listing to join the look at dir.
+func (l *lookSeam) awaitJoin(t *testing.T, dir string) {
+	t.Helper()
+	for got := range l.joined {
+		if got == dir {
+			return
 		}
 	}
-	var extra []catalog.Agent
-	for i, d := range dirs {
-		extra = append(extra, catalog.Agent{ID: fmt.Sprintf("claude-%d", i), Name: fmt.Sprintf("Claude %d", i), Adapter: "claude", Command: []string{"/bin/cat"}, Env: map[string]string{"CLAUDE_CONFIG_DIR": d}})
-	}
-	e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), extra, withFoundCheck(seam))
-	// Registered after the server, so run before its end: the held check
-	// answers, and the end's wait for it is short.
-	released := sync.OnceFunc(func() { close(release) })
-	t.Cleanup(released)
-	without := []string{dirs[0] + " Claude 0", dirs[2] + " Claude 2"}
-	if got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude"); !slices.Equal(got, without) {
-		t.Fatalf("with %s's check held: %q, want %q", held, got, without)
-	}
-	<-reached
-	if got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude"); !slices.Equal(got, without) {
-		t.Fatalf("a second read with the check still held: %q, want %q", got, without)
-	}
-	mu.Lock()
-	if checks[held] != 1 {
-		t.Errorf("%s was checked %d times while its first check was held", held, checks[held])
-	}
-	mu.Unlock()
-	released()
-	with := []string{dirs[0] + " Claude 0", dirs[1] + " Claude 1", dirs[2] + " Claude 2"}
-	// Read until the let-go check has answered (its folder is no longer
-	// under way), bounded only against a hang.
-	for end := time.Now().Add(30 * time.Second); ; {
-		got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude")
-		if slices.Equal(got, with) {
-			break
+}
+
+// accountsAsync reads GET /api/accounts on a goroutine of its own: the
+// reply's found folders of Claude Code and Codex, or the failure.
+func accountsAsync(e *testEnv) <-chan [2][]string {
+	out := make(chan [2][]string, 1)
+	go func() {
+		var r [2][]string
+		req, _ := http.NewRequest("GET", e.http.URL+"/api/accounts", nil)
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		resp, err := e.client.Do(req)
+		if err == nil {
+			var list map[string]any
+			if json.NewDecoder(resp.Body).Decode(&list) == nil {
+				r[0], r[1] = foundRows(list, "claude"), foundRows(list, "codex")
+			}
+			resp.Body.Close()
 		}
-		if time.Now().After(end) {
-			t.Fatalf("once its check answered: %q, want %q", got, with)
+		out <- r
+	}()
+	return out
+}
+
+// foundRows is foundOf without a test: the rows as lines.
+func foundRows(list map[string]any, adapter string) []string {
+	var out []string
+	ads, _ := list["adapters"].([]any)
+	for _, raw := range ads {
+		ad, _ := raw.(map[string]any)
+		if ad["adapter"] != adapter {
+			continue
+		}
+		found, _ := ad["found"].([]any)
+		for _, f := range found {
+			row, _ := f.(map[string]any)
+			var names []string
+			es, _ := row["entries"].([]any)
+			for _, n := range es {
+				s, _ := n.(string)
+				names = append(names, s)
+			}
+			folder, _ := row["folder"].(string)
+			out = append(out, folder+" "+strings.Join(names, ", "))
 		}
 	}
+	return out
 }
 
 // claudeEntries are entries of Claude Code named Claude <i>, each setting
@@ -345,5 +391,95 @@ func TestAccountsFoundOffersOnlyAPlainPath(t *testing.T) {
 		if bytes.Contains(raw, []byte(`"`+v+`"`)) {
 			t.Errorf("the reply carries %q: %s", v, raw)
 		}
+	}
+}
+
+// A look that does not answer (a mount that does not) holds no read of
+// the accounts past the listing's one bound: the look held at the seam,
+// the reply goes out with the other folders and without it; a second read
+// while it is still held joins that same look, starts none, and answers
+// without it at its own bound; once it answers, it is listed. The held
+// look is let go before the server's end, which waits for it.
+func TestAccountsFoundChecksAreBounded(t *testing.T) {
+	dirs := folders(t, 3)
+	held := dirs[1]
+	seam := newLookSeam(held)
+	e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), claudeEntries(dirs...), withFoundCheck(seam.start), withFoundJoin(seam.join))
+	// Registered after the server, so run before its end: the held look
+	// answers, and the end's wait for it is short.
+	released := sync.OnceFunc(func() { close(seam.release) })
+	t.Cleanup(released)
+	without := []string{dirs[0] + " Claude 0", dirs[2] + " Claude 2"}
+	if got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude"); !slices.Equal(got, without) {
+		t.Fatalf("with %s's look held: %q, want %q", held, got, without)
+	}
+	<-seam.reached
+	if got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude"); !slices.Equal(got, without) {
+		t.Fatalf("a second read with the look still held: %q, want %q", got, without)
+	}
+	if starts, joins := seam.count(held); starts != 1 || joins != 1 {
+		t.Errorf("%s: %d looks started and %d joined while its first was held, want 1 and 1", held, starts, joins)
+	}
+	released()
+	with := []string{dirs[0] + " Claude 0", dirs[1] + " Claude 1", dirs[2] + " Claude 2"}
+	// Read until the let-go look has answered (its folder is no longer
+	// under way), bounded only against a hang.
+	for end := time.Now().Add(30 * time.Second); ; {
+		got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude")
+		if slices.Equal(got, with) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("once its look answered: %q, want %q", got, with)
+		}
+	}
+}
+
+// A look under way is one answer for every listing that needs it: A's
+// listing holds the look at the seam, B's joins it, the look is let go
+// inside both bounds, and both list the folder from that one look, no
+// second started. The bound is long here: it only bounds a hang.
+func TestAccountsFoundListingsShareALook(t *testing.T) {
+	dirs := folders(t, 2)
+	held := dirs[0]
+	seam := newLookSeam(held)
+	e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), claudeEntries(dirs...), withFoundCheck(seam.start), withFoundJoin(seam.join), withFoundWait(time.Minute))
+	released := sync.OnceFunc(func() { close(seam.release) })
+	t.Cleanup(released)
+	a := accountsAsync(e)
+	<-seam.reached
+	b := accountsAsync(e)
+	seam.awaitJoin(t, held)
+	released()
+	want := []string{dirs[0] + " Claude 0", dirs[1] + " Claude 1"}
+	for name, ch := range map[string]<-chan [2][]string{"A": a, "B": b} {
+		if got := (<-ch)[0]; !slices.Equal(got, want) {
+			t.Errorf("%s's listing: %q, want %q", name, got, want)
+		}
+	}
+	if starts, _ := seam.count(held); starts != 1 {
+		t.Errorf("%s was looked at %d times, want once", held, starts)
+	}
+}
+
+// Two adapters whose entries set one folder: one look, and each adapter
+// has its row.
+func TestAccountsFoundOneLookServesTwoAdapters(t *testing.T) {
+	dir := folders(t, 1)[0]
+	seam := newLookSeam("")
+	extra := []catalog.Agent{
+		{ID: "claude-one", Name: "Claude one", Adapter: "claude", Command: []string{"/bin/cat"}, Env: map[string]string{"CLAUDE_CONFIG_DIR": dir}},
+		{ID: "codex-one", Name: "Codex one", Adapter: "codex", Command: []string{"/bin/cat"}, Env: map[string]string{"CODEX_HOME": dir}},
+	}
+	e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), extra, withFoundCheck(seam.start), withFoundJoin(seam.join))
+	list := e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, "")
+	if got := foundOf(t, list, "claude"); !slices.Equal(got, []string{dir + " Claude one"}) {
+		t.Errorf("Claude Code's: %q", got)
+	}
+	if got := foundOf(t, list, "codex"); !slices.Equal(got, []string{dir + " Codex one"}) {
+		t.Errorf("Codex's: %q", got)
+	}
+	if starts, _ := seam.count(dir); starts != 1 {
+		t.Errorf("%s was looked at %d times, want once", dir, starts)
 	}
 }

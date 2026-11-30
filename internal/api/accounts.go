@@ -102,29 +102,41 @@ const (
 	maxFoundNames   = 8
 )
 
-// foundCheckWait bounds one listing's checks of the found folders, all of
-// them together: a folder on a mount that does not answer leaves the
-// reply waiting no longer than this.
+// foundCheckWait bounds one listing's looks at the found folders, all of
+// them together: a folder on a mount that does not answer leaves the reply
+// waiting no longer than this.
 const foundCheckWait = 2 * time.Second
 
 // maxFoundChecks bounds the folders a listing checks: twice the folders
 // it may list, so that some may fail.
 const maxFoundChecks = 2 * maxFoundFolders
 
-// foundChecks is how a listing checks the folders the entries set: its
-// bound (foundCheckWait, set at New), a test's seam told each
-// folder as its check starts, and the folders whose check is still under
-// way, which no listing checks again until it has answered: a folder on a
-// mount that does not answer holds one goroutine, however often the
-// accounts are read.
+// foundChecks is how a listing looks at the folders it needs: its bound
+// (foundCheckWait, or a test's, set at New), a test's seams, and the looks
+// under way, one a folder as spelt. A look under way is one shared answer:
+// every listing, and every candidate of every adapter in one, that needs
+// that folder waits for that same answer within its own bound, and none
+// starts a second look meanwhile. An answer once given is not kept: the
+// look leaves the map as it answers, and the next listing looks again.
+// A folder on a mount that does not answer so holds one goroutine,
+// however often the accounts are read.
 type foundChecks struct {
-	wait  time.Duration
-	seam  func(dir string)
-	mu    sync.Mutex
-	under map[string]bool
+	wait time.Duration
+	seam func(dir string) // told as a look starts, on its goroutine
+	join func(dir string) // told as a listing joins a look under way
+	mu   sync.Mutex
+	// under is the looks under way, by folder as spelt.
+	under map[string]*folderLook
 }
 
-// foundCandidate is a folder an entry sets, before its check.
+// folderLook is one look at a folder: whether it passed the account
+// folder's check. done closes once it is set.
+type folderLook struct {
+	done chan struct{}
+	pass bool
+}
+
+// foundCandidate is a folder an entry sets, before its look.
 type foundCandidate struct {
 	adapter string
 	row     foundLogin
@@ -136,26 +148,18 @@ type foundCandidate struct {
 // (agent.Env alone: not the server's, not a passthrough, not a launch's)
 // gives that one variable, offered only when it is already a plain
 // absolute path (equal to its own cleaned form: no . or .. segment, no
-// doubled or trailing separator), never cleaned: what the person adds is
-// the folder the entry uses, spelt as it spells it. Left out when it is
-// not so, not an account folder's shape (capacity.CheckFolder), held by an account of the adapter (retired ones
-// too: the add refuses those, folder by folder as spelt) or refused by the
-// account folder's own check (capacityFacts.CheckAccountDir). No other
-// value of an entry's environment is read, and a value left out is said
-// nowhere: no log line, no error. At most maxFoundFolders, in the
-// adapters' order and then the catalog's.
-//
-// The checks (a stat, and the links resolved) run at once, each on a
-// goroutine the server's Shutdown and WaitBackground wait for within their
-// own bound (trackWhileOpen; none starts once that wait has begun), all
-// under one bound, s.found.wait, or ctx's end: a folder whose check has not
-// answered by then is left out, as one the check refuses is, and the
-// reply goes out without it. A check that never answers (a mount that
-// does not) ends when its stat returns, or with the process; until it
-// does, that folder is not checked again.
+// doubled or trailing separator) in an account folder's shape
+// (capacity.CheckFolder), never cleaned: what the person adds is the
+// folder the entry uses, spelt as it spells it. Left out: a value not so;
+// a folder an account of the adapter (a retired one too) holds, as spelt
+// (the add refuses those); one the account folder's own check refuses
+// (capacityFacts.CheckAccountDir); one whose look has not answered within
+// the bound. No other value of an entry's environment is read, and a
+// value left out is said nowhere: no log line, no error. At most
+// maxFoundFolders, in the adapters' order and then the catalog's.
 func (s *Server) foundLogins(ctx context.Context, doc capacity.Accounts) map[string][]foundLogin {
 	var cands []foundCandidate
-	at := map[[2]string]int{} // adapter and folder -> its candidate
+	at := map[[2]string]int{} // adapter and value -> its candidate
 	seen := map[[2]string]bool{}
 	entries := s.Catalog().List()
 	for _, ad := range agents.All() {
@@ -172,11 +176,7 @@ func (s *Server) foundLogins(ctx context.Context, doc capacity.Accounts) map[str
 			}
 			key := [2]string{ad.ID, folder}
 			if i, ok := at[key]; ok {
-				if r := &cands[i].row; len(r.Entries) < maxFoundNames {
-					r.Entries = append(r.Entries, entry.Name)
-				} else {
-					r.More++
-				}
+				cands[i].row.addName(entry.Name)
 				continue
 			}
 			if seen[key] || len(cands) >= maxFoundChecks {
@@ -191,76 +191,108 @@ func (s *Server) foundLogins(ctx context.Context, doc capacity.Accounts) map[str
 			cands = append(cands, foundCandidate{adapter: ad.ID, row: foundLogin{Folder: folder, Entries: []string{entry.Name}}})
 		}
 	}
-	passed := s.checkFound(ctx, cands)
+	if len(cands) == 0 {
+		return map[string][]foundLogin{}
+	}
+	// The folders to look at: every candidate's, each once.
+	dirs := []string{}
+	of := map[string]bool{}
+	for _, c := range cands {
+		if !of[c.row.Folder] {
+			of[c.row.Folder] = true
+			dirs = append(dirs, c.row.Folder)
+		}
+	}
+	looks := s.lookAt(ctx, dirs)
 	out := map[string][]foundLogin{}
 	n := 0
-	for i, c := range cands {
-		if passed[i] && n < maxFoundFolders {
-			out[c.adapter] = append(out[c.adapter], c.row)
-			n++
+	for _, c := range cands {
+		if l := looks[c.row.Folder]; l == nil || !l.pass || n >= maxFoundFolders {
+			continue
 		}
+		out[c.adapter] = append(out[c.adapter], c.row)
+		n++
 	}
 	return out
 }
 
-// checkFound checks each candidate's folder as an account's folder is
-// checked, all at once and under one bound (foundLogins): true for those
-// that answered within it and passed.
-func (s *Server) checkFound(ctx context.Context, cands []foundCandidate) []bool {
-	passed := make([]bool, len(cands))
-	if len(cands) == 0 {
-		return passed
+// addName adds an entry's name to the row, or counts it once the row
+// names maxFoundNames.
+func (r *foundLogin) addName(name string) {
+	if len(r.Entries) < maxFoundNames {
+		r.Entries = append(r.Entries, name)
+	} else {
+		r.More++
 	}
+}
+
+// lookAt looks at each of dirs, joining a look under way rather than
+// starting another (foundChecks), and waits for their answers within the
+// listing's one bound or ctx's end, on the calling goroutine: the looks'
+// own goroutines are one a folder under way, never one a request. It
+// answers the looks that answered in time, by folder; a folder missing is
+// one whose look did not answer, or could not start (the server is
+// ending: Shutdown and WaitBackground wait for each look within their own
+// bound, and none starts once that wait has begun).
+func (s *Server) lookAt(ctx context.Context, dirs []string) map[string]*folderLook {
 	f := &s.found
 	facts := capacityFacts{data: s.store.Dir()}
-	type answer struct {
-		i  int
-		ok bool
-	}
-	answers := make(chan answer, len(cands)) // never blocks a check whose listing has gone
-	asked := 0
-	for i, c := range cands {
-		dir := c.row.Folder
+	pending := make([]*folderLook, len(dirs))
+	for i, dir := range dirs {
 		f.mu.Lock()
-		under := f.under[dir]
+		l, under := f.under[dir]
 		if !under {
-			f.under[dir] = true
+			l = &folderLook{done: make(chan struct{})}
+			f.under[dir] = l
 		}
 		f.mu.Unlock()
 		if under {
+			if f.join != nil {
+				f.join(dir)
+			}
+			pending[i] = l
 			continue
 		}
 		started := s.trackWhileOpen(func() {
 			if f.seam != nil {
 				f.seam(dir)
 			}
-			ok := facts.CheckAccountDir(dir) == nil
+			pass := facts.CheckAccountDir(dir) == nil
 			f.mu.Lock()
 			delete(f.under, dir)
+			l.pass = pass
 			f.mu.Unlock()
-			answers <- answer{i, ok}
+			close(l.done)
 		})
 		if !started {
 			f.mu.Lock()
 			delete(f.under, dir)
 			f.mu.Unlock()
-			continue
+			close(l.done) // answered: no pass
 		}
-		asked++
+		pending[i] = l
 	}
+	out := map[string]*folderLook{}
 	timer := time.NewTimer(f.wait)
 	defer timer.Stop()
-	for range asked {
+	over := false
+	for i, l := range pending {
+		if !over {
+			select {
+			case <-l.done:
+			case <-timer.C:
+				over = true
+			case <-ctx.Done():
+				over = true
+			}
+		}
 		select {
-		case a := <-answers:
-			passed[a.i] = a.ok
-		case <-timer.C:
-			return passed
-		case <-ctx.Done():
-			return passed
+		case <-l.done:
+			out[dirs[i]] = l
+		default:
 		}
 	}
-	return passed
+	return out
 }
 
 // fitFound gives each adapter of out the found folders of found, in order,
