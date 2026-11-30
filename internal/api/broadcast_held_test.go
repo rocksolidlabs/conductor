@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/crew"
 	"github.com/rocksolidlabs/conductor/internal/session"
+	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
 )
 
 // heldSlashScript is Claude Code at its prompt with a "/" standing in its
@@ -188,9 +190,68 @@ func TestBroadcastToAMovingMemberIsBusy(t *testing.T) {
 		{"waiting on a prompt", session.SubmitResult{}, nil, skipNeedsInput},
 		{"in a turn", session.SubmitResult{InTurn: true}, nil, skipInTurn},
 		{"sent", session.SubmitResult{Typed: true, Entered: true}, nil, ""},
+		{"its input stalled", session.SubmitResult{}, session.ErrInputStalled, skipBusy},
+		{"a chat's queue full", session.SubmitResult{}, session.ErrTooManyQueued, skipBusy},
 	} {
-		if got := submitSkip(c.res, c.err); got != c.want {
+		if got := submitSkip(c.res, c.err, func() bool { return true }); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+	// A write error of the process's own: not_running when the session
+	// ends with it, its process gone; busy while it runs on.
+	broke := errors.New("write /dev/ptmx: input/output error")
+	if got := submitSkip(session.SubmitResult{}, broke, func() bool { return true }); got != skipNotRunning {
+		t.Errorf("its process gone: %q", got)
+	}
+	if got := submitSkip(session.SubmitResult{}, broke, func() bool { return false }); got != skipBusy {
+		t.Errorf("its process still there: %q", got)
+	}
+}
+
+// A member whose program's input is stalled by a viewer's write (the
+// program takes nothing; the write ran past the session's input wait)
+// runs: the bar's line, refused before anything of it is written
+// (session.ErrInputStalled), is busy, never not_running (#1208, C4-2).
+func TestBroadcastToAMemberWhoseInputIsStalledIsBusy(t *testing.T) {
+	e := newTestEnv(t, nil)
+	id := sessionHex("stalled")
+	proc := sessiontest.NewFakeProc()
+	t.Cleanup(func() { proc.End(0) })
+	l := session.NewLocal(session.Info{ID: id, Name: id, Cwd: e.root, Cols: 80, Rows: 24, Status: session.StatusRunning}, proc,
+		session.Options{ScrollbackBytes: 4096, InputWait: 50 * time.Millisecond, Log: slog.New(slog.DiscardHandler)})
+	if err := e.srv.registry.Add(l); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := l.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: "ann", Cols: 80, Rows: 24}, &gapSink{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The program takes nothing: its input fills, and the viewer's next
+	// write stalls past the input wait.
+	for i := 0; i < cap(proc.Input); i++ {
+		if err := l.Input(sub, []byte("x")); err != nil {
+			t.Fatalf("key %d: %v", i, err)
+		}
+	}
+	if err := l.Input(sub, []byte("y")); !errors.Is(err, session.ErrInputStalled) {
+		t.Fatalf("the stalled write: %v, want ErrInputStalled", err)
+	}
+	if got := e.srv.broadcastTo(t.Context(), broadcastRun(id), "lead", "stand by", "jd"); got != skipBusy {
+		t.Fatalf("answered %q, want %q", got, skipBusy)
+	}
+	for range cap(proc.Input) {
+		if b := <-proc.Input; string(b) != "x" {
+			t.Fatalf("written %q", b)
+		}
+	}
+	// The stalled key lands as the program reads again; nothing of the
+	// bar's line is ever written.
+	if b := <-proc.Input; string(b) != "y" {
+		t.Fatalf("written %q", b)
+	}
+	select {
+	case b := <-proc.Input:
+		t.Fatalf("written %q", b)
+	default:
 	}
 }

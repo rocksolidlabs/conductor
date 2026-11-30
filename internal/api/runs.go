@@ -773,7 +773,16 @@ func (s *Server) broadcastTo(ctx context.Context, run crew.Run, name, line, byNa
 		}
 		return skipNotRunning
 	}
-	reason := submitSkip(res, err)
+	reason := submitSkip(res, err, func() bool {
+		// A write error of the process's own: gone, if the session ends
+		// within a moment of it.
+		select {
+		case <-local.Ended():
+			return true
+		case <-time.After(processGoneWait):
+			return false
+		}
+	})
 	switch {
 	case reason == skipNotRunning && !errors.Is(err, session.ErrSessionEnded):
 		// The write failed as its process went.
@@ -784,20 +793,29 @@ func (s *Server) broadcastTo(ctx context.Context, run crew.Run, name, line, byNa
 	return reason
 }
 
+// processGoneWait bounds the look at whether a member's session ends after
+// a write to its process failed (submitSkip's gone).
+const processGoneWait = time.Second
+
 // submitSkip is why a broadcast's line that Submit answered at once (res,
-// err) was not sent, or "": busy for a member that runs and could not take
-// it now (the bound ran out while another line held its session's turn or
-// the screen's look, too many lines wait for it already, or it is moving
-// between its terminal and its chat: ErrMoving); not_running for one that
-// ended or whose process went as the line was written; no_enter for a line
-// typed without its Enter; in_turn for a chat in a turn; needs_input for a
-// session that waits on a prompt or holds its turn for a person.
-func submitSkip(res session.SubmitResult, err error) string {
+// err) was not sent, or "". With nothing typed: not_running only for a
+// session that has ended (ErrSessionEnded) or whose process is gone (an
+// error that is none of the session's own refusals, the session ending
+// within a moment of it: gone); busy for a line refused for any other
+// reason while the member runs (lineRefused: the bound ran out while
+// another line held its turn, too many lines wait, it is moving between
+// its terminal and its chat, its program's input is stalled, ...);
+// needs_input for a session that waits on a prompt or holds its turn for a
+// person; in_turn for a chat in a turn. With its text typed: no_enter for
+// a line whose Enter was not written.
+func submitSkip(res session.SubmitResult, err error, gone func() bool) string {
 	switch {
-	case !res.Typed && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, session.ErrTooManyRequests) || errors.Is(err, session.ErrMoving)):
-		return skipBusy
-	case err != nil && !res.Typed:
+	case !res.Typed && errors.Is(err, session.ErrSessionEnded):
 		return skipNotRunning
+	case !res.Typed && err != nil && !lineRefused(err) && gone():
+		return skipNotRunning
+	case !res.Typed && err != nil:
+		return skipBusy
 	case err != nil:
 		return skipNoEnter
 	case !res.Typed && res.InTurn:
@@ -808,6 +826,36 @@ func submitSkip(res session.SubmitResult, err error) string {
 		return skipNoEnter
 	}
 	return ""
+}
+
+// lineRefused reports whether err is one of the session's own refusals
+// of a line, nothing of it written, the session running: every error
+// Submit gives with nothing typed but its end (ErrSessionEnded) and a
+// write error of the process's own.
+func lineRefused(err error) bool {
+	for _, r := range []error{
+		context.DeadlineExceeded, context.Canceled, // its bound, while it waited for the turn, the screen's look or the write
+		session.ErrTooManyRequests,  // 64 lines wait for its turn already
+		session.ErrMoving,           // between its terminal and its chat
+		session.ErrInputStalled,     // its program's input is stalled (another's write it has not taken)
+		session.ErrTooManyQueued,    // a chat's queue is full
+		session.ErrTextTooLong,      // past MaxSubmitText (the route bounds it below)
+		session.ErrNoExpand,         // a terminal's expand (never asked by the bar)
+		session.ErrReadOnly,         // a view role's line (never the bar's)
+		session.ErrRevoked,          // its sender's link gone (never the bar's)
+		session.ErrExpired,          // likewise
+		session.ErrTrustQuestion,    // a startup question or screen (UnlessWaiting answers these with nothing)
+		session.ErrQuestion,         // a dialog (likewise)
+		session.ErrNotAtPrompt,      // a screen not its prompt (likewise)
+		session.ErrBoxHoldsText,     // its box holds text (EmptyBox, never the bar's)
+		session.ErrPermissionCard,   // a chat's permission request named (never the bar's)
+		session.ErrQuestionAnswered, // a reply's question gone (never the bar's)
+	} {
+		if errors.Is(err, r) {
+			return true
+		}
+	}
+	return false
 }
 
 // writeRun answers the run with the given ID, or 404 when it is gone.
