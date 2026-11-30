@@ -785,6 +785,10 @@ type run struct {
 	// ledgerOutcome is the outcome as the run's last committed row has it:
 	// an outcome set and not yet committed differs from it (Stop).
 	ledgerOutcome string
+	// endTold says a run.finished was made (finishedEv) for a change not
+	// committed yet: the change under way, or one a refused commit carried
+	// to the next. Under e.mu.
+	endTold bool
 	// ending is set while a Stop ends what runs of the run finished by its
 	// outcome (stopFinished), and closed and let go once that Stop's wait
 	// for the run's starts has returned: until then nothing of the run

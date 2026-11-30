@@ -72,32 +72,28 @@ func kindsOf(evs []ledger.EventRow) []string {
 }
 
 // finishedEvent records run.finished once per settling: for a change that
-// set an outcome its run's committed row lacks, with the outcome; never
-// for one whose run's row has it already, one that records run.finished
-// itself or carries one from a commit refused before it, a run with no
-// outcome, or a preview-only context.
+// set an outcome its run's committed row lacks, with the outcome; never for
+// one whose run's row has it already, one for which a run.finished is made
+// already (its own, or one a refused commit carried: endTold), a run with
+// no outcome, or a preview-only context. What it makes is noted made.
 func TestFinishedEventIsTheSettlingChangesOnce(t *testing.T) {
-	told := []event{{"run.finished", map[string]any{"outcome": ledger.OutcomeFailed}}}
-	other := []event{{"attempt.failed", nil}}
 	for _, c := range []struct {
-		name            string
-		outcome, row    string
-		preview         bool
-		pending, events []event
-		want            bool
+		name         string
+		outcome, row string
+		told         bool
+		preview      bool
+		want         bool
 	}{
-		{"settled in the change", ledger.OutcomeFailed, "", false, nil, other, true},
-		{"settled outside a change, recorded by the next", ledger.OutcomeSucceeded, "", false, nil, nil, true},
-		{"the row has it", ledger.OutcomeFailed, ledger.OutcomeFailed, false, nil, other, false},
-		{"recorded by the change", ledger.OutcomeFailed, "", false, nil, append(other, told...), false},
-		{"carried from a refused commit", ledger.OutcomeFailed, "", false, told, other, false},
-		{"no outcome", "", "", false, nil, other, false},
-		{"a preview-only context", ledger.OutcomeFailed, "", true, nil, other, false},
+		{"settled in the change", ledger.OutcomeFailed, "", false, false, true},
+		{"the row has it", ledger.OutcomeFailed, ledger.OutcomeFailed, false, false, false},
+		{"made already", ledger.OutcomeFailed, "", true, false, false},
+		{"no outcome", "", "", false, false, false},
+		{"a preview-only context", ledger.OutcomeFailed, "", false, true, false},
 	} {
-		r := &run{outcome: c.outcome, ledgerOutcome: c.row, previewOnly: c.preview}
-		got := finishedEvent(r, c.pending, c.events)
-		if c.want != (len(got) == 1) || len(got) > 1 || len(got) == 1 && (got[0].kind != "run.finished" || got[0].payload["outcome"] != c.outcome) {
-			t.Errorf("%s: %+v", c.name, got)
+		r := &run{outcome: c.outcome, ledgerOutcome: c.row, endTold: c.told, previewOnly: c.preview}
+		got := finishedEvent(r)
+		if c.want != (len(got) == 1) || len(got) > 1 || len(got) == 1 && (got[0].kind != "run.finished" || got[0].payload["outcome"] != c.outcome || !r.endTold) {
+			t.Errorf("%s: %+v (made %v)", c.name, got, r.endTold)
 		}
 	}
 }

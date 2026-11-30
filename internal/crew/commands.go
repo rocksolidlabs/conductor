@@ -654,7 +654,7 @@ func (e *Engine) cancelTask(r *run, t *task) []event {
 	r.note(session.ActivityStatus, "task %s cancelled", t.def.ID)
 	events := []event{{"task.cancelled", map[string]any{"task": t.def.ID}}}
 	if r.outcome != "" {
-		events = append(events, event{"run.finished", map[string]any{"outcome": r.outcome}})
+		events = append(events, r.finishedEv())
 	}
 	return events
 }
@@ -722,7 +722,7 @@ func (e *Engine) acceptTask(r *run, t *task, actor string) ([]event, error) {
 	r.note(session.ActivityStatus, "task %s: attempt %d's result accepted by %s", t.def.ID, last.n, actor)
 	events := []event{{"task.accepted", map[string]any{"task": t.def.ID, "attempt": last.n, "actor": actor, "commit": last.result}}}
 	if r.outcome != "" {
-		events = append(events, event{"run.finished", map[string]any{"outcome": r.outcome}})
+		events = append(events, r.finishedEv())
 	}
 	return events, nil
 }
