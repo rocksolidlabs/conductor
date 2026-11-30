@@ -43,6 +43,17 @@ function fakeServer(start: AccountsDoc) {
 }
 
 describe('AccountsLive', () => {
+  it('sends a found folder exactly as the server listed it, a space at its end and all, where the form trims what is typed', async () => {
+    const srv = fakeServer(doc(4))
+    const live = new AccountsLive()
+    live.attach(srv.reads)
+    await live.load()
+    await live.addAsListed('claude', 'Claude work', '/home/ada/logins/work ')
+    expect(srv.writes[0]).toEqual({ op: 'add', args: ['claude', 'Claude work', '/home/ada/logins/work ', 4] })
+    await live.add('claude', 'Work', ' /home/ada/logins/work ')
+    expect(srv.writes[1]).toEqual({ op: 'add', args: ['claude', 'Work', '/home/ada/logins/work', 5] })
+  })
+
   it('sends each write with the revision read, then reads the document again', async () => {
     const srv = fakeServer(doc(4))
     const live = new AccountsLive()

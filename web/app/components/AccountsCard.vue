@@ -96,7 +96,7 @@ async function addFound(adapter: string, f: FoundLogin) {
     f,
     accountsOf(adapter).map((a) => a.label),
   )
-  await run(() => store.add(adapter, label, f.folder), `${label} added`)
+  await run(() => store.addAsListed(adapter, label, f.folder), `${label} added`)
 }
 
 // Renaming one account at a time, in place.

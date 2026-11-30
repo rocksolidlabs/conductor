@@ -25,7 +25,7 @@ for (const size of [
     await firstDraw(row)
     await row.scrollIntoViewIfNeeded()
     const folder = row.locator('[data-account-found-folder]')
-    await expect(folder).toHaveText(FOUND_FOLDER)
+    expect(await folder.textContent()).toBe(FOUND_FOLDER)
     await expect(row.locator('[data-account-found-by]')).toHaveText(FOUND_BY_TWO(FOUND_ENTRIES[0]!, FOUND_ENTRIES[1]!))
     const add = row.locator('[data-account-found-add]')
     await expect(add).toHaveText(FOUND_ADD)

@@ -510,3 +510,33 @@ func TestAccountsFoundKnowsADirectoryByItsIdentity(t *testing.T) {
 		t.Fatalf("the found folders: %q, want %q", got, want)
 	}
 }
+
+// The folder listed is the folder added, byte for byte: of two folders
+// that differ only by a trailing space, each set by an entry, each is its
+// own row, and the add of the one with the space, sent as listed, stores
+// it as listed; the other stays offered.
+func TestAccountsFoundSendsTheFolderAsListed(t *testing.T) {
+	base := realRoot(t, t.TempDir())
+	plain, spaced := filepath.Join(base, "login"), filepath.Join(base, "login ")
+	for _, d := range []string{plain, spaced} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), claudeEntries(spaced, plain))
+	want := []string{spaced + " Claude 0", plain + " Claude 1"}
+	if got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude"); !slices.Equal(got, want) {
+		t.Fatalf("the found folders: %q, want %q", got, want)
+	}
+	out := e.expect(t, "POST", "/api/accounts", map[string]any{"adapter": "claude", "label": "Claude 0", "folder": spaced, "expectedRev": accountsRev(t, e)}, http.StatusCreated, "")
+	if got := out["account"].(map[string]any)["folder"]; got != spaced {
+		t.Fatalf("the account's folder is %q, want %q", got, spaced)
+	}
+	doc, err := e.srv.capacity.st.Accounts()
+	if err != nil || len(doc.Accounts) != 1 || doc.Accounts[0].Folder != spaced {
+		t.Fatalf("the stored accounts: %+v %v", doc.Accounts, err)
+	}
+	if got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude"); !slices.Equal(got, []string{plain + " Claude 1"}) {
+		t.Fatalf("after the add: %q", got)
+	}
+}

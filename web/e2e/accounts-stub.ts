@@ -4,8 +4,8 @@ import type { FoundLogin } from '../app/utils/foundLogins'
 // GET /api/accounts as a browser stub (issue 1212): a server that owns the accounts, none added yet, and one login folder that two of
 // Claude Code's entries set, offered to be added. Its keys are held to the day's server's by stubs.spec.ts.
 
-/** The folder the stub's entries set. */
-export const FOUND_FOLDER = '/home/ada/logins/work'
+/** The folder the stub's entries set: its name ends in a space, which is part of it, so an add that trims it sends another folder. */
+export const FOUND_FOLDER = '/home/ada/logins/work '
 /** The names of the entries that set it, in the catalog's order. */
 export const FOUND_ENTRIES = ['Claude work', 'Claude review']
 /** The rev the stub's accounts are read at first. */

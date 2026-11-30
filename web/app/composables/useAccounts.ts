@@ -167,8 +167,17 @@ export class AccountsLive {
     if (refusal) throw new Error((sent as AbortSignal | null)?.aborted ? UNANSWERED_WORDS : accountRefusalWords(refusal))
   }
 
+  /** Adds what a person typed in the form: the label and the folder trimmed. */
   add(adapter: string, label: string, folder: string) {
     return this.write((rev, signal) => this.reads!.add({ adapter, label: label.trim(), folder: folder.trim(), expectedRev: rev }, signal))
+  }
+
+  /**
+   * Adds a login folder the server listed as found, the folder sent exactly as listed: it is the folder the entry uses, spelt as it
+   * spells it, and a space at its end is part of its name.
+   */
+  addAsListed(adapter: string, label: string, folder: string) {
+    return this.write((rev, signal) => this.reads!.add({ adapter, label, folder, expectedRev: rev }, signal))
   }
 
   rename(id: string, label: string) {
