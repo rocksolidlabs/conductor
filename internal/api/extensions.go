@@ -57,6 +57,10 @@ type options struct {
 	// between its judgement of a row and its read of the prunes, in the
 	// tests (output_guard.go, sync_decision.go); nil outside them.
 	settleBetween func(text string)
+	// foundCheck is told each found login folder as its check starts, on
+	// the check's goroutine (accounts.go, checkFound), in the tests; nil
+	// outside them.
+	foundCheck func(dir string)
 }
 
 // WithExtensions gives the server the providers p, as the composition root

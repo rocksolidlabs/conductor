@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/rocksolidlabs/conductor/internal/agents"
@@ -99,6 +102,34 @@ const (
 	maxFoundNames   = 8
 )
 
+// foundCheckWait bounds one listing's checks of the found folders, all of
+// them together: a folder on a mount that does not answer leaves the
+// reply waiting no longer than this.
+const foundCheckWait = 2 * time.Second
+
+// maxFoundChecks bounds the folders a listing checks: twice the folders
+// it may list, so that some may fail.
+const maxFoundChecks = 2 * maxFoundFolders
+
+// foundChecks is how a listing checks the folders the entries set: its
+// bound (foundCheckWait, set at New), a test's seam told each
+// folder as its check starts, and the folders whose check is still under
+// way, which no listing checks again until it has answered: a folder on a
+// mount that does not answer holds one goroutine, however often the
+// accounts are read.
+type foundChecks struct {
+	wait  time.Duration
+	seam  func(dir string)
+	mu    sync.Mutex
+	under map[string]bool
+}
+
+// foundCandidate is a folder an entry sets, before its check.
+type foundCandidate struct {
+	adapter string
+	row     foundLogin
+}
+
 // foundLogins answers, by adapter, the login folders the catalog's entries
 // set that an add would take: for each entry of an adapter with a
 // ConfigDirEnv, the value its own environment (agent.Env alone: not the
@@ -110,18 +141,24 @@ const (
 // value of an entry's environment is read, and a value left out is said
 // nowhere: no log line, no error. At most maxFoundFolders, in the
 // adapters' order and then the catalog's.
-func (s *Server) foundLogins(doc capacity.Accounts) map[string][]foundLogin {
-	facts := capacityFacts{data: s.store.Dir()}
+//
+// The checks (a stat, and the links resolved) run at once, each on a
+// goroutine the server's Shutdown and WaitBackground wait for within their
+// own bound (trackWhileOpen; none starts once that wait has begun), all
+// under one bound, s.found.wait, or ctx's end: a folder whose check has not
+// answered by then is left out, as one the check refuses is, and the
+// reply goes out without it. A check that never answers (a mount that
+// does not) ends when its stat returns, or with the process; until it
+// does, that folder is not checked again.
+func (s *Server) foundLogins(ctx context.Context, doc capacity.Accounts) map[string][]foundLogin {
+	var cands []foundCandidate
+	at := map[[2]string]int{} // adapter and folder -> its candidate
+	seen := map[[2]string]bool{}
 	entries := s.Catalog().List()
-	out := map[string][]foundLogin{}
-	n := 0
 	for _, ad := range agents.All() {
 		if ad.ConfigDirEnv == "" {
 			continue
 		}
-		var rows []foundLogin
-		at := map[string]int{} // folder -> its row
-		refused := map[string]bool{}
 		for _, entry := range entries {
 			if entry.Adapter != ad.ID {
 				continue
@@ -131,31 +168,97 @@ func (s *Server) foundLogins(doc capacity.Accounts) map[string][]foundLogin {
 				continue
 			}
 			folder := filepath.Clean(v)
-			if i, ok := at[folder]; ok {
-				if len(rows[i].Entries) < maxFoundNames {
-					rows[i].Entries = append(rows[i].Entries, entry.Name)
+			key := [2]string{ad.ID, folder}
+			if i, ok := at[key]; ok {
+				if r := &cands[i].row; len(r.Entries) < maxFoundNames {
+					r.Entries = append(r.Entries, entry.Name)
 				} else {
-					rows[i].More++
+					r.More++
 				}
 				continue
 			}
-			if refused[folder] || n >= maxFoundFolders {
+			if seen[key] || len(cands) >= maxFoundChecks {
 				continue
 			}
+			seen[key] = true
 			held := slices.ContainsFunc(doc.Accounts, func(a capacity.Account) bool { return a.Adapter == ad.ID && a.Folder == folder })
-			if held || !filepath.IsAbs(folder) || capacity.CheckFolder(folder) != nil || facts.CheckAccountDir(folder) != nil {
-				refused[folder] = true
+			if held || !filepath.IsAbs(folder) || capacity.CheckFolder(folder) != nil {
 				continue
 			}
-			at[folder] = len(rows)
-			rows = append(rows, foundLogin{Folder: folder, Entries: []string{entry.Name}})
-			n++
+			at[key] = len(cands)
+			cands = append(cands, foundCandidate{adapter: ad.ID, row: foundLogin{Folder: folder, Entries: []string{entry.Name}}})
 		}
-		if len(rows) > 0 {
-			out[ad.ID] = rows
+	}
+	passed := s.checkFound(ctx, cands)
+	out := map[string][]foundLogin{}
+	n := 0
+	for i, c := range cands {
+		if passed[i] && n < maxFoundFolders {
+			out[c.adapter] = append(out[c.adapter], c.row)
+			n++
 		}
 	}
 	return out
+}
+
+// checkFound checks each candidate's folder as an account's folder is
+// checked, all at once and under one bound (foundLogins): true for those
+// that answered within it and passed.
+func (s *Server) checkFound(ctx context.Context, cands []foundCandidate) []bool {
+	passed := make([]bool, len(cands))
+	if len(cands) == 0 {
+		return passed
+	}
+	f := &s.found
+	facts := capacityFacts{data: s.store.Dir()}
+	type answer struct {
+		i  int
+		ok bool
+	}
+	answers := make(chan answer, len(cands)) // never blocks a check whose listing has gone
+	asked := 0
+	for i, c := range cands {
+		dir := c.row.Folder
+		f.mu.Lock()
+		under := f.under[dir]
+		if !under {
+			f.under[dir] = true
+		}
+		f.mu.Unlock()
+		if under {
+			continue
+		}
+		started := s.trackWhileOpen(func() {
+			if f.seam != nil {
+				f.seam(dir)
+			}
+			ok := facts.CheckAccountDir(dir) == nil
+			f.mu.Lock()
+			delete(f.under, dir)
+			f.mu.Unlock()
+			answers <- answer{i, ok}
+		})
+		if !started {
+			f.mu.Lock()
+			delete(f.under, dir)
+			f.mu.Unlock()
+			continue
+		}
+		asked++
+	}
+	timer := time.NewTimer(f.wait)
+	defer timer.Stop()
+	for range asked {
+		select {
+		case a := <-answers:
+			passed[a.i] = a.ok
+		case <-timer.C:
+			return passed
+		case <-ctx.Done():
+			return passed
+		}
+	}
+	return passed
 }
 
 // fitFound gives each adapter of out the found folders of found, in order,
@@ -234,7 +337,7 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 	// that does not own the accounts lists none.
 	var found map[string][]foundLogin
 	if owned {
-		found = s.foundLogins(doc)
+		found = s.foundLogins(r.Context(), doc)
 	}
 	d.mu.Lock()
 	reading := func(key string) *accountReading {

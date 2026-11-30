@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/capacity"
 	"github.com/rocksolidlabs/conductor/internal/catalog"
@@ -237,6 +238,71 @@ func TestAccountsFoundFitTheReplysBound(t *testing.T) {
 		}
 		if given < len(rows) && encoded(with(given+1)) <= bound {
 			t.Fatalf("bound %d: %d folders given, and %d fit (%d bytes)", bound, given, given+1, encoded(with(given+1)))
+		}
+	}
+}
+
+// withFoundCheck has the server tell f each found login folder as its
+// check starts, on the check's goroutine.
+func withFoundCheck(f func(dir string)) Option {
+	return func(o *options) { o.foundCheck = f }
+}
+
+// A folder whose check does not answer (a mount that does not) holds no
+// read of the accounts past the listing's one bound: its check held at
+// the seam, the reply goes out with the other folders and without it; a
+// second read while it is still held does not check it again, and does
+// not wait for it; once it answers, it is listed. The held check is let
+// go before the server's end, which waits for it.
+func TestAccountsFoundChecksAreBounded(t *testing.T) {
+	dirs := folders(t, 3)
+	held := dirs[1]
+	reached, release := make(chan struct{}), make(chan struct{})
+	var mu sync.Mutex
+	checks := map[string]int{}
+	seam := func(dir string) {
+		mu.Lock()
+		checks[dir]++
+		first := dir == held && checks[dir] == 1
+		mu.Unlock()
+		if first {
+			close(reached)
+			<-release
+		}
+	}
+	var extra []catalog.Agent
+	for i, d := range dirs {
+		extra = append(extra, catalog.Agent{ID: fmt.Sprintf("claude-%d", i), Name: fmt.Sprintf("Claude %d", i), Adapter: "claude", Command: []string{"/bin/cat"}, Env: map[string]string{"CLAUDE_CONFIG_DIR": d}})
+	}
+	e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), extra, withFoundCheck(seam))
+	// Registered after the server, so run before its end: the held check
+	// answers, and the end's wait for it is short.
+	released := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(released)
+	without := []string{dirs[0] + " Claude 0", dirs[2] + " Claude 2"}
+	if got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude"); !slices.Equal(got, without) {
+		t.Fatalf("with %s's check held: %q, want %q", held, got, without)
+	}
+	<-reached
+	if got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude"); !slices.Equal(got, without) {
+		t.Fatalf("a second read with the check still held: %q, want %q", got, without)
+	}
+	mu.Lock()
+	if checks[held] != 1 {
+		t.Errorf("%s was checked %d times while its first check was held", held, checks[held])
+	}
+	mu.Unlock()
+	released()
+	with := []string{dirs[0] + " Claude 0", dirs[1] + " Claude 1", dirs[2] + " Claude 2"}
+	// Read until the let-go check has answered (its folder is no longer
+	// under way), bounded only against a hang.
+	for end := time.Now().Add(30 * time.Second); ; {
+		got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude")
+		if slices.Equal(got, with) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("once its check answered: %q, want %q", got, with)
 		}
 	}
 }
