@@ -3,10 +3,14 @@ package session
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/rocksolidlabs/conductor/internal/proto"
 )
 
 // The agent's prompt box, as far as the session can tell whether it holds
@@ -85,6 +89,94 @@ const maxBoxRunes = 256
 // there: nothing was written.
 var ErrBoxHoldsText = errors.New("the agent's prompt box holds text: nothing was typed; send it or clear it in its terminal")
 
+// BoxHoldsWords are what a session asks while a crew member's line waits
+// on text its record holds as typed into the agent's prompt box
+// (ErrBoxHoldsText; AskBox, source SourceBox).
+const BoxHoldsWords = "The prompt box holds text: send it or clear it in the terminal"
+
+// BoxMayHoldWords are BoxHoldsWords for text edited with keys the session
+// does not follow (ErrBoxHoldsEditedText), whose clearing a placeholder may
+// hide: an Enter into the cleared box tells.
+const BoxMayHoldWords = "The prompt box may hold text: send it, or clear it and press Enter in the terminal"
+
+// AskBox shows that a crew member's line waits on the agent's prompt box
+// (SourceBox: needs_input with BoxHoldsWords, or BoxMayHoldWords for
+// edited text): a person sends the text or clears it in the terminal. The
+// ask is shown over the session's own attention (attentionLocked) and is
+// none of it: what decides what is typed into the terminal, when it is
+// entered and what is held (a submission's checks, readiness, the rules a
+// report is weighed by, the hold of the turn) reads the session's own
+// attention as it would with no ask. It is raised only while the session
+// asks nothing of its own and has not ended, on a terminal; asked again
+// with the same words it changes nothing, with the other words it is a
+// new ask. A wait of the session's own shows over it while it stands. It
+// stands until its caller ends it (EndBoxAsk).
+func (s *Local) AskBox(edited bool) {
+	words := BoxHoldsWords
+	if edited {
+		words = BoxMayHoldWords
+	}
+	s.mu.Lock()
+	if s.info.Status.Ended() || s.way.Load() != nil || s.info.Attention.State == AttentionNeedsInput || s.boxAsk.Message == words {
+		s.mu.Unlock()
+		return
+	}
+	now := s.activity.Stamp(1)
+	s.boxAsk = Attention{State: AttentionNeedsInput, Message: words, Source: SourceBox, Since: &now, ID: NewID()}
+	s.signalAttention()
+	s.hub.Broadcast(proto.MustControl(attentionMessage(s.attentionLocked())))
+	s.mu.Unlock()
+	s.recordOwn(ActivityEntry{At: now, Type: ActivityAttention, Message: words}, AttentionNeedsInput, "")
+	s.notifyChange()
+}
+
+// PersonKeyAt is when the last of a person's keys went into the agent's
+// terminal (a viewer's or an actor's, never Conductor's own lines; a
+// terminal's own report and a pointer's move are none), as the prompt
+// box's record reads them, zero before any or where the agent has no
+// prompt shape. A crew member's ask for its box waits for a quiet spell
+// after it (crew's boxQuiet), so that nobody is paged for their own keys.
+func (s *Local) PersonKeyAt() time.Time {
+	s.box.mu.Lock()
+	defer s.box.mu.Unlock()
+	return s.box.keyAt
+}
+
+// AgentAttention is the session's own attention, the box's ask aside
+// (AskBox): what the agent and the screen last said. A crew member's
+// readiness for its line, and a member's move to its chat, are judged by
+// it, as they are with no ask.
+func (s *Local) AgentAttention() Attention {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	att := s.info.Attention
+	if att.State == AttentionNeedsInput && att.ID != "" && att.ID == s.consumed {
+		att.Answered = AnsweredTerminal
+	}
+	return att
+}
+
+// EndBoxAsk ends the box's ask (AskBox), shown or not: the member's line
+// was typed, or its wait ended (the run stopped, the session ended).
+// Nothing of it is left in the session; anything else stays as it is.
+func (s *Local) EndBoxAsk() {
+	s.mu.Lock()
+	if s.boxAsk.ID == "" {
+		s.mu.Unlock()
+		return
+	}
+	shown := s.attentionLocked().ID == s.boxAsk.ID
+	s.boxAsk = Attention{}
+	if shown {
+		s.signalAttention()
+		s.hub.Broadcast(proto.MustControl(attentionMessage(s.attentionLocked())))
+	}
+	s.mu.Unlock()
+	if shown {
+		s.notifyChange()
+	}
+}
+
 // ErrBoxHoldsEditedText is ErrBoxHoldsText for text edited with keys the
 // session does not follow, held until a blank box or an Enter at the
 // agent's prompt: a kind of ErrBoxHoldsText.
@@ -115,6 +207,9 @@ type inputBox struct {
 	// paste says a bracketed paste has begun and not ended (ESC[200~ …
 	// ESC[201~), kept from one write to the next.
 	paste bool
+	// keyAt is when the last of a person's keys the model reads (any but a
+	// terminal's own report or a pointer's move) went in, zero before any.
+	keyAt time.Time
 }
 
 // boxState is the model at one moment.
@@ -195,8 +290,14 @@ func (b *inputBox) sent(fed uint64) {
 // nothing. fed is how many feeds the screen had seen then, and look reads
 // the screen as it is (asked only where a key needs it). It reports the
 // mark it left and whether the write changed the model.
-func (b *inputBox) wrote(data []byte, dialog bool, fed uint64, look func() boxView) (uint64, bool) {
+func (b *inputBox) wrote(data []byte, dialog, person bool, fed uint64, look func() boxView) (uint64, bool) {
 	if dialog {
+		if person && slices.ContainsFunc(inputKeys(data, new(bool)), func(k boxKey) bool { return k.op != opNone }) {
+			// A person's key to a dialog is a key in the terminal all the same.
+			b.mu.Lock()
+			b.keyAt = time.Now()
+			b.mu.Unlock()
+		}
 		return 0, false
 	}
 	var seen *boxView
@@ -213,6 +314,9 @@ func (b *inputBox) wrote(data []byte, dialog bool, fed uint64, look func() boxVi
 	for _, k := range inputKeys(data, &b.paste) {
 		if k.op == opNone {
 			continue
+		}
+		if person {
+			b.keyAt = time.Now()
 		}
 		if !changed {
 			// An Enter of this very write is judged by no frame of the
@@ -600,7 +704,7 @@ func (s *Local) boxWrote(data []byte, o writeWait) func() {
 		}
 		return bv
 	}
-	mark, changed := s.box.wrote(data, o.toDialog != nil && o.toDialog(), fed, look)
+	mark, changed := s.box.wrote(data, o.toDialog != nil && o.toDialog(), o.person, fed, look)
 	if !changed {
 		return nil
 	}

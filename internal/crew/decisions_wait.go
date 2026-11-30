@@ -2037,7 +2037,7 @@ func (e *Engine) CancelDecision(ctx context.Context, id, commandID string, expec
 					}
 				}
 				if was == "" && r.outcome != "" {
-					events = append(events, event{"run.finished", map[string]any{"outcome": r.outcome}})
+					events = append(events, r.finishedEv())
 				}
 			}
 			r.dec.more = append(r.dec.more, func(ltx LedgerTx) error {

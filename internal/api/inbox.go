@@ -508,7 +508,10 @@ func (rd *inboxRead) questionItem(info session.Info) (*inboxItem, bool) {
 			brief += " for " + run.Ticket.Key
 		}
 	}
-	held := a.Source == session.SourceSubmit
+	// The hold of the turn, and a crew member's line waiting on its prompt
+	// box (source box): nothing answers either but a person at the
+	// terminal, and no action is offered.
+	held := a.Source == session.SourceSubmit || a.Source == session.SourceBox
 	it.addRef("session:"+info.ID, "the session "+info.Name+"'s terminal")
 	switch {
 	case held:

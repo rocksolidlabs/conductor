@@ -109,6 +109,10 @@ type writeWait struct {
 	// error from it, taken or asked, refuses the write (a kind of
 	// ErrRevoked), nothing written.
 	hold func() (Held, error)
+	// person says the write is a person's keys (a viewer's, or an actor's
+	// through the API: Local.input), never Conductor's own line: the box's
+	// record notes when the last one went in (inputBox.keyAt).
+	person bool
 }
 
 // Held is a credential held while one write is under way (writeWait.hold):

@@ -279,7 +279,7 @@ func (e *Engine) selectEnd(r *run) {
 	r.sel.stepping = false
 	if was == "" && r.outcome != "" {
 		// After the change's own events and its settling's.
-		r.cmp.events = append(r.cmp.events, event{"run.finished", map[string]any{"outcome": r.outcome}})
+		r.cmp.events = append(r.cmp.events, r.finishedEv())
 	}
 }
 

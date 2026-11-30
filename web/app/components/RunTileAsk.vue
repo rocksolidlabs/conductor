@@ -38,6 +38,6 @@ const emit = defineEmits<{ open: []; decision: [id: string] }>()
       data-run-tile-answer="open"
       @click="emit('open')"
     />
-    <p v-else class="text-xs text-muted" data-run-tile-answer="terminal">{{ props.ask.words }}</p>
+    <p v-else-if="props.ask.words" class="text-xs text-muted" data-run-tile-answer="terminal">{{ props.ask.words }}</p>
   </div>
 </template>

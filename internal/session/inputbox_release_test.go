@@ -26,9 +26,9 @@ func TestAKeysReleaseIsNoKey(t *testing.T) {
 	}
 	var b inputBox
 	prompt := func() boxView { return boxView{prompt: true, fed: 9} }
-	b.wrote([]byte("pear\x1b[D"), false, 1, prompt)
-	b.wrote([]byte("\x1b[13;1u"), true, 2, prompt)
-	b.wrote([]byte("\x1b[13;1:3u"), false, 3, prompt)
+	b.wrote([]byte("pear\x1b[D"), false, false, 1, prompt)
+	b.wrote([]byte("\x1b[13;1u"), true, false, 2, prompt)
+	b.wrote([]byte("\x1b[13;1:3u"), false, false, 3, prompt)
 	if st := b.state(); !st.edited || st.entered {
 		t.Errorf("a dialog's Enter released at the prompt: %+v", st)
 	}
@@ -39,7 +39,7 @@ func TestAKeysReleaseIsNoKey(t *testing.T) {
 func boxModelAt(prompt bool, writes ...string) boxState {
 	var b inputBox
 	for i, w := range writes {
-		b.wrote([]byte(w), false, uint64(i+1), func() boxView { return boxView{prompt: prompt, fed: uint64(i + 1)} })
+		b.wrote([]byte(w), false, false, uint64(i+1), func() boxView { return boxView{prompt: prompt, fed: uint64(i + 1)} })
 	}
 	return b.state()
 }

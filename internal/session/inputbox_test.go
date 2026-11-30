@@ -83,7 +83,7 @@ var (
 func boxModel(writes ...string) boxState {
 	var b inputBox
 	for i, w := range writes {
-		b.wrote([]byte(w), false, uint64(i+1), func() boxView { return boxView{fed: uint64(i + 1)} })
+		b.wrote([]byte(w), false, false, uint64(i+1), func() boxView { return boxView{fed: uint64(i + 1)} })
 	}
 	return b.state()
 }
@@ -134,16 +134,16 @@ func TestTheBoxsModelFollowsASimpleLineEditor(t *testing.T) {
 	}
 	var b inputBox
 	none := func() boxView { return boxView{} }
-	b.wrote([]byte("pear"), true, 1, none)
+	b.wrote([]byte("pear"), true, false, 1, none)
 	if st := b.state(); !st.empty() {
 		t.Fatalf("keys to a dialog: %+v", st)
 	}
-	b.wrote([]byte("pear"), false, 2, none)
-	b.wrote([]byte("\x1b[I\r"), false, 3, none)
+	b.wrote([]byte("pear"), false, false, 2, none)
+	b.wrote([]byte("\x1b[I\r"), false, false, 3, none)
 	if st := b.state(); st.mark != 3 || !st.entered {
 		t.Fatalf("an Enter after text is a key the screen judges: %+v", st)
 	}
-	b.wrote([]byte("\x1b[O"), false, 4, none)
+	b.wrote([]byte("\x1b[O"), false, false, 4, none)
 	if st := b.state(); st.mark != 3 {
 		t.Fatalf("a report moved the mark: %d", st.mark)
 	}

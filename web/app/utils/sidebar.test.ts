@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunInfo, SessionInfo } from '~/composables/useSessions'
 import { DEFAULT_ROUTES } from './events'
 import {
@@ -49,6 +49,7 @@ import {
   type SidebarItem,
 } from './sidebar'
 import type { Decision } from './decisions'
+import { RUN_EVENT_WINDOW_MS, RUN_RETRY_MS, RunStore } from './runs'
 import type { NeedsItem } from './needsYou'
 
 function memory(initial: Record<string, string> = {}): KeyValueStore & { data: Map<string, string> } {
@@ -485,6 +486,160 @@ describe('sidebarModel: Finished apart from Working (UX1 PR-14)', () => {
     // A stopped run has ended, a member left starting or not: Finished.
     const stopped = run({ members: [lead, { ...member('b'), status: 'starting' }], stoppedAt: '2026-10-01T09:20:00Z', state: 'stopped' })
     expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => stopped).finished)).toEqual(['r1[a]'])
+  })
+
+  // #1206: the same rule for a run whose busiest row is exited. A run that has not ended and has something still coming by itself
+  // (the next member starting, a run with tasks between two attempts) sits in Working, its exited row keeping its state; a run that
+  // has ended (stopped, a run with tasks that has its outcome, a crew without tasks whose members have all exited) sits in Exited.
+  it('places a run whose busiest row is exited in Working while something of it comes by itself, else in Exited', () => {
+    const lead = { ...member('a'), sessionId: 'a' }
+    const exited = (id: string, m: number, over: Partial<SessionInfo> = {}) => session({ id, ...crew('r1', id), status: 'exited', exitCode: 0, endedAt: at(m), ...over })
+    for (const way of [undefined, 'protocol'] as const) {
+      const as = (id: string, m: number) => exited(id, m, way ? { way } : {})
+      const label = way ?? 'terminal'
+      // Between two members: a's session exited, b is starting (its worktree and session being made), no session of b listed.
+      const starting = run({ members: [lead, { ...member('b'), start: { when: 'after', member: 'a' }, status: 'starting' }] })
+      const between = sidebarModel([as('a', 5)], (id) => (id === 'r1' ? starting : undefined))
+      expect(between.exited, `${label}: between two members`).toEqual([])
+      expect(ids(between.working)).toEqual(['r1[a]'])
+      const block = between.working[0] as RunBlock
+      expect(block.state).toBe('working')
+      expect(block.members[0]!.state).toBe('exited')
+      expect(block.members[0]!.exitWord).toBe('exit 0')
+      expect(railModel(between, [], {}).items[0]!.status?.key).toBe('working')
+      // Working counts the run itself (never `Working · 0` over it), Exited not its member; folded, its working mark leads.
+      expect(between.counts, `${label}: the counts`).toEqual({ needs: 0, finished: 0, working: 1, exited: 0 })
+      expect(sectionPreview(between.working)).toEqual(['working', 'exited'])
+      // A crew without tasks whose members have all exited has ended: Exited.
+      const both = run({ members: [lead, { ...member('b'), sessionId: 'b' }] })
+      const gone = sidebarModel([as('a', 5), as('b', 7)], (id) => (id === 'r1' ? both : undefined))
+      expect(ids(gone.exited), `${label}: every member exited`).toEqual(['r1[a,b]'])
+      expect(gone.working).toEqual([])
+      expect(gone.counts).toEqual({ needs: 0, finished: 0, working: 0, exited: 2 })
+      // b waits to be started by hand: nothing comes by itself, Exited.
+      const manual = run({ members: [lead, { ...member('b'), start: { when: 'manual' }, status: 'pending' }] })
+      expect(ids(sidebarModel([as('a', 5)], () => manual).exited), `${label}: a member started by hand`).toEqual(['r1[a]'])
+      // A member that asks: Needs you.
+      const asks = sidebarModel([as('a', 5), session({ id: 'b', attention: { state: 'needs_input', since: at(8) }, ...crew('r1', 'b') })], () => both)
+      expect(ids(asks.needs), `${label}: a member asks`).toEqual(['r1[b,a]'])
+    }
+    // A run with tasks between two attempts: the first attempt's session exited, the next not started yet: Working.
+    const managed = run({ members: [lead], managed: { revision: 3 } })
+    const attempts = sidebarModel([exited('a', 5)], () => managed)
+    expect(ids(attempts.working)).toEqual(['r1[a]'])
+    expect((attempts.working[0] as RunBlock).members[0]!.state).toBe('exited')
+    expect(attempts.exited).toEqual([])
+    expect(attempts.counts).toEqual({ needs: 0, finished: 0, working: 1, exited: 0 })
+    expect(sectionPreview(attempts.working)).toEqual(['working', 'exited'])
+    // Paused, it has not ended either: Working, counted once.
+    const paused = sidebarModel([exited('a', 5), exited('b', 6, crew('r1', 'b'))], () => run({ members: [lead, { ...member('b'), sessionId: 'b' }], managed: { revision: 3 }, paused: true }))
+    expect(ids(paused.working)).toEqual(['r1[a,b]'])
+    expect(paused.counts).toEqual({ needs: 0, finished: 0, working: 1, exited: 0 })
+    // A run with working members counts them, its marks as they are; a finished run, its finished members.
+    const busy = sidebarModel([session({ id: 'a', ...crew('r1', 'a'), turns: true, attention: { state: 'working', source: 'api', since: at(1) } }), exited('b', 6, crew('r1', 'b'))], () => managed)
+    expect(busy.counts).toEqual({ needs: 0, finished: 0, working: 1, exited: 0 })
+    expect(sectionPreview(busy.working)).toEqual(['working', 'exited'])
+    const done2 = sidebarModel([done('a', 5, crew('r1', 'a')), done('b', 6, crew('r1', 'b'))], () => run({ members: [lead, { ...member('b'), sessionId: 'b' }] }))
+    expect(done2.counts).toEqual({ needs: 0, finished: 2, working: 0, exited: 0 })
+    expect(sectionPreview(done2.finished)).toEqual(['finished', 'finished'])
+    // A run with tasks that has its outcome: Exited.
+    const ended = run({ members: [lead], managed: { revision: 9 }, outcome: 'failed', state: 'finished' })
+    expect(ids(sidebarModel([exited('a', 5)], () => ended).exited)).toEqual(['r1[a]'])
+    // A stopped run has ended, a member left starting or not: Exited.
+    const stopped = run({ members: [lead, { ...member('b'), status: 'starting' }], stoppedAt: '2026-10-01T09:20:00Z', state: 'stopped' })
+    const stoppedModel = sidebarModel([exited('a', 5, { status: 'stopped' })], () => stopped)
+    expect(ids(stoppedModel.exited)).toEqual(['r1[a]'])
+    expect(stoppedModel.counts).toEqual({ needs: 0, finished: 0, working: 0, exited: 1 })
+    // A run the store does not hold is judged by its rows alone.
+    expect(ids(sidebarModel([exited('a', 5, crew('r9', 'a'))]).exited)).toEqual(['r9[a]'])
+    // Nor one whose last read failed (its record may be stale): its rows alone, its title still the record's; once read, its record.
+    const failed = sidebarModel([exited('a', 5)], () => managed, [], (id) => id === 'r1')
+    expect(ids(failed.exited)).toEqual(['r1[a]'])
+    expect((failed.exited[0] as RunBlock).title).toBe('API sweep')
+    expect(ids(sidebarModel([done('a', 5, crew('r1', 'a'))], () => managed, [], () => true).finished)).toEqual(['r1[a]'])
+    expect(ids(sidebarModel([exited('a', 5)], () => managed, [], () => false).working)).toEqual(['r1[a]'])
+  })
+
+  // #1206's review: a stopped run with tasks whose sessions' exits arrive before its record is read again. The store's read on its
+  // way is no failure: the run stays where it was until the answer. A failed read: judged by its rows at once, settled by the retry.
+  describe('a stopped run whose record comes after its sessions\' exits', () => {
+    afterEach(() => vi.useRealTimers())
+    const lead = { ...member('a'), sessionId: 'a' }
+    const live = run({ members: [lead], managed: { revision: 3 } })
+    const stopped = run({ members: [{ ...lead, status: 'ended' }], managed: { revision: 4 }, stoppedAt: '2026-10-01T09:20:00Z', state: 'stopped' })
+    const exitedA = session({ id: 'a', ...crew('r1', 'a'), status: 'stopped', endedAt: at(9) })
+    const sectionOfRun = (store: RunStore, sessions: SessionInfo[]) => {
+      const m = sidebarModel(sessions, (id) => store.runs.get(id), [], (id) => store.readFailed(id))
+      return (['needs', 'finished', 'working', 'exited'] as const).find((k) => m[k].some((it) => it.kind === 'run' && it.runId === 'r1'))
+    }
+
+    it('stays in Working while the answer is on its way, then sits in Exited, with no jump between', async () => {
+      vi.useFakeTimers()
+      let answer!: (r: RunInfo) => void
+      const store = new RunStore({ get: () => new Promise<RunInfo>((res) => (answer = res)), list: async () => [] }, () => {})
+      store.apply({ ...live, id: 'r1' })
+      const seen: string[] = []
+      const look = () => seen.push(sectionOfRun(store, [exitedA]) ?? '')
+      look()
+      store.schedule('r1')
+      look()
+      await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS)
+      look()
+      answer({ ...stopped, id: 'r1' })
+      await vi.advanceTimersByTimeAsync(0)
+      look()
+      expect(seen).toEqual(['working', 'working', 'working', 'exited'])
+    })
+
+    // #1206's second review: a failure older than the one marked changes nothing, and an answer asked before the marked failure's
+    // read neither clears the mark nor ends the re-read.
+    it('keeps the mark of the newest failure: an older failure and an answer asked before it leave the run judged by its rows', async () => {
+      vi.useFakeTimers()
+      const gets: Array<{ resolve: (r: RunInfo) => void; reject: (e: Error) => void }> = []
+      const store = new RunStore({ get: () => new Promise<RunInfo>((resolve, reject) => gets.push({ resolve, reject })), list: async () => [] }, () => {})
+      store.apply({ ...live, id: 'r1' })
+      store.schedule('r1')
+      await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS) // A, scheduled
+      const b = store.read('r1') // B, a page's
+      store.schedule('r1')
+      await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS) // C, scheduled after a stop elsewhere
+      expect(gets).toHaveLength(3)
+      const [a, bb, c] = gets as [(typeof gets)[0], (typeof gets)[0], (typeof gets)[0]]
+      c.reject(new Error('down'))
+      await vi.advanceTimersByTimeAsync(0)
+      a.reject(new Error('down'))
+      await vi.advanceTimersByTimeAsync(0)
+      bb.resolve({ ...live, id: 'r1' })
+      await b
+      expect(store.readFailed('r1')).toBe(true)
+      expect(sectionOfRun(store, [exitedA])).toBe('exited')
+      // The re-read is still on: once (C's chain, 1 s), and its answer places the run by its record.
+      await vi.advanceTimersByTimeAsync(RUN_RETRY_MS)
+      expect(gets).toHaveLength(4)
+      gets[3]!.resolve({ ...live, id: 'r1' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.readFailed('r1')).toBe(false)
+      expect(sectionOfRun(store, [exitedA])).toBe('working')
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(gets).toHaveLength(4)
+    })
+
+    it('sits in Exited at once when the read failed, and stays there once the retry reads the stop', async () => {
+      vi.useFakeTimers()
+      let tries = 0
+      const store = new RunStore({ get: async () => (++tries === 1 ? Promise.reject(new Error('down')) : { ...stopped, id: 'r1' }), list: async () => [] }, () => {})
+      store.apply({ ...live, id: 'r1' })
+      expect(sectionOfRun(store, [exitedA])).toBe('working')
+      store.schedule('r1')
+      await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS)
+      expect(store.readFailed('r1')).toBe(true)
+      expect(sectionOfRun(store, [exitedA])).toBe('exited')
+      await vi.advanceTimersByTimeAsync(RUN_RETRY_MS)
+      expect(tries).toBe(2)
+      expect(store.readFailed('r1')).toBe(false)
+      expect(store.runs.get('r1')?.stoppedAt).toBeTruthy()
+      expect(sectionOfRun(store, [exitedA])).toBe('exited')
+    })
   })
 
   it('lists the focus rows Finished before Working, none from a folded one', () => {

@@ -610,6 +610,11 @@ type Local struct {
 	// (Holding). Under mu.
 	held     chan struct{}
 	heldNext chan struct{}
+	// boxAsk is the box's ask (AskBox) while it stands, empty while none
+	// does: shown in place of the session's own attention while that is no
+	// wait of its own (attentionLocked), and read by nothing that decides
+	// what is typed, when, or what is held. Under mu.
+	boxAsk Attention
 	// heldOver is the question the hold of the turn took the place of as
 	// it showed (an agent's, waiting on a line: the held text was typed
 	// for it), shown again when a person's keys end the hold without
@@ -949,7 +954,9 @@ func (s *Local) markEnded(status Status) {
 	// process, in the critical section that ends it, so nothing ever sees an
 	// ended session that still needs input. Its history stays in the activity
 	// log.
-	cleared := s.info.Attention.State != AttentionNone
+	// What was shown goes, the box's ask (AskBox) with it.
+	cleared := s.attentionLocked().State != AttentionNone
+	s.boxAsk = Attention{}
 	if cleared {
 		s.info.Attention = Attention{}
 		s.signalAttention()
@@ -2889,7 +2896,7 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	s.info.Attention = att
 	s.settleLocked(att)
 	s.signalAttention()
-	s.hub.Broadcast(proto.MustControl(attentionMessage(att)))
+	s.hub.Broadcast(proto.MustControl(attentionMessage(s.attentionLocked())))
 	// The agent's question goes into the chat too (design: the agents' questions in the chat);
 	// the session's own hold is no question of the agent's.
 	var asked ChatMessage
@@ -3394,8 +3401,10 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 		lapse = time.AfterFunc(time.Until(until), sub.expire)
 	}
 	s.hub.Broadcast(s.viewersFrame())
-	if s.info.Attention.State != AttentionNone {
-		sub.send(proto.MustControl(attentionMessage(s.attentionLocked())))
+	// What the viewer is shown: the attention Info reports, the box's ask
+	// over the session's own (attentionLocked).
+	if att := s.attentionLocked(); att.State != AttentionNone {
+		sub.send(proto.MustControl(attentionMessage(att)))
 	}
 	var joined ChatMessage
 	var told bool
@@ -3589,6 +3598,8 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 	if !who.controls() {
 		return ErrReadOnly
 	}
+	// A person's keys, whoever passes them on (PersonKeyAt).
+	o.person = true
 	// The keys are this call's own: what runs as they are written, or once
 	// they land late, reads them after Input has returned, and the caller
 	// may reuse its buffer then.
@@ -4665,6 +4676,11 @@ func (s *Local) consumeLocked(id string) {
 // holds s.mu.
 func (s *Local) attentionLocked() Attention {
 	att := s.info.Attention
+	if s.boxAsk.ID != "" && att.State != AttentionNeedsInput {
+		// The box's ask shows over the session's own attention while that
+		// asks nothing (AskBox): a wait of the session's own shows over it.
+		return s.boxAsk
+	}
 	if att.State == AttentionNeedsInput && att.ID != "" && att.ID == s.consumed {
 		att.Answered = AnsweredTerminal
 	}

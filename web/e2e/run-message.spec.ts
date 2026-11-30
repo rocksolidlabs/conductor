@@ -190,6 +190,23 @@ test('a line only some got toasts who was skipped and why', async ({ page }) => 
   await page.unroute('**/api/runs/*/broadcast')
 })
 
+test("a member the send found busy is said busy, to try again (#1208)", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openRun(page)
+  // The server's answer for a line whose wait for core's turn ran out (internal/api's broadcast tests make it).
+  await page.route('**/api/runs/*/broadcast', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sent: ['lead'], skipped: [{ member: 'core', reason: 'busy' }] }) }),
+  )
+  const input = field(page)
+  await input.fill('core is busy')
+  await bar(page).locator('[data-broadcast-send]').click()
+  const toast = page.locator('li').filter({ hasText: 'Sent to 1 of 2' }).last()
+  await expect(toast).toBeVisible()
+  await expect(toast).toContainText('Skipped core (busy, try again).')
+  await expect(toast).not.toContainText('not running')
+  await page.unroute('**/api/runs/*/broadcast')
+})
+
 test("a line still on its way at the server's bound is said not yet confirmed, never sent, and leaves the field: it was handed over", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await openRun(page)

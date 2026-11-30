@@ -2618,7 +2618,7 @@ func (e *Engine) applyTx(r *run, d *decision) tx {
 			}
 		}
 		if was == "" && r.outcome != "" {
-			events = append(events, event{"run.finished", map[string]any{"outcome": r.outcome}})
+			events = append(events, r.finishedEv())
 		}
 	}
 	if selected != nil {
@@ -2637,7 +2637,7 @@ func (e *Engine) applyTx(r *run, d *decision) tx {
 		was := r.outcome
 		e.settleRun(r)
 		if was == "" && r.outcome != "" {
-			events = append(events, event{"run.finished", map[string]any{"outcome": r.outcome}})
+			events = append(events, r.finishedEv())
 		}
 	}
 	r.note(session.ActivityStatus, "decision %s applied: %s", d.id(), app.Words)

@@ -179,6 +179,11 @@ var (
 	errNotReady = errors.New("not ready")
 )
 
+// boxQuietPeriod is how long a member's terminal has had no key from a
+// person before its session asks for its prompt box (Engine.boxQuiet): a
+// person still typing there is not paged for their own keys.
+const boxQuietPeriod = 10 * time.Second
+
 // UnknownScreen is what a Brakeman turn's run log says of a member whose
 // screen is not recognised as its agent's prompt (promptWith): its line is
 // not typed. The Brakeman desk's words of such a turn say the same.
@@ -192,7 +197,7 @@ const UnknownScreen = "shows a screen not recognised as its prompt (not its prom
 // placeholder may hide: an Enter into the cleared box tells.
 func BoxHoldsText(member string, edited bool) string {
 	if edited {
-		return member + "'s prompt box holds text: send it, or clear it and press Enter"
+		return member + "'s prompt box may hold text: send it, or clear it and press Enter"
 	}
 	return member + "'s prompt box holds text: send it or clear it"
 }
@@ -401,6 +406,13 @@ type Engine struct {
 	await func(ctx context.Context, l *session.Local, held func(question string)) error
 	// now is the clock of the diff cache.
 	now func() time.Time
+	// boxQuiet is how long a member's terminal must have had no key from a
+	// person before its session asks for a prompt box that holds text
+	// (boxQuietPeriod; promptWith's boxHolds), read on boxNow's clock
+	// against the session's last such key (session.Local.PersonKeyAt). Set
+	// as the engine is made; a test sets either before it launches a run.
+	boxQuiet time.Duration
+	boxNow   func() time.Time
 	// excludeMu keeps two launches from writing a repository's info/exclude
 	// at once.
 	excludeMu sync.Mutex
@@ -596,6 +608,15 @@ type Engine struct {
 	// committed and before its verification starts (recheckRecorded): a
 	// test ends the server there.
 	beforeRecheck func(runID string)
+	// beforeEndedNote, when set, runs as an attempt's session has ended and
+	// before the run's log says so (watchAttempt), with the attempt's task
+	// and number: a test holds the line back there. Set before the engine
+	// launches a run: read without a lock.
+	beforeEndedNote func(task string, n int)
+	// beforeSpentCommit, when set, runs as the commit of a task the pump
+	// failed for its attempts spent begins (commitSpent), before it takes
+	// the run's transaction lock: a test holds it there.
+	beforeSpentCommit func(runID string)
 	// afterRecheck, when set, runs once a Check again's verification has
 	// ended and before its start is let go (recheckRecorded): a test holds
 	// a start of a finished run there.
@@ -773,6 +794,10 @@ type run struct {
 	// ledgerOutcome is the outcome as the run's last committed row has it:
 	// an outcome set and not yet committed differs from it (Stop).
 	ledgerOutcome string
+	// endTold says a run.finished was made (finishedEv) for a change not
+	// committed yet: the change under way, or one a refused commit carried
+	// to the next. Under e.mu.
+	endTold bool
 	// ending is set while a Stop ends what runs of the run finished by its
 	// outcome (stopFinished), and closed and let go once that Stop's wait
 	// for the run's starts has returned: until then nothing of the run
@@ -1035,7 +1060,7 @@ type member struct {
 func NewEngine(l Launcher, lookup func(sessionID string) (*session.Local, bool)) *Engine {
 	root, cut := context.WithCancel(context.Background())
 	life, endLife := context.WithCancel(context.Background())
-	return &Engine{launcher: l, lookup: lookup, await: AwaitReady, now: time.Now,
+	return &Engine{launcher: l, lookup: lookup, await: AwaitReady, now: time.Now, boxQuiet: boxQuietPeriod, boxNow: time.Now,
 		runs: map[string]*run{}, offered: local.Native(), exec: execFor(local.Native()), native: local.Native(), teardownRoot: root, teardownCut: cut, boot: newBoot(),
 		life: life, endLife: endLife}
 }
@@ -1936,6 +1961,8 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 			}
 			return false, nil
 		}
+		// boxAsked says the member's session asks for the box (boxHolds).
+		boxAsked := false
 		unrecognised := func() (stop bool, err error) {
 			e.mu.Lock()
 			// The latest reason the line waits is the one the desk reads.
@@ -1944,6 +1971,8 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 				noted = true
 				r.note(session.ActivityStatus, "%s %s: its prompt waits", name, UnknownScreen)
 			}
+			// A screen not recognised raises no ask; one the box raised
+			// stays (a person's keys at the box can draw such a screen).
 			e.mu.Unlock()
 			return later()
 		}
@@ -1956,6 +1985,22 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 		// screen not recognised is, the member marked for the Brakeman desk
 		// (BoxHeld), and tried again a poll later: typed once the box no
 		// longer shows the text.
+		//
+		// While it waits so, and its terminal has had no key from a person
+		// for the quiet period (boxQuiet: a person still typing there is not
+		// paged for their own keys), the member's session asks for a person
+		// (session.Local.AskBox, source box), so that Needs you, the
+		// sidebar, the member's tile and the run's count show it as they
+		// show any member that asks. Its words follow the box at a try made
+		// in such a quiet spell too. The ask holds nothing, the line is
+		// tried again each poll as before, and once up it stays, whatever
+		// keys come, until the line is typed or the wait ends (EndBoxAsk),
+		// whatever the agent reports.
+		defer func() {
+			if boxAsked {
+				local.EndBoxAsk()
+			}
+		}()
 		boxHolds := func(edited bool) (stop bool, err error) {
 			e.mu.Lock()
 			// The latest reason the line waits is the one the desk reads.
@@ -1969,6 +2014,11 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 				r.note(session.ActivityStatus, "%s", BoxHoldsText(name, edited))
 			}
 			e.mu.Unlock()
+			// The session's lock is never taken under e.mu here.
+			if at := local.PersonKeyAt(); at.IsZero() || e.boxNow().Sub(at) >= e.boxQuiet {
+				local.AskBox(edited)
+				boxAsked = true
+			}
 			return later()
 		}
 		// One line in the run's log for one question, over every wait
@@ -2092,6 +2142,12 @@ func (e *Engine) promptWith(ctx context.Context, r *run, m *member, local *sessi
 				return nil
 			}
 			return fmt.Errorf("typing its prompt: %w", err)
+		}
+		if boxAsked {
+			// Typed: the box no longer holds the line, and its ask goes
+			// before the member reads as running.
+			local.EndBoxAsk()
+			boxAsked = false
 		}
 		e.mu.Lock()
 		m.state.Unrecognised, m.state.BoxHeld = false, false
@@ -3418,6 +3474,16 @@ func (e *Engine) SetReadyAfterForTest(gate <-chan struct{}) {
 	}
 }
 
+// SetBoxClockForTest makes the engine read the quiet spell before a
+// member's session asks for its prompt box (boxQuiet) on now's clock in
+// place of the wall's: a test that sets it past the last key a person
+// typed (session.Local.PersonKeyAt) sees the ask at the next try, with no
+// wait. It is called before the engine launches any run: the clock is read
+// without a lock.
+func (e *Engine) SetBoxClockForTest(now func() time.Time) {
+	e.boxNow = now
+}
+
 // readyWait is how a readiness wait looks: every poll, and ready once the
 // output has been quiet for quiet and min has passed since the wait began.
 // The product's is productReady; a test that is not about readiness gives
@@ -3431,6 +3497,17 @@ type readyWait struct {
 	// chatCap, when set, is the bound of the wait for a chat's readiness
 	// in place of protocolReadyCap (awaitChat): a test fires it.
 	chatCap func() <-chan time.Time
+	// clock, when set, is the wait's clock in place of the wall's: a test
+	// says how long the output has been quiet at each look.
+	clock func() time.Time
+}
+
+// now is the wait's clock.
+func (w readyWait) now() time.Time {
+	if w.clock != nil {
+		return w.clock()
+	}
+	return time.Now()
 }
 
 var productReady = readyWait{poll: readyPoll, quiet: readyQuiet, min: readyMin}
@@ -3441,7 +3518,7 @@ func (w readyWait) await(ctx context.Context, l *session.Local, held func(questi
 		// A chat is ready when the session says so, and only then.
 		return awaitChat(ctx, l, w.chatCap)
 	}
-	start := time.Now()
+	start := w.now()
 	ticks := w.ticks
 	if ticks == nil {
 		tick := time.NewTicker(w.poll)
@@ -3455,9 +3532,11 @@ func (w readyWait) await(ctx context.Context, l *session.Local, held func(questi
 			return session.ErrSessionEnded
 		default:
 		}
-		att := l.Info().Attention
+		// The box's ask is Conductor's own and says nothing of the
+		// terminal: what it took the place of is judged (AgentAttention).
+		att := l.AgentAttention()
 		seen, on := l.BracketedPaste()
-		now := time.Now()
+		now := w.now()
 		ready, capped, hold := w.at(readiness{state: att.State, source: att.Source, lastOutput: l.LastOutputAt(), pasteSeen: seen, pasteOn: on}, start, now)
 		switch {
 		case hold:
