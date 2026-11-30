@@ -1,67 +1,45 @@
 <script setup lang="ts">
-import { allEndedWords, endedWords, endNotSeen, WELCOME_RESUME_READ, welcomeResumeRows, type SessionSummary } from '~/utils/history'
+import { allEndedWords, endedWords, endNotSeen, resumeAllRows, resumeAllShown, type SessionSummary } from '~/utils/history'
 import { shortCwd } from '~/utils/sessions'
 
 /**
  * The welcome's "Pick up where you left off" (UX3, the welcome's plan row 4): the sessions that ended last, newest end first, three
  * at most, each with Resume, which asks first and resumes as the palette does (useRecordResume); a record whose end was not seen opens
- * its own page, which asks there. A read that fails, or a history not ready, draws nothing: History says why. Tells the card how many
- * rows it draws (`rows`), so the card's title can say nothing is running.
+ * its own page, which asks there. With two or more plain Resumes, Resume all at the heading's right resumes them after one question
+ * (#1213). The rows are the sidebar's Exited's too: one read and one list (useEndedSessions). A read that fails, or a history not
+ * ready, draws nothing: History says why. Tells the card how many rows it draws (`rows`), so the card's title can say nothing is
+ * running.
  */
 const emit = defineEmits<{ rows: [n: number] }>()
 
-const history = useHistory()
 const router = useRouter()
 const now = useNow()
-const { resume } = useRecordResume({ go: (to) => void router.push(to) })
-
-const records = ref<SessionSummary[]>([])
-const life = new AbortController()
-onMounted(async () => {
-  try {
-    records.value = await history.sessions(WELCOME_RESUME_READ, life.signal)
-  } catch {
-    records.value = []
-  }
-})
-onBeforeUnmount(() => {
-  life.abort()
-  emit('rows', 0)
-})
-const offer = computed(() => welcomeResumeRows(records.value))
+const { offer } = useEndedSessions()
+onBeforeUnmount(() => emit('rows', 0))
 watch(
   () => offer.value.rows.length,
   (n) => emit('rows', n),
   { immediate: true },
 )
 
-/** The row Resume asks about, and whether its resume is under way. */
-const asking = ref<SessionSummary | null>(null)
-const open = computed({
-  get: () => !!asking.value,
-  set: (v) => !v && !busy.value && (asking.value = null),
-})
-const busy = ref(false)
+/** The rows the question is about: one row's Resume, or Resume all's. */
+const asking = ref<SessionSummary[] | null>(null)
 function ask(r: SessionSummary) {
   if (endNotSeen(r)) return void router.push(`/history/sessions/${encodeURIComponent(r.id)}`)
-  asking.value = r
+  asking.value = [r]
 }
-async function yes() {
-  const r = asking.value
-  if (!r || busy.value) return
-  busy.value = true
-  try {
-    await resume(r.id, r.name)
-  } finally {
-    busy.value = false
-    asking.value = null
-  }
+const allShown = computed(() => resumeAllShown(offer.value.rows))
+function askAll() {
+  asking.value = resumeAllRows(offer.value.rows)
 }
 </script>
 
 <template>
   <section v-if="offer.rows.length" class="flex flex-col gap-1.5" data-welcome-resume>
-    <h3 class="text-xs font-medium text-muted">Pick up where you left off</h3>
+    <div class="flex items-center justify-between gap-2">
+      <h3 class="text-xs font-medium text-muted">Pick up where you left off</h3>
+      <UButton v-if="allShown" label="Resume all" size="sm" color="neutral" variant="outline" class="flex-none pointer-coarse:min-h-11" data-resume-every @click="askAll" />
+    </div>
     <ul class="flex flex-col gap-1">
       <li v-for="r in offer.rows" :key="r.id" class="flex min-w-0 items-center gap-2 text-sm" :data-resume-row="r.id">
         <!-- On a phone two lines, the name whole on the first (it wraps before it is cut), the folder and the age on the second; from
@@ -90,11 +68,6 @@ async function yes() {
     </ul>
     <ULink v-if="offer.total > offer.rows.length" to="/history?q=kind:session" class="inline-flex items-center self-start py-1 text-sm text-muted underline underline-offset-2 hover:text-default pointer-coarse:min-h-11" data-resume-all>{{ allEndedWords(offer.total) }}</ULink>
 
-    <UModal v-model:open="open" :title="asking ? `Resume ${asking.name}?` : ''" :ui="{ footer: 'justify-end' }" data-resume-ask>
-      <template #footer>
-        <UButton label="Keep it" color="neutral" variant="outline" :disabled="busy" data-resume-keep @click="open = false" />
-        <UButton label="Resume" color="primary" :loading="busy" data-resume-yes @click="yes" />
-      </template>
-    </UModal>
+    <ResumeAsk v-model:asking="asking" />
   </section>
 </template>

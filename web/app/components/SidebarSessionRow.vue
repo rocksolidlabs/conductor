@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ReplyTaken } from '~/utils/reply'
-import { agentInitials, sessionMeta } from '~/utils/sessions'
+import { sessionMeta } from '~/utils/sessions'
 import { exitLine as exitLineOf, rowMeta, sessionOpen, type SessionRow } from '~/utils/sidebar'
 import { sessionStatus } from '~/utils/status'
 import { sessionTarget } from '~/utils/actions'
@@ -137,12 +137,7 @@ function confirmStop() {
             <!-- The meta line: the initials as a chip, then the meta, then the status's word. The meta takes only the room the word
                  leaves (its basis 0), so it is cut first and the word only once the meta has none. -->
             <span class="flex min-w-0 items-center gap-1.5 text-[11px] text-muted" data-row-meta-line>
-              <span
-                class="flex-none rounded px-1 font-mono text-[10px] leading-4 font-semibold select-none"
-                :class="row.state === 'exited' ? 'border border-dashed border-accented' : 'bg-default text-toned'"
-                :title="s.agentId"
-                data-row-initials
-              >{{ agentInitials(s.agentId) }}</span>
+              <SidebarInitials :agent-id="s.agentId" :exited="row.state === 'exited'" />
               <span v-if="row.state === 'exited'" class="min-w-0 truncate tabular-nums" data-row-exit-line>{{ exitLine }}</span>
               <template v-else>
                 <span class="flex min-w-0 flex-1 basis-0 items-center overflow-hidden whitespace-nowrap font-mono" data-row-meta>

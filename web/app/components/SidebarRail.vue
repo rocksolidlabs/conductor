@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { needsDotShown, railModel, sidebarModel } from '~/utils/sidebar'
+import { keptRows, needsDotShown, railModel, sidebarModel } from '~/utils/sidebar'
 import { needsCount } from '~/utils/needsYou'
 
 /**
@@ -8,7 +8,7 @@ import { needsCount } from '~/utils/needsYou'
  * full sidebar on its filter, then every session as a square and every run
  * as a capsule with its sessions inside, the play icon amber while one needs
  * you, in the list's order: needs you, finished, working, shared, exited. Loose exited
- * sessions fold into +N, which opens the full sidebar on Exited. The mark,
+ * sessions and the rows Exited keeps from the start screen's list (#1213) fold into +N, which opens the full sidebar on Exited. The mark,
  * the pages, the menus and the expand button are the layout's header and
  * footer.
  */
@@ -27,7 +27,9 @@ const now = useNow()
 // it, so a run that waits on one is amber here as it is in Needs you. The top count is its one number, the nav's: nothing while it
 // is not known.
 const needs = useNeedsYou()
-const rail = computed(() => railModel(sidebarModel(attention.sessions.value, attention.runOf, needs.items.value, attention.runReadFailed), joined.list.value, events.marks.value, unread.counts.value, now.value))
+const ended = useEndedSessions()
+const kept = computed(() => (attention.loaded.value ? keptRows(ended.offer.value.rows, attention.sessions.value).length : 0))
+const rail = computed(() => railModel(sidebarModel(attention.sessions.value, attention.runOf, needs.items.value, attention.runReadFailed), joined.list.value, events.marks.value, unread.counts.value, now.value, kept.value))
 const needsShown = computed(() => (needs.number.value ? needsCount(needs.list.value) : ''))
 const needsDot = computed(() => needsDotShown(events.routes.value))
 

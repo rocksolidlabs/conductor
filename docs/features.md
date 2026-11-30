@@ -2700,7 +2700,14 @@ open deferred item from rounds 1 and 2, then the features below.
   outcome not known, opens that page). A session whose end was not seen
   says Resume… and opens its record. With more, "All N ended sessions"
   opens History's sessions. While the list shows, the card's title reads
-  "Nothing is running".
+  "Nothing is running". With two or more rows that have a plain Resume,
+  "Resume all" stands at the right of the heading's line: it asks once,
+  "Resume 2 sessions?" with the names under it, Keep it and Resume,
+  leaves out a row whose end was not seen (it keeps its own Resume…),
+  resumes the rest in turn and says one line, "2 sessions resumed"; the
+  home then opens one by its own rule. One the server refuses says
+  "<name> did not resume" and stays listed; a batch opens no record page
+  (#1213; `history.test.ts`, `ended-sessions.spec.ts`).
   Someone who launched before reads "Nothing is running" in place of the
   welcome's title and sentence, and the main button names the agent they
   launched last, from the server's record of the last launch (kept in its
@@ -5383,6 +5390,28 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   run here); the path leaves the row for its tooltip (3f). Shared with you
   sits below your own sessions. Exited folds to one line. The model is
   `sidebarModel` in `web/app/utils/sidebar.ts`; the rail draws from it too.
+- **Exited keeps the start screen's list** (#1213). Below the sessions
+  Exited lists itself (those ended in the last ten minutes), it holds the
+  welcome's "Pick up where you left off" rows the server no longer lists,
+  on every page and in the phone's list: the same sessions in the same
+  order, three at most, from one read of the records and one function
+  (`welcomeResumeRows`, `useEndedSessions`), so the two never differ; a
+  session still listed keeps its own row and is never drawn twice. Such a
+  row looks like the others: its name, the exited mark, the agent's
+  initials dashed and "ended 2h ago", its folder as its tooltip. It opens
+  its record; its Resume is the welcome's, which asks first (Resume… opens
+  the record for an end not seen); it has no hover actions, menu or
+  long-press sheet, J, K and Enter reach it and the filter finds it by
+  name and folder. It leaves once its conversation runs again and the
+  next ended session takes its place; at the ten-minute mark a row keeps
+  its place and only its kind changes. The section's last line is "All N
+  ended sessions" by the welcome's rule. The header counts the rows,
+  folded it shows a mark for each, the fold stays the person's, and the
+  rail's +N counts them. The records are read again on a start, an end,
+  a session leaving the list, a token change and a record forgotten, one
+  read in flight, each given up after 20 s; a read that fails, or a
+  history that is off, adds nothing (`sidebar.test.ts`,
+  `endedSessions.test.ts`, `ended-sessions.spec.ts`).
 - **Sections fold from their headers** (3c, S1), remembered per browser in
   `conductor.sidebar.folds`; a folded header keeps its count and up to six
   status squares; Exited starts folded; Needs you opens again by itself for a

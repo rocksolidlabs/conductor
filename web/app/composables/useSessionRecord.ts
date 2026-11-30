@@ -1,6 +1,7 @@
 import type { Ref } from 'vue'
 import { CommandRefused } from '~/utils/tasks'
 import { lostQuestion, recordLost, resumeDestination, resumeFailure, resumeQuestion, type Availability, type RecordReply, type ResumeReceipt } from '~/utils/history'
+import { endedSessionsChanged } from './useEndedSessions'
 
 /** The page's question about a resume: the first ask, a lost record's second one, or none shown. */
 export type ResumeStep = 'ask' | 'lost' | null
@@ -171,6 +172,8 @@ export function useSessionRecord(id: Ref<string>) {
       moveOn()
       forgetOpen.value = false
       forgotten.value = true
+      // The start screen's list and the sidebar's Exited no longer offer it (#1213).
+      void endedSessionsChanged()
       reply.value = null
       availability.value = null
       toast.add({ title: 'Record forgotten', description: `${r.name || r.id}'s record is deleted from this server.`, icon: 'i-lucide-trash-2', color: 'neutral' })

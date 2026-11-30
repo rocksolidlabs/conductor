@@ -4,6 +4,12 @@ import {
   allEndedWords,
   endedWords,
   endNotSeen,
+  resumeAllRows,
+  resumeAllShown,
+  resumeAskWords,
+  resumedWords,
+  resumeEach,
+  runsAgain,
   welcomeResumeRows,
   type SessionSummary,
   activeFilters,
@@ -546,5 +552,67 @@ describe("the welcome's sessions to pick up (UX3)", () => {
     expect(endedWords({}, now)).toBe('ended')
     expect(endNotSeen({ lostAt: '2026-11-25T12:00:00Z' })).toBe(true)
     expect(endNotSeen({ endedAt: '2026-11-25T12:00:00Z', lostAt: '2026-11-25T12:00:00Z' })).toBe(false)
+  })
+
+  // #1213: the list is the sidebar's Exited's too, given the sessions the server lists.
+  it('leaves out a conversation that runs again, and offers the next ended one in its place', () => {
+    const four = ['a', 'b', 'c', 'd'].map((id, i) => row({ id, endedAt: `2026-11-26T1${i}:00:00Z` }))
+    const running = { id: 'z', agentId: 'claude', status: 'running', resumedFrom: 'd' }
+    expect(welcomeResumeRows(four, [running]).rows.map((r) => r.id)).toEqual(['c', 'b', 'a'])
+    expect(welcomeResumeRows(four, [running]).total).toBe(3)
+    // By the conversation it holds; an ended session holds nothing; another agent's conversation of that id is not it.
+    expect(runsAgain(four[1]!, [{ id: 'y', agentId: 'claude', status: 'starting', agentSession: { id: 'c-b' } }])).toBe(true)
+    expect(runsAgain(four[1]!, [{ id: 'y', agentId: 'claude', status: 'stopped', agentSession: { id: 'c-b' } }])).toBe(false)
+    expect(runsAgain(four[1]!, [{ id: 'y', agentId: 'codex', status: 'running', agentSession: { id: 'c-b' } }])).toBe(false)
+    // The newest of the conversation is the one judged: an older record of it never comes up in its place.
+    const older = row({ id: 'older', agent: { id: 'claude', session: { id: 'c-d', resumable: true } }, endedAt: '2026-11-26T08:00:00Z' })
+    expect(welcomeResumeRows([...four, older], [running]).rows.map((r) => r.id)).toEqual(['c', 'b', 'a'])
+  })
+})
+
+describe('Resume all (#1213)', () => {
+  const row = (id: string, lost = false): SessionSummary => ({
+    id,
+    name: `name ${id}`,
+    kind: 'session',
+    agent: { id: 'claude', session: { id: `c-${id}`, resumable: true } },
+    host: { name: 'studio' },
+    cwd: '/home/ada/code/shop-api',
+    startedAt: '2026-11-30T08:00:00Z',
+    ...(lost ? { lostAt: '2026-11-30T09:00:00Z' } : { endedAt: '2026-11-30T09:00:00Z' }),
+  })
+
+  it('shows with two or more rows that have a plain Resume, and leaves out an end not seen', () => {
+    expect(resumeAllShown([row('a'), row('b')])).toBe(true)
+    expect(resumeAllShown([row('a'), row('b', true)])).toBe(false)
+    expect(resumeAllShown([row('a', true), row('b', true), row('c', true)])).toBe(false)
+    expect(resumeAllRows([row('a'), row('b', true), row('c')]).map((r) => r.id)).toEqual(['a', 'c'])
+  })
+
+  it('asks one question in its words, and says one line after', () => {
+    expect(resumeAskWords([row('a')])).toBe('Resume name a?')
+    expect(resumeAskWords([row('a'), row('c')])).toBe('Resume 2 sessions?')
+    expect(resumedWords([row('a'), row('c')])).toBe('2 sessions resumed')
+    expect(resumedWords([row('a')])).toBe('name a resumed')
+    expect(resumedWords([])).toBe('')
+  })
+
+  it('resumes each in turn; one refused in the middle stays, the rest start', async () => {
+    const asked: string[] = []
+    const ends: Record<string, 'started' | 'refused' | 'record'> = { a: 'started', b: 'refused', c: 'started' }
+    const { started, left } = await resumeEach([row('a'), row('b'), row('c')], async (r) => {
+      asked.push(r.id)
+      return ends[r.id]!
+    })
+    expect(asked).toEqual(['a', 'b', 'c'])
+    expect(started.map((r) => r.id)).toEqual(['a', 'c'])
+    expect(left.map((r) => r.id)).toEqual(['b'])
+    // A resume that throws is one more left listed, never the end of the batch.
+    const thrown = await resumeEach([row('a'), row('b')], async (r) => {
+      if (r.id === 'a') throw new Error('gone')
+      return 'started'
+    })
+    expect(thrown.started.map((r) => r.id)).toEqual(['b'])
+    expect(thrown.left.map((r) => r.id)).toEqual(['a'])
   })
 })

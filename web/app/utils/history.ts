@@ -154,12 +154,31 @@ function endOf(r: Pick<SessionSummary, 'endedAt' | 'lostAt'>): number {
   return Date.parse(r.endedAt || r.lostAt || '') || 0
 }
 
+/** What the list of ended sessions reads of a session the server lists: whether it runs, and which conversation it holds or resumed. */
+export interface ListedSession {
+  id: string
+  agentId: string
+  status: string
+  agentSession?: { id: string }
+  resumedFrom?: string
+}
+
 /**
- * The sessions the welcome offers to pick up (UX3, the welcome's plan row 4): the records of this server's own sessions (not hosted),
- * of no crew, that ended or whose end was not seen, whose agent has a conversation to resume; the newest of each conversation; newest
+ * Whether a record's conversation runs again (#1213): a session the server lists that has not ended holds the record's conversation,
+ * or names the record as the one it resumed. The server refuses a second resume of it (409 `already_resumed`).
+ */
+export function runsAgain(r: Pick<SessionSummary, 'id' | 'agent'>, listed: readonly ListedSession[]): boolean {
+  const conv = r.agent?.session?.id
+  return listed.some((s) => s.status !== 'exited' && s.status !== 'stopped' && (s.resumedFrom === r.id || (!!conv && s.agentId === r.agent.id && s.agentSession?.id === conv)))
+}
+
+/**
+ * The sessions there are to pick up (UX3, the welcome's plan row 4), the start screen's list and the sidebar's Exited alike (#1213):
+ * the records of this server's own sessions (not hosted), of no crew, that ended or whose end was not seen, whose agent has a
+ * conversation to resume that no session the server lists (`listed`) runs again (runsAgain); the newest of each conversation; newest
  * end first; at most `max`, and how many there are in all.
  */
-export function welcomeResumeRows(records: readonly SessionSummary[], max = WELCOME_RESUME_ROWS): { rows: SessionSummary[]; total: number } {
+export function welcomeResumeRows(records: readonly SessionSummary[], listed: readonly ListedSession[] = [], max = WELCOME_RESUME_ROWS): { rows: SessionSummary[]; total: number } {
   const seen = new Set<string>()
   const all = records
     .filter((r) => !r.unreadable && !r.host?.hosted && !r.crew && (r.endedAt || r.lostAt) && r.agent?.session?.resumable && r.agent.session.id)
@@ -170,6 +189,7 @@ export function welcomeResumeRows(records: readonly SessionSummary[], max = WELC
       seen.add(k)
       return true
     })
+    .filter((r) => !runsAgain(r, listed))
   return { rows: all.slice(0, max), total: all.length }
 }
 
@@ -192,6 +212,46 @@ export function endedWords(r: Pick<SessionSummary, 'endedAt' | 'lostAt'>, now: n
 /** The link under the rows, to History's sessions: "All 4 ended sessions". */
 export function allEndedWords(total: number): string {
   return `All ${total} ended ${total === 1 ? 'session' : 'sessions'}`
+}
+
+/** The rows Resume all resumes (#1213): those with a plain Resume; a row whose end was not seen keeps its own Resume…. */
+export function resumeAllRows(rows: readonly SessionSummary[]): SessionSummary[] {
+  return rows.filter((r) => !endNotSeen(r))
+}
+
+/** Whether the start screen offers Resume all: two or more of its rows have a plain Resume. */
+export function resumeAllShown(rows: readonly SessionSummary[]): boolean {
+  return resumeAllRows(rows).length >= 2
+}
+
+/** The question before a resume: "Resume Checkout total?" for one, "Resume 2 sessions?" for more, the names then listed under it. */
+export function resumeAskWords(rows: readonly Pick<SessionSummary, 'name'>[]): string {
+  return rows.length === 1 ? `Resume ${rows[0]!.name}?` : `Resume ${rows.length} sessions?`
+}
+
+/** The one line after Resume all: "2 sessions resumed", "Checkout total resumed" when one alone started, nothing when none did. */
+export function resumedWords(started: readonly Pick<SessionSummary, 'name'>[]): string {
+  if (!started.length) return ''
+  return started.length === 1 ? `${started[0]!.name} resumed` : `${started.length} sessions resumed`
+}
+
+/**
+ * Resume all (#1213): each row in turn, in the list's order, through `one` (useRecordResume's resume of a batch: a refusal says the
+ * single Resume's words and opens nothing). The rows that started, and those left listed.
+ */
+export async function resumeEach<T extends Pick<SessionSummary, 'id' | 'name'>>(rows: readonly T[], one: (r: T) => Promise<'started' | 'record' | 'refused'>): Promise<{ started: T[]; left: T[] }> {
+  const started: T[] = []
+  const left: T[] = []
+  for (const r of rows) {
+    let end: 'started' | 'record' | 'refused' = 'refused'
+    try {
+      end = await one(r)
+    } catch {
+      end = 'refused'
+    }
+    ;(end === 'started' ? started : left).push(r)
+  }
+  return { started, left }
 }
 
 /** The record route's reply: the record whole, `live` while its session runs. */
