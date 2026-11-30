@@ -434,10 +434,11 @@ export interface JoinInfo {
 }
 
 /**
- * Why a broadcast skipped a member: waiting on a prompt, its chat in a turn (or lines waiting before it), not running (no session yet, its prompt not typed yet, or ended), not a member, or
- * typed without its Enter (a prompt came up during the pause before it; the line waits in the member's input).
+ * Why a broadcast skipped a member: waiting on a prompt, its chat in a turn (or lines waiting before it), not running (no session yet, its prompt not typed yet, or ended), not a member,
+ * typed without its Enter (a prompt came up during the pause before it; the line waits in the member's input), or busy (the send's bound ran out while the line waited for the
+ * member's turn: another line under way into it).
  */
-export type BroadcastSkipReason = 'needs_input' | 'in_turn' | 'not_running' | 'unknown' | 'no_enter'
+export type BroadcastSkipReason = 'needs_input' | 'in_turn' | 'not_running' | 'unknown' | 'no_enter' | 'busy'
 
 /** Reply of POST /api/runs/{run}/broadcast, both lists in the order asked. */
 export interface BroadcastResult {
@@ -1155,7 +1156,7 @@ export function useSessions() {
     /** Every run in the server's memory, newest first. */
     listRuns: () => request<{ runs: RunInfo[] }>('/api/runs').then((r) => r.runs ?? []),
     /** One run, with each worktree member's diff. */
-    getRun: (id: string) => request<{ run: RunInfo; record?: boolean }>(`/api/runs/${encodeURIComponent(id)}`).then((r) => (r.record ? { ...r.run, record: true } : r.run)),
+    getRun: (id: string, signal?: AbortSignal) => request<{ run: RunInfo; record?: boolean }>(`/api/runs/${encodeURIComponent(id)}`, signal ? { signal } : {}).then((r) => (r.record ? { ...r.run, record: true } : r.run)),
     /**
      * Adds a member mid-run; one that starts immediately has its session when this resolves. 400 `invalid_crew` (a name the run has,
      * one whose start failed included), 409 `run_stopped`; a session that cannot be created leaves the member in the run, ended.

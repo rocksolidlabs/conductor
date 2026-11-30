@@ -586,11 +586,16 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   empties and reads "Sent to lead and core." for four seconds, then names who
   gets the next line again, and a screen reader hears it once. A line only
   some got keeps the toast that names who was skipped and why ("Sent to 1 of
-  2", "Skipped core (waiting on a prompt)."). A line still on its way to a
+  2", "Skipped core (waiting on a prompt)."; a member whose turn the line
+  waited for past the send's bound, "busy, try again", #1208). A line
+  still on its way to a
   member that runs as a chat, its agent not having taken it within the
   send's 15 s, is said "Sent, not yet confirmed." for that member, never
   sent; it was handed over, so it leaves the field as a line some got does.
-  One handed to nobody, or failed, says "Not sent" and the line stays in the
+  A member whose terminal holds a line typed and not entered is skipped at
+  once, as one waiting on a prompt is, and one whose terminal was still taking
+  another line when the send's 15 s ran out is skipped as busy, never as not
+  running (#1208). One handed to nobody, or failed, says "Not sent" and the line stays in the
   field. From 3,072 bytes
   the field counts them at its right end ("3,100 / 4,096"); past 4,096 the
   count is red and Send is off.
@@ -1166,9 +1171,14 @@ a flag, or its session's start holds one beside its one `--session-id`.
   Enter, and a box that still begins with the text shows it dropped. The
   run's log says once `<member>'s prompt box holds text: send it or clear
   it` (for edited text, whose clearing a fresh box's placeholder hides,
-  `…: send it, or clear it and press Enter`); the line is tried again a
+  `<member>'s prompt box may hold text: send it, or clear it and press
+  Enter`); the line is tried again a
   poll later, and typed and entered alone once the box no longer shows
-  the text. A Brakeman turn held so until its start bound ends with "its
+  the text. While it waits so, after ten seconds without a key in its
+  terminal, the member's session asks for a person ("The prompt box holds
+  text: send it or clear it in the terminal"), so Needs you, the sidebar, the member's tile and the run's
+  count show it as they show any member that asks, until the line is
+  typed, the run stops or the session ends (#1205). A Brakeman turn held so until its start bound ends with "its
   prompt box holds text a person typed: send it or clear it in its
   terminal". A terminal no one typed in is never held, whatever its agent
   draws, nor an agent with no prompt shape. Limits: a text the agent's
@@ -1179,7 +1189,14 @@ a flag, or its session's start holds one beside its one `--session-id`.
   keys otherwise is read wrong, and a key that recalls or completes text
   (Up, Tab) is not followed. The launch's first message, handoffs, the
   later lines to a task, the run's broadcast, chat to a member, decision
-  answers and the app's reply box are typed as before.
+  answers and the app's reply box are typed as before. While its prompt
+  waits so, the member's session asks in the server's words (#1205): its
+  tile, the list's Needs you, the run's header and the Needs you page show
+  it; its session's bar is headed "Type in the terminal to go on", as for a
+  turn held for the terminal, and no reply field, choice or answer in the
+  app takes it ("Type in the terminal first"). On a run's page the tile of
+  a member that waits for its terminal so (this, or a turn held for it)
+  says its words once, with no "Answer it in its terminal." under them.
 - **Never entered after text that stood in the box (#1142).** Where that
   record of keys is wrong (an earlier prompt recalled with Up, a key that
   went somewhere Conductor did not know), the member's line is typed, and
@@ -2814,12 +2831,20 @@ open deferred item from rounds 1 and 2, then the features below.
   ask sits in Exited, "host away". A run sits once, in the section of its
   busiest member, and its line says "started 08:31 · 4 agents · 2 working ·
   2 finished"; its capsule on the rail reads the same state. A run whose
-  members have ended their turns sits in Working while something of it still
-  comes by itself: a member starting (between two members' turns, the next
-  one's session not listed yet), or a crew with tasks that has not ended,
-  its scheduling paused or not; a crew without tasks whose members all wait
-  for you, or whose other member waits to be started by hand, is in
-  Finished. Each member's row says its own state (#1192). Each section is
+  members have ended their turns, or whose listed sessions have exited, sits
+  in Working while something of it still comes by itself: a member starting
+  (between two members' turns, the next one's session not listed yet), or a
+  crew with tasks that has not ended, between two attempts or with its
+  scheduling paused; a crew without tasks whose members all wait for you, or
+  whose other member waits to be started by hand, is in Finished, or in
+  Exited once its sessions have exited, and so is a run that has ended. Each
+  member's row says its own state (#1192, #1206); such a run counts one in
+  Working's number, and a folded Working shows it by a working mark. A run
+  whose record the app could not read is placed by its rows alone until a
+  read asked after the failure answers; the app reads it again, after a
+  second and then up to half a minute apart, each read given up after 15 s.
+  A failed read of the whole list of runs is asked again the same way, and
+  a slow one is waited for. Each section is
   drawn only while it has rows; a fold saved for Running folds Working, and
   Finished starts unfolded. The palette's Running group is Finished then
   Working, and its fold actions name the five sections.
@@ -5564,6 +5589,11 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   managed run is told once the change that ended it is committed, and a stop
   the ledger refused is the stop's error. A done finishes nothing (one reminder), a handoff is noted
   and never typed, a session ending before its result fails its attempt.
+  Whichever change settles the run (a result's verdict, a last attempt whose
+  session ended, a dispatch that failed, a parked attempt, the scheduler
+  failing a task whose attempts are spent, as a continuation of a run
+  stopped in its last attempt does) records `run.finished` with the outcome
+  in its own commit, the task's row and the outcome with it (#1207).
   Every transition goes to the ledger before its side effect. The run reports
   `tasks`, `paused` and `outcome` and is finished by the outcome, not by its
   sessions ending; PauseRun, CancelTask and RetryTask drive it; Stop ends the

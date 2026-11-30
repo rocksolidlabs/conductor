@@ -108,6 +108,19 @@ func TestAFinishedRunKeepsItsOutcomeWhateverBecomesOfItsMembersSessions(t *testi
 			t.Run(way.name+"/"+outcome, func(t *testing.T) {
 				dir, ldir := newRepo(t), t.TempDir()
 				e, fl, ld := decisionEngineAt(t, ldir)
+				// The run's log says the lead's session ended on a goroutine
+				// of its own, after the session's end the member's state is
+				// read from: held back until the test has seen the lead
+				// marked ended, so that the log is waited for every run.
+				leadNote := make(chan struct{})
+				var leadOnce sync.Once
+				letLeadNote := func() { leadOnce.Do(func() { close(leadNote) }) }
+				t.Cleanup(letLeadNote)
+				e.beforeEndedNote = func(task string, n int) {
+					if task == "build" && n == 1 {
+						<-leadNote
+					}
+				}
 				run := launchManaged(t, e, way.crew(dir, work("build", "lead"), work("docs", "writer")))
 				build := runningAttempt(t, e, fl, way.chat, run.ID, "lead", "build", 1)
 				docs := runningAttempt(t, e, fl, way.chat, run.ID, "writer", "docs", 1)
@@ -156,6 +169,10 @@ func TestAFinishedRunKeepsItsOutcomeWhateverBecomesOfItsMembersSessions(t *testi
 					return slices.ContainsFunc(r.Members, func(m MemberState) bool { return m.Name == "lead" && m.Status == MemberEnded })
 				})
 				heldFinished(t, e, run.ID, outcome, ended, "the lead's session's stop")
+				// Its line in the run's log: the stop's, waited for where the
+				// log holds it.
+				letLeadNote()
+				waitLogged(t, e, run.ID, "task build: attempt 1's session ended", 1, 10*time.Second)
 
 				// A provider's stop finds nothing running.
 				if err := e.StopIfRunning(t.Context(), run.ID, "stopped by a provider"); !errors.Is(err, ErrRunNotRunning) {

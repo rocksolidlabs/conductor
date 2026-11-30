@@ -45,6 +45,11 @@ const (
 	// the session's next submission waits for a person to type into the
 	// terminal (HeldWords).
 	SourceSubmit = "submit"
+	// SourceBox: a crew member's line waits because its agent's prompt box
+	// holds text typed into it and not sent (Local.AskBox, BoxHoldsWords):
+	// a person sends it or clears it in the terminal, and nothing answers
+	// it from anywhere else. No hold of the turn stands behind it.
+	SourceBox = "box"
 	// SourceTitle: the agent's window title says it works (Options.WorkingTitle:
 	// Codex's "⠋ Working").
 	SourceTitle = "title"

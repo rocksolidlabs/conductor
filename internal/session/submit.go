@@ -184,6 +184,15 @@ type Submission struct {
 	// UnlessWaiting writes nothing while the session waits on a prompt: for
 	// what must never answer one (handoffs, broadcasts).
 	UnlessWaiting bool
+	// UnlessHeld writes nothing while the session's turn is held for a
+	// person after a line typed and not entered (TurnHeld, holdTyped), and
+	// returns a zero result at once, as UnlessWaiting does for a prompt:
+	// looked at as Submit begins, and while it waits for the turn, given up
+	// as such a hold begins (Holding). For a line a person sent to see it
+	// typed or told why not now (the run's message bar), never for one that
+	// waits for the hold to end on purpose (a handoff). A wait for a turn
+	// some other line holds goes on as any.
+	UnlessHeld bool
 	// Confirm presses Enter once more when the session's agent reports
 	// taking a prompt (Options.ConfirmSubmit) and has not done so within
 	// ConfirmWait: a role prompt typed while the program was still starting
@@ -647,7 +656,18 @@ func (s *Local) Submit(ctx context.Context, sub Submission) (SubmitResult, error
 	if from != nil {
 		fromEnded = from.done
 	}
-	if err := s.awaitTurn(ctx, from, fromEnded, sub.Withdrawn); err != nil {
+	// A line that does not wait on a person's hold (UnlessHeld): refused
+	// while one stands, and given up as one begins while it waits.
+	var holding <-chan struct{}
+	if sub.UnlessHeld {
+		if s.TurnHeld() {
+			return res, nil
+		}
+		holding = s.Holding()
+	}
+	if err := s.awaitTurn(ctx, from, fromEnded, sub.Withdrawn, holding); errors.Is(err, errHeldTurn) {
+		return res, nil
+	} else if err != nil {
 		return res, err
 	}
 	// The turn is given back as Submit returns, unless the submission goes
@@ -910,9 +930,10 @@ const maxTurnWaiters = 64
 // awaitTurn takes the session's turn (submitting) for a submission of from
 // (nil for Conductor's own), waiting until ctx ends, the session ends, the
 // session ends from for its link (revoked) or gone closes (errWithdrawn,
-// Submission.Withdrawn): their errors then. ErrTooManyRequests when
-// maxTurnWaiters wait already.
-func (s *Local) awaitTurn(ctx context.Context, from *Subscription, fromEnded, gone <-chan struct{}) error {
+// Submission.Withdrawn): their errors then; or until held closes
+// (errHeldTurn: the turn held for a person, Holding; nil waits on no
+// hold). ErrTooManyRequests when maxTurnWaiters wait already.
+func (s *Local) awaitTurn(ctx context.Context, from *Subscription, fromEnded, gone, held <-chan struct{}) error {
 	select {
 	case s.submitting <- struct{}{}:
 		return nil
@@ -933,6 +954,8 @@ func (s *Local) awaitTurn(ctx context.Context, from *Subscription, fromEnded, go
 			return ErrSessionEnded
 		case <-gone:
 			return errWithdrawn
+		case <-held:
+			return errHeldTurn
 		case <-fromEnded:
 			if err := revoked(from); err != nil {
 				return err
@@ -941,6 +964,11 @@ func (s *Local) awaitTurn(ctx context.Context, from *Subscription, fromEnded, go
 		}
 	}
 }
+
+// errHeldTurn says the session's turn became held for a person while a
+// submission that does not wait on such a hold (Submission.UnlessHeld)
+// waited for it (awaitTurn): nothing of it is written.
+var errHeldTurn = errors.New("session: the turn is held for a person")
 
 // errEnterLater says a submission's text is typed and its Enter's write had
 // no turn in time and was not made (enter): its Enter is to be pressed
@@ -1147,7 +1175,7 @@ func (s *Local) holdTyped() {
 		s.info.Attention = Attention{State: AttentionNone, Source: SourceInput}
 		s.settleLocked(s.info.Attention)
 		s.signalAttention()
-		s.hub.Broadcast(proto.MustControl(attentionMessage(s.info.Attention)))
+		s.hub.Broadcast(proto.MustControl(attentionMessage(s.attentionLocked())))
 	}
 	s.mu.Unlock()
 	if shown {

@@ -23,10 +23,15 @@ describe('tileAskOf', () => {
   })
 
   it('says where a question the tile cannot answer is answered, from the same cases as a reply field', () => {
-    // No choices, a startup screen, a permission dialog whose choices were not read, a line typed and not entered: its terminal.
-    // (A line typed and not entered carries no choices: the server posts it with none.)
-    for (const a of [asks({}), asks({ source: 'trust' }), asks({ kind: 'permission', source: 'hook' }), asks({ source: 'submit' })]) {
+    // No choices, a startup screen, a permission dialog whose choices were not read: its terminal.
+    for (const a of [asks({}), asks({ source: 'trust' }), asks({ kind: 'permission', source: 'hook' })]) {
       expect(tileAskOf('review', a, yes)).toMatchObject({ who: 'review asks:', question, kind: 'terminal', words: ANSWER_IN_ITS_TERMINAL })
+    }
+    // A session that waits for its terminal (a line typed and not entered; a crew member's prompt waiting on its prompt box, #1205):
+    // its terminal, with no second line, its own words saying where. (It carries no choices: the server posts it with none.)
+    for (const source of ['submit', 'box']) {
+      const a = tileAskOf('review', asks({ source }), yes)
+      expect(a).toEqual({ who: 'review asks:', question, kind: 'terminal' })
     }
     expect(ANSWER_IN_ITS_TERMINAL).toBe('Answer it in its terminal.')
     // A durable decision's question: its card, by its id.

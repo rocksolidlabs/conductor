@@ -3,10 +3,11 @@ import type { Attention, AttentionOption, Role } from '~/utils/protocol'
 
 /**
  * Whether the session waits for a person to type into its terminal: a submission's text was typed and not entered,
- * its link no longer opening the session (source "submit"), and the next reply goes once someone has typed there.
+ * its link no longer opening the session (source "submit"), and the next reply goes once someone has typed there; or a crew
+ * member's prompt waits on text in its prompt box (source "box"), typed once the box is sent or cleared there.
  */
 export function waitsForTerminal(a: Pick<Attention, 'state' | 'source'> | undefined): boolean {
-  return a?.state === 'needs_input' && a.source === 'submit'
+  return a?.state === 'needs_input' && (a.source === 'submit' || a.source === 'box')
 }
 
 /** What the card says for a person's own mark, in place of a question's words. */

@@ -390,7 +390,15 @@ add its rule here.
   moment before settles at once. Wait for the step that makes the value
   (the window attached: the session counts it as a viewer) and compare
   with what the actor itself computed (the page's drawn grid), on two
-  reads an interval apart.
+  reads an interval apart. A word the frame before already showed is such
+  a value: a test printed an empty prompt box, waited for a word both
+  frames carry, and let one of the engine's tries go; on a loaded runner
+  the session had not yet read the new frame, the try met the old box,
+  and nothing started another
+  (`TestAWordSentWithinTheQuietPeriodIsNeverAsked`, CI, 2026-11-29,
+  #1205). Wait for what only the new frame shows (`redrawn` in
+  `internal/crew`), and step the tries until the state the test needs,
+  each try seen to end (`typedOnce`), never one step and a wait.
 - A run's log is not its ledger, and neither is the rest of the engine's
   view. The engine makes a change (its log line, a task's state, an
   attempt's) inside the change and commits its rows and events after it,

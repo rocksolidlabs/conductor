@@ -147,8 +147,9 @@ export function useAttention() {
   const runsVersion = useState<number>('attentionRunsVersion', () => 0)
   const runs: RunStore = (runStore ??= new RunStore(
     {
-      get: (id) =>
-        api.getRun(id).catch((e) => {
+      // A scheduled read aborted at the store's bound (RUN_READ_MS).
+      get: (id, signal) =>
+        api.getRun(id, signal).catch((e) => {
           if (e instanceof ApiError && e.status === 404) return null
           throw e
         }),
@@ -167,6 +168,11 @@ export function useAttention() {
   function runOf(id: string): RunInfo | undefined {
     void runsVersion.value
     return runs.runs.get(id)
+  }
+  /** Whether the last read of the run failed and none has answered since (RunStore.readFailed): the sidebar then judges it by its rows. */
+  function runReadFailed(id: string): boolean {
+    void runsVersion.value
+    return runs.readFailed(id)
   }
   const needsInput = computed(() => needingInput(sessions.value))
   const count = computed(() => needsInput.value.length)
@@ -471,7 +477,7 @@ export function useAttention() {
     runs.apply(run)
   }
 
-  return { sessions, needsInput, count, connected, loaded, error, start, stop, refresh: poll, runs: runList, runNames, runOf, refreshRun, applyRun }
+  return { sessions, needsInput, count, connected, loaded, error, start, stop, refresh: poll, runs: runList, runNames, runOf, runReadFailed, refreshRun, applyRun }
 }
 
 /**
