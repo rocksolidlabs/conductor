@@ -773,19 +773,32 @@ func (s *Server) broadcastTo(ctx context.Context, run crew.Run, name, line, byNa
 		}
 		return skipNotRunning
 	}
+	reason := submitSkip(res, err)
 	switch {
-	case !res.Typed && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, session.ErrTooManyRequests)):
-		// It runs: ctx's bound ran out while another line held its turn (or
-		// the screen's look), or too many lines wait for it already.
+	case reason == skipNotRunning && !errors.Is(err, session.ErrSessionEnded):
+		// The write failed as its process went.
+		s.log.Warn("broadcast: could not type into a member", "run", run.ID, "member", name, "err", err)
+	case reason == skipNoEnter && err != nil:
+		s.log.Warn("broadcast: typed into a member without its Enter", "run", run.ID, "member", name, "err", err)
+	}
+	return reason
+}
+
+// submitSkip is why a broadcast's line that Submit answered at once (res,
+// err) was not sent, or "": busy for a member that runs and could not take
+// it now (the bound ran out while another line held its session's turn or
+// the screen's look, too many lines wait for it already, or it is moving
+// between its terminal and its chat: ErrMoving); not_running for one that
+// ended or whose process went as the line was written; no_enter for a line
+// typed without its Enter; in_turn for a chat in a turn; needs_input for a
+// session that waits on a prompt or holds its turn for a person.
+func submitSkip(res session.SubmitResult, err error) string {
+	switch {
+	case !res.Typed && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, session.ErrTooManyRequests) || errors.Is(err, session.ErrMoving)):
 		return skipBusy
 	case err != nil && !res.Typed:
-		// It ended, or the write failed as its process went.
-		if !errors.Is(err, session.ErrSessionEnded) {
-			s.log.Warn("broadcast: could not type into a member", "run", run.ID, "member", name, "err", err)
-		}
 		return skipNotRunning
 	case err != nil:
-		s.log.Warn("broadcast: typed into a member without its Enter", "run", run.ID, "member", name, "err", err)
 		return skipNoEnter
 	case !res.Typed && res.InTurn:
 		return skipInTurn

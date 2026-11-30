@@ -167,3 +167,30 @@ func TestBroadcastWhoseWaitForAMembersTurnRunsOutIsBusy(t *testing.T) {
 		t.Fatalf("an ended session: %q, want %q", got, skipNotRunning)
 	}
 }
+
+// A member moving between its terminal and its chat (Submit's
+// session.ErrMoving, nothing typed) runs, and takes the line a moment
+// later: the bar's answer is busy, never not_running (#1208, C3-4). The
+// other answers Submit gives at once keep their reasons.
+func TestBroadcastToAMovingMemberIsBusy(t *testing.T) {
+	typed := session.SubmitResult{Typed: true}
+	for _, c := range []struct {
+		name string
+		res  session.SubmitResult
+		err  error
+		want string
+	}{
+		{"moving", session.SubmitResult{}, session.ErrMoving, skipBusy},
+		{"the bound ran out", session.SubmitResult{}, context.DeadlineExceeded, skipBusy},
+		{"too many waiting", session.SubmitResult{}, session.ErrTooManyRequests, skipBusy},
+		{"ended", session.SubmitResult{}, session.ErrSessionEnded, skipNotRunning},
+		{"typed without its Enter", typed, nil, skipNoEnter},
+		{"waiting on a prompt", session.SubmitResult{}, nil, skipNeedsInput},
+		{"in a turn", session.SubmitResult{InTurn: true}, nil, skipInTurn},
+		{"sent", session.SubmitResult{Typed: true, Entered: true}, nil, ""},
+	} {
+		if got := submitSkip(c.res, c.err); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
