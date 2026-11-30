@@ -152,7 +152,8 @@ function confirmStop() {
             </span>
           </template>
       </NuxtLink>
-      <ResumeButton v-if="resumable" :session="s" icon-only size="xs" class="relative z-10 mr-1.5" />
+      <!-- On a touch screen a 44 px target, as the kept rows' Resume beside it in Exited (#1213). -->
+      <ResumeButton v-if="resumable" :session="s" icon-only size="xs" class="relative z-10 mr-1.5 pointer-coarse:mr-0 pointer-coarse:size-11 pointer-coarse:justify-center" />
       </div>
       <!-- The confirm's buttons sit below the link, after its words, never over them; the hover actions beside the link: a link holds no button. -->
       <span v-if="confirming" class="flex items-center justify-end gap-1 px-1.5 pb-1.5" data-row-stop-buttons>

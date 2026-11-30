@@ -187,12 +187,22 @@ test("on a phone the list's Exited keeps the rows, each Resume and the link a ta
   await resume.scrollIntoViewIfNeeded()
   await resume.tap()
   await page.getByRole('dialog', { name: 'Resume phone 4?' }).locator('[data-resume-yes]').tap()
-  await onSession(page, ids)
+  const made = await onSession(page, ids)
   await page.goBack()
   await page.waitForURL((u) => u.pathname === '/sessions', { timeout: STEP_MS })
   // Back on the list: it runs, it has left Exited, and the next ended session took its place.
   await expect(exited).toHaveAttribute('data-folded', 'false')
   await expect.poll(() => keptIds(exited)).toEqual([ids[2], ids[1], ids[0]])
   await expect(link).toHaveCount(0)
+
+  // Stopped, it is Exited's own row again, above the kept ones: its Resume is a target of the kept rows' size, one size in one section.
+  await srv.api.stopSession(made)
+  const own = exited.locator(`[data-sidebar-row="s:${made}"]`)
+  await expect(own).toBeVisible({ timeout: STEP_MS })
+  const ownResume = own.locator('[data-resume]')
+  await ownResume.scrollIntoViewIfNeeded()
+  await tapTarget(ownResume)
+  const [a, b] = [(await ownResume.boundingBox())!, (await exited.locator('[data-kept-resume]').first().boundingBox())!]
+  expect([a.width, a.height], "the own row's Resume as big as a kept row's").toEqual([b.width, b.height])
   await page.context().close()
 })
