@@ -49,6 +49,7 @@ FETCH = re.compile(
     r"|Connection (?:reset|refused|timed out)|Read timed out|connect timed out|Remote host terminated the handshake"
     r"|Received status code (?:429|5\d\d)|status code (?:429|5\d\d)|UnknownHostException|Temporary failure in name resolution"
     r"|Premature end of Content-Length|SSLHandshakeException|Failed to download|Error: Failed to install"
+    r"|An error occurred while preparing SDK package|Error reading Zip content"
 )
 
 
