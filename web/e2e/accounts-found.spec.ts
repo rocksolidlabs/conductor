@@ -1,7 +1,11 @@
-import { FOUND_ADD, FOUND_BY_TWO, proposedLabel } from '../app/utils/foundLogins'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { FOUND_ADD, FOUND_BY_ONE, FOUND_BY_TWO, proposedLabel } from '../app/utils/foundLogins'
 import { FOUND_ENTRIES, FOUND_FOLDER, STUB_REV, serveAccounts } from './accounts-stub'
 import { firstDraw } from './decisions-helpers'
 import { dayPage, expect, test } from './fixtures'
+import { ownServer, type OwnServer } from './own-server'
 
 // Settings, Accounts (issue 1212): a login folder an agent's entries set, not an account yet, shown under the agent with the entries
 // that set it, and added in one press through the accounts' own add, under the first entry's name. The accounts are the stub's
@@ -42,3 +46,51 @@ for (const size of [
     await expect(page.locator('[data-accounts-notice]')).toHaveText(`${label} added`)
   })
 }
+
+// The same walk against a real server of the test's own, whose one added entry, Claude work, sets Claude Code's login folder to a
+// folder the test made: the row is drawn from the server's own reply (its `found`, every key of it), one press adds it, the row is
+// gone and the login stands among the logins under the entry's name, and the launch dialog's Account choice for the plain Claude
+// Code entry offers it. Each run starts its own server and folder (a repeat meets nothing of the last), and ends the server before
+// its folders go.
+test("against a server of its own, Accounts shows the folder an entry sets from the server's reply, adds it in one press, and Launch offers it", async ({ browser }) => {
+  test.setTimeout(test.info().timeout + 120_000)
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'conductor-e2e-found-login-')))
+  let own: OwnServer | undefined
+  try {
+    const login = join(root, 'claude-work')
+    mkdirSync(login, { mode: 0o700 })
+    own = await ownServer('found-login', { keep: ['claude'], agents: [{ id: 'claude-work', from: 'claude', name: 'Claude work', env: { CLAUDE_CONFIG_DIR: login } }] })
+    const api = own.api
+    const before = await api.ok<{ adapters: Array<{ adapter: string; found?: unknown }> }>('GET', '/api/accounts')
+    expect(before.adapters.find((a) => a.adapter === 'claude')?.found).toEqual([{ folder: login, entries: ['Claude work'] }])
+    const page = await dayPage(browser, { server: own.started, path: '/settings' })
+    const row = page.locator(`[data-accounts-adapter="claude"] [data-account-found="${login}"]`)
+    await firstDraw(row)
+    await row.scrollIntoViewIfNeeded()
+    await expect(row.locator('[data-account-found-folder]')).toHaveText(login)
+    await expect(row.locator('[data-account-found-by]')).toHaveText(FOUND_BY_ONE('Claude work'))
+    await row.locator('[data-account-found-add]').click()
+    await expect(row).toHaveCount(0)
+    const added = page.locator('[data-accounts-adapter="claude"] [data-account-label="Claude work"]')
+    await expect(added).toBeVisible()
+    await expect(added.locator('[data-account-folder]')).toHaveText(login)
+    const after = await api.ok<{ accounts: Array<{ label: string; folder: string; adapter: string }>; adapters: Array<{ adapter: string; found?: unknown }> }>('GET', '/api/accounts')
+    expect(after.accounts.map((a) => [a.adapter, a.label, a.folder])).toEqual([['claude', 'Claude work', login]])
+    expect(after.adapters.find((a) => a.adapter === 'claude')?.found).toBeUndefined()
+    // Launch: the plain Claude Code entry's Account choice offers the login just added.
+    await page.getByRole('button', { name: 'Launch agent' }).first().click()
+    const dialog = page.getByRole('dialog')
+    const agent = dialog.getByRole('radiogroup', { name: 'Agent' }).getByRole('radio', { name: 'Claude Code (e2e stub)' })
+    await agent.click()
+    await expect(agent).toHaveAttribute('aria-checked', 'true')
+    await dialog.locator('[data-account-select]').click()
+    await expect(page.getByRole('option', { name: 'Claude work', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('listbox')).toHaveCount(0)
+    // The page closes before its server stops, so that it calls no later server on that port (AGENTS.md).
+    await page.context().close()
+  } finally {
+    await own?.stop()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
