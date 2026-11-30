@@ -71,8 +71,8 @@ func folders(t *testing.T, n int) []string {
 }
 
 // An entry that sets its adapter's ConfigDirEnv in its own environment is
-// found with its name, and two that set one folder (one spelt with a
-// trailing slash, cleaned) are one row with both names. Not found: a
+// found with its name, and two that set one folder are one row with both
+// names. Not found: a
 // relative value, a folder that is not there, the server's data
 // directory (the account folder's check refuses each), a folder an
 // account holds, a retired one's too (the add refuses both), the variable
@@ -94,7 +94,7 @@ func TestAccountsFindTheLoginFoldersEntriesSet(t *testing.T) {
 	pass.EnvPassthrough = []string{"CLAUDE_CONFIG_DIR"}
 	extra := []catalog.Agent{
 		entry("claude-work", "Claude work", "claude", map[string]string{"CLAUDE_CONFIG_DIR": work, "ANTHROPIC_API_KEY": secret}),
-		entry("claude-work-two", "Claude work two", "claude", map[string]string{"CLAUDE_CONFIG_DIR": work + "/"}),
+		entry("claude-work-two", "Claude work two", "claude", map[string]string{"CLAUDE_CONFIG_DIR": work}),
 		entry("codex-home", "Codex home", "codex", map[string]string{"CODEX_HOME": codexHome, "OPENAI_API_KEY": secret}),
 		entry("claude-relative", "Claude relative", "claude", map[string]string{"CLAUDE_CONFIG_DIR": "logins/work"}),
 		entry("claude-missing", "Claude missing", "claude", map[string]string{"CLAUDE_CONFIG_DIR": filepath.Join(unset, "not-there")}),
@@ -303,6 +303,47 @@ func TestAccountsFoundChecksAreBounded(t *testing.T) {
 		}
 		if time.Now().After(end) {
 			t.Fatalf("once its check answered: %q, want %q", got, with)
+		}
+	}
+}
+
+// claudeEntries are entries of Claude Code named Claude <i>, each setting
+// its login folder to dirs[i].
+func claudeEntries(dirs ...string) []catalog.Agent {
+	var out []catalog.Agent
+	for i, d := range dirs {
+		out = append(out, catalog.Agent{ID: fmt.Sprintf("claude-%d", i), Name: fmt.Sprintf("Claude %d", i), Adapter: "claude", Command: []string{"/bin/cat"}, Env: map[string]string{"CLAUDE_CONFIG_DIR": d}})
+	}
+	return out
+}
+
+// Only a plain absolute path is offered, and as the entry spells it: a
+// link with a .. after it names one directory to the system and another
+// once cleaned, both there, and is not offered, nor is a folder spelt
+// with a . segment, a doubled or a trailing separator; the plain spelling
+// of the directory the link reaches, in another entry, is offered. Nothing
+// of a value not offered is in the reply.
+func TestAccountsFoundOffersOnlyAPlainPath(t *testing.T) {
+	root := realRoot(t, t.TempDir())
+	inner, reached, cleaned := filepath.Join(root, "x", "inner"), filepath.Join(root, "x", "login"), filepath.Join(root, "login")
+	for _, d := range []string{inner, reached, cleaned} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(inner, link); err != nil {
+		t.Fatal(err)
+	}
+	notPlain := []string{link + "/../login", root + "/./login", root + "//login", cleaned + "/"}
+	e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), claudeEntries(append(slices.Clone(notPlain), reached)...))
+	_, raw, list := e.callAs(t, adminToken, "GET", "/api/accounts", nil)
+	if got, want := foundOf(t, list, "claude"), []string{fmt.Sprintf("%s Claude %d", reached, len(notPlain))}; !slices.Equal(got, want) {
+		t.Fatalf("the found folders: %q, want %q", got, want)
+	}
+	for _, v := range append(notPlain, cleaned) {
+		if bytes.Contains(raw, []byte(`"`+v+`"`)) {
+			t.Errorf("the reply carries %q: %s", v, raw)
 		}
 	}
 }

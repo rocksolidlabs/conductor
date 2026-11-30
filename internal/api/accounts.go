@@ -131,11 +131,14 @@ type foundCandidate struct {
 }
 
 // foundLogins answers, by adapter, the login folders the catalog's entries
-// set that an add would take: for each entry of an adapter with a
-// ConfigDirEnv, the value its own environment (agent.Env alone: not the
-// server's, not a passthrough, not a launch's) gives that one variable,
-// cleaned; left out when it is not absolute, not an account folder's shape
-// (capacity.CheckFolder), held by an account of the adapter (retired ones
+// set that an add would take, each exactly as its entry sets it: for each
+// entry of an adapter with a ConfigDirEnv, the value its own environment
+// (agent.Env alone: not the server's, not a passthrough, not a launch's)
+// gives that one variable, offered only when it is already a plain
+// absolute path (equal to its own cleaned form: no . or .. segment, no
+// doubled or trailing separator), never cleaned: what the person adds is
+// the folder the entry uses, spelt as it spells it. Left out when it is
+// not so, not an account folder's shape (capacity.CheckFolder), held by an account of the adapter (retired ones
 // too: the add refuses those, folder by folder as spelt) or refused by the
 // account folder's own check (capacityFacts.CheckAccountDir). No other
 // value of an entry's environment is read, and a value left out is said
@@ -163,11 +166,10 @@ func (s *Server) foundLogins(ctx context.Context, doc capacity.Accounts) map[str
 			if entry.Adapter != ad.ID {
 				continue
 			}
-			v := entry.Env[ad.ConfigDirEnv]
-			if v == "" {
+			folder := entry.Env[ad.ConfigDirEnv]
+			if folder == "" {
 				continue
 			}
-			folder := filepath.Clean(v)
 			key := [2]string{ad.ID, folder}
 			if i, ok := at[key]; ok {
 				if r := &cands[i].row; len(r.Entries) < maxFoundNames {
@@ -182,7 +184,7 @@ func (s *Server) foundLogins(ctx context.Context, doc capacity.Accounts) map[str
 			}
 			seen[key] = true
 			held := slices.ContainsFunc(doc.Accounts, func(a capacity.Account) bool { return a.Adapter == ad.ID && a.Folder == folder })
-			if held || !filepath.IsAbs(folder) || capacity.CheckFolder(folder) != nil {
+			if held || !filepath.IsAbs(folder) || filepath.Clean(folder) != folder || capacity.CheckFolder(folder) != nil {
 				continue
 			}
 			at[key] = len(cands)
