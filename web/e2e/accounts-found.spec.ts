@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FOUND_ADD, FOUND_BY_ONE, FOUND_BY_TWO, proposedLabel } from '../app/utils/foundLogins'
@@ -50,8 +50,8 @@ for (const size of [
 // The same walk against a real server of the test's own, whose one added entry, Claude work, sets Claude Code's login folder to a
 // folder the test made: the row is drawn from the server's own reply (its `found`, every key of it), one press adds it, the row is
 // gone and the login stands among the logins under the entry's name, and the launch dialog's Account choice for the plain Claude
-// Code entry offers it. Each run starts its own server and folder (a repeat meets nothing of the last), and ends the server before
-// its folders go.
+// Code entry offers it; launched on it, the agent's process gets the folder. Each run starts its own server and folder (a repeat
+// meets nothing of the last), and ends the server before its folders go.
 test("against a server of its own, Accounts shows the folder an entry sets from the server's reply, adds it in one press, and Launch offers it", async ({ browser }) => {
   test.setTimeout(test.info().timeout + 120_000)
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'conductor-e2e-found-login-')))
@@ -84,9 +84,20 @@ test("against a server of its own, Accounts shows the folder an entry sets from 
     await agent.click()
     await expect(agent).toHaveAttribute('aria-checked', 'true')
     await dialog.locator('[data-account-select]').click()
-    await expect(page.getByRole('option', { name: 'Claude work', exact: true })).toBeVisible()
-    await page.keyboard.press('Escape')
+    await page.getByRole('option', { name: 'Claude work', exact: true }).click()
     await expect(page.getByRole('listbox')).toHaveCount(0)
+    await expect(dialog.locator('[data-account-select]')).toContainText('Claude work')
+    // Launched on it, the agent's process gets that folder as its login folder: the stub notes its environment's in its transcript.
+    const answered = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/sessions')
+    await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
+    const answer = await answered
+    expect(answer.status(), 'the launch made a session').toBe(201)
+    const session = (await answer.json()) as { command?: string[] }
+    const at = session.command?.indexOf('--session-id') ?? -1
+    const thread = at >= 0 ? (session.command?.[at + 1] ?? '') : ''
+    expect(thread, "the agent's own session id").not.toBe('')
+    const transcript = join(own.home, '.stub-sessions', `${thread}.txt`)
+    await expect.poll(() => (existsSync(transcript) ? readFileSync(transcript, 'utf8') : ''), { timeout: 15_000 }).toContain(`env: CLAUDE_CONFIG_DIR=${login}\n`)
     // The page closes before its server stops, so that it calls no later server on that port (AGENTS.md).
     await page.context().close()
   } finally {
