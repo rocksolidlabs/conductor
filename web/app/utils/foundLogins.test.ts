@@ -34,8 +34,24 @@ describe('a found login folder', () => {
     expect(Array.from(proposedLabel({ folder: '/home/ada/logins/work', entries: [astral] }))).toHaveLength(LABEL_MAX)
   })
 
-  it('proposes a label another account holds as it is: the server refuses a folder held, never a label', () => {
-    // The add route checks the label's shape alone (capacity.checkLabel); two accounts may share one.
-    expect(proposedLabel({ folder: '/home/ada/logins/work-2', entries: ['Work'] })).toBe('Work')
+  it('numbers a label an account of the agent holds with the smallest number free', () => {
+    const f = { folder: '/home/ada/logins/work-2', entries: ['Work'] }
+    expect(proposedLabel(f, ['Home'])).toBe('Work')
+    // Taken once, then twice; a gap is filled first.
+    expect(proposedLabel(f, ['Work'])).toBe('Work 2')
+    expect(proposedLabel(f, ['Work', 'Work 2'])).toBe('Work 3')
+    expect(proposedLabel(f, ['Work', 'Work 3'])).toBe('Work 2')
+  })
+
+  it('cuts the name, never the number, of a numbered label at the bound', () => {
+    const name = 'w'.repeat(LABEL_MAX)
+    const f = { folder: '/home/ada/logins/work-2', entries: [name] }
+    expect(proposedLabel(f, [name])).toBe(`${'w'.repeat(LABEL_MAX - 2)} 2`)
+    expect(proposedLabel(f, [name, `${'w'.repeat(LABEL_MAX - 2)} 2`])).toBe(`${'w'.repeat(LABEL_MAX - 2)} 3`)
+    // Past nine the number is two digits, and the name one character shorter.
+    const nine = [name, ...Array.from({ length: 8 }, (_, i) => `${'w'.repeat(LABEL_MAX - 2)} ${i + 2}`)]
+    const tenth = proposedLabel(f, nine)
+    expect(tenth).toBe(`${'w'.repeat(LABEL_MAX - 3)} 10`)
+    expect(Array.from(tenth)).toHaveLength(LABEL_MAX)
   })
 })

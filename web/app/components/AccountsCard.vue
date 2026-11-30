@@ -89,9 +89,13 @@ async function addAccount() {
   }, `${label} added`)
 }
 
-// A login folder an entry of the agent sets, added in one press through the same add, under its first entry's name.
+// A login folder an entry of the agent sets, added in one press through the same add, under its first entry's name (numbered when
+// one of the agent's accounts, a retired one too, holds that label).
 async function addFound(adapter: string, f: FoundLogin) {
-  const label = proposedLabel(f)
+  const label = proposedLabel(
+    f,
+    accountsOf(adapter).map((a) => a.label),
+  )
   await run(() => store.add(adapter, label, f.folder), `${label} added`)
 }
 

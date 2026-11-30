@@ -35,9 +35,18 @@ export function foundByWords(f: FoundLogin): string {
 export const LABEL_MAX = 60
 
 /**
- * The label a found folder is added under: its first entry's name, cut to the label's bound. The server takes a label another
- * account holds (it refuses a folder held, never a label), so nothing is appended to it.
+ * The label a found folder is added under: its first entry's name, cut to the label's bound. When an account of the agent holds that
+ * label already (`taken`: every account of the adapter, retired ones too), the smallest free `<label> 2`, `<label> 3`, and so on,
+ * the name cut so that the number fits the bound: two logins of one label would be told apart by nothing in Launch's Account choice.
  */
-export function proposedLabel(f: FoundLogin): string {
-  return Array.from((f.entries[0] ?? '').trim()).slice(0, LABEL_MAX).join('').trim()
+export function proposedLabel(f: FoundLogin, taken: readonly string[] = []): string {
+  const name = Array.from((f.entries[0] ?? '').trim())
+  const cut = (n: number) => name.slice(0, n).join('').trim()
+  const held = new Set(taken.map((t) => t.trim()))
+  const label = cut(LABEL_MAX)
+  if (!held.has(label)) return label
+  for (let n = 2; ; n++) {
+    const numbered = `${cut(LABEL_MAX - ` ${n}`.length)} ${n}`
+    if (!held.has(numbered)) return numbered
+  }
 }

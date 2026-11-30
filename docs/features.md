@@ -2256,7 +2256,9 @@ What the item shipped, row by row (each row's issue says what it verified):
   login folder one of its entries sets in its own environment that no
   account holds yet, with the entries that set it ("Set by the agent
   Claude work"), and its Add account adds it as an account named after the
-  first entry, in one press; the entry keeps its own login (#1212).
+  first entry (with the smallest free number after it when an account of
+  the agent has that label), in one press; the entry keeps its own login
+  (#1212).
 - **PR-6 (#786)**: Brakeman reads the capacity view under its Capacity class
   and cites a reading as a `capacity:` ref, and proposes only what owner
   decision 11 allows.
