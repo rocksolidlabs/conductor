@@ -1861,6 +1861,9 @@ func (e *Engine) pump(r *run) {
 		return
 	}
 	r.ready()
+	// spent says a task failed here for its attempts spent: its change is
+	// committed on a commit of its own (commitSpent), once per pump.
+	spent := false
 	for i, t := range r.tasks {
 		if r.active >= maxActiveAttempts {
 			// An attempt that waits with its turn ended gives up its slot
@@ -1905,6 +1908,10 @@ func (e *Engine) pump(r *run) {
 			t.state, t.reason = ledger.TaskFailed, fmt.Sprintf("%d attempts made; retry it to allow one more", len(t.attempts)+t.prior)
 			r.markTask(t)
 			e.settleRun(r)
+			if !spent {
+				spent = true
+				e.commitSpent(r)
+			}
 			continue
 		}
 		ctx, cancel := context.WithCancel(r.ctx)
@@ -1919,6 +1926,28 @@ func (e *Engine) pump(r *run) {
 		r.note(session.ActivityStatus, "task %s: attempt %d reserved for %s", t.def.ID, a.n, m.def.Name)
 		go e.dispatch(ctx, r, a)
 	}
+}
+
+// commitSpent commits what the pump changed by itself when it failed a
+// task whose attempts are spent: the task's row, the run's outcome if that
+// settled it, and its run.finished (finishedEvent), so that no settlement
+// waits in memory for a commit that may never come. It is a transaction of
+// its own on a goroutine, counted among the run's starts, as the pump's
+// dispatches are: the pump's caller holds the run's transaction lock and
+// e.mu, which the commit takes once the caller has let them go; nothing
+// the pump's caller does waits for it. A change another commit wrote
+// first leaves it nothing to write. The caller holds e.mu, in pump.
+func (e *Engine) commitSpent(r *run) {
+	r.starts.Add(1)
+	hook := e.beforeSpentCommit
+	go func() {
+		defer r.starts.Done()
+		if hook != nil {
+			hook(r.id)
+		}
+		err := e.transact(context.Background(), r, func() tx { return tx{} }, nil)
+		e.afterTransact(r, err)
+	}()
 }
 
 // noteEndLater reports the run's end (OnEnd) once the caller has let go
