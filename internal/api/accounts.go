@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -133,11 +134,30 @@ type foundChecks struct {
 
 // folderLook is one look at a folder: whether it passed the account
 // folder's check, and what it is (os.Stat, links followed) for its
-// identity. done closes once both are set.
+// identity, or gone when it is plainly not there (fs.ErrNotExist): no
+// info and not gone is a folder whose identity cannot be told (a parent
+// that cannot be read, any other error). done closes once all are set.
 type folderLook struct {
 	done chan struct{}
 	pass bool
 	info os.FileInfo
+	gone bool
+}
+
+// identity answers what a listing's or an add's looks tell of dir: its
+// identity, or none when it is plainly not there (gone); told false when
+// it cannot be told (its look did not answer within the bound, or it
+// failed otherwise than by the folder not being there).
+func identity(looks map[string]*folderLook, dir string) (info os.FileInfo, told bool) {
+	l := looks[dir]
+	switch {
+	case l == nil:
+		return nil, false
+	case l.info != nil:
+		return l.info, true
+	default:
+		return nil, l.gone
+	}
 }
 
 // foundCandidate is a folder an entry sets, before its look.
@@ -165,12 +185,13 @@ type foundCandidate struct {
 // is said nowhere: no log line, no error. At most maxFoundFolders, in the
 // adapters' order and then the catalog's.
 //
-// An account's folder whose look does not answer within the bound, or
-// that cannot be looked at (gone, unreadable), excludes nothing by
-// identity. That is the safe side: a folder that is not there is no
-// directory a candidate could be; and one on a mount that does not
-// answer, a candidate that is the same directory is on that mount too,
-// so its own look does not answer and it is left out.
+// What cannot be told is not offered: when the identity of any folder of
+// an account of an adapter (active or retired) cannot be told within the
+// bound (its look does not answer, a parent cannot be read, any error but
+// its not being there), no found folder of that adapter is offered in
+// that listing, for any of them could be that directory under another
+// name. A folder that is plainly not there has no identity and excludes
+// nothing: no directory a candidate is could be it.
 func (s *Server) foundLogins(ctx context.Context, doc capacity.Accounts) map[string][]foundLogin {
 	var cands []foundCandidate
 	at := map[[2]string]int{} // adapter and value -> its candidate
@@ -235,16 +256,22 @@ func (s *Server) foundLogins(ctx context.Context, doc capacity.Accounts) map[str
 		info    os.FileInfo
 		i       int // its row in out[adapter]
 	}
+	untold := map[string]bool{} // adapters an account's folder of which cannot be told
+	for _, a := range doc.Accounts {
+		if _, told := identity(looks, a.Folder); adapters[a.Adapter] && !told {
+			untold[a.Adapter] = true
+		}
+	}
 	var rows []kept
 	n := 0
 	for _, c := range cands {
 		l := looks[c.row.Folder]
-		if l == nil || !l.pass || l.info == nil {
+		if untold[c.adapter] || l == nil || !l.pass || l.info == nil {
 			continue
 		}
 		same := func(folder string) bool {
-			o := looks[folder]
-			return o != nil && o.info != nil && os.SameFile(o.info, l.info)
+			o, _ := identity(looks, folder)
+			return o != nil && os.SameFile(o, l.info)
 		}
 		if slices.ContainsFunc(doc.Accounts, func(a capacity.Account) bool { return a.Adapter == c.adapter && same(a.Folder) }) {
 			continue
@@ -315,7 +342,7 @@ func (s *Server) lookAt(ctx context.Context, dirs []string) map[string]*folderLo
 			}
 			f.mu.Lock()
 			delete(f.under, dir)
-			l.pass, l.info = pass, info
+			l.pass, l.info, l.gone = pass, info, errors.Is(err, fs.ErrNotExist)
 			f.mu.Unlock()
 			close(l.done)
 		})

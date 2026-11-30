@@ -540,3 +540,96 @@ func TestAccountsFoundSendsTheFolderAsListed(t *testing.T) {
 		t.Fatalf("after the add: %q", got)
 	}
 }
+
+// accountOn adds an account of adapter on folder through the route: its id.
+func accountOn(t *testing.T, e *testEnv, adapter, label, folder string) string {
+	t.Helper()
+	out := e.expect(t, "POST", "/api/accounts", map[string]any{"adapter": adapter, "label": label, "folder": folder, "expectedRev": accountsRev(t, e)}, http.StatusCreated, "")
+	return out["account"].(map[string]any)["id"].(string)
+}
+
+// unreadable takes every permission from dir until the test's end, and
+// skips the test when the user it runs as is not bound by them (root).
+func unreadable(t *testing.T, dir string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("the test runs as root, whom a folder's permissions do not bind: an unreadable folder cannot be made")
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+}
+
+// What cannot be told is not offered: an account's folder is a link whose
+// parent is then made unreadable, so its identity cannot be had; the
+// directory it leads to, set plainly by an entry, is not offered, nor is
+// any other found folder of that adapter; another adapter's are.
+func TestAccountsFoundOffersNothingOfAnAdapterAnAccountOfWhichCannotBeTold(t *testing.T) {
+	base := realRoot(t, t.TempDir())
+	login, pointers, other := filepath.Join(base, "logins", "work"), filepath.Join(base, "pointers"), filepath.Join(base, "other")
+	for _, d := range []string{login, pointers, other} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(pointers, "work")
+	if err := os.Symlink(login, link); err != nil {
+		t.Fatal(err)
+	}
+	extra := append(claudeEntries(login, other), catalog.Agent{ID: "codex-other", Name: "Codex other", Adapter: "codex", Command: []string{"/bin/cat"}, Env: map[string]string{"CODEX_HOME": other}})
+	e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), extra)
+	accountOn(t, e, "claude", "Work", link)
+	unreadable(t, pointers)
+	list := e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, "")
+	if got := foundOf(t, list, "claude"); got != nil {
+		t.Errorf("Claude Code's found folders with an account's folder that cannot be told: %q, want none", got)
+	}
+	if got := foundOf(t, list, "codex"); !slices.Equal(got, []string{other + " Codex other"}) {
+		t.Errorf("Codex's found folders: %q", got)
+	}
+}
+
+// An account's folder whose look does not answer within the bound (held
+// at the seam): no found folder of that adapter is offered; let go, they
+// are. The held look is let go before the server's end.
+func TestAccountsFoundOffersNothingOfAnAdapterAnAccountOfWhichDoesNotAnswer(t *testing.T) {
+	dirs := folders(t, 2)
+	account, found := dirs[0], dirs[1]
+	seam := newLookSeam(account)
+	e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), claudeEntries(found), withFoundCheck(seam.start), withFoundJoin(seam.join))
+	released := sync.OnceFunc(func() { close(seam.release) })
+	t.Cleanup(released)
+	accountOn(t, e, "claude", "Work", account)
+	if got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude"); got != nil {
+		t.Errorf("with the account's folder's look held: %q, want none", got)
+	}
+	<-seam.reached
+	released()
+	want := []string{found + " Claude 0"}
+	for end := time.Now().Add(30 * time.Second); ; {
+		got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude")
+		if slices.Equal(got, want) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("once the look answered: %q, want %q", got, want)
+		}
+	}
+}
+
+// A folder that is plainly not there has no identity and excludes
+// nothing: an account whose folder was removed leaves the found folders
+// offered.
+func TestAccountsFoundAnAccountsFolderNotThereExcludesNothing(t *testing.T) {
+	dirs := folders(t, 2)
+	gone, found := dirs[0], dirs[1]
+	e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), claudeEntries(found))
+	accountOn(t, e, "claude", "Gone", gone)
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	if got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude"); !slices.Equal(got, []string{found + " Claude 0"}) {
+		t.Errorf("with an account's folder gone: %q", got)
+	}
+}
