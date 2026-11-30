@@ -5408,10 +5408,14 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   ended sessions" by the welcome's rule. The header counts the rows,
   folded it shows a mark for each, the fold stays the person's, and the
   rail's +N counts them. The records are read again on a start, an end,
-  a session leaving the list, a token change and a record forgotten, one
-  read in flight, each given up after 20 s; a read that fails, or a
-  history that is off, adds nothing (`sidebar.test.ts`,
-  `endedSessions.test.ts`, `ended-sessions.spec.ts`).
+  a session leaving the list, the app's stream of events connecting
+  again, a token change and a record forgotten (from its page or after
+  it was left). One request is open at a time, aborted after 20 s; a read
+  that fails keeps what the last answer showed and is asked again after
+  1 s, doubling to 30 s, while a place shows the list; a server that
+  keeps no history adds nothing and is not asked again (`sidebar.test.ts`,
+  `endedSessions.test.ts`, `useEndedSessions.test.ts`,
+  `useSessionRecord.test.ts`, `ended-sessions.spec.ts`).
 - **Sections fold from their headers** (3c, S1), remembered per browser in
   `conductor.sidebar.folds`; a folded header keeps its count and up to six
   status squares; Exited starts folded; Needs you opens again by itself for a

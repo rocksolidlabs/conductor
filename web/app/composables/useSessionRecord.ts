@@ -167,13 +167,13 @@ export function useSessionRecord(id: Ref<string>) {
     forgetting.value = true
     try {
       await history.forgetRecord(r.id)
+      // Deleted: the start screen's list and the sidebar's Exited no longer offer it, whether or not this page is still there (#1213).
+      void endedSessionsChanged()
       if (!holds(t)) return
       // Forgotten: a read asked before this (a failed resume's, the token's) is applied no more.
       moveOn()
       forgetOpen.value = false
       forgotten.value = true
-      // The start screen's list and the sidebar's Exited no longer offer it (#1213).
-      void endedSessionsChanged()
       reply.value = null
       availability.value = null
       toast.add({ title: 'Record forgotten', description: `${r.name || r.id}'s record is deleted from this server.`, icon: 'i-lucide-trash-2', color: 'neutral' })
