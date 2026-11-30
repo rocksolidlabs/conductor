@@ -115,6 +115,46 @@ func (r *askRig) try(t *testing.T) {
 	r.tried(t, n)
 }
 
+// maxTypingTries bounds the tries typedOnce lets go.
+const maxTypingTries = 20
+
+// typedOnce lets tries go, one at a time, until the member's line is typed
+// into p, and returns what p was written up to and including its Enter
+// (writes already there first: a person's keys). A try that meets the box
+// before the session's screen reading has the frame the test drew (that
+// reading is fed on the session's own goroutine, after the terminal's
+// lines the test waits on) is refused there and waits for its next step:
+// so each try is stepped and seen to end, refused (the next one waits for
+// its step) or typed, each within the code's own caps (the readiness
+// wait's readyCap, a try's poll), never one step and a wait on the clock.
+func (r *askRig) typedOnce(t *testing.T, p *sessiontest.FakeProc) string {
+	t.Helper()
+	var got string
+	typed := func() bool {
+		for {
+			select {
+			case b := <-p.Input:
+				got += string(b)
+				continue
+			default:
+			}
+			return strings.Contains(got, "\r")
+		}
+	}
+	for i := 0; i < maxTypingTries; i++ {
+		n := r.parked.Load()
+		r.step(t)
+		if !boxUntil(readyCap+10*time.Second, func() bool { return typed() || r.parked.Load() >= n+1 }) {
+			t.Fatalf("try %d neither typed nor ended at the box (written %q)", n, got)
+		}
+		if typed() {
+			return got[:strings.Index(got, "\r")+1]
+		}
+	}
+	t.Fatalf("not typed in %d tries (written %q)", maxTypingTries, got)
+	return ""
+}
+
 // at sets the rig's clock to d after the last key a person typed into l.
 func (r *askRig) at(l *session.Local, d time.Duration) {
 	r.clock.Store(l.PersonKeyAt().Add(d).UnixNano())
@@ -212,8 +252,7 @@ func TestAMemberWhoseBoxHoldsAWordAsksOnceItsTerminalIsQuiet(t *testing.T) {
 
 	keys(t, l, r.sub, "\x15")
 	drawn(t, p, l, claudeBox(placeholder, 3, true), "Try")
-	r.step(t)
-	if got := waitTyped(t, p, 10*time.Second); !strings.HasPrefix(got, "\x15") || strings.Contains(got, "pear") || !strings.Contains(got, "Plan it.") {
+	if got := r.typedOnce(t, p); !strings.HasPrefix(got, "\x15") || strings.Contains(got, "pear") || !strings.Contains(got, "Plan it.") {
 		t.Fatalf("typed %q", got)
 	}
 	waitLogged(t, r.e, run, "typed lead's prompt", 1, 10*time.Second)
@@ -258,11 +297,10 @@ func TestAWordSentWithinTheQuietPeriodIsNeverAsked(t *testing.T) {
 	keys(t, l, r.sub, "\r")
 	drawn(t, p, l, claudeBox("", 3, false), "shortcuts")
 	r.at(l, inQuiet)
-	r.step(t)
 	if got := waitTyped(t, p, 10*time.Second); got != "pear\r" {
 		t.Fatalf("the person's keys: %q", got)
 	}
-	if got := waitTyped(t, p, 10*time.Second); !strings.Contains(got, "Plan it.") || strings.Contains(got, "pear") {
+	if got := r.typedOnce(t, p); !strings.Contains(got, "Plan it.") || strings.Contains(got, "pear") {
 		t.Fatalf("typed %q", got)
 	}
 	waitLogged(t, r.e, run, "typed lead's prompt", 1, 10*time.Second)
@@ -355,8 +393,7 @@ func TestAMemberAtAScreenNotItsPromptDoesNotAsk(t *testing.T) {
 	}
 	noAsk(t, l, "a screen not its prompt")
 	drawn(t, p, l, claudeBox(placeholder, 3, true), "Try")
-	r.step(t)
-	if got := waitTyped(t, p, 10*time.Second); !strings.Contains(got, "Plan it.") {
+	if got := r.typedOnce(t, p); !strings.Contains(got, "Plan it.") {
 		t.Fatalf("typed %q", got)
 	}
 }
