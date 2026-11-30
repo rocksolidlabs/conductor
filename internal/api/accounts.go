@@ -1,10 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -73,6 +76,118 @@ type accountsAdapter struct {
 	Name    string          `json:"name"`
 	Default string          `json:"default"`
 	Reading *accountReading `json:"reading,omitempty"`
+	Found   []foundLogin    `json:"found,omitempty"`
+}
+
+// foundLogin is a login folder a catalog entry of the adapter sets in its
+// own environment, as the adapter's ConfigDirEnv, that no account holds
+// yet and that an add would take: the folder, cleaned, and the names of
+// the entries that set it (at most maxFoundNames, then how many more).
+// The page offers it to be added through the add route, as any add is.
+type foundLogin struct {
+	Folder  string   `json:"folder"`
+	Entries []string `json:"entries"`
+	More    int      `json:"more,omitempty"`
+}
+
+// The found folders' bounds: folders in the whole reply, and entry names a
+// folder. A name is the catalog's (at most 60 characters), a folder an
+// account's (capacity.MaxFolder bytes); the reply stays inside
+// maxAccountsReply, whatever the document beside them holds.
+const (
+	maxFoundFolders = 32
+	maxFoundNames   = 8
+)
+
+// foundLogins answers, by adapter, the login folders the catalog's entries
+// set that an add would take: for each entry of an adapter with a
+// ConfigDirEnv, the value its own environment (agent.Env alone: not the
+// server's, not a passthrough, not a launch's) gives that one variable,
+// cleaned; left out when it is not absolute, not an account folder's shape
+// (capacity.CheckFolder), held by an account of the adapter (retired ones
+// too: the add refuses those, folder by folder as spelt) or refused by the
+// account folder's own check (capacityFacts.CheckAccountDir). No other
+// value of an entry's environment is read, and a value left out is said
+// nowhere: no log line, no error. At most maxFoundFolders, in the
+// adapters' order and then the catalog's.
+func (s *Server) foundLogins(doc capacity.Accounts) map[string][]foundLogin {
+	facts := capacityFacts{data: s.store.Dir()}
+	entries := s.Catalog().List()
+	out := map[string][]foundLogin{}
+	n := 0
+	for _, ad := range agents.All() {
+		if ad.ConfigDirEnv == "" {
+			continue
+		}
+		var rows []foundLogin
+		at := map[string]int{} // folder -> its row
+		refused := map[string]bool{}
+		for _, entry := range entries {
+			if entry.Adapter != ad.ID {
+				continue
+			}
+			v := entry.Env[ad.ConfigDirEnv]
+			if v == "" {
+				continue
+			}
+			folder := filepath.Clean(v)
+			if i, ok := at[folder]; ok {
+				if len(rows[i].Entries) < maxFoundNames {
+					rows[i].Entries = append(rows[i].Entries, entry.Name)
+				} else {
+					rows[i].More++
+				}
+				continue
+			}
+			if refused[folder] || n >= maxFoundFolders {
+				continue
+			}
+			held := slices.ContainsFunc(doc.Accounts, func(a capacity.Account) bool { return a.Adapter == ad.ID && a.Folder == folder })
+			if held || !filepath.IsAbs(folder) || capacity.CheckFolder(folder) != nil || facts.CheckAccountDir(folder) != nil {
+				refused[folder] = true
+				continue
+			}
+			at[folder] = len(rows)
+			rows = append(rows, foundLogin{Folder: folder, Entries: []string{entry.Name}})
+			n++
+		}
+		if len(rows) > 0 {
+			out[ad.ID] = rows
+		}
+	}
+	return out
+}
+
+// fitFound gives each adapter of out the found folders of found, in order,
+// while the reply stays inside bound: a folder that would pass it, and
+// every one after it, is left out.
+func fitFound(out *accountsReply, found map[string][]foundLogin, bound int) {
+	// Measured as writeCapacityJSON encodes: the reply without them, then
+	// each folder's own encoding and what holds it (`,"found":[` and `]`
+	// for an adapter's first, a comma for the next).
+	size := func(v any) int {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if enc.Encode(v) != nil {
+			return bound + 1
+		}
+		return buf.Len() - 1 // the encoder's newline, once a reply's
+	}
+	total := size(out) + 1
+	for i := range out.Adapters {
+		for j, f := range found[out.Adapters[i].Adapter] {
+			cost := size(f) + 1
+			if j == 0 {
+				cost = size(f) + len(`,"found":[]`)
+			}
+			if total+cost > bound {
+				return
+			}
+			total += cost
+			out.Adapters[i].Found = append(out.Adapters[i].Found, f)
+		}
+	}
 }
 
 // listedAccount is an account with its last reading.
@@ -115,6 +230,12 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	owned, why := d.ownership()
 	out := accountsReply{Owner: owned, Why: ownerWhy(why), Rev: doc.Rev, Accounts: []listedAccount{}, Adapters: []accountsAdapter{}}
+	// The folders the entries set, offered only where an add is: a server
+	// that does not own the accounts lists none.
+	var found map[string][]foundLogin
+	if owned {
+		found = s.foundLogins(doc)
+	}
 	d.mu.Lock()
 	reading := func(key string) *accountReading {
 		if r, ok := d.lastRead[key]; ok {
@@ -131,6 +252,7 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.mu.Unlock()
+	fitFound(&out, found, maxAccountsReply)
 	writeCapacityJSON(w, http.StatusOK, out, maxAccountsReply)
 }
 

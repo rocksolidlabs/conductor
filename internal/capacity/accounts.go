@@ -211,6 +211,11 @@ func checkLabel(l string) error {
 	return nil
 }
 
+// CheckFolder is the shape an account's folder is held to at an add, what
+// Validate checks of it without Facts: at most MaxFolder bytes of UTF-8
+// with no control character, absolute and clean.
+func CheckFolder(p string) error { return checkFolder(p) }
+
 func checkFolder(p string) error {
 	switch {
 	case len(p) > MaxFolder:
