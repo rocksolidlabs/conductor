@@ -376,6 +376,41 @@ describe('RunStore', () => {
     answers[0]!([run({ id: 'x', state: 'running' }), run({ id: 'y' })])
     await older
     expect(store.runs.get('x')?.state).toBe('stopped')
+    // Nor puts back a run the newer list left out.
+    expect([...store.runs.keys()]).toEqual(['x'])
+  })
+
+  // #1206's third review: the last list read applied is a floor for every run, held or not.
+  it('lets no read asked before the last list read applied change the store: no run back, no mark, no timer', async () => {
+    vi.useFakeTimers()
+    let page!: (r: RunInfo) => void
+    const lists: Array<{ resolve: (l: RunInfo[]) => void; reject: (e: Error) => void }> = []
+    const r = reader({
+      get: (id) => { r.gets.push(id); return new Promise<RunInfo>((res) => (page = res)) },
+      list: () => { r.lists++; return new Promise<RunInfo[]>((resolve, reject) => lists.push({ resolve, reject })) },
+    })
+    const store = new RunStore(r, () => {})
+    // A page's read of a run the store does not hold.
+    const asked = store.read('gone')
+    // A scheduled list read for many runs, that one among them.
+    const named = ['gone', ...Array.from({ length: RUN_EVENT_LIST_AT }, (_, i) => `r${i}`)]
+    for (const id of named) store.schedule(id)
+    await vi.advanceTimersByTimeAsync(RUN_EVENT_WINDOW_MS)
+    // A newer list read, which answers first, with no runs.
+    const newer = store.readAll()
+    expect(lists).toHaveLength(2)
+    lists[1]!.resolve([])
+    await newer
+    // The scheduled one fails; the page's read answers last, with the run.
+    lists[0]!.reject(new Error('down'))
+    await vi.advanceTimersByTimeAsync(0)
+    page(run({ id: 'gone' }))
+    expect((await asked)?.id).toBe('gone') // the page still gets its answer
+    expect(store.runs.has('gone')).toBe(false)
+    for (const id of named) expect(store.readFailed(id), id).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect([r.gets.length, r.lists]).toEqual([1, 2])
   })
 
   it('judges the runs named in a window by their rows while the list read failed, until the list answers', async () => {

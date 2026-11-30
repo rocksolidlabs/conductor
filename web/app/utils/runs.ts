@@ -117,7 +117,7 @@ export class RunStore {
   private retries = new Map<string, { timer: ReturnType<typeof setTimeout>; delay: number }>()
   /** The chain of list reads again after a list read failed: the ticket of that read, the timer of the next and the wait before it. */
   private listRetry: { ticket: number; timer: ReturnType<typeof setTimeout>; delay: number } | undefined
-  /** The ticket of the last list read applied. */
+  /** The ticket of the last list read applied: no read asked before it, of one run or of the list, changes the store (take). */
   private listApplied = 0
   private readonly timings: RunStoreTimings
 
@@ -153,8 +153,13 @@ export class RunStore {
     if (this.runs.delete(id)) this.changed()
   }
 
-  /** Takes every run as a list read with `ticket` gave them: a run missing from it was forgotten, unless a later read of it was applied first. */
+  /**
+   * Takes every run as a list read with `ticket` gave them: a run missing from it was forgotten, unless a later read of it was applied
+   * first. A list read asked before the last one applied changes nothing; this one's ticket is then the floor of every run's reads.
+   */
   applyList(list: readonly RunInfo[], ticket: number): void {
+    if (ticket < this.floor || ticket < this.listApplied) return
+    this.listApplied = ticket
     const seen = new Set<string>()
     for (const r of list) {
       seen.add(r.id)
@@ -249,7 +254,7 @@ export class RunStore {
 
   /** Marks `id`'s read with `ticket` as failed, unless a later answer of it, a later failure, or a clear came first; true when marked. */
   private markFailed(id: string, ticket: number): boolean {
-    if (ticket < this.floor || (this.applied.get(id) ?? 0) > ticket || (this.failed.get(id) ?? 0) > ticket) return false
+    if (ticket < this.floor || ticket < this.listApplied || (this.applied.get(id) ?? 0) > ticket || (this.failed.get(id) ?? 0) > ticket) return false
     const fresh = !this.failed.has(id)
     this.failed.set(id, ticket)
     if (fresh) this.changed()
@@ -309,7 +314,7 @@ export class RunStore {
 
   /** Marks `id` as answered by `ticket`, unless a later ticket was applied to it; an answer ends its chain of reads again. */
   private take(id: string, ticket: number): boolean {
-    if (ticket < this.floor || (this.applied.get(id) ?? 0) > ticket) return false
+    if (ticket < this.floor || ticket < this.listApplied || (this.applied.get(id) ?? 0) > ticket) return false
     this.applied.set(id, ticket)
     // An answer asked after the failed read ends the chain; one asked before it says nothing of what came since.
     if ((this.failed.get(id) ?? 0) < ticket) {
