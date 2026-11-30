@@ -2252,7 +2252,11 @@ What the item shipped, row by row (each row's issue says what it verified):
   account's folder.
 - **PR-5 (#785), PR-5b (#872)**: Settings' Accounts, the capacity panel and
   the session launch dialog; an entry that keeps its own login is said so,
-  and offered no account.
+  and offered no account. Under each agent, Settings' Accounts lists every
+  login folder one of its entries sets in its own environment that no
+  account holds yet, with the entries that set it ("Set by the agent
+  Claude work"), and its Add account adds it as an account named after the
+  first entry, in one press; the entry keeps its own login (#1212).
 - **PR-6 (#786)**: Brakeman reads the capacity view under its Capacity class
   and cites a reading as a `capacity:` ref, and proposes only what owner
   decision 11 allows.

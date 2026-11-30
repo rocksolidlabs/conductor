@@ -1,4 +1,5 @@
 import { realAfter, withDeadline, type After } from '../utils/capacity'
+import type { FoundLogin } from '../utils/foundLogins'
 import { ApiError } from './useApi'
 
 /** A request's deadline: the accounts are a small file the server answers from at once, so this only bounds a hang. */
@@ -18,12 +19,16 @@ export interface Account {
   reading?: { agent: string; state: string; readAt: string }
 }
 
-/** An adapter that moves its login folder, with its default account (`default` for the agent's own login) and that login's last reading. */
+/**
+ * An adapter that moves its login folder, with its default account (`default` for the agent's own login), that login's last reading,
+ * and, on the server that owns the accounts, the login folders its entries set that no account holds yet (`found`).
+ */
 export interface AccountsAdapter {
   adapter: string
   name: string
   default: string
   reading?: { agent: string; state: string; readAt: string }
+  found?: FoundLogin[]
 }
 
 /** `GET /api/accounts` (docs/protocol.md, Capacity). */
