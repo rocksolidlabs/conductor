@@ -97,8 +97,8 @@ type Account struct {
 }
 
 // Facts answers what internal/capacity cannot know itself. internal/api
-// implements it. Store calls it under the accounts' lock, so it must not
-// call the Store.
+// implements it. Store calls it under the accounts' lock (SameDirectory
+// outside it), so it must not call the Store.
 type Facts interface {
 	// ConfigDirEnv answers the environment variable the adapter's login
 	// folder is moved with ("" for an adapter that has none); ok false
@@ -108,6 +108,13 @@ type Facts interface {
 	// folder is checked: a directory the server's user owns. The path is
 	// absolute, clean and bounded already.
 	CheckAccountDir(dir string) error
+	// SameDirectory answers which of others is the same directory as
+	// folder by the file system's own identity (links followed): its
+	// index, or -1 for none. A folder plainly not there is no directory.
+	// An error when that cannot be told within the server's bound (a
+	// folder that does not answer, one that cannot be looked at for any
+	// reason but its not being there).
+	SameDirectory(folder string, others []string) (int, error)
 	// Bound names, in words, what the server lists bound to the account
 	// a, by its id or by its folder: a session, an engine run, a ledger
 	// run running or interrupted. None is nil. Reservations are counted by
@@ -477,9 +484,21 @@ func find(d *Accounts, id string) (int, error) {
 	return i, nil
 }
 
+// UntoldWords is an add's refusal when whether an account of the adapter
+// holds its folder, under another name, could not be told in time.
+const UntoldWords = "could not tell whether an account of %s has this folder already: try again"
+
 // Add adds an account under an id the server mints, never one the
-// document holds or has removed, and never taken from the label.
+// document holds or has removed, and never taken from the label. A folder
+// an account of the adapter (a retired one too) holds is refused: by its
+// spelling first, then by the file system's identity (Facts.SameDirectory,
+// asked outside the lock against the document at expectedRev, which the
+// write then names: a document changed meanwhile is refused stale_rev),
+// in the same words; one whose identity cannot be told is refused too.
 func (s *Store) Add(f Facts, adapter, label, folder string, expectedRev int64) (Account, int64, error) {
+	if err := s.sameDirectory(f, adapter, folder, expectedRev); err != nil {
+		return Account{}, 0, err
+	}
 	var out Account
 	d, err := s.update(expectedRev, func(d *Accounts) error {
 		if len(d.Accounts) >= MaxAccounts {
@@ -506,6 +525,43 @@ func (s *Store) Add(f Facts, adapter, label, folder string, expectedRev int64) (
 		return Account{}, 0, err
 	}
 	return out, d.Rev, nil
+}
+
+// sameDirectory refuses an add of folder when it is the same directory as
+// an account's folder of adapter in the document at expectedRev, or when
+// that cannot be told. It leaves to the write every refusal it can make
+// itself: a stale rev, a folder not in an account folder's shape, one an
+// account holds as spelt.
+func (s *Store) sameDirectory(f Facts, adapter, folder string, expectedRev int64) error {
+	d, err := s.Accounts()
+	if err != nil || d.Rev != expectedRev || checkFolder(folder) != nil {
+		return nil
+	}
+	var others []Account
+	for _, o := range d.Accounts {
+		if o.Adapter != adapter {
+			continue
+		}
+		if o.Folder == folder {
+			return nil
+		}
+		others = append(others, o)
+	}
+	if len(others) == 0 {
+		return nil
+	}
+	folders := make([]string, len(others))
+	for i, o := range others {
+		folders[i] = o.Folder
+	}
+	i, err := f.SameDirectory(folder, folders)
+	switch {
+	case err != nil:
+		return invalid("folder", UntoldWords, adapter)
+	case i >= 0 && i < len(others):
+		return invalid("folder", "the account %q of %s has this folder already", others[i].Label, adapter)
+	}
+	return nil
 }
 
 // mintTries bounds the draws of an id; each is 60 random bits, so a

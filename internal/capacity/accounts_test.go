@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -624,5 +625,72 @@ func TestHoldOfHoldsWhatItsPickNames(t *testing.T) {
 		if rev, err = s.Remove(f, id, rev); err != nil {
 			t.Fatalf("remove %s once released: %v", id, err)
 		}
+	}
+}
+
+// An add knows a directory by its identity: a folder Facts finds to be the
+// same directory as an account's of the adapter (a retired one's too) is
+// refused in the words of a folder held as spelt; one whose identity Facts
+// cannot tell is refused in UntoldWords; another adapter's account's
+// folder is never asked about; the spelling is still checked first, with
+// no question asked.
+func TestAddRefusesTheSameDirectoryByIdentity(t *testing.T) {
+	f := newFacts()
+	s := openAt(t, t.TempDir(), Options{Now: clockAt(t0)})
+	work, rev, err := s.Add(f, "claude", "Work", "/home/u/work", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, rev, err := s.Add(f, "claude", "Old", "/home/u/old", rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rev, err = s.Retire(old.ID, rev); err != nil {
+		t.Fatal(err)
+	}
+	if _, rev, err = s.Add(f, "codex", "Home", "/home/u/codex", rev); err != nil {
+		t.Fatal(err)
+	}
+	alias := map[string]string{"/home/u/link-work": "/home/u/work", "/home/u/link-old": "/home/u/old"}
+	f.same = func(folder string, others []string) (int, error) {
+		if folder == "/home/u/untold" {
+			return -1, errors.New("no answer")
+		}
+		for i, o := range others {
+			if alias[folder] == o {
+				return i, nil
+			}
+		}
+		return -1, nil
+	}
+	for folder, label := range map[string]string{"/home/u/link-work": work.Label, "/home/u/link-old": old.Label} {
+		_, _, err := s.Add(f, "claude", "Again", folder, rev)
+		var e *Error
+		if !errors.As(err, &e) || e.Code != CodeInvalidAccount || e.Field != "folder" || e.Words != fmt.Sprintf("the account %q of claude has this folder already", label) {
+			t.Errorf("an add of %s, the folder of %s by another name: %v", folder, label, err)
+		}
+	}
+	_, _, err = s.Add(f, "claude", "Untold", "/home/u/untold", rev)
+	if e := (*Error)(nil); !errors.As(err, &e) || e.Field != "folder" || e.Words != fmt.Sprintf(UntoldWords, "claude") {
+		t.Errorf("an add whose identity cannot be told: %v", err)
+	}
+	f.mu.Lock()
+	for _, q := range f.asked {
+		if slices.Contains(q[1:], "/home/u/codex") {
+			t.Errorf("Claude Code's add asked about Codex's folder: %q", q)
+		}
+	}
+	f.asked = nil
+	f.mu.Unlock()
+	if _, _, err := s.Add(f, "claude", "Same", "/home/u/work", rev); code(err) != CodeInvalidAccount {
+		t.Errorf("the same spelling added: %v", err)
+	}
+	f.mu.Lock()
+	if len(f.asked) != 0 {
+		t.Errorf("the same spelling asked SameDirectory: %q", f.asked)
+	}
+	f.mu.Unlock()
+	if _, _, err := s.Add(f, "claude", "New", "/home/u/new", rev); err != nil {
+		t.Errorf("another directory refused: %v", err)
 	}
 }

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FOUND_ADD, FOUND_BY_ONE, FOUND_BY_TWO, proposedLabel } from '../app/utils/foundLogins'
@@ -6,6 +7,7 @@ import { FOUND_ENTRIES, FOUND_FOLDER, STUB_REV, serveAccounts } from './accounts
 import { firstDraw } from './decisions-helpers'
 import { dayPage, expect, test } from './fixtures'
 import { ownServer, type OwnServer } from './own-server'
+import { serverBinary } from './server'
 
 // Settings, Accounts (issue 1212): a login folder an agent's entries set, not an account yet, shown under the agent with the entries
 // that set it, and added in one press through the accounts' own add, under the first entry's name. The accounts are the stub's
@@ -50,8 +52,9 @@ for (const size of [
 // The same walk against a real server of the test's own, whose one added entry, Claude work, sets Claude Code's login folder to a
 // folder the test made: the row is drawn from the server's own reply (its `found`, every key of it), one press adds it, the row is
 // gone and the login stands among the logins under the entry's name, and the launch dialog's Account choice for the plain Claude
-// Code entry offers it; launched on it, the agent's process gets the folder. Each run starts its own server and folder (a repeat
-// meets nothing of the last), and ends the server before its folders go.
+// Code entry offers it; launched on it, the agent's process gets the folder; a link to the folder, typed into the form or sent by
+// the command line, is refused while the account is active and once it is retired. Each run starts its own server and folder (a
+// repeat meets nothing of the last), and ends the server before its folders go.
 test("against a server of its own, Accounts shows the folder an entry sets from the server's reply, adds it in one press, and Launch offers it", async ({ browser }) => {
   test.setTimeout(test.info().timeout + 120_000)
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'conductor-e2e-found-login-')))
@@ -98,6 +101,37 @@ test("against a server of its own, Accounts shows the folder an entry sets from 
     expect(thread, "the agent's own session id").not.toBe('')
     const transcript = join(own.home, '.stub-sessions', `${thread}.txt`)
     await expect.poll(() => (existsSync(transcript) ? readFileSync(transcript, 'utf8') : ''), { timeout: 15_000 }).toContain(`env: CLAUDE_CONFIG_DIR=${login}\n`)
+    // The same directory by another name, a link to it, is refused by the add, whoever sends it: typed into the form and sent by the
+    // command line, while the account is active and once it is retired.
+    const alias = join(root, 'alias')
+    symlinkSync(login, alias)
+    const held = 'the account "Claude work" of claude has this folder already'
+    const id = (await api.ok<{ accounts: Array<{ id: string }> }>('GET', '/api/accounts')).accounts[0]!.id
+    for (const state of ['active', 'retired'] as const) {
+      if (state === 'retired') {
+        const { rev } = await api.ok<{ rev: number }>('GET', '/api/accounts')
+        await api.ok('POST', `/api/accounts/${id}/retire`, { expectedRev: rev })
+      }
+      await page.goto('/settings')
+      const form = page.locator('[data-account-add]')
+      await firstDraw(form)
+      await form.scrollIntoViewIfNeeded()
+      await form.locator('[data-account-add-label]').fill('Alias')
+      const folderInput = form.locator('[data-account-add-folder] input[role="combobox"]')
+      await folderInput.fill(alias)
+      await folderInput.press('Escape')
+      await expect(folderInput).toHaveValue(alias)
+      await form.locator('[data-account-add-submit]').click()
+      await expect(page.locator('[data-accounts-error]'), `the form, the account ${state}`).toHaveText(held)
+      const cli = spawnSync(serverBinary(), ['accounts', 'add', '--server', own.started.baseURL, '--agent', 'claude', '--label', 'Alias', '--folder', alias], {
+        encoding: 'utf8',
+        env: { ...process.env, CONDUCTOR_WORKBENCH_TOKEN: own.started.token },
+        timeout: 30_000,
+      })
+      expect(cli.status, `the command line, the account ${state}: ${cli.stderr}`).not.toBe(0)
+      expect(cli.stderr, `the command line, the account ${state}`).toContain(held)
+    }
+    expect((await api.ok<{ accounts: unknown[] }>('GET', '/api/accounts')).accounts).toHaveLength(1)
     // The page closes before its server stops, so that it calls no later server on that port (AGENTS.md).
     await page.context().close()
   } finally {

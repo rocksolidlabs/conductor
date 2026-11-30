@@ -37,6 +37,20 @@ type capacityFacts struct {
 	seam  func()
 	data  string // the server's data directory, which no account's folder overlaps
 	bound func(a capacity.Account) []string
+	// same is SameDirectory's answer (Server.sameDirectory, under the add's
+	// request); nil tells nothing, and an add asked without it is refused.
+	same func(folder string, others []string) (int, error)
+}
+
+// errUntold is SameDirectory's answer when it cannot tell.
+var errUntold = errors.New("the folders' identity could not be told in time")
+
+// SameDirectory is the add's look at the folders (Server.sameDirectory).
+func (f capacityFacts) SameDirectory(folder string, others []string) (int, error) {
+	if f.same == nil {
+		return -1, errUntold
+	}
+	return f.same(folder, others)
 }
 
 func (capacityFacts) ConfigDirEnv(adapter string) (string, bool) {
@@ -377,6 +391,36 @@ func (s *Server) lookAt(ctx context.Context, dirs []string) map[string]*folderLo
 	return out
 }
 
+// sameDirectory answers which of others is the same directory as folder,
+// by the file system's identity, for an add (capacity.Facts): the looks
+// are the listing's (lookAt: shared with any under way, under the same one
+// bound for all of them). A folder plainly not there is no directory; one
+// whose identity cannot be told within the bound, the new folder's or an
+// account's, is errUntold, and the add is refused.
+func (s *Server) sameDirectory(ctx context.Context, folder string, others []string) (int, error) {
+	dirs := []string{folder}
+	for _, o := range others {
+		if !slices.Contains(dirs, o) {
+			dirs = append(dirs, o)
+		}
+	}
+	looks := s.lookAt(ctx, dirs)
+	info, told := identity(looks, folder)
+	if !told {
+		return -1, errUntold
+	}
+	for i, o := range others {
+		oi, told := identity(looks, o)
+		switch {
+		case !told:
+			return -1, errUntold
+		case info != nil && oi != nil && os.SameFile(info, oi):
+			return i, nil
+		}
+	}
+	return -1, nil
+}
+
 // fitFound gives each adapter of out the found folders of found, in order,
 // while the reply stays inside bound: a folder that would pass it, and
 // every one after it, is left out.
@@ -584,7 +628,8 @@ func (s *Server) handleAddAccount(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeAccountWrite(w, r, &b, func() *int64 { return b.ExpectedRev }) {
 		return
 	}
-	a, rev, err := s.capacity.st.Add(capacityFacts{seam: s.capacity.seam, data: s.store.Dir()}, b.Adapter, b.Label, b.Folder, *b.ExpectedRev)
+	same := func(folder string, others []string) (int, error) { return s.sameDirectory(r.Context(), folder, others) }
+	a, rev, err := s.capacity.st.Add(capacityFacts{seam: s.capacity.seam, data: s.store.Dir(), same: same}, b.Adapter, b.Label, b.Folder, *b.ExpectedRev)
 	if err != nil {
 		s.writeCapacityError(w, err)
 		return

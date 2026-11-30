@@ -198,7 +198,9 @@ After the item ships, a person sees:
   remove (refused while anything is bound to it, with what is). A login
   folder that one of the agent's entries sets in its own environment, and
   that no account holds yet, is listed under it with the entries that set
-  it and added as an account in one press (#1212). "Read
+  it and added as an account in one press (#1212). An add refuses a
+  folder that is the same directory as an account's of that agent, a
+  retired one's too, under any spelling (#1212). "Read
   now" reads that account's usage, at most once in five minutes. An
   agent of another adapter has its default login only and its card says
   its usage is unknown and why.

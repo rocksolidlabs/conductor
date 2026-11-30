@@ -633,3 +633,101 @@ func TestAccountsFoundAnAccountsFolderNotThereExcludesNothing(t *testing.T) {
 		t.Errorf("with an account's folder gone: %q", got)
 	}
 }
+
+// symlink makes a link at path to target.
+func symlink(t *testing.T, target, path string) string {
+	t.Helper()
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// addRefused sends an add of folder and answers the refusal's words, or
+// fails when it is not refused invalid_account on the folder.
+func addRefused(t *testing.T, e *testEnv, adapter, folder string) string {
+	t.Helper()
+	status, data, out := e.callAs(t, adminToken, "POST", "/api/accounts", map[string]any{"adapter": adapter, "label": "Again", "folder": folder, "expectedRev": accountsRev(t, e)})
+	er, _ := out["error"].(map[string]any)
+	if status != http.StatusBadRequest || er["code"] != capacity.CodeInvalidAccount || er["field"] != "folder" {
+		t.Fatalf("the add of %s: %d %s, want 400 invalid_account on the folder", folder, status, data)
+	}
+	return er["message"].(string)
+}
+
+// The add knows a directory by its identity, whoever sends it (the found
+// row, the form, the command line: one route): a link to an active
+// account's folder and one to a retired account's are refused in the
+// words of a folder held; a candidate link the listing offered, pointed at
+// an account's directory after the listing and before the add, is
+// refused; another adapter's account on the same directory refuses
+// nothing (the accounts are per adapter).
+func TestAccountsAddKnowsADirectoryByItsIdentity(t *testing.T) {
+	dirs := folders(t, 3)
+	active, retired, elsewhere := dirs[0], dirs[1], dirs[2]
+	base := realRoot(t, t.TempDir())
+	moving := filepath.Join(base, "moving")
+	symlink(t, elsewhere, moving)
+	e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), claudeEntries(moving))
+	accountOn(t, e, "claude", "Active", active)
+	id := accountOn(t, e, "claude", "Retired", retired)
+	e.expect(t, "POST", "/api/accounts/"+id+"/retire", map[string]any{"expectedRev": accountsRev(t, e)}, http.StatusOK, "")
+	for label, dir := range map[string]string{"Active": active, "Retired": retired} {
+		link := symlink(t, dir, filepath.Join(base, "to-"+label))
+		if got, want := addRefused(t, e, "claude", link), fmt.Sprintf("the account %q of claude has this folder already", label); got != want {
+			t.Errorf("the add of a link to %s's folder: %q, want %q", label, got, want)
+		}
+	}
+	// Offered while it leads elsewhere; pointed at the active account's
+	// directory before the add, refused.
+	if got := foundOf(t, e.expect(t, "GET", "/api/accounts", nil, http.StatusOK, ""), "claude"); !slices.Equal(got, []string{moving + " Claude 0"}) {
+		t.Fatalf("the found folders: %q", got)
+	}
+	if err := os.Remove(moving); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, active, moving)
+	if got := addRefused(t, e, "claude", moving); got != `the account "Active" of claude has this folder already` {
+		t.Errorf("the add of the re-pointed link: %q", got)
+	}
+	// Codex's account on Claude Code's account's directory: its own.
+	e.expect(t, "POST", "/api/accounts", map[string]any{"adapter": "codex", "label": "Codex", "folder": symlink(t, active, filepath.Join(base, "codex")), "expectedRev": accountsRev(t, e)}, http.StatusCreated, "")
+}
+
+// What cannot be told is refused: an account's folder is a link whose
+// parent is made unreadable, and the add of the directory it leads to,
+// sent by hand, is refused in UntoldWords; an account's folder whose look
+// does not answer within the bound (held at the seam) refuses an add of
+// another directory the same way.
+func TestAccountsAddRefusesWhatItCannotTell(t *testing.T) {
+	untold := fmt.Sprintf(capacity.UntoldWords, "claude")
+	t.Run("an unreadable parent", func(t *testing.T) {
+		base := realRoot(t, t.TempDir())
+		login, pointers := filepath.Join(base, "logins", "work"), filepath.Join(base, "pointers")
+		for _, d := range []string{login, pointers} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), nil)
+		accountOn(t, e, "claude", "Work", symlink(t, login, filepath.Join(pointers, "work")))
+		unreadable(t, pointers)
+		if got := addRefused(t, e, "claude", login); got != untold {
+			t.Errorf("the add of the directory the unreadable account's folder leads to: %q, want %q", got, untold)
+		}
+	})
+	t.Run("a look that does not answer", func(t *testing.T) {
+		dirs := folders(t, 2)
+		account, other := dirs[0], dirs[1]
+		seam := newLookSeam(account)
+		e := capEnv(t, nil, nil, newFakeUsage("claude"), newFakeUsage("codex"), nil, withFoundCheck(seam.start), withFoundJoin(seam.join))
+		released := sync.OnceFunc(func() { close(seam.release) })
+		t.Cleanup(released)
+		accountOn(t, e, "claude", "Work", account)
+		if got := addRefused(t, e, "claude", other); got != untold {
+			t.Errorf("the add with the account's folder's look held: %q, want %q", got, untold)
+		}
+		<-seam.reached
+		released()
+	})
+}

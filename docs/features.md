@@ -2258,7 +2258,9 @@ What the item shipped, row by row (each row's issue says what it verified):
   Claude work"), and its Add account adds it as an account named after the
   first entry (with the smallest free number after it when an account of
   the agent has that label), in one press; the entry keeps its own login
-  (#1212).
+  (#1212). Every add, from that row, the form or `conductor accounts add`,
+  refuses a folder that is an account's directory of the same agent under
+  another name (a link to it), retired accounts' too.
 - **PR-6 (#786)**: Brakeman reads the capacity view under its Capacity class
   and cites a reading as a `capacity:` ref, and proposes only what owner
   decision 11 allows.
