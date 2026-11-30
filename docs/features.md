@@ -1216,7 +1216,10 @@ a flag, or its session's start holds one beside its one `--session-id`.
   terminal alone (no other key of theirs ends it, not Shift+Enter nor an
   Enter that answers a dialog the session knows, and no report of the
   agent's, so a handoff waiting for the member is never typed into the
-  line they are editing), then its next lines go. A Brakeman turn
+  line they are editing), then its next lines go, each by the rule any
+  line meets: while an agent is still starting and a numbered row shows on
+  its screen (the line just sent, when it begins "1. ", among them), a
+  line is refused and nothing of it is typed. A Brakeman turn
   that ends so says "its line was typed after text that stood in its
   prompt box and was not sent". This only ever withholds an Enter. It
   holds where the agent draws the line whole in its box within a second
