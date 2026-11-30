@@ -38,13 +38,15 @@ var (
 )
 
 // Why a run chat's send was not typed into the member it names
-// (ErrNotSent.Reason); a broadcast skips a member for the same reasons.
+// (ErrNotSent.Reason); a broadcast skips a member for the same reasons, and
+// for NotSentBusy, which the run chat's send does not give.
 const (
-	NotSentNeedsInput = "needs_input" // its session waits on a prompt, which the text must not answer
+	NotSentNeedsInput = "needs_input" // its session waits on a prompt, or its turn is held for a person: the text must not answer one or join a held line
 	NotSentNotRunning = "not_running" // it is not running: no session yet, its prompt not typed yet, or ended
 	NotSentUnknown    = "unknown"     // no member of the run has the name
 	NotSentNoEnter    = "no_enter"    // typed, but a prompt came up before its Enter: the line waits in its input
 	NotSentInTurn     = "in_turn"     // its chat is in a turn, or lines wait before it: nothing is queued behind them
+	NotSentBusy       = "busy"        // it runs, and another line held its session's turn until the broadcast's bound ran out: nothing typed
 )
 
 // ErrNotSent is a run chat's send that was not typed into the member it

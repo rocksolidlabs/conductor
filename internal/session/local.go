@@ -1340,7 +1340,7 @@ func (s *Local) settleLocked(att Attention) {
 	}
 	s.disarmSettleLocked()
 	s.settleID = ""
-	if att.State != AttentionNeedsInput || att.ID == "" || att.Source == SourceSubmit || heldSource(att.Source) {
+	if att.State != AttentionNeedsInput || att.ID == "" || att.Source == SourceSubmit || att.Source == SourceBox || heldSource(att.Source) {
 		return
 	}
 	s.settleID, s.settleAt = att.ID, time.Now().Add(s.opts.TitleSettle)
@@ -2297,6 +2297,10 @@ const (
 	// question asked during the work (keepAsked), whether or not it spends
 	// a token here (a forwarded report paid on the server).
 	fromReport
+	// unlessAsked (AskBox) changes nothing when the session is needs_input
+	// already with anything but the box's own ask (SourceBox), whose words
+	// it may change.
+	unlessAsked
 )
 
 // setAttention is SetAttentionFull, applied as rules say. The token, the look
@@ -2514,6 +2518,7 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	ended := rules&unlessEnded != 0 && s.info.Status.Ended()
 	statusOver := rules&overStatus != 0 && cur.Source == SourceStatus && (statusErrorWait(cur) != (message == statusErrorWords))
 	worded := rules&unlessWorded != 0 && waiting && cur.Source != SourceBell && !statusOver
+	boxOver := rules&unlessAsked != 0 && cur.State == AttentionNeedsInput && cur.Source != SourceBox
 	notSettling := rules&onlySettling != 0 && (s.settleTimer == nil || s.settleGen != look || !s.saysWorkingLocked() ||
 		cur.State != AttentionNeedsInput || cur.ID == "" || cur.ID != s.settleID)
 	// A startup question answered and still shown (its write not made yet,
@@ -2527,7 +2532,7 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	// left is refused.
 	movedOn := rules&startupLook != 0 && waiting && cur.Source == SourceTrust && state == AttentionNeedsInput && source == SourceTrust && !sameWords(words, cur.words())
 	if (rules&unlessWaiting != 0 && waiting && !answeredStartup && !movedOn) || (rules&unlessChoices != 0 && answerable) || keepAsked || turnsOwn || startup || paced || lastTurns || staleLook ||
-		held || onScreen || fresh || working || ended || notSettling || worded {
+		held || onScreen || fresh || working || ended || notSettling || worded || boxOver {
 		// The report of an approval that names its plan, while the dialog
 		// of that approval shows (keepAsked, and the dialog's footer says
 		// it is one: another dialog is not that approval's): the plan set
@@ -2863,10 +2868,11 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		if prev != "" && prev != att.ID {
 			s.leftInChatLocked(prev, ChatLeftAgent)
 		}
-	case own.ID == "" || source == SourceSubmit || s.heldOver.ID == own.ID:
+	case own.ID == "" || source == SourceSubmit || source == SourceBox || s.heldOver.ID == own.ID:
 		// None kept; or the hold of the turn takes its place, holding it
 		// over (heldOver, above) or leaving it set aside; or held over
-		// already, a question on the screen showing over the hold.
+		// already, a question on the screen showing over the hold; or the
+		// box's ask (AskBox), which is no state of the agent's.
 	case (ownShown || s.ownAside) && inTurn && !reached && state != AttentionNone:
 		// In its turn: set aside, to show again at the turn's done.
 		s.ownAside = true
@@ -2891,10 +2897,10 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	s.signalAttention()
 	s.hub.Broadcast(proto.MustControl(attentionMessage(att)))
 	// The agent's question goes into the chat too (design: the agents' questions in the chat);
-	// the session's own hold is no question of the agent's.
+	// the session's own hold, and the box's ask, are no question of the agent's.
 	var asked ChatMessage
 	var askedID string
-	if state == AttentionNeedsInput && source != SourceSubmit {
+	if state == AttentionNeedsInput && source != SourceSubmit && source != SourceBox {
 		asked, askedID = s.askInChat(att)
 	}
 	s.mu.Unlock()
@@ -3589,6 +3595,8 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 	if !who.controls() {
 		return ErrReadOnly
 	}
+	// A person's keys, whoever passes them on (PersonKeyAt).
+	o.person = true
 	// The keys are this call's own: what runs as they are written, or once
 	// they land late, reads them after Input has returned, and the caller
 	// may reuse its buffer then.
@@ -4961,8 +4969,8 @@ func (s *Local) waitsLocked(id, decision string) error {
 	att := s.info.Attention
 	// The session's turn held for a typed text (source submit) is no
 	// question: a person at the terminal deals with it, and a reply naming
-	// it writes nothing.
-	if att.State == AttentionNeedsInput && att.ID == id && att.Source != SourceSubmit {
+	// it writes nothing; nor is the box's ask (SourceBox).
+	if att.State == AttentionNeedsInput && att.ID == id && att.Source != SourceSubmit && att.Source != SourceBox {
 		switch {
 		case s.claimedLocked(id):
 			return &questionAnsweredError{QuestionClaimedWords}

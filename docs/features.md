@@ -592,7 +592,10 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   member that runs as a chat, its agent not having taken it within the
   send's 15 s, is said "Sent, not yet confirmed." for that member, never
   sent; it was handed over, so it leaves the field as a line some got does.
-  One handed to nobody, or failed, says "Not sent" and the line stays in the
+  A member whose terminal holds a line typed and not entered is skipped at
+  once, as one waiting on a prompt is, and one whose terminal was still taking
+  another line when the send's 15 s ran out is skipped as busy, never as not
+  running (#1208). One handed to nobody, or failed, says "Not sent" and the line stays in the
   field. From 3,072 bytes
   the field counts them at its right end ("3,100 / 4,096"); past 4,096 the
   count is red and Send is off.
@@ -1168,9 +1171,14 @@ a flag, or its session's start holds one beside its one `--session-id`.
   Enter, and a box that still begins with the text shows it dropped. The
   run's log says once `<member>'s prompt box holds text: send it or clear
   it` (for edited text, whose clearing a fresh box's placeholder hides,
-  `…: send it, or clear it and press Enter`); the line is tried again a
+  `<member>'s prompt box may hold text: send it, or clear it and press
+  Enter`); the line is tried again a
   poll later, and typed and entered alone once the box no longer shows
-  the text. A Brakeman turn held so until its start bound ends with "its
+  the text. While it waits so, after ten seconds without a key in its
+  terminal, the member's session asks for a person ("The prompt box holds
+  text: send it or clear it in the terminal"), so Needs you, the sidebar, the member's tile and the run's
+  count show it as they show any member that asks, until the line is
+  typed, the run stops or the session ends (#1205). A Brakeman turn held so until its start bound ends with "its
   prompt box holds text a person typed: send it or clear it in its
   terminal". A terminal no one typed in is never held, whatever its agent
   draws, nor an agent with no prompt shape. Limits: a text the agent's
@@ -5581,6 +5589,9 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   managed run is told once the change that ended it is committed, and a stop
   the ledger refused is the stop's error. A done finishes nothing (one reminder), a handoff is noted
   and never typed, a session ending before its result fails its attempt.
+  Whichever change settles the run (a result's verdict, a last attempt whose
+  session ended, a dispatch that failed, a parked attempt) records
+  `run.finished` with the outcome in its own commit (#1207).
   Every transition goes to the ledger before its side effect. The run reports
   `tasks`, `paused` and `outcome` and is finished by the outcome, not by its
   sessions ending; PauseRun, CancelTask and RetryTask drive it; Stop ends the

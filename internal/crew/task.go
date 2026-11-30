@@ -1238,6 +1238,8 @@ func (e *Engine) commitHeld(ctx context.Context, r *run, first firstTx, judge fu
 		// What the change left with no work under it ends with it (I11), and
 		// the decisions it changed write with it (decisions_wait.go).
 		e.endedWork(r)
+		// The change that settles the run records its end (finishedEvent).
+		t.events = append(t.events, finishedEvent(r)...)
 		laterMore, laterDone = r.dec.more, r.dec.done
 		r.dec.more, r.dec.done = nil, nil
 		snap = r.drain()
@@ -1371,6 +1373,9 @@ func (e *Engine) commitHeld(ctx context.Context, r *run, first firstTx, judge fu
 			// review round 1). A change with an undo ends no work, so what
 			// endedWork closed in it stays closed for its own reasons.
 			r.pendingEvents, r.pendingMore, r.pendingLast, r.pendingDone = pending, slices.Concat(pendingMore, laterMore), pendingLast, slices.Concat(pendingDone, laterDone)
+			// Its own run.finished is undone with it; one carried from
+			// before stays made.
+			r.endTold = slices.ContainsFunc(pending, func(ev event) bool { return ev.kind == "run.finished" })
 		}
 		e.mu.Unlock()
 		return err
@@ -1378,6 +1383,8 @@ func (e *Engine) commitHeld(ctx context.Context, r *run, first firstTx, judge fu
 	// The greater: a continuation's mark moves a run's revision outside
 	// the run's own transactions (startContinued reads it back).
 	r.revision = max(r.revision, rev)
+	// Its run.finished, if it made one, is written (finishedEv).
+	r.endTold = false
 	if snap.run != nil {
 		r.ledgerOutcome = snap.run.Outcome
 	}
@@ -1506,6 +1513,29 @@ func pausedTx(paused bool, err error) tx {
 		return tx{}
 	}
 	return ev("run.paused", map[string]any{"paused": true, "why": session.CleanMessage(err.Error())})
+}
+
+// finishedEv is run.finished with the run's outcome, noted as made for
+// the change under way (endTold): every change that records the run's end
+// makes its event here. The caller holds e.mu, in a transaction's change.
+func (r *run) finishedEv() event {
+	r.endTold = true
+	return event{"run.finished", map[string]any{"outcome": r.outcome}}
+}
+
+// finishedEvent is run.finished with the run's outcome when the change has
+// set an outcome the run's last committed row does not have yet
+// (ledgerOutcome) and no run.finished is made for it (endTold, its own or
+// one a refused commit carried): every change that settles a run records
+// its end, whichever closed its last task (a submitted result's decision,
+// an attempt's session that ended, a dispatch that failed, a park, a pump
+// that found no attempt left, a continuation). The caller holds e.mu, in a
+// transaction's change.
+func finishedEvent(r *run) []event {
+	if r.previewOnly || r.outcome == "" || r.ledgerOutcome != "" || r.endTold {
+		return nil
+	}
+	return []event{r.finishedEv()}
 }
 
 // settleRun derives the run's outcome once every task is terminal and,
@@ -3032,7 +3062,7 @@ func (e *Engine) accept(r *run, a *attempt, ok bool, stage, errText string) {
 			out.events = append(out.events, reopenEvents...)
 		}
 		if r.outcome != "" {
-			out.events = append(out.events, event{"run.finished", map[string]any{"outcome": r.outcome}})
+			out.events = append(out.events, r.finishedEv())
 		}
 		return out
 	}, nil)
