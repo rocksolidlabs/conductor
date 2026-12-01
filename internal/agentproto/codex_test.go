@@ -1670,3 +1670,65 @@ func testDeadline(t *testing.T) time.Time {
 	}
 	return time.Now().Add(10 * time.Minute)
 }
+
+// A numeric request id is read exactly from its digits, never through a
+// float: above 2^53, two spellings of one id name one request and two
+// adjacent ids name two; a fraction however close to a whole number, and a
+// number outside int64's range, name none. Exponent spellings are kept, as
+// another spelling of the same value (1e2 is 100), read exactly too.
+func TestCodexRequestIDsAreReadExactly(t *testing.T) {
+	key := func(raw string) string {
+		k, ok := requestKey(json.RawMessage(raw))
+		if !ok {
+			return "none"
+		}
+		return k
+	}
+	for _, same := range [][2]string{{"9007199254740993", "9007199254740993.0"}, {"7", "7.0"}, {"7", "7e0"}, {"100", "1e2"}, {"100", "0.1e3"}, {"-5", "-5.000"}, {"0", "-0.0e7"},
+		{"9223372036854775807", "9223372036854775807.0"}, {"-9223372036854775808", "-9223372036854775808"}} {
+		if a, b := key(same[0]), key(same[1]); a != b || a == "none" {
+			t.Errorf("%s and %s: %s, %s", same[0], same[1], a, b)
+		}
+	}
+	if a, b := key("9007199254740992"), key("9007199254740993"); a == b {
+		t.Errorf("two ids meet: %s", a)
+	}
+	for _, none := range []string{"7.0000000000000001", "7.5", "0.5", "1e-1", "9223372036854775808", "-9223372036854775809", "1e19", "1e99999", "null", "true", "[7]", `{"a":7}`, "07", "+7", "7."} {
+		if k := key(none); k != "none" {
+			t.Errorf("%s names %s", none, k)
+		}
+	}
+	if key(`"7"`) == key("7") {
+		t.Error("a string id and a number id meet")
+	}
+	// On the wire: a request opened under one spelling is resolved under
+	// the other, and a request whose id is a fraction sends the chat back.
+	_, s, rec, read := codexBegun(t, CodexOptions{})
+	itemEvent(s, "started", "t", cmdItem("call-1", "ls"))
+	s.write(cmdApproval(`9007199254740993`, "t", "call-1", "ls", declineDecisions, ""))
+	waitEvent(t, rec, "permission", 1)
+	s.write(`{"method":"serverRequest/resolved","params":{"threadId":"` + fixtureThread + `","requestId":9007199254740993.0}}`)
+	waitEvent(t, rec, "permission_withdrawn", 1)
+	itemEvent(s, "started", "t", cmdItem("call-2", "ls"))
+	s.write(cmdApproval(`7.0000000000000001`, "t", "call-2", "ls", declineDecisions, ""))
+	// Read ends, or reads on and hands the request over: either is seen.
+	deadline := testDeadline(t)
+	for {
+		select {
+		case err := <-read:
+			if !errors.Is(err, ErrCodexBack) {
+				t.Fatalf("Read: %v", err)
+			}
+			read <- err
+			if n := len(rec.kinds("permission")); n != 1 {
+				t.Fatalf("%d requests handed over", n)
+			}
+			return
+		default:
+		}
+		if len(rec.kinds("permission")) > 1 || time.Now().After(deadline) {
+			t.Fatal("a request whose id is a fraction was read on")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

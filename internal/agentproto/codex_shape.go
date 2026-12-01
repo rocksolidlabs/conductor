@@ -3,8 +3,8 @@ package agentproto
 import (
 	"bytes"
 	"encoding/json"
-	"math"
 	"strconv"
+	"strings"
 )
 
 // The closed shapes the Codex driver reads (the stable schema of
@@ -117,31 +117,77 @@ func arrayOf(ok func(json.RawMessage) bool) func(json.RawMessage) bool {
 // closedObject is an object of the closed table o.
 func closedObject(o codexObject) func(json.RawMessage) bool { return o.read }
 
-// intOf is raw as an integer: a JSON number whose value is a whole number
-// an int64 holds (5 and 5.0 are the same value).
+// intOf is raw as an integer, read exactly from its digits, never through
+// a float: a JSON number whose value is a whole number an int64 holds, in
+// any of its spellings (5, 5.0, 5e0 and 0.5e1 are one value). A fraction,
+// however close to a whole number, a value outside int64's range and an
+// exponent of more than four digits are none.
 func intOf(raw json.RawMessage) (int64, bool) {
-	t := bytes.TrimSpace(raw)
+	t := string(bytes.TrimSpace(raw))
 	if len(t) == 0 || !(t[0] == '-' || t[0] >= '0' && t[0] <= '9') {
 		return 0, false
 	}
 	var n json.Number
-	if json.Unmarshal(t, &n) != nil {
+	if json.Unmarshal([]byte(t), &n) != nil {
 		return 0, false
 	}
-	if i, err := n.Int64(); err == nil {
-		return i, true
+	t = n.String()
+	neg := strings.HasPrefix(t, "-")
+	t = strings.TrimPrefix(t, "-")
+	mant, exp := t, 0
+	if i := strings.IndexAny(t, "eE"); i >= 0 {
+		e := strings.TrimLeft(t[i+1:], "+")
+		if len(strings.TrimPrefix(e, "-")) > 4 {
+			return 0, false
+		}
+		v, err := strconv.Atoi(e)
+		if err != nil {
+			return 0, false
+		}
+		mant, exp = t[:i], v
 	}
-	f, err := n.Float64()
-	if err != nil || f != math.Trunc(f) || f < math.MinInt64 || f >= math.MaxInt64 {
+	whole, frac, _ := strings.Cut(mant, ".")
+	digits := whole + frac
+	// The point stands after point digits of digits.
+	point := len(whole) + exp
+	if strings.Trim(digits, "0") == "" {
+		return 0, true
+	}
+	var intPart string
+	switch {
+	case point <= 0:
+		// All of it after the point, and not all zeros: a fraction.
+		return 0, false
+	case point >= len(digits):
+		if point-len(digits) > 19 {
+			return 0, false
+		}
+		intPart = digits + strings.Repeat("0", point-len(digits))
+	default:
+		if strings.Trim(digits[point:], "0") != "" {
+			return 0, false
+		}
+		intPart = digits[:point]
+	}
+	intPart = strings.TrimLeft(intPart, "0")
+	if intPart == "" {
+		intPart = "0"
+	}
+	if neg {
+		intPart = "-" + intPart
+	}
+	i, err := strconv.ParseInt(intPart, 10, 64)
+	if err != nil {
 		return 0, false
 	}
-	return int64(f), true
+	return i, true
 }
 
 // requestKey is a JSON-RPC id by its value: a string by the string it
-// decodes to, a number by the whole number it is ("7", 7 and 7.0 name one
-// request; "r" and "r" another). Null, a fraction, a boolean, an array
-// or an object name none.
+// decodes to, a number by the whole number it is, read exactly (intOf: 7,
+// 7.0 and 7e0 name one request, "7" another). Null, a fraction, a number
+// outside int64's range, a boolean, an array or an object name none: such a
+// request cannot be answered, and the chat goes back to its terminal.
 func requestKey(raw json.RawMessage) (string, bool) {
 	t := bytes.TrimSpace(raw)
 	if len(t) > 0 && t[0] == '"' {
