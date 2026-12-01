@@ -13,7 +13,10 @@ import {
   blockRows,
   blockSubtitle,
   exitLine,
+  exitedCount,
+  exitedPreview,
   focusRows,
+  keptRows,
   mayRefocusRow,
   moveFocus,
   narrowSidebar,
@@ -51,6 +54,7 @@ import {
 import type { Decision } from './decisions'
 import { RUN_EVENT_WINDOW_MS, RUN_RETRY_MS, RunStore } from './runs'
 import type { NeedsItem } from './needsYou'
+import { welcomeResumeRows, type SessionSummary } from './history'
 
 function memory(initial: Record<string, string> = {}): KeyValueStore & { data: Map<string, string> } {
   const data = new Map(Object.entries(initial))
@@ -1083,5 +1087,92 @@ describe('the pinned section', () => {
     expect(DEFAULT_FOLDS.pinned).toBe(false)
     const m = new Map<string, string>([[SIDEBAR_FOLDS_KEY, JSON.stringify({ pinned: true })]])
     expect(readFolds({ getItem: (k: string) => m.get(k) ?? null, setItem: () => {}, removeItem: () => {} }).pinned).toBe(true)
+  })
+})
+
+// #1213: Exited keeps the start screen's list. The section is the sidebar's own exited rows, then the rows of the start screen's list
+// (welcomeResumeRows over the records and the listed sessions, the one function both places call) that the server no longer lists.
+describe("Exited keeps the start screen's list (#1213)", () => {
+  const record = (id: string, endedAt: string, over: Partial<SessionSummary> = {}): SessionSummary => ({
+    id,
+    name: `name ${id}`,
+    kind: 'session',
+    agent: { id: 'claude', session: { id: `c-${id}`, resumable: true } },
+    host: { name: 'studio' },
+    cwd: `/home/ada/code/shop-${id}`,
+    startedAt: '2026-11-30T08:00:00Z',
+    endedAt,
+    ...over,
+  })
+  const listedEnded = (id: string, endedAt: string) => session({ id, name: `name ${id}`, status: 'stopped', endedAt, agentSession: { id: `c-${id}`, resumable: true, source: 'set' } })
+  /** The section's rows as drawn: the model's exited rows, then the kept ones, each by its row id. */
+  const section = (records: SessionSummary[], listed: SessionInfo[], query = '') => {
+    const model = sidebarModel(listed)
+    const kept = keptRows(welcomeResumeRows(records, listed).rows, listed, query)
+    return { model, kept, ids: [...model.exited.map((it) => it.id), ...kept.map((k) => k.id)] }
+  }
+  const four = [record('a', '2026-11-30T11:00:00Z'), record('b', '2026-11-30T10:00:00Z'), record('c', '2026-11-30T09:00:00Z'), record('d', '2026-11-30T08:30:00Z')]
+
+  it('holds the start screen\'s rows, in its order, three at most, when the server lists nothing', () => {
+    const { ids, kept } = section(four, [])
+    expect(ids).toEqual(['h:a', 'h:b', 'h:c'])
+    expect(kept.map((k) => k.record.id)).toEqual(welcomeResumeRows(four).rows.map((r) => r.id))
+  })
+
+  it('draws a session the server still lists as its own row, above the kept ones, never twice', () => {
+    const fresh = record('new', '2026-11-30T11:55:00Z')
+    const { ids } = section([fresh, ...four], [listedEnded('new', '2026-11-30T11:55:00Z')])
+    expect(ids).toEqual(['new', 'h:a', 'h:b'])
+  })
+
+  it('hands a row over at the ten-minute mark with no gap: the same place, only its kind changes', () => {
+    const fresh = record('new', '2026-11-30T11:55:00Z')
+    const before = section([fresh, ...four], [listedEnded('new', '2026-11-30T11:55:00Z')])
+    const after = section([fresh, ...four], [])
+    expect(before.ids.map((id) => id.replace(/^h:/, ''))).toEqual(after.ids.map((id) => id.replace(/^h:/, '')))
+    expect(after.ids).toEqual(['h:new', 'h:a', 'h:b'])
+  })
+
+  it('lets a kept row go once its conversation runs again, and the next ended session takes its place', () => {
+    const resumed = session({ id: 'z', name: 'name a', status: 'running', resumedFrom: 'a' })
+    expect(section(four, [resumed]).kept.map((k) => k.record.id)).toEqual(['b', 'c', 'd'])
+    // A session that holds the conversation, whatever it resumed.
+    const holds = session({ id: 'y', status: 'running', agentId: 'claude', agentSession: { id: 'c-b', resumable: true, source: 'resumed' } })
+    expect(section(four, [holds]).kept.map((k) => k.record.id)).toEqual(['a', 'c', 'd'])
+    // Another agent's conversation of the same id is not it.
+    const other = session({ id: 'x', status: 'running', agentId: 'codex', agentSession: { id: 'c-b', resumable: true, source: 'set' } })
+    expect(section(four, [other]).kept.map((k) => k.record.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('counts its rows in the header, and folded shows a mark for each, six at most', () => {
+    const fresh = record('new', '2026-11-30T11:55:00Z')
+    const listed = [listedEnded('new', '2026-11-30T11:55:00Z')]
+    const { model, kept } = section([fresh, ...four], listed)
+    expect(exitedCount(model, kept)).toBe(3)
+    expect(exitedPreview(model, kept)).toEqual(['exited', 'exited', 'exited'])
+    const many = sidebarModel(['1', '2', '3', '4', '5'].map((id) => listedEnded(id, '2026-11-30T11:50:00Z')))
+    expect(exitedCount(many, keptRows(welcomeResumeRows(four).rows, []))).toBe(8)
+    expect(exitedPreview(many, keptRows(welcomeResumeRows(four).rows, []))).toHaveLength(6)
+  })
+
+  it('finds kept rows by name and folder with the filter', () => {
+    expect(section(four, [], 'NAME B').ids).toEqual(['h:b'])
+    expect(section(four, [], 'shop-c').ids).toEqual(['h:c'])
+    expect(section(four, [], 'nothing').ids).toEqual([])
+  })
+
+  it('puts kept rows after the section\'s own in the keys\' order, only while Exited is open', () => {
+    const fresh = record('new', '2026-11-30T11:55:00Z')
+    const listed = [listedEnded('new', '2026-11-30T11:55:00Z')]
+    const { model, kept } = section([fresh, ...four], listed)
+    const open: Folds = { ...DEFAULT_FOLDS, exited: false }
+    expect(focusRows(model, [], open, new Set(), kept).map((r) => r.id)).toEqual(['s:new', 'h:a', 'h:b'])
+    expect(focusRows(model, [], open, new Set(), kept).at(-1)).toEqual({ id: 'h:b', kind: 'kept', recordId: 'b' })
+    expect(focusRows(model, [], DEFAULT_FOLDS, new Set(), kept)).toEqual([])
+  })
+
+  it('counts kept rows in the rail\'s +N, with the loose exited sessions', () => {
+    const listed = [listedEnded('new', '2026-11-30T11:55:00Z')]
+    expect(railModel(sidebarModel(listed), [], {}, {}, Date.parse('2026-11-30T12:00:00Z'), 2).exitedFolded).toBe(3)
   })
 })

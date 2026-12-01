@@ -1,6 +1,7 @@
 import type { Ref } from 'vue'
 import { CommandRefused } from '~/utils/tasks'
 import { lostQuestion, recordLost, resumeDestination, resumeFailure, resumeQuestion, type Availability, type RecordReply, type ResumeReceipt } from '~/utils/history'
+import { endedSessionForgotten } from './useEndedSessions'
 
 /** The page's question about a resume: the first ask, a lost record's second one, or none shown. */
 export type ResumeStep = 'ask' | 'lost' | null
@@ -166,6 +167,9 @@ export function useSessionRecord(id: Ref<string>) {
     forgetting.value = true
     try {
       await history.forgetRecord(r.id)
+      // Deleted: the start screen's list and the sidebar's Exited no longer offer it, at once, whether or not this page is still there,
+      // and no read asked before the delete brings it back (#1213).
+      void endedSessionForgotten(r.id)
       if (!holds(t)) return
       // Forgotten: a read asked before this (a failed resume's, the token's) is applied no more.
       moveOn()

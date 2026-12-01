@@ -6,7 +6,8 @@ import { answerDigit, choiceKey, newlyNeedingInput } from '~/utils/attention'
 import { sidebarRunFor } from '~/utils/crews'
 import { filterSessions } from '~/utils/sessions'
 import { joinedPath } from '~/utils/joined'
-import { blockSubtitle, filterNeeds, LIST_SECTIONS, SECTION_TITLES, focusRows, mayRefocusRow, moveFocus, narrowSidebar, needsDotShown, panelRow, reopenNeeds, rowMeta, sectionPreview, sidebarModel, type ItemRow, type ListSection, type RunBlock, type SessionRow, type SidebarItem } from '~/utils/sidebar'
+import { blockSubtitle, exitedCount, exitedPreview, filterNeeds, keptRows, LIST_SECTIONS, SECTION_TITLES, focusRows, mayRefocusRow, moveFocus, narrowSidebar, needsDotShown, panelRow, reopenNeeds, rowMeta, sectionPreview, sidebarModel, type ItemRow, type ListSection, type RunBlock, type SessionRow, type SidebarItem } from '~/utils/sidebar'
+import { allEndedWords, endNotSeen, type SessionSummary } from '~/utils/history'
 import { sessionTarget } from '~/utils/actions'
 import { rowMenuItems, sessionLive } from '~/utils/sidebarActions'
 import { replyFailure, replyOutcomeOf, type ReplyTaken } from '~/utils/reply'
@@ -67,6 +68,18 @@ watch(
     if (attention.loaded.value && n < uiState.pins.value.length) uiState.setPins(pinned.value.kept)
   },
 )
+// Exited keeps the start screen's list (#1213): its rows the server no longer lists, below Exited's own, from the one read and the one
+// list the start screen draws (useEndedSessions); judged once the sessions are read, so a conversation running again is never offered.
+const ended = useEndedSessions()
+const kept = computed(() => (attention.loaded.value ? keptRows(ended.offer.value.rows, attention.sessions.value, query.value) : []))
+/** The start screen's link, by its rule: more have ended than the list holds. Not while filtering, as the lines that count a cut list. */
+const endedLink = computed(() => (!query.value && attention.loaded.value && ended.offer.value.total > ended.offer.value.rows.length ? allEndedWords(ended.offer.value.total) : ''))
+/** A kept row's Resume: the start screen's, which asks first; for an end not seen, its record, which asks there. */
+const resumeAsking = ref<SessionSummary[] | null>(null)
+function resumeKept(r: SessionSummary) {
+  if (endNotSeen(r)) return void router.push(`/history/sessions/${encodeURIComponent(r.id)}`)
+  resumeAsking.value = [r]
+}
 const needsWords = computed(() => needsCount(oneList.list.value))
 const needsDot = computed(() => needsDotShown(events.routes.value))
 const decisions = useDecisions()
@@ -221,7 +234,7 @@ const focused = ref<string | null>(null)
 const confirmingId = ref<string | null>(null)
 /** The runs whose "and 2 more" line was pressed: every member shows, for the visit (kept here, never stored). */
 const unfolded = ref<Set<string>>(new Set())
-const rows = computed(() => focusRows(model.value, joined.list.value, folds.value, unfolded.value))
+const rows = computed(() => focusRows(model.value, joined.list.value, folds.value, unfolded.value, kept.value))
 /** Unfolds a run's members; the focus, when it was on the line, goes to the first member the line held. */
 async function unfoldRun(runId: string) {
   const had = focused.value === `m:${runId}`
@@ -292,6 +305,7 @@ function openRow(id: string) {
   else if (f.kind === 'decision') decisionModal.open(f.decision)
   else if (f.kind === 'item') router.push(`/decisions?item=${encodeURIComponent(f.ref)}`)
   else if (f.kind === 'more') void unfoldRun(f.runId)
+  else if (f.kind === 'kept') router.push(`/history/sessions/${encodeURIComponent(f.recordId)}`)
   else {
     const e = joined.list.value.find((x) => x.id === f.entryId)
     if (e) router.push(joinedPath(e))
@@ -663,7 +677,7 @@ const otherPins = computed(() => remotePins(otherRemote.records.value))
         <SidebarSharedList :focused-id="focused" />
       </SidebarSection>
 
-      <SidebarSection v-if="model.exited.length" id="exited" title="Exited" :count="model.counts.exited" :preview="preview('exited')" :folded="folds.exited" @update:folded="foldState.fold('exited', $event)">
+      <SidebarSection v-if="model.exited.length || kept.length" id="exited" title="Exited" :count="exitedCount(model, kept)" :preview="exitedPreview(model, kept)" :folded="folds.exited" @update:folded="foldState.fold('exited', $event)">
         <ol class="flex flex-col gap-0.5">
           <template v-for="it in model.exited" :key="it.id">
             <SidebarRunBlock
@@ -715,6 +729,10 @@ const otherPins = computed(() => remotePins(otherRemote.records.value))
               @sheet="openSheet"
             />
           </template>
+          <SidebarKeptRow v-for="k in kept" :key="k.id" :row="k" :now="now" :focused="focused === k.id" @resume="resumeKept" />
+          <li v-if="endedLink" class="px-2 py-1">
+            <NuxtLink to="/history?q=kind:session" class="inline-flex items-center text-xs text-muted underline underline-offset-2 hover:text-default pointer-coarse:min-h-11" data-sidebar-ended-all>{{ endedLink }}</NuxtLink>
+          </li>
         </ol>
       </SidebarSection>
     </div>
@@ -733,6 +751,8 @@ const otherPins = computed(() => remotePins(otherRemote.records.value))
       @leave="onFocusOut"
       @shown="panelShown"
     />
+    <!-- One question for a kept row's Resume (#1213), the start screen's. -->
+    <ResumeAsk v-model:asking="resumeAsking" />
     <SidebarRowSheet v-if="sheet" v-model:open="sheetOpen" :title="sheet.title" :meta="sheet.meta" :items="sheet.items" />
     <!-- One Share dialog for every row: made afresh for each target (the dialog mints its link on open). -->
     <ShareLinksModal v-if="shareTarget" :key="'sessionId' in shareTarget ? shareTarget.sessionId : shareTarget.runId" v-model:open="shareOpen" v-bind="shareTarget" />

@@ -5,6 +5,7 @@ import type { RecordReply } from '~/utils/history'
 // read when they are called, stubbed below.
 import { ApiError } from './useApi'
 import { RESUME_PENDING_EVERY_MS, useHistory } from './useHistory'
+import { endedSessionsForTest, useEndedSessions } from './useEndedSessions'
 import { useSessionRecord } from './useSessionRecord'
 
 // Codex's round 2 on #731, on the session record page (Program item HS1, docs/plans/history.md, "web/app", PR-6), wired to an API whose
@@ -132,6 +133,46 @@ describe('the session record page', () => {
     last('GET', '/api/history/entry').ok(entry)
     await settle()
     expect([page.forgotten.value, page.availability.value]).toEqual([true, null])
+  })
+
+  // #1213, Codex's review: the shared list of ended sessions hears of a delete that succeeded whether or not its page is still there.
+  it('takes a record forgotten after its page was left out of the start screen\'s list and the sidebar\'s Exited', async () => {
+    const states = new Map<string, vue.Ref<unknown>>()
+    vi.stubGlobal('useState', (key: string, init: () => unknown) => {
+      if (!states.has(key)) states.set(key, vue.ref(init()))
+      return states.get(key)
+    })
+    vi.stubGlobal('useAttention', () => ({ sessions: vue.ref([]), connected: vue.ref(true) }))
+    endedSessionsForTest()
+    // The start screen and the sidebar: two places drawing the one list.
+    const scope = vue.effectScope()
+    try {
+      const [start, sidebar] = scope.run(() => [useEndedSessions(), useEndedSessions()])!
+      await settle()
+      const rec = (id: string) => ({ ...reply(id).record, kind: 'session', agent: { id: 'claude', session: { id: `c-${id}`, resumable: true } } })
+      last('GET', '/api/history/sessions').ok({ records: [rec(ID), rec(NEW)] })
+      await settle()
+      expect(start!.offer.value.rows.map((r) => r.id)).toEqual([ID, NEW])
+      const page = await drawn()
+      void page.forget()
+      await settle()
+      for (const f of unmount) f()
+      unmount = []
+      last('DELETE', `/api/history/sessions/${ID}`).ok(undefined)
+      await settle()
+      // Off both at once: the read the delete asked has not answered.
+      expect(count('GET', '/api/history/sessions')).toBe(2)
+      expect(start!.offer.value.rows.map((r) => r.id)).toEqual([NEW])
+      expect(sidebar!.offer.value.rows.map((r) => r.id)).toEqual([NEW])
+      last('GET', '/api/history/sessions').ok({ records: [rec(NEW)] })
+      await settle()
+      expect(sidebar!.offer.value.rows.map((r) => r.id)).toEqual([NEW])
+      // The page that is gone says nothing.
+      expect(toasts).toEqual([])
+    } finally {
+      scope.stop()
+      endedSessionsForTest()
+    }
   })
 
   it('takes nobody anywhere when a resume is answered after the page was left', async () => {

@@ -12,6 +12,7 @@ import { clockTime } from './crewWords'
 import { runLive, runState } from './runs'
 import { memberStatus } from './crews'
 import { blockStatus, joinedStatus, sessionStatus, statusOfKey, statusTally, type StatusKey, type StatusView } from './status'
+import type { SessionSummary } from './history'
 
 /** The desktop sidebar's two modes: everything, or an icon rail. */
 export type SidebarMode = 'full' | 'rail'
@@ -514,6 +515,37 @@ export function sectionPreview(items: readonly SidebarItem[]): StatusKey[] {
 }
 
 // ---------------------------------------------------------------------------
+// Exited keeps the start screen's list (#1213): the sessions there are to pick up (welcomeResumeRows, the start screen's rows), below
+// Exited's own rows. A session the server still lists is its own row there, never drawn twice.
+
+/** A row of Exited from the start screen's list: an ended session the server no longer lists, drawn from its record. `h:<id>`. */
+export interface KeptRow {
+  kind: 'kept'
+  id: string
+  record: SessionSummary
+}
+
+/**
+ * Exited's rows from the start screen's list (`offer`, welcomeResumeRows's rows, in its order): those the server does not list
+ * (`listed`), whose row Exited draws already; with a filter, those whose name or folder holds it (case folded).
+ */
+export function keptRows(offer: readonly SessionSummary[], listed: readonly Pick<SessionInfo, 'id'>[], query = ''): KeptRow[] {
+  const ids = new Set(listed.map((s) => s.id))
+  const q = query.trim().toLowerCase()
+  return offer.filter((r) => !ids.has(r.id) && (!q || [r.name, r.cwd].some((v) => (v ?? '').toLowerCase().includes(q)))).map((r) => ({ kind: 'kept', id: `h:${r.id}`, record: r }))
+}
+
+/** Exited's count: its rows, the kept ones among them. */
+export function exitedCount(model: Pick<SidebarModel, 'counts'>, kept: readonly KeptRow[]): number {
+  return model.counts.exited + kept.length
+}
+
+/** Exited's marks while folded: its own rows', then an exited mark for each kept row; six at most. */
+export function exitedPreview(model: Pick<SidebarModel, 'exited'>, kept: readonly KeptRow[]): StatusKey[] {
+  return [...sectionPreview(model.exited), ...kept.map((): StatusKey => 'exited')].slice(0, 6)
+}
+
+// ---------------------------------------------------------------------------
 // Folds (design 3c): every section folds from its header, remembered per
 // browser; Exited starts folded; Needs you opens again by itself when a new
 // prompt arrives, so folding it never hides one.
@@ -568,6 +600,7 @@ export type FocusRow =
   | { id: string; kind: 'decision'; decision: string }
   | { id: string; kind: 'item'; ref: string }
   | { id: string; kind: 'more'; runId: string }
+  | { id: string; kind: 'kept'; recordId: string }
 
 function sessionFocus(row: SessionRow, runId?: string): FocusRow {
   return { id: `s:${row.id}`, kind: 'session', sessionId: row.id, runId, options: row.prompt?.options.length ?? 0 }
@@ -581,9 +614,9 @@ function itemFocus(row: ItemRow): FocusRow {
  * The rows a key can land on, in the list's order. Needs you's items are rows (`d:dr-7` a decision, which Enter opens the card of;
  * `i:<ref>` a plan or a task, which Enter opens on the page), a run's after its header and before its members. A run's members are
  * those `blockRows` shows, then its "and 2 more" line (`m:<runId>`), which Enter unfolds; `unfolded` holds the runs whose line was
- * pressed.
+ * pressed. Exited's kept rows (`h:<id>`, which Enter opens the record of) follow its own.
  */
-export function focusRows(model: SidebarModel, shared: readonly Pick<JoinedEntry, 'id'>[], folds: Folds, unfolded: ReadonlySet<string> = new Set()): FocusRow[] {
+export function focusRows(model: SidebarModel, shared: readonly Pick<JoinedEntry, 'id'>[], folds: Folds, unfolded: ReadonlySet<string> = new Set(), kept: readonly KeptRow[] = []): FocusRow[] {
   const out: FocusRow[] = []
   const add = (items: readonly SidebarItem[], section: ListSection) => {
     for (const it of items) {
@@ -601,7 +634,10 @@ export function focusRows(model: SidebarModel, shared: readonly Pick<JoinedEntry
   if (!folds.finished) add(model.finished, 'finished')
   if (!folds.working) add(model.working, 'working')
   if (!folds.shared) for (const e of shared) out.push({ id: `j:${e.id}`, kind: 'shared', entryId: e.id })
-  if (!folds.exited) add(model.exited, 'exited')
+  if (!folds.exited) {
+    add(model.exited, 'exited')
+    for (const k of kept) out.push({ id: k.id, kind: 'kept', recordId: k.record.id })
+  }
   return out
 }
 
@@ -672,7 +708,7 @@ export interface RailModel {
   news: number
   /** In the sidebar's order: needs you, finished, working, shared, exited. */
   items: RailShape[]
-  /** Loose exited sessions fold into +N; an exited run stays a capsule, dashed. */
+  /** Loose exited sessions and Exited's kept rows fold into +N; an exited run stays a capsule, dashed. */
   exitedFolded: number
 }
 
@@ -730,9 +766,10 @@ function railCapsule(block: RunBlock, marks: Readonly<Record<string, EventMark>>
  * The rail from the list's model, the links shared with you, the Events
  * page's badges (`useEvents().marks`) and the unread chat (`useChatUnread().counts`,
  * by thread): a square's bottom-right number is its badge plus its unread
- * chat, a capsule's its members' plus the run's own.
+ * chat, a capsule's its members' plus the run's own. `kept`, the rows Exited keeps from the start screen's list (keptRows), count in
+ * +N with Exited's loose sessions.
  */
-export function railModel(model: SidebarModel, shared: readonly JoinedEntry[], marks: Readonly<Record<string, EventMark>>, unread: Readonly<Record<string, number>> = {}, now = Date.now()): RailModel {
+export function railModel(model: SidebarModel, shared: readonly JoinedEntry[], marks: Readonly<Record<string, EventMark>>, unread: Readonly<Record<string, number>> = {}, now = Date.now(), kept = 0): RailModel {
   const items: RailShape[] = []
   let news = 0
   const count = (sq: RailShape) => {
@@ -769,7 +806,7 @@ export function railModel(model: SidebarModel, shared: readonly JoinedEntry[], m
       news: 0,
     })
   }
-  let exitedFolded = 0
+  let exitedFolded = kept
   for (const it of model.exited) {
     if (it.kind === 'run') add(it)
     else if (it.kind === 'session') {

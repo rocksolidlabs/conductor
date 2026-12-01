@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ReplyTaken } from '~/utils/reply'
-import { agentInitials, sessionMeta } from '~/utils/sessions'
+import { sessionMeta } from '~/utils/sessions'
 import { exitLine as exitLineOf, rowMeta, sessionOpen, type SessionRow } from '~/utils/sidebar'
 import { sessionStatus } from '~/utils/status'
 import { sessionTarget } from '~/utils/actions'
@@ -137,12 +137,7 @@ function confirmStop() {
             <!-- The meta line: the initials as a chip, then the meta, then the status's word. The meta takes only the room the word
                  leaves (its basis 0), so it is cut first and the word only once the meta has none. -->
             <span class="flex min-w-0 items-center gap-1.5 text-[11px] text-muted" data-row-meta-line>
-              <span
-                class="flex-none rounded px-1 font-mono text-[10px] leading-4 font-semibold select-none"
-                :class="row.state === 'exited' ? 'border border-dashed border-accented' : 'bg-default text-toned'"
-                :title="s.agentId"
-                data-row-initials
-              >{{ agentInitials(s.agentId) }}</span>
+              <SidebarInitials :agent-id="s.agentId" :exited="row.state === 'exited'" />
               <span v-if="row.state === 'exited'" class="min-w-0 truncate tabular-nums" data-row-exit-line>{{ exitLine }}</span>
               <template v-else>
                 <span class="flex min-w-0 flex-1 basis-0 items-center overflow-hidden whitespace-nowrap font-mono" data-row-meta>
@@ -157,7 +152,8 @@ function confirmStop() {
             </span>
           </template>
       </NuxtLink>
-      <ResumeButton v-if="resumable" :session="s" icon-only size="xs" class="relative z-10 mr-1.5" />
+      <!-- On a touch screen a 44 px target, as the kept rows' Resume beside it in Exited (#1213). -->
+      <ResumeButton v-if="resumable" :session="s" icon-only size="xs" class="relative z-10 mr-1.5 pointer-coarse:mr-0 pointer-coarse:size-11 pointer-coarse:justify-center" />
       </div>
       <!-- The confirm's buttons sit below the link, after its words, never over them; the hover actions beside the link: a link holds no button. -->
       <span v-if="confirming" class="flex items-center justify-end gap-1 px-1.5 pb-1.5" data-row-stop-buttons>
@@ -165,11 +161,12 @@ function confirmStop() {
         <UButton :label="question.confirm" icon="i-lucide-square" size="xs" color="error" :loading="busy" data-confirm-stop @click="confirmStop" />
       </span>
       <!-- On a resumable row the bar is centred vertically, as the arrow beside the link is, so the … and the arrow share one centre
-           and sit side by side at the edge (#331); a running row's bar sits at the top beside its first line. -->
+           and sit side by side at the edge (#331), 6 px apart: on a touch screen beside the 44 px arrow (#1213); a running row's bar
+           sits at the top beside its first line. -->
       <span
         v-else
         class="absolute flex items-center gap-0.5 rounded-md bg-default/95 p-0.5 opacity-0 shadow-xs ring ring-default transition-opacity focus-within:opacity-100 group-hover:opacity-100"
-        :class="resumable ? 'right-9 top-1/2 -translate-y-1/2' : 'right-1.5 top-1.5'"
+        :class="resumable ? 'right-9 top-1/2 -translate-y-1/2 pointer-coarse:right-12.5' : 'right-1.5 top-1.5'"
         data-row-actions
       >
         <UTooltip v-if="live" text="Share" :open="shareTip && !shareTipMuted" @update:open="(o: boolean) => (shareTip = o)">
