@@ -1,5 +1,6 @@
 import type { Locator, Page, Route } from '@playwright/test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DAILY, atRest, dayPage, expect, openMore, test } from './fixtures'
@@ -531,6 +532,93 @@ for (const size of [DAILY, { width: 1440, height: 810 }]) {
   })
 }
 
+// Name is used at most launches, so it is on the face under the agents, above Folder, with More options closed (#1227).
+for (const size of [{ ...DAILY, touch: false }, { width: 1440, height: 810, touch: false }, { width: 390, height: 844, touch: true }]) {
+  test(`at ${size.width} x ${size.height} Name is on the face with More options closed, above Folder, and the session started has the name typed`, async ({ browser }) => {
+    const page = await dayPage(browser, { server: own.started, ...size, ...(size.touch ? { path: '/sessions' } : {}) })
+    const dialog = await openOnPrompted(page)
+    await expect(dialog.locator('[data-more-options]')).toHaveAttribute('aria-expanded', 'false')
+    // The tallest face: the account and its usage drawn, and the task.
+    await expect(dialog.locator('[data-launch-account]')).toBeVisible()
+    await expect(dialog.locator('[data-launch-usage]')).toBeVisible()
+    const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
+    await expect(name).toBeVisible()
+    await expect(dialog.locator('[data-more]').getByRole('textbox', { name: 'Name', exact: true })).toHaveCount(0)
+    await expect(name).toHaveAttribute('placeholder', 'Made from the task')
+    await expect(name).not.toHaveAttribute('data-clone-name')
+    await atRest(dialog)
+    const agents = (await dialog.getByRole('radiogroup', { name: 'Agent' }).boundingBox())!
+    const at = (await name.boundingBox())!
+    const folder = (await dialog.locator('[data-launch-folder]').boundingBox())!
+    expect(at.y, 'Name is under the agents').toBeGreaterThanOrEqual(agents.y + agents.height)
+    expect(folder.y, 'Folder is under Name').toBeGreaterThanOrEqual(at.y + at.height)
+    if (!size.touch) {
+      // In a wide, low window and at 1440 the face does not scroll: Launch and Yolo are in view.
+      await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeInViewport({ ratio: 1 })
+      await expect(dialog.locator('[data-launch-yolo]')).toBeInViewport({ ratio: 1 })
+      const body = dialog.locator('[data-slot="body"]')
+      expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight), "the closed dialog's body does not scroll").toBeLessThanOrEqual(0.5)
+    }
+    const typed = `named on the face ${size.width} ${randomBytes(3).toString('hex')}`
+    await name.fill(typed)
+    await expect(name).toHaveValue(typed)
+    // The closed line never names it.
+    await expect(dialog.locator('[data-more-line]')).toHaveCount(0)
+    const answered = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/sessions')
+    await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
+    const answer = await answered
+    if (answer.status() === 201) made.push(((await answer.json()) as { id: string }).id)
+    expect(answer.status(), 'the launch made a session').toBe(201)
+    expect(answer.request().postDataJSON()).toMatchObject({ agentId: 'prompted', name: typed })
+    const id = ((await answer.json()) as { id: string }).id
+    expect((await own.api.session(id)).name).toBe(typed)
+  })
+}
+
+test('Tab from the agents reaches Name before Folder', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started })
+  const dialog = await openOnPrompted(page)
+  const chip = dialog.getByRole('radiogroup', { name: 'Agent' }).getByRole('radio', { name: re(PROMPTED) })
+  await chip.focus()
+  await expect(chip).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(dialog.locator('[data-dir-input] input[role="combobox"]')).toBeFocused()
+})
+
+test("a clone's Name is as before: on the face under the agents, required, its own words, and the cursor in it", async ({ browser }) => {
+  const s = await own.api.ok<{ id: string; name: string }>('POST', '/api/sessions', { agentId: 'plain', name: `clone source ${randomBytes(3).toString('hex')}` })
+  made.push(s.id)
+  const page = await dayPage(browser, { server: own.started })
+  const row = page.locator(`[data-session-list] [data-sidebar-row="s:${s.id}"]`).first()
+  await expect(row).toBeVisible()
+  await row.hover()
+  await row.locator('[data-row-more]').click()
+  await page.getByRole('menuitem', { name: /^Clone with options…/ }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator(`[data-launch-clone="${s.id}"]`)).toBeVisible()
+  await expect(dialog.getByRole('radio', { name: re(PLAIN) })).toHaveAttribute('aria-checked', 'true')
+  const name = dialog.locator('input[data-clone-name]')
+  await expect(name).toHaveCount(1)
+  await expect(name).toBeFocused()
+  await expect(name).toHaveAttribute('placeholder', "no session's already")
+  await expect(dialog.getByText('required', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('Give the clone a name no session has', { exact: true })).toBeVisible()
+  await atRest(dialog)
+  const agents = (await dialog.getByRole('radiogroup', { name: 'Agent' }).boundingBox())!
+  const at = (await name.boundingBox())!
+  const folder = (await dialog.locator('[data-launch-folder]').boundingBox())!
+  expect(at.y, 'Name is under the agents').toBeGreaterThanOrEqual(agents.y + agents.height)
+  expect(folder.y, 'Folder is under Name').toBeGreaterThanOrEqual(at.y + at.height)
+  await name.fill(s.name)
+  await expect(dialog.getByText(`A session is named ${s.name} already`, { exact: true })).toBeVisible()
+  await expect(dialog.locator('[data-launch-clone-submit]')).toBeDisabled()
+  // One Name field, never a second in the fold.
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveCount(1)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+})
+
 test("on a phone every control of the footer is a touch target", async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started, path: '/sessions', width: 390, height: 844, touch: true })
   const dialog = await openOnPrompted(page)
@@ -576,11 +664,12 @@ test('each agent keeps its own model and arguments while the dialog is open, and
 test("an agent that takes no arguments shows none, and Name's placeholder says what the session will be called", async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started })
   const dialog = await openOnPrompted(page)
-  const more = await openMore(dialog)
-  const name = more.getByRole('textbox', { name: 'Name', exact: true })
+  // Name on the face, with More options closed (#1227).
+  const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
   await expect(name).toHaveAttribute('placeholder', 'Made from the task')
   await dialog.locator('[data-launch-message-input]').fill('fix the build')
   await expect(name).toHaveAttribute('placeholder', 'fix the build')
+  const more = await openMore(dialog)
   // The arguments field's own words (R48's): its flags offered when the agent's help was read, else how to type them.
   await expect(more.locator('[data-launch-args]')).toHaveAttribute('placeholder', /^(Type -- to see its flags|Flags, as you would type them in a terminal)$/)
   await expect(more.locator('[data-launch-model-input]')).toHaveAttribute('placeholder', "The agent's choice")
@@ -692,10 +781,10 @@ test('after a launch the dialog remembers the agent, the folder, its model and t
   let dialog = await openLaunch(page)
   await pick(dialog, PROMPTED)
   await dialog.getByLabel('Folder', { exact: true }).fill(work)
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('remembered launch')
   const more = await openMore(dialog)
   await more.locator('[data-launch-model-input]').fill('claude-e2e-model')
   await more.locator('[data-launch-args]').fill('--add-dir ../secret-key')
-  await more.getByRole('textbox', { name: 'Name', exact: true }).fill('remembered launch')
   await dialog.locator('[data-launch-message-input]').fill('say hello')
   const answered = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/sessions')
   await dialog.locator('[data-launch-submit]').click()

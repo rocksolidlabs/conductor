@@ -7,7 +7,7 @@ import { joinArgv, splitArgs } from '~/utils/argv'
 import { ATTEMPT_WARNING, SHARED_TREE_WARNING, cloneArgsShown, cloneCwd, cloneLaunchArgs, cloneLaunchCwd, cloneName, cloneNameError, cloneRefusal, inRunWorktree, missingSourceAgent, yoloStored } from '~/utils/clone'
 import { hostAdapter, hostCommand } from '~/utils/hostCommand'
 import { accountChoices, accountOfLaunch, capacityKey, faceWords, modelProblem, type CapacityQuery } from '~/utils/capacity'
-import { argsNameModel, chipStep, launchKey, launchNote, launchRefusal, messageProblem, namePlaceholderFor, noTaskLine, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage, type LaunchRefusal } from '~/utils/launch'
+import { argsNameModel, chipStep, launchKey, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, noTaskLine, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage, type LaunchRefusal } from '~/utils/launch'
 import { effectiveYolo, hasYoloRecipe, yoloSummary, yoloUnavailable } from '~/utils/yolo'
 import { offersRunAs, readRunAs, writeRunAs } from '~/utils/launchWay'
 import { afterLaunch, launchStorage, readLast, recordWays, recordWithin, withRecord, writeLast, type LastLaunch } from '~/utils/lastLaunch'
@@ -77,6 +77,15 @@ const sourceAgent = ref('')
 const catalogRead = ref(false)
 const cloneNamed = computed(() => cloneName(state.name, live.sessions.value))
 const cloneNameMessage = computed(() => cloneNameError(cloneNamed.value))
+/**
+ * The Name field's words, on the form's face under the agents for every launch (#1227): a clone's, required, with its own checks; one
+ * on this computer, required to spot it when it connects; one on this server, optional, its placeholder the name the launch would make.
+ */
+const nameField = computed<{ hint?: string; error?: string | boolean; help?: string; placeholder: string }>(() => {
+  if (cloning.value) return { hint: 'required', error: cloneNameMessage.value, help: cloneNamed.value.problem === 'empty' ? 'Give the clone a name no session has' : undefined, placeholder: "no session's already" }
+  if (state.runsOn === 'local') return { hint: 'required to spot it when it connects', error: !state.name.trim() ? 'Give the session a name first' : undefined, placeholder: 'optional' }
+  return { placeholder: namePlaceholder.value }
+})
 // Judged by where the clone runs: a blank field is the source's directory, which the server takes (#434 review round 2).
 const sharedTree = computed(() => !!cloning.value && inRunWorktree(cloneLaunchCwd(state.cwd, cloning.value.cwd)))
 
@@ -412,14 +421,13 @@ function pickChip(id: string, e: MouseEvent) {
   if (e.detail > 0) void nextTick(() => focusTarget()?.focus())
 }
 
-// More options: the fields a launch rarely changes (Where it runs, Name, Model, Extra arguments), folded; closed, its line names what
-// is set in it.
+// More options: the fields a launch rarely changes (Where it runs, Model, Extra arguments), folded; closed, its line names what is set
+// in it. The Name is used at most launches, so it is on the face (#1227).
 const moreOpen = ref(false)
-/** Whether the fold holds anything: Where it runs when asked; Name on this server, Model where the account is chosen, the arguments. */
-const hasMore = computed(() => runsOnChoice.value || (state.runsOn === 'server' && (!cloning.value || argsShown.value || takesAccount.value)))
+/** Whether the fold holds anything (moreHolds): Where it runs when asked; on this server Model where the account is chosen, the arguments. */
+const hasMore = computed(() => moreHolds({ runsOnChoice: runsOnChoice.value, onServer: state.runsOn === 'server', takesAccount: takesAccount.value, argsShown: argsShown.value }))
 const moreLine = computed(() =>
   optionsSummary({
-    name: cloning.value ? '' : state.name,
     model: takesAccount.value ? model.value : '',
     args: argsShown.value ? state.args : '',
   }),
@@ -640,12 +648,9 @@ async function submit() {
             </p>
           </div>
 
-          <!-- A clone, and a launch on this computer, need their Name: it stays on the face, required. -->
-          <UFormField v-if="cloning" label="Name" name="name" hint="required" :error="cloneNameMessage" :help="cloneNamed.problem === 'empty' ? 'Give the clone a name no session has' : undefined">
-            <UInput v-model="state.name" placeholder="no session's already" class="w-full" data-clone-name />
-          </UFormField>
-          <UFormField v-else-if="state.runsOn === 'local'" label="Name" name="name" hint="required to spot it when it connects" :error="!state.name.trim() ? 'Give the session a name first' : undefined">
-            <UInput v-model="state.name" placeholder="optional" class="w-full" />
+          <!-- Name, on the face for every launch, under the agents (#1227): required for a clone and on this computer, optional here. -->
+          <UFormField label="Name" name="name" :hint="nameField.hint" :error="nameField.error" :help="nameField.help">
+            <UInput v-model="state.name" :placeholder="nameField.placeholder" class="w-full" :data-clone-name="cloning ? '' : undefined" />
           </UFormField>
 
           <template v-if="state.runsOn === 'server'">
@@ -722,11 +727,9 @@ async function submit() {
               </div>
             </UFormField>
             <template v-if="state.runsOn === 'server'">
-              <div v-if="!cloning || takesAccount" class="grid gap-4 sm:grid-cols-2">
-                <UFormField v-if="!cloning" label="Name" name="name">
-                  <UInput v-model="state.name" :placeholder="namePlaceholder" class="w-full" />
-                </UFormField>
-                <UFormField v-if="takesAccount" label="Model" name="model" :error="modelError || undefined" data-launch-model>
+              <!-- Model alone (Name is on the face, #1227): half the row from sm up, as wide as it was, for a model's short name. -->
+              <div v-if="takesAccount" class="grid gap-4 sm:grid-cols-2">
+                <UFormField label="Model" name="model" :error="modelError || undefined" data-launch-model>
                   <ModelField v-model="model" :agent="selected ? { id: selected.id, name: selected.name, version: selected.identity?.version } : null" :recent="modelNames" placeholder="The agent's choice" autocapitalize="off" autocorrect="off" spellcheck="false" :list="modelNames.length ? modelListId : undefined" data-launch-model-input />
                   <datalist v-if="modelNames.length" :id="modelListId" data-launch-model-names>
                     <option v-for="n in modelNames" :key="n" :value="n" />
@@ -750,6 +753,10 @@ async function submit() {
               </div>
             </template>
           </MoreOptions>
+          <div v-else-if="showsRunAs" class="flex min-w-0 justify-end">
+            <!-- A fold that holds nothing is not drawn; Run as stays where it was, at the right end of that row. -->
+            <RunAsChoice v-model="runAs" orientation="horizontal" :ui="{ root: 'items-center gap-3', wrapper: 'flex-none' }" />
+          </div>
         </div>
       </form>
     </template>
