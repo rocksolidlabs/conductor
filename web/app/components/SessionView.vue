@@ -462,7 +462,7 @@ watch(
  */
 const terms = useChatTerms()
 const chatNote = terms.note
-const noteTerms = () => terms.ask(agentInfo.value?.site)
+const noteTerms = () => terms.ask(agentInfo.value?.site, agentInfo.value?.protocol?.name)
 watch(
   [way, chatNote],
   ([w, n]) => {

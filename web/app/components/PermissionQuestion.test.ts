@@ -73,7 +73,7 @@ describe('the permission question', () => {
     expect(src).toMatch(/<p v-if="entry\.plain === 'skill' && open"[^>]*data-permission-skill-grant>\{\{ SKILL_GRANT \}\}<\/p>/)
     // Allow once and Deny; a third only where the request offers an answer for the session (a file change's), never "always".
     expect(src.match(/<UButton /g)).toHaveLength(3)
-    expect(src).toMatch(/<UButton v-if="offersSession" label="Allow for this chat"/)
+    expect(src).toMatch(/<div v-if="offersSession"[^>]*data-permission-session-row>\s*<UButton label="Allow for this chat"/)
     expect(src).not.toMatch(/allow_always/)
   })
 
@@ -152,7 +152,7 @@ describe('the permission question', () => {
   })
 
   it('noFolderWithoutASource: a request that names no folder (Claude Code\'s) shows none; one that does (Codex\'s) shows it opened', () => {
-    expect(src).toContain('const cwd = computed(() => (props.entry.cwd ? markWhole(props.entry.cwd) : null))')
+    expect(src).toContain('const cwd = computed(() => (props.entry.cwd && !cwdSaid.value ? markWhole(props.entry.cwd) : null))')
     expect(src).toMatch(/<div v-if="cwd"[^>]*data-permission-cwd>/)
     // A request that names its folder draws it with the input, a short one at once: the folder counts toward the bound.
     const short = '{"command":"echo allowed"}'
@@ -260,7 +260,8 @@ describe("a request a tool server passes on, and an answer for the session", () 
     // Where the entry keeps no name (a request not shown), the kind alone.
     expect(src).toMatch(/<h3 v-else-if="serverKind"[^>]*data-permission-server>A tool server asks<\/h3>/)
     expect(src).toContain("const serverName = computed(() => markHidden(input.value?.rows.find((r) => r.key === 'server')?.text ?? props.entry.server ?? ''))")
-    expect(src).toMatch(/<p v-else-if="serverKind"[^>]*data-permission-claims>It says:<\/p>/)
+    // "It says:" only above the rows it marks: never alone on a card.
+    expect(src).toMatch(/<p v-if="serverKind && drawn"[^>]*data-permission-claims>It says:<\/p>/)
     expect(src).toContain("const shown = serverKind.value ? SERVER_ROWS.flatMap((k) => all.filter((r) => r.key === k)) : all")
     // Drawn whole as soon as it is read, its hidden characters marked; no message to the agent with a refusal.
     expect(src).toContain('const short = computed(() => !!input.value && (input.value.whole || serverKind.value))')
@@ -272,15 +273,18 @@ describe("a request a tool server passes on, and an answer for the session", () 
     expect(permissionEnd({ state: 'withdrawn', why: 'The turn ended before this request was answered.', permissionKind: 'server' })).toBe('The turn ended before this request was answered.')
   })
 
-  it('anAnsweredRequestOpensWhatWasShown: once answered, its "It says:" line is a control of its own that reads the kept input and draws the tool, the message and the arguments whole, whatever its summary holds', () => {
+  it('anAnsweredRequestOpensWhatWasShown: once answered, its head is the fold that reads the kept input and draws the tool, the message and the arguments whole under "It says:", whatever its summary holds; one refused unshown has no fold', () => {
     // An answered server's request has no summary line to open from.
     const { input, entry } = serverEntry({ state: 'allowed', summary: '{"arguments":{"section":"limits"},"message":"Allow the tool?","server":"conductor","tool":"Bash"}' })
     expect(summaryLine(entry)).toBe('')
-    // Its own control: "It says:" as a button, closed until pressed, independent of the summary line.
+    // Its head is the control: a button with its chevron before the name, closed until pressed, independent of the summary line;
+    // where no name is kept (a request refused unshown) the head is plain and nothing opens.
     expect(src).toContain('const closedServer = computed(() => serverKind.value && !open.value)')
+    expect(src).toContain('const foldHead = computed(() => closedServer.value && serverName.value.pieces.length > 0)')
     expect(src).toMatch(
-      /<button v-if="closedServer" type="button"[^>]*:aria-expanded="opened"[^>]*data-permission-claims data-permission-claims-opens @click="toggleClaims\(\)">\s*<UIcon :name="opened \? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"[^>]*\/>It says:\s*<\/button>/,
+      /<component\s+:is="foldHead \? 'button' : 'div'"\s+:type="foldHead \? 'button' : undefined"[^>]*:aria-expanded="foldHead \? opened : undefined"\s+:data-permission-claims-opens="foldHead \|\| undefined"\s+@click="foldHead && toggleClaims\(\)"\s*>\s*<span v-if="open"[^>]*\/>\s*<UIcon v-if="foldHead" :name="opened \? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"/,
     )
+    expect(src).not.toContain('data-permission-claims data-permission-claims-opens')
     expect(src).not.toMatch(/v-if="closedServer[^"]*line/)
     // Pressed, it reads the kept input (once) and opens; pressed again, it closes.
     expect(src).toMatch(/async function toggleClaims\(\) \{\s*if \(!input\.value\) await load\(\)\s*opened\.value = !opened\.value\s*\}/)
@@ -299,9 +303,26 @@ describe("a request a tool server passes on, and an answer for the session", () 
     expect(src).toMatch(/<p v-if="readError && \(open \|\| opened\)"/)
   })
 
-  it('heldToAllowsChecks: Allow for this session is drawn only where the request offers it, and is offered exactly when Allow once is: the input read whole, drawn, seen from its start to its end, its digest computed here equal to the request\'s', () => {
+  it('saysTheFolderOnce: a command whose input holds the same folder as its request draws no folder row, and counts none; a different one keeps both', () => {
+    const cmd = '{"command":"npm run migrate","cwd":"/work/shop-api"}'
+    const same = shownInput({ ...entryFor('commandExecution', cmd), cwd: '/work/shop-api' }, enc(cmd))
+    const other = shownInput({ ...entryFor('commandExecution', cmd), cwd: '/work/shop-api/' }, enc(cmd))
+    expect(same.whole).toBe(true)
+    // One row fewer counted where the folder is said once (each row a name and a value).
+    const bulky = '{"command":"a\\nb\\nc\\nd","cwd":"/w"}'
+    expect(shownInput({ ...entryFor('commandExecution', bulky), cwd: '/w' }, enc(bulky)).whole).toBe(true)
+    expect(shownInput({ ...entryFor('commandExecution', bulky), cwd: '/x' }, enc(bulky)).whole).toBe(false)
+    expect(other.rows.find((r) => r.key === 'cwd')!.text).toBe('/work/shop-api')
+    expect(src).toContain("const cwdSaid = computed(() => !!props.entry.cwd && (input.value?.rows ?? []).some((r) => r.key === 'cwd' && r.text === props.entry.cwd))")
+    expect(src).toContain('const cwd = computed(() => (props.entry.cwd && !cwdSaid.value ? markWhole(props.entry.cwd) : null))')
+  })
+
+  it('heldToAllowsChecks: Allow for this chat is drawn only where the request offers it, and is offered exactly when Allow once is: the input read whole, drawn, seen from its start to its end, its digest computed here equal to the request\'s', () => {
     expect(src).toContain("const offersSession = computed(() => !!props.entry.offersSession && (props.entry.choices ?? []).includes('allow_session'))")
-    expect(src).toMatch(/<UButton v-if="offersSession" label="Allow for this chat" size="sm" color="neutral" variant="outline" :disabled="!allowable"[^>]*data-permission-allow-session @click="send\('allow_session'\)"/)
+    expect(src).toMatch(/<UButton label="Allow for this chat" size="sm" color="neutral" variant="outline" :disabled="!allowable"[^>]*data-permission-allow-session @click="send\('allow_session'\)"/)
+    // Allow once and Deny stand where they stand on every card; the third answer is on a row of its own after them, its line beside
+    // it (below where the row is narrow).
+    expect(src).toMatch(/<div class="flex flex-wrap items-center gap-2" data-permission-buttons>\s*<!--[^]*?-->\s*<UButton [^>]*data-permission-allow @click="send\('allow_once'\)" \/>\s*<UButton label="Deny"[^>]*data-permission-deny[^>]*\/>\s*<\/div>\s*<!--[^]*?-->\s*<div v-if="offersSession"[^>]*data-permission-session-row>\s*<UButton label="Allow for this chat"/)
     // Before the input has loaded, before a long change is opened, with a digest that does not match, after a withdrawal: allowable
     // is false, and send returns before anything is sent.
     expect(src).toContain('const allowable = computed(() => open.value && props.canAnswer && !!props.entry.tool && !!input.value?.exact && wholeDrawn.value && !sending.value)')
@@ -311,7 +332,7 @@ describe("a request a tool server passes on, and an answer for the session", () 
     expect(shownInput({ ...entryFor('fileChange', change), inputSha256: '0'.repeat(64) }, enc(change)).exact).toBe(false)
     // Its line says how far it reaches.
     expect(SESSION_GRANT).toBe('Allows any later change to these files, in this chat only.')
-    expect(src).toMatch(/<p v-if="offersSession"[^>]*data-permission-session-grant>\{\{ SESSION_GRANT \}\}<\/p>/)
+    expect(src).toMatch(/data-permission-allow-session @click="send\('allow_session'\)" \/>\s*<p class="[^"]*basis-60[^"]*" data-permission-session-grant>\{\{ SESSION_GRANT \}\}<\/p>/)
     // A choice of its own on the wire, never allow_once in its place; its end line.
     expect(permissionAnswerValid({ question: 'q1', call: 'c', sha256: '0'.repeat(64), choice: 'allow_session' })).toBe(true)
     expect(src).toContain("send('allow_session')")

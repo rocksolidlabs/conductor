@@ -50,7 +50,7 @@ const props = withDefaults(
     /** A chat's file change opens the editor's diff tab (`openChange`): only where the page has the editor and listens. */
     opensChanges?: boolean
     /** The note shown once, the first time a person presses Chat (ChatView's `note`); `dismissNote` when it is closed. */
-    chatNote?: { site?: string } | null
+    chatNote?: { site?: string; ownServers?: boolean } | null
     /** A chat's box (ChatView's): the agent's name, the session whose line the app keeps, and the question the page shows. */
     agentName?: string
     draftKey?: string

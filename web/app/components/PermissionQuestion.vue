@@ -22,8 +22,10 @@ import { permissionEnd, type ReadPart } from '~/utils/transcript'
  * and, under a line that marks them as the server's own words, the tool it claims, its message and its arguments, drawn whole from its
  * one input object as soon as it is read; Allow once and Deny, no message to the agent. Where the request offers an answer for the
  * session (`offersSession`), Allow for this chat is held to exactly what Allow once is held to, the same digest computed here.
- * Once answered, its "It says:" line opens what was shown, read from the kept input: the tool, the message and the arguments whole,
- * under that same line, whatever its summary holds.
+ * Once answered, its head opens what was shown, read from the kept input: the tool, the message and the arguments whole, under
+ * "It says:", whatever its summary holds; "It says:" is drawn only above the rows it marks. One refused unshown (no name kept) has
+ * no fold. Allow once and Deny stand where they stand on every card; Allow for this chat is on a row of its own with its line. A
+ * command's folder is drawn once: no folder row where its input's own `cwd` holds the same bytes.
  */
 const props = withDefaults(
   defineProps<{
@@ -100,7 +102,7 @@ async function toggle() {
   if (shown && !shown.whole) opened.value = !opened.value
 }
 
-/** A server's request once answered: its claims open from their own line, not from a summary it has no line of. */
+/** A server's request once answered: its claims open from its head, not from a summary it has no line of. */
 const closedServer = computed(() => serverKind.value && !open.value)
 async function toggleClaims() {
   if (!input.value) await load()
@@ -122,12 +124,16 @@ const rows = computed(() => {
 })
 /** The server's name as its request's input holds it (the entry's before the input is read), every hidden character marked. */
 const serverName = computed(() => markHidden(input.value?.rows.find((r) => r.key === 'server')?.text ?? props.entry.server ?? ''))
-const cwd = computed(() => (props.entry.cwd ? markWhole(props.entry.cwd) : null))
+/** The folder the request names, drawn as a row of its own unless its input's own `cwd` holds exactly it (the folder said once). */
+const cwdSaid = computed(() => !!props.entry.cwd && (input.value?.rows ?? []).some((r) => r.key === 'cwd' && r.text === props.entry.cwd))
+const cwd = computed(() => (props.entry.cwd && !cwdSaid.value ? markWhole(props.entry.cwd) : null))
 const hidden = computed(() => tool.value.hidden || line.value.hidden || rows.value.some((r) => r.key.hidden || r.value.hidden) || !!cwd.value?.hidden || serverName.value.hidden)
 /** A short input is drawn whole, open, as it arrives (SHORT_INPUT_ROWS): no line to open. A server's request is always drawn whole. */
 const short = computed(() => !!input.value && (input.value.whole || serverKind.value))
 /** The input is drawn: short, or opened by the person; an answered server's request only once its claims are opened. */
 const drawn = computed(() => !!input.value && (closedServer.value ? opened.value : short.value || opened.value))
+/** An answered server's request whose name is kept: its head is the fold that opens what was shown. */
+const foldHead = computed(() => closedServer.value && serverName.value.pieces.length > 0)
 /** The line can open: an input not read yet (a closed question's), or a long one; and it has words to open. */
 const opens = computed(() => !short.value && (!!input.value || line.value.pieces.length > 0))
 
@@ -225,15 +231,24 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
     :data-question="entry.question"
     :data-input-end-seen="endSeen || undefined"
   >
-    <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+    <component
+      :is="foldHead ? 'button' : 'div'"
+      :type="foldHead ? 'button' : undefined"
+      class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
+      :class="foldHead && 'self-start text-left'"
+      :aria-expanded="foldHead ? opened : undefined"
+      :data-permission-claims-opens="foldHead || undefined"
+      @click="foldHead && toggleClaims()"
+    >
       <span v-if="open" class="size-2 flex-none rounded-full bg-warning" aria-hidden="true" />
+      <UIcon v-if="foldHead" :name="opened ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" class="-mx-0.5 size-3.5 flex-none text-muted" aria-hidden="true" />
       <!-- A server's request: who the program registered, as fact. Its tool is the server's claim, drawn below with its words. -->
       <h3 v-if="serverKind && serverName.pieces.length" class="min-w-0 text-sm font-semibold text-highlighted" data-permission-words data-permission-server>Tool server <code class="break-all [overflow-wrap:anywhere] font-mono font-medium"><MarkedText :pieces="serverName.pieces" /></code> asks</h3>
       <h3 v-else-if="serverKind" class="text-sm font-semibold text-highlighted" data-permission-words data-permission-server>A tool server asks</h3>
       <h3 v-else class="text-sm font-semibold text-highlighted" data-permission-words>{{ plainWords(entry.plain) }}</h3>
       <!-- The tool that runs it, always: the digest binds it, so it is read before Allow once. -->
       <code v-if="!serverKind" class="min-w-0 break-all [overflow-wrap:anywhere] font-mono text-xs text-muted" data-permission-tool><MarkedText :pieces="tool.pieces" /></code>
-    </div>
+    </component>
 
     <!-- The one line of a long input (or of one not read yet): the exact command or path, opening to the whole input. A path wraps
          whole; a command is one line until opened. Drawn as text: a hidden character is a mark. A short input has none: it is drawn
@@ -256,11 +271,8 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
     <!-- The whole input, short (at once) or opened, in the chat's own scroll (no scroll of its own): each field's name and its value
          as text, line feeds as breaks, each line's end and the spaces left at it marked, every hidden character marked; a mark before
          its first row and one after its last, which Allow once waits to have seen. -->
-    <!-- Answered, the line opens what was shown, read from the kept input. -->
-    <button v-if="closedServer" type="button" class="flex items-center gap-1.5 self-start text-left text-xs text-muted" :aria-expanded="opened" data-permission-claims data-permission-claims-opens @click="toggleClaims()">
-      <UIcon :name="opened ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" class="size-3.5 flex-none" aria-hidden="true" />It says:
-    </button>
-    <p v-else-if="serverKind" class="text-xs text-muted" data-permission-claims>It says:</p>
+    <!-- The mark over the server's own words, drawn only above the rows it marks. -->
+    <p v-if="serverKind && drawn" class="text-xs text-muted" data-permission-claims>It says:</p>
     <span ref="inputStart" class="-mb-2.5 block h-px" aria-hidden="true" data-permission-input-start />
     <dl v-if="drawn && input" data-mono="command" class="flex flex-col gap-1.5 rounded-md bg-default px-2.5 py-2 font-mono text-xs ring-1 ring-default" data-permission-whole :data-permission-short="short || undefined">
       <div v-if="cwd" class="flex flex-col gap-0.5" data-permission-cwd>
@@ -287,11 +299,14 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
         <div class="flex flex-wrap items-center gap-2" data-permission-buttons>
           <!-- Waiting, Allow once has the neutral look of a control that cannot be pressed, never the action's colour dimmed. -->
           <UButton :label="serverKind ? 'Allow' : 'Allow once'" size="sm" :color="allowable ? 'warning' : 'neutral'" :variant="allowable ? 'solid' : 'outline'" :disabled="!allowable" :loading="sending" :data-permission-waiting="!allowable || undefined" data-permission-allow @click="send('allow_once')" />
-          <!-- Held to exactly what Allow once is held to. -->
-          <UButton v-if="offersSession" label="Allow for this chat" size="sm" color="neutral" variant="outline" :disabled="!allowable" :data-permission-waiting="!allowable || undefined" data-permission-allow-session @click="send('allow_session')" />
           <UButton label="Deny" size="sm" color="neutral" variant="outline" :disabled="sending || tooLong" data-permission-deny @click="send('deny')" />
         </div>
-        <p v-if="offersSession" class="text-xs text-muted" data-permission-session-grant>{{ SESSION_GRANT }}</p>
+        <!-- The third answer on a row of its own, its line beside it (below it where the row is narrow): Deny stays second. Held to
+             exactly what Allow once is held to. -->
+        <div v-if="offersSession" class="flex flex-wrap items-center gap-x-2 gap-y-1" data-permission-session-row>
+          <UButton label="Allow for this chat" size="sm" color="neutral" variant="outline" :disabled="!allowable" :data-permission-waiting="!allowable || undefined" data-permission-allow-session @click="send('allow_session')" />
+          <p class="min-w-0 flex-1 basis-60 text-xs text-muted" data-permission-session-grant>{{ SESSION_GRANT }}</p>
+        </div>
         <p v-if="waiting" class="text-xs text-muted" data-permission-waiting-line>{{ waiting }}</p>
       </template>
       <!-- A viewer who cannot answer anywhere (a link's page) is told so; the operator's own tile is answered where it opens. -->

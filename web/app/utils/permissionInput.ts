@@ -396,8 +396,9 @@ export function shownInput(entry: Pick<TranscriptEntry, 'tool' | 'plain' | 'inpu
     break
   }
   if (lineKey === undefined) line = canon
-  // Short: every row of it, a folder the request names among them, within the bound.
-  const count = rows.reduce((n, r) => n + (r.key ? 1 : 0) + rowsOf(r.text), 0) + (entry.cwd ? 1 + rowsOf(entry.cwd) : 0)
+  // Short: every row of it, a folder the request names among them (unless its own `cwd` holds exactly it), within the bound.
+  const cwdSaid = !!entry.cwd && !!fields?.some(([k, x]) => k === 'cwd' && x === entry.cwd)
+  const count = rows.reduce((n, r) => n + (r.key ? 1 : 0) + rowsOf(r.text), 0) + (entry.cwd && !cwdSaid ? 1 + rowsOf(entry.cwd) : 0)
   const whole = count <= SHORT_INPUT_ROWS
   return { line, rows, whole, digest, exact }
 }
