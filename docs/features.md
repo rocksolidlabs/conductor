@@ -1041,7 +1041,13 @@ a flag, or its session's start holds one beside its one `--session-id`.
   call (eight rows at most) drawn whole as it arrives, a longer one as the exact
   command or a path never cut, in one line that opens to the whole input; under it
   **Allow once** and **Deny** (with an optional message to the agent, at most
-  500 bytes). Every character a person cannot see is drawn as a mark of its
+  500 bytes). An object or an array inside the input is drawn member by
+  member: an object's members as rows in a box of their own, an array's items
+  in order, each in a box under its place ("1 of 2"), each string as text with
+  its line breaks in a block of its own (a file change's files one by one, each
+  with its path, its kind and its diff). Past three levels, past 100 members,
+  or for a nested string past 256 KiB, that value alone is its one line of JSON.
+  Every character a person cannot see is drawn as a mark of its
   own, with one line saying the call holds some; each line's end and the spaces
   left at it are marked too. Allow once is offered only once the whole input is
   drawn and its first row and its end have been in view (until then it looks

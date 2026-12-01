@@ -3317,7 +3317,22 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   that short with no field to show apart. A Bash call with a
   `description` is opened before Allow once: the description is part of
   what is approved. The opened input is every field's name and its value
-  as text; a tab is drawn `\t`, as a carriage return is `\r`.
+  as text; a tab is drawn `\t`, as a carriage return is `\r`. A value that
+  is an object or an array is drawn member by member
+  (`permissionInput.ts` `shownValue`, `PermissionValue.vue`): an object's
+  members as rows in a bordered box, in the order the input holds them; an
+  array's items in order, each in a bordered box under its place, which the
+  page draws ("1 of 2"); a string as text with its line breaks in an inset
+  block of its own; a number, true, false, null, `{}` and `[]` as their
+  JSON. A name and a place are never inside a block that holds text, so no
+  text passes for a row or a second item. Every member is drawn, one the
+  page does not know too. A box deeper than three levels (a row's value is
+  the first: `MAX_SHOWN_DEPTH`), one of more than 100 members or items
+  (`MAX_SHOWN_MEMBERS`), and a nested string past 256 KiB (`MAX_SHOWN_STRING`,
+  the most of an input the page reads, so that a nested string is drawn as a
+  row's own is) is that value's canonical line alone. The digest stays the
+  canonical bytes'; the marks for characters not shown as typed, and the
+  read from the first row to the end, cover every string drawn.
 - **The note shown once** (the first press of Chat in a browser, kept in
   its storage) is a toast: the vendor's-terms sentence as its title, with
   the agent's site as its action where the catalog gives an `https`

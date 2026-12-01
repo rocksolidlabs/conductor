@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { markHidden, markWhole } from '~/utils/hiddenMarks'
-import { messageBytes, plainWords, SERVER_ROWS, SESSION_GRANT, shownInput, SKILL_GRANT, summaryLine, type ShownInput } from '~/utils/permissionInput'
+import { markValue, messageBytes, plainWords, SERVER_ROWS, SESSION_GRANT, shownInput, SKILL_GRANT, summaryLine, type ShownInput } from '~/utils/permissionInput'
 import type { PermissionAnswer, TranscriptEntry } from '~/utils/protocol'
 import { ReplyError } from '~/utils/reply'
 import { MAX_PERMISSION_MESSAGE } from '~/utils/protocol'
@@ -12,7 +12,8 @@ import { permissionEnd, type ReadPart } from '~/utils/transcript'
  * exact command or path in one line of the code font that opens to the whole input (a path never cut); and, below the whole input,
  * Allow once and Deny. The input is read whole (its `input` part) and drawn as text, never applied: every character a person cannot
  * see is a mark of its own (utils/hiddenMarks.ts), a line feed a line break, each line's end and the spaces left at it marked too, and
- * a line says so when a hidden one is there. The input has no scroll of its own: it lies in the chat's. Allow once is offered only
+ * a line says so when a hidden one is there. An object or an array inside it is drawn member by member (PermissionValue.vue), every
+ * string in it marked as a row's is. The input has no scroll of its own: it lies in the chat's. Allow once is offered only
  * once the whole input is drawn, its first row and its end have been in view, and the digest of the bytes drawn is the request's: the
  * answer carries that digest and the call, so it binds to exactly what was shown. While it waits it looks like nothing to press, and
  * one line says what it waits for. Anyone but the operator sees the question and who answers it, never a button. An answered
@@ -124,7 +125,11 @@ const rows = computed(() => {
   const all = input.value?.rows ?? []
   // A server's request: its claims in the card's order, the server's name drawn in the heading instead.
   const shown = serverKind.value ? SERVER_ROWS.flatMap((k) => all.filter((r) => r.key === k)) : all
-  return shown.map((r) => ({ key: markHidden(r.key), value: markWhole(r.text) }))
+  // An object or an array is drawn member by member (PermissionValue), every string in it marked; any other value as its text.
+  return shown.map((r) => {
+    const tree = r.value.kind === 'object' || r.value.kind === 'array' ? markValue(r.value) : null
+    return { key: markHidden(r.key), value: tree ? { pieces: [], hidden: tree.hidden } : markWhole(r.text), tree: tree?.value ?? null }
+  })
 })
 /** The server's name as its request's input holds it (the entry's before the input is read), every hidden character marked. */
 const serverName = computed(() => markHidden(input.value?.rows.find((r) => r.key === 'server')?.text ?? props.entry.server ?? ''))
@@ -285,7 +290,8 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
       </div>
       <div v-for="(r, n) in rows" :key="n" class="flex flex-col gap-0.5" data-permission-row>
         <dt v-if="r.key.pieces.length" class="break-all whitespace-break-spaces [overflow-wrap:anywhere] text-muted"><MarkedText :pieces="r.key.pieces" /></dt>
-        <dd class="break-all whitespace-break-spaces [overflow-wrap:anywhere]"><MarkedText :pieces="r.value.pieces" /></dd>
+        <dd v-if="r.tree" class="min-w-0" data-permission-nested><PermissionValue :value="r.tree" /></dd>
+        <dd v-else class="break-all whitespace-break-spaces [overflow-wrap:anywhere]"><MarkedText :pieces="r.value.pieces" /></dd>
       </div>
     </dl>
     <!-- The input's end: Allow once waits until this, and the mark before its first row, have been in view. -->

