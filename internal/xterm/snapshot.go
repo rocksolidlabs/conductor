@@ -52,6 +52,7 @@ func (t *Terminal) Snapshot() *Snapshot {
 	c.over = slices.Clone(t.over)
 	c.parser.oscData = slices.Clone(t.parser.oscData)
 	c.lt = linkTable{t: &c, byNum: maps.Clone(t.lt.byNum), byKey: map[string]*linkEntry{}, next: t.lt.next}
+	c.marks = t.indexMarks()
 	c.normal = t.normal.snapshot(&c)
 	c.alt = t.alt.snapshot(&c)
 	c.active = c.normal
@@ -85,59 +86,89 @@ func (b *buffer) snapshot(t *Terminal) *buffer {
 // Size is the snapshot's columns and rows.
 func (s *Snapshot) Size() (cols, rows int) { return s.t.cols, s.t.rows }
 
-// Serialize writes the snapshot for a fresh xterm.js of its size, in at most
-// maxBytes (MaxStateBytes when 0 or more), with at most maxLines lines of
-// history (the view keeps no more; negative: none).
+// Serialize writes the snapshot for a fresh xterm.js of its size (or one
+// the page has just reset), in at most maxBytes (MaxStateBytes when 0 or
+// more), with at most maxLines lines of history (rows above the screen at
+// the snapshot's size; the view keeps no more; negative: none). It needs no
+// lock: nothing changes a snapshot.
 func (s *Snapshot) Serialize(maxBytes, maxLines int) SerializeResult {
 	if maxBytes <= 0 || maxBytes > MaxStateBytes {
 		maxBytes = MaxStateBytes
 	}
 	maxLines = max(maxLines, 0)
-	history := s.t.normal.ybase
-	keep := min(history, maxLines)
-	res := s.withHistory(keep)
-	if len(res.Bytes) <= maxBytes {
-		return res
+	t := s.t
+	keep := min(t.normal.ybase, maxLines)
+	// The bounds plan it: the whole in one write where they say it fits.
+	// They are taken newest first, only as far as they are needed.
+	bounds := make([]int, 0, min(keep, 1024))
+	bound := func(i int) int {
+		for len(bounds) <= i {
+			bounds = append(bounds, lineBound(t, t.normal.lines.get(t.normal.ybase-1-len(bounds))))
+		}
+		return bounds[i]
 	}
-	// The screen and the modes come first: with no history, does it fit?
-	if none := s.withHistory(0); len(none.Bytes) > maxBytes {
-		return SerializeResult{Outcome: None, Inexact: none.Inexact}
+	screens := t.ScreenBound()
+	total, fits := screens, true
+	for i := 0; i < keep && fits; i++ {
+		total += bound(i)
+		fits = total <= maxBytes
 	}
-	lo, hi := 0, keep // lo fits, hi does not
-	for hi-lo > 1 {
-		mid := (lo + hi) / 2
-		if r := s.withHistory(mid); len(r.Bytes) <= maxBytes {
-			lo = mid
-		} else {
-			hi = mid
+	if fits {
+		if res, ok := s.withHistory(keep, maxBytes); ok {
+			return res
 		}
 	}
-	res = s.withHistory(lo)
-	res.Outcome = WholeLessHistory
-	res.Omitted = keep - lo
+	none, ok := s.withHistory(0, maxBytes)
+	if !ok {
+		return SerializeResult{Outcome: None, Inexact: none.Inexact}
+	}
+	// The newest lines that fit by their bounds, which are never less than
+	// what the writer spends on them, beside what the screens took.
+	room := maxBytes - len(none.Bytes) - historySlack(t)
+	none.Bytes = nil
+	n := 0
+	for n < keep && room-bound(n) >= 0 {
+		room -= bound(n)
+		n++
+	}
+	res, ok := s.withHistory(n, maxBytes)
+	for !ok && n > 0 {
+		// Not reached while the bounds hold (a test says they do).
+		n /= 2
+		res, ok = s.withHistory(n, maxBytes)
+	}
+	if !ok {
+		return SerializeResult{Outcome: None, Inexact: none.Inexact}
+	}
+	if n < keep {
+		res.Outcome = WholeLessHistory
+		res.Omitted = keep - n
+	}
 	return res
 }
 
-// withHistory writes the state with the newest n lines of history.
-func (s *Snapshot) withHistory(n int) SerializeResult {
+// withHistory writes the state with the newest n lines of history, giving
+// up past maxBytes.
+func (s *Snapshot) withHistory(n, maxBytes int) (SerializeResult, bool) {
 	t := s.t
 	drop := t.normal.ybase - n
 	if drop <= 0 {
-		b, inexact := t.write()
-		return SerializeResult{Outcome: Whole, Bytes: b, Inexact: inexact}
+		b, inexact, ok := t.write(maxBytes)
+		return SerializeResult{Outcome: Whole, Bytes: b, Inexact: inexact}, ok
 	}
 	c := *t
+	c.markShift = drop
 	c.normal = t.normal.withoutOldest(&c, drop)
 	c.alt = t.alt
 	c.active = c.normal
 	if t.active == t.alt {
 		c.active = c.alt
 	}
-	b, inexact := c.write()
-	if t.normal.savedY < drop {
+	b, inexact, ok := c.write(maxBytes)
+	if t.normal.savedY < drop && !defaultSaved(t.normal) {
 		inexact = append(inexact, "a saved cursor on a line of history left out")
 	}
-	return SerializeResult{Outcome: Whole, Bytes: b, Inexact: inexact}
+	return SerializeResult{Outcome: Whole, Bytes: b, Inexact: inexact}, ok
 }
 
 // withoutOldest is the buffer with its oldest n lines left out.

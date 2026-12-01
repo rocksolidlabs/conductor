@@ -38,6 +38,7 @@ func (t *Terminal) charge(n int) bool {
 		}
 		if t.used+n > t.maxBytes && !t.holdEvict {
 			t.overBound("memory")
+			t.gaveUp = true
 			return false
 		}
 	}
@@ -53,6 +54,7 @@ func (t *Terminal) chargeNoEvict(n int) bool {
 		t.recount()
 	}
 	if t.used+n > t.maxBytes && !t.holdEvict {
+		t.gaveUp = true
 		return false
 	}
 	t.used += n

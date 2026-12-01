@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// The corpora of every handler that changes a buffer or a mode (leg 1), each a
-// case of its own with cuts, compared with xterm.js by the browser's
-// differential spec. A case's text is made-up words only.
+// The corpora of every handler that changes a buffer or a mode, each a case
+// of its own with cuts, compared with xterm.js by the browser's differential
+// spec (the model, the written state and the promise). A case's text is made-up words only.
 
 func cuts(c *corpusCase, why string) {
 	c.Cuts = append(c.Cuts, cut{At: len(c.Steps), Why: why})
@@ -213,9 +213,6 @@ func handlerCorpora() []corpusCase {
 		add(&c, "\x1b[?1049hA\x1b["+big+"b\x1b[?1049l\x1b[1;1H\x1b[12;1H\x1b[2;5r\x1b[9;1Hz\x1b[100b")
 		out = append(out, c)
 	}
-	for i := range out {
-		out[i].PortOnly = true
-	}
 	return out
 }
 
@@ -297,7 +294,7 @@ func generatedCases(seed int64, n int) []corpusCase {
 	r := rand.New(rand.NewSource(seed))
 	var out []corpusCase
 	for i := 0; i < n; i++ {
-		c := corpusCase{Name: fmt.Sprintf("generated %d", i), Cols: 2 + r.Intn(40), Rows: 1 + r.Intn(12), Scrollback: r.Intn(20), PortOnly: true, Unopened: true}
+		c := corpusCase{Name: fmt.Sprintf("generated %d", i), Cols: 2 + r.Intn(40), Rows: 1 + r.Intn(12), Scrollback: r.Intn(20), Unopened: true}
 		var stream strings.Builder
 		for k := 20 + r.Intn(120); k > 0; k-- {
 			stream.WriteString(genToken(r))

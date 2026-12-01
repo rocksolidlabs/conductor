@@ -31,6 +31,9 @@ interface Cut {
   inexact: string[] | null
   model: unknown
   over?: string[]
+  judgeCut: boolean
+  judgeEnd: boolean
+  selection: string
 }
 interface Case {
   name: string
@@ -41,7 +44,6 @@ interface Case {
   cuts: Cut[]
   final: unknown
   finalOver?: string[]
-  portOnly?: boolean
   unopened?: boolean
 }
 
@@ -221,6 +223,15 @@ function pageHelpers(): void {
     t.__el = el
     return t
   }
+  // The page's begin (DESIGN-T4, section 5): CAN as a byte, then in its callback reset() and resize().
+  w.begin = (term: Core, cols: number, rows: number) =>
+    new Promise<void>((r) =>
+      term.write(new Uint8Array([0x18]), () => {
+        term.reset()
+        term.resize(cols, rows)
+        r()
+      }),
+    )
   w.disposeTerm = (t: Core) => {
     t.dispose()
     t.__el?.remove()
@@ -300,9 +311,13 @@ interface Result {
   stateBytes: number
   writeMs: number
   feedMs: number
-  portOnly?: boolean
+  judgeCut: boolean
+  judgeEnd: boolean
   over?: string[]
 }
+
+/** The goldens (XTERM_GOLDEN names the file): xterm.js's own dumps at every cut and end, read by the Go test of the same name. */
+const goldenOut = process.env.XTERM_GOLDEN ?? ''
 
 test('the model of a session terminal holds what xterm.js holds, and a window fed its written state then the rest holds what a window that watched holds', async ({ page }, testInfo) => {
   test.setTimeout(600_000)
@@ -311,47 +326,30 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
   await page.evaluate(pageHelpers)
   const results: Result[] = []
   const controls: { case: string; cut: string; diff: string }[] = []
+  const goldens: { name: string; cuts: { why: string; dump: unknown }[]; end: unknown }[] = []
+  const judged = { port: 0, writer: 0, promise: 0, selection: 0, notJudged: [] as string[] }
   for (const c of cases) {
     // Each case raises the test's timeout by its own bound (AGENTS.md: a long walk's steps each bring their cap).
     testInfo.setTimeout(testInfo.timeout + CASE_MS)
-    console.log(`case ${c.name}`)
     if (results.length % 500 < 5) writeFileSync(testInfo.outputPath('results.json'), JSON.stringify({ results, controls }, null, 2))
-    if (c.portOnly && !c.cuts.some((k) => k.state?.length)) {
-      // A generated case: one terminal fed step by step, dumped at each cut and at the end, against the model's dumps.
-      const r = await page.evaluate(
-        async ({ c, at }) => {
-          const w = window as unknown as Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
-          const a = w.makeTerm(c.cols, c.rows, c.scrollback, true)
-          const dumps: unknown[] = []
-          let done = 0
-          for (const k of at) {
-            await w.feed(a, c.steps.slice(done, k))
-            done = k
-            dumps.push(w.dumpXterm(a))
-          }
-          await w.feed(a, c.steps.slice(done))
-          const end = w.dumpXterm(a)
-          w.disposeTerm(a)
-          return { dumps, end }
-        },
-        { c: { cols: c.cols, rows: c.rows, scrollback: c.scrollback, steps: c.steps }, at: c.cuts.map((k) => k.at) },
-      )
-      c.cuts.forEach((k, i) =>
-        results.push({ case: c.name, cut: k.why, port: firstDiff(k.model, r.dumps[i]), writer: '', promise: '', inexact: [], stateBytes: 0, writeMs: 0, feedMs: 0, portOnly: true, over: k.over ?? [] }),
-      )
-      results.push({ case: c.name, cut: 'the whole stream, the model at the end', port: firstDiff(c.final, r.end), writer: '', promise: '', inexact: [], stateBytes: 0, writeMs: 0, feedMs: 0, portOnly: true, over: c.finalOver ?? [] })
-      continue
-    }
     await page.evaluate((steps) => ((window as unknown as Record<string, unknown>).steps = steps), c.steps)
+    const golden = { name: c.name, cuts: [] as { why: string; dump: unknown }[], end: null as unknown }
     for (const k of c.cuts) {
       const r = await page.evaluate(
         async ({ c, k }) => {
           const w = window as unknown as Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
           const steps = w.steps as Step[]
-          const a = w.makeTerm(c.cols, c.rows, c.scrollback)
+          const a = w.makeTerm(c.cols, c.rows, c.scrollback, c.unopened)
           await w.feed(a, steps.slice(0, k.at))
           const atCut = w.dumpXterm(a)
-          const b = w.makeTerm(a.cols, a.rows, c.scrollback)
+          // What xterm.js's own selection of every line gives (an opened terminal has a selection service).
+          let selection: string | null = null
+          if (!c.unopened) {
+            a.selectLines(0, a.buffer.active.length - 1)
+            selection = a.getSelection()
+            a.clearSelection()
+          }
+          const b = w.makeTerm(a.cols, a.rows, c.scrollback, c.unopened)
           const t0 = performance.now()
           await w.feed(b, (k.state ?? []).map((s: string) => ({ w: s })))
           const feedMs = performance.now() - t0
@@ -361,7 +359,7 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
           const end = { a: w.dumpXterm(a), b: w.dumpXterm(b) }
           let control: unknown = null
           if (k.raw) {
-            const r = w.makeTerm(c.cols, c.rows, c.scrollback)
+            const r = w.makeTerm(c.cols, c.rows, c.scrollback, c.unopened)
             const sizes = steps.slice(0, k.at).filter((s) => s.r)
             const last = sizes[sizes.length - 1]
             if (last?.r) r.resize(last.r[0], last.r[1])
@@ -372,11 +370,17 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
           }
           w.disposeTerm(a)
           w.disposeTerm(b)
-          return { atCut, bAtCut, end, feedMs, control }
+          return { atCut, bAtCut, end, feedMs, control, selection }
         },
-        { c: { cols: c.cols, rows: c.rows, scrollback: c.scrollback }, k: { at: k.at, state: k.state ?? [], raw: k === c.cuts[c.cuts.length - 2] ? rawReplay(c.steps, k.at) : '' } },
+        { c: { cols: c.cols, rows: c.rows, scrollback: c.scrollback, unopened: c.unopened }, k: { at: k.at, state: k.state ?? [], raw: k === c.cuts[c.cuts.length - 2] ? rawReplay(c.steps, k.at) : '' } },
       )
       if (r.control) controls.push({ case: c.name, cut: k.why, diff: firstDiff(r.end.a, r.control) })
+      if (r.selection !== null && !k.over?.length) {
+        judged.selection++
+        expect.soft(k.selection, `${c.name}, ${k.why}: the model's rows against xterm.js's selection of them`).toBe(r.selection)
+      }
+      golden.cuts.push({ why: k.why, dump: r.atCut })
+      golden.end = r.end.a
       results.push({
         case: c.name,
         cut: k.why,
@@ -387,25 +391,165 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
         stateBytes: k.bytes,
         writeMs: k.nanos / 1e6,
         feedMs: r.feedMs,
-        portOnly: c.portOnly,
+        judgeCut: k.judgeCut,
+        judgeEnd: k.judgeEnd,
         over: k.over ?? [],
       })
       if (k === c.cuts[c.cuts.length - 1]) {
-        results.push({ case: c.name, cut: 'the whole stream, the model at the end', port: firstDiff(c.final, r.end.a), writer: '', promise: '', inexact: [], stateBytes: 0, writeMs: 0, feedMs: 0, over: c.finalOver ?? [] })
+        results.push({ case: c.name, cut: 'the whole stream, the model at the end', port: firstDiff(c.final, r.end.a), writer: '', promise: '', inexact: [], stateBytes: 0, writeMs: 0, feedMs: 0, judgeCut: false, judgeEnd: false, over: c.finalOver ?? [] })
       }
     }
+    goldens.push(golden)
   }
-  writeFileSync(testInfo.outputPath('results.json'), JSON.stringify({ results, controls }, null, 2))
-  for (const c of controls) expect.soft(c.diff, `${c.case}, ${c.cut}: today's raw replay differs from a watching window (the control)`).not.toBe('')
   for (const r of results) {
     // Past a bound of its own (the budget, 32 code points a cell, ...) the model is not xterm.js by design: such cuts are
     // listed in the results with what bound they met, and not judged.
-    if (r.over?.length) continue
+    if (r.over?.length) {
+      judged.notJudged.push(`${r.case}, ${r.cut}: over ${r.over.join('; ')}`)
+      continue
+    }
+    judged.port++
     expect.soft(r.port, `${r.case}, ${r.cut}: the model against xterm.js`).toBe('')
-    // The writer is judged where it says its state is exact; what it says it is not is listed in the results.
-    if (!r.portOnly && r.inexact.length === 0) {
+    if (r.cut === 'the whole stream, the model at the end') continue
+    // The writer is judged where it says its state is exact at the cut, the promise where it says it stays so; what it
+    // says it is not is listed in the results.
+    if (r.judgeCut) {
+      judged.writer++
       expect.soft(r.writer, `${r.case}, ${r.cut}: the written state against xterm.js at the cut`).toBe('')
+    } else judged.notJudged.push(`${r.case}, ${r.cut}: ${r.inexact.join('; ')}`)
+    if (r.judgeEnd) {
+      judged.promise++
       expect.soft(r.promise, `${r.case}, ${r.cut}: a late window against a watching one at the end`).toBe('')
     }
   }
+  writeFileSync(testInfo.outputPath('results.json'), JSON.stringify({ judged, results, controls }, null, 2))
+  if (goldenOut) writeFileSync(goldenOut, JSON.stringify({ cases: goldens }))
+  for (const c of controls) expect.soft(c.diff, `${c.case}, ${c.cut}: today's raw replay differs from a watching window (the control)`).not.toBe('')
+})
+
+/** Every place two dumps differ, as paths (a list compared whole). */
+function allDiffs(a: unknown, b: unknown, path = '', out: string[] = []): string[] {
+  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null || Array.isArray(a) || Array.isArray(b)) {
+    if (JSON.stringify(a) !== JSON.stringify(b)) out.push(path.slice(1))
+    return out
+  }
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) allDiffs((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], `${path}.${k}`, out)
+  return out
+}
+
+/**
+ * What a terminal the page used and then began again (its begin: CAN, reset(), resize()) keeps that a fresh one does not:
+ * what xterm.js's reset() keeps. The writer's preamble writes each of them, so that a written state brings such a terminal
+ * to exactly a fresh one's; the raw replay and nothing at all leave them (pinned here).
+ */
+const keptByReset = ['icon', 'modes.blinkOption', 'modes.convertEol', 'modes.hidden', 'palette', 'title']
+
+/** Uses that leave a terminal in every state the page's begin must undo: inside a sequence or a character, and with what reset() keeps. */
+const uses: { name: string; cols: number; rows: number; w: string }[] = [
+  { name: 'inside a CSI', cols: 30, rows: 6, w: 'used\x1b[31;4' },
+  { name: 'inside an OSC', cols: 30, rows: 6, w: 'used\x1b]2;half a ti' },
+  { name: 'inside a DCS', cols: 30, rows: 6, w: 'used\x1bP1$qm' },
+  { name: 'inside a 2-byte character', cols: 30, rows: 6, w: 'used\xc3' },
+  { name: 'inside a 3-byte character', cols: 30, rows: 6, w: 'used\xe6\x97' },
+  { name: 'inside a 4-byte character', cols: 30, rows: 6, w: 'used\xf0\x9f\x9a' },
+  {
+    name: 'with a title, colours, a hidden cursor, the alternate screen, a region, character sets, a saved cursor, modes and a link',
+    cols: 44,
+    rows: 9,
+    w:
+      '\x1b]0;used title\x07\x1b]1;used icon\x07\x1b]4;1;rgb:12/34/56;200;#abcdef\x07\x1b]10;#010203\x07\x1b]11;#040506\x07\x1b]12;#070809\x07' +
+      '\x1b[?25l\x1b[20h\x1b[?12h\x1b[?1049h\x1b[3;7r\x1b(0\x1b)A\x0e\x1b[5;5H\x1b7\x1b[4h\x1b[?6h\x1b[?1h\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[5 q' +
+      '\x1b]8;id=u;http://u.example.com\x07link\x1b]8;;\x07\x1b[1;31;4:3mpen',
+  },
+]
+
+test("the page's begin brings a used terminal to a fresh one's state for a written state, and leaves only what reset keeps", async ({ page }, testInfo) => {
+  test.setTimeout(600_000)
+  await page.setContent('<!doctype html><meta charset="utf-8"><body></body>')
+  await page.addScriptTag({ path: xtermJS })
+  await page.evaluate(pageHelpers)
+  const latin1 = (s: string) => btoa(s)
+  const failures: string[] = []
+  const left: Record<string, { raw: string[]; nothing: string[] }> = {}
+  let judged = 0
+  // The handler corpora, the widths at the edge and 100 generated cases (the two largest corpora are the first test's).
+  const sample = cases.filter((c) => (c.name.startsWith('generated ') ? Number(c.name.slice(10)) < 100 : !/^(prompt box|resize in the middle)/.test(c.name)))
+  for (const use of uses) {
+    for (const c of sample) {
+      testInfo.setTimeout(testInfo.timeout + CASE_MS)
+      for (const k of c.cuts) {
+        const r = await page.evaluate(
+          async ({ c, k, use }) => {
+            const w = window as unknown as Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+            const steps = c.steps as Step[]
+            // The size the state is written at: the session's at the cut.
+            const sizes = steps.slice(0, k.at).filter((s) => s.r)
+            const last = sizes[sizes.length - 1]?.r
+            const probe = w.makeTerm(c.cols, c.rows, c.scrollback, true)
+            if (last) probe.resize(last[0], last[1])
+            const cols = probe.cols as number
+            const rows = probe.rows as number
+            w.disposeTerm(probe)
+            const state = k.state.map((s: string) => ({ w: s }))
+            // (a) a state: a fresh terminal, and a used one begun again.
+            const fresh = w.makeTerm(cols, rows, c.scrollback, c.unopened)
+            await w.feed(fresh, state)
+            const used = w.makeTerm(use.cols, use.rows, c.scrollback, c.unopened)
+            await w.feed(used, [{ w: use.w }])
+            await w.begin(used, cols, rows)
+            await w.feed(used, state)
+            const atCut = { fresh: w.dumpXterm(fresh), used: w.dumpXterm(used) }
+            await w.feed(fresh, steps.slice(k.at))
+            await w.feed(used, steps.slice(k.at))
+            const atEnd = { fresh: w.dumpXterm(fresh), used: w.dumpXterm(used) }
+            w.disposeTerm(fresh)
+            w.disposeTerm(used)
+            // (b) the raw bytes and (c) nothing, after the same begin.
+            const raw = steps.slice(0, k.at).filter((s) => s.w)
+            const paths: Record<string, unknown> = {}
+            for (const [name, feed] of [['raw', raw], ['nothing', []]] as const) {
+              const f = w.makeTerm(cols, rows, c.scrollback, c.unopened)
+              await w.feed(f, feed)
+              const u = w.makeTerm(use.cols, use.rows, c.scrollback, c.unopened)
+              await w.feed(u, [{ w: use.w }])
+              await w.begin(u, cols, rows)
+              await w.feed(u, feed)
+              paths[name] = { fresh: w.dumpXterm(f), used: w.dumpXterm(u) }
+              w.disposeTerm(f)
+              w.disposeTerm(u)
+            }
+            return { atCut, atEnd, paths }
+          },
+          { c: { cols: c.cols, rows: c.rows, scrollback: c.scrollback, unopened: c.unopened, steps: c.steps }, k: { at: k.at, state: k.state ?? [] }, use: { ...use, w: latin1(use.w) } },
+        )
+        const where = `${use.name}; ${c.name}, ${k.why}`
+        // The cursor's blink option is the page's own (it sets it at every connect); a written state sets it only where the
+        // program did.
+        const strict = (d: string[]) => d.filter((p) => p !== 'modes.blinkOption')
+        if (k.judgeCut) {
+          judged++
+          const d = strict(allDiffs(r.atCut.fresh, r.atCut.used))
+          if (d.length) failures.push(`${where}: at the cut: ${d.join(', ')}`)
+          if (k.judgeEnd) {
+            const e = strict(allDiffs(r.atEnd.fresh, r.atEnd.used))
+            if (e.length) failures.push(`${where}: at the end: ${e.join(', ')}`)
+          }
+        }
+        if (!c.unopened) {
+          const p = r.paths as Record<string, { fresh: unknown; used: unknown }>
+          left[use.name] = {
+            raw: [...new Set([...(left[use.name]?.raw ?? []), ...allDiffs(p.raw!.fresh, p.raw!.used)])].sort(),
+            nothing: [...new Set([...(left[use.name]?.nothing ?? []), ...allDiffs(p.nothing!.fresh, p.nothing!.used)])].sort(),
+          }
+        }
+      }
+    }
+  }
+  writeFileSync(testInfo.outputPath('begin.json'), JSON.stringify({ judged, failures, left }, null, 2))
+  expect(failures, 'a used terminal begun again and fed a written state differs from a fresh one').toEqual([])
+  expect(judged).toBeGreaterThan(0)
+  // What the raw replay and nothing-follows paths leave, after the full use: exactly what reset() keeps.
+  const full = uses[uses.length - 1]!.name
+  expect(left[full]!.nothing, 'what begin leaves when nothing follows').toEqual(keptByReset)
+  for (const p of left[full]!.raw) expect(keptByReset, `the raw replay leaves ${p}`).toContain(p)
 })

@@ -336,6 +336,9 @@ func (t *Terminal) eraseInDisplay(p *params, protect bool) {
 			if l == nil {
 				t.fault()
 			}
+			if l.wrapped && b == t.normal && j+1 < b.ybase {
+				t.historyChanged()
+			}
 			l.wrapped = false
 		}
 		for j--; j >= 0; j-- {
@@ -347,6 +350,9 @@ func (t *Terminal) eraseInDisplay(p *params, protect bool) {
 		}
 	case 3:
 		if n := b.lines.length - t.rows; n > 0 {
+			if b == t.normal {
+				t.historyChanged()
+			}
 			b.lines.trimStart(n)
 			b.ybase = max(b.ybase-n, 0)
 			b.ydisp = max(b.ydisp-n, 0)
@@ -988,6 +994,11 @@ func (t *Terminal) screenAlignmentPattern() {
 	t.setCursor(0, 0)
 	b := t.active
 	for off := 0; off < t.rows; off++ {
+		if i := b.ybase + b.y + off; i >= b.lines.length && b == t.normal {
+			// Past the list's end the circular list reads its oldest
+			// lines again: xterm fills history there.
+			t.historyChanged()
+		}
 		if l := b.lines.get(b.ybase + b.y + off); l != nil {
 			l.fill(c, false)
 			l.wrapped = false

@@ -163,10 +163,18 @@ func (t *Terminal) addLineToLink(num uint32, y int) {
 
 func (b *buffer) addMarker(y int, e *linkEntry) {
 	lt := &b.t.lt
-	// Charged without letting lines go: the caller holds a line's index.
-	if !b.t.chargeNoEvict(markerBytes) {
+	// Lines let go for the charge move the line's index up.
+	before := b.t.histTop
+	if !b.t.charge(markerBytes) {
 		b.t.overBound("links")
 		return
+	}
+	if b == b.t.normal {
+		y -= int(b.t.histTop - before)
+		if y < 0 {
+			b.t.refund(markerBytes)
+			return
+		}
 	}
 	m := &marker{pos: y + b.shift, buf: b, entry: e}
 	i := sort.Search(len(b.markers), func(i int) bool { return b.markers[i].pos > m.pos })
@@ -232,6 +240,9 @@ func (lt *linkTable) drop(e *linkEntry) {
 // the first line goes.
 func (b *buffer) trimmed(n int) {
 	b.shift += n
+	if b == b.t.normal {
+		b.t.histTop += uint64(n)
+	}
 	if len(b.markers) == 0 {
 		return
 	}

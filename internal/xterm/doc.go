@@ -21,15 +21,67 @@
 //     after. Taking one copies a header a line (about 150 bytes) and the
 //     links' index; the cells are shared until either side writes to them.
 //   - Snapshot.Serialize(maxBytes, maxLines): the state written for a fresh
-//     xterm.js of its size, in at most maxBytes (MaxStateBytes, 4 MiB, at
-//     most) with at most maxLines lines of history, and what it is: Whole,
-//     WholeLessHistory (the oldest lines left out to fit: Omitted) or None
-//     (not even the screen and the modes fit: no bytes). Inexact names what
-//     the bytes do not bring a fresh xterm.js to exactly.
+//     xterm.js of its size, or one the page has just reset (its begin: CAN,
+//     reset(), resize()), in at most maxBytes (MaxStateBytes, 4 MiB, at most)
+//     with at most maxLines lines of history, and what it is: Whole or
+//     WholeLessHistory (the oldest lines left out to fit: Omitted); None
+//     only where ScreenBound was past maxBytes. Inexact names what the bytes
+//     do not bring a fresh xterm.js to exactly (the limits, below).
+//   - ScreenBound, SnapshotCost, SerializeCost(maxBytes): upper bounds in
+//     bytes, known before a snapshot is taken: what Serialize writes with no
+//     history; what a snapshot holds while it lives (at most the budget and
+//     the screens' allowance); what Serialize works in (about 4.1 MiB at
+//     MaxStateBytes). Snapshot.Held is what one holds.
+//   - HistoryState, HistoryRows, Capture: the history's rows as xterm.js's
+//     selection gives their text (history.go), for the copied-output check.
+//   - Usable: false once the budget dropped something on the screen, until
+//     the terminal is made anew.
 //
-// A Terminal is not safe for concurrent use: one lock guards Write, Resize
-// and Snapshot; a Snapshot is written with no lock held. The model answers
-// nothing a program asks (the viewers' own terminals do) and draws nothing.
+// A Terminal is not safe for concurrent use: one lock (the caller's) guards
+// every call on it; a Snapshot is written with no lock held. The model
+// answers nothing a program asks (the viewers' own terminals do) and draws
+// nothing.
+//
+// # The limits of the promise
+//
+// Each is named in Inexact where the state has it, with what a window that
+// opens late then shows. The state as written is exact, and only later bytes
+// can show the difference, for:
+//
+//   - a link without an id written in more than one run: hovering lights one
+//     run of it (no buffer shows it);
+//   - a link marked on other lines than xterm marked it: the link goes when
+//     its last marked line goes, which differs (links without an id, whose
+//     marks only a print makes);
+//   - tab stops a wider size left past the last column: a later widening
+//     sets others once the stops before them change;
+//   - an alternate screen with room for more rows than the screen (xterm
+//     sizes its list only while it holds lines): when next up it scrolls
+//     into history of its own, which a late window's does not.
+//
+// Not written exactly at all (the state differs as written):
+//
+//   - cells the alternate screen keeps past a narrower width, a wide
+//     character without its second half, a wide character's second half
+//     alone where print cannot leave it, a row of empty cells with a pen to
+//     its end, a cell whose characters print would not give: a late window
+//     shows them blank or as print makes them;
+//   - the cursor past the last column over a cell emptied since, or further
+//     past it than one; a saved cursor below the last line or past the last
+//     column a wider size left: a late window has them on the screen's edge;
+//   - a character a mark after the cut joins, under insert mode, a national
+//     character set mapping another key onto it, or one the cursor has left
+//     since: the mark lands as a late window's print puts it;
+//   - a pen or character set only a restored cursor makes where no saved
+//     cursor holds it: the pen's colours as SGR makes them;
+//   - a link xterm let go on the alternate screen's last row: the link reads
+//     as the cells' own;
+//   - lines kept below the screen, an alternate screen of another height, a
+//     wrapped line on a terminal of one row: as the program last drew them;
+//   - a write that threw in xterm: the watching window parses nothing more,
+//     a late one goes on;
+//   - over a bound of the model's (the budget, 32 code points a cell, 8 KiB
+//     an OSC string, the links' table, a repeat xterm cannot make).
 //
 // # A port
 //

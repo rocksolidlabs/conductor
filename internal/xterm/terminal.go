@@ -129,6 +129,17 @@ type Terminal struct {
 	// over names what the model could not keep within its bounds.
 	over []string
 
+	// A snapshot's copy of the links' marked lines (marks.go), and the
+	// oldest lines a written state leaves out.
+	marks     *markIndex
+	markShift int
+
+	// The history as a check follows it (history.go), and whether the
+	// budget ever dropped something on the screen.
+	histTop     uint64
+	histChanged uint64
+	gaveUp      bool
+
 	used      int  // the budget spent
 	dirty     bool // lines were let go without their charge given back: count again
 	holdEvict bool // a resize or a bulk step runs: it may go over the budget, and settles after
@@ -209,6 +220,7 @@ func (t *Terminal) Write(p []byte) {
 				panic(r)
 			}
 			t.wedged = true
+			t.historyChanged()
 		}
 		t.normal.settle()
 	}()
@@ -228,6 +240,7 @@ func (t *Terminal) Resize(cols, rows int) {
 		return
 	}
 	cols, rows = max(cols, minCols), max(rows, minRows)
+	t.historyChanged()
 	t.holdEvict = true
 	defer func() { t.holdEvict = false; t.normal.settle() }()
 	t.cols, t.rows = cols, rows
@@ -243,6 +256,7 @@ func (t *Terminal) Resize(cols, rows int) {
 // convertEol, cursorBlink), a hidden cursor, the title, the colours and the
 // links' table; the old buffers' markers are never let go.
 func (t *Terminal) fullReset() {
+	t.historyChanged()
 	t.parser.reset()
 	t.curAttr, t.eraseAttr = attr{}, attr{}
 	t.normal.orphanMarkers()

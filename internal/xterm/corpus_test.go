@@ -32,9 +32,6 @@ type corpusCase struct {
 	Cuts       []cut    `json:"cuts"`
 	Final      dump     `json:"final"`
 	FinalOver  []string `json:"finalOver,omitempty"`
-	// PortOnly: the browser judges the model alone (the writer's side of
-	// it is leg 3's); a generated case also carries no written state.
-	PortOnly bool `json:"portOnly,omitempty"`
 	// Unopened: the browser's terminals are not opened (no colours).
 	Unopened bool `json:"unopened,omitempty"`
 }
@@ -50,6 +47,13 @@ type cut struct {
 	// Over is what bounds of its own the model met by the cut: past them
 	// it is not xterm.js, by design, and the port is not judged there.
 	Over []string `json:"over,omitempty"`
+	// JudgeCut: the writer says its state is exact at the cut (its notes,
+	// if any, only later bytes can show); JudgeEnd: and after the rest.
+	JudgeCut bool `json:"judgeCut"`
+	JudgeEnd bool `json:"judgeEnd"`
+	// Selection is what xterm.js's selection of every line of the active
+	// screen gives, made from HistoryRows (history_test.go).
+	Selection string `json:"selection"`
 }
 
 func w(s string) step { return step{W: []byte(s)} }
@@ -217,8 +221,11 @@ func fill(c *corpusCase, withState bool) {
 			c.Cuts[k].State = frames(res.Bytes)
 			c.Cuts[k].Bytes = len(res.Bytes)
 			c.Cuts[k].Inexact = res.Inexact
+			c.Cuts[k].JudgeCut = exactNow(res.Inexact) && len(m.over) == 0
+			c.Cuts[k].JudgeEnd = exactAfter(res.Inexact) && len(m.over) == 0
 		}
 		c.Cuts[k].Model = dumpTerminal(m)
+		c.Cuts[k].Selection = selectionOf(m)
 		c.Cuts[k].Over = slices.Clone(m.over)
 	}
 	m := New(Options{Cols: c.Cols, Rows: c.Rows, Scrollback: c.Scrollback})
@@ -293,7 +300,7 @@ func TestExportDifferentialCases(t *testing.T) {
 		fill(&cases[i], true)
 	}
 	for i := range gen {
-		fill(&gen[i], false)
+		fill(&gen[i], true)
 	}
 	cases = append(cases, gen...)
 	b, err := json.Marshal(map[string]any{"cases": cases})
@@ -312,15 +319,9 @@ func TestModelAgainstItself(t *testing.T) {
 	selfTest(t, corpora(), t.Errorf)
 }
 
-// TestModelAgainstItselfHandlers runs the handler corpora the same way. The
-// writer is leg 3's: where it claims an exact state and is not, that is
-// logged as its gap, and fails only with XTERM_WRITER_STRICT=1.
+// TestModelAgainstItselfHandlers runs the handler corpora the same way.
 func TestModelAgainstItselfHandlers(t *testing.T) {
-	report := t.Logf
-	if os.Getenv("XTERM_WRITER_STRICT") == "1" {
-		report = t.Errorf
-	}
-	selfTest(t, handlerCorpora(), report)
+	selfTest(t, handlerCorpora(), t.Errorf)
 }
 
 func selfTest(t *testing.T, cases []corpusCase, report func(string, ...any)) {
@@ -340,13 +341,14 @@ func selfTest(t *testing.T, cases []corpusCase, report func(string, ...any)) {
 				b.Write(raw)
 			}
 			where := fmt.Sprintf("%s, %s", c.Name, k.Why)
-			if len(res.Inexact) > 0 {
-				// The writer says its state is not exact (leg 3 writes it
-				// whole): nothing to hold it to here.
+			if !exactNow(res.Inexact) {
 				t.Logf("%s: written inexactly: %v", where, res.Inexact)
 				continue
 			}
 			compareDumps(report, where+": at the cut", dumpTerminal(a), dumpTerminal(b))
+			if !exactAfter(res.Inexact) {
+				continue
+			}
 			for _, s := range c.Steps[k.At:] {
 				apply(a, s)
 				apply(b, s)

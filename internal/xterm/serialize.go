@@ -1,99 +1,115 @@
 package xterm
 
-import (
-	"strconv"
-	"strings"
-)
+import "strconv"
 
 // The writer: the state as bytes that bring a FRESH xterm.js 6.0.0 of the
-// same size (and the same scrollback option) to the same state. Its order
+// same size (and the same scrollback option), or one the page has just reset
+// (its begin: CAN, then reset() and resize()), to the same state. Its order
 // follows xterm.js 6.0.0's serialize addon (addons/addon-serialize, read at
-// the 6.0.0 tag: the normal screen with what scrolled away, a wrapped line
+// the 6.0.0 tag): the normal screen with what scrolled away, a wrapped line
 // joined to the one before by autowrap, then the alternate screen, then the
-// modes), and writes what the addon leaves out where a fresh terminal would
-// differ: the scroll region, the saved cursor, the pen with its underline
-// style and colour and its link, the cursor's pending wrap, the character
-// that a mark after the cut joins, the character sets, the title and the
-// sequence or character the stream was cut in.
+// modes. It writes what the addon leaves out where a fresh terminal would
+// differ: every cell's attributes as xterm holds them (colours by kind,
+// underline styles and colours, links, the bits a restored cursor leaves),
+// empty cells that carry a pen, the scroll regions, the tab stops, both saved
+// cursors, the pen, the character sets, the cursor's pending wrap, the
+// character a mark after the cut joins, the colours a program set, the title
+// and the sequence or character the stream was cut in.
 //
-// This is leg 0's slice: what Inexact names is not yet written exactly.
+// Every byte is something xterm.js parses to exactly the state; what the
+// writer cannot bring a fresh xterm.js to exactly is named in the result's
+// Inexact (the limits are listed in the package's doc), never written as an
+// approximation.
+//
+// What the writer sends that could destroy something, each safe because the
+// terminal it writes for is a fresh or just reset xterm.js of the same size
+// (the attach proves the viewer is one before it is sent):
+//
+//   - CSI 3 J (erase the history): once, while the history holds only the
+//     line the writer drew above the first one so that it continues it;
+//   - CSI ? 47 h and l (the alternate screen, the cursor not saved): where
+//     the alternate screen holds nothing the state keeps; leaving it clears
+//     it, which is the point (its saved cursor is written last);
+//   - CSI 4 h (insert mode): around one print at the end of a row, where what
+//     it pushes out of the row is a placeholder;
+//   - CSI M (delete a line): on the alternate screen's last row while that
+//     row is still blank;
+//   - ESC 8 (restore the cursor): only from a save the writer made, at the
+//     same place;
+//   - CSI ? 25 l, CSI ? 2026 h and the modes: the state's own, sent last.
+//
+// It sends no query (nothing makes xterm answer), no RIS, no window
+// operation.
 
 type writer struct {
-	t       *Terminal
-	b       strings.Builder
-	pen     attr // the fresh terminal's pen
-	penLink uint32
-	x       int // its cursor's column on the line being drawn (cols: pending wrap)
-	dirty   int // a cell a recipe wrote over, drawn again even where the fresh line had it
-	inexact []string
+	t     *Terminal
+	b     out
+	limit int // past this many bytes the write gives up (0: no limit)
+
+	pen    attr  // the fresh terminal's pen (its urlID is the model's number, or deadMark)
+	penURL int64 // the fresh pen's link: urlNone, urlDead or the model's number
+	opened map[uint32]int
+
+	x, row int // the fresh terminal's cursor: column (-1 unknown) and screen row
+	inAlt  bool
+	fill   uint32 // the bg colour the current row's erased cells were made with
+	dirtyA int    // cells [dirtyA, dirtyB) of the current row hold placeholders
+	dirtyB int
+
+	created       int                     // lines the fresh normal screen has made (its rows to start with)
+	marks         map[uint32]map[int]bool // the fresh normal screen's links' marked lines, by line id
+	altMarks      map[uint32]map[int]bool // the alternate screen's, by row
+	keyedAt       map[bool]map[int][]uint32
+	altFill       []uint32 // each alternate row's fill
+	altSavedDirty bool     // the alternate screen's saved cursor was used
+	origin        bool     // origin mode is on: rows count from the region's top
+	late          bool     // both saved cursors are written: no restore may be used
+
+	notes []string
 }
 
-// write writes the terminal's state for a fresh xterm.js of its size, and
-// what it does not write exactly (Snapshot.Serialize gives it out).
-func (t *Terminal) write() ([]byte, []string) {
-	w := &writer{t: t, dirty: -1}
-	w.screen(t.normal, true)
+const (
+	urlNone    = 0
+	urlDead    = -1
+	urlScratch = -2 // a link the writer opened for its own ends: matches nothing
+	deadMark   = 1 << 31
+)
+
+// write writes the terminal's state; ok is false when it passed limit.
+func (t *Terminal) write(limit int) (out []byte, notes []string, ok bool) {
+	w := &writer{t: t, limit: limit, opened: map[uint32]int{}, created: t.rows, marks: map[uint32]map[int]bool{}, altMarks: map[uint32]map[int]bool{}}
+	w.b.limit = limit
+	w.run()
+	if limit > 0 && w.b.Len() > limit {
+		return nil, w.notes, false
+	}
+	return w.b.buf, w.notes, true
+}
+
+func (w *writer) run() {
+	t := w.t
+	w.preamble()
+	w.normalBuffer()
 	if t.active == t.alt {
-		w.region(t.normal)
-		w.setPen(attr{}, 0)
-		w.csi("?47h")
-		w.screen(t.alt, false)
-		if a := t.alt; a.savedY < t.rows {
-			w.csi(itoa(a.savedY+1) + ";1H")
-			w.x = 0
-			w.savedHere(a, a.savedY, 0)
-		}
-	}
-	b := t.active
-	w.region(b)
-	w.tabs(t.normal)
-	w.tabs(b)
-	if t.dec.origin {
-		w.csi("?6h")
-	}
-	join := t.parser.precedingJoinState
-	pendingWrap := b.x >= t.cols
-	if pendingWrap && join == 0 {
-		// The cursor waits past the last column: only a print there puts
-		// it there. The last cell is printed again with its own pen, before
-		// the character sets and insert mode, which would change it.
-		w.reprint(b, t.cols)
-		w.modesAndPen()
-	} else if join != 0 {
-		// The last thing was a print: a mark that comes next joins its
-		// character. Printing that character again, last, gives the fresh
-		// terminal the same; its pen is the pen (nothing changed it since).
-		w.modesAndPen()
-		if t.insertMode {
-			w.note("a character to join printed again under insert mode")
-		}
-		cellAt := b.x - int(propWidth(join))
-		if pendingWrap {
-			w.reprint(b, t.cols)
-		} else if cellAt >= 0 {
-			w.reprintAt(b, cellAt)
-		}
+		w.toNormalCursor()
+		w.altBuffer()
 	} else {
-		w.cup(b, b.x, b.y)
-		w.modesAndPen()
+		w.regionAndTabs(t.normal)
+		w.altSavedInactive()
 	}
-	w.pending()
-	for _, c := range t.pal {
-		if c.set {
-			w.note("colours a program set (leg 3 writes them)")
-			break
-		}
-	}
-	if t.wedged {
-		w.note("a write that threw in xterm, after which it parses nothing")
-	}
-	for _, o := range t.over {
-		w.note("over the model's bound: " + o)
-	}
-	return []byte(w.b.String()), w.inexact
+	w.finish()
 }
 
-func (w *writer) note(what string) { w.inexact = append(w.inexact, what) }
+func (w *writer) note(what string) {
+	for _, n := range w.notes {
+		if n == what {
+			return
+		}
+	}
+	w.notes = append(w.notes, what)
+}
+
+func (w *writer) full() bool { return w.limit > 0 && w.b.Len() > w.limit }
 
 func (w *writer) csi(s string) {
 	w.b.WriteString("\x1b[")
@@ -102,121 +118,81 @@ func (w *writer) csi(s string) {
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// cup moves the cursor to (x, y) of the screen, under origin mode as the
-// terminal has it.
-func (w *writer) cup(b *buffer, x, y int) {
-	if w.t.dec.origin {
-		y -= b.scrollTop
-	}
-	w.csi(itoa(y+1) + ";" + itoa(x+1) + "H")
-}
-
-// screen draws a buffer's lines top to bottom into the fresh terminal: the
-// normal one with what scrolled away (each line past the screen scrolls the
-// one at the top away, as the program's did), the alternate one, which has
-// none.
-func (w *writer) screen(b *buffer, normal bool) {
-	t := w.t
-	n := b.lines.length
-	fillBg := uint32(0) // the erase bg the fresh terminal made the current line with
-	w.x = 0
-	row := 0
-	if !normal {
-		w.csi("H")
-	}
-	from := 0
-	// The absolute line index the fresh terminal draws each line at: one
-	// more than the program's while a line drawn first for the first line to
-	// continue is still kept.
-	offset := 0
-	ed3At := -1
-	if first := b.lines.get(0); first != nil && first.wrapped {
-		// The first line continues one the buffer let go. A line is drawn
-		// before it for it to continue; the normal screen lets it go with
-		// ED 3 once the screen holds the rest (ED 3 drops what is above the
-		// screen, that line alone then), the alternate one, always full,
-		// as it draws its last line.
-		offset = 1
-		if normal {
-			ed3At = t.rows - 1
-		}
-		w.setPen(attr{}, 0)
-		w.b.WriteString(strings.Repeat(" ", t.cols))
-		w.x = t.cols
-		from, fillBg = w.wrapFirst(first, t.rows == 1)
-		if t.rows > 1 {
-			row = 1
-		}
-	}
-	for i := 0; i < n; i++ {
-		l := b.lines.get(i)
-		if i == ed3At {
-			w.csi("3J")
-			offset = 0
-			if b.savedY < i {
-				// The saved cursor's line was drawn while the first line
-				// was still kept: its index is right only now.
-				w.csi(itoa(b.savedY+1) + ";1H")
-				w.x = 0
-				w.savedHere(b, b.savedY, 0)
-				w.csi(itoa(row+1) + ";" + itoa(from+1) + "H")
-				w.x = from
-			}
-		}
-		if normal && offset == 0 {
-			w.savedHere(b, i, from)
-		}
-		tail := contentEnd(l, t.cols)
-		w.drawCells(l, from, tail, fillBg)
-		var next *line
-		if i+1 < n {
-			next = b.lines.get(i + 1)
-		}
-		atBottom := row == t.rows-1
-		if next == nil || !next.wrapped {
-			w.drawNulls(l, max(tail, from), t.cols, fillBg, true)
-			if next == nil {
-				break
-			}
-			if w.pen.bg&(attrCMMask|attrRGBMask) != 0 {
-				w.setPen(attr{}, w.penLink)
-			}
-			w.b.WriteString("\r\n")
-			w.x, fillBg, from = 0, 0, 0
-		} else {
-			from, fillBg = w.wrapInto(l, next, tail, atBottom, fillBg)
-		}
-		if !atBottom {
-			row++
-		}
+// cha moves the cursor to column c of the current row.
+func (w *writer) cha(c int) {
+	if w.x != c {
+		w.csiN(c+1, 'G')
+		w.x = c
 	}
 }
 
-// contentEnd is the column after a line's last cell with a character.
-func contentEnd(l *line, cols int) int {
-	for c := min(cols, l.length) - 1; c >= 0; c-- {
-		if l.hasContent(c) {
-			return c + max(l.getWidth(c), 1)
+// csiN writes CSI n final, n in decimal.
+func (w *writer) csiN(n int, final byte) {
+	var d [24]byte
+	i := len(d)
+	i--
+	d[i] = final
+	for {
+		i--
+		d[i] = byte('0' + n%10)
+		n /= 10
+		if n == 0 {
+			break
 		}
 	}
-	return 0
+	i -= 2
+	d[i], d[i+1] = 0x1b, '['
+	_, _ = w.b.Write(d[i:])
 }
 
-// eraseLike says a cell holds no character and the attributes an erase
-// gives (no fg, the bg's colour alone): ECH makes it.
-func eraseLike(l *line, c int) bool {
-	return l.content(c) == 1<<contentWidthShift && l.fg(c) == 0 && l.bg(c)&0xFC000000 == 0
+// cup moves the cursor to (c, r) of the screen (origin mode is off while the
+// writer draws).
+func (w *writer) cup(c, r int) {
+	if w.origin {
+		w.csi(itoa(r-w.t.active.scrollTop+1) + ";" + itoa(c+1) + "H")
+	} else {
+		w.csi(itoa(r+1) + ";" + itoa(c+1) + "H")
+	}
+	w.x, w.row = c, r
 }
 
-// fillEqual says a cell is what the fresh terminal made the line with.
-func fillEqual(l *line, c int, fillBg uint32) bool {
-	return eraseLike(l, c) && sameColor(l.bg(c), fillBg)
+// ---- Cells ----
+
+// The kinds of cell, by what makes one.
+const (
+	kContent = iota // a character: printed
+	kPadding        // no width and no character: a wide character's second half, or one left alone
+	kErase          // no character, the attributes an erase gives: ECH
+	kPen            // no character, width 1, any other attributes: xterm's own ways
+	kOther          // no character and a width print never leaves
+)
+
+func cellKind(l *line, c int) int {
+	ct := l.content(c)
+	switch {
+	case ct&contentHasContent != 0:
+		return kContent
+	case ct>>contentWidthShift == 0:
+		return kPadding
+	case ct != blankContent:
+		return kOther
+	case l.fg(c) == 0 && l.bg(c)&0xFC000000 == 0:
+		return kErase
+	}
+	return kPen
 }
 
-func sameColor(a, b uint32) bool {
-	return a&attrCMMask == b&attrCMMask && colorValue(a) == colorValue(b)
+// cellAttr is a cell's attributes, its extended ones only where it holds
+// them.
+func cellAttr(l *line, c int) attr {
+	a := attr{fg: l.fg(c), bg: l.bg(c)}
+	if a.bg&bgHasExtended != 0 {
+		a.ext = l.ext[c]
+	}
+	return a
 }
 
+// colorValue is the part of a colour its kind reads.
 func colorValue(v uint32) uint32 {
 	switch v & attrCMMask {
 	case attrCMP16, attrCMP256:
@@ -227,554 +203,296 @@ func colorValue(v uint32) uint32 {
 	return 0
 }
 
-// drawCells draws a line's cells in [from, to), skipping empty ones the
-// fresh line already has.
-func (w *writer) drawCells(l *line, from, to int, fillBg uint32) {
-	for c := from; c < to; {
-		if l.hasContent(c) {
-			w.printCell(l, c)
-			c += max(l.getWidth(c), 1)
-			continue
-		}
-		e := c + 1
-		for e < to && !l.hasContent(e) {
-			e++
-		}
-		w.drawNulls(l, c, e, fillBg, true)
-		c = e
-	}
+func sameColor(a, b uint32) bool {
+	return a&attrCMMask == b&attrCMMask && colorValue(a) == colorValue(b)
 }
 
-// drawNulls draws the cells with no character in [from, to): runs that an
-// erase gives by ECH with their bg; with skipFill, those the fresh line
-// already holds are left.
-func (w *writer) drawNulls(l *line, from, to int, fillBg uint32, skipFill bool) {
-	for c := from; c < to; {
-		if l.getWidth(c) == 0 {
-			w.note("a cell of no width with no character")
-			c++
-			continue
-		}
-		if skipFill && fillEqual(l, c, fillBg) && c != w.dirty {
-			c++
-			continue
-		}
-		if !eraseLike(l, c) {
-			e := c
-			for e < to && !l.hasContent(e) && l.getWidth(e) != 0 && !eraseLike(l, e) {
-				e++
-			}
-			if e == w.t.cols {
-				w.penRunToEnd(l, c)
-			} else {
-				for k := c; k < e; k++ {
-					w.emptyWithPen(l, k)
-				}
-			}
-			c = e
-			continue
-		}
-		run := 1
-		for c+run < to && eraseLike(l, c+run) && sameColor(l.bg(c+run), l.bg(c)) && !(skipFill && fillEqual(l, c+run, fillBg) && c+run != w.dirty) {
-			run++
-		}
-		w.moveTo(c)
-		w.setPen(attr{bg: l.bg(c) & (attrCMMask | attrRGBMask)}, w.penLink)
-		w.csi(itoa(run) + "X")
-		c += run
-	}
-}
-
-// placeholderWide is the wide character the recipes below print and then
-// take apart.
-const placeholderWide = "\u4e00"
-
-// The cells with no character and attributes an erase does not give (a wide
-// character's padding, a cell a print cut out of a wide one) are made the
-// ways xterm makes them, on purpose.
-//
-// emptyWithPen, for a cell before the last column: a wide character over c
-// and c+1, then a print at c+1 with the cell's pen, which empties c with
-// that pen (InputHandler.print's first step); c+1 is drawn again after
-// (dirty).
-func (w *writer) emptyWithPen(l *line, c int) {
-	a, link := cellAttr(l, c)
-	w.x = -1
-	w.moveTo(c)
-	w.b.WriteString(placeholderWide)
-	w.x = -1
-	w.moveTo(c + 1)
-	w.setPen(a, link)
-	w.b.WriteString("x")
-	w.x = c + 2
-	w.dirty = c + 1
-}
-
-// penRunToEnd makes the cells from s to the last column such cells, right
-// to left. The last: a wide character over the last two, then under insert
-// mode a print before it with the cell's pen, which pushes the wide
-// character's first half into the last column and empties it with that pen
-// (BufferLine.insertCells' last step). Each one before: a wide character over
-// it and the cell before, then a print at the cell before with its pen,
-// which empties the wide character's second half with that pen
-// (InputHandler.print's last step). The cell before s is drawn again after.
-func (w *writer) penRunToEnd(l *line, s int) {
-	cols := w.t.cols
-	w.x = -1
-	a, link := cellAttr(l, cols-1)
-	w.moveTo(cols - 2)
-	w.b.WriteString(placeholderWide)
-	w.x = -1
-	w.moveTo(cols - 2)
-	w.setPen(a, link)
-	w.csi("4h")
-	w.b.WriteString("x")
-	w.csi("4l")
-	for c := cols - 2; c >= s; c-- {
-		if c == 0 {
-			w.note("a whole line of empty cells with a pen")
-			break
-		}
-		a, link := cellAttr(l, c)
-		w.x = -1
-		w.moveTo(c - 1)
-		w.b.WriteString(placeholderWide)
-		w.x = -1
-		w.moveTo(c - 1)
-		w.setPen(a, link)
-		w.b.WriteString("x")
-	}
-	w.x = -1
-	if s < 1 {
-		return
-	}
-	switch {
-	case l.hasContent(s - 1):
-		w.printCell(l, s-1)
-	case l.getWidth(s-1) == 0 && s >= 2 && l.hasContent(s-2):
-		w.printCell(l, s-2)
-	default:
-		w.dirty = s - 1
-		w.drawNulls(l, s-1, s, 0, false)
-	}
-	w.x = -1
-}
-
-// moveTo puts the cursor at column c of the line being drawn.
-func (w *writer) moveTo(c int) {
-	if w.x != c {
-		w.csi(itoa(c+1) + "G")
-		w.x = c
-	}
-}
-
-func cellAttr(l *line, c int) (attr, uint32) {
-	a := attr{fg: l.fg(c), bg: l.bg(c)}
-	var link uint32
-	if a.bg&bgHasExtended != 0 {
-		a.ext = l.ext[c]
-		link = a.ext.urlID
-	}
-	return a, link
-}
-
-// printCell prints the character of cell c with its attributes.
-func (w *writer) printCell(l *line, c int) {
-	s := l.getString(c)
-	r := []rune(s)
-	if w.x != c || wcwidth(r[0]) == 0 {
-		// A character of no width is printed after a sequence, so that it
-		// takes a cell of its own as it did, rather than joining the one
-		// before.
-		w.csi(itoa(c+1) + "G")
-	}
-	a, link := cellAttr(l, c)
-	w.setPen(a, link)
-	w.b.WriteString(s)
-	w.x = c + max(l.getWidth(c), 1)
-}
-
-// wrapInto goes from line l, drawn up to tail (the column after its last
-// character), to the next line, which continues it: the fresh terminal's
-// autowrap marks the next line wrapped, as the program's did. It returns
-// where the next line's drawing goes on and the erase bg it was made with.
-func (w *writer) wrapInto(l, next *line, tail int, atBottom bool, fillBg uint32) (int, uint32) {
-	cols := w.t.cols
-	if tail == cols {
-		return w.wrapFirst(next, atBottom)
-	}
-	firstWide := next.hasContent(0) && next.getWidth(0) == 2
-	if tail == cols-1 && firstWide {
-		// The wide character did not fit: printed at the last column, it
-		// wraps and leaves its padding there with its own pen, as it did.
-		w.moveTo(cols - 1)
-		a, link := cellAttr(next, 0)
-		w.setPen(a, link)
-		w.b.WriteString(next.getString(0))
-		w.x = 2
-		nf := uint32(0)
-		if atBottom {
-			nf = w.pen.bg & (attrCMMask | attrRGBMask)
-		}
-		pa, plink := cellAttr(l, cols-1)
-		if !sameAttr(pa, a) || plink != link {
-			w.fixUp(l, cols-1)
-		}
-		return 2, nf
-	}
-	// Spaces to the end, the wrap, then the line's empty tail drawn again
-	// over the spaces from the row above.
-	w.moveTo(tail)
-	w.setPen(attr{}, 0)
-	w.b.WriteString(strings.Repeat(" ", cols-tail))
-	w.x = cols
-	from, nf := w.wrapFirst(next, atBottom)
-	w.fixUp(l, tail)
-	return from, nf
-}
-
-// fixUp draws line l's empty cells from column from again, from the row
-// below it (the line it wrapped into), and comes back.
-func (w *writer) fixUp(l *line, from int) {
-	if w.t.rows < 2 {
-		w.note("a wrapped line on a terminal of one row")
-		return
-	}
-	back := w.x
-	w.csi("A")
-	w.x = -1
-	w.drawNulls(l, from, w.t.cols, 0, false)
-	w.csi("B")
-	w.x = -1
-	w.moveTo(back)
-}
-
-// wrapFirst prints the next line's first cell with the cursor past the last
-// column, which wraps; a first cell with no character is made by a space
-// printed and stepped back over.
-func (w *writer) wrapFirst(next *line, atBottom bool) (int, uint32) {
-	if next.hasContent(0) {
-		a, link := cellAttr(next, 0)
-		w.setPen(a, link)
-		fill := uint32(0)
-		if atBottom {
-			fill = w.pen.bg & (attrCMMask | attrRGBMask)
-		}
-		w.b.WriteString(next.getString(0))
-		w.x = max(next.getWidth(0), 1)
-		return w.x, fill
-	}
-	w.setPen(attr{}, 0)
-	w.b.WriteString(" \b")
-	w.x = 0
-	return 0, 0
-}
-
-// setPen makes the fresh terminal's pen a (its colours by kind, its flags,
-// its underline style and colour, kept even where no cell shows them) and
-// its link.
-func (w *writer) setPen(a attr, link uint32) {
-	if sameAttr(w.pen, a) && w.penLink == link {
-		return
-	}
-	if !sameAttr(w.pen, a) {
-		w.csi(sgrFor(a) + "m")
-		if a.bg&bgProtected != 0 {
-			w.csi("1\"q")
-		}
-		w.pen = a
-		w.pen.ext.urlID = w.penLink
-	}
-	if w.penLink != link {
-		if link == 0 {
-			w.b.WriteString("\x1b]8;;\x1b\\")
-		} else {
-			l, _ := w.t.linkOf(link)
-			params := ""
-			if l.id != "" {
-				params = "id=" + l.id
-			}
-			w.b.WriteString("\x1b]8;" + params + ";" + l.uri + "\x1b\\")
-		}
-		w.penLink = link
-		w.pen.ext.urlID = link
-	}
-}
-
-// sameAttr compares what a viewer sees of two pens: colours by kind and
-// value, flags, and the underline's style and colour.
-func sameAttr(a, b attr) bool {
+// sameLook compares two pens' colours by kind and value, their flags (the
+// extended bit among them) and their underline's style and colour; links
+// are compared apart.
+func sameLook(a, b attr) bool {
 	const flags = 0xFC000000
-	if a.fg&flags != b.fg&flags || a.bg&flags&^bgHasExtended != b.bg&flags&^bgHasExtended {
-		return false
-	}
-	if !sameColor(a.fg, b.fg) || !sameColor(a.bg, b.bg) {
-		return false
-	}
-	return a.ext.ext&extUnderlineStyle == b.ext.ext&extUnderlineStyle && sameColor(a.ext.underlineColor(), b.ext.underlineColor())
+	return a.fg&flags == b.fg&flags && a.bg&flags == b.bg&flags && sameColor(a.fg, b.fg) && sameColor(a.bg, b.bg) &&
+		a.ext.ext&extUnderlineStyle == b.ext.ext&extUnderlineStyle && sameColor(a.ext.underlineColor(), b.ext.underlineColor())
 }
 
-func colorSGR(v uint32, base, bright, ext int) []string {
+// natural says SGR and OSC 8 alone make the pen: the extended bit set
+// exactly when there is an underline style or a link, the underline flag
+// exactly when there is a style. Any other pen came from a restored cursor
+// (which restores colours and flags, never the extended attributes).
+func natural(a attr) bool {
+	style := a.ext.ext&extUnderlineStyle != 0
+	if (a.bg&bgHasExtended != 0) != (style || a.ext.urlID != 0) {
+		return false
+	}
+	if (a.fg&fgUnderline != 0) != style {
+		return false
+	}
+	return a.ext.underlineColor()&attrCMMask != attrCMP16
+}
+
+func colorSGR(v uint32, base, bright, ext int) string {
 	switch v & attrCMMask {
 	case attrCMP16:
 		c := int(v & attrPColorMask)
 		if c&8 != 0 {
-			return []string{itoa(bright + c&7)}
+			return ";" + itoa(bright+c&7)
 		}
-		return []string{itoa(base + c&7)}
+		return ";" + itoa(base+c&7)
 	case attrCMP256:
-		return []string{itoa(ext), "5", itoa(int(v & attrPColorMask))}
+		return ";" + itoa(ext) + ";5;" + itoa(int(v&attrPColorMask))
 	case attrCMRGB:
-		return []string{itoa(ext), "2", itoa(int(v>>16) & 255), itoa(int(v>>8) & 255), itoa(int(v) & 255)}
+		return ";" + itoa(ext) + ";2;" + itoa(int(v>>16)&255) + ";" + itoa(int(v>>8)&255) + ";" + itoa(int(v)&255)
 	}
-	return nil
+	return ""
 }
 
-// sgrFor is the SGR that takes any pen to a: SGR 0 first, then each part.
+// sgrFor is the SGR (after CSI, before m) that takes any pen to a's colours,
+// flags, underline style and colour; the extended bit then follows the style
+// and the pen's link. An underline flag with no style is SGR 4 (style 1).
 func sgrFor(a attr) string {
-	p := []string{"0"}
-	p = append(p, colorSGR(a.fg, 30, 90, 38)...)
-	p = append(p, colorSGR(a.bg, 40, 100, 48)...)
-	for _, f := range []struct {
+	s := "0" + colorSGR(a.fg, 30, 90, 38) + colorSGR(a.bg, 40, 100, 48)
+	for _, f := range [...]struct {
 		on   bool
 		code string
 	}{
-		{a.fg&fgBold != 0, "1"}, {a.bg&bgDim != 0, "2"}, {a.bg&bgItalic != 0, "3"},
-		{a.fg&fgBlink != 0, "5"}, {a.fg&fgInverse != 0, "7"}, {a.fg&fgInvisible != 0, "8"},
-		{a.fg&fgStrikethrough != 0, "9"}, {a.bg&bgOverline != 0, "53"},
+		{a.fg&fgBold != 0, ";1"}, {a.bg&bgDim != 0, ";2"}, {a.bg&bgItalic != 0, ";3"},
+		{a.fg&fgBlink != 0, ";5"}, {a.fg&fgInverse != 0, ";7"}, {a.fg&fgInvisible != 0, ";8"},
+		{a.fg&fgStrikethrough != 0, ";9"}, {a.bg&bgOverline != 0, ";53"},
 	} {
 		if f.on {
-			p = append(p, f.code)
+			s += f.code
 		}
 	}
-	if s := (a.ext.ext & extUnderlineStyle) >> 26; s != 0 && a.fg&fgUnderline != 0 {
-		p = append(p, "4:"+itoa(int(s)))
+	if st := (a.ext.ext & extUnderlineStyle) >> 26; st != 0 {
+		s += ";4:" + itoa(int(st))
+	} else if a.fg&fgUnderline != 0 {
+		s += ";4"
 	}
-	if uc := a.ext.underlineColor(); uc != 0 {
-		p = append(p, colorSGR(uc, 0, 0, 58)...)
+	if uc := a.ext.underlineColor(); uc&attrCMMask != 0 {
+		s += colorSGR(uc, 0, 0, 58)
 	}
-	return strings.Join(p, ";")
+	return s
 }
 
-// region writes the scroll region where it is not the whole screen.
-func (w *writer) region(b *buffer) {
-	if b.scrollTop != 0 || b.scrollBottom != w.t.rows-1 {
-		w.csi(itoa(b.scrollTop+1) + ";" + itoa(b.scrollBottom+1) + "r")
+// sgr writes sgrFor(a), and DECSCA where the pen protects what it prints,
+// and notes the pen it leaves.
+func (w *writer) sgr(a attr) {
+	w.csi(sgrFor(a) + "m")
+	if a.bg&bgProtected != 0 {
+		w.csi("1\"q")
 	}
+	style := a.ext.ext & extUnderlineStyle
+	if style == 0 && a.fg&fgUnderline != 0 {
+		style = 1 << 26
+	}
+	w.pen.fg = a.fg
+	w.pen.bg = a.bg &^ bgHasExtended
+	w.pen.ext.ext = style | a.ext.ext&(attrCMMask|attrRGBMask)
+	w.pen.updateExtended()
 }
 
-func (w *writer) tabs(b *buffer) {
-	for c := 0; c < w.t.cols; c++ {
-		if b.tab(c) != (c%tabStopWidth == 0) {
-			w.note("tab stops other than every 8 columns")
-			return
+// setPen makes the fresh terminal's pen a (its link the model's number in
+// a.ext.urlID). A pen SGR and OSC 8 cannot make is made by a restored cursor.
+func (w *writer) setPen(a attr) {
+	if !natural(a) {
+		if !sameLook(w.pen, a) || !w.urlMatches(a.ext.urlID) {
+			w.penTrick(a)
 		}
-	}
-}
-
-// savedHere makes the fresh terminal's saved cursor the buffer's, when the
-// line being drawn is at the absolute index the saved cursor holds (an
-// index, which may be a line that scrolled away: DECSC saves the index its
-// line has as it is drawn). The cursor comes back to where the drawing is.
-func (w *writer) savedHere(b *buffer, index, back int) {
-	if index != b.savedY || b.savedX == 0 && b.savedY == 0 && b.savedAttr == (attr{}) && b.savedCharset == nil {
 		return
 	}
-	if b.savedCharset != nil {
-		w.note("a saved cursor with a character set")
+	want := a
+	want.bg &^= bgHasExtended
+	have := w.pen
+	have.bg &^= bgHasExtended
+	// The extended bit follows the style and the link: SGR or OSC 8 sets
+	// it again; with the link as it is, only SGR can.
+	if !sameLook(have, want) || w.urlMatches(a.ext.urlID) && w.pen.bg&bgHasExtended != a.bg&bgHasExtended {
+		w.sgr(a)
 	}
-	if b.savedX >= w.t.cols {
-		w.note("a saved cursor past the last column")
-	}
-	w.x = -1
-	w.moveTo(min(b.savedX, w.t.cols-1))
-	w.setPen(attr{fg: b.savedAttr.fg, bg: b.savedAttr.bg}, w.penLink)
-	w.b.WriteString("\x1b7")
-	w.x = -1
-	w.moveTo(back)
+	w.setURL(a.ext.urlID)
 }
 
-// reprint prints again the last cell of the cursor's row, which leaves the
-// cursor past the last column.
-func (w *writer) reprint(b *buffer, cols int) {
-	l := b.lines.get(b.ybase + b.y)
-	c := cols - 1
-	if l.getWidth(c) == 0 && c > 0 && l.getWidth(c-1) == 2 {
-		c--
+// urlMatches says the fresh pen's link is the model's link num.
+func (w *writer) urlMatches(num uint32) bool {
+	if num == 0 {
+		return w.penURL == urlNone
 	}
-	if !l.hasContent(c) {
-		w.note("the cursor past the last column over an empty cell")
-		w.cup(b, cols-1, b.y)
+	if _, ok := w.t.linkOf(num); !ok {
+		return w.penURL == urlDead
+	}
+	return w.penURL == int64(num)
+}
+
+// setURL makes the fresh pen's link the model's link num: none, an open of
+// it, or a link xterm has let go.
+func (w *writer) setURL(num uint32) {
+	if w.urlMatches(num) {
 		return
 	}
-	w.reprintAt(b, c)
-}
-
-func (w *writer) reprintAt(b *buffer, c int) {
-	l := b.lines.get(b.ybase + b.y)
-	if !l.hasContent(c) {
-		w.note("the character to join is gone")
-		w.cup(b, c, b.y)
+	if num == 0 {
+		w.b.WriteString("\x1b]8;;\x1b\\")
+		w.penURL = urlNone
+		w.pen.ext.urlID = 0
+		w.pen.updateExtended()
 		return
 	}
-	w.cup(b, c, b.y)
-	a, link := cellAttr(l, c)
-	w.setPen(a, link)
-	w.b.WriteString(l.getString(c))
-}
-
-// modesAndPen writes everything that does not move the cursor: the pen, the
-// modes, the cursor's shape, the title.
-func (w *writer) modesAndPen() {
-	t := w.t
-	var m []string
-	add := func(on bool, s string) {
-		if on {
-			m = append(m, s)
+	l, ok := w.t.linkOf(num)
+	if !ok {
+		w.deadURL()
+		return
+	}
+	back, row := w.x, w.row
+	moved := false
+	if w.late && w.x < w.t.cols {
+		// The open marks the line the cursor is on: one the model marked,
+		// and the cursor comes back.
+		if r := w.markedRow(num); r >= 0 && r != w.row {
+			w.cup(0, r)
+			moved = true
 		}
 	}
-	add(t.dec.applicationCursorKeys, "?1h")
-	add(t.dec.applicationKeypad, "?66h")
-	add(t.dec.bracketedPaste, "?2004h")
-	add(t.convertEol, "20h")
-	add(t.dec.reverseWraparound, "?45h")
-	add(t.dec.sendFocus, "?1004h")
-	add(!t.dec.wraparound, "?7l")
-	add(t.cursorHidden, "?25l")
-	add(t.dec.synchronizedOutput, "?2026h")
-	add(t.cursorBlinkOpt == 2, "?12h")
-	add(t.cursorBlinkOpt == 1, "?12l")
-	switch t.mouseProtocol {
-	case mouseX10:
-		m = append(m, "?9h")
-	case mouseVT200:
-		m = append(m, "?1000h")
-	case mouseDrag:
-		m = append(m, "?1002h")
-	case mouseAny:
-		m = append(m, "?1003h")
-	}
-	switch t.mouseEncoding {
-	case encSGR:
-		m = append(m, "?1006h")
-	case encSGRPixels:
-		m = append(m, "?1016h")
-	}
-	if t.dec.cursorStyle != shapeNone {
-		v := 2 * t.dec.cursorStyle
-		if t.dec.cursorBlink == 2 {
-			v--
-		}
-		m = append(m, itoa(v)+" q")
-	}
-	for _, s := range m {
-		w.csi(s)
-	}
-	if t.title != "" {
-		w.b.WriteString("\x1b]2;" + t.title + "\x1b\\")
-	}
-	if t.iconName != "" {
-		w.b.WriteString("\x1b]1;" + t.iconName + "\x1b\\")
-	}
-	if t.glevel != 0 || t.gcharsets != [4]*charset{} {
-		w.note("character sets")
-	}
-	w.setPen(t.curAttr, t.curAttr.ext.urlID)
-	if t.insertMode {
-		w.csi("4h")
-	}
-}
-
-// pending writes what the stream was cut in: the sequence the parser is in
-// (made again from its state) and the bytes of a character not yet whole.
-func (w *writer) pending() {
-	p := &w.t.parser
-	switch p.state {
-	case stGround:
-	case stEscape:
-		w.b.WriteString("\x1b")
-	case stEscapeIntermediate:
-		w.b.WriteString("\x1b")
-		w.collected(p.collect)
-	case stCSIIgnore:
-		// Nothing a CSI being ignored holds matters: it dispatches nothing.
-		w.b.WriteString("\x1b[0<")
-	case stCSIEntry, stCSIParam, stCSIIntermediate:
-		w.b.WriteString("\x1b[")
-		prefix, inter := splitCollect(p.collect)
-		if prefix != 0 {
-			w.b.WriteByte(prefix)
-		}
-		if p.state != stCSIEntry {
-			w.b.WriteString(paramsText(&p.params))
-		}
-		w.collected(inter)
-	case stOSCString:
-		w.b.WriteString("\x1b]")
-		if p.oscID >= 0 {
-			w.b.WriteString(itoa(p.oscID))
-		}
-		if p.oscState == oscPayload {
-			w.b.WriteString(";" + string(p.oscData))
-		}
-		if p.oscState == oscAbort || p.oscOver {
-			w.note("a string cut where the model keeps none of it")
-		}
-	default:
-		w.note("a device control or other string cut")
-	}
-	w.b.Write(w.t.decoder.pending())
-}
-
-func (w *writer) collected(c uint32) {
-	var bs []byte
-	for ; c != 0; c >>= 8 {
-		bs = append([]byte{byte(c)}, bs...)
-	}
-	w.b.Write(bs)
-}
-
-// splitCollect separates a CSI's prefix (one of < = > ?, collected first)
-// from its intermediates.
-func splitCollect(c uint32) (byte, uint32) {
-	var bs []byte
-	for ; c != 0; c >>= 8 {
-		bs = append([]byte{byte(c)}, bs...)
-	}
-	if len(bs) > 0 && bs[0] >= 0x3c && bs[0] <= 0x3f {
-		var rest uint32
-		for _, b := range bs[1:] {
-			rest = rest<<8 | uint32(b)
-		}
-		return bs[0], rest
-	}
-	return 0, c
-}
-
-// paramsText writes parameters that a parser reading them reaches the same
-// params with: each value (held at its bound), its sub-parameters (":" for
-// one with no digits yet), and one more separator where digits were refused.
-func paramsText(p *params) string {
-	var s strings.Builder
-	for i := 0; i < p.length; i++ {
-		if i > 0 {
-			s.WriteByte(';')
-		}
-		if v := p.params[i]; v != 0 {
-			s.WriteString(itoa(int(v)))
-		}
-		for _, sv := range p.subParams(i) {
-			s.WriteByte(':')
-			if sv >= 0 {
-				s.WriteString(itoa(int(sv)))
+	defer func() {
+		if moved {
+			w.cup(max(back, 0), row)
+			if back < 0 {
+				w.x = -1
 			}
 		}
+	}()
+	params := ""
+	if l.id != "" {
+		params = "id=" + l.id
+	} else {
+		w.opened[num]++
+		if w.opened[num] > 1 {
+			w.note(NoteLinkRuns)
+		}
 	}
-	if p.rejectDigits {
-		s.WriteByte(';')
+	w.b.WriteString("\x1b]8;" + params + ";" + l.uri + "\x1b\\")
+	w.penURL = int64(num)
+	w.mark()
+	w.pen.ext.urlID = num
+	w.pen.updateExtended()
+}
+
+// The notes after which the written state is still exact as it stands:
+// only later bytes can show the difference (and NoteLinkRuns, none).
+const (
+	noteAltRoom  = "an alternate screen with room for more rows than the screen"
+	noteTabsPast = "tab stops a wider size left past the last column"
+)
+
+// exactNow says a written state with these notes is exact at the cut;
+// exactAfter, that it stays so whatever follows.
+func exactNow(inexact []string) bool {
+	for _, s := range inexact {
+		if s != NoteLinkRuns && s != noteAltRoom && s != noteTabsPast && s != noteLinkMarks {
+			return false
+		}
 	}
-	if p.rejectSubDigits {
-		s.WriteByte(':')
+	return true
+}
+
+func exactAfter(inexact []string) bool {
+	for _, s := range inexact {
+		if s != NoteLinkRuns {
+			return false
+		}
 	}
-	return s.String()
+	return true
+}
+
+// NoteLinkRuns is the one limit no buffer shows: a link without an id whose
+// cells the writer reaches in more than one run is numbered once a run by
+// the fresh terminal, so hovering lights one run of it.
+const NoteLinkRuns = "a link without an id written in more than one run (hovering lights one run)"
+
+// deadURL gives the fresh pen the number of a link xterm has let go (cells
+// keep the number of a link whose last marker went): a link opened on the
+// alternate screen, which leaving it lets go.
+func (w *writer) deadURL() {
+	if w.inAlt {
+		w.deadURLInAlt()
+		return
+	}
+	w.csi("?47h")
+	w.b.WriteString("\x1b]8;;d\x1b\\")
+	w.csi("?47l")
+	w.penURL = urlDead
+	w.pen.ext.urlID = deadMark
+	w.pen.updateExtended()
+}
+
+// deadURLInAlt does it on the alternate screen: the link is opened on the
+// last row while that row is still blank, and the row deleted (which lets its
+// marker go) and made again blank.
+func (w *writer) deadURLInAlt() {
+	t := w.t
+	last := t.rows - 1
+	if w.row >= last || w.late {
+		w.note("a link xterm let go, on the alternate screen's last row")
+		return
+	}
+	back, row := w.x, w.row
+	w.cup(0, last)
+	w.b.WriteString("\x1b]8;;d\x1b\\")
+	w.penURL = urlDead
+	w.pen.ext.urlID = deadMark
+	w.pen.updateExtended()
+	w.csi("M")
+	w.altFill[last] = w.pen.bg & (attrCMMask | attrRGBMask)
+	w.cup(max(back, 0), row)
+}
+
+// penTrick makes a pen only a restored cursor makes: its colours and flags
+// saved with the extended bit as wanted, its underline style and colour set
+// after, then the cursor restored, which restores colours and flags and keeps
+// the rest. On the normal screen the alternate screen's saved cursor is used
+// (written last); on the alternate screen its own (written after its cells).
+func (w *writer) penTrick(a attr) {
+	if w.late {
+		w.note("a pen only a restored cursor makes, printed last")
+		return
+	}
+	// A restore puts a cursor past the last column back on it: every caller
+	// moves the cursor after, but the one that needs it past (the wrap's
+	// print), which never asks for this pen.
+	if a.fg&fgUnderline != 0 && a.bg&bgHasExtended == 0 {
+		w.note("an underline with no extended attributes")
+		return
+	}
+	if !w.inAlt {
+		w.csi("?47h")
+	}
+	w.altSavedDirty = true
+	w.sgr(attr{fg: a.fg, bg: a.bg})
+	if a.bg&bgHasExtended != 0 && w.pen.bg&bgHasExtended == 0 {
+		w.b.WriteString("\x1b]8;;t\x1b\\")
+	} else if a.bg&bgHasExtended == 0 && w.pen.bg&bgHasExtended != 0 {
+		w.b.WriteString("\x1b]8;;\x1b\\")
+	}
+	w.b.WriteString("\x1b7")
+	ext := "0"
+	if st := (a.ext.ext & extUnderlineStyle) >> 26; st != 0 {
+		ext += ";4:" + itoa(int(st))
+	}
+	if uc := a.ext.underlineColor(); uc&attrCMMask != 0 {
+		if uc&attrCMMask == attrCMP16 {
+			w.note("an underline colour of the 16 colours")
+		}
+		ext += colorSGR(uc, 0, 0, 58)
+	}
+	w.csi(ext + "m")
+	w.b.WriteString("\x1b]8;;\x1b\\\x1b8")
+	if !w.inAlt {
+		w.csi("?47l")
+	}
+	w.x = min(w.x, w.t.cols-1)
+	w.penURL = urlNone
+	w.pen = attr{fg: a.fg, bg: a.bg, ext: extAttrs{ext: a.ext.ext & (extUnderlineStyle | attrCMMask | attrRGBMask)}}
+	if a.ext.urlID != 0 {
+		// OSC 8 sets the extended bit, which a cell with a link has.
+		w.setURL(a.ext.urlID)
+	}
 }
