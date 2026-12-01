@@ -144,13 +144,15 @@ describe('the session record page', () => {
     })
     vi.stubGlobal('useAttention', () => ({ sessions: vue.ref([]), connected: vue.ref(true) }))
     endedSessionsForTest()
+    // The start screen and the sidebar: two places drawing the one list.
     const scope = vue.effectScope()
     try {
-      const list = scope.run(() => useEndedSessions())!
+      const [start, sidebar] = scope.run(() => [useEndedSessions(), useEndedSessions()])!
       await settle()
-      last('GET', '/api/history/sessions').ok({ records: [{ ...reply().record, kind: 'session', agent: { id: 'claude', session: { id: 'c-1', resumable: true } } }] })
+      const rec = (id: string) => ({ ...reply(id).record, kind: 'session', agent: { id: 'claude', session: { id: `c-${id}`, resumable: true } } })
+      last('GET', '/api/history/sessions').ok({ records: [rec(ID), rec(NEW)] })
       await settle()
-      expect(list.offer.value.rows.map((r) => r.id)).toEqual([ID])
+      expect(start!.offer.value.rows.map((r) => r.id)).toEqual([ID, NEW])
       const page = await drawn()
       void page.forget()
       await settle()
@@ -158,10 +160,13 @@ describe('the session record page', () => {
       unmount = []
       last('DELETE', `/api/history/sessions/${ID}`).ok(undefined)
       await settle()
+      // Off both at once: the read the delete asked has not answered.
       expect(count('GET', '/api/history/sessions')).toBe(2)
-      last('GET', '/api/history/sessions').ok({ records: [] })
+      expect(start!.offer.value.rows.map((r) => r.id)).toEqual([NEW])
+      expect(sidebar!.offer.value.rows.map((r) => r.id)).toEqual([NEW])
+      last('GET', '/api/history/sessions').ok({ records: [rec(NEW)] })
       await settle()
-      expect(list.offer.value.rows).toEqual([])
+      expect(sidebar!.offer.value.rows.map((r) => r.id)).toEqual([NEW])
       // The page that is gone says nothing.
       expect(toasts).toEqual([])
     } finally {

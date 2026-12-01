@@ -56,6 +56,10 @@ export interface EndedReadsOptions {
  * (historyOff) and at a reset. A read that FAILED (an error, or its bound) applies nothing, so what the last read that answered
  * showed stays, and is asked again after `retryFirstMs`, doubling up to `retryMostMs`: one chain, ended by a read that answers, a
  * reset, or the last place that shows the list going (`show`). A place that shows the list again while the last read failed reads at once.
+ *
+ * A record forgotten (`forget`: its delete succeeded) leaves what is shown at once, and no answer of a read sent before the delete
+ * brings it back: such an answer is applied without it. The answer of a read sent after it is the server's own word, applied as it
+ * is, and the id is kept no longer; a reset forgets the ids too.
  */
 export class EndedReads {
   private running: Promise<void> | null = null
@@ -66,6 +70,10 @@ export class EndedReads {
   private delay: number
   private shown = 0
   private failing = false
+  /** What was applied last, so that a forgotten record can leave it at once. */
+  private shownRecords: SessionSummary[] = []
+  /** How many reads were sent when each record was forgotten: an answer of a read sent by then is applied without it. */
+  private forgotten = new Map<string, number>()
   private readonly waitMs: number
   private readonly retryFirstMs: number
   private readonly retryMostMs: number
@@ -73,6 +81,11 @@ export class EndedReads {
   /** How many reads were sent, and how many requests are open now, for the tests. */
   reads = 0
   open = 0
+
+  /** How many forgotten records are remembered, for the tests: those forgotten since the last read sent after them answered. */
+  get forgottenKept(): number {
+    return this.forgotten.size
+  }
 
   constructor(
     private readonly read: (signal: AbortSignal) => Promise<SessionSummary[]>,
@@ -124,7 +137,19 @@ export class EndedReads {
     this.stopRetry()
     this.failing = false
     this.delay = this.retryFirstMs
-    this.apply([])
+    this.forgotten.clear()
+    this.publish([])
+  }
+
+  /** A record whose delete succeeded: off what is shown now, and off every answer of a read sent before now. */
+  forget(id: string): void {
+    this.forgotten.set(id, this.reads)
+    if (this.shownRecords.some((r) => r.id === id)) this.publish(this.shownRecords.filter((r) => r.id !== id))
+  }
+
+  private publish(records: SessionSummary[]) {
+    this.shownRecords = records
+    this.apply(records)
   }
 
   private stopRetry() {
@@ -136,7 +161,7 @@ export class EndedReads {
     const gen = this.generation
     const request = new AbortController()
     this.request = request
-    this.reads++
+    const sent = ++this.reads
     this.open++
     const bound = setTimeout(() => request.abort(new Error('the records did not answer')), this.waitMs)
     let outcome: { records: SessionSummary[] } | { off: true } | { failed: true }
@@ -164,7 +189,10 @@ export class EndedReads {
     }
     this.failing = false
     this.delay = this.retryFirstMs
-    this.apply('off' in outcome ? [] : outcome.records)
+    const got = 'off' in outcome ? [] : outcome.records
+    // Forgotten before this read was sent: off its answer. Forgotten before an earlier one: this answer is the server's word.
+    this.publish(got.filter((r) => (this.forgotten.get(r.id) ?? 0) < sent))
+    for (const [id, at] of this.forgotten) if (at < sent) this.forgotten.delete(id)
   }
 }
 

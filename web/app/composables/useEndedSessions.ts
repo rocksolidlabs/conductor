@@ -77,9 +77,18 @@ export function useEndedSessions() {
   return { offer, changed: endedSessionsChanged }
 }
 
-/** Reads the ended sessions again (a record forgotten), once they are read at all: one read in flight and one queued. */
+/** Reads the ended sessions again, once they are read at all: one read in flight and one queued. */
 export function endedSessionsChanged(): Promise<void> {
   return reads?.changed() ?? Promise.resolve()
+}
+
+/**
+ * A record whose delete succeeded (#1213): its row leaves the start screen's list and the sidebar's Exited at once, no answer of a
+ * read sent before the delete brings it back (EndedReads.forget), and the list is read again for the next ended session.
+ */
+export function endedSessionForgotten(id: string): Promise<void> {
+  reads?.forget(id)
+  return endedSessionsChanged()
 }
 
 /** The tests' own start: the reads made again on the next call, with `o`'s waits. Never called by the app. */

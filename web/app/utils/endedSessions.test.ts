@@ -197,6 +197,63 @@ describe('EndedReads', () => {
     expect(sent).toHaveLength(1)
   })
 
+  // T1: a record forgotten leaves at once, and no read sent before its delete brings it back.
+  it('applies the answer of a read sent before a delete without the forgotten record', async () => {
+    const { r, sent, applied } = reads()
+    r.show()
+    void r.changed()
+    sent[0]!.ok([record('a'), record('b')])
+    await vi.waitFor(() => expect(applied).toEqual([['a', 'b']]))
+    // A read sent before the delete, held.
+    void r.changed()
+    r.forget('a')
+    // Off at once, with no read answered.
+    expect(applied.at(-1)).toEqual(['b'])
+    sent[1]!.ok([record('a'), record('b'), record('c')])
+    await vi.waitFor(() => expect(applied).toHaveLength(3))
+    expect(applied.at(-1)).toEqual(['b', 'c'])
+  })
+
+  it('keeps a forgotten record off through a chain of failed reads, the other rows kept', async () => {
+    vi.useFakeTimers()
+    const { r, sent, applied } = reads()
+    r.show()
+    void r.changed()
+    sent[0]!.ok([record('a'), record('b')])
+    await vi.advanceTimersByTimeAsync(0)
+    r.forget('a')
+    void r.changed()
+    sent[1]!.fail(new Error('connection lost'))
+    await vi.advanceTimersByTimeAsync(1000)
+    sent[2]!.fail(new Error('connection lost'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent).toHaveLength(3)
+    expect(applied).toEqual([['a', 'b'], ['b']])
+  })
+
+  it("applies a read sent after the delete as the server's word, and keeps the id no longer", async () => {
+    const { r, sent, applied } = reads()
+    r.show()
+    void r.changed()
+    sent[0]!.ok([record('a'), record('b')])
+    await vi.waitFor(() => expect(applied).toHaveLength(1))
+    r.forget('a')
+    expect(r.forgottenKept).toBe(1)
+    void r.changed()
+    // The server still lists it (another tab made it again, say): its word stands.
+    sent[1]!.ok([record('a'), record('b')])
+    await vi.waitFor(() => expect(applied).toHaveLength(3))
+    expect(applied.at(-1)).toEqual(['a', 'b'])
+    expect(r.forgottenKept).toBe(0)
+  })
+
+  it('forgets the forgotten ids at a reset', () => {
+    const { r } = reads()
+    r.forget('a')
+    r.reset()
+    expect(r.forgottenKept).toBe(0)
+  })
+
   it('aborts the read under way at a reset and drops what it brings back', async () => {
     const { r, sent, applied } = reads()
     const before = r.changed()
