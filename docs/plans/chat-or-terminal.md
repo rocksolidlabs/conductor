@@ -3748,7 +3748,13 @@ false and no built-in names `codex-app-server` until the look below.
   holds its request's one place among at most 256 such replies, and gives
   its wait up at once, writing nothing, when its request is cleared or
   replaced; while they are at that bound the reader answers a request
-  itself in the same way. The operator alone answers it: Allow
+  itself in the same way, and a reply that finds no place ends the chat as
+  a request it cannot answer does: the session goes back to its terminal
+  (or ends where it cannot), the answer's card and every open request's
+  closed with that end's sentence, nothing left waiting for the writer.
+  An answer whose request is cleared or replaced while it waits, or whose
+  child's input is closed, says "The request was lost." on its card. The
+  operator alone answers it: Allow
   writes `accept`; the operator's Deny `cancel` with the reason `user`, the
   terminal's own line; every refusal the session makes `cancel` with none.
   `persist` is read and never offered or written: no answer for the

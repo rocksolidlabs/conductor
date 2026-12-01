@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -196,13 +197,18 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 	case allow:
 		state = PermissionAllowed
 	}
+	why := ""
 	if err != nil {
 		state = PermissionWithdrawn
+		why = undeliveredWords(err)
+		// Sent whichever way the session runs by now: an end of the chat
+		// that cut the answer short may have moved it to its terminal.
+		out.anyWay = true
 	}
 	s.reviseLocked(r.seq, func(e *TranscriptEntry) {
 		e.State = state
 		if err != nil {
-			e.Why = RequestLostWords
+			e.Why = why
 		}
 	}, &out)
 	s.unpinLocked(r)
@@ -216,6 +222,19 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 		s.RecordServer(ActivityEntry{Type: ActivityInput, By: by.ID, ByName: name, Message: deliveredWords(r, allow, allowSession)})
 	}
 	return nil
+}
+
+// undeliveredWords is what the card of an answer its driver did not write
+// says: the driver's own sentence when the chat ended instead (an error
+// that sends the session back to its terminal), else RequestLostWords.
+func undeliveredWords(err error) string {
+	var back backToTerminal
+	if errors.As(err, &back) && back.BackToTerminal() {
+		if w := cutAt(CleanMessage(err.Error()), MaxNoticeWords); w != "" {
+			return w
+		}
+	}
+	return RequestLostWords
 }
 
 // deliveredWords is the activity line of an answer written to a server's

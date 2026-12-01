@@ -2,7 +2,9 @@ package agentproto
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +53,22 @@ func codexSessionDriver(t *testing.T) (*session.Local, *codexServer, *Codex) {
 // a gate.
 func codexSessionGated(t *testing.T) (*session.Local, *codexServer, *Codex, *writeGate) {
 	t.Helper()
+	s, srv, drv, gate, _ := codexSessionOn(t, false)
+	return s, srv, drv, gate
+}
+
+// codexMovedSessionGated is codexSessionGated for a session that came into
+// its chat by a move from its terminal, so that it can go back to it: the
+// terminals the session starts are told (each start's conversation).
+func codexMovedSessionGated(t *testing.T) (*session.Local, *codexServer, *Codex, *writeGate, func() []string) {
+	t.Helper()
+	return codexSessionOn(t, true)
+}
+
+// codexSessionOn is the session of codexSessionGated, in its chat by a
+// move from its terminal when moved, else put there directly.
+func codexSessionOn(t *testing.T, moved bool) (*session.Local, *codexServer, *Codex, *writeGate, func() []string) {
+	t.Helper()
 	s := session.NewLocal(session.Info{ID: "sess", Kind: session.KindServer, Cwd: t.TempDir(), Cols: 80, Rows: 24,
 		AgentSession: &session.AgentSession{ID: fixtureThread, Resumable: true}}, sessiontest.NewFakeProc(), session.Options{ScrollbackBytes: 4096})
 	t.Cleanup(func() { _ = s.Stop(context.Background()) })
@@ -62,7 +80,27 @@ func codexSessionGated(t *testing.T) (*session.Local, *codexServer, *Codex, *wri
 		srv, drv, gate = fake, c, g
 		return &pipeChild{done: make(chan struct{})}, c, nil
 	}
-	if err := sessiontest.EnterProtocol(s, start); err != nil {
+	var tmu sync.Mutex
+	var terms []string
+	started := func() []string {
+		tmu.Lock()
+		defer tmu.Unlock()
+		return append([]string(nil), terms...)
+	}
+	if moved {
+		terminal := func(_ context.Context, conv string, _, _ uint16) (session.Process, error) {
+			tmu.Lock()
+			terms = append(terms, conv)
+			tmu.Unlock()
+			return sessiontest.NewFakeProc(), nil
+		}
+		// The terminal's first turn has ended: a move to Chat is taken.
+		s.SetAttention(session.AttentionDone, "a turn of its own", session.SourceAPI)
+		if _, err := s.SwapWay(session.WayProtocol, session.MoveStarts{Protocol: start, Terminal: terminal}); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, "the move to Chat", func() bool { return !s.Moving() && s.Way() == session.WayProtocol })
+	} else if err := sessiontest.EnterProtocol(s, start); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Submit(context.Background(), session.Submission{Text: "go", By: operatorChat(t, s)}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
@@ -78,7 +116,19 @@ func codexSessionGated(t *testing.T) (*session.Local, *codexServer, *Codex, *wri
 		}
 		return false
 	})
-	return s, srv, drv, gate
+	return s, srv, drv, gate, started
+}
+
+// waitUntil waits for ok to hold, within the test's deadline.
+func waitUntil(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := testDeadline(t)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("waited for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // operatorChat attaches the operator's own chat connection to s: the
@@ -474,4 +524,282 @@ func TestCodexADenysFactsReachTheEntry(t *testing.T) {
 			t.Fatalf("%s: denyStopsTurn %v denyNoMessage %v, want %v and true", ref, r.DenyStopsTurn, r.DenyNoMessage, stops)
 		}
 	}
+}
+
+// openRequest waits for the session to hold the request ref open, and
+// answers its entry.
+func openRequest(t *testing.T, s *session.Local, ref string) session.TranscriptEntry {
+	t.Helper()
+	es := entriesNow(t, s, ref+" open", func(es []session.TranscriptEntry) bool {
+		e, ok := requestOf(es, ref)
+		return ok && e.State == session.PermissionOpen
+	})
+	e, _ := requestOf(es, ref)
+	return e
+}
+
+// answerOf is the operator's answer to the request e with choice.
+func answerOf(e session.TranscriptEntry, choice string) proto.PermissionAnswer {
+	return proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a-" + e.Ref, Question: e.Question, Call: e.Call, Sha256: e.InputSha256, Choice: choice}
+}
+
+// A reply that finds the replies waiting for the writer at their bound ends
+// the chat: with the writer held by an operator's answer, 254 refusals of
+// the session's waiting behind it, and one of them given up as its request
+// is replaced while its place is still counted (held at the seam), the
+// replacement's refusal takes the last place; the operator's answer to the
+// one request still open then finds none. The session goes back to its
+// terminal with the driver's sentence, the answer's card says it, the
+// answer that held the writer says it too once the end closed the input,
+// nothing is written for either, and no reply and no goroutine is left on
+// the writer.
+func TestCodexAReplyThatFindsNoPlaceEndsTheChat(t *testing.T) {
+	s, srv, drv, gate, terms := codexMovedSessionGated(t)
+	turn := "turn-test-1"
+	itemEvent(srv, "started", turn, cmdItem("call-1", "ls"))
+	srv.write(cmdApproval(`1`, turn, "call-1", "ls", declineDecisions, ""))
+	live := openRequest(t, s, "codex-req-1")
+	itemEvent(srv, "started", turn, cmdItem("call-2", "pwd"))
+	srv.write(cmdApproval(`2`, turn, "call-2", "pwd", declineDecisions, ""))
+	first := openRequest(t, s, "codex-req-2")
+	owner, err := s.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: "Ada", Owner: true}, quiet{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &entrySink{}
+	if _, err := s.AttachWith(session.AttachOptions{Role: session.RoleView, Name: "Ada"}, page); err != nil {
+		t.Fatal(err)
+	}
+
+	// The operator's answer to the second request holds the writer.
+	release := gate.arm()
+	defer release()
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- s.AnswerPermission(context.Background(), owner, answerOf(first, proto.PermissionAllowOnce))
+	}()
+	select {
+	case <-gate.entered:
+	case <-time.After(time.Until(testDeadline(t))):
+		t.Fatal("the answer's write never reached the gate")
+	}
+	// The same call asked again and again: each refused by the session, its
+	// refusal waiting for the writer.
+	for i := range maxCodexReplyWaits - 2 {
+		srv.write(cmdApproval(strconv.Itoa(100+i), turn, "call-1", "ls", declineDecisions, ""))
+	}
+	waitUntil(t, "255 replies waiting", func() bool { return drv.replyWaiting() == maxCodexReplyWaits-1 })
+
+	// One of them replaced: its reply gives its wait up, its place held at
+	// the seam; the replacement's refusal takes the last place.
+	gaveUp := make(chan struct{}, 1)
+	hold := make(chan struct{})
+	var holdOnce sync.Once
+	letGo := func() { holdOnce.Do(func() { close(hold) }) }
+	defer letGo()
+	drv.mu.Lock()
+	drv.replyGaveUp = func() {
+		gaveUp <- struct{}{}
+		<-hold
+	}
+	drv.mu.Unlock()
+	srv.write(cmdApproval(`150`, turn, "call-1", "ls", declineDecisions, ""))
+	select {
+	case <-gaveUp:
+	case <-time.After(time.Until(testDeadline(t))):
+		t.Fatal("the replaced request's reply never gave its wait up")
+	}
+	waitUntil(t, "every place taken", func() bool { return drv.replyWaiting() == maxCodexReplyWaits })
+
+	// The operator's answer to the open request finds no place.
+	if err := s.AnswerPermission(context.Background(), owner, answerOf(live, proto.PermissionAllowOnce)); !errors.Is(err, session.ErrQuestionAnswered) {
+		t.Fatalf("the answer that found no place: %v", err)
+	}
+	letGo()
+	waitUntil(t, "the session back in its terminal", func() bool { return !s.Moving() && s.Way() == session.WayTerminal })
+	if s.Info().Status.Ended() {
+		t.Fatal("the session ended; it can go back to its terminal")
+	}
+	if got := terms(); len(got) != 1 || got[0] != fixtureThread {
+		t.Fatalf("the terminals started: %v", got)
+	}
+	select {
+	case err := <-firstDone:
+		if !errors.Is(err, session.ErrQuestionAnswered) {
+			t.Fatalf("the answer that held the writer: %v", err)
+		}
+	case <-time.After(time.Until(testDeadline(t))):
+		t.Fatal("the answer that held the writer never returned")
+	}
+	// What a page attached all along was sent: each card's last state, and
+	// the notice of the way back.
+	for _, ref := range []string{"codex-req-1", "codex-req-2"} {
+		waitUntil(t, ref+"'s card withdrawn with the driver's sentence", func() bool {
+			e := page.last(ref)
+			return e.State == session.PermissionWithdrawn && e.Why == CodexBackWords
+		})
+	}
+	waitUntil(t, "the notice of the way back", func() bool { return page.told(CodexBackWords) })
+	waitUntil(t, "no reply and no goroutine left on the writer", func() bool { return drv.replyWaiting() == 0 && drv.onWriter() == 0 })
+	for _, l := range srv.written() {
+		if strings.Contains(l, `"decision"`) {
+			t.Fatalf("a decision was written: %s", l)
+		}
+	}
+}
+
+// A chat that goes back to its terminal closes every request still open
+// with the driver's sentence, and writes nothing for it: a line past the
+// bound with a command's request open.
+func TestCodexBackClosesEveryOpenRequestWithItsWords(t *testing.T) {
+	s, srv, _, _, terms := codexMovedSessionGated(t)
+	page := &entrySink{}
+	if _, err := s.AttachWith(session.AttachOptions{Role: session.RoleView, Name: "Ada"}, page); err != nil {
+		t.Fatal(err)
+	}
+	turn := "turn-test-1"
+	itemEvent(srv, "started", turn, cmdItem("call-1", "ls"))
+	srv.write(cmdApproval(`7`, turn, "call-1", "ls", declineDecisions, ""))
+	openRequest(t, s, "codex-req-1")
+	srv.write(`{"method":"item/completed","params":{"pad":"` + strings.Repeat("a", session.MaxProtocolLine) + `"}}`)
+	waitUntil(t, "the session back in its terminal", func() bool { return !s.Moving() && s.Way() == session.WayTerminal })
+	if got := terms(); len(got) != 1 || got[0] != fixtureThread {
+		t.Fatalf("the terminals started: %v", got)
+	}
+	waitUntil(t, "the request's card withdrawn with the driver's sentence", func() bool {
+		e := page.last("codex-req-1")
+		return e.State == session.PermissionWithdrawn && e.Why == CodexBackWords
+	})
+	for _, l := range srv.written() {
+		if strings.Contains(l, `"decision"`) {
+			t.Fatalf("a decision was written: %s", l)
+		}
+	}
+}
+
+// An operator's answer waiting for the writer that is never written says
+// so on its card, and leaves nothing on the writer: when its request is
+// replaced or resolved meanwhile, "The request was lost."; when the session
+// stops and closes the child's input, the same. Nothing is written for it.
+func TestCodexAnAnswerNotWrittenSaysWhatBecameOfIt(t *testing.T) {
+	for _, way := range []string{"replaced", "resolved", "stopped"} {
+		t.Run(way, func(t *testing.T) {
+			s, srv, drv, gate := codexSessionGated(t)
+			turn := "turn-test-1"
+			itemEvent(srv, "started", turn, cmdItem("call-1", "ls"))
+			srv.write(cmdApproval(`7`, turn, "call-1", "ls", declineDecisions, ""))
+			e := openRequest(t, s, "codex-req-1")
+			release := gate.arm()
+			defer release()
+			// The same call asked again: the session's refusal holds the
+			// writer.
+			srv.write(cmdApproval(`8`, turn, "call-1", "ls", declineDecisions, ""))
+			select {
+			case <-gate.entered:
+			case <-time.After(time.Until(testDeadline(t))):
+				t.Fatal("the refusal's write never reached the gate")
+			}
+			owner, err := s.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: "Ada", Owner: true}, quiet{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				done <- s.AnswerPermission(context.Background(), owner, answerOf(e, proto.PermissionAllowOnce))
+			}()
+			waitUntil(t, "the answer waiting for the writer", func() bool { return drv.replyWaiting() == 2 })
+			switch way {
+			case "replaced":
+				itemEvent(srv, "started", turn, cmdItem("call-2", "pwd"))
+				srv.write(cmdApproval(`7`, turn, "call-2", "pwd", declineDecisions, ""))
+			case "resolved":
+				srv.write(`{"method":"serverRequest/resolved","params":{"threadId":"` + fixtureThread + `","requestId":7}}`)
+			case "stopped":
+				go func() { _ = s.Stop(context.Background()) }()
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, session.ErrQuestionAnswered) {
+					t.Fatalf("the answer: %v", err)
+				}
+			case <-time.After(time.Until(testDeadline(t))):
+				t.Fatal("the answer never returned")
+			}
+			es := entriesNow(t, s, "the answer's card", func(es []session.TranscriptEntry) bool {
+				e, _ := requestOf(es, "codex-req-1")
+				return e.State == session.PermissionWithdrawn
+			})
+			if e, _ := requestOf(es, "codex-req-1"); e.Why != session.RequestLostWords {
+				t.Fatalf("the answer's card: %+v", e)
+			}
+			if way == "replaced" {
+				if n := openRequest(t, s, "codex-req-3"); n.Call != "call-2" {
+					t.Fatalf("the replacement's card: %+v", n)
+				}
+				release()
+			}
+			if way == "stopped" {
+				waitUntil(t, "no goroutine left on the writer", func() bool { return drv.replyWaiting() == 0 && drv.onWriter() == 0 })
+			} else {
+				waitUntil(t, "only the refusal left on the writer", func() bool { return drv.replyWaiting() <= 1 })
+				release()
+				srv.await(`"id":8,`)
+				waitUntil(t, "no goroutine left on the writer", func() bool { return drv.replyWaiting() == 0 && drv.onWriter() == 0 })
+			}
+			for _, l := range srv.written() {
+				if strings.HasPrefix(l, `{"id":7,`) {
+					t.Fatalf("a line for the answer: %s", l)
+				}
+			}
+		})
+	}
+}
+
+// entrySink is a page's socket: it keeps the last state of each permission
+// request's entry it was sent, and the notices' words.
+type entrySink struct {
+	mu      sync.Mutex
+	cards   map[string]session.TranscriptEntry
+	notices []string
+}
+
+func (k *entrySink) WriteFrame(b []byte) error {
+	if len(b) == 0 || b[0] != proto.TypeTranscript {
+		return nil
+	}
+	var f struct {
+		T     string                  `json:"t"`
+		Entry session.TranscriptEntry `json:"entry"`
+	}
+	if json.Unmarshal(b[1:], &f) != nil || f.T != "entry" {
+		return nil
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	switch f.Entry.Kind {
+	case session.EntryPermission:
+		if k.cards == nil {
+			k.cards = map[string]session.TranscriptEntry{}
+		}
+		k.cards[f.Entry.Ref] = f.Entry
+	case session.EntryNotice:
+		k.notices = append(k.notices, f.Entry.Words)
+	}
+	return nil
+}
+
+func (k *entrySink) Close(error) {}
+
+// last is the last state of the request ref's entry the page was sent.
+func (k *entrySink) last(ref string) session.TranscriptEntry {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.cards[ref]
+}
+
+// told says the page was sent a notice of words.
+func (k *entrySink) told(words string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return slices.Contains(k.notices, words)
 }

@@ -64,9 +64,11 @@ const (
 	// maxCodexReplyWaits bounds the replies waiting for the writer, each
 	// keeping its place until it is written or given up. A request holds
 	// at most one, and a reply whose request is cleared or replaced gives
-	// up its wait at once, so the requests' own bound keeps them within it;
-	// the reader refuses a request itself while it is reached, as it does
-	// one past the requests' bound.
+	// up its wait at once; the reader refuses a request itself while the
+	// bound is reached, as it does one past the requests' bound. A reply
+	// that finds no place ends the chat (ErrCodexBack): a program that
+	// keeps the writer held while this many replies wait is not one a chat
+	// can serve, and no answer is left unwritten while the program waits.
 	maxCodexReplyWaits = maxCodexRequests
 	// maxCodexCalls bounds the driver's own requests waiting for their
 	// answers.
@@ -185,6 +187,11 @@ type Codex struct {
 	// cmu guards closed: CloseInput never waits for a write that blocks.
 	cmu    sync.Mutex
 	closed bool
+	// ended is closed once the driver ends the chat by itself (endChat: a
+	// reply that found no place): Read returns ErrCodexBack, and nothing
+	// waits for the writer any more.
+	ended   chan struct{}
+	endOnce sync.Once
 
 	mu sync.Mutex
 	// nextID is the driver's next request id.
@@ -210,6 +217,12 @@ type Codex struct {
 	// replyWaits counts the replies that hold a place, from their request
 	// found open until written or given up (maxCodexReplyWaits).
 	replyWaits int
+	// writers counts the goroutines that wait for the writer or hold it.
+	writers int
+	// replyGaveUp, when set, runs as a reply leaves its wait because its
+	// request was cleared or replaced, before it gives its place back (a
+	// test's seam).
+	replyGaveUp func()
 	// refused are the items of the open turn whose own request the driver
 	// answered with a refusal: a step of one that ends declined is denied.
 	refused map[string]bool
@@ -305,7 +318,8 @@ func NewCodex(in io.WriteCloser, out io.Reader, opts CodexOptions) *Codex {
 	return &Codex{
 		in: in, out: out, resume: opts.Resume, folder: opts.Folder, yolo: opts.Yolo, initWait: initWait,
 		calls: map[string]*codexCall{}, requests: map[string]*codexRequest{}, byKey: map[string]string{}, refused: map[string]bool{},
-		writer: make(chan struct{}, 1), readDone: make(chan struct{}), resolve: filepath.EvalSymlinks,
+		writer: make(chan struct{}, 1), ended: make(chan struct{}),
+		readDone: make(chan struct{}), resolve: filepath.EvalSymlinks,
 		r: codexRead{streamed: map[string]int{}, tools: map[string]codexTool{}},
 	}
 }
@@ -600,13 +614,28 @@ func (c *Codex) interruptNow() {
 // holds the writer, then checks under the driver's lock that the request
 // is still open, of the open turn, its item unfinished, and only then
 // writes. A request cleared before that check is answered with nothing
-// (ErrNoRequest): the session records it withdrawn.
+// (ErrNoRequest): the session records it withdrawn. A reply that finds the
+// replies waiting at their bound ends the chat (endChat) and answers
+// ErrCodexBack, as does every reply once the chat has ended, and every
+// write it was making then: the session goes back to its terminal, or
+// ends, with nothing left waiting for the writer.
 func (c *Codex) Reply(_ context.Context, ref string, v session.Verdict) error {
 	c.mu.Lock()
+	if c.endedNow() {
+		c.mu.Unlock()
+		return ErrCodexBack
+	}
 	r := c.requests[ref]
-	if r == nil || r.state != reqOpen || r.replying || c.replyWaits >= maxCodexReplyWaits {
+	if r == nil || r.state != reqOpen || r.replying {
 		c.mu.Unlock()
 		return ErrNoRequest
+	}
+	if c.replyWaits >= maxCodexReplyWaits {
+		// No place: the chat ends, and the request with it.
+		c.dropLocked(ref, r)
+		c.mu.Unlock()
+		c.endChat()
+		return ErrCodexBack
 	}
 	r.replying = true
 	c.replyWaits++
@@ -617,14 +646,21 @@ func (c *Codex) Reply(_ context.Context, ref string, v session.Verdict) error {
 		c.replyWaits--
 		c.mu.Unlock()
 	}()
-	select {
-	case c.writer <- struct{}{}:
-	case <-r.gone:
-		// Cleared or replaced while it waited: the verdict reaches no
-		// request.
-		return ErrNoRequest
+	if err := c.takeWriter(r.gone); err != nil {
+		if errors.Is(err, errRequestGone) {
+			// Cleared or replaced while it waited: the verdict reaches no
+			// request.
+			c.mu.Lock()
+			seam := c.replyGaveUp
+			c.mu.Unlock()
+			if seam != nil {
+				seam()
+			}
+			return ErrNoRequest
+		}
+		return err
 	}
-	defer func() { <-c.writer }()
+	defer c.dropWriter()
 	c.mu.Lock()
 	if c.requests[ref] != r || r.state != reqOpen || r.turn == "" || r.turn != c.turn {
 		c.mu.Unlock()
@@ -651,8 +687,69 @@ func (c *Codex) Reply(_ context.Context, ref string, v session.Verdict) error {
 	}
 	c.mu.Lock()
 	c.dropLocked(ref, r)
+	if err != nil && c.endedNow() {
+		// The write the chat's end cut short.
+		err = ErrCodexBack
+	}
 	c.mu.Unlock()
 	return err
+}
+
+// errRequestGone is takeWriter's answer when the request a reply waits for
+// is let go.
+var errRequestGone = errors.New("agentproto: the request is gone")
+
+// takeWriter waits for the writer: nil once it holds it (dropWriter lets it
+// go); without it, errRequestGone once gone is closed and ErrCodexBack once
+// the chat has ended. Every goroutine that waits for the writer or holds it
+// is counted (writers).
+func (c *Codex) takeWriter(gone <-chan struct{}) error {
+	c.mu.Lock()
+	c.writers++
+	c.mu.Unlock()
+	var err error
+	select {
+	case c.writer <- struct{}{}:
+		return nil
+	case <-gone:
+		err = errRequestGone
+	case <-c.ended:
+		err = ErrCodexBack
+	}
+	c.mu.Lock()
+	c.writers--
+	c.mu.Unlock()
+	return err
+}
+
+// dropWriter lets the writer go.
+func (c *Codex) dropWriter() {
+	<-c.writer
+	c.mu.Lock()
+	c.writers--
+	c.mu.Unlock()
+}
+
+// endChat ends the chat by the driver's own decision: Read returns
+// ErrCodexBack, and nothing waits for the writer any more.
+func (c *Codex) endChat() { c.endOnce.Do(func() { close(c.ended) }) }
+
+// endedNow says the chat has ended (endChat).
+func (c *Codex) endedNow() bool {
+	select {
+	case <-c.ended:
+		return true
+	default:
+		return false
+	}
+}
+
+// onWriter is how many goroutines wait for the writer or hold it (a
+// test's read).
+func (c *Codex) onWriter() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.writers
 }
 
 // codexResult is the line's result a verdict writes for r, false for a
@@ -734,13 +831,18 @@ func (c *Codex) writeJSON(v any) error {
 	if err != nil {
 		return err
 	}
-	c.writer <- struct{}{}
-	defer func() { <-c.writer }()
+	if err := c.takeWriter(nil); err != nil {
+		return err
+	}
+	defer c.dropWriter()
 	return c.writeLocked(b)
 }
 
 // writeLocked writes b. The caller holds the writer.
 func (c *Codex) writeLocked(b []byte) error {
+	if c.endedNow() {
+		return ErrCodexBack
+	}
 	c.cmu.Lock()
 	closed := c.closed
 	c.cmu.Unlock()
@@ -757,9 +859,9 @@ func (c *Codex) writeLocked(b []byte) error {
 // ErrCodexUnreadable for a line that is not a JSON object, ErrCodexBack for
 // a line past session.MaxProtocolLine (nothing is inferred from its cut
 // start: a request in it could be answered by nobody), for an answer that
-// names a key twice, and for a request no response the program lists
-// answers, and ErrCodexNotSignedIn when the
-// server says before a first answer that it is not signed in. Unknown
+// names a key twice, for a request no response the program lists
+// answers, and once a reply found no place (Reply); ErrCodexNotSignedIn
+// when the server says before a first answer that it is not signed in. Unknown
 // methods, and every event of another thread or turn, change nothing.
 func (c *Codex) Read(ctx context.Context, e session.ProtocolEvents) error {
 	defer c.readOnce.Do(func() { close(c.readDone) })
@@ -768,11 +870,18 @@ func (c *Codex) Read(ctx context.Context, e session.ProtocolEvents) error {
 	defer close(quit)
 	go readLines(c.out, lines, quit)
 	for {
+		if c.endedNow() {
+			return ErrCodexBack
+		}
 		var l line
 		select {
 		case l = <-lines:
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-c.ended:
+			// A reply found no place (Reply): the chat ends, nothing more
+			// of it applied.
+			return ErrCodexBack
 		}
 		if l.err != nil {
 			return l.err

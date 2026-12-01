@@ -514,15 +514,27 @@ func (s *Local) readProtocol(p *protocolWay, gen uint64, d Protocol, child Child
 		// terminal on the same conversation, with the driver's sentence,
 		// when it came into the chat by a move and nothing else is under
 		// way. Otherwise it ends, as below.
+		var out applied
 		s.mu.Lock()
 		m := s.movedWith
 		can := m.Terminal != nil && s.moveDone == nil && p.gen == gen && !p.stopping && !p.restarting && !s.info.Status.Ended()
 		if can {
+			// Every open request is closed with the driver's sentence, and
+			// nothing is written for it: its child is ending.
+			if len(p.perms) > 0 {
+				out.event = "permission_withdrawn"
+			}
+			why := cutAt(CleanMessage(err.Error()), MaxNoticeWords)
+			for len(p.perms) > 0 {
+				s.closePermissionLocked(p, p.perms[0], PermissionWithdrawn, why, nil, &out)
+			}
+			out.replies = nil
 			s.clearNotedLocked()
 			s.beginMoveLocked()
 		}
 		s.mu.Unlock()
 		if can {
+			s.sendApplied(out)
 			go s.move(WayProtocol, WayTerminal, m, cutAt(CleanMessage(err.Error()), MaxNoticeWords))
 			return
 		}

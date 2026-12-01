@@ -319,12 +319,16 @@ func codexPipes(t *testing.T, opts CodexOptions) (*Codex, *codexServer) {
 }
 
 // writeGate holds the driver's writes while armed: the next write waits
-// in it until the gate opens (entered says one does).
+// in it until the gate opens (entered says one does), or until the input
+// is closed, which ends a write held in it as a pipe's close ends a write
+// blocked in it.
 type writeGate struct {
-	w       io.WriteCloser
-	mu      sync.Mutex
-	hold    chan struct{}
-	entered chan struct{}
+	w         io.WriteCloser
+	mu        sync.Mutex
+	hold      chan struct{}
+	entered   chan struct{}
+	closed    chan struct{}
+	closeOnce sync.Once
 }
 
 func (g *writeGate) Write(p []byte) (int, error) {
@@ -334,12 +338,19 @@ func (g *writeGate) Write(p []byte) (int, error) {
 	g.mu.Unlock()
 	if hold != nil {
 		g.entered <- struct{}{}
-		<-hold
+		select {
+		case <-hold:
+		case <-g.closed:
+		}
 	}
 	return g.w.Write(p)
 }
 
-func (g *writeGate) Close() error { return g.w.Close() }
+func (g *writeGate) Close() error {
+	err := g.w.Close()
+	g.closeOnce.Do(func() { close(g.closed) })
+	return err
+}
 
 // arm holds the next write; the returned func lets it go.
 func (g *writeGate) arm() func() {
@@ -365,7 +376,7 @@ func codexPipesGated(t *testing.T, opts CodexOptions) (*Codex, *codexServer, *wr
 	if opts.Folder == "" {
 		opts.Folder = codexFolder
 	}
-	g := &writeGate{w: inW, entered: make(chan struct{}, 1)}
+	g := &writeGate{w: inW, entered: make(chan struct{}, 1), closed: make(chan struct{})}
 	c := NewCodex(g, outR, opts)
 	if opts.Folder == codexFolder {
 		// The fake's folder is no folder of this machine's.
