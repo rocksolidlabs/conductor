@@ -19,7 +19,8 @@ import (
 // server's claims, and it is answered, never judged.
 
 // The bounds Conductor sets on such a request (the program's own types set
-// none of these): past one the request is declined, never cut.
+// none of these): past one the request is not shown, never cut (cancelled
+// with no reason: it carries the mark).
 const (
 	// maxCodexServerName bounds the server's name, in bytes.
 	maxCodexServerName = 128
@@ -172,6 +173,18 @@ func readServerRequest(line []byte, params json.RawMessage) (codexServerAsk, boo
 	}
 	a.input = canon
 	return a, true
+}
+
+// codexMarked says a request carries the mark of a tool's approval, read
+// from the request alone: its line's keys each once, its params an object
+// whose _meta is an object whose codex_approval_kind is exactly the string
+// "mcp_tool_call". One that cannot be read so far carries none.
+func codexMarked(line []byte) bool {
+	if !session.KeysOnce(line) {
+		return false
+	}
+	meta := object(get(object(get(object(line), "params")), "_meta"))
+	return meta != nil && equals("mcp_tool_call")(meta["codex_approval_kind"])
 }
 
 // printableName says s is 1 to max bytes of printable characters, none a

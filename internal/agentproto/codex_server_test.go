@@ -53,9 +53,11 @@ func toolAsk(t *testing.T, id string, params, meta map[string]string) string {
 }
 
 // The table of a request a tool server passes on, row by row: each row
-// mutated once is declined with the response its method takes and the
-// notice, and nothing reaches the session; the request as recorded, and
-// each shape a row allows, is handed over.
+// mutated once is answered at once with the notice, and nothing reaches the
+// session: cancelled with no reason where the request still carries the
+// mark (its _meta's codex_approval_kind exactly "mcp_tool_call", its keys
+// each once), declined where it carries none or cannot be read so far. The
+// request as recorded, and each shape a row allows, is handed over.
 func TestCodexServerRequestTable(t *testing.T) {
 	type row struct {
 		name         string
@@ -120,19 +122,35 @@ func TestCodexServerRequestTable(t *testing.T) {
 			"tool_title": `"Guide"`, "tool_annotations": `{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}`, "tool_params_display": `[{"name":"section","value":"limits","display_name":"Section"}]`}},
 		{"a long description", nil, map[string]string{"tool_description": long(100000)}},
 	}
+	unmarked := map[string]bool{"no mark": true, "a null mark": true, "the mark another string": true, "the mark a number": true, "no kind": true}
+	answered := func(t *testing.T, line, action string) {
+		t.Helper()
+		_, s, rec, _ := codexBegun(t, CodexOptions{})
+		s.write(line)
+		if got, want := s.await(`"id":9,`), `{"id":9,"result":{"_meta":null,"action":"`+action+`","content":null}}`; got != want {
+			t.Fatalf("answered %s, want %s", got, want)
+		}
+		waitEvent(t, rec, "notice", 1)
+		if n := rec.kinds("permission"); len(n) != 0 {
+			t.Fatalf("handed over %+v", n)
+		}
+	}
 	for _, c := range declined {
 		t.Run(c.name, func(t *testing.T) {
-			_, s, rec, _ := codexBegun(t, CodexOptions{})
-			s.write(toolAsk(t, `9`, c.params, c.meta))
-			if got := s.await(`"id":9,`); got != `{"id":9,"result":{"_meta":null,"action":"decline","content":null}}` {
-				t.Fatalf("answered %s", got)
+			action := "cancel"
+			if unmarked[c.name] {
+				action = "decline"
 			}
-			waitEvent(t, rec, "notice", 1)
-			if n := rec.kinds("permission"); len(n) != 0 {
-				t.Fatalf("handed over %+v", n)
-			}
+			answered(t, toolAsk(t, `9`, c.params, c.meta), action)
 		})
 	}
+	// A line that names a key twice cannot be read: no mark is read from it.
+	t.Run("a key twice", func(t *testing.T) {
+		answered(t, strings.Replace(toolAsk(t, `9`, nil, nil), `"params":{`, `"params":{"mode":"form",`, 1), "decline")
+	})
+	t.Run("the mark's key twice", func(t *testing.T) {
+		answered(t, strings.Replace(toolAsk(t, `9`, nil, nil), `"codex_approval_kind":"mcp_tool_call"`, `"codex_approval_kind":"mcp_tool_call","codex_approval_kind":"mcp_tool_call"`, 1), "decline")
+	})
 	for _, c := range taken {
 		t.Run(c.name, func(t *testing.T) {
 			_, s, rec, _ := codexBegun(t, CodexOptions{})

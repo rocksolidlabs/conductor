@@ -3715,10 +3715,15 @@ false and no built-in names `codex-app-server` until the look below.
   writes `accept`; the operator's Deny `cancel` with the reason `user`, the
   terminal's own line; every refusal the session makes `cancel` with none.
   `persist` is read and never offered or written: no answer for the
-  session, no "always". Every other elicitation is declined
-  (`{"action":"decline","content":null,"_meta":null}`), with a notice: a
-  Codex chat never accepts a tool's own question (a form with a field, a
-  link to open, one without the mark). A file change's request offers an
+  session, no "always". One that carries the mark (its `_meta`'s
+  `codex_approval_kind` exactly `"mcp_tool_call"`, the line's keys each
+  once) and is not shown (it fails the table, names another thread or
+  turn, or comes past a bound) is cancelled with no reason
+  (`{"action":"cancel","content":null,"_meta":null}`), as the session
+  refuses one it was handed; every elicitation without the mark is
+  declined (`{"action":"decline","content":null,"_meta":null}`); each with
+  a notice: a Codex chat never accepts a tool's own question (a form with a
+  field, a link to open, one without the mark). A file change's request offers an
   answer for the rest of the chat's child's session (`offersSession`,
   `allow_session`): checked against the request as the answer is matched
   and as it is handed, written `acceptForSession`, and recorded

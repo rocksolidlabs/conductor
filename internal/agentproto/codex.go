@@ -1360,7 +1360,7 @@ func codexFileChanges(tool string, ch map[string]json.RawMessage) []session.File
 // whose id names nothing (null, a fraction, an object) cannot be answered:
 // the chat goes back to its terminal. A request named by the id of one the
 // driver holds clears that one and closes its card before anything else. A command's or a file change's
-// approval is the approval path's. Every elicitation is declined. The
+// approval is the approval path's; an elicitation, toolRequest's. The
 // program's own question to a person and its request for more permissions
 // take no refusal a chat could give: the open turn is stopped, and the chat
 // says to continue in the terminal. Every other request is refused as a
@@ -1410,15 +1410,22 @@ func (c *Codex) serverRequest(method string, id json.RawMessage, line []byte, p 
 // handed to the session as a request of its own sort, which names no call
 // (session.PermissionServer): the server's name as the program registered
 // it, the server's message and claimed tool and arguments, in one
-// canonical object. Any other elicitation, and one past the driver's
-// requests' bound, is declined at once with the notice.
+// canonical object. Any other is answered at once with the notice: one
+// that carries the mark (codexMarked) and is not shown (it fails the table,
+// names another thread or turn, or comes past a bound) is cancelled with no
+// reason, as the session refuses one it was handed; an elicitation without
+// the mark is declined.
 func (c *Codex) toolRequest(id json.RawMessage, key string, line []byte, p map[string]json.RawMessage, e session.ProtocolEvents) {
 	ask, ok := readServerRequest(line, get(object(line), "params"))
 	c.mu.Lock()
 	full := len(c.requests) >= maxCodexRequests
 	c.mu.Unlock()
 	if !ok || full || !c.ofThread(p) || !c.ofTurn(p) {
-		_ = c.writeJSON(map[string]any{"id": id, "result": map[string]any{"action": "decline", "content": nil, "_meta": nil}})
+		action := "decline"
+		if codexMarked(line) {
+			action = "cancel"
+		}
+		_ = c.writeJSON(map[string]any{"id": id, "result": map[string]any{"action": action, "content": nil, "_meta": nil}})
 		e.Notice(NoticeDeclined, CodexDeclinedWords)
 		return
 	}
