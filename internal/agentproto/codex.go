@@ -191,6 +191,9 @@ type Codex struct {
 	// afterRead, when set, is called once the reader has applied a line (a
 	// test's seam).
 	afterRead func()
+	// resolve follows a path's symbolic links (filepath.EvalSymlinks; a
+	// test's fake folders are resolved as written).
+	resolve func(string) (string, error)
 
 	readDone chan struct{}
 	readOnce sync.Once
@@ -270,8 +273,8 @@ func NewCodex(in io.WriteCloser, out io.Reader, opts CodexOptions) *Codex {
 	return &Codex{
 		in: in, out: out, resume: opts.Resume, folder: opts.Folder, yolo: opts.Yolo, initWait: initWait,
 		calls: map[string]*codexCall{}, requests: map[string]*codexRequest{}, byKey: map[string]string{}, refused: map[string]bool{},
-		readDone: make(chan struct{}),
-		r:        codexRead{streamed: map[string]int{}, tools: map[string]codexTool{}},
+		readDone: make(chan struct{}), resolve: filepath.EvalSymlinks,
+		r: codexRead{streamed: map[string]int{}, tools: map[string]codexTool{}},
 	}
 }
 
@@ -443,7 +446,7 @@ func (c *Codex) checkResume(raw json.RawMessage) (string, error) {
 		return "", fmt.Errorf("%w (its resume's answer names another thread)", ErrCodexNotStarted)
 	}
 	var cwd string
-	if !fieldIs(m, "cwd", &cwd) || cwd == "" || c.folder == "" || filepath.Clean(cwd) != filepath.Clean(c.folder) {
+	if !fieldIs(m, "cwd", &cwd) || !c.sameFolder(cwd) {
 		return "", fmt.Errorf("%w (its resume's answer names another folder)", ErrCodexNotStarted)
 	}
 	var reviewer string
@@ -465,6 +468,27 @@ func (c *Codex) checkResume(raw json.RawMessage) (string, error) {
 		return "", ErrCodexNeverAsks
 	}
 	return id, nil
+}
+
+// sameFolder says the folder a resume's answer names is the session's,
+// like with like: the session's folder is the one its launch resolved
+// (every symbolic link followed), so each path is resolved the same way
+// before they are compared, and a project reached through a link is the
+// folder it leads to. A path that is not absolute or cannot be resolved,
+// and any other folder, is not the session's.
+func (c *Codex) sameFolder(answer string) bool {
+	if answer == "" || c.folder == "" || !filepath.IsAbs(answer) || !filepath.IsAbs(c.folder) {
+		return false
+	}
+	a, err := c.resolve(filepath.Clean(answer))
+	if err != nil {
+		return false
+	}
+	f, err := c.resolve(filepath.Clean(c.folder))
+	if err != nil {
+		return false
+	}
+	return a == f
 }
 
 // threadOf is the id of a thread/resume answer's thread.

@@ -27,6 +27,9 @@ const (
 
 func codexFixture(name string) string { return filepath.Join("testdata", "codex", name) }
 
+// asWritten resolves a fake folder as it is written.
+func asWritten(p string) (string, error) { return p, nil }
+
 // codexReplay feeds a Codex fixture's lines to a driver's Read, as if the
 // driver had written initialize (id 1), thread/resume (id 2) and the turn's
 // message (id 3, ref m1) on the fixture's thread; answer, when set, is the
@@ -42,6 +45,7 @@ func codexReplay(t *testing.T, name string, answer func(session.PermissionReques
 	defer f.Close()
 	w := &discard{}
 	c := NewCodex(w, f, CodexOptions{Resume: CodexResume{Thread: fixtureThread}, Folder: codexFolder})
+	c.resolve = asWritten
 	// The fixtures that begin past the resume are of its thread already.
 	c.thread = fixtureThread
 	for id, call := range map[string]*codexCall{
@@ -322,6 +326,10 @@ func codexPipesGated(t *testing.T, opts CodexOptions) (*Codex, *codexServer, *wr
 	}
 	g := &writeGate{w: inW, entered: make(chan struct{}, 1)}
 	c := NewCodex(g, outR, opts)
+	if opts.Folder == codexFolder {
+		// The fake's folder is no folder of this machine's.
+		c.resolve = asWritten
+	}
 	go s.serve(inR)
 	go s.writer()
 	t.Cleanup(func() {
@@ -1223,6 +1231,7 @@ func TestCodexATooLongLineGoesBackToTheTerminal(t *testing.T) {
 			in.WriteString(line + "\n")
 			w := &discard{}
 			c := NewCodex(w, &in, CodexOptions{Folder: codexFolder})
+			c.resolve = asWritten
 			c.thread, c.turn = fixtureThread, "t"
 			rec := &recorder{}
 			err := c.Read(context.Background(), rec)
@@ -1241,6 +1250,7 @@ func TestCodexATooLongLineGoesBackToTheTerminal(t *testing.T) {
 	var in bytes.Buffer
 	in.WriteString(cmdApproval(`null`, "t", "call-1", "ls", declineDecisions, "") + "\n")
 	c := NewCodex(&discard{}, &in, CodexOptions{Folder: codexFolder})
+	c.resolve = asWritten
 	c.thread, c.turn = fixtureThread, "t"
 	if err := c.Read(context.Background(), &recorder{}); !errors.Is(err, ErrCodexBack) {
 		t.Fatalf("a request with a null id: %v", err)
@@ -1443,6 +1453,7 @@ func TestCodexUnknownEventsAndForeignTurns(t *testing.T) {
 	in.WriteString(`{"method":"turn/completed","params":{"threadId":"` + fixtureThread + `","turn":{"id":"t","status":"completed","items":[]}}}` + "\n")
 	in.WriteString("not json\n")
 	c := NewCodex(&discard{}, &in, CodexOptions{Folder: codexFolder})
+	c.resolve = asWritten
 	c.thread, c.turn = fixtureThread, "t"
 	rec := &recorder{}
 	err := c.Read(context.Background(), rec)
@@ -1864,5 +1875,50 @@ func TestCodexAReplacementClearsTheOldRequestFirst(t *testing.T) {
 	}
 	if n := len(rec.kinds("permission")); n != 1 {
 		t.Fatalf("%d requests handed over", n)
+	}
+}
+
+// The resume's answer names the session's folder when, every symbolic link
+// followed on both sides, it is the same folder: the session's resolved
+// folder answered through a link to it, and a link given as the session's
+// folder answered as the folder it leads to, both pass; another folder,
+// one that does not exist, a relative path, and a link to another folder
+// are refused.
+func TestCodexResumeFolderIsComparedResolved(t *testing.T) {
+	root := t.TempDir()
+	real := filepath.Join(root, "project")
+	other := filepath.Join(root, "other")
+	for _, d := range []string{real, other} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	wrong := filepath.Join(root, "wrong")
+	if err := os.Symlink(other, wrong); err != nil {
+		t.Fatal(err)
+	}
+	real, _ = filepath.EvalSymlinks(real)
+	for _, c := range []struct {
+		folder, answer string
+		ok             bool
+	}{
+		{real, real, true}, {real, link, true}, {link, real, true}, {real, real + "/", true}, {real, link + "/../link", true},
+		{real, other, false}, {real, wrong, false}, {real, filepath.Join(root, "gone"), false}, {real, "project", false}, {real, "", false},
+	} {
+		rec := &recorder{}
+		d, s, _ := newCodexServer(t, rec, CodexOptions{Folder: c.folder})
+		answer, _ := json.Marshal(c.answer)
+		s.resume = codexAnswerWith(t, "cwd", string(answer))
+		err := d.Begin(context.Background())
+		if (err == nil) != c.ok {
+			t.Errorf("folder %s, answered %q: %v", c.folder, c.answer, err)
+		}
+		if !c.ok && len(rec.kinds("conversation")) != 0 {
+			t.Errorf("folder %s, answered %q: the conversation was told", c.folder, c.answer)
+		}
 	}
 }
