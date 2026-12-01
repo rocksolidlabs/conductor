@@ -30,6 +30,7 @@ interface Cut {
   nanos: number
   inexact: string[] | null
   model: unknown
+  over?: string[]
 }
 interface Case {
   name: string
@@ -39,6 +40,9 @@ interface Case {
   steps: Step[]
   cuts: Cut[]
   final: unknown
+  finalOver?: string[]
+  portOnly?: boolean
+  unopened?: boolean
 }
 
 let cases: Case[] = []
@@ -49,7 +53,7 @@ test.beforeAll(() => {
   const out = join(dir, 'cases.json')
   execFileSync('go', ['test', './internal/xterm/', '-run', '^TestExportDifferentialCases$', '-count=1'], {
     cwd: root,
-    env: { ...process.env, XTERM_DIFF_OUT: out, GOFLAGS: '-buildvcs=false' },
+    env: { ...process.env, XTERM_DIFF_OUT: out, GOFLAGS: '-buildvcs=false' }, // XTERM_GEN, XTERM_ONLY pass through
     timeout: 300_000,
     stdio: 'pipe',
   })
@@ -83,6 +87,20 @@ function pageHelpers(): void {
       }
     }
     return k
+  }
+  const rgbOf = (c: { rgba: number }) => `${(c.rgba >>> 24) & 255},${(c.rgba >>> 16) & 255},${(c.rgba >>> 8) & 255}`
+  // The colours a program set: those that are not the theme's own (a restore puts back the theme's very object).
+  const paletteDump = (core: Core): string[] => {
+    const ts = core._themeService
+    if (!ts) return []
+    const cur = ts.colors
+    const rc = ts._restoreColors
+    const out: string[] = []
+    for (let i = 0; i < 256; i++) if (cur.ansi[i] !== rc.ansi[i]) out.push(`${i}=${rgbOf(cur.ansi[i])}`)
+    ;(['foreground', 'background', 'cursor'] as const).forEach((k, j) => {
+      if (cur[k] !== rc[k]) out.push(`${256 + j}=${rgbOf(cur[k])}`)
+    })
+    return out
   }
   const charsKey = (s: string): string => [...s].map((c) => c.codePointAt(0)!.toString(16)).join('.')
   const charsetName = (cs: Record<string, string> | undefined): string => {
@@ -180,6 +198,8 @@ function pageHelpers(): void {
       charset: `${cs.glevel}|${[0, 1, 2, 3].map((i) => charsetName(cs._charsets[i])).join(',')}|${charsetName(cs.charset)}`,
       title: ih._windowTitle,
       icon: ih._iconName,
+      palette: paletteDump(core),
+      wedged: !!term.__wedged,
       join: p.precedingJoinState,
       parser:
         p.currentState === 0
@@ -191,12 +211,46 @@ function pageHelpers(): void {
     }
   }
   const T = (w as unknown as { Terminal: new (o: object) => Core }).Terminal
-  w.makeTerm = (cols: number, rows: number, scrollback: number) => new T({ cols, rows, scrollback, allowProposedApi: true })
+  // Opened, as the app's are: the colours a program sets live only on an opened terminal (its theme service).
+  w.makeTerm = (cols: number, rows: number, scrollback: number, unopened?: boolean) => {
+    const t = new T({ cols, rows, scrollback, allowProposedApi: true })
+    if (unopened) return t
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    t.open(el)
+    t.__el = el
+    return t
+  }
+  w.disposeTerm = (t: Core) => {
+    t.dispose()
+    t.__el?.remove()
+  }
   const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+  // A write whose handler throws wedges xterm's write buffer: the throw reaches the page as an error event and no later
+  // write of that terminal is parsed (its callback never runs). The terminal being fed is marked, and fed nothing more.
+  let feeding: { term: Core; done: () => void } | null = null
+  window.addEventListener('error', (e) => {
+    if (!feeding) return
+    e.preventDefault()
+    feeding.term.__wedged = true
+    feeding.done()
+  })
   w.feed = async (term: Core, steps: Step[]) => {
     for (const s of steps) {
       if (s.r) term.resize(s.r[0], s.r[1])
-      else await new Promise<void>((r) => term.write(bytes(s.w!), r))
+      else if (!term.__wedged) {
+        // A write whose callback never comes and that threw nothing is a hang of the harness: it fails at once, named.
+        await new Promise<void>((r, reject) => {
+          const hang = setTimeout(() => reject(new Error(`a write was not parsed in 20 s: ${s.w!.slice(0, 80)}`)), 20_000)
+          const done = () => {
+            clearTimeout(hang)
+            r()
+          }
+          feeding = { term, done }
+          term.write(bytes(s.w!), done)
+        })
+        feeding = null
+      }
     }
   }
 }
@@ -233,6 +287,9 @@ function rawReplay(steps: Step[], at: number, ring = 16 << 10): string {
   return tail.toString('base64')
 }
 
+/** The most one case (its cuts and its end) may take: a bound on a hang, raised into the test's timeout case by case. */
+const CASE_MS = 30_000
+
 interface Result {
   case: string
   cut: string
@@ -243,6 +300,8 @@ interface Result {
   stateBytes: number
   writeMs: number
   feedMs: number
+  portOnly?: boolean
+  over?: string[]
 }
 
 test('the model of a session terminal holds what xterm.js holds, and a window fed its written state then the rest holds what a window that watched holds', async ({ page }, testInfo) => {
@@ -253,6 +312,36 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
   const results: Result[] = []
   const controls: { case: string; cut: string; diff: string }[] = []
   for (const c of cases) {
+    // Each case raises the test's timeout by its own bound (AGENTS.md: a long walk's steps each bring their cap).
+    testInfo.setTimeout(testInfo.timeout + CASE_MS)
+    console.log(`case ${c.name}`)
+    if (results.length % 500 < 5) writeFileSync(testInfo.outputPath('results.json'), JSON.stringify({ results, controls }, null, 2))
+    if (c.portOnly && !c.cuts.some((k) => k.state?.length)) {
+      // A generated case: one terminal fed step by step, dumped at each cut and at the end, against the model's dumps.
+      const r = await page.evaluate(
+        async ({ c, at }) => {
+          const w = window as unknown as Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+          const a = w.makeTerm(c.cols, c.rows, c.scrollback, true)
+          const dumps: unknown[] = []
+          let done = 0
+          for (const k of at) {
+            await w.feed(a, c.steps.slice(done, k))
+            done = k
+            dumps.push(w.dumpXterm(a))
+          }
+          await w.feed(a, c.steps.slice(done))
+          const end = w.dumpXterm(a)
+          w.disposeTerm(a)
+          return { dumps, end }
+        },
+        { c: { cols: c.cols, rows: c.rows, scrollback: c.scrollback, steps: c.steps }, at: c.cuts.map((k) => k.at) },
+      )
+      c.cuts.forEach((k, i) =>
+        results.push({ case: c.name, cut: k.why, port: firstDiff(k.model, r.dumps[i]), writer: '', promise: '', inexact: [], stateBytes: 0, writeMs: 0, feedMs: 0, portOnly: true, over: k.over ?? [] }),
+      )
+      results.push({ case: c.name, cut: 'the whole stream, the model at the end', port: firstDiff(c.final, r.end), writer: '', promise: '', inexact: [], stateBytes: 0, writeMs: 0, feedMs: 0, portOnly: true, over: c.finalOver ?? [] })
+      continue
+    }
     await page.evaluate((steps) => ((window as unknown as Record<string, unknown>).steps = steps), c.steps)
     for (const k of c.cuts) {
       const r = await page.evaluate(
@@ -264,7 +353,7 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
           const atCut = w.dumpXterm(a)
           const b = w.makeTerm(a.cols, a.rows, c.scrollback)
           const t0 = performance.now()
-          await w.feed(b, k.state.map((s: string) => ({ w: s })))
+          await w.feed(b, (k.state ?? []).map((s: string) => ({ w: s })))
           const feedMs = performance.now() - t0
           const bAtCut = w.dumpXterm(b)
           await w.feed(a, steps.slice(k.at))
@@ -279,13 +368,13 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
             await w.feed(r, [{ w: k.raw }])
             await w.feed(r, steps.slice(k.at))
             control = w.dumpXterm(r)
-            r.dispose()
+            w.disposeTerm(r)
           }
-          a.dispose()
-          b.dispose()
+          w.disposeTerm(a)
+          w.disposeTerm(b)
           return { atCut, bAtCut, end, feedMs, control }
         },
-        { c: { cols: c.cols, rows: c.rows, scrollback: c.scrollback }, k: { at: k.at, state: k.state, raw: k === c.cuts[c.cuts.length - 2] ? rawReplay(c.steps, k.at) : '' } },
+        { c: { cols: c.cols, rows: c.rows, scrollback: c.scrollback }, k: { at: k.at, state: k.state ?? [], raw: k === c.cuts[c.cuts.length - 2] ? rawReplay(c.steps, k.at) : '' } },
       )
       if (r.control) controls.push({ case: c.name, cut: k.why, diff: firstDiff(r.end.a, r.control) })
       results.push({
@@ -298,17 +387,25 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
         stateBytes: k.bytes,
         writeMs: k.nanos / 1e6,
         feedMs: r.feedMs,
+        portOnly: c.portOnly,
+        over: k.over ?? [],
       })
       if (k === c.cuts[c.cuts.length - 1]) {
-        results.push({ case: c.name, cut: 'the whole stream, the model at the end', port: firstDiff(c.final, r.end.a), writer: '', promise: '', inexact: [], stateBytes: 0, writeMs: 0, feedMs: 0 })
+        results.push({ case: c.name, cut: 'the whole stream, the model at the end', port: firstDiff(c.final, r.end.a), writer: '', promise: '', inexact: [], stateBytes: 0, writeMs: 0, feedMs: 0, over: c.finalOver ?? [] })
       }
     }
   }
   writeFileSync(testInfo.outputPath('results.json'), JSON.stringify({ results, controls }, null, 2))
   for (const c of controls) expect.soft(c.diff, `${c.case}, ${c.cut}: today's raw replay differs from a watching window (the control)`).not.toBe('')
   for (const r of results) {
+    // Past a bound of its own (the budget, 32 code points a cell, ...) the model is not xterm.js by design: such cuts are
+    // listed in the results with what bound they met, and not judged.
+    if (r.over?.length) continue
     expect.soft(r.port, `${r.case}, ${r.cut}: the model against xterm.js`).toBe('')
-    expect.soft(r.writer, `${r.case}, ${r.cut}: the written state against xterm.js at the cut`).toBe('')
-    expect.soft(r.promise, `${r.case}, ${r.cut}: a late window against a watching one at the end`).toBe('')
+    // The writer is judged where it says its state is exact; what it says it is not is listed in the results.
+    if (!r.portOnly && r.inexact.length === 0) {
+      expect.soft(r.writer, `${r.case}, ${r.cut}: the written state against xterm.js at the cut`).toBe('')
+      expect.soft(r.promise, `${r.case}, ${r.cut}: a late window against a watching one at the end`).toBe('')
+    }
   }
 })

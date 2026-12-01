@@ -2,10 +2,15 @@ package xterm
 
 // Ported from xterm.js 6.0.0 src/common/buffer/Buffer.ts (a screen and, for
 // the normal one, what scrolled off it), src/common/buffer/BufferSet.ts (the
-// two screens) and the scroll of src/common/services/BufferService.ts. The
-// options the app leaves at xterm's defaults are fixed here: no Windows mode
-// (so re-wrap is on for the normal screen), tab stops every 8 columns, the
-// cursor's line re-wrapped like any other (reflowCursorLine false).
+// two screens), src/common/buffer/BufferReflow.ts (the re-wrap) and the
+// scroll of src/common/services/BufferService.ts. The options the app leaves
+// at xterm's defaults are fixed here: no Windows mode (so re-wrap is on for
+// the normal screen), tab stops every 8 columns, the cursor's line re-wrapped
+// like any other (reflowCursorLine false), no erase that scrolls.
+//
+// Lines a step drops are used again for the blank lines the same step makes
+// (a scroll, an insert or delete of lines): what xterm makes anew, the port
+// makes over, to the same words.
 
 const tabStopWidth = 8
 
@@ -16,18 +21,21 @@ type buffer struct {
 	y, x          int
 	scrollTop     int
 	scrollBottom  int
-	tabs          map[int]bool
+	tabs          []bool
 	savedX        int
 	savedY        int
 	savedAttr     attr
 	savedCharset  *charset
 	hasScrollback bool
 	cols, rows    int
+
+	markers []*marker // sorted by pos
+	shift   int       // the lines let go at the top, for markers' positions
 }
 
 func newBuffer(t *Terminal, hasScrollback bool) *buffer {
 	b := &buffer{t: t, hasScrollback: hasScrollback, cols: t.cols, rows: t.rows}
-	b.lines = newCircular(b.correctLength(b.rows))
+	b.lines = newCircular(b, b.correctLength(b.rows))
 	b.scrollBottom = b.rows - 1
 	b.setupTabStops(-1)
 	return b
@@ -41,7 +49,28 @@ func (b *buffer) correctLength(rows int) int {
 }
 
 func (b *buffer) blankLine(a attr, wrapped bool) *line {
-	return newLine(b.t.cols, nullCellWith(a), wrapped)
+	return b.t.newLine(b.t.cols, nullCellWith(a), wrapped)
+}
+
+// remake makes a line a dropped one was into a blank line of the terminal's
+// width (getBlankLine), keeping its storage where it is its own.
+func (b *buffer) remake(l *line, a attr, wrapped bool) *line {
+	if l == nil {
+		return b.blankLine(a, wrapped)
+	}
+	b.t.refund(l.acct + l.mapBytes)
+	if l.shared {
+		l.data, l.combined, l.ext, l.shared = nil, nil, nil, false
+	} else {
+		l.data = l.data[:0]
+		clear(l.combined)
+		clear(l.ext)
+	}
+	l.acct, l.mapBytes = 0, 0
+	l.length, l.wrapped = b.t.cols, wrapped
+	l.tail, l.mayProt, l.flagged = blankTail, false, false
+	l.fillFrom(0, nullCellWith(a))
+	return l
 }
 
 func (b *buffer) fillViewportRows(a attr) {
@@ -54,12 +83,147 @@ func (b *buffer) fillViewportRows(a attr) {
 
 func (b *buffer) clear() {
 	b.ydisp, b.ybase, b.y, b.x = 0, 0, 0, 0
-	b.lines = newCircular(b.correctLength(b.rows))
+	b.lines = newCircular(b, b.correctLength(b.rows))
+	b.t.dirty = true
 	b.scrollTop, b.scrollBottom = 0, b.rows-1
 	b.setupTabStops(-1)
 }
 
+// scroll is BufferService.scroll: a new line at the bottom of the scroll
+// region; with the region's top at the screen's top, the top line goes into
+// what scrolled away (the normal screen's history; the alternate screen keeps
+// none).
+func (b *buffer) scroll(erase attr, wrapped bool) {
+	t := b.t
+	top := b.ybase + b.scrollTop
+	bottom := b.ybase + b.scrollBottom
+	if b.scrollTop != 0 {
+		height := bottom - top + 1
+		dropped := b.lines.get(top)
+		if height-1 > 0 {
+			if top+1 < 0 || top+1 >= b.lines.length {
+				t.fault()
+			}
+			for i := 0; i < height-1; i++ {
+				b.lines.arr[b.lines.idx(top+i)] = b.lines.arr[b.lines.idx(top+1+i)]
+			}
+		}
+		if height-1 <= 0 {
+			// Nothing moved: the line at the bottom is replaced.
+			dropped = b.lines.get(bottom)
+		}
+		b.lines.arr[b.lines.idx(bottom)] = b.remake(dropped, erase, wrapped)
+		b.ydisp = b.ybase
+		return
+	}
+	full := b.lines.isFull()
+	if bottom != b.lines.length-1 {
+		b.lines.splice(bottom+1, 0, b.blankLine(erase, wrapped))
+		if !full {
+			b.ybase++
+		}
+		b.ydisp = b.ybase
+		return
+	}
+	var nl *line
+	var spare []uint32
+	if full {
+		nl = b.lines.recycle()
+		t.refund(nl.acct + nl.mapBytes)
+		nl.acct, nl.mapBytes = 0, 0
+		if !nl.shared {
+			spare = nl.data
+		}
+	} else {
+		nl = &line{t: t}
+		b.lines.push(nl)
+		b.ybase++
+	}
+	b.ydisp = b.ybase
+	var leaving *line
+	if b.ybase > 0 {
+		leaving = b.lines.get(b.ybase - 1)
+		spare = leaving.compactInto(spare)
+	}
+	if nl.shared {
+		nl.data, nl.combined, nl.ext, nl.shared = nil, nil, nil, false
+	} else {
+		clear(nl.combined)
+		clear(nl.ext)
+	}
+	nl.data = spare[:0]
+	nl.length, nl.wrapped, nl.tail, nl.mayProt = t.cols, wrapped, blankTail, false
+	nl.fillFrom(0, nullCellWith(erase))
+	if leaving != nil {
+		n := leaving.historyBytes()
+		ok := t.charge(n)
+		switch {
+		case ok && b.ybase > 0 && b.lines.get(b.ybase-1) == leaving:
+			leaving.acct = n
+		case ok:
+			// Making room let the line itself go.
+			t.refund(n)
+		default:
+			// Not even this line fits: it goes too (the oldest now).
+			b.evictOldest()
+		}
+	}
+}
+
+// rotateDown is n times: the line at end-1 deleted, a blank line inserted at
+// start (insertLines, scrollDown), with xterm's marker events for each.
+func (b *buffer) rotateDown(start, end, n int, fill attr) {
+	c := b.lines
+	if n <= 0 || start >= end {
+		return
+	}
+	n = min(n, end-start)
+	dropped := make([]*line, n)
+	for i := 0; i < n; i++ {
+		dropped[i] = c.get(end - n + i)
+	}
+	for i := end - 1; i >= start+n; i-- {
+		c.arr[c.idx(i)] = c.arr[c.idx(i-n)]
+	}
+	for i := 0; i < n; i++ {
+		c.arr[c.idx(start+i)] = b.remake(dropped[i], fill, false)
+	}
+	if len(b.markers) > 0 {
+		for i := 0; i < n; i++ {
+			b.deleted(end-1, 1)
+			b.inserted(start, 1)
+		}
+	}
+}
+
+// rotateUp is n times: the line at start deleted, a blank line inserted at
+// last (deleteLines, scrollUp).
+func (b *buffer) rotateUp(start, last, n int, fill attr) {
+	c := b.lines
+	if n <= 0 || start > last {
+		return
+	}
+	n = min(n, last-start+1)
+	dropped := make([]*line, n)
+	for i := 0; i < n; i++ {
+		dropped[i] = c.get(start + i)
+	}
+	for i := start; i <= last-n; i++ {
+		c.arr[c.idx(i)] = c.arr[c.idx(i+n)]
+	}
+	for i := 0; i < n; i++ {
+		c.arr[c.idx(last-n+1+i)] = b.remake(dropped[i], fill, false)
+	}
+	if len(b.markers) > 0 {
+		for i := 0; i < n; i++ {
+			b.deleted(start, 1)
+			b.inserted(last, 1)
+		}
+	}
+}
+
 func (b *buffer) resize(newCols, newRows int) {
+	t := b.t
 	null := nullCellWith(attr{})
 	newMax := b.correctLength(newRows)
 	if newMax > b.lines.maxLength {
@@ -82,7 +246,7 @@ func (b *buffer) resize(newCols, newRows int) {
 							b.ydisp--
 						}
 					} else {
-						b.lines.push(newLine(newCols, null, false))
+						b.lines.push(t.newLine(newCols, null, false))
 					}
 				}
 			}
@@ -125,6 +289,7 @@ func (b *buffer) resize(newCols, newRows int) {
 		}
 	}
 	b.cols, b.rows = newCols, newRows
+	t.dirty = true
 }
 
 func (b *buffer) reflow(newCols, newRows int) {
@@ -141,7 +306,7 @@ func (b *buffer) reflow(newCols, newRows int) {
 func (b *buffer) reflowLarger(newCols, newRows int) {
 	toRemove := reflowLargerGetLinesToRemove(b.lines, b.cols, newCols, b.ybase+b.y, nullCellWith(attr{}))
 	if len(toRemove) > 0 {
-		layout, removed := reflowLargerCreateNewLayout(b.lines, toRemove)
+		layout, removed := b.reflowLargerCreateNewLayout(toRemove)
 		reflowLargerApplyNewLayout(b.lines, layout)
 		b.reflowLargerAdjustViewport(newCols, newRows, removed)
 	}
@@ -155,7 +320,7 @@ func (b *buffer) reflowLargerAdjustViewport(newCols, newRows, removed int) {
 				b.y--
 			}
 			if b.lines.length < newRows {
-				b.lines.push(newLine(newCols, null, false))
+				b.lines.push(b.t.newLine(newCols, null, false))
 			}
 		} else {
 			if b.ydisp == b.ybase {
@@ -259,6 +424,8 @@ func (b *buffer) reflowSmaller(newCols, newRows int) {
 		b.savedY = min(b.savedY+linesToAdd, b.ybase+newRows-1)
 	}
 	if len(toInsert) > 0 {
+		type ev struct{ index, amount int }
+		var events []ev
 		orig := make([]*line, b.lines.length)
 		for i := range orig {
 			orig[i] = b.lines.get(i)
@@ -276,12 +443,21 @@ func (b *buffer) reflowSmaller(newCols, newRows int) {
 					i--
 				}
 				i++
+				events = append(events, ev{origIdx + 1, len(nl)})
 				inserted += len(nl)
 				nextIdx++
 			} else {
 				b.lines.set(i, orig[origIdx])
 				origIdx--
 			}
+		}
+		emitted := 0
+		for i := len(events) - 1; i >= 0; i-- {
+			b.inserted(events[i].index+emitted, events[i].amount)
+			emitted += events[i].amount
+		}
+		if trim := max(0, origLen+countToInsert-b.lines.maxLength); trim > 0 {
+			b.trimmed(trim)
 		}
 	}
 }
@@ -293,24 +469,40 @@ func lengthAt(l []int, i int) int {
 	return l[i]
 }
 
+// tab reads a tab stop (xterm's object: a column with none reads undefined).
+func (b *buffer) tab(i int) bool { return i >= 0 && i < len(b.tabs) && b.tabs[i] }
+
+func (b *buffer) setTab(i int, on bool) {
+	if i < 0 {
+		return
+	}
+	if i >= len(b.tabs) {
+		if !on {
+			return
+		}
+		b.tabs = append(b.tabs, make([]bool, i+1-len(b.tabs))...)
+	}
+	b.tabs[i] = on
+}
+
 func (b *buffer) setupTabStops(i int) {
 	if i >= 0 {
-		if !b.tabs[i] {
+		if !b.tab(i) {
 			i = b.prevStop(i)
 		}
 	} else {
-		b.tabs = map[int]bool{}
+		b.tabs = b.tabs[:0]
 		i = 0
 	}
 	for ; i < b.cols; i += tabStopWidth {
-		b.tabs[i] = true
+		b.setTab(i, true)
 	}
 }
 
 func (b *buffer) prevStop(x int) int {
 	for {
 		x--
-		if b.tabs[x] || x <= 0 {
+		if b.tab(x) || x <= 0 {
 			break
 		}
 	}
@@ -323,7 +515,7 @@ func (b *buffer) prevStop(x int) int {
 func (b *buffer) nextStop(x int) int {
 	for {
 		x++
-		if b.tabs[x] || x >= b.cols {
+		if b.tab(x) || x >= b.cols {
 			break
 		}
 	}
@@ -399,7 +591,10 @@ func reflowLargerGetLinesToRemove(lines *circular, oldCols, newCols, absY int, n
 	return toRemove
 }
 
-func reflowLargerCreateNewLayout(lines *circular, toRemove []int) ([]int, int) {
+// reflowLargerCreateNewLayout tells the markers of each deletion, as
+// xterm's does.
+func (b *buffer) reflowLargerCreateNewLayout(toRemove []int) ([]int, int) {
+	lines := b.lines
 	var layout []int
 	next := 0
 	nextStart := toRemove[next]
@@ -408,6 +603,7 @@ func reflowLargerCreateNewLayout(lines *circular, toRemove []int) ([]int, int) {
 		if nextStart == i {
 			next++
 			n := toRemove[next]
+			b.deleted(i-removed, n)
 			i += n - 1
 			removed += n
 			next++
@@ -431,7 +627,7 @@ func reflowLargerApplyNewLayout(lines *circular, layout []int) {
 	for i, l := range nl {
 		lines.set(i, l)
 	}
-	lines.length = len(layout)
+	lines.setLength(len(layout))
 }
 
 func reflowSmallerGetNewLineLengths(wrapped []*line, oldCols, newCols int) []int {

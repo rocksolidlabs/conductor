@@ -88,6 +88,14 @@ func (d *utf8Decoder) decode(in []byte, out []rune) []rune {
 	for i < n {
 		b1 := in[i]
 		i++
+		if b1 < 0x80 {
+			out = append(out, rune(b1))
+			for i < n && in[i] < 0x80 {
+				out = append(out, rune(in[i]))
+				i++
+			}
+			continue
+		}
 		switch {
 		case b1 < 0x80:
 			out = append(out, rune(b1))

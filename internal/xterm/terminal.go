@@ -1,10 +1,12 @@
 package xterm
 
+import "slices"
+
 // Ported from xterm.js 6.0.0 src/common/CoreTerminal.ts (write, resize,
-// reset), src/common/services/BufferService.ts (the sizes, scroll),
-// src/common/services/CoreService.ts (the modes),
-// src/common/services/CharsetService.ts and src/common/services/OscLinkService.ts
-// (the links' table, without the markers xterm keeps per line).
+// reset), src/browser/CoreBrowserTerminal.ts (the resize that does nothing
+// for the same size, the reset), src/common/services/BufferService.ts (the
+// sizes, scroll), src/common/services/CoreService.ts (the modes) and
+// src/common/services/CharsetService.ts.
 
 const (
 	minCols = 2 // BufferService.ts MINIMUM_COLS
@@ -14,6 +16,12 @@ const (
 	// write is decoded and parsed in pieces of this many bytes, and a run
 	// of text cut there is printed in two calls.
 	maxParseBuffer = 131072
+
+	// DefaultMaxBytes is the budget (budget.go) when Options.MaxBytes is 0.
+	DefaultMaxBytes = 16 << 20
+
+	// maxScrollback bounds the scrollback option (the app keeps 5,000).
+	maxScrollback = 1 << 20
 )
 
 // Mouse protocols and encodings (CoreMouseService.ts), as the modes set them.
@@ -64,29 +72,36 @@ type decModes struct {
 
 func defaultDecModes() decModes { return decModes{wraparound: true} }
 
-type link struct {
-	id  string // "" when the link named none
-	uri string
-}
-
-// Options are a Terminal's size and how many lines it keeps above the screen.
+// Options are a Terminal's size, how many lines it keeps above the screen and
+// how much memory its cells may hold.
 type Options struct {
 	Cols, Rows int
 	// Scrollback is xterm's scrollback option: the lines kept above the
 	// screen. The app's full view keeps 5,000 (TerminalView.vue).
 	Scrollback int
+	// MaxBytes is the budget in bytes for everything kept beside the two
+	// screens (DefaultMaxBytes when 0; budget.go says what each kind does at
+	// it). The screens' cells are apart: ScreensAllowance at most.
+	MaxBytes int
 }
 
 // Terminal is a terminal's state as xterm.js 6.0.0 keeps it.
 type Terminal struct {
 	cols, rows int
 	scrollback int
+	maxBytes   int
 
 	normal, alt, active *buffer
 
 	parser  parser
 	decoder utf8Decoder
 	runes   []rune
+	repBuf  []rune
+
+	// Scratch a bulk repeat's marking uses again (markRange).
+	markSeen  []bool
+	markLines []int
+	markMerge []*marker
 
 	curAttr   attr
 	eraseAttr attr
@@ -99,23 +114,39 @@ type Terminal struct {
 	convertEol     bool // xterm's option, which LNM (CSI 20 h/l) sets
 	cursorBlinkOpt tri  // xterm's cursorBlink option as ?12 h/l set it
 
-	glevel     int
-	gcharsets  [4]*charset
-	charset    *charset
-	title      string
-	iconName   string
-	links      map[uint32]link
-	linkByKey  map[string]uint32
-	nextLinkID uint32
+	glevel    int
+	gcharsets [4]*charset
+	charset   *charset
+	title     string
+	iconName  string
+	lt        linkTable
+	pal       palette
+
+	// wedged: a handler threw in xterm (the port's fault), and xterm's write
+	// buffer never parses another byte: every later write waits behind the
+	// one that threw. Resizes still apply.
+	wedged bool
+	// over names what the model could not keep within its bounds.
+	over []string
+
+	used      int  // the budget spent
+	dirty     bool // lines were let go without their charge given back: count again
+	holdEvict bool // a resize or a bulk step runs: it may go over the budget, and settles after
 }
 
 // New returns a Terminal as a fresh xterm.js of the given size holds it.
 func New(o Options) *Terminal {
-	t := &Terminal{cols: max(o.Cols, minCols), rows: max(o.Rows, minRows), scrollback: max(o.Scrollback, 0)}
+	t := &Terminal{
+		cols:       max(o.Cols, minCols),
+		rows:       max(o.Rows, minRows),
+		scrollback: min(max(o.Scrollback, 0), maxScrollback),
+		maxBytes:   o.MaxBytes,
+	}
+	if t.maxBytes <= 0 {
+		t.maxBytes = DefaultMaxBytes
+	}
 	t.parser.reset()
-	t.nextLinkID = 1
-	t.links = map[uint32]link{}
-	t.linkByKey = map[string]uint32{}
+	t.lt.init(t)
 	t.dec = defaultDecModes()
 	t.resetBuffers()
 	return t
@@ -126,6 +157,7 @@ func (t *Terminal) resetBuffers() {
 	t.normal.fillViewportRows(attr{})
 	t.alt = newBuffer(t, false)
 	t.active = t.normal
+	t.dirty = true
 	t.normal.setupTabStops(-1)
 	t.alt.setupTabStops(-1)
 }
@@ -133,8 +165,53 @@ func (t *Terminal) resetBuffers() {
 // Size is the terminal's columns and rows.
 func (t *Terminal) Size() (cols, rows int) { return t.cols, t.rows }
 
+// overBound notes a bound the model met.
+func (t *Terminal) overBound(what string) {
+	if !slices.Contains(t.over, what) {
+		t.over = append(t.over, what)
+	}
+}
+
+// setTitle and setIconName charge the budget for the text kept.
+func (t *Terminal) setTitle(s string) {
+	if t.charge(len(s)) {
+		t.refund(len(t.title))
+		t.title = s
+	} else {
+		t.overBound("title")
+	}
+}
+
+func (t *Terminal) setIconName(s string) {
+	if t.charge(len(s)) {
+		t.refund(len(t.iconName))
+		t.iconName = s
+	} else {
+		t.overBound("title")
+	}
+}
+
+// fault is where a handler throws in xterm (a TypeError on a line that is
+// not there, a list's own check): the write stops there and the terminal
+// parses nothing more.
+type fault struct{}
+
+func (t *Terminal) fault() { panic(fault{}) }
+
 // Write feeds the terminal what the program wrote.
 func (t *Terminal) Write(p []byte) {
+	if t.wedged {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(fault); !ok {
+				panic(r)
+			}
+			t.wedged = true
+		}
+		t.normal.settle()
+	}()
 	for len(p) > 0 {
 		n := min(len(p), maxParseBuffer)
 		t.runes = t.decoder.decode(p[:n], t.runes[:0])
@@ -143,13 +220,16 @@ func (t *Terminal) Write(p []byte) {
 	}
 }
 
-// Resize sizes the terminal as xterm's resize does (at least 2 columns and
-// 1 row; the same size changes nothing).
+// Resize sizes the terminal as the app's terminal.resize does: the same size
+// as given does nothing; another is held at least 2 columns and 1 row and
+// applied even when that is the size it had.
 func (t *Terminal) Resize(cols, rows int) {
-	cols, rows = max(cols, minCols), max(rows, minRows)
 	if cols == t.cols && rows == t.rows {
 		return
 	}
+	cols, rows = max(cols, minCols), max(rows, minRows)
+	t.holdEvict = true
+	defer func() { t.holdEvict = false; t.normal.settle() }()
 	t.cols, t.rows = cols, rows
 	t.normal.resize(cols, rows)
 	t.alt.resize(cols, rows)
@@ -157,12 +237,16 @@ func (t *Terminal) Resize(cols, rows int) {
 	t.alt.setupTabStops(cols)
 }
 
-// fullReset is RIS (ESC c): the parser, then everything Terminal.reset
-// resets. xterm keeps its options (the size, convertEol, cursorBlink), the
-// title and the links' table.
+// fullReset is RIS (ESC c): the parser, then everything the app's
+// terminal.reset resets (CoreTerminal.reset: the pen, the buffers, the
+// character sets, the modes, the mouse). xterm keeps its options (the size,
+// convertEol, cursorBlink), a hidden cursor, the title, the colours and the
+// links' table; the old buffers' markers are never let go.
 func (t *Terminal) fullReset() {
 	t.parser.reset()
 	t.curAttr, t.eraseAttr = attr{}, attr{}
+	t.normal.orphanMarkers()
+	t.alt.orphanMarkers()
 	t.resetBuffers()
 	t.charset, t.gcharsets, t.glevel = nil, [4]*charset{}, 0
 	t.insertMode = false
@@ -184,40 +268,9 @@ func (t *Terminal) activateNormal() {
 		return
 	}
 	t.normal.x, t.normal.y = t.alt.x, t.alt.y
+	t.alt.clearAllMarkers()
 	t.alt.clear()
 	t.active = t.normal
-}
-
-// scroll is BufferService.scroll: a new line at the bottom of the scroll
-// region; with the region's top at the screen's top, the top line goes into
-// what scrolled away (the normal screen's history; the alternate screen keeps
-// none).
-func (t *Terminal) scroll(erase attr, wrapped bool) {
-	b := t.active
-	nl := b.blankLine(erase, wrapped)
-	top := b.ybase + b.scrollTop
-	bottom := b.ybase + b.scrollBottom
-	if b.scrollTop == 0 {
-		full := b.lines.isFull()
-		if bottom == b.lines.length-1 {
-			if full {
-				b.lines.recycle().copyFrom(nl)
-			} else {
-				b.lines.push(nl)
-			}
-		} else {
-			b.lines.splice(bottom+1, 0, nl)
-		}
-		if !full {
-			b.ybase++
-			b.ydisp++
-		}
-	} else {
-		height := bottom - top + 1
-		b.lines.shiftElements(top+1, height-1, -1)
-		b.lines.set(bottom, nl)
-	}
-	b.ydisp = b.ybase
 }
 
 func (t *Terminal) setgLevel(g int) {
@@ -230,24 +283,4 @@ func (t *Terminal) setgCharset(g int, c *charset) {
 	if t.glevel == g {
 		t.charset = c
 	}
-}
-
-// registerLink is OscLinkService.registerLink: a link with an id is the same
-// link as an earlier one with the same id and address.
-func (t *Terminal) registerLink(l link, hasID bool) uint32 {
-	if hasID {
-		key := l.id + ";;" + l.uri
-		if id, ok := t.linkByKey[key]; ok {
-			return id
-		}
-		id := t.nextLinkID
-		t.nextLinkID++
-		t.links[id] = l
-		t.linkByKey[key] = id
-		return id
-	}
-	id := t.nextLinkID
-	t.nextLinkID++
-	t.links[id] = l
-	return id
 }

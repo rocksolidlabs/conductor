@@ -18,12 +18,6 @@ import (
 //
 // This is leg 0's slice: what Inexact names is not yet written exactly.
 
-// SerializeResult is the bytes and what they do not yet carry exactly.
-type SerializeResult struct {
-	Bytes   []byte
-	Inexact []string
-}
-
 type writer struct {
 	t       *Terminal
 	b       strings.Builder
@@ -34,8 +28,9 @@ type writer struct {
 	inexact []string
 }
 
-// Serialize writes the terminal's state for a fresh xterm.js of its size.
-func (t *Terminal) Serialize() SerializeResult {
+// write writes the terminal's state for a fresh xterm.js of its size, and
+// what it does not write exactly (Snapshot.Serialize gives it out).
+func (t *Terminal) write() ([]byte, []string) {
 	w := &writer{t: t, dirty: -1}
 	w.screen(t.normal, true)
 	if t.active == t.alt {
@@ -83,7 +78,19 @@ func (t *Terminal) Serialize() SerializeResult {
 		w.modesAndPen()
 	}
 	w.pending()
-	return SerializeResult{Bytes: []byte(w.b.String()), Inexact: w.inexact}
+	for _, c := range t.pal {
+		if c.set {
+			w.note("colours a program set (leg 3 writes them)")
+			break
+		}
+	}
+	if t.wedged {
+		w.note("a write that threw in xterm, after which it parses nothing")
+	}
+	for _, o := range t.over {
+		w.note("over the model's bound: " + o)
+	}
+	return []byte(w.b.String()), w.inexact
 }
 
 func (w *writer) note(what string) { w.inexact = append(w.inexact, what) }
@@ -482,7 +489,7 @@ func (w *writer) setPen(a attr, link uint32) {
 		if link == 0 {
 			w.b.WriteString("\x1b]8;;\x1b\\")
 		} else {
-			l := w.t.links[link]
+			l, _ := w.t.linkOf(link)
 			params := ""
 			if l.id != "" {
 				params = "id=" + l.id
@@ -558,7 +565,7 @@ func (w *writer) region(b *buffer) {
 
 func (w *writer) tabs(b *buffer) {
 	for c := 0; c < w.t.cols; c++ {
-		if b.tabs[c] != (c%tabStopWidth == 0) {
+		if b.tab(c) != (c%tabStopWidth == 0) {
 			w.note("tab stops other than every 8 columns")
 			return
 		}

@@ -27,6 +27,8 @@ type dump struct {
 	Icon    string         `json:"icon"`
 	Join    uint32         `json:"join"`
 	Parser  string         `json:"parser"`
+	Palette []string       `json:"palette"`
+	Wedged  bool           `json:"wedged"`
 }
 
 type bufDump struct {
@@ -45,19 +47,19 @@ func colorKey(v uint32) string {
 	return fmt.Sprintf("%d:%d", (v&attrCMMask)>>24, colorValue(v))
 }
 
-func attrKey(fg, bg uint32, ext extAttrs, links map[uint32]link) string {
+func attrKey(fg, bg uint32, ext extAttrs, t *Terminal) string {
 	k := colorKey(fg) + "/" + colorKey(bg) + "/" + strconv.FormatUint(uint64(fg>>26), 16) + "/" + strconv.FormatUint(uint64((bg&^bgHasExtended)>>26), 16)
 	if bg&bgHasExtended != 0 {
 		k += fmt.Sprintf("/u%d:%s", (ext.ext&extUnderlineStyle)>>26, colorKey(ext.underlineColor()))
 		if ext.urlID != 0 {
-			l := links[ext.urlID]
+			l, _ := t.linkOf(ext.urlID)
 			k += "/L" + l.id + ";" + l.uri
 		}
 	}
 	return k
 }
 
-func cellKey(l *line, c int, links map[uint32]link) string {
+func cellKey(l *line, c int, t *Terminal) string {
 	ch := l.getString(c)
 	if l.content(c)&contentIsCombined == 0 && l.content(c)&contentCodepointMask == 0 {
 		ch = ""
@@ -66,7 +68,7 @@ func cellKey(l *line, c int, links map[uint32]link) string {
 	if l.bg(c)&bgHasExtended != 0 {
 		ext = l.ext[c]
 	}
-	return charsKey(ch) + "#" + strconv.Itoa(l.getWidth(c)) + "#" + attrKey(l.fg(c), l.bg(c), ext, links)
+	return charsKey(ch) + "#" + strconv.Itoa(l.getWidth(c)) + "#" + attrKey(l.fg(c), l.bg(c), ext, t)
 }
 
 // lineKey is a line's cells up to the terminal's width as runs of equal
@@ -74,7 +76,7 @@ func cellKey(l *line, c int, links map[uint32]link) string {
 // narrows (xterm resizes them only to grow): cells past the width that hold
 // nothing are not seen even when it grows back, and are left out; any other
 // is marked.
-func lineKey(l *line, cols int, links map[uint32]link) string {
+func lineKey(l *line, cols int, t *Terminal) string {
 	var s strings.Builder
 	if l.wrapped {
 		s.WriteString("W")
@@ -94,7 +96,7 @@ func lineKey(l *line, cols int, links map[uint32]link) string {
 		}
 	}
 	for c := 0; c < width; c++ {
-		k := cellKey(l, c, links)
+		k := cellKey(l, c, t)
 		if k == prev {
 			n++
 			continue
@@ -112,13 +114,13 @@ func dumpBuffer(t *Terminal, b *buffer) bufDump {
 	d.Saved = fmt.Sprintf("%d,%d,%s,%s", min(b.savedX, t.cols-1), b.savedY, attrKey(b.savedAttr.fg, b.savedAttr.bg&^bgHasExtended, extAttrs{}, nil), cs)
 	var tabs []string
 	for c := 0; c < t.cols; c++ {
-		if b.tabs[c] {
+		if b.tab(c) {
 			tabs = append(tabs, strconv.Itoa(c))
 		}
 	}
 	d.Tabs = strings.Join(tabs, ",")
 	for i := 0; i < b.lines.length; i++ {
-		d.Lines = append(d.Lines, lineKey(b.lines.get(i), t.cols, t.links))
+		d.Lines = append(d.Lines, lineKey(b.lines.get(i), t.cols, t))
 	}
 	return d
 }
@@ -182,7 +184,7 @@ func dumpTerminal(t *Terminal) dump {
 		"hidden": t.cursorHidden, "mouse": protocols[t.mouseProtocol], "encoding": encodings[t.mouseEncoding],
 		"convertEol": t.convertEol, "blinkOption": t.cursorBlinkOpt == 2,
 	}
-	d.Pen = attrKey(t.curAttr.fg, t.curAttr.bg, t.curAttr.ext, t.links) + fmt.Sprintf("/hidden-u%d:%s", (t.curAttr.ext.ext&extUnderlineStyle)>>26, colorKey(t.curAttr.ext.underlineColor()))
+	d.Pen = attrKey(t.curAttr.fg, t.curAttr.bg, t.curAttr.ext, t) + fmt.Sprintf("/hidden-u%d:%s", (t.curAttr.ext.ext&extUnderlineStyle)>>26, colorKey(t.curAttr.ext.underlineColor()))
 	var g []string
 	for _, c := range t.gcharsets {
 		g = append(g, charsetName(c))
@@ -190,6 +192,13 @@ func dumpTerminal(t *Terminal) dump {
 	d.Charset = fmt.Sprintf("%d|%s|%s", t.glevel, strings.Join(g, ","), charsetName(t.charset))
 	d.Title, d.Icon = t.title, t.iconName
 	d.Join = t.parser.precedingJoinState
+	d.Palette = []string{}
+	for i, c := range t.pal {
+		if c.set {
+			d.Palette = append(d.Palette, fmt.Sprintf("%d=%d,%d,%d", i, c.r, c.g, c.b))
+		}
+	}
+	d.Wedged = t.wedged
 	// In the ground state the last sequence's parameters are left over and
 	// read by nothing: only a sequence under way is compared.
 	d.Parser = "0"
