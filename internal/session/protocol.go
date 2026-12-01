@@ -1940,6 +1940,8 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 		entry.State, entry.Why = PermissionDenied, why
 		seq := s.addEntryLocked(entry, &out)
 		out.captured = append(out.captured, capturedPiece{key: "", b: r.Input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(entry.Summary), again: true})
+		// Its card's line, read out of its summary, as it is and as drawn.
+		out.captured = append(out.captured, shownKept(seq, entry.Tool, entry.Cwd, r.Input)...)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
 		s.mu.Unlock()
 		s.sendApplied(out)

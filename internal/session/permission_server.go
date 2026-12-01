@@ -116,16 +116,15 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 // serverKept is what the entry at seq of a request a tool server passes on
 // keeps as text of its own beside its input: the server's name, its
 // message and the tool it claims, captured and kept under the entry's
-// words as the card shows them, each on lines of its own (the words before
-// them ended, the message's own line breaks kept, the last line ended), so
-// that the copied-output check knows every string and every line the
-// transcript holds of it, whatever the input's JSON escapes.
+// words as it is and as the card draws them (keptAsShown), each on lines
+// of its own (the words before them ended, the message's own line breaks
+// kept, the last line ended), so that the copied-output check knows every
+// string and every line the transcript holds of it and the card shows,
+// whatever the input's JSON escapes and the card's marks.
 func serverKept(seq uint64, e TranscriptEntry) []capturedPiece {
 	var b []byte
 	for _, s := range []string{e.Server, e.Message, e.Tool} {
-		if s != "" {
-			b = append(append(append(b, '\n'), s...), '\n')
-		}
+		b = keptAsShown(b, s)
 	}
 	if b == nil {
 		return nil

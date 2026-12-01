@@ -749,6 +749,156 @@ func TestAServerRequestsLinesAreOutputAsShown(t *testing.T) {
 	}
 }
 
+// quotedOutput says lines copied off a card are judged output: the index
+// holds them, and a decision whose context quotes them is judged output.
+func quotedOutput(t *testing.T, e *testEnv, run, gate, copied string) {
+	t.Helper()
+	if q, err := e.srv.outputs.quotes(copied); err != nil || !q {
+		t.Fatalf("the lines %q are not output (%v)", copied, err)
+	}
+	context, err := json.Marshal("Copied off the card:\n" + copied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := openPlanDecision(t, e.srv.ledger, run, gate, `{"question":"Go on?","context":`+string(context)+`,"options":[{"label":"Approve"},{"label":"Reject"}],"subject":{"kind":"plan","plan":"pl-1","digest":"d1"}}`)
+	verdictWhen(t, e.srv.ledger, n, ledger.PartContext, verdictOutput)
+}
+
+// shortLines says copied tries the line rule alone: two lines or more, each
+// long enough to be matched whole, together under the long matcher's
+// length.
+func shortLines(t *testing.T, copied string) {
+	t.Helper()
+	lines := strings.Split(copied, "\n")
+	if len(copied) >= indexMatch || len(lines) < 2 {
+		t.Fatalf("%q does not try the line rule", copied)
+	}
+	for _, l := range lines {
+		if len(strings.TrimRight(l, " ")) < indexLine {
+			t.Fatalf("%q: the line %q is too short to be matched", copied, l)
+		}
+	}
+}
+
+// What a server's request's card draws is kept as it draws it: a message
+// of two lines with a tab in each, which the card draws as "\\t", copied
+// off a request that was taken and off one refused for the quota (47 bytes
+// as drawn, each line matched whole), is judged output.
+func TestAServerRequestsDrawnLinesAreOutput(t *testing.T) {
+	f := newFakeSync()
+	e := syncEnv(t, syncDataDir(t), f)
+	ctx := context.Background()
+	id := e.createSession("cat")
+	l, _ := e.srv.lookupLocal(id)
+	p := sessiontest.NewFakeProtocol()
+	if err := sessiontest.EnterProtocol(l, p.Start()); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(ref, message string) session.PermissionRequest {
+		b, err := json.Marshal(map[string]string{"server": "notes", "message": message, "tool": "search"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		canon, ok := session.StrictCanonical(b)
+		if !ok {
+			t.Fatal("not canonical")
+		}
+		return session.PermissionRequest{Ref: ref, Kind: session.PermissionServer, Tool: "search", Input: canon, Server: "notes", Message: message}
+	}
+	const taken = "Shelf\tlabel amber 4417\nShelf\tlabel birch 9921"
+	const refused = "Ledger\ttag cobalt 3306 x\nLedger\ttag dahlia 5108 y"
+	drawn := func(m string) string { return strings.ReplaceAll(m, "\t", `\t`) }
+	if len(drawn(taken)) != 47 {
+		t.Fatalf("the review's example is %d bytes as drawn", len(drawn(taken)))
+	}
+	for _, m := range []string{taken, refused} {
+		shortLines(t, drawn(m))
+	}
+	p.TurnStarted("")
+	p.Permission(ask("srv-taken", taken))
+	for i := range session.MaxServerRequests - 1 {
+		p.Permission(ask(fmt.Sprintf("srv-%d", i), "Go?"))
+	}
+	p.Permission(ask("srv-past", refused))
+	entriesWhen(t, l, "the request taken and the one refused past the quota", func(es []session.TranscriptEntry) bool {
+		return hasEntry(es, func(e session.TranscriptEntry) bool {
+			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Message == taken
+		}) && hasEntry(es, func(e session.TranscriptEntry) bool {
+			return e.Kind == session.EntryPermission && e.State == session.PermissionDenied && e.Why == session.TooManyRequestsWords && e.Message == refused
+		})
+	})
+	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(ctx) })
+	const run = "team-00000001"
+	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
+	for i, m := range []string{taken, refused} {
+		quotedOutput(t, e, run, fmt.Sprintf("g%d", i+1), drawn(m))
+	}
+}
+
+// What a call's card draws as text is kept as it draws it, every string
+// of its input at any depth: two lines of a file change's diff as the card
+// draws them member by member, two lines ending in spaces (drawn "·" a
+// space), two lines holding a control character (drawn as its escape), and
+// two values past the card's depth (drawn as their canonical lines), each
+// copied off the card in two short lines, are judged output.
+func TestACallsDrawnLinesAreOutput(t *testing.T) {
+	f := newFakeSync()
+	e := syncEnv(t, syncDataDir(t), f)
+	ctx := context.Background()
+	id := e.createSession("cat")
+	l, _ := e.srv.lookupLocal(id)
+	p := sessiontest.NewFakeProtocol()
+	if err := sessiontest.EnterProtocol(l, p.Start()); err != nil {
+		t.Fatal(err)
+	}
+	bell := string(rune(7))
+	cases := []struct {
+		name, tool string
+		input      any
+		copied     string
+	}{
+		{"a diff", "fileChange", map[string]any{"changes": []any{map[string]any{"path": "/home/ada/code/shop-api/refunds.md", "kind": map[string]any{"type": "update"}, "diff": "+Refund within 30 days\n+Refund to the card\n"}}},
+			"+Refund within 30 days\n+Refund to the card"},
+		{"trailing spaces", "mcp__notes__add", map[string]any{"note": map[string]any{"body": "Crate olive 7730  \nCrate maple 2210 "}},
+			"Crate olive 7730··\nCrate maple 2210·"},
+		{"a control character", "mcp__notes__add", map[string]any{"note": map[string]any{"body": "Bin" + bell + " cedar 5512\nBin" + bell + " spruce 6623"}},
+			`Bin\u0007 cedar 5512` + "\n" + `Bin\u0007 spruce 6623`},
+		{"values past the bound", "mcp__notes__add", map[string]any{"a": map[string]any{"b": map[string]any{"c": map[string]any{"d": map[string]any{"n": "Lot ash 1180"}}, "e": map[string]any{"f": map[string]any{"n": "Lot elm 2291"}}}}},
+			`{"n":"Lot ash 1180"}` + "\n" + `{"n":"Lot elm 2291"}`},
+	}
+	p.TurnStarted("")
+	for i, c := range cases {
+		shortLines(t, c.copied)
+		b, err := json.Marshal(c.input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		canon, ok := session.StrictCanonical(b)
+		if !ok {
+			t.Fatal("not canonical")
+		}
+		call := fmt.Sprintf("call-%d", i)
+		if !p.ToolStarted(session.ToolStep{Ref: call, Name: c.tool, Input: canon}) || !p.Permission(session.PermissionRequest{Ref: fmt.Sprintf("req-%d", i), Call: call, Tool: c.tool, Input: canon}) {
+			t.Fatal("the chat's output ended")
+		}
+	}
+	entriesWhen(t, l, "every request open", func(es []session.TranscriptEntry) bool {
+		n := 0
+		for _, e := range es {
+			if e.Kind == session.EntryPermission && e.State == session.PermissionOpen {
+				n++
+			}
+		}
+		return n == len(cases)
+	})
+	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(ctx) })
+	const run = "team-00000001"
+	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) { quotedOutput(t, e, run, fmt.Sprintf("g%d", i+1), c.copied) })
+	}
+}
+
 // The catalog route shows an agent's protocol, read-only: its name and its
 // arguments; a save that sends none keeps the one it replaces, {} turns it
 // off, a name Conductor does not speak is refused, and a clone carries the

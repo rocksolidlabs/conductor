@@ -3332,7 +3332,15 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   the most of an input the page reads, so that a nested string is drawn as a
   row's own is) is that value's canonical line alone. The digest stays the
   canonical bytes'; the marks for characters not shown as typed, and the
-  read from the first row to the end, cover every string drawn.
+  read from the first row to the end, cover every string drawn. Every string
+  the card draws as text (the tool, the folder, a tool server's name, tool and
+  message, every string of the input at any depth, names too, the words of an
+  array joined as the line draws them, and the canonical line of every object
+  and array) is kept for the copied-output check twice, as it is and as drawn
+  (`internal/session/shown.go`: `drawnText` mirrors `markWhole` and
+  `markHidden`; the fixture `web/app/utils/hiddenMarks.drawn.json` is read by
+  the page's test and the session's), under `<seq>/shown`, at most
+  `MaxTranscriptPart` an entry, cut at the end of its last whole line.
 - **The note shown once** (the first press of Chat in a browser, kept in
   its storage) is a toast: the vendor's-terms sentence as its title, with
   the agent's site as its action where the catalog gives an `https`

@@ -1382,7 +1382,13 @@ decision, a ticket or a layout leaves the machine.
   copied-output check (`internal/api/output_index.go`): text that quotes what this
   server captured (a session's output, a check's log, a history record) stays on the
   machine, a Dispatch row withheld and a decision's part cut. Terminal output is the
-  bytes Conductor captured, as the owner decided on 2026-11-20.
+  bytes Conductor captured, as the owner decided on 2026-11-20. A chat's permission
+  request keeps every string its card can draw as text (its tool, its folder, a
+  tool server's name and message, every string of its input at any depth, the
+  canonical line of each object and array in it) both as it is and as the card
+  draws it, a tab as `\t` and spaces at a line's end as `·` (`internal/session`
+  `shownKept`, 256 KiB an entry, cut at a line's end past it), so that lines
+  copied off the card are known.
 - **Decisions handed out and answers handed in.** A decision reaches the store as
   its document, its request kept back while a part of it is pending or quotes
   output. An answer made on another machine is taken only for a decision under the

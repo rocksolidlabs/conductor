@@ -243,6 +243,35 @@ describe('the permission question', () => {
   })
 })
 
+describe('what the card draws as text, as a person copies it', () => {
+  // The fixture internal/session's TestTheSessionDrawsTextAsTheCardDoes reads too: what the session keeps for the copied-output
+  // check (session.drawnText) is what this page draws.
+  const fixture = JSON.parse(readFileSync(new URL('../utils/hiddenMarks.drawn.json', import.meta.url), 'utf8')) as Array<{ in: string; whole: string; hidden: string; line: string }>
+  const marked = readFileSync(new URL('./MarkedText.vue', import.meta.url), 'utf8')
+  /** Pieces as MarkedText draws them and a copy takes them: a line's end mark cannot be selected; a break kept, or "⏎ " in one line. */
+  const copied = (pieces: ReturnType<typeof markWhole>['pieces'], breaks: boolean) =>
+    pieces.map((p) => ('text' in p ? p.text : 'mark' in p ? p.mark : 'br' in p ? (breaks ? '\n' : '⏎ ') : 'eol' in p ? '' : '·'.repeat(p.spaces))).join('')
+
+  it('drawsTheFixtureAsTheSessionKeepsIt: every input of the shared fixture is drawn as a value, as a name and in one line as the fixture says', () => {
+    expect(fixture.length).toBeGreaterThan(20)
+    for (const c of fixture) {
+      expect(copied(markWhole(c.in).pieces, true), JSON.stringify(c.in)).toBe(c.whole)
+      expect(copied(markHidden(c.in).pieces, true), JSON.stringify(c.in)).toBe(c.hidden)
+      expect(copied(markHidden(c.in).pieces, false), JSON.stringify(c.in)).toBe(c.line)
+    }
+    // Every kind of mark the page has is in it: a hidden character's, a line's end, trailing spaces, a break in one line.
+    const kinds = new Set(fixture.flatMap((c) => markWhole(c.in).pieces.map((p) => Object.keys(p)[0])))
+    expect([...kinds].sort()).toEqual(['br', 'eol', 'mark', 'spaces', 'text'])
+    // MarkedText draws them so: the line's end unselectable, a break in one line "⏎ ", trailing spaces a "·" each.
+    expect(marked).toContain(`<span v-else-if="'br' in p" class="text-muted" data-line-break>⏎ </span`)
+    expect(marked).toContain(`<span v-else-if="'eol' in p" class="select-none text-muted" data-line-end>↵</span`)
+    expect(marked).toContain(`data-trailing-spaces>{{ '·'.repeat(p.spaces) }}</span`)
+    // A row's value and a nested string are drawn whole; a name, the tool and the server's name as markHidden; the line in one line.
+    expect(src).toContain('value: tree ? { pieces: [], hidden: tree.hidden } : markWhole(r.text)')
+    expect(src).toContain('<MarkedText :pieces="line.pieces" :breaks="false" />')
+  })
+})
+
 describe('a nested value is drawn so that it can be read', () => {
   const valueSrc = readFileSync(new URL('./PermissionValue.vue', import.meta.url), 'utf8')
   const text = (t: string) => ({ kind: 'text', text: t })
