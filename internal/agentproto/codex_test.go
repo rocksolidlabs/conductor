@@ -235,11 +235,13 @@ type codexServer struct {
 	lines []string
 	got   chan struct{}
 	// init is the initialize answer's result; resume the resume's, or
-	// "refuse"; noAnswer leaves initialize unanswered.
-	init     string
-	resume   string
-	noAnswer bool
-	turns    int
+	// "refuse"; resumeLine, when set, the resume's whole answer line for
+	// its id; noAnswer leaves initialize unanswered.
+	init       string
+	resume     string
+	resumeLine func(id string) string
+	noAnswer   bool
+	turns      int
 	// cur is the turn the fake runs, which its interrupt ends.
 	cur string
 	// wmu holds a write against the cleanup, closed says the test ended.
@@ -397,6 +399,10 @@ func (s *codexServer) serve(in io.Reader) {
 				s.answer(`{"id":` + id + `,"result":` + s.init + `}`)
 			}
 		case "thread/resume":
+			if s.resumeLine != nil {
+				s.answer(s.resumeLine(id))
+				continue
+			}
 			if s.resume == "refuse" {
 				s.answer(`{"id":` + id + `,"error":{"code":-32600,"message":"no rollout found for thread id"}}`)
 				continue
@@ -1730,5 +1736,65 @@ func TestCodexRequestIDsAreReadExactly(t *testing.T) {
 			t.Fatal("a request whose id is a fraction was read on")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// An answer is read as one line with every key once before anything is
+// taken from it: the resume's answer with two results (the first one
+// unsafe, its reviewer automatic, the second one valid), with two ids, and
+// with a result and two errors each fail Begin; the conversation is never
+// told, the child's input is closed and the read ends with the chat back
+// in its terminal. The same answer spelled once passes.
+func TestCodexAnAnswerNamesEachKeyOnce(t *testing.T) {
+	unsafe := strings.Replace(codexResumeAnswer, `"approvalsReviewer":"user"`, `"approvalsReviewer":"auto_review"`, 1)
+	for name, line := range map[string]func(id string) string{
+		"two results": func(id string) string {
+			return `{"id":` + id + `,"result":` + unsafe + `,"result":` + codexResumeAnswer + `}`
+		},
+		"two ids": func(id string) string { return `{"id":99,"id":` + id + `,"result":` + codexResumeAnswer + `}` },
+		"a result and two errors": func(id string) string {
+			return `{"id":` + id + `,"error":{"code":1,"message":"a"},"result":` + codexResumeAnswer + `,"error":null}`
+		},
+		"a key twice inside the result": func(id string) string {
+			return `{"id":` + id + `,"result":` + strings.Replace(codexResumeAnswer, `"approvalsReviewer":"user"`, `"approvalsReviewer":"auto_review","approvalsReviewer":"user"`, 1) + `}`
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{}
+			c, s, read := newCodexServer(t, rec, CodexOptions{})
+			s.resumeLine = line
+			if err := c.Begin(context.Background()); !errors.Is(err, ErrCodexNotStarted) {
+				t.Fatalf("Begin: %v", err)
+			}
+			// Begin failed because the read ended: its end is already told.
+			select {
+			case <-c.readDone:
+			default:
+				t.Fatal("the read goes on")
+			}
+			err := <-read
+			read <- err
+			if !errors.Is(err, ErrCodexBack) {
+				t.Fatalf("Read: %v", err)
+			}
+			if n := len(rec.kinds("conversation")); n != 0 {
+				t.Fatalf("the conversation was told %d times", n)
+			}
+			c.cmu.Lock()
+			closed := c.closed
+			c.cmu.Unlock()
+			if !closed {
+				t.Fatal("the child's input is open")
+			}
+		})
+	}
+	rec := &recorder{}
+	c, s, _ := newCodexServer(t, rec, CodexOptions{})
+	s.resumeLine = func(id string) string { return `{"id":` + id + `,"result":` + codexResumeAnswer + `}` }
+	if err := c.Begin(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(rec.kinds("conversation")); n != 1 {
+		t.Fatalf("the conversation was told %d times", n)
 	}
 }

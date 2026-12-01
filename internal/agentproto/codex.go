@@ -621,8 +621,9 @@ func (c *Codex) writeLocked(b []byte) error {
 // It returns io.EOF at the output's end, ctx's error once ctx ends,
 // ErrCodexUnreadable for a line that is not a JSON object, ErrCodexBack for
 // a line past session.MaxProtocolLine (nothing is inferred from its cut
-// start: a request in it could be answered by nobody) and for a request no
-// response the program lists answers, and ErrCodexNotSignedIn when the
+// start: a request in it could be answered by nobody), for an answer that
+// names a key twice, and for a request no response the program lists
+// answers, and ErrCodexNotSignedIn when the
 // server says before a first answer that it is not signed in. Unknown
 // methods, and every event of another thread or turn, change nothing.
 func (c *Codex) Read(ctx context.Context, e session.ProtocolEvents) error {
@@ -676,6 +677,15 @@ func (c *Codex) handle(b []byte, e session.ProtocolEvents) error {
 	case method != "":
 		return c.notification(method, b, params, e)
 	case hasID:
+		// An answer is read whole, every key once, before anything is
+		// taken from it: a line that names its id, its result or its
+		// error twice, or a key twice inside them, answers no call of
+		// the driver's it could be told apart from. Nothing of it is
+		// told; the chat goes back to its terminal, and a start waiting
+		// for it fails (its output ended before it answered).
+		if !session.KeysOnce(b) {
+			return ErrCodexBack
+		}
 		c.answer(id, m, e)
 	}
 	return nil
