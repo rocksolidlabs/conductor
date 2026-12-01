@@ -3701,9 +3701,12 @@ false and no built-in names `codex-app-server` until the look below.
   `mcp_tool_call`, every key of it read by the driver's table: the
   program's own keys with their shapes, and Conductor's limits, a server's
   name of 1 to 128 printable bytes, a message of at most 2000, a claimed
-  tool of 1 to 256, claimed arguments an object; a field read and never
-  shown has no limit of its own; an environment named is a scoped
-  registration, declined), naming the chat's thread and the open turn, is
+  tool of 1 to 256, claimed arguments an object; display rows
+  (`tool_params_display`) that add nothing the card lacks, each naming an
+  argument once with that argument's value, as canonical JSON, or none; a
+  field read and never shown has no limit of its own; an environment named
+  is a scoped registration, declined), naming the chat's thread and the
+  open turn, is
   handed to the session as a request of its own sort, which names no call
   (`PermissionServer`, made by this driver alone): the server's name as the
   program registered it, and its message, claimed tool and claimed

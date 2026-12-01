@@ -79,7 +79,8 @@ var codexToolApprovalMeta = codexObject{
 }
 
 // codexParamDisplay is one entry of tool_params_display: read closed,
-// never shown.
+// never drawn. A request is shown only where its rows restate its
+// arguments (displayRestates): a limit of Conductor's.
 var codexParamDisplay = codexObject{"name": req(isString), "value": req(isJSON), "display_name": req(isString)}
 
 // codexToolAnnotations are a tool's four hints, each a boolean or absent:
@@ -163,6 +164,9 @@ func readServerRequest(line []byte, params json.RawMessage) (codexServerAsk, boo
 	if raw, ok := meta["tool_params"]; ok {
 		obj["arguments"] = raw
 	}
+	if !displayRestates(meta["tool_params_display"], meta["tool_params"]) {
+		return a, false
+	}
 	b, err := marshal(obj)
 	if err != nil {
 		return a, false
@@ -173,6 +177,48 @@ func readServerRequest(line []byte, params json.RawMessage) (codexServerAsk, boo
 	}
 	a.input = canon
 	return a, true
+}
+
+// displayRestates says the display rows of a request (tool_params_display,
+// absent or of the table's shape) add nothing the card lacks: the list
+// absent or empty, or every row's name a key of the arguments (params),
+// none named twice, with a value equal to that argument's, compared as
+// canonical JSON. The card shows the arguments whole and draws no display
+// row; a request whose rows say anything else is not shown: a limit of
+// Conductor's, since the program's terminal draws its rows.
+func displayRestates(rows, params json.RawMessage) bool {
+	if rows == nil {
+		return true
+	}
+	var list []map[string]json.RawMessage
+	if json.Unmarshal(rows, &list) != nil {
+		return false
+	}
+	if len(list) == 0 {
+		return true
+	}
+	args := object(params)
+	if args == nil {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, r := range list {
+		var name string
+		if !fieldIs(r, "name", &name) || seen[name] {
+			return false
+		}
+		seen[name] = true
+		arg, ok := args[name]
+		if !ok {
+			return false
+		}
+		want, ok1 := session.StrictCanonical(arg)
+		got, ok2 := session.StrictCanonical(r["value"])
+		if !ok1 || !ok2 || !bytes.Equal(want, got) {
+			return false
+		}
+	}
+	return true
 }
 
 // codexMarked says a request carries the mark of a tool's approval, read

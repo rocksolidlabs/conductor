@@ -99,6 +99,12 @@ func TestCodexServerRequestTable(t *testing.T) {
 		{"arguments an array", nil, map[string]string{"tool_params": `[1]`}},
 		{"arguments a string", nil, map[string]string{"tool_params": `"x"`}},
 		{"a display entry with another key", nil, map[string]string{"tool_params_display": `[{"name":"a","value":1,"display_name":"A","x":null}]`}},
+		// Display rows that would show what the card does not: a limit of
+		// Conductor's, the card drawing the arguments whole and no row.
+		{"display rows without arguments", nil, map[string]string{"tool_params": "", "tool_params_display": `[{"name":"section","value":"limits","display_name":"Section"}]`}},
+		{"a display row whose value is not its argument's", nil, map[string]string{"tool_params_display": `[{"name":"section","value":"production","display_name":"Section"}]`}},
+		{"a display row naming no argument", nil, map[string]string{"tool_params_display": `[{"name":"target","value":"limits","display_name":"Target"}]`}},
+		{"a display row's name twice", nil, map[string]string{"tool_params_display": `[{"name":"section","value":"limits","display_name":"Section"},{"name":"section","value":"limits","display_name":"Part"}]`}},
 		{"persist a third value", nil, map[string]string{"persist": `"forever"`}},
 		{"persist null", nil, map[string]string{"persist": `null`}},
 		{"persist empty", nil, map[string]string{"persist": `[]`}},
@@ -121,6 +127,11 @@ func TestCodexServerRequestTable(t *testing.T) {
 		{"every field of a connector", nil, map[string]string{"source": `"connector"`, "connector_id": `"c"`, "connector_name": `"C"`, "connector_description": long(10000), "link_id": `"l"`, "link_is_implicit": `true`,
 			"tool_title": `"Guide"`, "tool_annotations": `{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}`, "tool_params_display": `[{"name":"section","value":"limits","display_name":"Section"}]`}},
 		{"a long description", nil, map[string]string{"tool_description": long(100000)}},
+		// The program's own shape: rows that restate the arguments, a value
+		// equal as canonical JSON however it is spelled.
+		{"display rows that restate the arguments", nil, map[string]string{"tool_params_display": `[{"name":"section","value":"limits","display_name":"Section"}]`}},
+		{"a display row spelled otherwise", nil, map[string]string{"tool_params_display": `[{"name":"section","value":"\u006cimits","display_name":"Section"}]`}},
+		{"no display rows, no arguments", nil, map[string]string{"tool_params": "", "tool_params_display": `[]`}},
 	}
 	unmarked := map[string]bool{"no mark": true, "a null mark": true, "the mark another string": true, "the mark a number": true, "no kind": true}
 	answered := func(t *testing.T, line, action string) {
@@ -157,7 +168,7 @@ func TestCodexServerRequestTable(t *testing.T) {
 			s.write(toolAsk(t, `9`, c.params, c.meta))
 			p := waitEvent(t, rec, "permission", 1)[0].perm
 			want := `{"arguments":{"section":"limits"},"message":"Allow the conductor MCP server to run tool \"guide\"?","server":"conductor","tool":"guide"}`
-			if c.name == "no arguments" {
+			if c.name == "no arguments" || c.name == "no display rows, no arguments" {
 				// Absent arguments are absent, never made up.
 				want = `{"message":"Allow the conductor MCP server to run tool \"guide\"?","server":"conductor","tool":"guide"}`
 			}
