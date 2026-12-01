@@ -1059,9 +1059,9 @@ is `PermissionWithdrawn`.
    (permissions.md); and the folder's own hooks and helpers run as the
    person's account, as they do in the terminal (of tool servers a Claude
    Code chat loads Conductor's alone: design 4). For Codex, Conductor's deny
-   list judges the two kinds of request a chat answers, a command's and a
-   file change's, and nothing else; what Codex runs without asking, in its
-   terminal or its chat, it runs. With row 12, what the operator's
+   list judges a command's request and a file change's and nothing else; a
+   request a tool server passes on is shown and answered, never judged;
+   what Codex runs without asking, in its terminal or its chat, it runs. With row 12, what the operator's
    own typed `/command` changes (the conversation, the model, the agent's
    own settings) is the agent's, as it is in its terminal; row 12's
    by-hand checks state what `/clear`, `/model`, `/mcp` and a settings
@@ -3692,9 +3692,33 @@ false and no built-in names `codex-app-server` until the look below.
   turn's end, `serverRequest/resolved`, the item's completion and a request
   that takes its id clear it, and a verdict on a cleared request writes
   nothing (`ErrNoRequest`), the session recording it withdrawn.
-- Every elicitation is declined (`{"action":"decline","content":null,"_meta":null}`),
-  with a notice: a Codex chat never accepts a tool's question, Conductor's
-  own among them (a tool already running may ask, and has run so far). The program's own question to a person
+- A request the program passes on from a tool server (`mcpServer/elicitation/request`
+  in the form mode, its schema asking for nothing, its `_meta` marked
+  `mcp_tool_call`, every key of it read by the driver's table: the
+  program's own keys with their shapes, and Conductor's limits, a server's
+  name of 1 to 128 printable bytes, a message of at most 2000, a claimed
+  tool of 1 to 256, claimed arguments an object; a field read and never
+  shown has no limit of its own; an environment named is a scoped
+  registration, declined), naming the chat's thread and the open turn, is
+  handed to the session as a request of its own sort, which names no call
+  (`PermissionServer`, made by this driver alone): the server's name as the
+  program registered it, and its message, claimed tool and claimed
+  arguments in one canonical object, which the session keeps, the page
+  draws and both hash. It is bound to no call, the deny list and the skill
+  rule judge nothing of it, its words rest on none of its claims ("A tool
+  server asks."; the card "<server> asks", its claims under "It says:"),
+  at most 4 are open at once, and the operator alone answers it: Allow
+  writes `accept`; the operator's Deny `cancel` with the reason `user`, the
+  terminal's own line; every refusal the session makes `cancel` with none.
+  `persist` is read and never offered or written: no answer for the
+  session, no "always". Every other elicitation is declined
+  (`{"action":"decline","content":null,"_meta":null}`), with a notice: a
+  Codex chat never accepts a tool's own question (a form with a field, a
+  link to open, one without the mark). A file change's request offers an
+  answer for the rest of the chat's child's session (`offersSession`,
+  `allow_session`): checked against the request as the answer is matched
+  and as it is handed, written `acceptForSession`, and recorded
+  `allowedSession` only once written; a command's does not offer it. The program's own question to a person
   (`item/tool/requestUserInput`) and its request for more permissions
   (`item/permissions/requestApproval`) take no refusal a chat could give:
   the open turn is stopped and the chat says to continue in the terminal.
