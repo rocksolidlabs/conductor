@@ -213,6 +213,18 @@ func handlerCorpora() []corpusCase {
 		add(&c, "\x1b[?1049hA\x1b["+big+"b\x1b[?1049l\x1b[1;1H\x1b[12;1H\x1b[2;5r\x1b[9;1Hz\x1b[100b")
 		out = append(out, c)
 	}
+	{
+		// Two limits of the promise no other case reaches (limits_test.go): a wide character's second half left alone by an
+		// insert between its halves, with a character printed over its emptied first half; the character set a restored
+		// cursor made, the alternate screen then up with a saved cursor of its own.
+		c := corpusCase{Name: "what a late window is not written exactly", Cols: 20, Rows: 4, Scrollback: 10}
+		add(&c, "ab\xe4\xb8\xadz\x1b[1;4H\x1b[@\x1b[1;3Hq")
+		cuts(&c, "a wide character's second half alone where print cannot leave it")
+		add(&c, "\r\n\x1b(0\x1b7\x1b(B\x1b8\x1b[?1049h")
+		cuts(&c, "a character set only a restored cursor makes where no saved cursor holds it")
+		add(&c, "lqqk\x1b[?1049lwords")
+		out = append(out, c)
+	}
 	return out
 }
 

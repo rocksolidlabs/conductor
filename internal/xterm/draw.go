@@ -48,6 +48,20 @@ func asCell(a attr) attr {
 
 func sameLookLink(a, b attr) bool { return sameLook(a, b) && a.ext.urlID == b.ext.urlID }
 
+// blankCell erases cell c of line l on the current row in the cell's pen,
+// the cursor left on it: a wide character in the last column, which no print
+// can put there, shows blank in a fresh terminal (not what the row held
+// before, such as the writer's own fill that made it wrap).
+func (w *writer) blankCell(l *line, c int) {
+	w.setPen(cellAttr(l, c))
+	if w.x != c {
+		w.x = -1
+		w.cha(c)
+	}
+	w.csi("X")
+	w.x = c
+}
+
 // printCell prints cell c of line l on the current row, its pen made first
 // (where the cursor is), then a move to it unless the cursor is there.
 func (w *writer) printCell(l *line, c int, move bool) {
@@ -60,6 +74,7 @@ func (w *writer) printCell(l *line, c int, move bool) {
 		}
 		if wd == 2 && c+1 >= w.t.cols {
 			w.note("cells the alternate screen keeps past its width")
+			w.blankCell(l, c)
 			return
 		}
 		if wd == 2 && cellKind(l, c+1) != kPadding {
@@ -83,6 +98,7 @@ func (w *writer) printCell(l *line, c int, move bool) {
 	}
 	if wd == 2 && c+1 >= w.t.cols {
 		w.note("cells the alternate screen keeps past its width")
+		w.blankCell(l, c)
 		return
 	}
 	if wd == 2 && cellKind(l, c+1) != kPadding {
