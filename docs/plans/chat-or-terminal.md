@@ -1057,8 +1057,11 @@ is `PermissionWithdrawn`.
    folder's own settings can switch off (`disableAllHooks`); a mod the
    person installed can still approve some calls a deny rule refuses
    (permissions.md); and the folder's own hooks and helpers run as the
-   person's account, as they do in the terminal (of tool servers a chat
-   loads Conductor's alone: design 4). With row 12, what the operator's
+   person's account, as they do in the terminal (of tool servers a Claude
+   Code chat loads Conductor's alone: design 4). For Codex, Conductor's deny
+   list judges the two kinds of request a chat answers, a command's and a
+   file change's, and nothing else; what Codex runs without asking, in its
+   terminal or its chat, it runs. With row 12, what the operator's
    own typed `/command` changes (the conversation, the model, the agent's
    own settings) is the agent's, as it is in its terminal; row 12's
    by-hand checks state what `/clear`, `/model`, `/mcp` and a settings
@@ -3590,22 +3593,26 @@ session's question and its reply carries the verdict for its id alone,
 "Sent as written" line is drawn only if it holds), and a second mode of
 the stub with its Playwright run. **18 h.**
 
-**As built, row 10, before the live look** (#1175; `internal/agentproto/codex.go`,
+**As built, row 10** (#1175; `internal/agentproto/codex.go`,
 `codex_argv.go`, its fixtures in `testdata/codex`, `internal/api/chat_start.go`,
 `move.go`, `internal/session/permission.go`, `web/e2e/stub-protocol-codex.mjs`).
 Codex's catalog declaration is not made: `codexMoves` and `codexVerbatim` are
 false and no built-in names `codex-app-server` until the look below.
 
-- `CodexMinVersion` is 0.167.2, the version whose schema
+- `CodexMinVersion` is 0.172.0, the version whose schema
   (`codex app-server generate-json-schema`, with and without
   `--experimental`, under an empty `CODEX_HOME`) the driver was written to;
-  `testdata/codex/surface-0.167.2.json` keeps the extract
-  `TestCodexStableSurfaceOnly` holds every written line to. No real run was
-  recorded: the fixtures are hand-built from the schema and the app-server
-  page's order of messages, and say so.
+  `testdata/codex/surface-0.172.0.json` keeps the extract
+  `TestCodexStableSurfaceOnly` holds every written line to. There is no
+  maximum: a later version that asks less asks less in its terminal too,
+  and one that sends what the closed shapes do not know has that request
+  declined or its resume refused. The fixtures are recorded from a real run
+  of 0.172.0, every private field rewritten (`testdata/codex/README.md`);
+  hand-built ones stay for what no recording holds.
 - `initialize` sends `clientInfo` (`conductor`) and no `capabilities` at all.
   Its answer's shape check needs a `userAgent`; the version after its first
-  slash (`codex_cli_rs/0.163.0 (...)`, the usage reader's recorded form) is
+  slash (`conductor/0.172.0 (...)`, the form the program gives a client named
+`conductor`) is
   held to `CodexMinVersion` where it names one, and one that names none
   passes, the probed version having been checked at the start. `Begin` also
   resumes the thread stating nothing but its id (`thread/resume` with
@@ -3613,7 +3620,8 @@ false and no built-in names `codex-app-server` until the look below.
   conversation, so the chat runs under what the conversation holds, as its
   terminal does). The resume's answer is checked on the reader before
   anything of it reaches the session (`checkResume`): the thread asked for,
-  the session's folder, the reviewer `user`, an approval policy of
+  the session's folder (each path resolved, every symbolic link followed,
+  before they are compared), the reviewer `user`, an approval policy of
   `untrusted`, `on-request` or `never` (a granular one is not read), a
   sandbox of its closed shape, a permission profile absent, null or of its
   shape, and, for a session not launched with yolo, a policy other than
@@ -3626,16 +3634,35 @@ false and no built-in names `codex-app-server` until the look below.
   answer to it is `Accepted`, and its refusal a notice. `turn/interrupt`
   names the turn; asked before the turn's id is known, it is written as the
   id arrives.
-- What the plan does not say, built to the lenient side: the argv is the
-  command, `app-server --listen stdio://`, the protocol's arguments, the
-  terminal's `-c`, `--config`, `--enable`, `--disable` and
-  `--strict-config`, and Conductor's MCP server as the terminal's launch gave
-  it (`agents.MCPFor`); the model, `-a`, `-s` and a yolo launch's flag are
-  read and stated nowhere; `--no-alt-screen` and `--no-daemon` are dropped;
-  any other argument,
-  a prompt among them, refuses the move with the terminal still running
-  ("This session's arguments hold …, which a chat cannot take; it stays in
-  its terminal."), `--add-dir` in the added folder's words.
+- The argv is the program, the app server on stdio, what one validator
+  passes of every source of the terminal's arguments (the command's own
+  words, the protocol recipe, the model flag, the yolo recipe, the
+  launch's arguments, and the session recipe's start and resume arguments
+  less the words that name the conversation), and Conductor's MCP server
+  exactly as the terminal's launch appended it, none where it appended
+  none. The validator is an allowlist: `-c` and `--config` of the model's
+  own keys (`model`, `model_reasoning_effort`, `model_reasoning_summary`,
+  `model_verbosity`, `hide_agent_reasoning`, `show_raw_agent_reasoning`)
+  and of any key under `tui`, and `--strict-config`, are passed; `-m`,
+  `--no-alt-screen` and `--no-daemon` are read; `-a`, `-s` and the bypass
+  flag are read and state nothing (`-a` and `-s` stay on the list only if
+  the look shows a terminal's resume does not hold them where a chat's
+  would not). Any other flag, key or word refuses the move with the
+  terminal still running ("This session's arguments hold …, which a chat
+  cannot take; it stays in its terminal."), `--add-dir` in the added
+  folder's words. The terminal takes its conversation up again, after its
+  chat and after a chat that did not start, stating nothing of asking, the
+  sandbox, yolo or trust: the launch's own words less `-a`, `-s` and the
+  bypass flag, its model flag, the terminal way's own overrides and
+  Conductor's MCP server, never the yolo recipe or the trust override; the
+  conversation's saved settings stand.
+- A Codex chat takes the lines of the operator's own chat connection
+  alone (`From` nil and `operatorChatLocked(By)`, under the session's
+  lock): every other line (a link's viewer's, a controller's who is not the
+  owner, the owner's through a host or a switchyard, a quiet connection's,
+  one on a crew member's chat, one relayed for its author, a run's and
+  every line Conductor writes, the API's input route's among them) is
+  refused `not_sent` before anything is queued.
 - Two requests, and no other, reach the session: a command's approval
   (`kind` `command`) and a file change's. Each is handed over only when its
   params are of their closed shape (every key known, a null one too; each
@@ -3666,13 +3693,18 @@ false and no built-in names `codex-app-server` until the look below.
   that takes its id clear it, and a verdict on a cleared request writes
   nothing (`ErrNoRequest`), the session recording it withdrawn.
 - Every elicitation is declined (`{"action":"decline","content":null,"_meta":null}`),
-  with a notice: no tool that asks runs in a Codex chat, Conductor's own
-  among them. The program's own question to a person
+  with a notice: a Codex chat never accepts a tool's question, Conductor's
+  own among them (a tool already running may ask, and has run so far). The program's own question to a person
   (`item/tool/requestUserInput`) and its request for more permissions
   (`item/permissions/requestApproval`) take no refusal a chat could give:
   the open turn is stopped and the chat says to continue in the terminal.
   Every other request is refused `-32601`. A line past the protocol's bound
-  is never read from its cut start: the chat goes back to its terminal. A
+  is never read from its cut start, and an answer that names a key twice is
+  no answer: the chat goes back to its terminal and says to continue there,
+  or, where it cannot go back, the session ends saying so and how to
+  continue in its terminal. A numeric request id is read exactly from its
+  digits (never through a float); a request named by the id of one the
+  driver holds clears that one and closes its card before it is judged. A
   change that moves a file carries its destination (`kind.move_path`) into
   the step's and the request's input, the floor and the record (an edit at
   the destination, the file it left deleted).
@@ -3696,9 +3728,9 @@ false and no built-in names `codex-app-server` until the look below.
   use is the thread's total less the total at its start; a failed turn's
   `usageLimitExceeded`, `contextWindowExceeded` or `sessionBudgetExceeded` is
   `limit`; `unauthorized` before a first answer goes back to the terminal
-  ("Codex is not signed in; sign in from its terminal."). Codex's stable
-  surface reports no background work after a turn: `Background` is never
-  told.
+  ("Codex is not signed in; sign in from its terminal."). The driver tells
+  the session nothing of work after a turn: the chat shows what the
+  program reports and claims nothing more.
 - The words of a failed start are each driver's own (`StartWords`,
   `NotQualifiedFor`, `NotStartedFor`).
 - The stub's second mode (`stub-protocol-codex.mjs`, reached from
@@ -3710,19 +3742,14 @@ false and no built-in names `codex-app-server` until the look below.
 
 **Read and stated before Codex is declared, beside the look below:**
 
-- What the floor covers for Codex. Claude Code keeps Conductor's deny rules
-  in every mode; for Codex the floor sees only the steps Codex asks about,
-  and a command its own policy runs unasked (a read inside its sandbox, a
-  safe command, everything under `never`) reaches no floor. Before the
-  declaration, one of two: the chat's child gets a floor it keeps itself
-  (its own configuration puts the deny list's places out of its sandbox's
-  reach, and a launch whose policy asks about nothing is not moved to
-  Chat), or this limit is stated under design 7's "What the floor does not
-  promise". The live look decides which is possible.
-- The fixtures. The live look records a file change's announcement before
-  its approval and replaces the hand-built fixtures; until a recording
-  shows a change set is whole when it is announced, a file change's
-  approval whose announced item has no changes is declined (as built).
+- What the floor covers for Codex: stated under design 7's "What the floor
+  does not promise". Claude Code keeps Conductor's deny rules in every
+  mode; for Codex the floor sees only the steps Codex asks about, and a
+  command its own policy runs unasked (a read inside its sandbox, a safe
+  command, everything under `never`) reaches no floor.
+- The fixtures: recorded (above); a file change's announcement carries
+  the whole change set before its approval, and an approval whose
+  announced item has no changes is declined.
 - Whether Codex has a tool by which the model runs a folder's command or a
   skill (a skill tool). As built it has none: its skills are files it
   reads, its reads and commands asked as any other. The look reads its own
