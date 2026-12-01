@@ -137,6 +137,16 @@ test("a Codex chat's request a tool server passes on is the operator's to allow 
       await expect(closed.locator('[data-permission-end]')).toHaveText(choice === 'allow' ? /^Accepted by / : /^Refused by /, { timeout: LONG_MS })
     }
 
+    // Answered, then the page loaded again: the request's own "It says:" opens what was shown, read from the kept input.
+    budget(3 * STEP_MS + 2 * LONG_MS)
+    await page.reload()
+    const answered = chat.locator('[data-permission-question][data-permission-state="allowed"]').first()
+    await expect(answered).toBeVisible({ timeout: LONG_MS })
+    await expect(answered.locator('[data-permission-whole]')).toHaveCount(0)
+    await answered.locator('[data-permission-claims-opens]').click()
+    await expect(answered.locator('[data-permission-whole]')).toContainText('lookup', { timeout: LONG_MS })
+    await expect(answered.locator('[data-permission-whole]')).toContainText('kelp')
+
     // A file change: Allow for this session, held to Allow once's checks, reaches the program as acceptForSession.
     await say(page, 'ask edit')
     budget(3 * STEP_MS + 2 * LONG_MS)

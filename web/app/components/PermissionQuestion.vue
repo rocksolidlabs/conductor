@@ -21,6 +21,8 @@ import { permissionEnd, type ReadPart } from '~/utils/transcript'
  * and, under a line that marks them as the server's own words, the tool it claims, its message and its arguments, drawn whole from its
  * one input object as soon as it is read; Allow once and Deny, no message to the agent. Where the request offers an answer for the
  * session (`offersSession`), Allow for this session is held to exactly what Allow once is held to, the same digest computed here.
+ * Once answered, its "It says:" line opens what was shown, read from the kept input: the tool, the message and the arguments whole,
+ * under that same line, whatever its summary holds.
  */
 const props = withDefaults(
   defineProps<{
@@ -94,6 +96,13 @@ async function toggle() {
   if (shown && !shown.whole) opened.value = !opened.value
 }
 
+/** A server's request once answered: its claims open from their own line, not from a summary it has no line of. */
+const closedServer = computed(() => serverKind.value && !open.value)
+async function toggleClaims() {
+  if (!input.value) await load()
+  opened.value = !opened.value
+}
+
 /** The tool, the line and the rows, marked: the opened rows with each line's end and its trailing spaces marked too. */
 const tool = computed(() => markHidden(props.entry.tool ?? ''))
 // Before its input is read (an answered question, a link's view), the line is read out of the entry's summary, in the same form;
@@ -113,8 +122,8 @@ const cwd = computed(() => (props.entry.cwd ? markWhole(props.entry.cwd) : null)
 const hidden = computed(() => tool.value.hidden || line.value.hidden || rows.value.some((r) => r.key.hidden || r.value.hidden) || !!cwd.value?.hidden || serverName.value.hidden)
 /** A short input is drawn whole, open, as it arrives (SHORT_INPUT_ROWS): no line to open. A server's request is always drawn whole. */
 const short = computed(() => !!input.value && (input.value.whole || serverKind.value))
-/** The input is drawn: short, or opened by the person. */
-const drawn = computed(() => !!input.value && (short.value || opened.value))
+/** The input is drawn: short, or opened by the person; an answered server's request only once its claims are opened. */
+const drawn = computed(() => !!input.value && (closedServer.value ? opened.value : short.value || opened.value))
 /** The line can open: an input not read yet (a closed question's), or a long one; and it has words to open. */
 const opens = computed(() => !short.value && (!!input.value || line.value.pieces.length > 0))
 
@@ -242,7 +251,11 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
     <!-- The whole input, short (at once) or opened, in the chat's own scroll (no scroll of its own): each field's name and its value
          as text, line feeds as breaks, each line's end and the spaces left at it marked, every hidden character marked; a mark before
          its first row and one after its last, which Allow once waits to have seen. -->
-    <p v-if="serverKind" class="text-xs text-muted" data-permission-claims>It says:</p>
+    <!-- Answered, the line opens what was shown, read from the kept input. -->
+    <button v-if="closedServer" type="button" class="flex items-center gap-1.5 self-start text-left text-xs text-muted" :aria-expanded="opened" data-permission-claims data-permission-claims-opens @click="toggleClaims()">
+      <UIcon :name="opened ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" class="size-3.5 flex-none" aria-hidden="true" />It says:
+    </button>
+    <p v-else-if="serverKind" class="text-xs text-muted" data-permission-claims>It says:</p>
     <span ref="inputStart" class="-mb-2.5 block h-px" aria-hidden="true" data-permission-input-start />
     <dl v-if="drawn && input" data-mono="command" class="flex flex-col gap-1.5 rounded-md bg-default px-2.5 py-2 font-mono text-xs ring-1 ring-default" data-permission-whole :data-permission-short="short || undefined">
       <div v-if="cwd" class="flex flex-col gap-0.5" data-permission-cwd>

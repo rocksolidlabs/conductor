@@ -3710,7 +3710,9 @@ false and no built-in names `codex-app-server` until the look below.
   arguments in one canonical object, which the session keeps, the page
   draws and both hash. It is bound to no call, the deny list and the skill
   rule judge nothing of it, its words rest on none of its claims ("A tool
-  server asks."; the card "<server> asks", its claims under "It says:"),
+  server asks."; the card "<server> asks", its claims under "It says:",
+  which, once the request is answered, opens what was shown from the kept
+  input, after a reload too),
   at most 4 are open at once, and the operator alone answers it: Allow
   writes `accept`; the operator's Deny `cancel` with the reason `user`, the
   terminal's own line; every refusal the session makes `cancel` with none.

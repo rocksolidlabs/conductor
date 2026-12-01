@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { holdsHidden, markHidden, markWhole } from '../utils/hiddenMarks'
-import { canonical, inputDigest, messageBytes, parseStrict, plainOfTool, plainWords, SESSION_GRANT, sha256Sync, SHORT_INPUT_ROWS, SHORT_ROW_CHARS, shownInput, SKILL_GRANT, summaryLine } from '../utils/permissionInput'
+import { canonical, inputDigest, messageBytes, parseStrict, plainOfTool, plainWords, SERVER_ROWS, SESSION_GRANT, sha256Sync, SHORT_INPUT_ROWS, SHORT_ROW_CHARS, shownInput, SKILL_GRANT, summaryLine } from '../utils/permissionInput'
 import { MAX_PERMISSION_MESSAGE, permissionAnswerValid } from '../utils/protocol'
 import { permissionEnd } from '../utils/transcript'
 
@@ -47,8 +47,9 @@ describe('the permission question', () => {
     expect(shownInput(entryFor('Bash', lines), enc(lines)).whole).toBe(false)
     const wide = JSON.stringify({ command: 'x'.repeat(SHORT_ROW_CHARS * 7 + 1) })
     expect(shownInput(entryFor('Bash', wide), enc(wide)).whole).toBe(false)
-    // Allow once: exact, the whole input drawn (short, or opened), and both its first row and its end seen.
-    expect(src).toContain('const drawn = computed(() => !!input.value && (short.value || opened.value))')
+    // Allow once: exact, the whole input drawn (short, or opened; an answered server's request only once opened, and Allow once is an
+    // open question's), and both its first row and its end seen.
+    expect(src).toContain('const drawn = computed(() => !!input.value && (closedServer.value ? opened.value : short.value || opened.value))')
     expect(src).toContain('const wholeDrawn = computed(() => drawn.value && startSeen.value && endSeen.value)')
     expect(src).toContain('const allowable = computed(() => open.value && props.canAnswer && !!props.entry.tool && !!input.value?.exact && wholeDrawn.value && !sending.value)')
     expect(src).toMatch(/:disabled="!allowable"[^>]*data-permission-allow/)
@@ -255,7 +256,7 @@ describe("a request a tool server passes on, and an answer for the session", () 
     expect(src).toContain("const serverKind = computed(() => props.entry.permissionKind === 'server')")
     expect(src).toMatch(/<h3 v-if="serverKind"[^>]*data-permission-server><MarkedText :pieces="serverName\.pieces" \/> asks<\/h3>/)
     expect(src).toContain("const serverName = computed(() => markHidden(input.value?.rows.find((r) => r.key === 'server')?.text ?? props.entry.server ?? ''))")
-    expect(src).toMatch(/<p v-if="serverKind"[^>]*data-permission-claims>It says:<\/p>/)
+    expect(src).toMatch(/<p v-else-if="serverKind"[^>]*data-permission-claims>It says:<\/p>/)
     expect(src).toContain("const shown = serverKind.value ? SERVER_ROWS.flatMap((k) => all.filter((r) => r.key === k)) : all")
     // Drawn whole as soon as it is read, its hidden characters marked; no message to the agent with a refusal.
     expect(src).toContain('const short = computed(() => !!input.value && (input.value.whole || serverKind.value))')
@@ -265,6 +266,33 @@ describe("a request a tool server passes on, and an answer for the session", () 
     expect(permissionEnd({ state: 'allowed', byName: 'Nate', permissionKind: 'server' })).toBe('Accepted by Nate.')
     expect(permissionEnd({ state: 'denied', byName: 'Nate', permissionKind: 'server' })).toBe('Refused by Nate.')
     expect(permissionEnd({ state: 'withdrawn', why: 'The turn ended before this request was answered.', permissionKind: 'server' })).toBe('The turn ended before this request was answered.')
+  })
+
+  it('anAnsweredRequestOpensWhatWasShown: once answered, its "It says:" line is a control of its own that reads the kept input and draws the tool, the message and the arguments whole, whatever its summary holds', () => {
+    // An answered server's request has no summary line to open from.
+    const { input, entry } = serverEntry({ state: 'allowed', summary: '{"arguments":{"section":"limits"},"message":"Allow the tool?","server":"conductor","tool":"Bash"}' })
+    expect(summaryLine(entry)).toBe('')
+    // Its own control: "It says:" as a button, closed until pressed, independent of the summary line.
+    expect(src).toContain('const closedServer = computed(() => serverKind.value && !open.value)')
+    expect(src).toMatch(
+      /<button v-if="closedServer" type="button"[^>]*:aria-expanded="opened"[^>]*data-permission-claims data-permission-claims-opens @click="toggleClaims\(\)">\s*<UIcon :name="opened \? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"[^>]*\/>It says:\s*<\/button>/,
+    )
+    expect(src).not.toMatch(/v-if="closedServer[^"]*line/)
+    // Pressed, it reads the kept input (once) and opens; pressed again, it closes.
+    expect(src).toMatch(/async function toggleClaims\(\) \{\s*if \(!input\.value\) await load\(\)\s*opened\.value = !opened\.value\s*\}/)
+    // Answered, what was shown is drawn only once opened; open, as soon as it is read.
+    expect(src).toContain('const drawn = computed(() => !!input.value && (closedServer.value ? opened.value : short.value || opened.value))')
+    expect(src).toMatch(/<dl v-if="drawn && input"[^>]*data-permission-whole/)
+    // What it draws: the tool, the message and the arguments whole, in the card's order, under "It says:"; a read that fails says so.
+    const shown = shownInput(entry, enc(input))
+    const rows = SERVER_ROWS.flatMap((k) => shown.rows.filter((r) => r.key === k))
+    expect(rows.map((r) => [r.key, r.text])).toEqual([
+      ['tool', 'Bash'],
+      ['message', 'Allow the tool?'],
+      ['arguments', shown.rows.find((r) => r.key === 'arguments')!.text],
+    ])
+    expect(rows[2]!.text).toContain('limits')
+    expect(src).toMatch(/<p v-if="readError && \(open \|\| opened\)"/)
   })
 
   it('heldToAllowsChecks: Allow for this session is drawn only where the request offers it, and is offered exactly when Allow once is: the input read whole, drawn, seen from its start to its end, its digest computed here equal to the request\'s', () => {
