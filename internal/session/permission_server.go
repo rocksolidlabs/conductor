@@ -71,7 +71,7 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 	}
 	why := ""
 	switch {
-	case r.Kind != PermissionServer || r.Call != "" || r.Cwd != "" || r.OffersSession:
+	case r.Kind != PermissionServer || r.Call != "" || r.Cwd != "" || r.OffersSession || r.DenyStopsTurn:
 		// A sort the session does not know, or one whose fields do not fit
 		// it: no call's request is taken for a server's, nor the reverse.
 		why = NotACallWords
@@ -103,6 +103,7 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 		return
 	}
 	entry.Server, entry.Message = r.Server, r.Message
+	entry.DenyNoMessage = r.DenyNoMessage
 	// The tool as the request claims it, whole: the page's digest is of it.
 	entry.Tool = r.Tool
 	taken := s.takeLocked(p, entry, "", r.Ref, canon, nil, &out)

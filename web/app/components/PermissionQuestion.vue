@@ -52,6 +52,10 @@ const serverKind = computed(() => props.entry.permissionKind === 'server')
 /** What the card says of an input it cannot show exactly, and of one holding characters not shown as typed: a server's is no call. */
 const inexactWords = computed(() => (serverKind.value ? 'Conductor cannot show this request exactly.' : 'Conductor cannot show this call exactly.'))
 const hiddenWords = computed(() => (serverKind.value ? 'This request holds characters that are not shown as typed.' : 'This call holds characters that are not shown as typed.'))
+/** A deny of this request also stops the turn (the driver's own refusal is the one that does): its button says so. */
+const denyStops = computed(() => !serverKind.value && props.entry.denyStopsTurn === true)
+/** A deny reaches the agent with a message: only then is one asked for. What a person types never goes nowhere. */
+const asksMessage = computed(() => !serverKind.value && props.entry.denyNoMessage !== true)
 /** The request offers an answer for the rest of the chat's session, and lists it among its choices. */
 const offersSession = computed(() => !!props.entry.offersSession && (props.entry.choices ?? []).includes('allow_session'))
 const input = ref<ShownInput | null>(null)
@@ -201,10 +205,10 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
   const grants = choice !== 'deny'
   if (grants && (!allowable.value || !input.value)) return
   if (choice === 'allow_session' && !offersSession.value) return
-  if (choice === 'deny' && tooLong.value) return
+  if (choice === 'deny' && asksMessage.value && tooLong.value) return
   sending.value = true
   said.value = ''
-  const words = message.value.trim()
+  const words = asksMessage.value ? message.value.trim() : ''
   try {
     await props.answer({
       question: props.entry.question ?? '',
@@ -294,12 +298,12 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
 
     <template v-if="open">
       <template v-if="canAnswer">
-        <UInput v-if="!serverKind" v-model="message" size="sm" placeholder="Why you deny, for the agent (optional)" aria-label="What the agent is told with a deny" class="w-full" data-permission-message />
-        <p v-if="tooLong" class="text-xs text-muted" data-permission-message-long>The message to the agent is too long: it takes at most 500 bytes.</p>
+        <UInput v-if="asksMessage" v-model="message" size="sm" placeholder="Why you deny, for the agent (optional)" aria-label="What the agent is told with a deny" class="w-full" data-permission-message />
+        <p v-if="asksMessage && tooLong" class="text-xs text-muted" data-permission-message-long>The message to the agent is too long: it takes at most 500 bytes.</p>
         <div class="flex flex-wrap items-center gap-2" data-permission-buttons>
           <!-- Waiting, Allow once has the neutral look of a control that cannot be pressed, never the action's colour dimmed. -->
           <UButton :label="serverKind ? 'Allow' : 'Allow once'" size="sm" :color="allowable ? 'warning' : 'neutral'" :variant="allowable ? 'solid' : 'outline'" :disabled="!allowable" :loading="sending" :data-permission-waiting="!allowable || undefined" data-permission-allow @click="send('allow_once')" />
-          <UButton label="Deny" size="sm" color="neutral" variant="outline" :disabled="sending || tooLong" data-permission-deny @click="send('deny')" />
+          <UButton :label="denyStops ? 'Deny and stop turn' : 'Deny'" size="sm" color="neutral" variant="outline" :disabled="sending || (asksMessage && tooLong)" data-permission-deny @click="send('deny')" />
         </div>
         <!-- The third answer on a row of its own, its line beside it (below it where the row is narrow): Deny stays second. Held to
              exactly what Allow once is held to. -->

@@ -447,3 +447,31 @@ func allEntries(s *session.Local) []session.TranscriptEntry {
 		after = es[len(es)-1].Seq
 	}
 }
+
+// A deny's two facts reach the entry from the driver: a command whose
+// request lists no decline is denied with cancel, which stops the turn
+// (denyStopsTurn); one that lists decline, and a file change, go on;
+// every Codex request's deny carries no message (denyNoMessage), so the
+// card asks for none. A tool server's request says no message too, and
+// never that its deny stops the turn.
+func TestCodexADenysFactsReachTheEntry(t *testing.T) {
+	s, srv := codexSession(t)
+	turn := "turn-test-1"
+	itemEvent(srv, "started", turn, cmdItem("call-1", "make test"))
+	srv.write(cmdApproval(`7`, turn, "call-1", "make test", recordedDecisions, ""))
+	itemEvent(srv, "started", turn, cmdItem("call-2", "ls"))
+	srv.write(cmdApproval(`8`, turn, "call-2", "ls", declineDecisions, ""))
+	itemEvent(srv, "started", turn, changeItem("call-3"))
+	srv.write(changeApproval(`9`, turn, "call-3", ""))
+	srv.write(toolAsk(t, "10", map[string]string{"turnId": `"` + turn + `"`}, nil))
+	es := entriesNow(t, s, "the four requests", func(es []session.TranscriptEntry) bool {
+		_, d := requestOf(es, "codex-req-4")
+		return d
+	})
+	for ref, stops := range map[string]bool{"codex-req-1": true, "codex-req-2": false, "codex-req-3": false, "codex-req-4": false} {
+		r, _ := requestOf(es, ref)
+		if r.DenyStopsTurn != stops || !r.DenyNoMessage {
+			t.Fatalf("%s: denyStopsTurn %v denyNoMessage %v, want %v and true", ref, r.DenyStopsTurn, r.DenyNoMessage, stops)
+		}
+	}
+}

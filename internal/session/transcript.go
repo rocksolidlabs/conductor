@@ -197,10 +197,14 @@ type TranscriptEntry struct {
 	// most MaxRequestMessage) the request's message, both as its input
 	// holds them. OffersSession says the request offers an answer for the
 	// rest of the child's session: its choices then hold allow_session.
+	// DenyStopsTurn says a deny of it also stops the turn; DenyNoMessage
+	// that a deny reaches the agent with no message (the page asks none).
 	PermissionKind string `json:"permissionKind,omitempty"`
 	Server         string `json:"server,omitempty"`
 	Message        string `json:"message,omitempty"`
 	OffersSession  bool   `json:"offersSession,omitempty"`
+	DenyStopsTurn  bool   `json:"denyStopsTurn,omitempty"`
+	DenyNoMessage  bool   `json:"denyNoMessage,omitempty"`
 
 	// A turn: its phase and, at its end, how it ended and what it cost.
 	Phase   string     `json:"phase,omitempty"`

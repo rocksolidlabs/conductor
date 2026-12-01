@@ -9917,6 +9917,16 @@ not), the activity saying `Allowed for this chat: Change a file?` once
 it was. A page that knows no `allowedSession` shows the request closed with
 no line of how. Nothing else offers it.
 
+Two facts of a request's deny, each absent where it does not hold (absent:
+a deny that lets the turn go on and carries its message, as before):
+`denyStopsTurn: true` says the refusal the driver writes for a deny is
+Codex's `cancel` (for a command's request that lists no `decline`), and
+the page's Deny reads `Deny and stop turn`;
+`denyNoMessage: true` says a deny reaches the agent with no message (every
+Codex request), and the page draws no field for one. A tool server's
+request never says `denyStopsTurn`: one that does is denied as not fitting
+its sort.
+
 A call of the agent's own skill tool (Claude Code's `Skill`; Codex and
 the Agent Client Protocol have none) is refused, with no question and no
 entry, the agent told `Folder commands and skills run only from the

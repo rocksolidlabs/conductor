@@ -1491,7 +1491,7 @@ func (c *Codex) toolRequest(id json.RawMessage, key string, line []byte, p map[s
 	c.requests[ref] = &codexRequest{id: bytes.Clone(id), key: key, method: codexElicitation, turn: c.turn, state: reqOpen, gone: make(chan struct{})}
 	c.byKey[key] = ref
 	c.mu.Unlock()
-	e.Permission(session.PermissionRequest{Ref: ref, Kind: session.PermissionServer, Tool: ask.tool, Input: ask.input, Server: ask.server, Message: ask.message})
+	e.Permission(session.PermissionRequest{Ref: ref, Kind: session.PermissionServer, Tool: ask.tool, Input: ask.input, Server: ask.server, Message: ask.message, DenyNoMessage: true})
 }
 
 // serverRequestsLocked is how many of the requests the driver holds a
@@ -1600,7 +1600,11 @@ func (c *Codex) approval(method string, id json.RawMessage, key string, line []b
 	// A file change's request offers an answer for the rest of the child's
 	// session (its decisions' type holds acceptForSession); a command's,
 	// in this version, does not.
-	e.Permission(session.PermissionRequest{Ref: ref, Call: item, Tool: kind, Input: bytes.Clone(step.input), Cwd: cwdOf(kind, p), OffersSession: kind == "fileChange"})
+	// A deny writes the request's refusal alone, with no message; where
+	// that refusal is cancel (the request lists no decline) it stops the
+	// turn.
+	e.Permission(session.PermissionRequest{Ref: ref, Call: item, Tool: kind, Input: bytes.Clone(step.input), Cwd: cwdOf(kind, p), OffersSession: kind == "fileChange",
+		DenyStopsTurn: refusal == "cancel", DenyNoMessage: true})
 	return nil
 }
 

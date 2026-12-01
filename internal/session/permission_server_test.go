@@ -145,6 +145,7 @@ func TestTheServerSortIsMadeInOnePlace(t *testing.T) {
 		mut("with-call", func(r *PermissionRequest) { r.Call = "c1" }),
 		mut("with-cwd", func(r *PermissionRequest) { r.Cwd = "/work" }),
 		mut("offers-session", func(r *PermissionRequest) { r.OffersSession = true }),
+		mut("deny-stops-turn", func(r *PermissionRequest) { r.DenyStopsTurn = true }),
 		mut("unknown-sort", func(r *PermissionRequest) { r.Kind = "tool" }),
 		mut("call-with-server", func(r *PermissionRequest) { r.Kind = PermissionCall; r.Call = "c1" }),
 		mut("call-with-message", func(r *PermissionRequest) { r.Kind = PermissionCall; r.Server = ""; r.Call = "c1" }),
@@ -294,20 +295,21 @@ func TestAllowSessionOnlyWhereOffered(t *testing.T) {
 }
 
 // A permission entry's new fields are bounded and say themselves on the
-// wire: permissionKind, server, message and offersSession, absent on a
-// call's request; allow_session a choice of its own, never allow_once.
+// wire: permissionKind, server, message, offersSession, denyStopsTurn and
+// denyNoMessage, absent where they do not hold (absent: today's deny, which
+// goes on and carries its message); allow_session a choice of its own, never allow_once.
 func TestPermissionEntryKindsAreBounded(t *testing.T) {
-	b, err := json.Marshal(TranscriptEntry{Kind: EntryPermission, PermissionKind: PermissionKindServer, Server: "s", Message: "m", OffersSession: true})
+	b, err := json.Marshal(TranscriptEntry{Kind: EntryPermission, PermissionKind: PermissionKindServer, Server: "s", Message: "m", OffersSession: true, DenyStopsTurn: true, DenyNoMessage: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{`"permissionKind":"server"`, `"server":"s"`, `"message":"m"`, `"offersSession":true`} {
+	for _, k := range []string{`"permissionKind":"server"`, `"server":"s"`, `"message":"m"`, `"offersSession":true`, `"denyStopsTurn":true`, `"denyNoMessage":true`} {
 		if !strings.Contains(string(b), k) {
 			t.Fatalf("%s holds no %s", b, k)
 		}
 	}
 	b, _ = json.Marshal(TranscriptEntry{Kind: EntryPermission, Call: "c1"})
-	for _, k := range []string{"permissionKind", "server", "message", "offersSession"} {
+	for _, k := range []string{"permissionKind", "server", "message", "offersSession", "denyStopsTurn", "denyNoMessage"} {
 		if strings.Contains(string(b), `"`+k+`"`) {
 			t.Fatalf("a call's entry says %s: %s", k, b)
 		}

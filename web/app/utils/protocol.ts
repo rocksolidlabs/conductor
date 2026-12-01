@@ -2247,12 +2247,16 @@ export interface TranscriptEntry {
    * which names no call (`call` empty): `server` is that server's name as the program registered it (at most MAX_REQUEST_SERVER bytes)
    * and `message` its message (at most MAX_REQUEST_MESSAGE), both as its input holds them; its `tool` and its input's `arguments` are the
    * server's claims. `offersSession` says the request offers an answer for the rest of the agent's child's session (`choices` then hold
-   * `allow_session`); its state is `allowedSession` once that answer was written.
+   * `allow_session`); its state is `allowedSession` once that answer was written. `denyStopsTurn` says a deny of it also stops the
+   * agent's turn (its Deny reads "Deny and stop turn"); `denyNoMessage` that a deny reaches the agent with no message, so the card asks
+   * for none. Each absent: a deny that goes on, carrying its message, as before.
    */
   permissionKind?: 'server'
   server?: string
   message?: string
   offersSession?: boolean
+  denyStopsTurn?: boolean
+  denyNoMessage?: boolean
   /** A turn. */
   phase?: 'start' | 'end'
   outcome?: string

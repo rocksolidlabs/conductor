@@ -245,6 +245,13 @@ type PermissionRequest struct {
 	// OffersSession says the request offers an answer for the rest of the
 	// child's session (a file change's, Codex's acceptForSession).
 	OffersSession bool
+	// DenyStopsTurn says the refusal the driver writes for a deny is the
+	// one that stops the agent's turn (Codex's cancel, where the request
+	// lists no decline). DenyNoMessage says a deny reaches the program
+	// with no message: what a person would type for the agent goes
+	// nowhere, so none is asked for.
+	DenyStopsTurn bool
+	DenyNoMessage bool
 }
 
 // Verdict is the session's answer to an in-stream request.

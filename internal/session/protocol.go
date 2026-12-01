@@ -1952,6 +1952,7 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 		entry.OffersSession = true
 		entry.Choices = permissionChoicesOf(true)
 	}
+	entry.DenyStopsTurn, entry.DenyNoMessage = r.DenyStopsTurn, r.DenyNoMessage
 	taken := s.takeLocked(p, entry, call, r.Ref, r.Input, nil, &out)
 	taken.offersSession = r.OffersSession
 	s.mu.Unlock()

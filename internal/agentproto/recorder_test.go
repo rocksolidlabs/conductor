@@ -141,6 +141,12 @@ func (r *recorder) render() string {
 			if e.perm.OffersSession {
 				extra += " offersSession"
 			}
+			if e.perm.DenyStopsTurn {
+				extra += " denyStopsTurn"
+			}
+			if e.perm.DenyNoMessage {
+				extra += " denyNoMessage"
+			}
 			fmt.Fprintf(&b, "permission %s call=%s %s cwd=%q%s input=%s\n", e.ref, e.perm.Call, e.perm.Tool, e.perm.Cwd, extra, compact(e.perm.Input))
 		case "commands":
 			fmt.Fprintf(&b, "commands %d", len(e.cmds))

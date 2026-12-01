@@ -2,10 +2,10 @@ accepted m1
 turn_started
 text msg_000000000000000000000000000000000000000000000001 12 call(s) final=true "I’ll run those two commands separately, in order.\n"
 tool_started exec-019a0000-0000-7000-8000-000000000102 parent="" commandExecution summary="/bin/sh -lc 'sleep 75 > /dev/null 2>&1 &'" input={"command":"/bin/sh -lc 'sleep 75 > /dev/null 2>&1 &'","cwd":"/work"}
-permission codex-req-1 call=exec-019a0000-0000-7000-8000-000000000102 commandExecution cwd="/work" input={"command":"/bin/sh -lc 'sleep 75 > /dev/null 2>&1 &'","cwd":"/work"}
+permission codex-req-1 call=exec-019a0000-0000-7000-8000-000000000102 commandExecution cwd="/work" denyStopsTurn denyNoMessage input={"command":"/bin/sh -lc 'sleep 75 > /dev/null 2>&1 &'","cwd":"/work"}
 tool_ended exec-019a0000-0000-7000-8000-000000000102 ok exit=0 cut=false output=""
 tool_started exec-019a0000-0000-7000-8000-000000000103 parent="" commandExecution summary="/bin/sh -lc 'sleep 30'" input={"command":"/bin/sh -lc 'sleep 30'","cwd":"/work"}
-permission codex-req-2 call=exec-019a0000-0000-7000-8000-000000000103 commandExecution cwd="/work" input={"command":"/bin/sh -lc 'sleep 30'","cwd":"/work"}
+permission codex-req-2 call=exec-019a0000-0000-7000-8000-000000000103 commandExecution cwd="/work" denyStopsTurn denyNoMessage input={"command":"/bin/sh -lc 'sleep 30'","cwd":"/work"}
 turn_ended interrupted in=363553 out=5258 cost=0.00000000
 --- written
 {"id":4,"result":{"decision":"accept"}}

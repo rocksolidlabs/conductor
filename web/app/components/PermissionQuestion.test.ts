@@ -221,8 +221,8 @@ describe('the permission question', () => {
     expect(permissionAnswerValid({ question: 'q1', call: 'c', sha256: '0'.repeat(64), choice: 'deny', message: fits })).toBe(true)
     expect(src).toContain('const tooLong = computed(() => messageBytes(message.value.trim()) > MAX_PERMISSION_MESSAGE)')
     expect(src).not.toContain(':maxlength=')
-    expect(src).toMatch(/<p v-if="tooLong"[^>]*>The message to the agent is too long: it takes at most 500 bytes\.<\/p>/)
-    expect(src).toMatch(/:disabled="sending \|\| tooLong" data-permission-deny/)
+    expect(src).toMatch(/<p v-if="asksMessage && tooLong"[^>]*>The message to the agent is too long: it takes at most 500 bytes\.<\/p>/)
+    expect(src).toMatch(/:disabled="sending \|\| \(asksMessage && tooLong\)" data-permission-deny/)
     // A refusal is said in plain words, never the transport's.
     expect(src).toContain("invalid: 'The message to the agent is too long.'")
     expect(src).not.toContain('(e as Error).message')
@@ -266,7 +266,7 @@ describe("a request a tool server passes on, and an answer for the session", () 
     // Drawn whole as soon as it is read, its hidden characters marked; no message to the agent with a refusal.
     expect(src).toContain('const short = computed(() => !!input.value && (input.value.whole || serverKind.value))')
     expect(src).toContain('serverName.value.hidden')
-    expect(src).toMatch(/<UInput v-if="!serverKind"/)
+    expect(src).toMatch(/<UInput v-if="asksMessage"/)
     // Its end lines: accepted or refused, never "allowed once".
     expect(permissionEnd({ state: 'allowed', byName: 'Nate', permissionKind: 'server' })).toBe('Allowed by Nate.')
     expect(permissionEnd({ state: 'denied', byName: 'Nate', permissionKind: 'server' })).toBe('Denied by Nate.')
@@ -303,6 +303,19 @@ describe("a request a tool server passes on, and an answer for the session", () 
     expect(src).toMatch(/<p v-if="readError && \(open \|\| opened\)"/)
   })
 
+  it('saysWhatADenyDoes: a deny that also stops the turn says so on its button; where a deny carries no message the field is not drawn, and nothing typed is sent', () => {
+    expect(src).toContain("const denyStops = computed(() => !serverKind.value && props.entry.denyStopsTurn === true)")
+    expect(src).toContain("const asksMessage = computed(() => !serverKind.value && props.entry.denyNoMessage !== true)")
+    // The field, its bound's line and the bound's hold on Deny exist only where a message goes with the deny.
+    expect(src.match(/<UInput /g)).toHaveLength(1)
+    expect(src).toMatch(/<UInput v-if="asksMessage" v-model="message"[^>]*data-permission-message \/>/)
+    expect(src).toMatch(/<p v-if="asksMessage && tooLong"[^>]*data-permission-message-long>/)
+    expect(src).toContain(":disabled=\"sending || (asksMessage && tooLong)\"")
+    expect(src).toContain("const words = asksMessage.value ? message.value.trim() : ''")
+    expect(src).toContain("...(choice === 'deny' && words ? { message: words } : {}),")
+    expect(src).toContain(":label=\"denyStops ? 'Deny and stop turn' : 'Deny'\"")
+  })
+
   it('saysTheFolderOnce: a command whose input holds the same folder as its request draws no folder row, and counts none; a different one keeps both', () => {
     const cmd = '{"command":"npm run migrate","cwd":"/work/shop-api"}'
     const same = shownInput({ ...entryFor('commandExecution', cmd), cwd: '/work/shop-api' }, enc(cmd))
@@ -322,7 +335,7 @@ describe("a request a tool server passes on, and an answer for the session", () 
     expect(src).toMatch(/<UButton label="Allow for this chat" size="sm" color="neutral" variant="outline" :disabled="!allowable"[^>]*data-permission-allow-session @click="send\('allow_session'\)"/)
     // Allow once and Deny stand where they stand on every card; the third answer is on a row of its own after them, its line beside
     // it (below where the row is narrow).
-    expect(src).toMatch(/<div class="flex flex-wrap items-center gap-2" data-permission-buttons>\s*<!--[^]*?-->\s*<UButton [^>]*data-permission-allow @click="send\('allow_once'\)" \/>\s*<UButton label="Deny"[^>]*data-permission-deny[^>]*\/>\s*<\/div>\s*<!--[^]*?-->\s*<div v-if="offersSession"[^>]*data-permission-session-row>\s*<UButton label="Allow for this chat"/)
+    expect(src).toMatch(/<div class="flex flex-wrap items-center gap-2" data-permission-buttons>\s*<!--[^]*?-->\s*<UButton [^>]*data-permission-allow @click="send\('allow_once'\)" \/>\s*<UButton :label="denyStops \? 'Deny and stop turn' : 'Deny'"[^>]*data-permission-deny[^>]*\/>\s*<\/div>\s*<!--[^]*?-->\s*<div v-if="offersSession"[^>]*data-permission-session-row>\s*<UButton label="Allow for this chat"/)
     // Before the input has loaded, before a long change is opened, with a digest that does not match, after a withdrawal: allowable
     // is false, and send returns before anything is sent.
     expect(src).toContain('const allowable = computed(() => open.value && props.canAnswer && !!props.entry.tool && !!input.value?.exact && wholeDrawn.value && !sending.value)')
