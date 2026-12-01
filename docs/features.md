@@ -1057,7 +1057,9 @@ a flag, or its session's start holds one beside its one `--session-id`.
   server can answer." No reply bar repeats the question beside the chat, and
   the sidebar's row says "Answer it in the chat."
 - **Links.** A view link and a control link see the chat on the join page; a
-  control link may write and press Stop; no link answers a permission question
+  control link may write and press Stop (on a Codex chat it is told, in the
+  box's place, that only the person who runs the server, signed in to it
+  directly, can message it); no link answers a permission question
   or moves a session. The Share dialog says, for a chat: "People with this link
   can read the whole chat, including what its tools read and printed."
 - **People.** The people's chat and who is here are one rail item, **People**

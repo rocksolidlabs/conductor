@@ -301,8 +301,8 @@ func (s *Local) beginMoveLocked() { s.moveDone = make(chan struct{}) }
 // wayFrameLocked is the way message as the session stands, expands its
 // word to the operator's own chat connection (Way.Expands). The caller
 // holds s.mu.
-func (s *Local) wayFrameLocked(why string, expands bool) []byte {
-	m := proto.Way{Way: s.wayLocked(), Noted: s.noted, Expands: expands}
+func (s *Local) wayFrameLocked(why string, expands, noMessage bool) []byte {
+	m := proto.Way{Way: s.wayLocked(), Noted: s.noted, Expands: expands, NoMessage: noMessage}
 	if p := s.way.Load(); p != nil {
 		m.Protocol = p.name
 	}
@@ -332,25 +332,34 @@ func (s *Local) standingChangedLocked() { s.sendWayLocked("") }
 // alone that its typed line goes for the agent to expand (Way.Expands,
 // I19): said again after a move, so its page never stands in with a word
 // of its own; on a chat, that connection is sent the agent's commands
-// after it. The caller holds s.mu.
+// after it. On a chat whose driver takes the operator's own lines alone,
+// every other connection is told its lines cannot reach it (Way.NoMessage,
+// by refusesAsNotOwnLocked). The caller holds s.mu.
 func (s *Local) sendWayLocked(why string) {
-	plain := s.wayFrameLocked(why, false)
+	plain := s.wayFrameLocked(why, false, false)
 	p := s.way.Load()
 	if p == nil {
 		s.hub.Broadcast(plain)
 		return
 	}
-	own := s.wayFrameLocked(why, p.verbatim)
+	own := s.wayFrameLocked(why, p.verbatim, false)
+	var refused []byte
+	if p.operatorOnly {
+		refused = s.wayFrameLocked(why, false, true)
+	}
 	// The agent's own commands follow the way to a chat, to the operator's
 	// own chat connection alone (commands.go).
 	commands := s.commandsFrameLocked(p)
 	s.hub.Each(func(sub *Subscription) {
-		if s.operatorChatLocked(sub) {
+		switch {
+		case s.operatorChatLocked(sub):
 			sub.send(own)
 			if commands != nil {
 				sub.send(commands)
 			}
-		} else {
+		case s.refusesAsNotOwnLocked(p, sub, false):
+			sub.send(refused)
+		default:
 			sub.send(plain)
 		}
 	})

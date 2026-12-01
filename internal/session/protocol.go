@@ -790,6 +790,17 @@ func ProtocolLine(text string) string {
 	}, text))
 }
 
+// refusesAsNotOwnLocked says the chat p refuses a line as not the
+// operator's own (ErrOperatorOnly): on a driver that takes the operator's
+// own chat connection's lines alone, a line relayed for someone (relayed)
+// and every line of a connection that is not the operator's own chat
+// connection (operatorChatLocked). Submit refuses by it, and a viewer is
+// told by it that its lines cannot reach the chat (Welcome.NoMessage,
+// Way.NoMessage): one rule for both. The caller holds s.mu.
+func (s *Local) refusesAsNotOwnLocked(p *protocolWay, by *Subscription, relayed bool) bool {
+	return p.operatorOnly && (relayed || !s.operatorChatLocked(by))
+}
+
 // takesOperatorOnly says the driver d takes the operator's own chat
 // connection's lines alone: its word, where it says one (Codex's); every
 // other driver takes lines as before.
@@ -828,7 +839,7 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 		s.mu.Unlock()
 		return res, ErrMoving
 	}
-	if p.operatorOnly && (sub.From != nil || !s.operatorChatLocked(sub.By)) {
+	if s.refusesAsNotOwnLocked(p, sub.By, sub.From != nil) {
 		// A driver that takes the operator's own lines alone: a link's
 		// viewer's, a relayed one, a run's, a quiet connection's, a peer's
 		// over the host link and every line Conductor writes itself are

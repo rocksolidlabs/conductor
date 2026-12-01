@@ -3335,6 +3335,9 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 		// Only the operator's own chat connection's line goes for the
 		// agent to expand (I19), on a driver that has a mark.
 		welcome.Expands = chat.verbatim && s.operatorChatLocked(sub)
+		// A connection whose typed lines Submit refuses as not the
+		// operator's own is told so, so that its page draws no box.
+		welcome.NoMessage = s.refusesAsNotOwnLocked(chat, sub, false)
 	}
 	// A move noted during a turn (move.go): another window or a reload
 	// shows it too.

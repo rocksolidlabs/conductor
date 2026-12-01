@@ -24,6 +24,9 @@ type FakeProtocol struct {
 	// IsVerbatim what Verbatim does.
 	ProtocolName string
 	IsVerbatim   bool
+	// IsOperatorOnly is what OperatorOnly answers: a driver that takes the
+	// operator's own chat connection's lines alone, as Codex's does.
+	IsOperatorOnly bool
 	// BeginErr is what Begin answers, InterruptErr what Interrupt does
 	// (session.ErrNoInterrupt: an agent that offers none), SendErr what
 	// Send does (the message recorded all the same).
@@ -190,6 +193,9 @@ func (f *FakeProtocol) Name() string {
 
 // Verbatim is IsVerbatim.
 func (f *FakeProtocol) Verbatim() bool { return f.IsVerbatim }
+
+// OperatorOnly is IsOperatorOnly.
+func (f *FakeProtocol) OperatorOnly() bool { return f.IsOperatorOnly }
 
 // Begin answers BeginErr.
 func (f *FakeProtocol) Begin(ctx context.Context) error {

@@ -69,3 +69,33 @@ func TestWayMessageBounds(t *testing.T) {
 		t.Fatalf("a welcome with a move noted: %s", b)
 	}
 }
+
+// A connection whose lines cannot reach the chat is told so by the
+// welcome's and the way message's noMessage: absent unless set, said on a
+// protocol way alone and never beside expand (a way message that would
+// say it elsewhere is refused, never sent).
+func TestNoMessageIsSaidOnAChatAlone(t *testing.T) {
+	w, _ := json.Marshal(Welcome{T: CtlWelcome, Way: WayProtocol})
+	if strings.Contains(string(w), "noMessage") {
+		t.Fatalf("a welcome without it: %s", w)
+	}
+	w, _ = json.Marshal(Welcome{T: CtlWelcome, Way: WayProtocol, NoMessage: true})
+	if !strings.HasSuffix(string(w), `,"noMessage":true}`) {
+		t.Fatalf("a welcome with it: %s", w)
+	}
+	way, err := EncodeWay(Way{Way: WayProtocol, Protocol: "codex-app-server", NoMessage: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := Decode(way); string(f.Payload) != `{"t":"way","way":"protocol","protocol":"codex-app-server","noMessage":true}` {
+		t.Fatalf("a way message with it: %s", f.Payload)
+	}
+	for _, m := range []Way{
+		{Way: WayTerminal, NoMessage: true},
+		{Way: WayProtocol, NoMessage: true, Expands: true},
+	} {
+		if _, err := EncodeWay(m); err == nil {
+			t.Fatalf("%+v was encoded", m)
+		}
+	}
+}

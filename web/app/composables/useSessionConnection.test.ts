@@ -130,6 +130,42 @@ describe('useSessionConnection, the server\'s word on expand (UX3 R10)', () => {
   })
 })
 
+describe("useSessionConnection, the server's word that this connection cannot message the chat", () => {
+  it("noMessageIsTheServersWordAlone: a chat's welcome says it, each way message says it again or withdraws it, a new connection starts without it", async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    expect(conn.noMessage.value).toBe(false)
+    made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', noMessage: true } as unknown as Welcome)
+    expect(conn.noMessage.value).toBe(true)
+    // A move to the terminal withdraws it; one back to the chat says it again.
+    made[0]!.owner.control({ t: 'way', way: 'terminal' } as unknown as ControlMessage)
+    expect(conn.noMessage.value).toBe(false)
+    made[0]!.owner.control({ t: 'way', way: 'protocol', noMessage: true } as unknown as ControlMessage)
+    expect(conn.noMessage.value).toBe(true)
+    // A way message where it does not belong is not acted on.
+    made[0]!.owner.control({ t: 'way', way: 'terminal', noMessage: true } as unknown as ControlMessage)
+    expect([conn.way.value, conn.noMessage.value]).toEqual(['protocol', true])
+    made[0]!.owner.control({ t: 'way', way: 'protocol' } as unknown as ControlMessage)
+    expect(conn.noMessage.value).toBe(false)
+    // A connection made again remembers nothing; a welcome of a session in its terminal, or with expand, does not say it.
+    made[0]!.owner.control({ t: 'way', way: 'protocol', noMessage: true } as unknown as ControlMessage)
+    await conn.connect({ cols: 80, rows: 24 })
+    expect(conn.noMessage.value).toBe(false)
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, noMessage: true } as unknown as Welcome)
+    expect(conn.noMessage.value).toBe(false)
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', expand: true, noMessage: true } as unknown as Welcome)
+    expect(conn.noMessage.value).toBe(false)
+    // A frame of the connection before is not this one's word.
+    made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', noMessage: true } as unknown as Welcome)
+    expect(conn.noMessage.value).toBe(false)
+  })
+})
+
 describe("useSessionConnection, the agent's commands (UX3 R11)", () => {
   it('keepsTheServersListAlone: a higher rev replaces it, an empty one means none, a welcome and a move to the terminal clear it', async () => {
     const made: ReturnType<typeof fakeTransport>[] = []

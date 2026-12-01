@@ -1,5 +1,5 @@
 import { dayPage, expect, test, type Session } from './fixtures'
-import { budget, firstTurn, LONG_MS, openSession, readStub, say, STEP_MS, turnWith } from './chat-fixtures'
+import { budget, firstTurn, joined, LONG_MS, openSession, readStub, say, STEP_MS, turnWith } from './chat-fixtures'
 import { ownServer, type OwnServer } from './own-server'
 
 // A Codex session as a chat (docs/plans/chat-or-terminal.md, row 10), on a server of the spec's own: a copy of the Codex stub with its
@@ -87,6 +87,21 @@ test('a Codex session runs as a chat: its box says what a / may do, a message is
     await expect(turnWith(page, 'stub chat: hello codex')).toHaveAttribute('data-turn-outcome', 'done', { timeout: LONG_MS })
     expect(readStub(own, thread, 'txt').split('\n').filter((l) => l === 'chat: hello codex')).toHaveLength(1)
 
+    // A control link's viewer is told before it types that only the operator can message this chat: no box and no Send, the
+    // sentence in their place, the transcript as it is. The operator's own window keeps its box.
+    budget(2 * LONG_MS)
+    const { ctx, g } = await joined(browser, own, s.id, 'control')
+    try {
+      const guest = g.locator('[data-chat-view]')
+      await expect(guest.locator('[data-chat-no-message]')).toHaveText('Only the person who runs this server, signed in to it directly, can message a Codex chat.', { timeout: LONG_MS })
+      await expect(guest.locator('[data-chat-box] textarea')).toHaveCount(0)
+      await expect(guest.locator('[data-chat-send]')).toHaveCount(0)
+      await expect(turnWith(g, 'stub chat: hello codex')).toBeVisible()
+    } finally {
+      await ctx.close()
+    }
+    await expect(box).toBeVisible()
+
     // An approval: the session's question, in plain words with Codex's tool; Allow once reaches the app server as accept.
     await say(page, 'ask command')
     budget(6 * STEP_MS + 3 * LONG_MS)
@@ -136,7 +151,8 @@ test("a Codex chat's request a tool server passes on is the operator's to allow 
       await expect(open.locator('[data-permission-server]')).toHaveText('Tool server stub-tools asks')
       await expect(open.locator('[data-permission-claims]')).toHaveText('It says:')
       await expect(open.locator('[data-permission-whole]')).toContainText('lookup')
-      await expect(open.locator('[data-permission-whole]')).toContainText('kelp')
+      // The arguments, an object, drawn member by member in a box of their own.
+      await expect(open.locator('[data-permission-whole] [data-permission-object] [data-permission-text]')).toHaveText('kelp')
       await expect(open.locator('[data-permission-message]')).toHaveCount(0)
       await expect(open.locator('[data-permission-allow-session]')).toHaveCount(0)
       await open.locator(choice === 'allow' ? '[data-permission-allow]' : '[data-permission-deny]').click()
@@ -162,6 +178,11 @@ test("a Codex chat's request a tool server passes on is the operator's to allow 
     budget(3 * STEP_MS + 2 * LONG_MS)
     await expect(open).toBeVisible({ timeout: LONG_MS })
     await expect(open.locator('[data-permission-session-grant]')).toBeVisible()
+    // The change drawn file by file: its place, its path, its kind and its diff each in a block of its own.
+    if (await open.locator('[data-permission-line-opens]').count()) await open.locator('[data-permission-line-opens]').click()
+    await expect(open.locator('[data-permission-item]')).toHaveCount(1)
+    await expect(open.locator('[data-permission-place]')).toHaveText('1 of 1')
+    await expect(open.locator('[data-permission-item] [data-permission-text="text"]').filter({ hasText: /notes\.txt$/ })).toHaveCount(1)
     // Allow once and Deny where they stand on every card; the third answer on a row of its own after them; no message field.
     await expect(open.locator('[data-permission-buttons] button')).toHaveText(['Allow once', 'Deny'])
     await expect(open.locator('[data-permission-session-row] [data-permission-allow-session]')).toHaveText('Allow for this chat')

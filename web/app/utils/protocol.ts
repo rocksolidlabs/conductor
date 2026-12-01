@@ -584,7 +584,16 @@ export interface Welcome {
   permissionAnswer?: boolean
   /** The owner sends this connection's `submit` with `expand` for the agent to expand (I19): the operator's own chat connection alone, on a chat whose agent has an as-written mark. After a move, the `way` message says it again. */
   expand?: boolean
+  /**
+   * This connection's lines cannot reach this chat (a Codex chat takes the operator's own chat connection's alone): its box is not
+   * drawn, OPERATOR_ONLY_LINE in its place. Only with `way: "protocol"`, never with `expand`; absent means it may write, as from an
+   * older owner. After a move, the `way` message says it again.
+   */
+  noMessage?: boolean
 }
+
+/** Where a connection's lines cannot reach a chat (the welcome's and the `way` message's `noMessage`), in place of its box. */
+export const OPERATOR_ONLY_LINE = "Only the person who runs this server, signed in to it directly, can message a Codex chat."
 
 export type ControlMessage =
   | Welcome
@@ -2170,6 +2179,8 @@ export interface WayMessage {
   why?: string
   /** The welcome's `expand`, said again to the operator's own chat connection alone while the session is a chat (I19). */
   expand?: boolean
+  /** The welcome's `noMessage`, said again to each connection whose lines cannot reach the chat: only on a `protocol` way, never with `expand`. */
+  noMessage?: boolean
 }
 
 /** The way message's bounds, in bytes (proto.MaxWayProtocol, proto.MaxWayWhy); the move's body (the route's). */
@@ -2182,7 +2193,7 @@ export const ERR_MOVING = 'moving'
 export const ERR_MOVE_REFUSED = 'move_refused'
 
 /** Whether m is a way message within its bounds: what a client acts on. */
-export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; noted?: unknown; why?: unknown; expand?: unknown }): m is WayMessage {
+export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; noted?: unknown; why?: unknown; expand?: unknown; noMessage?: unknown }): m is WayMessage {
   const ways = ['terminal', 'protocol']
   const bytes = (v: unknown) => new TextEncoder().encode(String(v)).length
   return (
@@ -2191,7 +2202,10 @@ export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; no
     (m.noted === undefined || ways.includes(m.noted as string)) &&
     (m.protocol === undefined || (typeof m.protocol === 'string' && bytes(m.protocol) <= MAX_WAY_PROTOCOL)) &&
     (m.why === undefined || (typeof m.why === 'string' && bytes(m.why) <= MAX_WAY_WHY)) &&
-    (m.expand === undefined || typeof m.expand === 'boolean')
+    (m.expand === undefined || typeof m.expand === 'boolean') &&
+    // A connection that cannot write is told so on a chat alone, and is never one whose line may be expanded.
+    (m.noMessage === undefined || typeof m.noMessage === 'boolean') &&
+    !(m.noMessage === true && (m.way !== 'protocol' || m.expand === true))
   )
 }
 

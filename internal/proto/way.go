@@ -64,6 +64,11 @@ type Way struct {
 	// whose driver has a mark, so a page never stands in with a word of
 	// its own after a move.
 	Expands bool `json:"expand,omitempty"`
+	// NoMessage is the welcome's noMessage said again (Welcome.NoMessage):
+	// sent, while the session is a chat whose driver takes the operator's
+	// own chat connection's lines alone, to every connection but that one.
+	// Only on a protocol way, never beside Expands.
+	NoMessage bool `json:"noMessage,omitempty"`
 }
 
 // ValidWay reports whether w is a way a session runs: "terminal" or
@@ -73,9 +78,13 @@ func ValidWay(w string) bool { return w == WayTerminal || w == WayProtocol }
 // Valid reports whether m is within its bounds: its way one of the two, its
 // noted move one of them or none, its protocol at most MaxWayProtocol bytes
 // and its words at most MaxWayWhy, each valid UTF-8 with no control
-// character.
+// character, and NoMessage only on a protocol way and never beside
+// Expands.
 func (m Way) Valid() bool {
 	if m.T != CtlWay || !ValidWay(m.Way) || (m.Noted != "" && !ValidWay(m.Noted)) {
+		return false
+	}
+	if m.NoMessage && (m.Way != WayProtocol || m.Expands) {
 		return false
 	}
 	if len(m.Protocol) > MaxWayProtocol || !printable(m.Protocol) {

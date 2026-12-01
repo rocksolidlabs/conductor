@@ -546,6 +546,14 @@ type Welcome struct {
 	// to every other, and from an older owner). After a move on an open
 	// connection the way message says it again (Way.Expands).
 	Expands bool `json:"expand,omitempty"`
+	// NoMessage says this connection's lines cannot reach the chat: a
+	// chat's welcome, on a chat whose driver takes the operator's own chat
+	// connection's lines alone (a Codex chat's), to every connection but
+	// that one, so that its page draws no box to type into (absent to that
+	// connection, on every other chat, and from an older owner, whose
+	// page draws the box). Never beside Expands. After a move on an open
+	// connection the way message says it again (Way.NoMessage).
+	NoMessage bool `json:"noMessage,omitempty"`
 }
 
 // ICEServer is the WebRTC ICE server description sent to clients.
