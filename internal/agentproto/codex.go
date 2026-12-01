@@ -149,9 +149,11 @@ const (
 // turn/start and turn/interrupt, and its answers to the server's requests.
 // The resume states nothing but the thread: the conversation runs under
 // what it holds, as its terminal does, and its answer is checked before
-// anything of it reaches the session. Two requests are answered through the
-// session's permission question, each bound to the item of the open turn it
-// names: a command's approval and a file change's. Every other request is
+// anything of it reaches the session. Three requests are answered through
+// the session's permission question: a command's approval and a file
+// change's, each bound to the item of the open turn it names, and a tool's
+// approval the program passes on from a tool server, which names no call
+// and is put to the person as that server's request. Every other request is
 // declined, or, where the program lists no refusal, the turn is stopped. It
 // never reads, passes or keeps a credential: the child runs on the sign-in
 // its program already has, and it names itself conductor.
@@ -239,6 +241,9 @@ type codexRequest struct {
 	// lists it, else cancel.
 	refusal string
 }
+
+// codexElicitation is the method of a request a tool server passes on.
+const codexElicitation = "mcpServer/elicitation/request"
 
 // codexRead is the state of the stream as Read follows it.
 type codexRead struct {
@@ -582,15 +587,20 @@ func (c *Codex) Reply(_ context.Context, ref string, v session.Verdict) error {
 		// request.
 		return ErrNoRequest
 	}
+	result, ok := codexResult(r, v)
+	if !ok {
+		// A verdict this request does not take (an answer for the session
+		// where none is offered): nothing is written.
+		c.dropLocked(ref, r)
+		c.mu.Unlock()
+		return ErrNoRequest
+	}
 	r.state = reqWriting
-	decision := r.refusal
-	if v.Allow && !v.Cancel {
-		decision = "accept"
-	} else {
+	if !(v.Allow && !v.Cancel) && r.item != "" {
 		c.refused[r.item] = true
 	}
 	c.mu.Unlock()
-	b, err := encodeLine(map[string]any{"id": r.id, "result": map[string]any{"decision": decision}})
+	b, err := encodeLine(map[string]any{"id": r.id, "result": result})
 	if err == nil {
 		err = c.writeLocked(b)
 	}
@@ -598,6 +608,37 @@ func (c *Codex) Reply(_ context.Context, ref string, v session.Verdict) error {
 	c.dropLocked(ref, r)
 	c.mu.Unlock()
 	return err
+}
+
+// codexResult is the line's result a verdict writes for r, false for a
+// verdict r does not take. A tool server's request: an allow accepts; the
+// person's refusal cancels with the terminal's own reason; any other
+// refusal (a close the session made) cancels with none; an answer for the
+// session is never written. A command's or a file change's: an allow
+// accepts; an answer for the session writes acceptForSession for a file
+// change alone; a refusal writes the one the request lists.
+func codexResult(r *codexRequest, v session.Verdict) (map[string]any, bool) {
+	allow := v.Allow && !v.Cancel
+	if r.method == codexElicitation {
+		switch {
+		case v.ForSession:
+			return nil, false
+		case allow:
+			return map[string]any{"action": "accept", "content": nil, "_meta": nil}, true
+		case v.ByPerson && !v.Cancel:
+			return map[string]any{"action": "cancel", "content": nil, "_meta": map[string]any{"codex_approval_cancellation_reason": "user"}}, true
+		}
+		return map[string]any{"action": "cancel", "content": nil, "_meta": nil}, true
+	}
+	switch {
+	case v.ForSession && allow && r.method == "item/fileChange/requestApproval":
+		return map[string]any{"decision": "acceptForSession"}, true
+	case v.ForSession:
+		return nil, false
+	case allow:
+		return map[string]any{"decision": "accept"}, true
+	}
+	return map[string]any{"decision": r.refusal}, true
 }
 
 // dropLocked lets the request ref go. The caller holds c.mu.
@@ -1353,15 +1394,41 @@ func (c *Codex) serverRequest(method string, id json.RawMessage, line []byte, p 
 	switch method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 		return c.approval(method, id, key, line, p, e)
-	case "mcpServer/elicitation/request":
-		_ = c.writeJSON(map[string]any{"id": id, "result": map[string]any{"action": "decline", "content": nil, "_meta": nil}})
-		e.Notice(NoticeDeclined, CodexDeclinedWords)
+	case codexElicitation:
+		c.toolRequest(id, key, line, p, e)
 	case "item/tool/requestUserInput", "item/permissions/requestApproval":
 		return c.stopFor(p, e)
 	default:
 		c.refuse(id)
 	}
 	return nil
+}
+
+// toolRequest takes a request the program passes on from a tool server: a
+// tool's approval asking for nothing, every key of it as the table reads it
+// (readServerRequest), naming the chat's thread and the open turn. It is
+// handed to the session as a request of its own sort, which names no call
+// (session.PermissionServer): the server's name as the program registered
+// it, the server's message and claimed tool and arguments, in one
+// canonical object. Any other elicitation, and one past the driver's
+// requests' bound, is declined at once with the notice.
+func (c *Codex) toolRequest(id json.RawMessage, key string, line []byte, p map[string]json.RawMessage, e session.ProtocolEvents) {
+	ask, ok := readServerRequest(line, get(object(line), "params"))
+	c.mu.Lock()
+	full := len(c.requests) >= maxCodexRequests
+	c.mu.Unlock()
+	if !ok || full || !c.ofThread(p) || !c.ofTurn(p) {
+		_ = c.writeJSON(map[string]any{"id": id, "result": map[string]any{"action": "decline", "content": nil, "_meta": nil}})
+		e.Notice(NoticeDeclined, CodexDeclinedWords)
+		return
+	}
+	c.mu.Lock()
+	c.reqSeq++
+	ref := "codex-req-" + strconv.Itoa(c.reqSeq)
+	c.requests[ref] = &codexRequest{id: bytes.Clone(id), key: key, method: codexElicitation, turn: c.turn, state: reqOpen}
+	c.byKey[key] = ref
+	c.mu.Unlock()
+	e.Permission(session.PermissionRequest{Ref: ref, Kind: session.PermissionServer, Tool: ask.tool, Input: ask.input, Server: ask.server, Message: ask.message})
 }
 
 // stopFor stops the open turn for a request of it that no response a chat
@@ -1455,7 +1522,10 @@ func (c *Codex) approval(method string, id json.RawMessage, key string, line []b
 	c.requests[ref] = &codexRequest{id: bytes.Clone(id), key: key, method: method, turn: c.turn, item: item, state: reqOpen, refusal: refusal}
 	c.byKey[key] = ref
 	c.mu.Unlock()
-	e.Permission(session.PermissionRequest{Ref: ref, Call: item, Tool: kind, Input: bytes.Clone(step.input), Cwd: cwdOf(kind, p)})
+	// A file change's request offers an answer for the rest of the child's
+	// session (its decisions' type holds acceptForSession); a command's,
+	// in this version, does not.
+	e.Permission(session.PermissionRequest{Ref: ref, Call: item, Tool: kind, Input: bytes.Clone(step.input), Cwd: cwdOf(kind, p), OffersSession: kind == "fileChange"})
 	return nil
 }
 

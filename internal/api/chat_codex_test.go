@@ -478,3 +478,79 @@ func TestCodexTerminalTakesItsConversationUpBare(t *testing.T) {
 		t.Fatalf("argv %q does not end with Conductor's MCP server %q", argv, mcp)
 	}
 }
+
+// Through the stub program: a request a tool server passes on is the
+// session's question of its own sort (no call, the server's name, the
+// claimed tool, its one object), and the operator's Allow reaches the
+// program as accept; the operator's Deny as cancel with the person's own
+// reason. A file change's request offers an answer for the session, and
+// the operator's reaches the program as acceptForSession.
+func TestCodexChatPassesOnAToolServersRequest(t *testing.T) {
+	c, kept := newCodexChatEnv(t, nil, nil)
+	l := c.launchCodex(t)
+	if err := c.enter(t, l); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := l.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: "Ada", Owner: true, ViewerSocket: true}, quietSink{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openEntry := func(n int) session.TranscriptEntry {
+		var r session.TranscriptEntry
+		entriesWhen(t, l, "an open request", func(es []session.TranscriptEntry) bool {
+			seen := 0
+			for _, e := range es {
+				if e.Kind == session.EntryPermission {
+					seen++
+					if seen == n && e.State == session.PermissionOpen {
+						r = e
+						return true
+					}
+				}
+			}
+			return false
+		})
+		return r
+	}
+	stub := func(file, want string) {
+		waitUntil(t, "the stub told "+file, func() bool {
+			b, _ := os.ReadFile(filepath.Join(kept, codexThread+"."+file))
+			return strings.HasSuffix(strings.TrimSpace(string(b)), want)
+		})
+	}
+	for i, c := range []struct {
+		say, choice, file, want string
+	}{
+		{"ask server", proto.PermissionAllowOnce, "allowed", " accept"},
+		{"ask server", proto.PermissionDeny, "denied", " cancel user"},
+		{"ask edit", proto.PermissionAllowSession, "allowed", " acceptForSession"},
+	} {
+		if _, err := l.Submit(context.Background(), session.Submission{Text: c.say, By: sub}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
+			t.Fatal(err)
+		}
+		r := openEntry(i + 1)
+		if c.say == "ask server" {
+			if r.PermissionKind != session.PermissionKindServer || r.Call != "" || r.Server != "stub-tools" || r.Tool != "lookup" || r.Plain != "server" || r.OffersSession {
+				t.Fatalf("the request's entry %+v", r)
+			}
+			if att := l.Info().Attention; att.Message != session.ServerAsksWords {
+				t.Fatalf("the attention %+v", att)
+			}
+		} else if !r.OffersSession || r.Tool != "fileChange" {
+			t.Fatalf("the change's entry %+v", r)
+		}
+		if err := l.AnswerPermission(context.Background(), sub, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: r.Question, Call: r.Call, Sha256: r.InputSha256, Choice: c.choice}); err != nil {
+			t.Fatal(err)
+		}
+		stub(c.file, c.want)
+		entriesWhen(t, l, "the turn's end", func(es []session.TranscriptEntry) bool {
+			n := 0
+			for _, e := range es {
+				if e.Kind == session.EntryTurn && e.Phase == "end" {
+					n++
+				}
+			}
+			return n >= i+1
+		})
+	}
+}

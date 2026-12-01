@@ -134,7 +134,14 @@ func (r *recorder) render() string {
 		case "turn_started":
 			b.WriteString("turn_started\n")
 		case "permission":
-			fmt.Fprintf(&b, "permission %s call=%s %s cwd=%q input=%s\n", e.ref, e.perm.Call, e.perm.Tool, e.perm.Cwd, compact(e.perm.Input))
+			extra := ""
+			if e.perm.Kind != "" {
+				extra += fmt.Sprintf(" kind=%s server=%q message=%q", e.perm.Kind, e.perm.Server, e.perm.Message)
+			}
+			if e.perm.OffersSession {
+				extra += " offersSession"
+			}
+			fmt.Fprintf(&b, "permission %s call=%s %s cwd=%q%s input=%s\n", e.ref, e.perm.Call, e.perm.Tool, e.perm.Cwd, extra, compact(e.perm.Input))
 		case "commands":
 			fmt.Fprintf(&b, "commands %d", len(e.cmds))
 			for _, c := range e.cmds {

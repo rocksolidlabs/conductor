@@ -30,6 +30,9 @@ type FakeProtocol struct {
 	BeginErr     error
 	InterruptErr error
 	SendErr      error
+	// ReplyErr is what Reply answers (the verdict recorded all the same):
+	// a verdict the driver could not deliver.
+	ReplyErr error
 	// BeforeSend, when set, runs in Send with the message before it is
 	// recorded: a test's gate on a write.
 	BeforeSend func(way.Message)
@@ -227,9 +230,10 @@ func (f *FakeProtocol) Interrupt(context.Context) error {
 func (f *FakeProtocol) Reply(_ context.Context, ref string, v way.Verdict) error {
 	f.mu.Lock()
 	f.replies = append(f.replies, FakeReply{Ref: ref, Verdict: v})
+	err := f.ReplyErr
 	f.mu.Unlock()
 	f.note("reply")
-	return nil
+	return err
 }
 
 // CloseInput records the call.

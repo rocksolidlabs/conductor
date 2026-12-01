@@ -30,7 +30,12 @@
 //                 asked about and taken back (serverRequest/resolved with no answer) once <thread>.withdraw exists.
 //                 Accepted, the step runs (its output "ran: <command>", or the file written) and <thread>.allowed is
 //                 written with the request's id; declined, the step is declined and <thread>.denied holds the request's
-//                 id and its decision. serverRequest/resolved follows either way.
+//                 id and its decision. serverRequest/resolved follows either way. A file change's acceptForSession is
+//                 applied as an accept, <thread>.allowed holding the id and acceptForSession.
+//   "ask server"  a call of a tool server's tool announced, then its approval passed on as mcpServer/elicitation/request
+//                 (the recorded shape: a form asking for nothing, marked mcp_tool_call); accepted, the call runs and
+//                 <thread>.allowed holds the request's id and "accept"; refused, the call is skipped and <thread>.denied
+//                 holds its id, its action and the reason its _meta gives ("-" for none).
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -102,6 +107,26 @@ function noteChange(write) {
 
 /** A step put to the client to approve: its answer applied, the request resolved. */
 async function ask(kind) {
+  if (kind === 'server') {
+    const id = next('call')
+    const item = { type: 'mcpToolCall', id, server: 'stub-tools', tool: 'lookup', status: 'inProgress', arguments: { query: 'kelp' } }
+    started(item)
+    const answer = await request('mcpServer/elicitation/request', {
+      threadId: thread, turnId, serverName: 'stub-tools', environmentId: null, mode: 'form', message: 'Allow the stub-tools MCP server to run tool "lookup"?',
+      requestedSchema: { type: 'object', properties: {} },
+      _meta: { codex_approval_kind: 'mcp_tool_call', persist: ['session', 'always'], tool_name: 'lookup', tool_description: 'Looks a word up.', tool_params: { query: 'kelp' }, tool_params_display: [] },
+    })
+    const action = answer?.result?.action ?? 'cancel'
+    if (answer?.result) notify('serverRequest/resolved', { threadId: thread, requestId: reqSeq })
+    if (action === 'accept') {
+      keep('allowed', `${reqSeq} accept\n`)
+      completed({ ...item, status: 'completed', result: { content: [{ type: 'text', text: 'found: kelp' }] } })
+    } else {
+      keep('denied', `${reqSeq} ${action} ${answer?.result?._meta?.codex_approval_cancellation_reason ?? '-'}\n`)
+      completed({ ...item, status: 'failed', error: { message: 'user rejected MCP tool call' } })
+    }
+    return
+  }
   if (kind === 'edit') {
     const id = next('call')
     const item = { type: 'fileChange', id, changes: [noteChange(false)], status: 'inProgress' }
@@ -109,8 +134,8 @@ async function ask(kind) {
     const answer = await request('item/fileChange/requestApproval', { threadId: thread, turnId, itemId: id, reason: null, grantRoot: null, startedAtMs: Date.now() })
     const decision = answer?.result?.decision ?? 'decline'
     if (answer?.result) notify('serverRequest/resolved', { threadId: thread, requestId: reqSeq })
-    if (decision === 'accept') {
-      keep('allowed', `${reqSeq}\n`)
+    if (decision === 'accept' || decision === 'acceptForSession') {
+      keep('allowed', decision === 'accept' ? `${reqSeq}\n` : `${reqSeq} ${decision}\n`)
       completed({ ...item, changes: [noteChange(true)], status: 'completed' })
     } else {
       keep('denied', `${reqSeq} ${decision}\n`)
@@ -169,7 +194,7 @@ async function run(text) {
     started({ type: 'fileChange', id, changes: [noteChange(false)], status: 'inProgress' })
     completed({ type: 'fileChange', id, changes: [noteChange(true)], status: 'completed' })
   }
-  const m = /\bask (command|edit|withdraw)\b/.exec(text)
+  const m = /\bask (command|edit|withdraw|server)\b/.exec(text)
   if (m) await ask(m[1])
   if (/\bhold\b/.test(text) && existsSync(kept)) {
     keep('held', 'held\n')

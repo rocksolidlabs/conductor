@@ -105,3 +105,47 @@ test('a Codex session runs as a chat: its box says what a / may do, a message is
     await page.context().close()
   }
 })
+
+test("a Codex chat's request a tool server passes on is the operator's to allow or refuse, and a file change can be allowed for the session", async ({ browser }) => {
+  test.fixme(!CODEX_MOVES, "Codex's move between ways waits for its by-hand observation (row 10)")
+  const s = await launch('e2e codex server request')
+  const page = await dayPage(browser, { server: own.started })
+  try {
+    const view = await openSession(page, s.id)
+    await firstTurn(page, own.api, s.id)
+    const thread = await threadOf(s.id)
+    budget(STEP_MS + LONG_MS)
+    await page.locator('[data-way-side="protocol"]').click()
+    await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
+    const chat = page.locator('[data-chat-view]')
+    const open = chat.locator('[data-permission-question][data-permission-state="open"]')
+
+    // A tool server's request: who the program registered, its claims under "It says:", Allow and Deny, no message to the agent.
+    for (const [choice, file, line] of [['allow', 'allowed', ' accept'], ['deny', 'denied', ' cancel user']] as const) {
+      await say(page, 'ask server')
+      budget(4 * STEP_MS + 3 * LONG_MS)
+      await expect(open).toBeVisible({ timeout: LONG_MS })
+      await expect(open.locator('[data-permission-server]')).toHaveText('stub-tools asks')
+      await expect(open.locator('[data-permission-claims]')).toHaveText('It says:')
+      await expect(open.locator('[data-permission-whole]')).toContainText('lookup')
+      await expect(open.locator('[data-permission-whole]')).toContainText('kelp')
+      await expect(open.locator('[data-permission-message]')).toHaveCount(0)
+      await expect(open.locator('[data-permission-allow-session]')).toHaveCount(0)
+      await open.locator(choice === 'allow' ? '[data-permission-allow]' : '[data-permission-deny]').click()
+      await expect.poll(() => readStub(own, thread, file).trim().endsWith(line), { timeout: LONG_MS }).toBe(true)
+      const closed = chat.locator('[data-permission-question]').last()
+      await expect(closed.locator('[data-permission-end]')).toHaveText(choice === 'allow' ? /^Accepted by / : /^Refused by /, { timeout: LONG_MS })
+    }
+
+    // A file change: Allow for this session, held to Allow once's checks, reaches the program as acceptForSession.
+    await say(page, 'ask edit')
+    budget(3 * STEP_MS + 2 * LONG_MS)
+    await expect(open).toBeVisible({ timeout: LONG_MS })
+    await expect(open.locator('[data-permission-session-grant]')).toBeVisible()
+    await open.locator('[data-permission-allow-session]').click()
+    await expect.poll(() => readStub(own, thread, 'allowed').trim().endsWith(' acceptForSession'), { timeout: LONG_MS }).toBe(true)
+    await expect(chat.locator('[data-permission-question]').last()).toHaveAttribute('data-permission-state', 'allowedSession', { timeout: LONG_MS })
+  } finally {
+    await page.context().close()
+  }
+})

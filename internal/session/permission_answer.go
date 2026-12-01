@@ -82,7 +82,13 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 	if !a.Valid() {
 		return ErrBadAnswer
 	}
-	allow := a.Choice == proto.PermissionAllowOnce
+	// Each choice and the verdict it hands, written out whole: allow once
+	// hands Allow; allow for the session hands Allow with ForSession, and
+	// only to a request that offers it; deny hands a refusal that is the
+	// person's (ByPerson) with their message or OperatorDeniedWords. Every
+	// close the session makes itself hands a refusal that is no person's.
+	allowSession := a.Choice == proto.PermissionAllowSession
+	allow := a.Choice == proto.PermissionAllowOnce || allowSession
 	name := by.answerer()
 
 	s.mu.Lock()
@@ -92,6 +98,11 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 		s.mu.Unlock()
 		s.sendApplied(out)
 		return err
+	}
+	if allowSession && !r.offersSession {
+		// Not offered: nothing claimed, the request left open.
+		s.mu.Unlock()
+		return ErrBadAnswer
 	}
 	if r.claim != 0 {
 		s.mu.Unlock()
@@ -118,6 +129,10 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 			r.claim = 0
 			return err
 		}
+		if allowSession && !r.offersSession {
+			r.claim = 0
+			return ErrBadAnswer
+		}
 		return nil
 	}(); err != nil {
 		closed := s.closeNotAsShownLocked(p, r, err)
@@ -134,14 +149,21 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 	d := p.driver
 	s.mu.Unlock()
 	s.sendApplied(out)
-	how := "Denied"
-	if allow {
-		how = "Allowed once"
+	// A call's answer is recorded as it is handed, as before; a server's
+	// request's and an answer for the session only once it was written
+	// (deliveredWords): nothing says what was not delivered.
+	later := r.kind == PermissionServer || allowSession
+	if !later {
+		how := "Denied"
+		if allow {
+			how = "Allowed once"
+		}
+		s.RecordServer(ActivityEntry{Type: ActivityInput, By: by.ID, ByName: name, Message: how + ": " + permissionWords(r.plain)})
 	}
-	s.RecordServer(ActivityEntry{Type: ActivityInput, By: by.ID, ByName: name, Message: how + ": " + permissionWords(r.plain)})
 
-	v := Verdict{Allow: allow}
+	v := Verdict{Allow: allow, ForSession: allowSession}
 	if !allow {
+		v.ByPerson = true
 		v.Message = CleanMessage(a.Message)
 		if v.Message == "" {
 			v.Message = OperatorDeniedWords
@@ -168,7 +190,10 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 	out = applied{event: "permission_delivered"}
 	s.mu.Lock()
 	state := PermissionDenied
-	if allow {
+	switch {
+	case allowSession:
+		state = PermissionAllowedSession
+	case allow:
 		state = PermissionAllowed
 	}
 	if err != nil {
@@ -187,7 +212,24 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 		s.RecordServer(ActivityEntry{Type: ActivityStatus, Message: NotDeliveredWords})
 		return ErrQuestionAnswered
 	}
+	if later {
+		s.RecordServer(ActivityEntry{Type: ActivityInput, By: by.ID, ByName: name, Message: deliveredWords(r, allow, allowSession)})
+	}
 	return nil
+}
+
+// deliveredWords is the activity line of an answer written to a server's
+// request or for the session: what was chosen, recorded once written.
+func deliveredWords(r *openPermission, allow, allowSession bool) string {
+	switch {
+	case r.kind == PermissionServer && allow:
+		return "Accepted a request from " + r.server + "."
+	case r.kind == PermissionServer:
+		return "Refused a request from " + r.server + "."
+	case allowSession:
+		return "Allowed for this session: " + permissionWords(r.plain)
+	}
+	return "Denied: " + permissionWords(r.plain)
 }
 
 // errNotAsShown is ErrStaleRequest for a request whose call the session no

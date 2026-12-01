@@ -2242,6 +2242,17 @@ export interface TranscriptEntry {
   cwd?: string
   choices?: string[]
   why?: string
+  /**
+   * A permission request's sort: absent for a request about a call; `server` for one the agent's program passes on from a tool server,
+   * which names no call (`call` empty): `server` is that server's name as the program registered it (at most MAX_REQUEST_SERVER bytes)
+   * and `message` its message (at most MAX_REQUEST_MESSAGE), both as its input holds them; its `tool` and its input's `arguments` are the
+   * server's claims. `offersSession` says the request offers an answer for the rest of the agent's child's session (`choices` then hold
+   * `allow_session`); its state is `allowedSession` once that answer was written.
+   */
+  permissionKind?: 'server'
+  server?: string
+  message?: string
+  offersSession?: boolean
   /** A turn. */
   phase?: 'start' | 'end'
   outcome?: string
@@ -2376,8 +2387,8 @@ export function partBytes(data: string): Uint8Array {
 // entry and the session's question (kind `permission`, source `protocol`), answered by the operator alone with `permission_answer`,
 // bound to the request by its call and its input's digest. Every other answer path is refused `permission`.
 
-/** The choices of a permission answer: no "always" in the first cut. */
-export type PermissionChoice = 'allow_once' | 'deny'
+/** The choices of a permission answer: no "always". `allow_session` only for a request whose entry says `offersSession`. */
+export type PermissionChoice = 'allow_once' | 'allow_session' | 'deny'
 
 /**
  * The operator's answer to an open permission request (client -> owner): `question` the entry's question id, `call` and `sha256`
@@ -2400,6 +2411,9 @@ export const MAX_PERMISSION_QUESTION = 32
 export const MAX_PERMISSION_CALL = 128
 export const PERMISSION_SHA256_LEN = 64
 export const MAX_PERMISSION_MESSAGE = 500
+/** A request a tool server passes on: its server's name and its message, in bytes (session.MaxRequestServer, MaxRequestMessage). */
+export const MAX_REQUEST_SERVER = 128
+export const MAX_REQUEST_MESSAGE = 2000
 
 /** The permission request's error codes: an answer that no longer matches its request; an answer from anyone but the operator. */
 export const ERR_STALE_REQUEST = 'stale_request'
@@ -2413,7 +2427,7 @@ export function permissionAnswerValid(a: Omit<PermissionAnswer, 't' | 'reqId'>):
     typeof a.question === 'string' && n(a.question) >= 1 && n(a.question) <= MAX_PERMISSION_QUESTION &&
     typeof a.call === 'string' && n(a.call) <= MAX_PERMISSION_CALL &&
     typeof a.sha256 === 'string' && a.sha256.length === PERMISSION_SHA256_LEN && /^[0-9a-f]+$/.test(a.sha256) &&
-    (a.choice === 'allow_once' || a.choice === 'deny') &&
+    (a.choice === 'allow_once' || a.choice === 'allow_session' || a.choice === 'deny') &&
     (a.message === undefined || (typeof a.message === 'string' && n(a.message) <= MAX_PERMISSION_MESSAGE))
   )
 }

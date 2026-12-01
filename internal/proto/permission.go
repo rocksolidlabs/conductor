@@ -20,6 +20,10 @@ const CtlPermissionAnswer = "permission_answer"
 const (
 	PermissionAllowOnce = "allow_once"
 	PermissionDeny      = "deny"
+	// PermissionAllowSession allows for the rest of the agent's child's
+	// session: valid only for a request whose entry offers it
+	// (offersSession), refused bad_frame for any other.
+	PermissionAllowSession = "allow_session"
 )
 
 // The permission request's error codes (ErrorMsg.Code).
@@ -80,7 +84,7 @@ func (m PermissionAnswer) Valid() bool {
 		return false
 	}
 	switch m.Choice {
-	case PermissionAllowOnce:
+	case PermissionAllowOnce, PermissionAllowSession:
 		if m.Message != "" {
 			return false
 		}

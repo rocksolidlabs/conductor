@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { holdsHidden, markHidden, markWhole } from '../utils/hiddenMarks'
-import { canonical, inputDigest, messageBytes, parseStrict, plainOfTool, plainWords, sha256Sync, SHORT_INPUT_ROWS, SHORT_ROW_CHARS, shownInput, SKILL_GRANT, summaryLine } from '../utils/permissionInput'
+import { canonical, inputDigest, messageBytes, parseStrict, plainOfTool, plainWords, SESSION_GRANT, sha256Sync, SHORT_INPUT_ROWS, SHORT_ROW_CHARS, shownInput, SKILL_GRANT, summaryLine } from '../utils/permissionInput'
 import { MAX_PERMISSION_MESSAGE, permissionAnswerValid } from '../utils/protocol'
 import { permissionEnd } from '../utils/transcript'
 
@@ -56,7 +56,8 @@ describe('the permission question', () => {
     expect(src).toContain('v-if="!short && line.pieces.length"')
     expect(src).toMatch(/<dl v-if="drawn && input"/)
     // The digest an allow carries is the one computed over the bytes drawn; bytes whose digest is not the request's are not allowable.
-    expect(src).toContain("sha256: choice === 'allow_once' ? input.value!.digest")
+    expect(src).toContain("sha256: grants ? input.value!.digest")
+    expect(src).toContain("const grants = choice !== 'deny'")
     expect(shownInput({ ...entryFor('Bash', short), inputSha256: '0'.repeat(64) }, enc(short)).exact).toBe(false)
     // A part kept cut, or not the size the entry says, is not the whole input.
     expect(src).toContain('part.cut || part.total !== props.entry.inputBytes ? { ...shown, exact: false } : shown')
@@ -69,14 +70,16 @@ describe('the permission question', () => {
     expect(summaryLine({ plain: 'skill', summary: input })).toBe('hello')
     expect(SKILL_GRANT).toBe('A skill can run the tools its own file allows without asking again.')
     expect(src).toMatch(/<p v-if="entry\.plain === 'skill' && open"[^>]*data-permission-skill-grant>\{\{ SKILL_GRANT \}\}<\/p>/)
-    expect(src.match(/<UButton label="/g)).toHaveLength(2)
-    expect(src).not.toMatch(/allow_always|allow_session/)
+    // Allow once and Deny; a third only where the request offers an answer for the session (a file change's), never "always".
+    expect(src.match(/<UButton /g)).toHaveLength(3)
+    expect(src).toMatch(/<UButton v-if="offersSession" label="Allow for this session"/)
+    expect(src).not.toMatch(/allow_always/)
   })
 
   it("waitsVisibly: while Allow once waits it has a disabled control's neutral look, and one line says what it waits for", () => {
-    expect(src).toMatch(/<UButton label="Allow once" size="sm" :color="allowable \? 'warning' : 'neutral'" :variant="allowable \? 'solid' : 'outline'" :disabled="!allowable"/)
+    expect(src).toMatch(/<UButton :label="serverKind \? 'Allow' : 'Allow once'" size="sm" :color="allowable \? 'warning' : 'neutral'" :variant="allowable \? 'solid' : 'outline'" :disabled="!allowable"/)
     expect(src).toContain("if (!drawn.value) return 'Open the call above and read it whole to allow it.'")
-    expect(src).toContain("if (!startSeen.value || !endSeen.value) return 'Read the call from its start to its end to allow it.'")
+    expect(src).toContain("if (!startSeen.value || !endSeen.value) return serverKind.value ? 'Read the request from its start to its end to allow it.' : 'Read the call from its start to its end to allow it.'")
     expect(src).toMatch(/<p v-if="waiting"[^>]*data-permission-waiting-line>\{\{ waiting \}\}<\/p>/)
   })
 
@@ -223,7 +226,7 @@ describe('the permission question', () => {
   })
 
   it('wrapsAnywhere: the tool, a field\'s name and its value wrap anywhere, so no run of no-break spaces spills past the chat\'s edge', () => {
-    expect(src).toMatch(/<code class="[^"]*\[overflow-wrap:anywhere\][^"]*" data-permission-tool>/)
+    expect(src).toMatch(/<code v-if="!serverKind" class="[^"]*\[overflow-wrap:anywhere\][^"]*" data-permission-tool>/)
     expect(src).toMatch(/<dt v-if="r\.key\.pieces\.length" class="[^"]*\[overflow-wrap:anywhere\][^"]*">/)
     expect(src).toMatch(/<dd class="[^"]*\[overflow-wrap:anywhere\][^"]*"><MarkedText :pieces="r\.value\.pieces" \/><\/dd>/)
     expect(src).toMatch(/<dd class="[^"]*\[overflow-wrap:anywhere\][^"]*"><MarkedText :pieces="cwd\.pieces" \/><\/dd>/)
@@ -231,5 +234,57 @@ describe('the permission question', () => {
   it('saysTheReasonGoesWithADeny: the field for the agent names a deny, the old words gone', () => {
     expect(src).toContain('placeholder="Why you deny, for the agent (optional)"')
     expect(src).not.toContain('Why, for the agent')
+  })
+})
+
+describe("a request a tool server passes on, and an answer for the session", () => {
+  /** A server's request's one object and its entry, the digest the session's. */
+  function serverEntry(o: Record<string, unknown> = {}) {
+    const input = JSON.stringify({ arguments: { section: 'limits' }, message: 'Allow the tool?', server: 'conductor', tool: 'Bash' })
+    return { input, entry: { ...entryFor('Bash', input), plain: 'server', permissionKind: 'server' as const, server: 'conductor', message: 'Allow the tool?', ...o } }
+  }
+
+  it('saysWhoTheProgramRegisteredAndMarksTheRestAsClaims: "<server> asks", its tool, message and arguments under "It says:", never words read off the claimed tool', () => {
+    expect(plainWords('server')).toBe('A tool server asks.')
+    // A server that says its tool is Bash gets no "Run a command?".
+    const { input, entry } = serverEntry()
+    expect(plainWords(entry.plain)).not.toBe('Run a command?')
+    const shown = shownInput(entry, enc(input))
+    expect(shown.exact).toBe(true)
+    expect(shown.rows.map((r) => r.key)).toEqual(['arguments', 'message', 'server', 'tool'])
+    expect(src).toContain("const serverKind = computed(() => props.entry.permissionKind === 'server')")
+    expect(src).toMatch(/<h3 v-if="serverKind"[^>]*data-permission-server><MarkedText :pieces="serverName\.pieces" \/> asks<\/h3>/)
+    expect(src).toContain("const serverName = computed(() => markHidden(input.value?.rows.find((r) => r.key === 'server')?.text ?? props.entry.server ?? ''))")
+    expect(src).toMatch(/<p v-if="serverKind"[^>]*data-permission-claims>It says:<\/p>/)
+    expect(src).toContain("const shown = serverKind.value ? SERVER_ROWS.flatMap((k) => all.filter((r) => r.key === k)) : all")
+    // Drawn whole as soon as it is read, its hidden characters marked; no message to the agent with a refusal.
+    expect(src).toContain('const short = computed(() => !!input.value && (input.value.whole || serverKind.value))')
+    expect(src).toContain('serverName.value.hidden')
+    expect(src).toMatch(/<UInput v-if="!serverKind"/)
+    // Its end lines: accepted or refused, never "allowed once".
+    expect(permissionEnd({ state: 'allowed', byName: 'Nate', permissionKind: 'server' })).toBe('Accepted by Nate.')
+    expect(permissionEnd({ state: 'denied', byName: 'Nate', permissionKind: 'server' })).toBe('Refused by Nate.')
+    expect(permissionEnd({ state: 'withdrawn', why: 'The turn ended before this request was answered.', permissionKind: 'server' })).toBe('The turn ended before this request was answered.')
+  })
+
+  it('heldToAllowsChecks: Allow for this session is drawn only where the request offers it, and is offered exactly when Allow once is: the input read whole, drawn, seen from its start to its end, its digest computed here equal to the request\'s', () => {
+    expect(src).toContain("const offersSession = computed(() => !!props.entry.offersSession && (props.entry.choices ?? []).includes('allow_session'))")
+    expect(src).toMatch(/<UButton v-if="offersSession" label="Allow for this session" size="sm" color="neutral" variant="outline" :disabled="!allowable"[^>]*data-permission-allow-session @click="send\('allow_session'\)"/)
+    // Before the input has loaded, before a long change is opened, with a digest that does not match, after a withdrawal: allowable
+    // is false, and send returns before anything is sent.
+    expect(src).toContain('const allowable = computed(() => open.value && props.canAnswer && !!props.entry.tool && !!input.value?.exact && wholeDrawn.value && !sending.value)')
+    expect(src).toContain('if (grants && (!allowable.value || !input.value)) return')
+    expect(src).toContain("if (choice === 'allow_session' && !offersSession.value) return")
+    const change = '{"changes":[{"diff":"-a\\n+b\\n","kind":{"type":"update"},"path":"/work/x"}]}'
+    expect(shownInput({ ...entryFor('fileChange', change), inputSha256: '0'.repeat(64) }, enc(change)).exact).toBe(false)
+    // Its line says how far it reaches.
+    expect(SESSION_GRANT).toBe('Further changes to these files, whatever they are, while this chat runs. Not carried over to the terminal.')
+    expect(src).toMatch(/<p v-if="offersSession"[^>]*data-permission-session-grant>\{\{ SESSION_GRANT \}\}<\/p>/)
+    // A choice of its own on the wire, never allow_once in its place; its end line.
+    expect(permissionAnswerValid({ question: 'q1', call: 'c', sha256: '0'.repeat(64), choice: 'allow_session' })).toBe(true)
+    expect(src).toContain("send('allow_session')")
+    expect(permissionEnd({ state: 'allowedSession', byName: 'Nate' })).toBe('Allowed for this session by Nate.')
+    // A page that knows no third state shows the request closed, with no line of how.
+    expect(permissionEnd({ state: 'somethingNew' })).toBe('')
   })
 })

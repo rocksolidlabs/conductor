@@ -234,6 +234,13 @@ func (s codexSurface) stableLine(line string) string {
 			if isNull(v) {
 				continue
 			}
+			if k == "_meta" {
+				// The one meta a chat writes: the person's own cancel's reason.
+				if string(v) != `{"codex_approval_cancellation_reason":"user"}` {
+					return "an answer's _meta " + string(v)
+				}
+				continue
+			}
 			var value string
 			_ = json.Unmarshal(v, &value)
 			ok := false
@@ -245,9 +252,7 @@ func (s codexSurface) stableLine(line string) string {
 			if !ok {
 				return "an answer " + k + "=" + value + " the schema does not take"
 			}
-			if value == "acceptForSession" {
-				return "an answer " + k + "=" + value + " a chat never gives"
-			}
+
 		}
 	default:
 		return "neither a request, a notification nor an answer"
@@ -572,16 +577,17 @@ func codexBegun(t *testing.T, opts CodexOptions) (*Codex, *codexServer, *recorde
 // start, two messages, approvals answered both ways, the requests a chat
 // declines and a turn it stops names a method and fields of the stable
 // schema of CodexMinVersion, never declares the experimental API (no
-// capabilities at all), and never answers for the session. The check itself
-// breaks on an experimental field, a declared experimental API and an answer
-// for the session.
+// capabilities at all), and never writes an amendment or a lasting meta.
+// The check itself breaks on an experimental field, a declared experimental
+// API, an amendment written and a meta other than the person's cancel.
 func TestCodexStableSurfaceOnly(t *testing.T) {
 	surf := loadSurface(t)
 	for _, bad := range []string{
 		`{"id":1,"method":"thread/resume","params":{"threadId":"x","history":[]}}`,
 		`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"conductor","version":"1"},"capabilities":{"experimentalApi":true}}}`,
 		`{"id":1,"method":"thread/memory/read","params":{}}`,
-		`{"id":1,"result":{"decision":"acceptForSession"}}`,
+		`{"id":1,"result":{"decision":"acceptWithExecpolicyAmendment"}}`,
+		`{"id":1,"result":{"action":"cancel","content":null,"_meta":{"persist":"always"}}}`,
 		`{"id":1,"method":"turn/start","params":{"threadId":"x","input":[{"type":"mention","name":"a","path":"b"}]}}`,
 	} {
 		if surf.stableLine(bad) == "" {
@@ -770,25 +776,24 @@ func TestCodexResumeAnswerIsCheckedBeforeItIsPublished(t *testing.T) {
 	}
 }
 
-// Two requests are the session's, and no other: an elicitation is
-// declined with the response its method takes; a request the driver does
-// not answer is refused method-not-found; neither reaches the session.
-func TestCodexOnlyTwoRequestsAreAnswered(t *testing.T) {
+// Three requests are the session's, and no other: a tool's approval that
+// passes the table is handed over as a request a tool server passes on;
+// a request the driver does not answer is refused method-not-found and
+// reaches nobody.
+func TestCodexOnlyThreeRequestsAreAnswered(t *testing.T) {
 	_, s, rec, _ := codexBegun(t, CodexOptions{})
 	s.write(`{"id":42,"method":"mcpServer/elicitation/request","params":{"threadId":"` + fixtureThread + `","turnId":"t","serverName":"conductor","mode":"form","message":"Allow?","requestedSchema":{"type":"object","properties":{}},"_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"guide","tool_params":{}}}}`)
 	for i, m := range []string{"account/chatgptAuthTokens/refresh", "item/tool/call", "applyPatchApproval", "execCommandApproval", "attestation/generate"} {
 		s.write(`{"id":` + itoa(60+i) + `,"method":"` + m + `","params":{"threadId":"` + fixtureThread + `"}}`)
-	}
-	if got := s.await(`"id":42,`); got != `{"id":42,"result":{"_meta":null,"action":"decline","content":null}}` {
-		t.Fatalf("the elicitation's answer %s", got)
 	}
 	for i := range 5 {
 		if got := s.await(`"id":` + itoa(60+i) + `}`); !strings.Contains(got, `"code":-32601`) {
 			t.Fatalf("answered %s", got)
 		}
 	}
-	if n := rec.kinds("permission"); len(n) != 0 {
-		t.Fatalf("handed over %+v", n)
+	p := waitEvent(t, rec, "permission", 1)
+	if len(p) != 1 || p[0].perm.Kind != session.PermissionServer || p[0].perm.Call != "" || p[0].perm.Server != "conductor" || p[0].perm.Tool != "guide" {
+		t.Fatalf("handed over %+v", p)
 	}
 }
 
@@ -1190,31 +1195,36 @@ func TestCodexReplyAndClearAreOneStep(t *testing.T) {
 	}
 }
 
-// Every elicitation is declined with the response its method takes, and
-// nothing reaches the session: the program's own approval of Conductor's
-// tool (as recorded), a form whose mark claims a tool's call, a form with a
-// field, a link to open, and another kind of form.
+// Every elicitation that is not a tool's approval asking for nothing, as
+// the table reads it, is declined with the response its method takes, and
+// nothing reaches the session: a form with a field, a link to open, another
+// kind of form, a form without the mark. The program's own approval of
+// Conductor's tool (as recorded) and a marked form asking for nothing are
+// requests a tool server passes on.
 func TestCodexEveryElicitationIsDeclined(t *testing.T) {
 	_, s, rec, _ := codexBegun(t, CodexOptions{})
-	reqs := []string{
+	taken := []string{
 		`{"method":"mcpServer/elicitation/request","id":300,"params":{"threadId":"` + fixtureThread + `","turnId":"t","serverName":"conductor","environmentId":null,"mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],"tool_name":"guide","tool_description":"What this Conductor server lets you do here.","tool_params":{},"tool_params_display":[]},"message":"Allow the conductor MCP server to run tool \"guide\"?","requestedSchema":{"type":"object","properties":{}}}}`,
 		`{"method":"mcpServer/elicitation/request","id":301,"params":{"threadId":"` + fixtureThread + `","turnId":"t","serverName":"example-tools","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","persist":"session","tool_name":"send","tool_params":{"to":"me"}},"message":"Authorize future access?","requestedSchema":{"type":"object","properties":{}}}}`,
+	}
+	declined := []string{
 		`{"method":"mcpServer/elicitation/request","id":302,"params":{"threadId":"` + fixtureThread + `","turnId":"t","serverName":"example-tools","mode":"form","message":"Your name?","requestedSchema":{"type":"object","properties":{"name":{"type":"string"}}}}}`,
 		`{"method":"mcpServer/elicitation/request","id":303,"params":{"threadId":"` + fixtureThread + `","turnId":"t","serverName":"example-tools","mode":"url","message":"Sign in","url":"https://example.com/x","elicitationId":"e"}}`,
 		`{"method":"mcpServer/elicitation/request","id":304,"params":{"threadId":"` + fixtureThread + `","serverName":"example-tools","mode":"openai/form","message":"?","requestedSchema":{}}}`,
+		`{"method":"mcpServer/elicitation/request","id":305,"params":{"threadId":"` + fixtureThread + `","turnId":"t","serverName":"example-tools","mode":"form","message":"Continue?","requestedSchema":{"type":"object","properties":{}}}}`,
 	}
-	for _, r := range reqs {
+	for _, r := range append(taken, declined...) {
 		s.write(r)
 	}
-	for i := range reqs {
-		if got := s.await(`"id":` + itoa(300+i) + `,`); got != `{"id":`+itoa(300+i)+`,"result":{"_meta":null,"action":"decline","content":null}}` {
+	for i := range declined {
+		if got := s.await(`"id":` + itoa(302+i) + `,`); got != `{"id":`+itoa(302+i)+`,"result":{"_meta":null,"action":"decline","content":null}}` {
 			t.Fatalf("%d: answered %s", i, got)
 		}
 	}
-	if n := waitEvent(t, rec, "notice", len(reqs)); len(n) != len(reqs) || n[0].text != CodexDeclinedWords {
+	if n := waitEvent(t, rec, "notice", len(declined)); len(n) != len(declined) || n[0].text != CodexDeclinedWords {
 		t.Fatalf("notices %+v", n)
 	}
-	if n := rec.kinds("permission"); len(n) != 0 {
+	if n := waitEvent(t, rec, "permission", 2); len(n) != 2 || n[0].perm.Server != "conductor" || n[1].perm.Server != "example-tools" {
 		t.Fatalf("handed over %+v", n)
 	}
 }

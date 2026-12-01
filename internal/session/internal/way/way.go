@@ -208,18 +208,43 @@ type FileChange struct {
 	Diff []byte
 }
 
+// The sorts of an in-stream request (PermissionRequest.Kind).
+const (
+	// PermissionCall is a request about a call the agent announced: the
+	// zero value, every driver's.
+	PermissionCall = ""
+	// PermissionServer is a request the agent's program passes on from a
+	// tool server, which names no call: made by Codex's driver alone, for a
+	// request that passed its whole table, never inferred from anything
+	// else.
+	PermissionServer = "server"
+)
+
 // PermissionRequest is an in-stream request for approval (Codex, the
 // Agent Client Protocol).
 type PermissionRequest struct {
 	// Ref is the request's own id, which Reply answers under.
 	Ref string
-	// Call is the agent's id of the tool call it asks about.
+	// Kind is the request's sort: PermissionCall, or PermissionServer.
+	Kind string
+	// Call is the agent's id of the tool call it asks about (none for
+	// PermissionServer).
 	Call string
-	// Tool is the tool's name and Input its whole input.
+	// Tool is the tool's name and Input its whole input. For
+	// PermissionServer, Tool is the tool the server claims and Input the
+	// one canonical object of the request ({server, message, tool and,
+	// where the request carries them, arguments}).
 	Tool  string
 	Input []byte
 	// Cwd is the folder the request names, where it names one.
 	Cwd string
+	// Server and Message are a PermissionServer request's: the server's
+	// name as the program registered it, and the request's message, as
+	// Input holds them.
+	Server, Message string
+	// OffersSession says the request offers an answer for the rest of the
+	// child's session (a file change's, Codex's acceptForSession).
+	OffersSession bool
 }
 
 // Verdict is the session's answer to an in-stream request.
@@ -231,6 +256,14 @@ type Verdict struct {
 	Cancel bool
 	// Message is what the agent is told with a deny.
 	Message string
+	// ByPerson says a deny is the operator's own refusal: set by the
+	// session's AnswerPermission alone, after its operator's checks; every
+	// refusal the session makes for the person leaves it false.
+	ByPerson bool
+	// ForSession, with Allow, answers for the rest of the child's session:
+	// handed only for a request that offers it (OffersSession), the
+	// operator having chosen it.
+	ForSession bool
 }
 
 // Usage is what a turn cost, where the agent reports it.

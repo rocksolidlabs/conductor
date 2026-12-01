@@ -3,9 +3,9 @@ accepted m1
 turn_started
 text msg_000000000000000000000000000000000000000000000001 4 call(s) final=true "plumwick"
 tool_started exec-019a0000-0000-7000-8000-000000000103 parent="" mcp__conductor__guide summary="" input={}
-notice declined "Codex asked for something a chat cannot show here; Conductor declined it."
+permission codex-req-1 call= guide cwd="" kind=server server="conductor" message="Allow the conductor MCP server to run tool \"guide\"?" input={"arguments":{},"message":"Allow the conductor MCP server to run tool \"guide\"?","server":"conductor","tool":"guide"}
 tool_ended exec-019a0000-0000-7000-8000-000000000103 error exit=none cut=false output="user rejected MCP tool call"
 text msg_000000000000000000000000000000000000000000000002 13 call(s) final=true "plumwick\n\nThe `guide` call was rejected."
 turn_ended done in=83853 out=90 cost=0.00000000
 --- written
-{"id":0,"result":{"_meta":null,"action":"decline","content":null}}
+{"id":0,"result":{"_meta":null,"action":"cancel","content":null}}

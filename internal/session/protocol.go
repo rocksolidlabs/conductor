@@ -64,6 +64,12 @@ const (
 	ChangeDelete    = way.FileDelete
 )
 
+// The sorts of an in-stream request (PermissionRequest.Kind).
+const (
+	PermissionCall   = way.PermissionCall
+	PermissionServer = way.PermissionServer
+)
+
 func init() {
 	way.Enter = func(local any, start way.Start) error {
 		s, ok := local.(*Local)
@@ -326,13 +332,18 @@ type openPermission struct {
 	// words' kind; held the POST that holds a request put to the prompt
 	// tool (nil for an in-stream one); claim the operator's answer's while
 	// it is checked, handed once its verdict is on its way; stop ends its
-	// PermissionWait.
-	digest string
-	plain  string
-	held   *heldRequest
-	claim  uint64
-	handed bool
-	stop   func() bool
+	// PermissionWait. kind is the request's sort (PermissionServer for one
+	// a tool server passes on), server that server's name, offersSession
+	// that it offers an answer for the rest of the child's session.
+	digest        string
+	plain         string
+	kind          string
+	server        string
+	offersSession bool
+	held          *heldRequest
+	claim         uint64
+	handed        bool
+	stop          func() bool
 }
 
 // busyLocked says a message's turn is under way or a turn runs: the next
@@ -1426,7 +1437,12 @@ func (s *Local) endTurnLocked(p *protocolWay, outcome string, u Usage, out *appl
 		why = TurnStoppedWords
 	}
 	for len(p.perms) > 0 {
-		s.closePermissionLocked(p, p.perms[0], PermissionWithdrawn, why, &Verdict{Cancel: true, Message: why}, out)
+		w := why
+		if p.perms[0].kind == PermissionServer && outcome != "interrupted" {
+			// What was seen, never the agent's rules: no call was asked about.
+			w = ServerTurnEndedWords
+		}
+		s.closePermissionLocked(p, p.perms[0], PermissionWithdrawn, w, &Verdict{Cancel: true, Message: w}, out)
 	}
 	// A request waiting for its call is denied: the turn it named ended.
 	p.turnEnds++
@@ -1852,6 +1868,13 @@ func (s *Local) toolNameLocked(p *protocolWay, ref string) string {
 }
 
 func (e protocolEvents) Permission(r PermissionRequest) {
+	if r.Kind != PermissionCall || r.Server != "" || r.Message != "" {
+		// A request a tool server passes on names no call and is never
+		// judged as one; any other sort, or a call's request carrying a
+		// server's fields, is refused.
+		e.serverRequest(r)
+		return
+	}
 	// The walk of a call's strings is for calls that come in an agent's
 	// stream, and is made here, on the driver's goroutine, before the
 	// session's lock is taken: it reads the session's folder and the deny
@@ -1923,7 +1946,12 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	// One request per call: a second for it is "Already asked."
 	p.asked[call] = true
 	entry.Call = cutAt(call, MaxEntryRef)
-	s.takeLocked(p, entry, call, r.Ref, r.Input, nil, &out)
+	if r.OffersSession {
+		entry.OffersSession = true
+		entry.Choices = permissionChoicesOf(true)
+	}
+	taken := s.takeLocked(p, entry, call, r.Ref, r.Input, nil, &out)
+	taken.offersSession = r.OffersSession
 	s.mu.Unlock()
 	s.sendApplied(out)
 }
@@ -1964,7 +1992,12 @@ func (e protocolEvents) PermissionWithdrawn(ref string) {
 	out := applied{event: "permission_withdrawn"}
 	for _, r := range p.perms {
 		if r.ref == ref {
-			s.closePermissionLocked(p, r, PermissionWithdrawn, AnsweredByAgentWords, nil, &out)
+			why := AnsweredByAgentWords
+			if r.kind == PermissionServer {
+				// What was seen: the program took it back.
+				why = ServerWithdrawnWords
+			}
+			s.closePermissionLocked(p, r, PermissionWithdrawn, why, nil, &out)
 			// The agent took it back itself: nothing to answer.
 			out.replies = nil
 			break

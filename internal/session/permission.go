@@ -713,6 +713,9 @@ var permissionQuestions = map[string]string{
 	"file":    "Change a file?",
 	"read":    "Read a file?",
 	"":        "Use a tool?",
+	// A request a tool server passes on: never words read off the tool
+	// it claims.
+	plainServer: ServerAsksWords,
 }
 
 // permissionWords is the question's plain words, by its tool's.

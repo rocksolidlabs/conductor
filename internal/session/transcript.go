@@ -51,6 +51,31 @@ const (
 	PermissionAllowed   = "allowed"
 	PermissionDenied    = "denied"
 	PermissionWithdrawn = "withdrawn"
+	// PermissionAllowedSession is a request allowed for the rest of the
+	// child's session, the answer written (a file change's that offered it).
+	PermissionAllowedSession = "allowedSession"
+)
+
+// The sorts of a permission request's entry (TranscriptEntry.PermissionKind):
+// absent for a request about a call, "server" for one the agent's program
+// passes on from a tool server.
+const (
+	PermissionKindCall   = PermissionCall
+	PermissionKindServer = PermissionServer
+)
+
+// The bounds of a request a tool server passes on, in bytes: past one the
+// request is refused, never cut.
+const (
+	// MaxRequestServer bounds the server's name.
+	MaxRequestServer = 128
+	// MaxRequestMessage bounds the request's message.
+	MaxRequestMessage = 2000
+	// MaxRequestTool bounds the tool the server claims.
+	MaxRequestTool = 256
+	// MaxServerRequests bounds the open requests tool servers pass on, below
+	// MaxPendingPermissions, so that calls' requests keep places.
+	MaxServerRequests = MaxPendingPermissions / 2
 )
 
 // Bounds of the transcript.
@@ -165,6 +190,17 @@ type TranscriptEntry struct {
 	Cwd      string   `json:"cwd,omitempty"`
 	Choices  []string `json:"choices,omitempty"`
 	Why      string   `json:"why,omitempty"`
+	// PermissionKind is the request's sort: absent for a request about a
+	// call, "server" for one the agent's program passes on from a tool
+	// server, which names no call; Server (at most MaxRequestServer bytes)
+	// is the server's name as the program registered it and Message (at
+	// most MaxRequestMessage) the request's message, both as its input
+	// holds them. OffersSession says the request offers an answer for the
+	// rest of the child's session: its choices then hold allow_session.
+	PermissionKind string `json:"permissionKind,omitempty"`
+	Server         string `json:"server,omitempty"`
+	Message        string `json:"message,omitempty"`
+	OffersSession  bool   `json:"offersSession,omitempty"`
 
 	// A turn: its phase and, at its end, how it ended and what it cost.
 	Phase   string     `json:"phase,omitempty"`

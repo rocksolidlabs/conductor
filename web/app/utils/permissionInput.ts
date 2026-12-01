@@ -15,9 +15,18 @@ export function plainWords(plain: string | undefined): string {
       return 'Read a file?'
     case 'skill':
       return 'Run a skill?'
+    case 'server':
+      // A request a tool server passed on: never words read off the tool it claims.
+      return 'A tool server asks.'
   }
   return 'Use a tool?'
 }
+
+/** The line under Allow for this session (proposed): how far a file change's answer for the session reaches. */
+export const SESSION_GRANT = 'Further changes to these files, whatever they are, while this chat runs. Not carried over to the terminal.'
+
+/** The rows of a request a tool server passed on, in the order the card draws them: the claimed tool, the message, the arguments. */
+export const SERVER_ROWS = ['tool', 'message', 'arguments'] as const
 
 /** What an Allow of a skill grants, said once on its question. */
 export const SKILL_GRANT = 'A skill can run the tools its own file allows without asking again.'
