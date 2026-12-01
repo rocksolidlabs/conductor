@@ -11,12 +11,14 @@ import { findFileLocations } from '~/utils/links'
 import { openWebLink, terminalLinkHandler, type LinkTip } from '~/utils/terminalLinks'
 import { ALT_PASSTHROUGH_CODES, usePageAltCodes } from '~/composables/useShortcuts'
 import { NEWLINE_IN_PROMPT, newlineChord } from '~/utils/terminalKeys'
-import { closeReason, encodeText, FOLLOW_SIZE, type ActivityEntry, type Attention, type ChatHistory, type ChatMessage, type ChatPost, type ChatRoster, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimSwapChoice, type Role, type TranscriptEntry, type TransportKind, type ViewerInfo, type Welcome } from '~/utils/protocol'
+import { closeReason, encodeText, type ActivityEntry, type Attention, type ChatHistory, type ChatMessage, type ChatPost, type ChatRoster, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimSwapChoice, type Role, type TranscriptEntry, type TransportKind, type ViewerInfo, type Welcome } from '~/utils/protocol'
 import type { CloseInfo, TerminalTransport, TransportState } from '~/utils/transport/types'
 import type { LaneWire } from '~/utils/transport/decide'
 import type { QuestionReply, ReplyTaken } from '~/utils/reply'
 import { useSessionConnection } from '~/composables/useSessionConnection'
 import { FIT_DEBOUNCE_MS, helloSize, tileFit, tileScale } from '~/utils/tile'
+import { TerminalStream } from '~/utils/terminalStream'
+import { frameSeam } from '~/utils/transport/frameSeam'
 
 const props = withDefaults(
   defineProps<{
@@ -296,13 +298,20 @@ const linkTip = ref<LinkTip | null>(null)
 const sizedHere = computed(() => sizedElsewhere(sizerView()))
 // The line that says so sits under the grid: the scaled grid is placed in the pane above it (applyScale).
 const sizedLine = ref<HTMLElement>()
-/** The size the last hello carried: 0 × 0 when this view did not size the session as it connected. */
-let helloSent: { cols: number; rows: number } = { ...FOLLOW_SIZE }
 /** True once the process is gone: the cursor is hidden and stops blinking. */
 const ended = ref(false)
-let endedAtWelcome = false
 
 let term: Terminal | undefined
+/**
+ * What this view writes into its terminal beside the session's bytes, in xterm.js's own write queue (utils/terminalStream.ts): a
+ * welcome begins the terminal again at its size, `resize` and `ready` act once every byte before them is drawn, each fenced by its
+ * terminal, its connection and its welcome; the view's own fits wait while a welcome's replay is read.
+ */
+const stream = new TerminalStream({
+  giveUp: () => disconnect(true),
+  fit: (kind) => (kind === 'take' ? takeSize() : fitAndResize(2)),
+  ended: () => markEnded(),
+})
 let fit: FitAddon | undefined
 /**
  * The session's connection (useSessionConnection): the transport, its control messages and the requests over it. This view is a
@@ -451,6 +460,9 @@ function scheduleResize() {
  * new size (the bundled font settling in), and then the fit is done again, `retries` times at most.
  */
 function fitAndResize(retries: number) {
+  // While a welcome's replay is read the fit waits for its `ready` (the stream makes it then): sized now, the bytes before it would
+  // be drawn at a size they were not written for.
+  if (stream.owe('fit')) return
   fitPasses.value++
   const { cols, rows } = measure()
   // A chat has no terminal to size: the pane is fitted for the move back, and the session is asked nothing.
@@ -571,6 +583,8 @@ function applyFitMode() {
  * collapsed under the editor, #432 review round 2) takes nothing: fitted there it would ask a row or none of every viewer.
  */
 function takeSize() {
+  // A press while a welcome's replay is read takes the size at its `ready`, over any fit of the view's own then owed.
+  if (stream.owe('take')) return
   const h = host.value
   if (!term || !fit || !conn.transport.value || !mayFit() || !h?.clientWidth || !h.clientHeight) return
   const el = term.element
@@ -624,25 +638,26 @@ function handleControl(msg: ControlMessage) {
       sessionSize.value = { cols: msg.cols, rows: msg.rows }
       welcomed.value = true
       existsCache.clear()
-      // Sessions that already ended are marked once the scrollback has replayed.
-      endedAtWelcome = isEnded(msg.status)
-      // A view that does not size the session shows it at its size, and so
-      // does one whose pane was not laid out as it connected, until it fits.
-      if (msg.cols && msg.rows && (!sizes() || !helloSent.cols)) term?.resize(msg.cols, msg.rows)
+      // The terminal begins again at the welcome's size, after every byte before it, whatever follows: the state, the raw
+      // replay or nothing. A session that already ended is marked so at the replay's `ready`.
+      stream.welcome(msg, isEnded(msg.status))
       scheduleTileScale()
       applyFitMode()
       emit('welcome', msg)
       break
     case 'ready':
-      if (endedAtWelcome) markEnded()
+      stream.ready()
       break
     case 'resize':
       // Another viewer's resize is followed, never answered with one of this view's own. It also says who sizes the session now.
-      if (sizerKnown.value) sizedBy.value = msg.by ?? ''
-      if (msg.cols && msg.rows) sessionSize.value = { cols: msg.cols, rows: msg.rows }
-      if (msg.cols && msg.rows && (term?.cols !== msg.cols || term?.rows !== msg.rows)) term?.resize(msg.cols, msg.rows)
-      scheduleTileScale()
-      applyFitMode()
+      // Once every byte before it is drawn: the bytes were written at the size before it.
+      stream.barrier(() => {
+        if (sizerKnown.value) sizedBy.value = msg.by ?? ''
+        if (msg.cols && msg.rows) sessionSize.value = { cols: msg.cols, rows: msg.rows }
+        if (msg.cols && msg.rows && (term?.cols !== msg.cols || term?.rows !== msg.rows)) term?.resize(msg.cols, msg.rows)
+        scheduleTileScale()
+        applyFitMode()
+      })
       break
     case 'status':
       emit('status', msg.status, msg.exitCode)
@@ -672,14 +687,15 @@ function handleControl(msg: ControlMessage) {
       // process (its ring and screens are new on the owner too).
       if (msg.way !== drawnWay) {
         drawnWay = msg.way
-        term?.reset()
+        const way = msg.way
         // Back in the terminal: the new process starts at the size the session had before the chat, which refused every resize
         // meanwhile; this window's fit is asked again, as its connect asks it (the owner takes it from the window that sizes the
-        // session, or from one of the owner's own when none does).
-        if (msg.way === 'terminal' && mayFit()) {
+        // session, or from one of the owner's own when none does), once the terminal has begun again.
+        stream.way(sessionSize.value.cols, sessionSize.value.rows, () => {
+          if (way !== 'terminal' || !mayFit() || stream.owe('fit')) return
           const { cols, rows } = measure(true)
           if (cols) conn.resize(cols, rows)
-        }
+        })
       }
       break
     case 'chat_history':
@@ -709,11 +725,11 @@ async function connect() {
   overlay.value = null
   notice.value = ''
   connecting.value = true
-  // A fresh connection starts live again; reset() also re-shows the cursor.
+  // A fresh connection starts live again; its welcome begins the terminal again, which also re-shows the cursor.
   ended.value = false
-  endedAtWelcome = false
   term.options.cursorBlink = !props.compact
-  term.reset()
+  // The state of the terminal it keeps, unless a state was cut on its way before (the stream steps down).
+  const state = stream.connect(term.options.scrollback ?? props.scrollback)
   try {
     role.value = ''
     welcomed.value = false
@@ -727,13 +743,12 @@ async function connect() {
       }
       term.options.fontSize = props.fontSize
     }
-    helloSent = measure(true)
-    const connected = conn.connect(helloSent)
+    const connected = conn.connect({ ...measure(true), ...(state ? { state } : {}) })
     const t = conn.transport.value!
     stopWatch = watch([t.kind, t.state, t.rtt], ([kind, state, rtt]) => emit('transport', { kind, state, rtt }), { immediate: true })
     await connected
     t.ping()
-    if (sizes() && !chatShown.value) {
+    if (sizes() && !chatShown.value && !stream.owe('fit')) {
       const { cols, rows } = measure()
       if (cols) t.resize(cols, rows)
     }
@@ -748,6 +763,7 @@ async function connect() {
 }
 
 function disconnect(showOverlay = true) {
+  stream.disconnect()
   stopWatch?.()
   stopWatch = undefined
   conn.disconnect()
@@ -897,6 +913,8 @@ onMounted(() => {
     return !(e.type === 'keydown' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (ALT_PASSTHROUGH_CODES.has(e.code) || pageAltCodes.has(e.code)))
   })
   term.open(host.value!)
+  stream.term = term
+  frameSeam?.terminal?.(term)
   grid.value = { cols: term.cols, rows: term.rows }
   // Capture, so a right-click that copies or pastes never reaches the menu's trigger.
   window.addEventListener('mousedown', onAnyMouseDown, true)
@@ -965,6 +983,7 @@ onBeforeUnmount(() => {
   window.clearTimeout(resizeTimer)
   window.clearInterval(pingTimer)
   disconnect(false)
+  stream.term = null
   term?.dispose()
   term = undefined
 })

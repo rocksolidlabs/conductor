@@ -6819,6 +6819,27 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   `TestTheScreenReadIsBoundedAtItsLargest`, each failing on main but the
   last, which holds a bound that was right.
 
+  **A terminal's own steps in the order of its bytes (#1228).** A
+  session's terminal on a page keeps what it does beside the session's
+  bytes in xterm.js's own write queue, so that each step lands where the
+  stream has it: a welcome begins the terminal again at the welcome's
+  size once every byte before it is drawn (the byte CAN, which ends a
+  sequence or a character left half written, then the terminal resized
+  and reset, the order the differential harness proves leaves a used
+  terminal as a fresh one at every cut it judges); a `resize` and a
+  `ready` act once the replay before them is drawn; the page's own fit,
+  and a press of Fit to my window, wait for the replay's `ready` and are
+  made then. A Reconnect pressed while the old connection's last bytes
+  were still being drawn no longer leaves them, or a title they began,
+  over the new replay. The hello asks for the session's terminal as its
+  state at the lines the terminal keeps (5,000 on a session's page, 1,000
+  on a tile), stepping down to 1,000 lines and then to none after a state
+  cut on its way before its `ready`. Tests: Playwright
+  `terminal-order.spec.ts` (a resize in a replay, a fit in a replay, a
+  reconnect with bytes pending inside a title and inside a character,
+  each against an xterm.js fed the same frames in order, each failing on
+  the order before), vitest `terminalStream.test.ts`.
+
   **BK3's observation: made (#659, 2026-11-06 and 2026-11-07).** The
   same way, with the role in the background, Claude Code 2.1.319 (haiku)
   as its agent, the window at 10 s (the least Settings takes) and the

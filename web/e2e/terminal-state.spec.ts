@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
+import { BEGIN_BYTE, beginTerminal } from '../app/utils/terminalStream'
 
 // Issue 1228, the differential test: the server's model of a session's terminal (internal/xterm, a Go port of xterm.js 6.0.0's
 // core) against the xterm.js the app runs. For each case and each cut, in one page: A, an xterm.js fed the program's bytes and
@@ -223,12 +224,12 @@ function pageHelpers(): void {
     t.__el = el
     return t
   }
-  // The page's begin (DESIGN-T4, section 5): CAN as a byte, then in its callback reset() and resize().
+  // The page's begin (utils/terminalStream.ts, put on the page as its own source by the test): CAN as a byte, then in its
+  // callback the page's beginTerminal.
   w.begin = (term: Core, cols: number, rows: number) =>
     new Promise<void>((r) =>
-      term.write(new Uint8Array([0x18]), () => {
-        term.reset()
-        term.resize(cols, rows)
+      term.write(new Uint8Array([w.beginByte as number]), () => {
+        ;(w.beginTerminal as (t: Core, c: number, r: number) => void)(term, cols, rows)
         r()
       }),
     )
@@ -439,7 +440,7 @@ function allDiffs(a: unknown, b: unknown, path = '', out: string[] = []): string
 }
 
 /**
- * What a terminal the page used and then began again (its begin: CAN, reset(), resize()) keeps that a fresh one does not:
+ * What a terminal the page used and then began again (its begin: CAN, then resize() and reset()) keeps that a fresh one does not:
  * what xterm.js's reset() keeps. The writer's preamble writes each of them, so that a written state brings such a terminal
  * to exactly a fresh one's; the raw replay and nothing at all leave them (pinned here).
  */
@@ -447,12 +448,6 @@ const keptByReset = ['icon', 'modes.blinkOption', 'modes.convertEol', 'modes.hid
 
 /** The raw replay leaves those and what they change: newline mode kept, every line feed of the replay returns the cursor. */
 const rawLeaves = ['icon', 'modes.blinkOption', 'modes.convertEol', 'modes.hidden', 'normal.lines', 'normal.x', 'palette', 'title']
-
-/**
- * begin resets, then resizes: a used terminal taller than the new size keeps its alternate screen's room for the old
- * rows (xterm sizes an empty alternate list only as it grows), which shows only when the alternate screen next scrolls.
- */
-const beginOrder = ['alt.length', 'alt.lines', 'alt.saved', 'alt.ybase']
 
 /** Uses that leave a terminal in every state the page's begin must undo: inside a sequence or a character, and with what reset() keeps. */
 const uses: { name: string; cols: number; rows: number; w: string }[] = [
@@ -478,11 +473,20 @@ test("the page's begin brings a used terminal to a fresh one's state for a writt
   await page.setContent('<!doctype html><meta charset="utf-8"><body></body>')
   await page.addScriptTag({ path: xtermJS })
   await page.evaluate(pageHelpers)
+  // The page's own begin, its very source: the harness proves the order the page runs.
+  await page.evaluate(
+    ({ src, byte }) => {
+      const w = window as unknown as Record<string, unknown>
+      w.beginTerminal = new Function(`return (${src})`)()
+      w.beginByte = byte
+    },
+    { src: beginTerminal.toString(), byte: BEGIN_BYTE },
+  )
   const latin1 = (s: string) => btoa(s)
   const failures: string[] = []
-  const order: string[] = []
   const left: Record<string, { raw: string[]; nothing: string[] }> = {}
   let judged = 0
+  let ends = 0
   // The handler corpora, the widths at the edge and 100 generated cases (the two largest corpora are the first test's).
   const sample = cases.filter((c) => (c.name.startsWith('generated ') ? Number(c.name.slice(10)) < 100 : !/^(prompt box|resize in the middle)/.test(c.name)))
   for (const use of uses) {
@@ -543,9 +547,9 @@ test("the page's begin brings a used terminal to a fresh one's state for a writt
           const d = strict(allDiffs(r.atCut.fresh, r.atCut.used))
           if (d.length) failures.push(`${where}: at the cut: ${d.join(', ')}`)
           if (k.judgeEnd) {
+            ends++
             const e = strict(allDiffs(r.atEnd.fresh, r.atEnd.used))
-            if (e.length && use.rows > c.rows && e.every((p) => beginOrder.includes(p))) order.push(`${where}: ${e.join(', ')}`)
-            else if (e.length) failures.push(`${where}: at the end: ${e.join(', ')}`)
+            if (e.length) failures.push(`${where}: at the end: ${e.join(', ')}`)
           }
         }
         if (!c.unopened) {
@@ -558,9 +562,10 @@ test("the page's begin brings a used terminal to a fresh one's state for a writt
       }
     }
   }
-  writeFileSync(testInfo.outputPath('begin.json'), JSON.stringify({ judged, failures, order, left }, null, 2))
+  writeFileSync(testInfo.outputPath('begin.json'), JSON.stringify({ judged, ends, failures, left }, null, 2))
   expect(failures, 'a used terminal begun again and fed a written state differs from a fresh one').toEqual([])
   expect(judged).toBeGreaterThan(0)
+  expect(ends).toBeGreaterThan(0)
   // What the raw replay and nothing-follows paths leave, after the full use: exactly what reset() keeps.
   const full = uses[uses.length - 1]!.name
   expect(left[full]!.nothing, 'what begin leaves when nothing follows').toEqual(keptByReset)
