@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/session"
 )
@@ -315,5 +317,75 @@ func TestCodexServerRequestReplyAndClearAreOneStep(t *testing.T) {
 				t.Fatalf("Reply %v, accepts %q", err, accepts)
 			}
 		})
+	}
+}
+
+// A tool server cannot take the places of a command's approval in the
+// driver. The writer held and the session answering none of them (its
+// refusals wait for that writer), a flood of server requests as large as
+// the driver's whole bound fills the servers' own bound; the next one is
+// answered at once by the reader, which waits for the writer; once it is
+// let go, the rest of the flood is cancelled at once with no reason, and a
+// command's approval that comes after the flood is handed to the session,
+// never refused as too many.
+func TestCodexServerRequestsLeaveApprovalsTheirPlaces(t *testing.T) {
+	rec := &recorder{}
+	read := make(chan error, 1)
+	t.Cleanup(func() { <-read })
+	d, s, gate := codexPipesGated(t, CodexOptions{})
+	go func() { read <- d.Read(context.Background(), rec) }()
+	if err := d.Begin(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	openTurn(s, "t")
+	waitEvent(t, rec, "turn_started", 1)
+	itemEvent(s, "started", "t", cmdItem("call-1", "ls"))
+	lines := make([]string, 0, maxCodexRequests+1)
+	for i := range maxCodexRequests {
+		lines = append(lines, toolAsk(t, strconv.Itoa(1000+i), nil, nil))
+	}
+	lines = append(lines, cmdApproval(`7`, "t", "call-1", "ls", recordedDecisions, ""))
+	release := gate.arm()
+	defer release()
+	go func() {
+		for _, l := range lines {
+			s.write(l)
+		}
+	}()
+	// The first write after the flood began waits at the gate: the reader's
+	// own answer to a request it does not hand over.
+	<-gate.entered
+	release()
+	deadline := testDeadline(t)
+	for {
+		handed := false
+		for _, e := range rec.kinds("permission") {
+			handed = handed || e.perm.Call == "call-1"
+		}
+		if handed {
+			break
+		}
+		for _, l := range s.written() {
+			if strings.Contains(l, `"id":7,`) {
+				t.Fatalf("the command's approval was refused at once: %s", l)
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the command's approval was not handed over:\n%s", rec.render())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if n := len(rec.kinds("permission")); n != maxCodexServerRequests+1 {
+		t.Fatalf("%d requests handed over, want the servers' bound and the approval", n)
+	}
+	s.await(`"id":` + strconv.Itoa(1000+maxCodexRequests-1) + `,`)
+	cancelled := 0
+	for _, l := range s.written() {
+		if strings.HasSuffix(strings.TrimSpace(l), `"result":{"_meta":null,"action":"cancel","content":null}}`) {
+			cancelled++
+		}
+	}
+	if cancelled != maxCodexRequests-maxCodexServerRequests {
+		t.Fatalf("%d cancelled at once, want %d", cancelled, maxCodexRequests-maxCodexServerRequests)
 	}
 }

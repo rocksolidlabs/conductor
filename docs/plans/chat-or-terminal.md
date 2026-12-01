@@ -3716,7 +3716,11 @@ false and no built-in names `codex-app-server` until the look below.
   server asks."; the card "<server> asks", its claims under "It says:",
   which, once the request is answered, opens what was shown from the kept
   input, after a reload too),
-  at most 4 are open at once, and the operator alone answers it: Allow
+  at most 4 are open at once, and the driver holds at most 64 (those whose
+  refusal waits to be written among them), so that a command's or a file
+  change's approval always finds a place: one past them is cancelled at
+  once by the reader itself, which waits for the writer while it is held
+  and reads nothing more meanwhile. The operator alone answers it: Allow
   writes `accept`; the operator's Deny `cancel` with the reason `user`, the
   terminal's own line; every refusal the session makes `cancel` with none.
   `persist` is read and never offered or written: no answer for the

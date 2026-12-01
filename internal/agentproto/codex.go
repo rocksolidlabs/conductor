@@ -54,6 +54,13 @@ const (
 	// until they are answered or cleared (the session holds at most
 	// MaxPendingPermissions of them open).
 	maxCodexRequests = 256
+	// maxCodexServerRequests bounds the requests of tool servers among
+	// them, those whose refusal waits to be written too, so that a
+	// command's or a file change's approval always finds one of the rest.
+	// One past it is answered at once by the reader itself, as every
+	// refusal at once is: while the writer is held the reader waits for
+	// it and reads nothing more, so nothing is queued and nothing grows.
+	maxCodexServerRequests = 64
 	// maxCodexCalls bounds the driver's own requests waiting for their
 	// answers.
 	maxCodexCalls = 64
@@ -1418,7 +1425,7 @@ func (c *Codex) serverRequest(method string, id json.RawMessage, line []byte, p 
 func (c *Codex) toolRequest(id json.RawMessage, key string, line []byte, p map[string]json.RawMessage, e session.ProtocolEvents) {
 	ask, ok := readServerRequest(line, get(object(line), "params"))
 	c.mu.Lock()
-	full := len(c.requests) >= maxCodexRequests
+	full := len(c.requests) >= maxCodexRequests || c.serverRequestsLocked() >= maxCodexServerRequests
 	c.mu.Unlock()
 	if !ok || full || !c.ofThread(p) || !c.ofTurn(p) {
 		action := "decline"
@@ -1436,6 +1443,18 @@ func (c *Codex) toolRequest(id json.RawMessage, key string, line []byte, p map[s
 	c.byKey[key] = ref
 	c.mu.Unlock()
 	e.Permission(session.PermissionRequest{Ref: ref, Kind: session.PermissionServer, Tool: ask.tool, Input: ask.input, Server: ask.server, Message: ask.message})
+}
+
+// serverRequestsLocked is how many of the requests the driver holds a
+// tool server's are. The caller holds c.mu.
+func (c *Codex) serverRequestsLocked() int {
+	n := 0
+	for _, r := range c.requests {
+		if r.method == codexElicitation {
+			n++
+		}
+	}
+	return n
 }
 
 // stopFor stops the open turn for a request of it that no response a chat
