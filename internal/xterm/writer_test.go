@@ -187,3 +187,84 @@ func TestWriterDebug(t *testing.T) {
 		}
 	}
 }
+
+// goldensFile is xterm.js's own dumps of the corpora at every cut and end
+// (and of the first 300 generated cases), written by the browser's spec
+// with XTERM_GOLDEN naming it: made-up words only.
+const goldensFile = "testdata/xterm-goldens.json"
+
+// TestTheGoldens judges the port and the writer against xterm.js without a
+// browser: the model's dump at each cut and at the end against xterm.js's,
+// and a fresh model fed the written state against xterm.js's at the cut
+// where the writer says the state is exact.
+func TestTheGoldens(t *testing.T) {
+	raw, err := os.ReadFile(goldensFile)
+	if os.IsNotExist(err) {
+		t.Skip(goldensFile + " not written yet: XTERM_GOLDEN=$PWD/internal/xterm/" + goldensFile + " on the browser's spec writes it")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var g struct {
+		Cases []struct {
+			Name string `json:"name"`
+			Cuts []struct {
+				Why  string `json:"why"`
+				Dump dump   `json:"dump"`
+			} `json:"cuts"`
+			End dump `json:"end"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &g); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]corpusCase{}
+	for _, c := range allCases(300) {
+		byName[c.Name] = c
+	}
+	judged := 0
+	for _, gc := range g.Cases {
+		c, ok := byName[gc.Name]
+		if !ok {
+			t.Errorf("a golden case the corpora do not hold: %s", gc.Name)
+			continue
+		}
+		for i, gk := range gc.Cuts {
+			k := c.Cuts[i]
+			if k.Why != gk.Why {
+				t.Fatalf("%s: cut %d is %q, the golden's %q", c.Name, i, k.Why, gk.Why)
+			}
+			m := New(Options{Cols: c.Cols, Rows: c.Rows, Scrollback: c.Scrollback})
+			for _, s := range c.Steps[:k.At] {
+				apply(m, s)
+			}
+			if len(m.over) > 0 {
+				continue
+			}
+			judged++
+			if d := dumpDiff(gk.Dump, dumpTerminal(m)); d != "" {
+				t.Errorf("%s, %s: the model against xterm.js: %s", c.Name, k.Why, d)
+			}
+			res := serializeSafe(m)
+			if !exactNow(res.Inexact) {
+				continue
+			}
+			cols, rows := m.Size()
+			b := New(Options{Cols: cols, Rows: rows, Scrollback: c.Scrollback})
+			b.Write(res.Bytes)
+			if d := dumpDiff(gk.Dump, dumpTerminal(b)); d != "" {
+				t.Errorf("%s, %s: the written state against xterm.js: %s", c.Name, k.Why, d)
+			}
+		}
+		m := New(Options{Cols: c.Cols, Rows: c.Rows, Scrollback: c.Scrollback})
+		for _, s := range c.Steps {
+			apply(m, s)
+		}
+		if len(m.over) == 0 {
+			if d := dumpDiff(gc.End, dumpTerminal(m)); d != "" {
+				t.Errorf("%s: the model at the end against xterm.js: %s", c.Name, d)
+			}
+		}
+	}
+	t.Logf("%d golden cases, %d cuts judged", len(g.Cases), judged)
+}

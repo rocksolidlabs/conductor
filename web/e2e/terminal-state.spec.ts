@@ -399,7 +399,8 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
         results.push({ case: c.name, cut: 'the whole stream, the model at the end', port: firstDiff(c.final, r.end.a), writer: '', promise: '', inexact: [], stateBytes: 0, writeMs: 0, feedMs: 0, judgeCut: false, judgeEnd: false, over: c.finalOver ?? [] })
       }
     }
-    goldens.push(golden)
+    // The goldens keep the fixture small: the handler corpora, the widths at the edge, the first 300 generated cases.
+    if (c.name.startsWith('generated ') ? Number(c.name.slice(10)) < 300 : !/^(prompt box|resize in the middle)/.test(c.name)) goldens.push(golden)
   }
   for (const r of results) {
     // Past a bound of its own (the budget, 32 code points a cell, ...) the model is not xterm.js by design: such cuts are
