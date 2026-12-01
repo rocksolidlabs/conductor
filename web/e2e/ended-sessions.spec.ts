@@ -204,5 +204,20 @@ test("on a phone the list's Exited keeps the rows, each Resume and the link a ta
   await tapTarget(ownResume)
   const [a, b] = [(await ownResume.boundingBox())!, (await exited.locator('[data-kept-resume]').first().boundingBox())!]
   expect([a.width, a.height], "the own row's Resume as big as a kept row's").toEqual([b.width, b.height])
+
+  // Its actions stand clear of that Resume: with the bar shown and at rest, More and Resume do not meet, More is whole in the row,
+  // and a press on More's centre opens its menu, never a resume.
+  const more = own.locator('[data-row-more]')
+  await more.focus()
+  const bar = own.locator('[data-row-actions]')
+  await expect(bar).toHaveCSS('opacity', '1')
+  await expect.poll(() => bar.evaluate((el) => el.getAnimations({ subtree: true }).filter((x) => x.playState === 'running').length)).toBe(0)
+  const [m, r] = [(await more.boundingBox())!, (await ownResume.boundingBox())!]
+  expect(m.x + m.width, 'More ends before Resume begins').toBeLessThanOrEqual(r.x)
+  await inside(more, own)
+  await page.touchscreen.tap(m.x + m.width / 2, m.y + m.height / 2)
+  await expect(page.getByRole('menu')).toBeVisible()
+  expect((await srv.api.ok<{ sessions: Session[] }>('GET', '/api/sessions')).sessions.map((s) => s.id), 'nothing resumed').toEqual([made])
+  expect(new URL(page.url()).pathname).toBe('/sessions')
   await page.context().close()
 })
