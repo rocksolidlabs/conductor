@@ -1798,3 +1798,55 @@ func TestCodexAnAnswerNamesEachKeyOnce(t *testing.T) {
 		t.Fatalf("the conversation was told %d times", n)
 	}
 }
+
+// A request named by an open request's id clears the open one and closes
+// its card before it is judged, whatever becomes of it: request 7 for a
+// command is open and its Allow waits behind a held write; a second
+// request 7 that cannot be bound (its command is not its item's) arrives
+// and is refused at once; the gate opens. No accept names id 7: the one
+// line that names it is the replacement's refusal, the first card is
+// closed and its verdict reaches nobody.
+func TestCodexAReplacementClearsTheOldRequestFirst(t *testing.T) {
+	rec := &recorder{}
+	read := make(chan error, 1)
+	t.Cleanup(func() { <-read })
+	d, s, gate := codexPipesGated(t, CodexOptions{})
+	go func() { read <- d.Read(context.Background(), rec) }()
+	if err := d.Begin(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	openTurn(s, "t")
+	itemEvent(s, "started", "t", cmdItem("a", "ls"))
+	s.write(cmdApproval(`7`, "t", "a", "ls", declineDecisions, ""))
+	ref := waitEvent(t, rec, "permission", 1)[0].ref
+	release := gate.arm()
+	defer release()
+	go func() { _, _, _ = d.request("thread/loaded/list", nil, "") }()
+	<-gate.entered
+	replied := make(chan error, 1)
+	go func() { replied <- d.Reply(context.Background(), ref, session.Verdict{Allow: true}) }()
+	itemEvent(s, "started", "t", cmdItem("b", "ls"))
+	s.write(cmdApproval(`7.0`, "t", "b", "rm -rf x", declineDecisions, ""))
+	w := waitEvent(t, rec, "permission_withdrawn", 1)
+	if w[0].ref != ref {
+		t.Fatalf("withdrawn %s, want %s", w[0].ref, ref)
+	}
+	release()
+	if err := <-replied; !errors.Is(err, ErrNoRequest) {
+		t.Fatalf("Reply: %v, want ErrNoRequest", err)
+	}
+	s.await(`"decision":"decline"`)
+	syncLine(t, d, s)
+	var named []string
+	for _, l := range s.written() {
+		if strings.HasPrefix(l, `{"id":7,`) || strings.HasPrefix(l, `{"id":7.0,`) {
+			named = append(named, l)
+		}
+	}
+	if !slices.Equal(named, []string{`{"id":7.0,"result":{"decision":"decline"}}`}) {
+		t.Fatalf("the lines naming id 7: %q", named)
+	}
+	if n := len(rec.kinds("permission")); n != 1 {
+		t.Fatalf("%d requests handed over", n)
+	}
+}

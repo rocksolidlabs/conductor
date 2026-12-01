@@ -1279,7 +1279,8 @@ func codexFileChanges(tool string, ch map[string]json.RawMessage) []session.File
 
 // serverRequest is a request the server makes of the driver. A request
 // whose id names nothing (null, a fraction, an object) cannot be answered:
-// the chat goes back to its terminal. A command's or a file change's
+// the chat goes back to its terminal. A request named by the id of one the
+// driver holds clears that one and closes its card before anything else. A command's or a file change's
 // approval is the approval path's. Every elicitation is declined. The
 // program's own question to a person and its request for more permissions
 // take no refusal a chat could give: the open turn is stopped, and the chat
@@ -1291,6 +1292,25 @@ func (c *Codex) serverRequest(method string, id json.RawMessage, line []byte, p 
 	key, ok := requestKey(id)
 	if !ok {
 		return ErrCodexBack
+	}
+	// A request named by the id of one the driver holds replaces it,
+	// whatever becomes of the new one: the old one is cleared and its card
+	// closed first, so that no verdict on it is written under an id that
+	// now names the new one. One whose answer is being written is let go,
+	// its answer the program's to settle.
+	c.mu.Lock()
+	old, reused := c.byKey[key]
+	if reused {
+		if r := c.requests[old]; r != nil {
+			reused = r.state == reqOpen
+			c.dropLocked(old, r)
+		} else {
+			reused = false
+		}
+	}
+	c.mu.Unlock()
+	if reused {
+		e.PermissionWithdrawn(old)
 	}
 	switch method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
@@ -1392,25 +1412,11 @@ func (c *Codex) approval(method string, id json.RawMessage, key string, line []b
 		return c.refuseAtOnce(id, item, refusal, p, e)
 	}
 	c.mu.Lock()
-	old, reused := c.byKey[key]
-	if reused {
-		if r := c.requests[old]; r != nil {
-			if r.state != reqOpen {
-				reused = false
-			}
-			c.dropLocked(old, r)
-		}
-	}
 	c.reqSeq++
 	ref := "codex-req-" + strconv.Itoa(c.reqSeq)
 	c.requests[ref] = &codexRequest{id: bytes.Clone(id), key: key, method: method, turn: c.turn, item: item, state: reqOpen, refusal: refusal}
 	c.byKey[key] = ref
 	c.mu.Unlock()
-	if reused {
-		// The server named a new request by an open one's id: the open
-		// one's card closes, its answer reaching nobody.
-		e.PermissionWithdrawn(old)
-	}
 	e.Permission(session.PermissionRequest{Ref: ref, Call: item, Tool: kind, Input: bytes.Clone(step.input), Cwd: cwdOf(kind, p)})
 	return nil
 }
