@@ -381,10 +381,12 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	}
 	argv = append(argv, extra...)
 	// Conductor's MCP server, for the agents that take one at launch.
+	var mcpArgs []string
 	if s.cfg.MCP() {
 		// Conductor's own reporting tools allowed with it, but for a
 		// Brakeman turn, whose switch decides them (turnArgs).
-		argv = append(argv, agents.MCPFor(agent.Adapter, agents.HooksDir(s.cfg.DataDir), !req.conductorArgs)...)
+		mcpArgs = agents.MCPFor(agent.Adapter, agents.HooksDir(s.cfg.DataDir), !req.conductorArgs)
+		argv = append(argv, mcpArgs...)
 	}
 	// The environment and the login (launchEnv: the entry's, the server's
 	// and this launch's part, then the login decided over them).
@@ -620,10 +622,12 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	keepFolder = true
 	// What its chat's child starts from, for an agent that has one (the
 	// protocol way): in memory, while the session is listed.
+	bare, bareErr := bareTail(agent, req.Args, modelArgs, extra, mcpArgs)
 	s.keepChatLaunch(id, chatLaunch{
 		where: where, agent: agent.Copy(), yolo: applied, model: slices.Clone(modelArgs), args: slices.Clone(req.Args),
-		env: chatEnv(procEnv), folder: folder, ref: processRefOf(id, crewRef),
-		termTail: slices.Clone(argv[tailAt:]), termEnv: slices.Clone(procEnv), cols: cols, rows: rows,
+		env: chatEnv(procEnv), folder: folder, ref: processRefOf(id, crewRef), mcp: slices.Clone(mcpArgs),
+		termTail: slices.Clone(argv[tailAt:]), termBare: bare, termBareErr: bareErr,
+		termEnv: slices.Clone(procEnv), cols: cols, rows: rows,
 	}, req.memberWay == crew.WayProtocol)
 	// Its registration complete, its record reconciled once: an exit
 	// before the registry held it is read now.

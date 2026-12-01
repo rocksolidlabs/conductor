@@ -31,14 +31,23 @@ type chatLaunch struct {
 	env    []string
 	folder *session.Folder
 	ref    ext.ProcessRef
+	// mcp is Conductor's MCP server exactly as the launch appended it
+	// (agents.MCPFor), none where it appended none: a Codex chat's child
+	// is handed it as it was.
+	mcp []string
 	// What a move back to the terminal starts it again with
 	// (terminalStart): the launch's arguments after the command and the
 	// conversation's (the user's, the model's, yolo's, the hooks', the MCP
 	// server's), the terminal's own environment, and its size at launch
-	// (the session's own size is the one a move starts it at).
-	termTail   []string
-	termEnv    []string
-	cols, rows uint16
+	// (the session's own size is the one a move starts it at). termBare is
+	// the same for Codex less what states asking, the sandbox, yolo or
+	// trust (bareTail); termBareErr says the launch's arguments are none a
+	// Codex chat takes.
+	termTail    []string
+	termBare    []string
+	termBareErr error
+	termEnv     []string
+	cols, rows  uint16
 	// gate holds that the agent's probed version qualified for a chat once:
 	// a later start of this session's child (a restart's, a move's again)
 	// reuses it, and the initialize answer's shape check, with its version,
@@ -214,10 +223,6 @@ func (s *Server) chatStartWith(local *session.Local, argvFor func(l *chatLaunch,
 // with the hooks directory and whether the server's MCP is on, and, for
 // Codex, what its thread is resumed with.
 func chatArgv(l *chatLaunch, conversation, hooks string, mcp bool) ([]string, agentproto.CodexResume, error) {
-	var yoloArgs []string
-	if l.yolo && l.agent.Yolo != nil {
-		yoloArgs = slices.Clone(l.agent.Yolo.Args)
-	}
 	if l.agent.Protocol.Name == agentproto.ACPv1 {
 		// The agent's own start of its ACP server, nothing of the
 		// terminal's: its session is taken up through the protocol.
@@ -227,16 +232,18 @@ func chatArgv(l *chatLaunch, conversation, hooks string, mcp bool) ([]string, ag
 		return argv, agentproto.CodexResume{}, err
 	}
 	if l.agent.Protocol.Name == agentproto.CodexAppServer {
-		// Conductor's MCP server as the terminal's launch gave it (its
-		// configuration overrides, the variables it is handed among them);
-		// none with the server's MCP off.
-		var server []string
-		if mcp {
-			server = agents.MCPFor(l.agent.Adapter, hooks, true)
+		// Every source of the terminal's arguments through the one
+		// validator, the session recipe's among them; Conductor's MCP
+		// server exactly as the terminal's launch appended it, none where
+		// it appended none.
+		var start, resume []string
+		if l.agent.Session != nil {
+			start, resume = l.agent.Session.StartArgs, l.agent.Session.ResumeArgs
 		}
 		return agentproto.CodexArgs(agentproto.CodexLaunch{
 			Command: l.agent.Command, Protocol: l.agent.Protocol.Args, Conversation: conversation,
-			Model: l.model, Yolo: l.yolo, YoloArgs: yoloArgs, LaunchArgs: l.args, MCP: server, Dir: l.folder.Path(),
+			Model: l.model, Yolo: l.yolo, YoloArgs: recipeYolo(l.agent), LaunchArgs: l.args, StartArgs: start, ResumeArgs: resume,
+			MCP: slices.Clone(l.mcp), Dir: l.folder.Path(),
 		})
 	}
 	argv, err := agentproto.ClaudeArgs(agentproto.ClaudeLaunch{
@@ -249,6 +256,24 @@ func chatArgv(l *chatLaunch, conversation, hooks string, mcp bool) ([]string, ag
 		PermissionHost: true,
 	})
 	return argv, agentproto.CodexResume{}, err
+}
+
+// bareTail is what a Codex session's terminal takes the conversation up
+// again with, after its chat or after a chat that did not start: the
+// launch's own arguments less what states asking, the sandbox or yolo
+// (agentproto.CodexTerminalArgs), its model flag, the terminal way's own
+// overrides and Conductor's MCP server; never the yolo recipe or the trust
+// override. The conversation's own saved settings stand. nil for an agent
+// of another protocol, whose move back takes termTail.
+func bareTail(a catalog.Agent, args, model, extra, mcp []string) ([]string, error) {
+	if a.Protocol.Off() || a.Protocol.Name != agentproto.CodexAppServer {
+		return nil, nil
+	}
+	own, err := agentproto.CodexTerminalArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(own, model, extra, mcp), nil
 }
 
 // recipeYolo is the catalog's yolo arguments of a, nil for none: what

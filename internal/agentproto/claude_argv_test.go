@@ -57,7 +57,7 @@ func TestStaysInTerminalAgreesWithCodexArgs(t *testing.T) {
 		var e *CodexArgError
 		return errors.Is(err, ErrAddedFolder) || errors.As(err, &e)
 	}
-	value := map[string]string{"-c": "k=v", "--config": "k=v", "--enable": "x", "--disable": "x", "-m": "o3", "--model": "o3", "-s": "read-only", "--sandbox": "read-only", "-a": "never", "--ask-for-approval": "never"}
+	value := map[string]string{"-c": "model=o3", "--config": "tui.theme=x", "-m": "o3", "--model": "o3", "-s": "read-only", "--sandbox": "read-only", "-a": "never", "--ask-for-approval": "never"}
 	for _, f := range codexTakes {
 		args := []string{f}
 		if v, ok := value[f]; ok {
@@ -67,7 +67,7 @@ func TestStaysInTerminalAgreesWithCodexArgs(t *testing.T) {
 			t.Errorf("%s: marked %v, refused %v", f, StaysInTerminal(CodexAppServer, f), refused(args...))
 		}
 	}
-	for _, f := range []string{"--add-dir", "--add-dir=/x", "--cd", "-C", "--image", "--search", "--oss", "-i"} {
+	for _, f := range []string{"--add-dir", "--add-dir=/x", "--cd", "-C", "--image", "--search", "--oss", "-i", "--enable", "--disable", "-p"} {
 		if !StaysInTerminal(CodexAppServer, f) {
 			t.Errorf("%s: not marked", f)
 		}
@@ -172,7 +172,7 @@ func TestCodexOverrideValuesNeverStartWithADash(t *testing.T) {
 			t.Errorf("codex %q: %v", args, err)
 		}
 	}
-	if _, _, err := CodexArgs(CodexLaunch{Command: []string{"codex"}, Conversation: "c0ffee-1", LaunchArgs: []string{"-c", "model_reasoning_effort=high", "--enable", "web"}}); err != nil {
+	if _, _, err := CodexArgs(CodexLaunch{Command: []string{"codex"}, Conversation: "c0ffee-1", LaunchArgs: []string{"-c", "model_reasoning_effort=high", "-c", "tui.theme=x"}}); err != nil {
 		t.Errorf("codex's overrides: %v", err)
 	}
 }
@@ -191,9 +191,10 @@ func TestAnACPChatTakesNoWordOfTheTerminals(t *testing.T) {
 	}
 }
 
-// A setting Codex's chat asks by, fences by or reaches Conductor's tool
-// server by is the driver's: an override of one in the terminal's
-// arguments keeps the session in its terminal; any other is carried over.
+// A setting Codex's chat asks by, fences by or reaches a tool server by
+// keeps the session in its terminal, and so does every key not on the
+// validator's list (a tool server of the person's, a feature, any other):
+// only the model's own keys and those under tui are carried over.
 func TestCodexKeepsItsOwnSettings(t *testing.T) {
 	for _, kv := range []string{
 		`approval_policy="never"`, `approval_policy.granular.rules=false`, ` "approval_policy" = "never"`,
@@ -210,8 +211,8 @@ func TestCodexKeepsItsOwnSettings(t *testing.T) {
 			}
 		}
 	}
-	for _, kv := range []string{`model_reasoning_effort="high"`, `mcp_servers.mine.command="x"`, `features.web_search=true`, `sandbox_extra=1`} {
-		if _, _, err := CodexArgs(CodexLaunch{Command: []string{"codex"}, Conversation: "c0ffee-1", LaunchArgs: []string{"-c", kv}}); err != nil {
+	for kv, taken := range map[string]bool{`model_reasoning_effort="high"`: true, `tui.theme="x"`: true, `mcp_servers.mine.command="x"`: false, `features.web_search=true`: false, `sandbox_extra=1`: false} {
+		if _, _, err := CodexArgs(CodexLaunch{Command: []string{"codex"}, Conversation: "c0ffee-1", LaunchArgs: []string{"-c", kv}}); (err == nil) != taken {
 			t.Errorf("%q: %v", kv, err)
 		}
 	}

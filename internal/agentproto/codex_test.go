@@ -1435,27 +1435,31 @@ func TestCodexUnknownEventsAndForeignTurns(t *testing.T) {
 	}
 }
 
-// The argv of a chat's child of Codex, element for element: the command,
-// the app server on stdio, the protocol's arguments, the terminal's
-// configuration overrides and Conductor's MCP server; the model, the
-// approval policy, the sandbox and yolo the terminal chose are read and
-// stated nowhere (the resume is the thread alone); an argument a chat
-// cannot carry is refused, by name.
+// The argv of a chat's child of Codex, element for element: the program,
+// what the validator passes of the command's own words, the app server on
+// stdio, what it passes of the protocol's, the model's, yolo's and the
+// launch's arguments, and Conductor's MCP server as the launch appended it;
+// the model, the approval policy, the sandbox and yolo the terminal chose
+// are read and stated nowhere (the resume is the thread alone), nor the
+// recipe's resume words.
 func TestCodexArgvIsTheDocumentedOne(t *testing.T) {
 	conv := fixtureThread
 	mcp := []string{"-c", `mcp_servers.conductor.command="/opt/conductor"`}
+	resume := []string{"resume", "{id}", "-c", `tui.resume_cwd="session"`}
 	cases := []struct {
 		name string
 		l    CodexLaunch
 		argv []string
 	}{
-		{"a chat", CodexLaunch{Command: []string{"codex"}, Conversation: conv, Model: []string{"--model=o3"}, LaunchArgs: []string{"-c", "model_reasoning_effort=high", "--no-alt-screen"}, MCP: mcp, Dir: "/work"},
+		{"a chat", CodexLaunch{Command: []string{"codex"}, Conversation: conv, Model: []string{"--model=o3"}, LaunchArgs: []string{"-c", "model_reasoning_effort=high", "--no-alt-screen"}, ResumeArgs: resume, MCP: mcp, Dir: "/work"},
 			[]string{"codex", "app-server", "--listen", "stdio://", "-c", "model_reasoning_effort=high", "-c", `mcp_servers.conductor.command="/opt/conductor"`}},
-		{"a yolo session", CodexLaunch{Command: []string{"/opt/codex"}, Protocol: []string{"--enable", "x"}, Conversation: conv, Yolo: true, YoloArgs: []string{"--dangerously-bypass-approvals-and-sandbox"}, Dir: "/work"},
-			[]string{"/opt/codex", "app-server", "--listen", "stdio://", "--enable", "x"}},
-		{"its own choices", CodexLaunch{Command: []string{"codex"}, Conversation: conv, LaunchArgs: []string{"-s", "read-only", "--ask-for-approval=untrusted", "-mgpt-5", "--config=x=1", "--disable", "y", "--strict-config"}},
-			[]string{"codex", "app-server", "--listen", "stdio://", "--config", "x=1", "--disable", "y", "--strict-config"}},
+		{"a yolo session", CodexLaunch{Command: []string{"/opt/codex", "-c", "tui.animations=false"}, Protocol: []string{"--strict-config"}, Conversation: conv, Yolo: true, YoloArgs: []string{"--dangerously-bypass-approvals-and-sandbox"}, Dir: "/work"},
+			[]string{"/opt/codex", "-c", "tui.animations=false", "app-server", "--listen", "stdio://", "--strict-config"}},
+		{"its own choices", CodexLaunch{Command: []string{"codex"}, Conversation: conv, LaunchArgs: []string{"-s", "read-only", "--ask-for-approval=untrusted", "-mgpt-5", "--config=tui.theme=x", "-chide_agent_reasoning=true", "--strict-config", "--yolo"}},
+			[]string{"codex", "app-server", "--listen", "stdio://", "--config=tui.theme=x", "-chide_agent_reasoning=true", "--strict-config"}},
 		{"a yolo recipe left out of a launch that is not yolo", CodexLaunch{Command: []string{"codex"}, Conversation: conv, YoloArgs: []string{"--dangerously-bypass-approvals-and-sandbox"}},
+			[]string{"codex", "app-server", "--listen", "stdio://"}},
+		{"no MCP server at launch, none in the chat", CodexLaunch{Command: []string{"codex"}, Conversation: conv},
 			[]string{"codex", "app-server", "--listen", "stdio://"}},
 	}
 	for _, c := range cases {
@@ -1470,23 +1474,6 @@ func TestCodexArgvIsTheDocumentedOne(t *testing.T) {
 			t.Errorf("%s: app-server %d times", c.name, n)
 		}
 	}
-	for flag, l := range map[string]CodexLaunch{
-		"--search":   {Command: []string{"codex"}, Conversation: conv, LaunchArgs: []string{"--search"}},
-		"--profile":  {Command: []string{"codex"}, Conversation: conv, LaunchArgs: []string{"--profile", "work"}},
-		"-C":         {Command: []string{"codex"}, Conversation: conv, LaunchArgs: []string{"-C", "/srv"}},
-		"a prompt":   {Command: []string{"codex"}, Conversation: conv, LaunchArgs: []string{"fix the bug"}},
-		"--sandbox":  {Command: []string{"codex"}, Conversation: conv, LaunchArgs: []string{"--sandbox", "everything"}},
-		"-a":         {Command: []string{"codex"}, Conversation: conv, LaunchArgs: []string{"-a"}},
-		"--listen":   {Command: []string{"codex"}, Conversation: conv, Protocol: []string{"--listen", "ws://0.0.0.0:1"}},
-		"--remote":   {Command: []string{"codex"}, Conversation: conv, LaunchArgs: []string{"--remote", "ws://x"}},
-		"-c's value": {Command: []string{"codex"}, Conversation: conv, LaunchArgs: []string{"-c"}},
-	} {
-		_, _, err := CodexArgs(l)
-		var arg *CodexArgError
-		if !errors.As(err, &arg) {
-			t.Errorf("%s: %v", flag, err)
-		}
-	}
 	if _, _, err := CodexArgs(CodexLaunch{Command: []string{"codex"}, Conversation: conv, LaunchArgs: []string{"--add-dir", "/srv"}}); !errors.Is(err, ErrAddedFolder) {
 		t.Errorf("an added folder: %v", err)
 	}
@@ -1497,6 +1484,105 @@ func TestCodexArgvIsTheDocumentedOne(t *testing.T) {
 	}
 	if w := CodexArgWords("--search"); !strings.Contains(w, "--search") || !strings.HasSuffix(w, "it stays in its terminal.") {
 		t.Errorf("the words %q", w)
+	}
+}
+
+// One validator judges every source of the terminal's arguments, an
+// allowlist: each refused flag and key, in each of its spellings, placed in
+// turn in each source (the command's own words, the protocol recipe, the
+// model flag, the yolo recipe, the launch's arguments, the session recipe's
+// start and resume arguments), is refused by name, and each passed or read
+// one passes from each source. A key is read as Codex reads it, cut at its
+// first "=" and its path split at every "." with nothing unquoted, so a
+// quoted or spaced spelling of a passed key is another key, refused.
+func TestCodexOneValidatorForEverySource(t *testing.T) {
+	conv := fixtureThread
+	place := func(i int, args []string) CodexLaunch {
+		l := CodexLaunch{Command: []string{"codex"}, Conversation: conv, Yolo: true}
+		switch i {
+		case 0:
+			l.Command = append(l.Command, args...)
+		case 1:
+			l.Protocol = args
+		case 2:
+			l.Model = args
+		case 3:
+			l.YoloArgs = args
+		case 4:
+			l.LaunchArgs = args
+		case 5:
+			l.StartArgs = append([]string{"{id}"}, args...)
+		case 6:
+			l.ResumeArgs = append([]string{"resume", "{id}"}, args...)
+		}
+		return l
+	}
+	const sources = 7
+	var refused [][]string
+	for _, key := range []string{"approval_policy", "sandbox_mode", "sandbox_workspace_write.network_access", "approvals_reviewer", "projects", `projects."/work".trust_level`,
+		"profile", "profiles.x.approval_policy", "default_permissions", "permissions.x.filesystem", "sandbox_permissions", "features.hooks", "features",
+		"apps", "plugins", "hooks", "agents", "skills", "mcp_servers", "mcp_servers.x.default_tools_approval_mode", "mcp_servers.conductor.command",
+		"model_providers", "shell_environment_policy", "tools", "web_search", "notify", "use_legacy_landlock", `"model"`, " model.x", "tuix", "model.x", "\"tui\".x"} {
+		for _, spell := range [][]string{{"-c", key + "=1"}, {"--config", key + "=1"}, {"--config=" + key + "=1"}, {"-c" + key + "=1"}, {"-c=" + key + "=1"}} {
+			refused = append(refused, spell)
+		}
+	}
+	refused = append(refused,
+		[]string{"-c", "features={hooks=true}"}, []string{"-c", "model"}, []string{"-c"}, []string{"-c", "-x"},
+		[]string{"--enable", "hooks"}, []string{"--disable", "x"}, []string{"-p", "work"}, []string{"--profile=work"}, []string{"--approve-for-me"}, []string{"--not-so-yolo"},
+		[]string{"--search"}, []string{"-C", "/srv"}, []string{"--cd=/srv"}, []string{"--remote", "ws://x"}, []string{"-i", "x.png"}, []string{"--oss"},
+		[]string{"--dangerously-bypass-hook-trust"}, []string{"--listen", "ws://0.0.0.0:1"}, []string{"app-server"}, []string{"fork"}, []string{"fix the bug"},
+		[]string{"-s", "everything"}, []string{"-a"}, []string{"-a", "on-failure"}, []string{"--yolo=1"}, []string{"-m"}, []string{"-m", "--search"}, []string{"--"},
+		[]string{"--strict-config=1"}, []string{"--no-daemon=1"})
+	for _, args := range refused {
+		for i := range sources {
+			_, _, err := CodexArgs(place(i, args))
+			var e *CodexArgError
+			if !errors.As(err, &e) {
+				t.Errorf("source %d, %q: %v", i, args, err)
+			}
+		}
+	}
+	for _, args := range [][]string{
+		{"-c", "model=o3"}, {"--config", "model_reasoning_effort=high"}, {"-cmodel_verbosity=low"}, {"-c", "model_reasoning_summary=none"},
+		{"-c", "hide_agent_reasoning=true"}, {"-c", "show_raw_agent_reasoning=false"}, {"-c", "tui.notifications=[\"x\"]"}, {"-c", "tui={animations=false}"},
+		{"-c", " tui.theme = \"x\""}, {"--strict-config"}, {"-m", "o3"}, {"--model=o3"}, {"--no-alt-screen"}, {"--no-daemon"},
+		{"-a", "never"}, {"--ask-for-approval=untrusted"}, {"-s", "danger-full-access"}, {"--sandbox=workspace-write"},
+		{"--dangerously-bypass-approvals-and-sandbox"}, {"--yolo"},
+	} {
+		for i := range sources {
+			if _, _, err := CodexArgs(place(i, args)); err != nil {
+				t.Errorf("source %d, %q: %v", i, args, err)
+			}
+		}
+	}
+	// A refusal names the key as written, cut.
+	_, _, err := CodexArgs(place(4, []string{"-c", "approvals_reviewer=auto_review"}))
+	var e *CodexArgError
+	if !errors.As(err, &e) || e.Flag != "-c approvals_reviewer" {
+		t.Fatalf("the refusal %v", err)
+	}
+}
+
+// A Codex terminal takes its conversation up again after a chat, and after
+// a chat that did not start, with the launch's own arguments less what
+// states asking, the sandbox or yolo; everything else as written. A launch
+// the validator refuses is refused here too.
+func TestCodexTerminalArgsStateNoAsking(t *testing.T) {
+	got, err := CodexTerminalArgs([]string{"-a", "on-request", "--sandbox=workspace-write", "-mo3", "--yolo", "-c", "tui.theme=x", "--dangerously-bypass-approvals-and-sandbox", "--no-alt-screen", "-snever-mind"})
+	if err == nil {
+		t.Fatalf("a sandbox the terminal does not take: %q", got)
+	}
+	got, err = CodexTerminalArgs([]string{"-a", "on-request", "--sandbox=workspace-write", "-mo3", "--yolo", "-c", "tui.theme=x", "--dangerously-bypass-approvals-and-sandbox", "--no-alt-screen", "-sread-only", "--ask-for-approval=never"})
+	if err != nil || !slices.Equal(got, []string{"-mo3", "-c", "tui.theme=x", "--no-alt-screen"}) {
+		t.Fatalf("%q %v", got, err)
+	}
+	var e *CodexArgError
+	if _, err := CodexTerminalArgs([]string{"-c", "approval_policy=never"}); !errors.As(err, &e) {
+		t.Fatalf("a refused key: %v", err)
+	}
+	if _, err := CodexTerminalArgs([]string{"--add-dir", "/srv"}); !errors.Is(err, ErrAddedFolder) {
+		t.Fatalf("an added folder: %v", err)
 	}
 }
 

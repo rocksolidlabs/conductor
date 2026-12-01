@@ -19,6 +19,7 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/agentproto"
 	"github.com/rocksolidlabs/conductor/internal/agents"
 	"github.com/rocksolidlabs/conductor/internal/catalog"
+	"github.com/rocksolidlabs/conductor/internal/config"
 	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/session"
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
@@ -34,6 +35,13 @@ const codexThread = "019a0000-0000-7000-8000-0000000000c1"
 // declaration is this test's: no built-in declares it until the live look.
 // The stub's own folder is under the server's HOME.
 func newCodexChatEnv(t *testing.T, env map[string]string, log *slog.Logger) (*chatEnvT, string) {
+	t.Helper()
+	return newCodexChatEnvWith(t, nil, env, log)
+}
+
+// newCodexChatEnvWith is newCodexChatEnv with the server's configuration
+// changed by mutate.
+func newCodexChatEnvWith(t *testing.T, mutate func(*config.Config), env map[string]string, log *slog.Logger) (*chatEnvT, string) {
 	t.Helper()
 	stub := stubProtocol(t)
 	codex, _ := catalog.Default().Get("codex")
@@ -54,7 +62,7 @@ func newCodexChatEnv(t *testing.T, env map[string]string, log *slog.Logger) (*ch
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	}
-	e := newTestEnvAgents(t, nil, log, []catalog.Agent{codex}, withNativeRuntime(sessiontest.FakePipeRuntime{FakeRuntime: rt}))
+	e := newTestEnvAgents(t, mutate, log, []catalog.Agent{codex}, withNativeRuntime(sessiontest.FakePipeRuntime{FakeRuntime: rt}))
 	// As newChatEnv: the lookups and probes bound only a hang here.
 	e.srv.lookups.stubWait(hangWait)
 	e.srv.probes.mu.Lock()
@@ -325,5 +333,136 @@ func TestCodexLaunchAsChatWaitsForItsMove(t *testing.T) {
 	l := c.launchCodex(t)
 	if l.Way() != session.WayTerminal || len(c.pipeSpecs()) != 0 {
 		t.Fatal("a launch in its terminal started a chat")
+	}
+}
+
+// launchCodexWith starts a terminal session of the stub's Codex with the
+// launch's arguments and yolo choice, and reports its thread.
+func (c *chatEnvT) launchCodexWith(t *testing.T, args []string, yolo bool) *session.Local {
+	t.Helper()
+	resp, out := c.do("POST", "/api/sessions", adminToken, map[string]any{"agentId": "codex", "args": args, "yolo": yolo})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create session: %d %v", resp.StatusCode, out)
+	}
+	id, _ := out["id"].(string)
+	t.Cleanup(func() {
+		if d, ok := c.srv.registry.Get(id); ok {
+			_ = d.Stop(t.Context())
+		}
+	})
+	l, ok := c.srv.lookupLocal(id)
+	if !ok {
+		t.Fatal("no local session")
+	}
+	l.ReportAgentSession(codexThread, session.PolicyLatest, true)
+	return l
+}
+
+// chatLaunchOf is the kept launch of a session.
+func (c *chatEnvT) chatLaunchOf(t *testing.T, l *session.Local) *chatLaunch {
+	t.Helper()
+	v, ok := c.srv.chatLaunches.Load(l.Info().ID)
+	if !ok {
+		t.Fatal("no chat launch kept")
+	}
+	return v.(*chatLaunch)
+}
+
+// A Codex chat adds nothing to its child of its own but Conductor's MCP
+// server exactly as the terminal's launch appended it: the chat's argv,
+// less the program, the app server's own words and what the validator
+// passes, is the launch's slice word for word (the last words of the
+// terminal's own command line), and nothing at all where the launch had
+// none (the server's MCP off).
+func TestCodexChatAddsOnlyTheTerminalsServer(t *testing.T) {
+	off := false
+	for name, mutate := range map[string]func(*config.Config){"MCP on": nil, "MCP off": func(cf *config.Config) { cf.Agents.MCP = &off }} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := newCodexChatEnvWith(t, mutate, nil, nil)
+			l := c.launchCodexWith(t, []string{"-c", "model_reasoning_effort=high", "--no-alt-screen"}, false)
+			if err := c.enter(t, l); err != nil {
+				t.Fatal(err)
+			}
+			argv := c.pipeSpecs()[0].Argv
+			head := []string{stubProtocol(t), "app-server", "--listen", "stdio://", "-c", "model_reasoning_effort=high"}
+			if !slices.Equal(argv[:len(head)], head) {
+				t.Fatalf("argv %q", argv)
+			}
+			added := argv[len(head):]
+			kept := c.chatLaunchOf(t, l).mcp
+			term := l.Info().Command
+			if !slices.Equal(added, kept) || len(kept) > len(term) || !slices.Equal(term[len(term)-len(kept):], kept) {
+				t.Fatalf("the chat added %q; the launch appended %q to %q", added, kept, term)
+			}
+			if (len(added) > 0) != (mutate == nil) {
+				t.Fatalf("with %s the chat added %q", name, added)
+			}
+		})
+	}
+}
+
+// A Codex launch whose arguments hold what the validator refuses is told
+// so, with the plan's words, by the check the move asks before it stops
+// anything; one whose arguments pass is not.
+func TestCodexMoveChecksEveryArgumentFirst(t *testing.T) {
+	c, _ := newCodexChatEnv(t, nil, nil)
+	for args, words := range map[string]string{
+		"-c approvals_reviewer=auto_review": agentproto.CodexArgWords("-c approvals_reviewer"),
+		"--enable hooks":                    agentproto.CodexArgWords("--enable"),
+		"-c tui.theme=x":                    "",
+	} {
+		l := c.launchCodexWith(t, strings.Fields(args), false)
+		got := ""
+		if err := c.srv.chatArgsCheck(c.chatLaunchOf(t, l)); err != nil {
+			got = chatArgsWords(err)
+		}
+		if got != words {
+			t.Errorf("%s: %q, want %q", args, got, words)
+		}
+		if l.Way() != session.WayTerminal {
+			t.Errorf("%s: the session left its terminal", args)
+		}
+	}
+}
+
+// Both directions are bare: a Codex session's terminal takes its
+// conversation up again, after its chat and after a chat that did not
+// start (the move's one start of the terminal, terminalStart), with no
+// flag or key that states asking, the sandbox, yolo or trust, whatever the
+// launch stated: the conversation's own saved settings stand. The launch's
+// other words (its model, its drawing, the terminal way's own overrides,
+// Conductor's MCP server) are kept as they were.
+func TestCodexTerminalTakesItsConversationUpBare(t *testing.T) {
+	c, _ := newCodexChatEnv(t, nil, nil)
+	l := c.launchCodexWith(t, []string{"-a", "on-request", "--sandbox=workspace-write", "-c", "tui.theme=x", "--no-alt-screen"}, true)
+	launched := l.Info().Command
+	for _, w := range []string{"--dangerously-bypass-approvals-and-sandbox", "-a", "--sandbox=workspace-write"} {
+		if !slices.Contains(launched, w) {
+			t.Fatalf("the launch %q holds no %s", launched, w)
+		}
+	}
+	if !slices.ContainsFunc(launched, func(a string) bool { return strings.HasPrefix(a, "projects=") }) {
+		t.Fatalf("the yolo launch %q holds no trust override", launched)
+	}
+	lc := c.chatLaunchOf(t, l)
+	if _, err := c.srv.terminalStart(lc)(context.Background(), codexThread, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	asked := c.rt.Asked("StartTerminal")
+	argv := asked[len(asked)-1].Spec.(ext.TerminalSpec).Argv
+	for _, a := range argv {
+		switch {
+		case a == "-a", a == "on-request", strings.HasPrefix(a, "--sandbox"), a == "--dangerously-bypass-approvals-and-sandbox", a == "--yolo",
+			strings.HasPrefix(a, "projects="), strings.Contains(a, "approval_policy"), strings.Contains(a, "sandbox_mode"), strings.Contains(a, "approvals_reviewer"):
+			t.Errorf("the terminal takes its conversation up with %q: %q", a, argv)
+		}
+	}
+	resume := catalog.Expand(lc.agent.Session.ResumeArgs, codexThread)
+	want := slices.Concat([]string{stubProtocol(t)}, resume, []string{"-c", "tui.theme=x", "--no-alt-screen"})
+	if !slices.Equal(argv[:len(want)], want) {
+		t.Fatalf("argv %q, want it to begin %q", argv, want)
+	}
+	if mcp := lc.mcp; len(mcp) > 0 && !slices.Equal(argv[len(argv)-len(mcp):], mcp) {
+		t.Fatalf("argv %q does not end with Conductor's MCP server %q", argv, mcp)
 	}
 }

@@ -185,7 +185,8 @@ func (s *Server) moves(a catalog.Agent) bool { return agentproto.MovesFor(a.Prot
 
 // terminalStart starts the session's terminal again on a conversation, as
 // a resume starts it: the agent's command, its recipe's resume arguments on
-// the conversation, and the rest of the launch's arguments, on the same
+// the conversation, and the rest of the launch's arguments (for Codex, less
+// what states asking, the sandbox, yolo or trust: bareTail), on the same
 // Runtime, in the same folder, with the same environment (the same login
 // binding and agent token), at the session's size (the launch's when it
 // has none).
@@ -200,7 +201,17 @@ func (s *Server) terminalStart(l *chatLaunch) func(context.Context, string, uint
 		}
 		argv := slices.Clone(l.agent.Command)
 		argv = append(argv, catalog.Expand(l.agent.Session.ResumeArgs, conversation)...)
-		argv = append(argv, l.termTail...)
+		if l.agent.Protocol.Name == agentproto.CodexAppServer {
+			// Codex's terminal takes the conversation up stating nothing
+			// of asking, the sandbox, yolo or trust: its saved settings
+			// stand.
+			if l.termBareErr != nil {
+				return nil, l.termBareErr
+			}
+			argv = append(argv, l.termBare...)
+		} else {
+			argv = append(argv, l.termTail...)
+		}
 		dirFile, err := l.folder.Dir()
 		if err != nil {
 			return nil, err
