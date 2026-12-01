@@ -92,7 +92,11 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 		} else {
 			entry.Server, entry.Message = r.Server, r.Message
 		}
-		s.addEntryLocked(entry, &out)
+		seq := s.addEntryLocked(entry, &out)
+		// What the entry keeps is output as a refused call's is: its input
+		// to the copied-output check, its summary under the entry's words.
+		out.captured = append(out.captured, capturedPiece{key: "", b: r.Input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(entry.Summary), again: true})
+		out.captured = append(out.captured, serverKept(seq, entry)...)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
 		s.mu.Unlock()
 		s.sendApplied(out)
@@ -103,8 +107,24 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 	entry.Tool = r.Tool
 	taken := s.takeLocked(p, entry, "", r.Ref, canon, nil, &out)
 	taken.kind, taken.server = PermissionServer, r.Server
+	out.captured = append(out.captured, serverKept(taken.seq, entry)...)
 	s.mu.Unlock()
 	s.sendApplied(out)
+}
+
+// serverKept is what the entry at seq of a request a tool server passes on
+// keeps as text of its own beside its input: the server's name, its
+// message and the tool it claims, each as kept, captured whole and kept
+// under the entry's words, so that the copied-output check knows every
+// string the transcript holds of it, whatever the input's JSON escapes.
+func serverKept(seq uint64, e TranscriptEntry) []capturedPiece {
+	var out []capturedPiece
+	for _, s := range []string{e.Server, e.Message, e.Tool} {
+		if s != "" {
+			out = append(out, capturedPiece{key: pieceKey(seq, "text"), b: []byte(s)})
+		}
+	}
+	return out
 }
 
 // serverObject says canon (an input's canonical JSON) is the one object a

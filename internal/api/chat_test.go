@@ -25,6 +25,7 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/agents"
 	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/config"
+	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/session"
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
 )
@@ -621,6 +622,63 @@ func TestOldTranscriptTextIsStillOutput(t *testing.T) {
 	}
 	waitUntil(t, "the session removed", func() bool { _, ok := e.srv.registry.Get(id); return !ok })
 	waitUntil(t, "the removed session's words let go", func() bool { return !quoted(recent[50:250]) })
+}
+
+// What the transcript keeps of a request a tool server passed on, refused
+// past its quota (its server, its message, the tool it claims), is output
+// to the copied-output check before its entry is published, as a refused
+// call's entry is: a decision whose question quotes the request's message
+// is judged output, and its request is kept back from the sync store.
+func TestARefusedServerRequestIsOutput(t *testing.T) {
+	f := newFakeSync()
+	e := syncEnv(t, syncDataDir(t), f)
+	ctx := context.Background()
+	id := e.createSession("cat")
+	l, _ := e.srv.lookupLocal(id)
+	p := sessiontest.NewFakeProtocol()
+	if err := sessiontest.EnterProtocol(l, p.Start()); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(ref, message string) session.PermissionRequest {
+		b, err := json.Marshal(map[string]string{"server": "example-tools", "message": message, "tool": "send"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		canon, ok := session.StrictCanonical(b)
+		if !ok {
+			t.Fatal("not canonical")
+		}
+		return session.PermissionRequest{Ref: ref, Kind: session.PermissionServer, Tool: "send", Input: canon, Server: "example-tools", Message: message}
+	}
+	p.TurnStarted("")
+	for i := range session.MaxServerRequests {
+		p.Permission(ask(fmt.Sprintf("srv-%d", i), "Go?"))
+	}
+	said := words(rand.New(rand.NewPCG(71, 72)), 300)
+	p.Permission(ask("srv-past", said))
+	entriesWhen(t, l, "the request refused past the quota", func(es []session.TranscriptEntry) bool {
+		return hasEntry(es, func(e session.TranscriptEntry) bool {
+			return e.Kind == session.EntryPermission && e.State == session.PermissionDenied && e.Why == session.ServerTooManyWords && e.Message == said
+		})
+	})
+	phrase := said[50:250]
+	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(ctx) })
+	if q, err := e.srv.outputs.quotes(phrase); err != nil || !q {
+		t.Fatalf("the refused request's message is not output (%v)", err)
+	}
+	const run = "team-00000001"
+	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
+	question, err := json.Marshal("Go on? " + phrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := openPlanDecision(t, e.srv.ledger, run, "g1", `{"question":`+string(question)+`,"options":[{"label":"Approve"},{"label":"Reject"}],"subject":{"kind":"plan","plan":"pl-1","digest":"d1"}}`)
+	verdictWhen(t, e.srv.ledger, n, ledger.PartQuestion, verdictOutput)
+	key := syncKey{syncDecisionStore, ledger.DecisionID(n)}
+	f.until(t, "the decision with its request kept back", func(c []syncCall) bool {
+		doc, _, ok := docOf(c, key)
+		return ok && doc.Request == nil && doc.RequestKept == ext.DecisionRequestKeptOutput
+	})
 }
 
 // The catalog route shows an agent's protocol, read-only: its name and its
