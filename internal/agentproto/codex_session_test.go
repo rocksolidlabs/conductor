@@ -55,7 +55,7 @@ func codexSessionDriver(t *testing.T) (*session.Local, *codexServer, *Codex) {
 	if err := sessiontest.EnterProtocol(s, start); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Submit(context.Background(), session.Submission{Text: "go"}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
+	if _, err := s.Submit(context.Background(), session.Submission{Text: "go", By: operatorChat(t, s)}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
 		t.Fatal(err)
 	}
 	// The turn under way once the session applied its start: what the test
@@ -69,6 +69,18 @@ func codexSessionDriver(t *testing.T) (*session.Local, *codexServer, *Codex) {
 		return false
 	})
 	return s, srv, drv
+}
+
+// operatorChat attaches the operator's own chat connection to s: the
+// owner's, with control, by the server's own viewer socket. A Codex chat
+// takes its typed lines alone.
+func operatorChat(t *testing.T, s *session.Local) *session.Subscription {
+	t.Helper()
+	sub, err := s.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: "Ada", Owner: true, ViewerSocket: true}, quiet{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sub
 }
 
 // entriesNow is the session's transcript, waited for until ok holds.
@@ -249,7 +261,7 @@ func TestCodexInterruptWithARequestOpen(t *testing.T) {
 	srv.write(`{"method":"serverRequest/resolved","params":{"threadId":"` + fixtureThread + `","requestId":5}}`)
 	// A line the server answers after the resolution: every line before it
 	// has been read, and every reply the session made has been written.
-	if _, err := s.Submit(context.Background(), session.Submission{Text: "again"}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
+	if _, err := s.Submit(context.Background(), session.Submission{Text: "again", By: operatorChat(t, s)}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
 		t.Fatal(err)
 	}
 	srv.await(`"text":"again"`)

@@ -115,6 +115,9 @@ const (
 	TooManyQueuedWords  = "Too many messages are waiting."
 	PermissionCardWords = "Answer this request with its own buttons."
 	NoExpandWords       = "Not sent: here a message goes to the agent as plain text. Send it again, or use Terminal for a command."
+	// OperatorOnlyWords (proposed, for the design review) refuse a line on
+	// a chat whose driver takes the operator's own lines alone.
+	OperatorOnlyWords = "Not sent: a Codex chat takes the operator's own lines only."
 
 	// What a permission request's entry says once it is no longer open,
 	// and what the agent is told with a deny.
@@ -147,6 +150,10 @@ var (
 	// relay, on a driver with no mark, on a session in its terminal.
 	// Nothing is written: the line is never sent otherwise than asked.
 	ErrNoExpand error = &wayWords{NoExpandWords}
+	// ErrOperatorOnly refuses, on a chat whose driver takes the operator's
+	// own lines alone (OperatorOnly), every line that is not the operator's
+	// own chat connection's typed line: nothing is queued or written.
+	ErrOperatorOnly error = &wayWords{OperatorOnlyWords}
 	// ErrTooManyQueued refuses a message while MaxQueuedMessages wait.
 	ErrTooManyQueued error = &wayWords{TooManyQueuedWords}
 	// ErrUnconfirmed is a message's word when the agent did not
@@ -170,6 +177,9 @@ type protocolWay struct {
 	start    ProtocolStart
 	name     string
 	verbatim bool
+	// operatorOnly says the driver takes the operator's own chat
+	// connection's lines alone (its OperatorOnly).
+	operatorOnly bool
 	// gen counts the children the way started: an event from a child
 	// before the current one is dropped.
 	gen    uint64
@@ -400,7 +410,7 @@ func (s *Local) enterProtocolGroup(ctx context.Context, start ProtocolStart) (in
 	}
 	wctx, cancel := context.WithCancel(context.Background())
 	p := &protocolWay{
-		start: start, name: cutAt(driver.Name(), 32), verbatim: driver.Verbatim(),
+		start: start, name: cutAt(driver.Name(), 32), verbatim: driver.Verbatim(), operatorOnly: takesOperatorOnly(driver),
 		gen: 1, child: child, driver: driver, readDone: make(chan struct{}),
 		ctx: wctx, cancel: cancel, ready: make(chan struct{}), kick: make(chan struct{}, 1),
 		tools: map[string]*openTool{}, texts: map[string]*openText{},
@@ -767,6 +777,14 @@ func ProtocolLine(text string) string {
 	}, text))
 }
 
+// takesOperatorOnly says the driver d takes the operator's own chat
+// connection's lines alone: its word, where it says one (Codex's); every
+// other driver takes lines as before.
+func takesOperatorOnly(d Protocol) bool {
+	o, ok := d.(interface{ OperatorOnly() bool })
+	return ok && o.OperatorOnly()
+}
+
 // submitProtocol is Submit on a session that runs in the protocol way: the
 // guards that are not the terminal's (role, which Submit has looked at,
 // length, the sender withdrawn, the session ended, the question and
@@ -796,6 +814,14 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 		// the lock the move begins under, never queued on a way that ends.
 		s.mu.Unlock()
 		return res, ErrMoving
+	}
+	if p.operatorOnly && (sub.From != nil || !s.operatorChatLocked(sub.By)) {
+		// A driver that takes the operator's own lines alone: a link's
+		// viewer's, a relayed one, a run's, a quiet connection's, a peer's
+		// over the host link and every line Conductor writes itself are
+		// refused before anything is queued.
+		s.mu.Unlock()
+		return res, ErrOperatorOnly
 	}
 	if sub.Question != "" && s.permissionQuestionLocked(sub.Question) {
 		s.mu.Unlock()

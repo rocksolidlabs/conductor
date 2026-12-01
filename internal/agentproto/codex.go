@@ -280,6 +280,12 @@ func (c *Codex) Name() string { return CodexAppServer }
 // Verbatim is codexVerbatim: no documented as-written mark.
 func (c *Codex) Verbatim() bool { return codexVerbatim }
 
+// OperatorOnly is true: a Codex chat takes the operator's own chat
+// connection's lines alone (session.ErrOperatorOnly for every other), until
+// what the program does with a $name or a /name in another's line is
+// settled.
+func (c *Codex) OperatorOnly() bool { return true }
+
 // codexClientInfo is how the driver names itself: "Use clientInfo.name to
 // identify your client" (the app-server page).
 func codexClientInfo() map[string]any {

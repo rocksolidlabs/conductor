@@ -143,7 +143,7 @@ func TestCodexChatChildThroughPipes(t *testing.T) {
 	if len(resumed) != 2 || resumed["threadId"] != codexThread || resumed["excludeTurns"] != true {
 		t.Fatalf("thread/resume carried %v", resumed)
 	}
-	if _, err := l.Submit(context.Background(), session.Submission{Text: "hello"}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
+	if _, err := l.Submit(context.Background(), session.Submission{Text: "hello", By: operatorChat(t, l)}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
 		t.Fatal(err)
 	}
 	entriesWhen(t, l, "the stub's answer", func(es []session.TranscriptEntry) bool {
@@ -164,12 +164,12 @@ func TestCodexChatAsksThroughThePermissionPath(t *testing.T) {
 	if err := c.enter(t, l); err != nil {
 		t.Fatal(err)
 	}
-	sub, err := l.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: "Ada", Owner: true}, quietSink{})
+	sub, err := l.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: "Ada", Owner: true, ViewerSocket: true}, quietSink{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i, choice := range []string{proto.PermissionAllowOnce, proto.PermissionDeny} {
-		if _, err := l.Submit(context.Background(), session.Submission{Text: "ask command"}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
+		if _, err := l.Submit(context.Background(), session.Submission{Text: "ask command", By: sub}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
 			t.Fatal(err)
 		}
 		var r session.TranscriptEntry
@@ -263,7 +263,7 @@ func TestCodexChatHoldsNoVendorCredential(t *testing.T) {
 	if err := c.enter(t, l); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.Submit(context.Background(), session.Submission{Text: "hello"}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
+	if _, err := l.Submit(context.Background(), session.Submission{Text: "hello", By: operatorChat(t, l)}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
 		t.Fatal(err)
 	}
 	entriesWhen(t, l, "a turn", func(es []session.TranscriptEntry) bool {
@@ -334,6 +334,18 @@ func TestCodexLaunchAsChatWaitsForItsMove(t *testing.T) {
 	if l.Way() != session.WayTerminal || len(c.pipeSpecs()) != 0 {
 		t.Fatal("a launch in its terminal started a chat")
 	}
+}
+
+// operatorChat attaches the operator's own chat connection to l: the
+// owner's, with control, by the server's own viewer socket. A Codex chat
+// takes its typed lines alone.
+func operatorChat(t *testing.T, l *session.Local) *session.Subscription {
+	t.Helper()
+	sub, err := l.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: "Ada", Owner: true, ViewerSocket: true}, quietSink{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sub
 }
 
 // launchCodexWith starts a terminal session of the stub's Codex with the

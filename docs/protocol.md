@@ -9701,7 +9701,14 @@ choice, a line of the people's chat sent on to the agent and every line
 Conductor writes or relays go with the mark; a `submit` among them that
 asks for `expand` is refused `not_sent`, nothing written, never sent
 with the mark in its place. Only the operator's own chat connection's
-welcome and `way` message say `expand`.
+welcome and `way` message say `expand`. A chat of Codex
+(`codex-app-server`) takes the operator's own chat connection's lines
+alone: every other line (a link's viewer's, a viewer's through a host or
+a switchyard, a quiet connection's, one on a crew member's chat, one
+relayed for its author, a run's and every line Conductor writes itself,
+the API's input route's among them) is refused `not_sent` (`Not sent: a
+Codex chat takes the operator's own lines only.`), nothing queued or
+written.
 
 A prompt entry says who sent it: `by` `person` (a line a person sent on
 their own connection, `byName` theirs) or `conductor` (a line Conductor
