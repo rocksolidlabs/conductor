@@ -3,6 +3,7 @@ package agentproto
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -42,14 +43,23 @@ func codexSession(t *testing.T) (*session.Local, *codexServer) {
 // codexSessionDriver is codexSession with its driver.
 func codexSessionDriver(t *testing.T) (*session.Local, *codexServer, *Codex) {
 	t.Helper()
+	s, srv, drv, _ := codexSessionGated(t)
+	return s, srv, drv
+}
+
+// codexSessionGated is codexSessionDriver with the driver's writes through
+// a gate.
+func codexSessionGated(t *testing.T) (*session.Local, *codexServer, *Codex, *writeGate) {
+	t.Helper()
 	s := session.NewLocal(session.Info{ID: "sess", Kind: session.KindServer, Cwd: t.TempDir(), Cols: 80, Rows: 24,
 		AgentSession: &session.AgentSession{ID: fixtureThread, Resumable: true}}, sessiontest.NewFakeProc(), session.Options{ScrollbackBytes: 4096})
 	t.Cleanup(func() { _ = s.Stop(context.Background()) })
 	var srv *codexServer
 	var drv *Codex
+	var gate *writeGate
 	start := func(_ context.Context, conv string) (session.Child, session.Protocol, error) {
-		c, fake := codexPipes(t, CodexOptions{Resume: CodexResume{Thread: conv}})
-		srv, drv = fake, c
+		c, fake, g := codexPipesGated(t, CodexOptions{Resume: CodexResume{Thread: conv}})
+		srv, drv, gate = fake, c, g
 		return &pipeChild{done: make(chan struct{})}, c, nil
 	}
 	if err := sessiontest.EnterProtocol(s, start); err != nil {
@@ -68,7 +78,7 @@ func codexSessionDriver(t *testing.T) (*session.Local, *codexServer, *Codex) {
 		}
 		return false
 	})
-	return s, srv, drv
+	return s, srv, drv, gate
 }
 
 // operatorChat attaches the operator's own chat connection to s: the
@@ -304,5 +314,136 @@ func TestCodexBackThatCannotMoveSaysTheSessionEnded(t *testing.T) {
 	}
 	if !strings.Contains(CodexBackWords, "went back to its terminal") || !strings.Contains(CodexBackWords, "Continue there") || !strings.Contains(CodexBackEndedWords, "continue in its terminal") {
 		t.Fatalf("the words %q %q", CodexBackWords, CodexBackEndedWords)
+	}
+}
+
+// The replies that wait for the writer are bounded by themselves: with the
+// writer held and the session's places for tool servers' requests full,
+// the same id sent thousands of times is refused by the session each time,
+// and each refusal's reply gives its wait up as the next request replaces
+// its own; the replies holding a place stay within the bound all along,
+// a command's approval sent last is handed to the session, and once the
+// writer goes on each request is answered at most once.
+func TestCodexRepliesWaitingForTheWriterAreBounded(t *testing.T) {
+	s, srv, drv, gate := codexSessionGated(t)
+	turn := "turn-test-1"
+	ask := func(id string) string { return toolAsk(t, id, map[string]string{"turnId": `"` + turn + `"`}, nil) }
+	for i := range session.MaxServerRequests {
+		srv.write(ask(strconv.Itoa(100 + i)))
+	}
+	entriesNow(t, s, "the session's places for tool servers' requests full", func(es []session.TranscriptEntry) bool {
+		n := 0
+		for _, e := range es {
+			if e.Kind == session.EntryPermission && e.State == session.PermissionOpen {
+				n++
+			}
+		}
+		return n == session.MaxServerRequests
+	})
+	release := gate.arm()
+	defer release()
+	// Refused by the session: its refusal's write waits at the gate,
+	// holding the writer.
+	srv.write(ask("200"))
+	select {
+	case <-gate.entered:
+	case <-time.After(time.Until(testDeadline(t))):
+		t.Fatal("the refusal's write never reached the gate")
+	}
+	itemEvent(srv, "started", turn, cmdItem("call-1", "ls"))
+	const n = 2000
+	flood := make(chan struct{})
+	go func() {
+		defer close(flood)
+		for range n {
+			srv.write(ask("300"))
+		}
+		srv.write(cmdApproval(`7`, turn, "call-1", "ls", declineDecisions, ""))
+	}()
+	most := 0
+	deadline := testDeadline(t)
+	for {
+		w := drv.replyWaiting()
+		most = max(most, w)
+		if w > maxCodexReplyWaits {
+			t.Fatalf("%d replies wait for the writer, past the bound of %d", w, maxCodexReplyWaits)
+		}
+		// The transcript is read once the driver holds the approval: a read
+		// of thousands of entries each turn of the loop would hold the
+		// session's lock against the flood it watches.
+		if drv.holdsItem("call-1") {
+			if hasOpenCall(allEntries(s), "call-1") {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the command's approval was not handed to the session (at most %d replies waited)", most)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	<-flood
+	release()
+	srv.await(`"id":300,`)
+	// A request the driver refuses itself, answered once every write
+	// before it is done.
+	srv.write(`{"id":999,"method":"account/chatgptAuthTokens/refresh","params":{}}`)
+	srv.await(`"id":999}`)
+	count := map[string]int{}
+	for _, l := range srv.written() {
+		for _, id := range []string{"100", "101", "102", "103", "200", "300", "7"} {
+			if strings.HasPrefix(l, `{"id":`+id+`,`) {
+				count[id]++
+			}
+		}
+	}
+	if count["200"] != 1 || count["300"] != 1 || count["7"] != 0 || count["100"]+count["101"]+count["102"]+count["103"] != 0 {
+		t.Fatalf("the answers written: %v", count)
+	}
+}
+
+// hasOpenCall says es holds an open request bound to the call.
+func hasOpenCall(es []session.TranscriptEntry, call string) bool {
+	for _, e := range es {
+		if e.Kind == session.EntryPermission && e.Call == call && e.State == session.PermissionOpen {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsItem says the driver holds a request bound to the item.
+func (c *Codex) holdsItem(item string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, r := range c.requests {
+		if r.item == item {
+			return true
+		}
+	}
+	return false
+}
+
+// allEntries is every entry the transcript keeps, page after page, from
+// the oldest it still keeps (found by halving: a read from before it is
+// refused gone).
+func allEntries(s *session.Local) []session.TranscriptEntry {
+	var lo, hi uint64 = 0, 1 << 32
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if _, err := s.Transcript(mid, 1); err != nil {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	var all []session.TranscriptEntry
+	after := lo
+	for {
+		es, _ := s.Transcript(after, session.MaxTranscriptPage)
+		if len(es) == 0 {
+			return all
+		}
+		all = append(all, es...)
+		after = es[len(es)-1].Seq
 	}
 }

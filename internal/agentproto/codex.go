@@ -61,6 +61,13 @@ const (
 	// refusal at once is: while the writer is held the reader waits for
 	// it and reads nothing more, so nothing is queued and nothing grows.
 	maxCodexServerRequests = 64
+	// maxCodexReplyWaits bounds the replies waiting for the writer, each
+	// keeping its place until it is written or given up. A request holds
+	// at most one, and a reply whose request is cleared or replaced gives
+	// up its wait at once, so the requests' own bound keeps them within it;
+	// the reader refuses a request itself while it is reached, as it does
+	// one past the requests' bound.
+	maxCodexReplyWaits = maxCodexRequests
 	// maxCodexCalls bounds the driver's own requests waiting for their
 	// answers.
 	maxCodexCalls = 64
@@ -172,8 +179,9 @@ type Codex struct {
 	yolo     bool
 	initWait time.Duration
 
-	// Writes go one at a time.
-	wmu sync.Mutex
+	// writer is the writes' token: a write holds it, one at a time; a reply
+	// waits for it in a select it leaves once its request is gone.
+	writer chan struct{}
 	// cmu guards closed: CloseInput never waits for a write that blocks.
 	cmu    sync.Mutex
 	closed bool
@@ -199,6 +207,9 @@ type Codex struct {
 	requests map[string]*codexRequest
 	byKey    map[string]string
 	reqSeq   int
+	// replyWaits counts the replies that hold a place, from their request
+	// found open until written or given up (maxCodexReplyWaits).
+	replyWaits int
 	// refused are the items of the open turn whose own request the driver
 	// answered with a refusal: a step of one that ends declined is denied.
 	refused map[string]bool
@@ -247,6 +258,10 @@ type codexRequest struct {
 	// refusal is the decision a refusal writes: decline where the request
 	// lists it, else cancel.
 	refusal string
+	// replying says a reply holds this request's place; gone is closed
+	// once the request is let go (dropLocked), and ends that reply's wait.
+	replying bool
+	gone     chan struct{}
 }
 
 // codexElicitation is the method of a request a tool server passes on.
@@ -290,7 +305,7 @@ func NewCodex(in io.WriteCloser, out io.Reader, opts CodexOptions) *Codex {
 	return &Codex{
 		in: in, out: out, resume: opts.Resume, folder: opts.Folder, yolo: opts.Yolo, initWait: initWait,
 		calls: map[string]*codexCall{}, requests: map[string]*codexRequest{}, byKey: map[string]string{}, refused: map[string]bool{},
-		readDone: make(chan struct{}), resolve: filepath.EvalSymlinks,
+		writer: make(chan struct{}, 1), readDone: make(chan struct{}), resolve: filepath.EvalSymlinks,
 		r: codexRead{streamed: map[string]int{}, tools: map[string]codexTool{}},
 	}
 }
@@ -576,19 +591,42 @@ func (c *Codex) interruptNow() {
 
 // Reply answers the request ref: accept for an allow; for anything else
 // (a deny, and a withdrawal the session makes) the refusal the request
-// lists, decline before cancel. The answer and every clear of the request
-// (its turn's end, its resolution, its item's completion, a request that
-// replaces it) are one serialized step: Reply holds the writer, then checks
-// under the driver's lock that the request is still open, of the open turn,
-// its item unfinished, and only then writes. A request cleared before that
-// check is answered with nothing (ErrNoRequest): the session records it
-// withdrawn.
+// lists, decline before cancel. A reply takes its request's one place
+// among the replies waiting for the writer (another reply to it while one
+// waits answers nothing), and leaves the wait at once, answering nothing,
+// when the request is cleared or replaced meanwhile. The answer and every
+// clear of the request (its turn's end, its resolution, its item's
+// completion, a request that replaces it) are one serialized step: Reply
+// holds the writer, then checks under the driver's lock that the request
+// is still open, of the open turn, its item unfinished, and only then
+// writes. A request cleared before that check is answered with nothing
+// (ErrNoRequest): the session records it withdrawn.
 func (c *Codex) Reply(_ context.Context, ref string, v session.Verdict) error {
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
 	c.mu.Lock()
 	r := c.requests[ref]
-	if r == nil || r.state != reqOpen || r.turn == "" || r.turn != c.turn {
+	if r == nil || r.state != reqOpen || r.replying || c.replyWaits >= maxCodexReplyWaits {
+		c.mu.Unlock()
+		return ErrNoRequest
+	}
+	r.replying = true
+	c.replyWaits++
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		r.replying = false
+		c.replyWaits--
+		c.mu.Unlock()
+	}()
+	select {
+	case c.writer <- struct{}{}:
+	case <-r.gone:
+		// Cleared or replaced while it waited: the verdict reaches no
+		// request.
+		return ErrNoRequest
+	}
+	defer func() { <-c.writer }()
+	c.mu.Lock()
+	if c.requests[ref] != r || r.state != reqOpen || r.turn == "" || r.turn != c.turn {
 		c.mu.Unlock()
 		// Answered, cleared or replaced already: the verdict reaches no
 		// request.
@@ -648,12 +686,23 @@ func codexResult(r *codexRequest, v session.Verdict) (map[string]any, bool) {
 	return map[string]any{"decision": r.refusal}, true
 }
 
-// dropLocked lets the request ref go. The caller holds c.mu.
+// dropLocked lets the request ref go, and ends the wait of a reply to it.
+// The caller holds c.mu.
 func (c *Codex) dropLocked(ref string, r *codexRequest) {
-	delete(c.requests, ref)
+	if c.requests[ref] == r {
+		delete(c.requests, ref)
+		close(r.gone)
+	}
 	if c.byKey[r.key] == ref {
 		delete(c.byKey, r.key)
 	}
+}
+
+// replyWaiting is how many replies hold a place now (a test's read).
+func (c *Codex) replyWaiting() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.replyWaits
 }
 
 // CloseInput ends the child's input; nothing is written after it.
@@ -685,12 +734,12 @@ func (c *Codex) writeJSON(v any) error {
 	if err != nil {
 		return err
 	}
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
+	c.writer <- struct{}{}
+	defer func() { <-c.writer }()
 	return c.writeLocked(b)
 }
 
-// writeLocked writes b. The caller holds c.wmu.
+// writeLocked writes b. The caller holds the writer.
 func (c *Codex) writeLocked(b []byte) error {
 	c.cmu.Lock()
 	closed := c.closed
@@ -1425,7 +1474,7 @@ func (c *Codex) serverRequest(method string, id json.RawMessage, line []byte, p 
 func (c *Codex) toolRequest(id json.RawMessage, key string, line []byte, p map[string]json.RawMessage, e session.ProtocolEvents) {
 	ask, ok := readServerRequest(line, get(object(line), "params"))
 	c.mu.Lock()
-	full := len(c.requests) >= maxCodexRequests || c.serverRequestsLocked() >= maxCodexServerRequests
+	full := len(c.requests) >= maxCodexRequests || c.serverRequestsLocked() >= maxCodexServerRequests || c.replyWaits >= maxCodexReplyWaits
 	c.mu.Unlock()
 	if !ok || full || !c.ofThread(p) || !c.ofTurn(p) {
 		action := "decline"
@@ -1439,7 +1488,7 @@ func (c *Codex) toolRequest(id json.RawMessage, key string, line []byte, p map[s
 	c.mu.Lock()
 	c.reqSeq++
 	ref := "codex-req-" + strconv.Itoa(c.reqSeq)
-	c.requests[ref] = &codexRequest{id: bytes.Clone(id), key: key, method: codexElicitation, turn: c.turn, state: reqOpen}
+	c.requests[ref] = &codexRequest{id: bytes.Clone(id), key: key, method: codexElicitation, turn: c.turn, state: reqOpen, gone: make(chan struct{})}
 	c.byKey[key] = ref
 	c.mu.Unlock()
 	e.Permission(session.PermissionRequest{Ref: ref, Kind: session.PermissionServer, Tool: ask.tool, Input: ask.input, Server: ask.server, Message: ask.message})
@@ -1537,7 +1586,7 @@ func (c *Codex) approval(method string, id json.RawMessage, key string, line []b
 		read = bytes.Equal(commandInput(command, cwd), step.input)
 	}
 	c.mu.Lock()
-	full := len(c.requests) >= maxCodexRequests
+	full := len(c.requests) >= maxCodexRequests || c.replyWaits >= maxCodexReplyWaits
 	c.mu.Unlock()
 	if !read || !allow || refusal == "" || full {
 		return c.refuseAtOnce(id, item, refusal, p, e)
@@ -1545,7 +1594,7 @@ func (c *Codex) approval(method string, id json.RawMessage, key string, line []b
 	c.mu.Lock()
 	c.reqSeq++
 	ref := "codex-req-" + strconv.Itoa(c.reqSeq)
-	c.requests[ref] = &codexRequest{id: bytes.Clone(id), key: key, method: method, turn: c.turn, item: item, state: reqOpen, refusal: refusal}
+	c.requests[ref] = &codexRequest{id: bytes.Clone(id), key: key, method: method, turn: c.turn, item: item, state: reqOpen, refusal: refusal, gone: make(chan struct{})}
 	c.byKey[key] = ref
 	c.mu.Unlock()
 	// A file change's request offers an answer for the rest of the child's
