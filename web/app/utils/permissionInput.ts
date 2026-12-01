@@ -374,13 +374,6 @@ export function shownValue(v: JsonValue, depth = 1): ShownValue {
   return { kind: 'object', members: v.obj.map(([key, x]) => ({ key, value: shownValue(x, depth + 1) })) }
 }
 
-/** The rows a value takes as the question draws it: a member's name, or an item's place, a row of its own. */
-function rowsOfValue(v: ShownValue): number {
-  if (v.kind === 'object') return v.members.reduce((n, m) => n + 1 + rowsOfValue(m.value), 0)
-  if (v.kind === 'array') return v.items.reduce((n, x) => n + 1 + rowsOfValue(x), 0)
-  return rowsOf(v.text)
-}
-
 /** A value as the question draws it, every string marked (markWhole): a name's hidden characters, a text's line ends and all. */
 export type MarkedValue =
   | { kind: 'text' | 'json' | 'line'; pieces: MarkedPiece[] }
@@ -477,7 +470,8 @@ export function shownInput(entry: Pick<TranscriptEntry, 'tool' | 'plain' | 'inpu
   if (lineKey === undefined) line = canon
   // Short: every row of it, a folder the request names among them (unless its own `cwd` holds exactly it), within the bound.
   const cwdSaid = !!entry.cwd && !!fields?.some(([k, x]) => k === 'cwd' && x === entry.cwd)
-  const count = rows.reduce((n, r) => n + (r.key ? 1 : 0) + rowsOfValue(r.value), 0) + (entry.cwd && !cwdSaid ? 1 + rowsOf(entry.cwd) : 0)
+  // Counted by each row's text (a nested value's canonical line), as before it was drawn member by member: no press more for it.
+  const count = rows.reduce((n, r) => n + (r.key ? 1 : 0) + rowsOf(r.text), 0) + (entry.cwd && !cwdSaid ? 1 + rowsOf(entry.cwd) : 0)
   const whole = count <= SHORT_INPUT_ROWS
   return { line, rows, whole, digest, exact }
 }

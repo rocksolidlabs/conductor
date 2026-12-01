@@ -404,12 +404,15 @@ describe('a nested value is drawn so that it can be read', () => {
     expect(src).toContain('rows.value.some((r) => r.key.hidden || r.value.hidden)')
   })
 
-  it('countsWhatIsDrawn: a nested input is short by the rows it is drawn in, a name or a place a row of its own', () => {
+  it('countsAsBefore: a nested input is short by its canonical line, as before it was drawn member by member, so it takes no press more', () => {
     const small = '{"filter":{"state":"open"}}'
     expect(shownInput(entryFor('mcp__github__list_issues', small), enc(small)).whole).toBe(true)
-    // Two files of one line each: a name, two places, two boxes of three members: past the bound.
-    const two = JSON.stringify({ changes: [{ path: 'a', kind: { type: 'add' }, diff: '+a' }, { path: 'b', kind: { type: 'add' }, diff: '+b' }] })
-    expect(shownInput(entryFor('fileChange', two), enc(two)).whole).toBe(false)
+    // A file change of one short file, drawn whole at once as before: its row's name and its one canonical line.
+    const one = JSON.stringify({ changes: [{ path: '/home/ada/code/shop-api/notes.txt', kind: { type: 'update' }, diff: '@@ -1,0 +1,1 @@\n+gamma\n' }] })
+    expect(shownInput(entryFor('fileChange', one), enc(one)).whole).toBe(true)
+    // A long one is a line the person opens, as before.
+    const long = JSON.stringify({ changes: [{ path: '/home/ada/code/shop-api/notes.txt', kind: { type: 'update' }, diff: 'x'.repeat(SHORT_ROW_CHARS * SHORT_INPUT_ROWS) }] })
+    expect(shownInput(entryFor('fileChange', long), enc(long)).whole).toBe(false)
   })
 })
 
