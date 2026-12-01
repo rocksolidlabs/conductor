@@ -27,8 +27,11 @@ const CodexAppServer = "codex-app-server"
 // CodexMinVersion is the oldest Codex the driver was qualified against: the
 // version whose stable schema (`codex app-server generate-json-schema`,
 // without --experimental) the driver and its fixtures were written to
-// (testdata/codex/README.md).
-const CodexMinVersion = "0.167.2"
+// (testdata/codex/README.md). There is no maximum: a later version that
+// asks less asks less in its terminal too, and one that sends what the
+// closed shapes do not know has that request declined or its resume
+// refused.
+const CodexMinVersion = "0.172.0"
 
 // codexMoves is Codex's Moves: false until a thread handed from the terminal
 // to the app server and back, its writer lock released each way, is

@@ -1,9 +1,9 @@
 // stub-protocol-codex.mjs is stub-protocol.mjs's second mode: it stands in for Codex's app server on stdio (a chat's child of
 // Codex, the protocol way) in the e2e suite and in the server's and internal/agentproto's tests. It speaks the shapes the
-// driver was written to (internal/agentproto/testdata/codex, from the stable schema of Codex 0.167.2): JSON-RPC 2.0 with the
+// driver was written to (internal/agentproto/testdata/codex, from the stable schema of Codex 0.172.0): JSON-RPC 2.0 with the
 // header left out, one message a line. It holds no account, reads no file of anyone's and runs nothing it reads.
 //
-//   stub-protocol.mjs --version           (STUB_PROTOCOL_AGENT=codex) prints "codex-cli 0.167.2" (STUB_PROTOCOL_VERSION
+//   stub-protocol.mjs --version           (STUB_PROTOCOL_AGENT=codex) prints "codex-cli 0.172.0" (STUB_PROTOCOL_VERSION
 //                                         changes the number)
 //   stub-protocol.mjs app-server --listen stdio://   speaks the app server on stdin and stdout
 //
@@ -15,7 +15,7 @@
 // thread prints). turn/interrupt ends the turn under way interrupted. Its input's end ends it.
 //
 // What the environment chooses:
-//   STUB_PROTOCOL_VERSION   the version said by --version and the user agent (0.167.2 unless set)
+//   STUB_PROTOCOL_VERSION   the version said by --version and the user agent (0.172.0 unless set)
 //   STUB_PROTOCOL_INIT      "none": initialize is not answered; "bad": it is answered without a user agent
 //   STUB_PROTOCOL_SIGNED_OUT=1  the first turn fails unauthorized, as a signed-out Codex's does
 //   STUB_PROTOCOL_HOLD      a file: each turn's words wait until it exists (a test's gate on a turn)
@@ -35,7 +35,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
-const version = process.env.STUB_PROTOCOL_VERSION || '0.167.2'
+const version = process.env.STUB_PROTOCOL_VERSION || '0.172.0'
 const args = process.argv.slice(2)
 if (args.includes('--version')) {
   process.stdout.write(`codex-cli ${version}\n`)
@@ -212,7 +212,7 @@ lines.on('line', (line) => {
   switch (m.method) {
     case 'initialize':
       if (process.env.STUB_PROTOCOL_INIT === 'none') return
-      send({ id: m.id, result: process.env.STUB_PROTOCOL_INIT === 'bad' ? { platformOs: 'linux' } : { userAgent: `codex_cli_rs/${version} (stub)`, codexHome: '/codex-home', platformFamily: 'unix', platformOs: 'linux' } })
+      send({ id: m.id, result: process.env.STUB_PROTOCOL_INIT === 'bad' ? { platformOs: 'linux' } : { userAgent: `conductor/${version} (stub)`, codexHome: '/codex-home', platformFamily: 'unix', platformOs: 'linux' } })
       return
     case 'initialized':
       return

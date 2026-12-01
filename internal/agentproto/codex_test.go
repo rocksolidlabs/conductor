@@ -1385,9 +1385,25 @@ func TestCodexGate(t *testing.T) {
 			}
 		})
 	}
-	for v, ok := range map[string]bool{CodexMinVersion: true, "0.167.1": false, "0.168.0": true, "": false, "1.0.0": true} {
+	// The minimum is 0.172.0, with no maximum: a later version that asks
+	// less asks less in its terminal too, and what the closed shapes do not
+	// know is declined or refused.
+	if CodexMinVersion != "0.172.0" {
+		t.Fatalf("CodexMinVersion %s", CodexMinVersion)
+	}
+	for v, ok := range map[string]bool{"0.172.0": true, "0.171.9": false, "0.167.2": false, "0.172.1": true, "0.180.0": true, "": false, "1.0.0": true, "9.0.0": true} {
 		if Qualified(CodexAppServer, v) != ok {
 			t.Errorf("Qualified(%q) = %v", v, !ok)
+		}
+	}
+	for ua, want := range map[string]error{
+		"conductor/0.171.9 (linux; x86_64) unknown (conductor; 1.0.0)": ErrCodexNotQualified,
+		"conductor/0.172.0 (linux; x86_64) unknown (conductor; 1.0.0)": nil,
+		"conductor/0.199.0 (linux; x86_64) unknown (conductor; 1.0.0)": nil,
+	} {
+		raw, _ := json.Marshal(map[string]string{"userAgent": ua})
+		if err := checkCodexInitialize(raw); !errors.Is(err, want) && !(want == nil && err == nil) {
+			t.Errorf("%s: %v, want %v", ua, err, want)
 		}
 	}
 	rec, _, err := codexReplay(t, "hand-built-not-signed-in.jsonl", nil)

@@ -18,7 +18,7 @@ const sessions: string[] = []
 test.beforeAll(async () => {
   test.setTimeout(120_000)
   own = await ownServer('chat-codex', {
-    agents: [{ id: 'codex-proto', from: 'codex', env: { STUB_CODEX_VERSION: '0.167.2', STUB_NODE: process.execPath }, protocol: { name: 'codex-app-server' } }],
+    agents: [{ id: 'codex-proto', from: 'codex', env: { STUB_CODEX_VERSION: '0.172.0', STUB_NODE: process.execPath }, protocol: { name: 'codex-app-server' } }],
   })
 })
 

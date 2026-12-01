@@ -6,7 +6,7 @@ says the wire leaves it), for the driver's tests (`codex_test.go`).
 
 ## The schema
 
-`surface-0.167.2.json` is an extract of the schema Codex 0.167.2
+`surface-0.172.0.json` is an extract of the schema Codex 0.172.0
 (`CodexMinVersion`) generates for its app server, once with the stable
 surface alone and once with the experimental one:
 

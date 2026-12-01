@@ -36,10 +36,20 @@
   "clientRequests": {
    "account/bedrock/checkGovCloudRequirements": [],
    "account/bedrock/discover": [],
-   "account/bedrock/setup": [],
+   "account/bedrock/setup": [
+    "profile",
+    "providerId",
+    "region",
+    "type"
+   ],
    "account/gatewayOAuth/cancel": [],
-   "account/gatewayOAuth/login": [],
-   "account/gatewayOAuth/read": [],
+   "account/gatewayOAuth/login": [
+    "deviceAuth",
+    "modelProvider"
+   ],
+   "account/gatewayOAuth/read": [
+    "modelProvider"
+   ],
    "account/gcp/setup": [
     "credentialFile",
     "location",
@@ -48,20 +58,40 @@
    "account/login/cancel": [
     "loginId"
    ],
-   "account/login/start": [],
+   "account/login/start": [
+    "accessKeyId",
+    "accessToken",
+    "apiKey",
+    "appBrand",
+    "chatgptAccountId",
+    "chatgptPlanType",
+    "codexStreamlinedLogin",
+    "providerId",
+    "region",
+    "secretAccessKey",
+    "sessionToken",
+    "type",
+    "useHostedLoginSuccessPage"
+   ],
    "account/logout": [],
    "account/rateLimitResetCredit/consume": [
     "creditId",
     "idempotencyKey"
    ],
-   "account/rateLimits/read": [],
+   "account/rateLimits/read": [
+    "excludeResetCreditDetails",
+    "supportsLunaReserve"
+   ],
    "account/read": [
     "refreshToken"
    ],
+   "account/securitySetup/read": [],
    "account/sendAddCreditsNudgeEmail": [
     "creditType"
    ],
-   "account/usage/read": [],
+   "account/usage/read": [
+    "threadId"
+   ],
    "account/workspaceMessages/read": [],
    "accountSession/list": [
     "refreshWorkspaceMetadata"
@@ -274,13 +304,16 @@
    ],
    "mcpServer/oauth/login": [
     "clientRegistration",
+    "environmentId",
     "name",
     "scopes",
     "threadId",
     "timeoutSecs"
    ],
    "mcpServer/resource/read": [
+    "_meta",
     "connectorId",
+    "environmentId",
     "originCallId",
     "server",
     "target",
@@ -290,6 +323,7 @@
    "mcpServer/tool/call": [
     "_meta",
     "arguments",
+    "environmentId",
     "server",
     "threadId",
     "tool"
@@ -297,6 +331,7 @@
    "mcpServerStatus/list": [
     "cursor",
     "detail",
+    "environmentId",
     "limit",
     "serverName",
     "threadId"
@@ -311,9 +346,17 @@
    "model/list": [
     "cursor",
     "includeHidden",
-    "limit"
+    "limit",
+    "modelProvider"
    ],
    "modelProvider/capabilities/read": [],
+   "modelProvider/config/write": [
+    "settings"
+   ],
+   "modelProvider/default/set": [
+    "providerId"
+   ],
+   "modelProvider/list": [],
    "permissionProfile/list": [
     "cursor",
     "cwd",
@@ -444,8 +487,12 @@
     "clientId",
     "environmentId"
    ],
-   "remoteControl/disable": [],
-   "remoteControl/enable": [],
+   "remoteControl/disable": [
+    "ephemeral"
+   ],
+   "remoteControl/enable": [
+    "ephemeral"
+   ],
    "remoteControl/pairing/start": [
     "manualCode"
    ],
@@ -575,6 +622,7 @@
    ],
    "thread/items/list": [
     "cursor",
+    "deferOutput",
     "limit",
     "sortDirection",
     "threadId",
@@ -589,9 +637,12 @@
     "ancestorThreadId",
     "archived",
     "attachedToThreadId",
+    "currentAccountOnly",
     "cursor",
     "cwd",
     "excludedThreadIds",
+    "includeAttachedThreads",
+    "includedThreadIds",
     "limit",
     "modelProviders",
     "originators",
@@ -629,9 +680,15 @@
     "sourceTurnId",
     "threadId"
    ],
+   "thread/prepareApprovedPlan": [
+    "attachmentPath",
+    "markdown",
+    "threadId"
+   ],
    "thread/queue/add": [
     "clientUserMessageId",
     "input",
+    "responsesapiClientMetadata",
     "threadId"
    ],
    "thread/queue/delete": [
@@ -654,6 +711,7 @@
    "thread/queue/update": [
     "input",
     "queuedSubmissionId",
+    "responsesapiClientMetadata",
     "threadId"
    ],
    "thread/read": [
@@ -677,6 +735,19 @@
     "role",
     "text",
     "threadId"
+   ],
+   "thread/realtime/list": [
+    "afterPosition",
+    "cursor",
+    "eventId",
+    "fromObservedAtMs",
+    "limit",
+    "order",
+    "requiredThroughPosition",
+    "sessionId",
+    "snapshotEnd",
+    "threadId",
+    "toObservedAtMs"
    ],
    "thread/realtime/listVoices": [],
    "thread/realtime/start": [
@@ -730,10 +801,12 @@
     "threadId"
    ],
    "thread/sample": [
+    "allowInProgressTurn",
     "disableMcp",
     "effort",
     "expectedTurnId",
     "interruptOnCancel",
+    "model",
     "prompt",
     "responsesapiClientMetadata",
     "threadId",
@@ -745,12 +818,31 @@
    ],
    "thread/search": [
     "archived",
+    "currentAccountOnly",
     "cursor",
+    "includeAttachedThreads",
     "limit",
     "searchTerm",
     "sortDirection",
     "sortKey",
     "sourceKinds"
+   ],
+   "thread/search/cancel": [
+    "requestId"
+   ],
+   "thread/search/stream": [
+    "archived",
+    "currentAccountOnly",
+    "cursor",
+    "includeAttachedThreads",
+    "limit",
+    "searchTerm",
+    "sortDirection",
+    "sortKey",
+    "sourceKinds"
+   ],
+   "thread/search/stream/cancel": [
+    "requestId"
    ],
    "thread/searchOccurrences": [
     "cursor",
@@ -770,6 +862,7 @@
     "cwd",
     "disabledPluginIds",
     "effort",
+    "environments",
     "model",
     "multiAgentMode",
     "permissions",
@@ -792,6 +885,7 @@
     "config",
     "cwd",
     "daybreakEnabled",
+    "daybreakProgramPropagationEnrolled",
     "developerInstructions",
     "dynamicTools",
     "environments",
@@ -854,6 +948,7 @@
    "turn/settings/update": [
     "approvalsReviewer",
     "effort",
+    "environments",
     "model",
     "serviceTier",
     "summary",
@@ -929,7 +1024,6 @@
    "account/chatgptAuthTokens/refresh",
    "applyPatchApproval",
    "attestation/generate",
-   "currentTime/read",
    "execCommandApproval",
    "item/commandExecution/requestApproval",
    "item/fileChange/requestApproval",
@@ -956,25 +1050,50 @@
   ],
   "clientRequests": {
    "account/gatewayOAuth/cancel": [],
-   "account/gatewayOAuth/login": [],
-   "account/gatewayOAuth/read": [],
+   "account/gatewayOAuth/login": [
+    "deviceAuth",
+    "modelProvider"
+   ],
+   "account/gatewayOAuth/read": [
+    "modelProvider"
+   ],
    "account/login/cancel": [
     "loginId"
    ],
-   "account/login/start": [],
+   "account/login/start": [
+    "accessKeyId",
+    "accessToken",
+    "apiKey",
+    "appBrand",
+    "chatgptAccountId",
+    "chatgptPlanType",
+    "codexStreamlinedLogin",
+    "providerId",
+    "region",
+    "secretAccessKey",
+    "sessionToken",
+    "type",
+    "useHostedLoginSuccessPage"
+   ],
    "account/logout": [],
    "account/rateLimitResetCredit/consume": [
     "creditId",
     "idempotencyKey"
    ],
-   "account/rateLimits/read": [],
+   "account/rateLimits/read": [
+    "excludeResetCreditDetails",
+    "supportsLunaReserve"
+   ],
    "account/read": [
     "refreshToken"
    ],
+   "account/securitySetup/read": [],
    "account/sendAddCreditsNudgeEmail": [
     "creditType"
    ],
-   "account/usage/read": [],
+   "account/usage/read": [
+    "threadId"
+   ],
    "account/workspaceMessages/read": [],
    "app/installed": [
     "forceRefresh",
@@ -1141,13 +1260,16 @@
    ],
    "mcpServer/oauth/login": [
     "clientRegistration",
+    "environmentId",
     "name",
     "scopes",
     "threadId",
     "timeoutSecs"
    ],
    "mcpServer/resource/read": [
+    "_meta",
     "connectorId",
+    "environmentId",
     "originCallId",
     "server",
     "target",
@@ -1157,6 +1279,7 @@
    "mcpServer/tool/call": [
     "_meta",
     "arguments",
+    "environmentId",
     "server",
     "threadId",
     "tool"
@@ -1164,6 +1287,7 @@
    "mcpServerStatus/list": [
     "cursor",
     "detail",
+    "environmentId",
     "limit",
     "serverName",
     "threadId"
@@ -1171,9 +1295,17 @@
    "model/list": [
     "cursor",
     "includeHidden",
-    "limit"
+    "limit",
+    "modelProvider"
    ],
    "modelProvider/capabilities/read": [],
+   "modelProvider/config/write": [
+    "settings"
+   ],
+   "modelProvider/default/set": [
+    "providerId"
+   ],
+   "modelProvider/list": [],
    "permissionProfile/list": [
     "cursor",
     "cwd",
@@ -1318,6 +1450,7 @@
    ],
    "thread/items/list": [
     "cursor",
+    "deferOutput",
     "limit",
     "sortDirection",
     "threadId",
@@ -1325,9 +1458,11 @@
    ],
    "thread/list": [
     "archived",
+    "currentAccountOnly",
     "cursor",
     "cwd",
     "excludedThreadIds",
+    "includedThreadIds",
     "limit",
     "modelProviders",
     "originators",
@@ -1493,5 +1628,5 @@
    "type"
   ]
  },
- "version": "0.167.2"
+ "version": "0.172.0"
 }
