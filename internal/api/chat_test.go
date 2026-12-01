@@ -681,6 +681,74 @@ func TestARefusedServerRequestIsOutput(t *testing.T) {
 	})
 }
 
+// What a server's request leaves in the transcript is indexed line by line,
+// as its card shows it: a message of two short lines (together under the
+// long matcher's length, each long enough for the two-line rule), copied
+// off a request that was taken and off one refused for the quota, is
+// judged output in a decision that quotes it, and withheld from sync.
+func TestAServerRequestsLinesAreOutputAsShown(t *testing.T) {
+	f := newFakeSync()
+	e := syncEnv(t, syncDataDir(t), f)
+	ctx := context.Background()
+	id := e.createSession("cat")
+	l, _ := e.srv.lookupLocal(id)
+	p := sessiontest.NewFakeProtocol()
+	if err := sessiontest.EnterProtocol(l, p.Start()); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(ref, message string) session.PermissionRequest {
+		b, err := json.Marshal(map[string]string{"server": "notes", "message": message, "tool": "search"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		canon, ok := session.StrictCanonical(b)
+		if !ok {
+			t.Fatal("not canonical")
+		}
+		return session.PermissionRequest{Ref: ref, Kind: session.PermissionServer, Tool: "search", Input: canon, Server: "notes", Message: message}
+	}
+	const taken = "Shelf label amber 4417\nShelf label birch 9921"
+	const refused = "Ledger tag cobalt 3306\nLedger tag dahlia 5108"
+	for _, m := range []string{taken, refused} {
+		lines := strings.Split(m, "\n")
+		if len(m) >= indexMatch || len(lines[0]) < indexLine || len(lines[1]) < indexLine {
+			t.Fatalf("%q does not try the rule", m)
+		}
+	}
+	p.TurnStarted("")
+	p.Permission(ask("srv-taken", taken))
+	for i := range session.MaxServerRequests - 1 {
+		p.Permission(ask(fmt.Sprintf("srv-%d", i), "Go?"))
+	}
+	p.Permission(ask("srv-past", refused))
+	entriesWhen(t, l, "the request taken and the one refused past the quota", func(es []session.TranscriptEntry) bool {
+		return hasEntry(es, func(e session.TranscriptEntry) bool {
+			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Message == taken
+		}) && hasEntry(es, func(e session.TranscriptEntry) bool {
+			return e.Kind == session.EntryPermission && e.State == session.PermissionDenied && e.Why == session.ServerTooManyWords && e.Message == refused
+		})
+	})
+	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(ctx) })
+	const run = "team-00000001"
+	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
+	for i, m := range []string{taken, refused} {
+		if q, err := e.srv.outputs.quotes(m); err != nil || !q {
+			t.Fatalf("the lines %q are not output (%v)", m, err)
+		}
+		context, err := json.Marshal("Copied off the card:\n" + m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := openPlanDecision(t, e.srv.ledger, run, fmt.Sprintf("g%d", i+1), `{"question":"Go on?","context":`+string(context)+`,"options":[{"label":"Approve"},{"label":"Reject"}],"subject":{"kind":"plan","plan":"pl-1","digest":"d1"}}`)
+		verdictWhen(t, e.srv.ledger, n, ledger.PartContext, verdictOutput)
+		key := syncKey{syncDecisionStore, ledger.DecisionID(n)}
+		f.until(t, "the decision with the lines withheld", func(c []syncCall) bool {
+			doc, _, ok := docOf(c, key)
+			return ok && doc.Request != nil && doc.Request.Cut == "output" && !strings.Contains(doc.Request.Context, "label") && !strings.Contains(doc.Request.Context, "tag")
+		})
+	}
+}
+
 // The catalog route shows an agent's protocol, read-only: its name and its
 // arguments; a save that sends none keeps the one it replaces, {} turns it
 // off, a name Conductor does not speak is refused, and a clone carries the

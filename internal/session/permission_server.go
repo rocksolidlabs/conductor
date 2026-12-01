@@ -114,17 +114,22 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 
 // serverKept is what the entry at seq of a request a tool server passes on
 // keeps as text of its own beside its input: the server's name, its
-// message and the tool it claims, each as kept, captured whole and kept
-// under the entry's words, so that the copied-output check knows every
-// string the transcript holds of it, whatever the input's JSON escapes.
+// message and the tool it claims, captured and kept under the entry's
+// words as the card shows them, each on lines of its own (the words before
+// them ended, the message's own line breaks kept, the last line ended), so
+// that the copied-output check knows every string and every line the
+// transcript holds of it, whatever the input's JSON escapes.
 func serverKept(seq uint64, e TranscriptEntry) []capturedPiece {
-	var out []capturedPiece
+	var b []byte
 	for _, s := range []string{e.Server, e.Message, e.Tool} {
 		if s != "" {
-			out = append(out, capturedPiece{key: pieceKey(seq, "text"), b: []byte(s)})
+			b = append(append(append(b, '\n'), s...), '\n')
 		}
 	}
-	return out
+	if b == nil {
+		return nil
+	}
+	return []capturedPiece{{key: pieceKey(seq, "text"), b: b}}
 }
 
 // serverObject says canon (an input's canonical JSON) is the one object a
