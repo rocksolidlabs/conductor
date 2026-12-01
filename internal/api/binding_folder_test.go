@@ -66,6 +66,23 @@ func (e *bindEnv) accountAt(t *testing.T, adapter, label, folder string) string 
 	return out["account"].(map[string]any)["id"].(string)
 }
 
+// accountBeside registers an account of adapter on folder straight in the
+// store, past the add route's look at the folders' identity, which refuses
+// a second account on a directory an account of the adapter is on under
+// another spelling: the state an accounts document written before that
+// look holds, which every use of the accounts still meets. The deny list
+// is built again, as the route does after an add.
+func (e *bindEnv) accountBeside(t *testing.T, adapter, label, folder string) string {
+	t.Helper()
+	none := func(string, []string) (int, error) { return -1, nil }
+	a, _, err := e.srv.capacity.st.Add(capacityFacts{data: e.srv.store.Dir(), same: none}, adapter, label, folder, accountsRev(t, e.testEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.srv.fileDeny()
+	return a.ID
+}
+
 // ownAccount registers an account on Claude Code's own folder under the
 // stubs' home: its id and folder.
 func (e *bindEnv) ownAccount(t *testing.T, label string) (string, string) {
@@ -312,7 +329,7 @@ func TestEveryAccountOnTheFolderIsHeld(t *testing.T) {
 			}
 			ids := map[string]string{
 				"first":  e.accountAt(t, "claude", "First", folder),
-				"linked": e.accountAt(t, "claude", "Linked", link),
+				"linked": e.accountBeside(t, "claude", "Linked", link),
 				"codex":  e.accountAt(t, "codex", "Codex", folder),
 			}
 			all := []string{ids["first"], ids["linked"], ids["codex"]}
@@ -811,7 +828,7 @@ func TestAnAccountRegisteredAfterTheReservationIsNotHeld(t *testing.T) {
 	e.addFolderEntries(t, map[string][2]map[string]string{"claude-on-f": {{"CLAUDE_CONFIG_DIR": folder}, nil}})
 	var late string
 	sid := e.launchHeld(t, map[string]any{"agentId": "claude-on-f", "name": "early"}, func() {
-		late = e.accountAt(t, "claude", "Late", link)
+		late = e.accountBeside(t, "claude", "Late", link)
 		e.inUse(t, "before its process starts", "launch", a)
 	})
 	e.removed(t, "its session running", late)
@@ -976,7 +993,7 @@ func TestTwoAccountsOfItsAdapterOnTheFolder(t *testing.T) {
 			if i == 1 {
 				at = []string{link, folder}
 			}
-			first, second := e.accountAt(t, "claude", "First", at[0]), e.accountAt(t, "claude", "Second", at[1])
+			first, second := e.accountAt(t, "claude", "First", at[0]), e.accountBeside(t, "claude", "Second", at[1])
 			agent := "claude-two-" + strconv.Itoa(i)
 			e.addFolderEntries(t, map[string][2]map[string]string{agent: {{"CLAUDE_CONFIG_DIR": folder}, nil}})
 			sid := e.launchHeld(t, map[string]any{"agentId": agent, "name": order}, func() {
@@ -1004,7 +1021,7 @@ func TestANamedAccountIsCountedOnBesideAnother(t *testing.T) {
 	for _, named := range []string{"the first", "the second"} {
 		t.Run(named, func(t *testing.T) {
 			folder, link := folderAndLink(t)
-			ids := []string{e.accountAt(t, "claude", "First", folder), e.accountAt(t, "claude", "Second", link)}
+			ids := []string{e.accountAt(t, "claude", "First", folder), e.accountBeside(t, "claude", "Second", link)}
 			on, other := ids[0], ids[1]
 			if named == "the second" {
 				on, other = other, on
@@ -1086,7 +1103,7 @@ func TestAResumeHoldsWhatItsReservationDecided(t *testing.T) {
 		id, _ := s["id"].(string)
 		return id
 	}, func() {
-		late = e.accountAt(t, "claude", "Late", link)
+		late = e.accountBeside(t, "claude", "Late", link)
 		e.inUse(t, "the resume before its process starts", "launch", a)
 	}, e.stopAndWait)
 	if resumed == "" {

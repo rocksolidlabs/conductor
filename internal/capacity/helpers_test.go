@@ -18,6 +18,9 @@ type fakeFacts struct {
 	mu     sync.Mutex
 	refuse map[string]string   // folder -> why CheckAccountDir refuses it
 	bound  map[string][]string // id -> what Bound names
+	// same answers SameDirectory when set; asked records each question.
+	same  func(folder string, others []string) (int, error)
+	asked [][]string
 }
 
 func newFacts() *fakeFacts {
@@ -36,6 +39,19 @@ func (f *fakeFacts) CheckAccountDir(dir string) error {
 		return errors.New(why)
 	}
 	return nil
+}
+
+// SameDirectory answers same's answer, or none: as a file system with no
+// links would, for the tests that hold no two spellings of one folder.
+func (f *fakeFacts) SameDirectory(folder string, others []string) (int, error) {
+	f.mu.Lock()
+	same := f.same
+	f.asked = append(f.asked, append([]string{folder}, others...))
+	f.mu.Unlock()
+	if same == nil {
+		return -1, nil
+	}
+	return same(folder, others)
 }
 
 func (f *fakeFacts) Bound(a Account) []string {

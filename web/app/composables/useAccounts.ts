@@ -1,4 +1,5 @@
 import { realAfter, withDeadline, type After } from '../utils/capacity'
+import type { FoundLogin } from '../utils/foundLogins'
 import { ApiError } from './useApi'
 
 /** A request's deadline: the accounts are a small file the server answers from at once, so this only bounds a hang. */
@@ -18,12 +19,16 @@ export interface Account {
   reading?: { agent: string; state: string; readAt: string }
 }
 
-/** An adapter that moves its login folder, with its default account (`default` for the agent's own login) and that login's last reading. */
+/**
+ * An adapter that moves its login folder, with its default account (`default` for the agent's own login), that login's last reading,
+ * and, on the server that owns the accounts, the login folders its entries set that no account holds yet (`found`).
+ */
 export interface AccountsAdapter {
   adapter: string
   name: string
   default: string
   reading?: { agent: string; state: string; readAt: string }
+  found?: FoundLogin[]
 }
 
 /** `GET /api/accounts` (docs/protocol.md, Capacity). */
@@ -162,8 +167,17 @@ export class AccountsLive {
     if (refusal) throw new Error((sent as AbortSignal | null)?.aborted ? UNANSWERED_WORDS : accountRefusalWords(refusal))
   }
 
+  /** Adds what a person typed in the form: the label and the folder trimmed. */
   add(adapter: string, label: string, folder: string) {
     return this.write((rev, signal) => this.reads!.add({ adapter, label: label.trim(), folder: folder.trim(), expectedRev: rev }, signal))
+  }
+
+  /**
+   * Adds a login folder the server listed as found, the folder sent exactly as listed: it is the folder the entry uses, spelt as it
+   * spells it, and a space at its end is part of its name.
+   */
+  addAsListed(adapter: string, label: string, folder: string) {
+    return this.write((rev, signal) => this.reads!.add({ adapter, label, folder, expectedRev: rev }, signal))
   }
 
   rename(id: string, label: string) {

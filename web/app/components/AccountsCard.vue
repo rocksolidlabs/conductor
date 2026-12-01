@@ -2,6 +2,7 @@
 import type { AgentInfo } from '~/composables/useSessions'
 import { ACCOUNTS_DEADLINE_MS, TokenReplacedError, type Account, type AccountsAdapter } from '~/composables/useAccounts'
 import { withDeadline } from '~/utils/capacity'
+import { FOUND_ADD, foundByWords, proposedLabel, type FoundLogin } from '~/utils/foundLogins'
 
 /**
  * Settings, Accounts (docs/plans/capacity.md, PR-5): one block per agent tool whose login folder Conductor can move (Claude Code,
@@ -88,6 +89,16 @@ async function addAccount() {
   }, `${label} added`)
 }
 
+// A login folder an entry of the agent sets, added in one press through the same add, under its first entry's name (numbered when
+// one of the agent's accounts, a retired one too, holds that label).
+async function addFound(adapter: string, f: FoundLogin) {
+  const label = proposedLabel(
+    f,
+    accountsOf(adapter).map((a) => a.label),
+  )
+  await run(() => store.addAsListed(adapter, label, f.folder), `${label} added`)
+}
+
 // Renaming one account at a time, in place.
 const renaming = ref<{ id: string; label: string } | null>(null)
 async function saveRename() {
@@ -165,6 +176,16 @@ const removing = ref('')
             </div>
             <CapacityPanel v-if="!a.retired && readerAgent(ad, a)" compact bare :query="{ agent: readerAgent(ad, a), account: a.id }" />
           </li>
+          <!-- The login folders its entries set that are no account yet, where an add is offered: each added in one press. -->
+          <template v-if="owner">
+            <li v-for="f in ad.found ?? []" :key="f.folder" class="flex items-center gap-3 py-3" :data-account-found="f.folder">
+              <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                <code class="break-all text-xs" data-account-found-folder>{{ f.folder }}</code>
+                <span class="text-xs text-muted" data-account-found-by>{{ foundByWords(f) }}</span>
+              </div>
+              <UButton :label="FOUND_ADD" size="xs" color="neutral" variant="outline" class="shrink-0" :disabled="busy" data-account-found-add @click="addFound(ad.adapter, f)" />
+            </li>
+          </template>
         </ul>
       </section>
 

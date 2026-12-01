@@ -57,6 +57,14 @@ type options struct {
 	// between its judgement of a row and its read of the prunes, in the
 	// tests (output_guard.go, sync_decision.go); nil outside them.
 	settleBetween func(text string)
+	// foundCheck is told each folder a listing of the accounts looks at as
+	// its look starts, on the look's goroutine, and foundJoin as a listing
+	// joins a look under way (accounts.go, lookAt); foundWait stands for
+	// the listing's bound (foundCheckWait). In the tests; nil and 0
+	// outside them.
+	foundCheck func(dir string)
+	foundJoin  func(dir string)
+	foundWait  time.Duration
 }
 
 // WithExtensions gives the server the providers p, as the composition root

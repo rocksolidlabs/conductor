@@ -1,12 +1,20 @@
 package api
 
 import (
+	"bytes"
 	"cmp"
+	"context"
+	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/rocksolidlabs/conductor/internal/agents"
@@ -29,6 +37,20 @@ type capacityFacts struct {
 	seam  func()
 	data  string // the server's data directory, which no account's folder overlaps
 	bound func(a capacity.Account) []string
+	// same is SameDirectory's answer (Server.sameDirectory, under the add's
+	// request); nil tells nothing, and an add asked without it is refused.
+	same func(folder string, others []string) (int, error)
+}
+
+// errUntold is SameDirectory's answer when it cannot tell.
+var errUntold = errors.New("the folders' identity could not be told in time")
+
+// SameDirectory is the add's look at the folders (Server.sameDirectory).
+func (f capacityFacts) SameDirectory(folder string, others []string) (int, error) {
+	if f.same == nil {
+		return -1, errUntold
+	}
+	return f.same(folder, others)
 }
 
 func (capacityFacts) ConfigDirEnv(adapter string) (string, bool) {
@@ -73,6 +95,362 @@ type accountsAdapter struct {
 	Name    string          `json:"name"`
 	Default string          `json:"default"`
 	Reading *accountReading `json:"reading,omitempty"`
+	Found   []foundLogin    `json:"found,omitempty"`
+}
+
+// foundLogin is a login folder a catalog entry of the adapter sets in its
+// own environment, as the adapter's ConfigDirEnv, that no account holds
+// yet and that an add would take: the folder, cleaned, and the names of
+// the entries that set it (at most maxFoundNames, then how many more).
+// The page offers it to be added through the add route, as any add is.
+type foundLogin struct {
+	Folder  string   `json:"folder"`
+	Entries []string `json:"entries"`
+	More    int      `json:"more,omitempty"`
+}
+
+// The found folders' bounds: folders in the whole reply, and entry names a
+// folder. A name is the catalog's (at most 60 characters), a folder an
+// account's (capacity.MaxFolder bytes); the reply stays inside
+// maxAccountsReply, whatever the document beside them holds.
+const (
+	maxFoundFolders = 32
+	maxFoundNames   = 8
+)
+
+// foundCheckWait bounds one listing's looks at folders (the found
+// folders' checks and the accounts' folders beside them), all of them
+// together: a folder on a mount that does not answer leaves the reply
+// waiting no longer than this.
+const foundCheckWait = 2 * time.Second
+
+// maxFoundChecks bounds the folders a listing checks: twice the folders
+// it may list, so that some may fail.
+const maxFoundChecks = 2 * maxFoundFolders
+
+// foundChecks is how a listing looks at the folders it needs: its bound
+// (foundCheckWait, or a test's, set at New), a test's seams, and the looks
+// under way, one a folder as spelt. A look under way is one shared answer:
+// every listing, and every candidate of every adapter in one, that needs
+// that folder waits for that same answer within its own bound, and none
+// starts a second look meanwhile. An answer once given is not kept: the
+// look leaves the map as it answers, and the next listing looks again.
+// A folder on a mount that does not answer so holds one goroutine,
+// however often the accounts are read.
+type foundChecks struct {
+	wait time.Duration
+	seam func(dir string) // told as a look starts, on its goroutine
+	join func(dir string) // told as a listing joins a look under way
+	mu   sync.Mutex
+	// under is the looks under way, by folder as spelt.
+	under map[string]*folderLook
+}
+
+// folderLook is one look at a folder: whether it passed the account
+// folder's check, and what it is (os.Stat, links followed) for its
+// identity, or gone when it is plainly not there (fs.ErrNotExist): no
+// info and not gone is a folder whose identity cannot be told (a parent
+// that cannot be read, any other error). done closes once all are set.
+type folderLook struct {
+	done chan struct{}
+	pass bool
+	info os.FileInfo
+	gone bool
+}
+
+// identity answers what a listing's or an add's looks tell of dir: its
+// identity, or none when it is plainly not there (gone); told false when
+// it cannot be told (its look did not answer within the bound, or it
+// failed otherwise than by the folder not being there).
+func identity(looks map[string]*folderLook, dir string) (info os.FileInfo, told bool) {
+	l := looks[dir]
+	switch {
+	case l == nil:
+		return nil, false
+	case l.info != nil:
+		return l.info, true
+	default:
+		return nil, l.gone
+	}
+}
+
+// foundCandidate is a folder an entry sets, before its look.
+type foundCandidate struct {
+	adapter string
+	row     foundLogin
+}
+
+// foundLogins answers, by adapter, the login folders the catalog's entries
+// set that an add would take, each exactly as its entry sets it: for each
+// entry of an adapter with a ConfigDirEnv, the value its own environment
+// (agent.Env alone: not the server's, not a passthrough, not a launch's)
+// gives that one variable, offered only when it is already a plain
+// absolute path (equal to its own cleaned form: no . or .. segment, no
+// doubled or trailing separator) in an account folder's shape
+// (capacity.CheckFolder), never cleaned: what the person adds is the
+// folder the entry uses, spelt as it spells it. Left out: a value not so;
+// a folder an account of the adapter (a retired one too) holds, by its
+// spelling or, from the look, by the file system's identity (a link to
+// it); one the account folder's own check refuses
+// (capacityFacts.CheckAccountDir); one whose look has not answered within
+// the bound. Two candidates of one adapter that are one directory are one
+// row: the first spelling by the entries' order, with every entry's name.
+// No other value of an entry's environment is read, and a value left out
+// is said nowhere: no log line, no error. At most maxFoundFolders, in the
+// adapters' order and then the catalog's.
+//
+// What cannot be told is not offered: when the identity of any folder of
+// an account of an adapter (active or retired) cannot be told within the
+// bound (its look does not answer, a parent cannot be read, any error but
+// its not being there), no found folder of that adapter is offered in
+// that listing, for any of them could be that directory under another
+// name. A folder that is plainly not there has no identity and excludes
+// nothing: no directory a candidate is could be it.
+func (s *Server) foundLogins(ctx context.Context, doc capacity.Accounts) map[string][]foundLogin {
+	var cands []foundCandidate
+	at := map[[2]string]int{} // adapter and value -> its candidate
+	seen := map[[2]string]bool{}
+	entries := s.Catalog().List()
+	for _, ad := range agents.All() {
+		if ad.ConfigDirEnv == "" {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.Adapter != ad.ID {
+				continue
+			}
+			folder := entry.Env[ad.ConfigDirEnv]
+			if folder == "" {
+				continue
+			}
+			key := [2]string{ad.ID, folder}
+			if i, ok := at[key]; ok {
+				cands[i].row.addName(entry.Name)
+				continue
+			}
+			if seen[key] || len(cands) >= maxFoundChecks {
+				continue
+			}
+			seen[key] = true
+			held := slices.ContainsFunc(doc.Accounts, func(a capacity.Account) bool { return a.Adapter == ad.ID && a.Folder == folder })
+			if held || !filepath.IsAbs(folder) || filepath.Clean(folder) != folder || capacity.CheckFolder(folder) != nil {
+				continue
+			}
+			at[key] = len(cands)
+			cands = append(cands, foundCandidate{adapter: ad.ID, row: foundLogin{Folder: folder, Entries: []string{entry.Name}}})
+		}
+	}
+	if len(cands) == 0 {
+		return map[string][]foundLogin{}
+	}
+	// The folders to look at: every candidate's, and the folders of the
+	// accounts of the adapters that have one, for their identity.
+	dirs := []string{}
+	of := map[string]bool{}
+	need := func(d string) {
+		if !of[d] {
+			of[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	adapters := map[string]bool{}
+	for _, c := range cands {
+		need(c.row.Folder)
+		adapters[c.adapter] = true
+	}
+	for _, a := range doc.Accounts {
+		if adapters[a.Adapter] {
+			need(a.Folder)
+		}
+	}
+	looks := s.lookAt(ctx, dirs)
+	out := map[string][]foundLogin{}
+	type kept struct {
+		adapter string
+		info    os.FileInfo
+		i       int // its row in out[adapter]
+	}
+	untold := map[string]bool{} // adapters an account's folder of which cannot be told
+	for _, a := range doc.Accounts {
+		if _, told := identity(looks, a.Folder); adapters[a.Adapter] && !told {
+			untold[a.Adapter] = true
+		}
+	}
+	var rows []kept
+	n := 0
+	for _, c := range cands {
+		l := looks[c.row.Folder]
+		if untold[c.adapter] || l == nil || !l.pass || l.info == nil {
+			continue
+		}
+		same := func(folder string) bool {
+			o, _ := identity(looks, folder)
+			return o != nil && os.SameFile(o, l.info)
+		}
+		if slices.ContainsFunc(doc.Accounts, func(a capacity.Account) bool { return a.Adapter == c.adapter && same(a.Folder) }) {
+			continue
+		}
+		if k := slices.IndexFunc(rows, func(k kept) bool { return k.adapter == c.adapter && os.SameFile(k.info, l.info) }); k >= 0 {
+			r := &out[c.adapter][rows[k].i]
+			for _, name := range c.row.Entries {
+				r.addName(name)
+			}
+			r.More += c.row.More
+			continue
+		}
+		if n >= maxFoundFolders {
+			continue
+		}
+		rows = append(rows, kept{adapter: c.adapter, info: l.info, i: len(out[c.adapter])})
+		out[c.adapter] = append(out[c.adapter], c.row)
+		n++
+	}
+	return out
+}
+
+// addName adds an entry's name to the row, or counts it once the row
+// names maxFoundNames.
+func (r *foundLogin) addName(name string) {
+	if len(r.Entries) < maxFoundNames {
+		r.Entries = append(r.Entries, name)
+	} else {
+		r.More++
+	}
+}
+
+// lookAt looks at each of dirs, joining a look under way rather than
+// starting another (foundChecks), and waits for their answers within the
+// listing's one bound or ctx's end, on the calling goroutine: the looks'
+// own goroutines are one a folder under way, never one a request. It
+// answers the looks that answered in time, by folder; a folder missing is
+// one whose look did not answer, or could not start (the server is
+// ending: Shutdown and WaitBackground wait for each look within their own
+// bound, and none starts once that wait has begun).
+func (s *Server) lookAt(ctx context.Context, dirs []string) map[string]*folderLook {
+	f := &s.found
+	facts := capacityFacts{data: s.store.Dir()}
+	pending := make([]*folderLook, len(dirs))
+	for i, dir := range dirs {
+		f.mu.Lock()
+		l, under := f.under[dir]
+		if !under {
+			l = &folderLook{done: make(chan struct{})}
+			f.under[dir] = l
+		}
+		f.mu.Unlock()
+		if under {
+			if f.join != nil {
+				f.join(dir)
+			}
+			pending[i] = l
+			continue
+		}
+		started := s.trackWhileOpen(func() {
+			if f.seam != nil {
+				f.seam(dir)
+			}
+			pass := facts.CheckAccountDir(dir) == nil
+			info, err := os.Stat(dir)
+			if err != nil {
+				info = nil
+			}
+			f.mu.Lock()
+			delete(f.under, dir)
+			l.pass, l.info, l.gone = pass, info, errors.Is(err, fs.ErrNotExist)
+			f.mu.Unlock()
+			close(l.done)
+		})
+		if !started {
+			f.mu.Lock()
+			delete(f.under, dir)
+			f.mu.Unlock()
+			close(l.done) // answered: no pass, no identity
+		}
+		pending[i] = l
+	}
+	out := map[string]*folderLook{}
+	timer := time.NewTimer(f.wait)
+	defer timer.Stop()
+	over := false
+	for i, l := range pending {
+		if !over {
+			select {
+			case <-l.done:
+			case <-timer.C:
+				over = true
+			case <-ctx.Done():
+				over = true
+			}
+		}
+		select {
+		case <-l.done:
+			out[dirs[i]] = l
+		default:
+		}
+	}
+	return out
+}
+
+// sameDirectory answers which of others is the same directory as folder,
+// by the file system's identity, for an add (capacity.Facts): the looks
+// are the listing's (lookAt: shared with any under way, under the same one
+// bound for all of them). A folder plainly not there is no directory; one
+// whose identity cannot be told within the bound, the new folder's or an
+// account's, is errUntold, and the add is refused.
+func (s *Server) sameDirectory(ctx context.Context, folder string, others []string) (int, error) {
+	dirs := []string{folder}
+	for _, o := range others {
+		if !slices.Contains(dirs, o) {
+			dirs = append(dirs, o)
+		}
+	}
+	looks := s.lookAt(ctx, dirs)
+	info, told := identity(looks, folder)
+	if !told {
+		return -1, errUntold
+	}
+	for i, o := range others {
+		oi, told := identity(looks, o)
+		switch {
+		case !told:
+			return -1, errUntold
+		case info != nil && oi != nil && os.SameFile(info, oi):
+			return i, nil
+		}
+	}
+	return -1, nil
+}
+
+// fitFound gives each adapter of out the found folders of found, in order,
+// while the reply stays inside bound: a folder that would pass it, and
+// every one after it, is left out.
+func fitFound(out *accountsReply, found map[string][]foundLogin, bound int) {
+	// Measured as writeCapacityJSON encodes: the reply without them, then
+	// each folder's own encoding and what holds it (`,"found":[` and `]`
+	// for an adapter's first, a comma for the next).
+	size := func(v any) int {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if enc.Encode(v) != nil {
+			return bound + 1
+		}
+		return buf.Len() - 1 // the encoder's newline, once a reply's
+	}
+	total := size(out) + 1
+	for i := range out.Adapters {
+		for j, f := range found[out.Adapters[i].Adapter] {
+			cost := size(f) + 1
+			if j == 0 {
+				cost = size(f) + len(`,"found":[]`)
+			}
+			if total+cost > bound {
+				return
+			}
+			total += cost
+			out.Adapters[i].Found = append(out.Adapters[i].Found, f)
+		}
+	}
 }
 
 // listedAccount is an account with its last reading.
@@ -115,6 +493,12 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	owned, why := d.ownership()
 	out := accountsReply{Owner: owned, Why: ownerWhy(why), Rev: doc.Rev, Accounts: []listedAccount{}, Adapters: []accountsAdapter{}}
+	// The folders the entries set, offered only where an add is: a server
+	// that does not own the accounts lists none.
+	var found map[string][]foundLogin
+	if owned {
+		found = s.foundLogins(r.Context(), doc)
+	}
 	d.mu.Lock()
 	reading := func(key string) *accountReading {
 		if r, ok := d.lastRead[key]; ok {
@@ -131,6 +515,7 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.mu.Unlock()
+	fitFound(&out, found, maxAccountsReply)
 	writeCapacityJSON(w, http.StatusOK, out, maxAccountsReply)
 }
 
@@ -243,7 +628,8 @@ func (s *Server) handleAddAccount(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeAccountWrite(w, r, &b, func() *int64 { return b.ExpectedRev }) {
 		return
 	}
-	a, rev, err := s.capacity.st.Add(capacityFacts{seam: s.capacity.seam, data: s.store.Dir()}, b.Adapter, b.Label, b.Folder, *b.ExpectedRev)
+	same := func(folder string, others []string) (int, error) { return s.sameDirectory(r.Context(), folder, others) }
+	a, rev, err := s.capacity.st.Add(capacityFacts{seam: s.capacity.seam, data: s.store.Dir(), same: same}, b.Adapter, b.Label, b.Folder, *b.ExpectedRev)
 	if err != nil {
 		s.writeCapacityError(w, err)
 		return
