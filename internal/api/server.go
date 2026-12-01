@@ -244,6 +244,10 @@ type Server struct {
 	// test's, stands for the adapters' readers when set.
 	capacity     *capacityDesk
 	usageReaders map[string]*agents.UsageReader
+	// found is how GET /api/accounts checks the login folders the entries
+	// set (accounts.go): its bound and seam, set here at New, and the
+	// checks still under way.
+	found foundChecks
 	// sessionRecords is the session journal (history_journal.go), opened
 	// beside Brakeman's desk; nil without a data directory, on a
 	// switchyard, and when it could not be opened. readRevision is how a
@@ -882,6 +886,7 @@ func New(cfg *config.Config, cat catalog.Catalog, log *slog.Logger, web http.Han
 		if !cfg.Switchyard.Enabled {
 			s.brakeman = s.openBrakemanDesk(st)
 			s.usageReaders = o.usageReaders
+			s.found = foundChecks{wait: cmp.Or(o.foundWait, foundCheckWait), seam: o.foundCheck, join: o.foundJoin, under: map[string]*folderLook{}}
 			s.capacity = s.openCapacity(st)
 			s.sessionRecords = s.openSessionRecords(st)
 			// The history's indexer, which opens the index off the start

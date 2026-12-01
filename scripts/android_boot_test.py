@@ -54,6 +54,8 @@ class Tries(unittest.TestCase):
             "java.net.SocketException: Connection reset",
             "Read timed out",
             "Error: Failed to install the following SDK packages",
+            # sdkmanager, of a package whose download arrived damaged (CI, 2026-11-30).
+            "Warning: An error occurred while preparing SDK package Google APIs Intel x86_64 Atom System Image: Error reading Zip content from a SeekableByteChannel.",
         ):
             self.assertTrue(android_boot.FETCH.search(line), line)
         self.assertIsNone(android_boot.FETCH.search("> Task :app:testDebugUnitTest FAILED\n3 tests completed, 1 failed"))

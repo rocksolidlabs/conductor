@@ -174,19 +174,37 @@ func TestAnEnterToADialogDoesNotEndTheEditHold(t *testing.T) {
 }
 
 // TestANumberedHeldLineIsNoDialog: the held line edited to begin "1. " (a
-// numbered list) while the startup watch lasts, the person's plain Enter
-// sends it: the hold ends, and the handoff is delivered once the agent has
-// drawn its box again. So it is with that numbered line standing in the
-// agent's history above an empty prompt as the Enter goes in, a row the
-// startup watch reads as a possible choice.
+// numbered list) while the startup watch lasts, in the box or standing in
+// the agent's history above an empty prompt (a row the startup watch reads
+// as a possible choice, startupMayShow): the person's plain Enter is no
+// answer to a dialog, so it is written once and ends the edit hold, and
+// the line that waited for the turn is given it.
+//
+// What that line meets is the startup watch's rule (startupLine): while
+// the watch lasts, a numbered row on the screen may be a choice, and a
+// line of Conductor's is refused whole (ErrStartupChoice), nothing of it
+// typed. The hold ends as the writer takes the Enter (endEditHold, before
+// the write), so the waiting line looks before the agent has the Enter;
+// the test holds the fake's write of the Enter until the line has
+// answered, so that it looks at the screen as it stands then, every run.
+// A real agent meets the rule in either order: having taken the Enter, it
+// keeps the line in its history ("> 1. ..."), a numbered row still, and a
+// line that looks at that frame is refused the same way. No frame an agent
+// draws after taking that line is without it, so no delivery is claimed.
 func TestANumberedHeldLineIsNoDialog(t *testing.T) {
 	numbered := "1. read the brief and begin"
+	prompt := rule80 + "\r\n❯\u00a0\r\n" + rule80 + "\r\n  ? for shortcuts"
+	// The agent's frame once it has taken the line: the line in its
+	// history, its first words of answer under it (a row no earlier frame
+	// shows), the box empty.
+	reply := "⏺ Reading the brief."
+	taken := "\x1b[?2026h\x1b[2J\x1b[H> " + numbered + "\r\n\r\n" + reply + "\r\n" + prompt + "\x1b[?2026l"
 	for _, tc := range []struct {
 		name, frame string
 		choice      bool
 	}{
 		{"the box holding the numbered line", claudeHolding(numbered, false), false},
-		{"the numbered line in the history above an empty prompt", "\x1b[?2026h\x1b[2J\x1b[H> " + numbered + "\r\n" + rule80 + "\r\n❯\u00a0\r\n" + rule80 + "\r\n  ? for shortcuts\x1b[?2026l", true},
+		{"the numbered line in the history above an empty prompt", "\x1b[?2026h\x1b[2J\x1b[H> " + numbered + "\r\n" + prompt + "\x1b[?2026l", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, p, sub, queued, handoff := editHeld(t, Options{TrustPattern: memberTrust, TrustAnswers: memberTrustAnswers})
@@ -197,16 +215,52 @@ func TestANumberedHeldLineIsNoDialog(t *testing.T) {
 			if tc.choice && !s.startupMayShow() {
 				t.Fatal("the numbered row is read as no choice: the test proves nothing")
 			}
-			// The agent draws its box again as it takes the Enter, before
-			// the handoff, waiting for the turn, looks at the screen.
+			// The program takes the person's Enter only once the line that
+			// waited has answered (the bound only bounds a hang).
+			answered := make(chan boxSubmitted, 1)
 			var once atomic.Bool
 			p.onBytes = func(b []byte) {
 				if string(b) == "\r" && once.CompareAndSwap(false, true) {
-					drawsOn(s, p, strings.TrimPrefix(claudeBlankBox, "\x1b[?2026h\x1b[?25l\x1b[2J\x1b[H"))
+					select {
+					case got := <-queued:
+						answered <- got
+					case <-time.After(30 * time.Second):
+					}
 				}
 			}
 			typeKeys(t, s, p, sub, "\r")
-			handedOver(t, s, p, queued, handoff)
+			var got boxSubmitted
+			select {
+			case got = <-answered:
+			default:
+				t.Fatal("the line that waited never had the turn after the person's Enter")
+			}
+			if !errors.Is(got.err, ErrStartupChoice) || got.res.Typed {
+				t.Fatalf("the line that waited, the numbered row on the screen: %+v %v", got.res, got.err)
+			}
+			if a := s.Info().Attention; s.EditHeld() || s.TurnHeld() || s.TurnWaiters() != 0 || a.State == AttentionNeedsInput && a.Source == SourceSubmit {
+				t.Fatalf("the hold after the person's Enter: edit held %v, turn held %v, waiting %d, %+v", s.EditHeld(), s.TurnHeld(), s.TurnWaiters(), a)
+			}
+			nothingIn(t, s, p)
+
+			// The agent's frame once it has taken the line, read by the
+			// screen the line is judged on: a line that looks now is
+			// refused the same way, nothing written.
+			p.outW.Write([]byte(taken))
+			if !waitFor(10*time.Second, func() bool {
+				v := s.asked.Seen()
+				return v.Uncut && strings.Contains(v.Text, reply)
+			}) {
+				t.Fatalf("the agent's frame after the Enter was never read: %q", s.asked.Seen().Text)
+			}
+			if !s.trust.Watching() {
+				t.Fatal("the startup watch is over: the test proves nothing")
+			}
+			res, err := s.Submit(t.Context(), handoff)
+			if !errors.Is(err, ErrStartupChoice) || res.Typed {
+				t.Fatalf("a line after the agent took the numbered one: %+v %v", res, err)
+			}
+			nothingIn(t, s, p)
 		})
 	}
 }

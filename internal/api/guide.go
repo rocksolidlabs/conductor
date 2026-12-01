@@ -786,7 +786,7 @@ var operationsTable = sync.OnceValue(func() []Operation {
 			Input:   bodySchema(brakemanCancelBody{})},
 		// The accounts and capacity (capacity.go, accounts.go).
 		{Name: "accounts_list", Scope: "admin", Method: http.MethodGet, Path: "/api/accounts", needs: needLauncher,
-			Summary: "The account references (a label and the folder an agent's own login lives in), each adapter's default and default login, their last readings, and whether this server owns capacity/.",
+			Summary: "The account references (a label and the folder an agent's own login lives in), each adapter's default and default login, their last readings, the login folders the catalog's entries set that no account holds yet (on the server that owns capacity/), and whether this server owns capacity/.",
 			CLI:     []string{"conductor", "accounts", "list"},
 			Input:   map[string]any{"type": "object", "description": "no body"},
 			Bounds:  map[string]int{"reply": maxAccountsReply}},

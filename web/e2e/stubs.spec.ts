@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import { dayPage, expect, test, type Run } from './fixtures'
 import { inboxItem, stubInbox, type InboxKind, type ItemOver, type StubItem } from './inbox-stub'
 import type { Day } from './day'
+import { accountsStub, serveAccounts } from './accounts-stub'
 import { runInfo, serveRun } from './run-fixtures'
 
 // The two browser stubs (inbox-stub.ts, run-fixtures.ts) held to the real server (UX1's PR-1c, docs/plans/ux-review.md, "Stubs in the
@@ -281,4 +282,16 @@ test('the inbox stub keeps the server’s bounds, its order and its refusals, an
   expect([gone.status, (gone.body.error as { code: string }).code]).toEqual([truth.status, truth.body.error.code])
   await read(page, `/api/inbox/track?ref=${encodeURIComponent(gate.ref)}&receipt=response%3Astubs-spec-2`)
   expect(inbox.unanswered).toEqual(expect.arrayContaining(['/api/decisions/dr-99999', `/api/inbox/track?ref=${encodeURIComponent(gate.ref)}&receipt=response%3Astubs-spec-2`]))
+})
+
+// The accounts' stub (accounts-stub.ts) held to the day's GET /api/accounts, as the page reads it through the stub and as the server
+// answers it. Left out: `why` (a server that does not own the accounts), what is under `accounts` (whatever other specs hold at the
+// moment), an adapter's `reading` (once read) and `found` (an entry that sets its login folder; the server's tests hold its keys).
+test("the accounts' stub carries the keys of the day's GET /api/accounts", async ({ day, browser }) => {
+  const page = await dayPage(browser, { path: '/' })
+  await serveAccounts(page)
+  const stubbed = await read(page, '/api/accounts')
+  expect(stubbed).toEqual({ status: 200, body: accountsStub() as unknown as Record<string, unknown> })
+  const real = await day.api.ok<Record<string, unknown>>('GET', '/api/accounts')
+  same('GET /api/accounts', stubbed.body, real, ['why', 'accounts.*', 'adapters[].reading', 'adapters[].found'])
 })
