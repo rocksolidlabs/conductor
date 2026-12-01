@@ -29,6 +29,36 @@ export const ProtoVersion = 1
  */
 export const FOLLOW_SIZE = { cols: 0, rows: 0 } as const
 
+/**
+ * A hello's ask for the session's terminal as its state (proto.StateAsk, issue 1228): the emulator the page runs (STATE_FORMAT,
+ * the xterm.js it bundles) and the rows of history its terminal keeps, 0 to MAX_STATE_LINES (0: the screen and the modes alone).
+ */
+export interface StateAsk {
+  format: string
+  lines: number
+}
+export const STATE_FORMAT = 'xterm-6.0.0'
+/** The most rows of history a state ask names (proto.MaxStateLines), and the longest format (proto.MaxStateFormat). */
+export const MAX_STATE_LINES = 5000
+export const MAX_STATE_FORMAT = 32
+
+/** The ask for a terminal that keeps `lines` rows of history: its real retention, held to 0 to MAX_STATE_LINES. */
+export function stateAsk(lines: number): StateAsk {
+  const n = Number.isFinite(lines) ? Math.trunc(lines) : 0
+  return { format: STATE_FORMAT, lines: Math.min(MAX_STATE_LINES, Math.max(0, n)) }
+}
+
+/** What the SCROLLBACK frames after a welcome hold (the welcome's `replay`): a state, the raw output, or nothing. */
+export type Replay = 'state' | 'raw' | 'none'
+
+/**
+ * What follows a welcome: its `replay` when it says one of the three, and otherwise the raw replay, which is what a welcome
+ * without `replay` (a hello that did not ask, an older owner) is followed by.
+ */
+export function replayOf(w: Pick<Welcome, 'replay'>): Replay {
+  return w.replay === 'state' || w.replay === 'none' ? w.replay : 'raw'
+}
+
 /** The longest line a `submit` control message carries, in bytes (proto.MaxSubmit). */
 export const MAX_SUBMIT = 4096
 
@@ -584,6 +614,11 @@ export interface Welcome {
   permissionAnswer?: boolean
   /** The owner sends this connection's `submit` with `expand` for the agent to expand (I19): the operator's own chat connection alone, on a chat whose agent has an as-written mark. After a move, the `way` message says it again. */
   expand?: boolean
+  /**
+   * What the SCROLLBACK frames before `ready` hold, to a hello that asked for a `state` alone (see The replay): absent to one that
+   * did not and from an older owner, read as `raw` (replayOf).
+   */
+  replay?: Replay
 }
 
 export type ControlMessage =
