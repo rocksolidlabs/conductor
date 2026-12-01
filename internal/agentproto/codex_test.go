@@ -1591,9 +1591,7 @@ func TestCodexOneValidatorForEverySource(t *testing.T) {
 		"profile", "profiles.x.approval_policy", "default_permissions", "permissions.x.filesystem", "sandbox_permissions", "features.hooks", "features",
 		"apps", "plugins", "hooks", "agents", "skills", "mcp_servers", "mcp_servers.x.default_tools_approval_mode", "mcp_servers.conductor.command",
 		"model_providers", "shell_environment_policy", "tools", "web_search", "notify", "use_legacy_landlock", `"model"`, " model.x", "tuix", "model.x", "\"tui\".x"} {
-		for _, spell := range [][]string{{"-c", key + "=1"}, {"--config", key + "=1"}, {"--config=" + key + "=1"}, {"-c" + key + "=1"}, {"-c=" + key + "=1"}} {
-			refused = append(refused, spell)
-		}
+		refused = append(refused, [][]string{{"-c", key + "=1"}, {"--config", key + "=1"}, {"--config=" + key + "=1"}, {"-c" + key + "=1"}, {"-c=" + key + "=1"}}...)
 	}
 	refused = append(refused,
 		[]string{"-c", "features={hooks=true}"}, []string{"-c", "model"}, []string{"-c"}, []string{"-c", "-x"},
