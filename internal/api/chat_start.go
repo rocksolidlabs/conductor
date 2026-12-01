@@ -39,15 +39,15 @@ type chatLaunch struct {
 	// (terminalStart): the launch's arguments after the command and the
 	// conversation's (the user's, the model's, yolo's, the hooks', the MCP
 	// server's), the terminal's own environment, and its size at launch
-	// (the session's own size is the one a move starts it at). termBare is
-	// the same for Codex less what states asking, the sandbox, yolo or
-	// trust (bareTail); termBareErr says the launch's arguments are none a
-	// Codex chat takes.
-	termTail    []string
-	termBare    []string
-	termBareErr error
-	termEnv     []string
-	cols, rows  uint16
+	// (the session's own size is the one a move starts it at). termOwn are
+	// Conductor's own words of a Codex launch (the terminal way's overrides
+	// and its MCP server), which a Codex terminal is taken up again with
+	// (agentproto.CodexTerminalArgv) after its every other source is made
+	// bare.
+	termTail   []string
+	termOwn    []string
+	termEnv    []string
+	cols, rows uint16
 	// gate holds that the agent's probed version qualified for a chat once:
 	// a later start of this session's child (a restart's, a move's again)
 	// reuses it, and the initialize answer's shape check, with its version,
@@ -256,24 +256,6 @@ func chatArgv(l *chatLaunch, conversation, hooks string, mcp bool) ([]string, ag
 		PermissionHost: true,
 	})
 	return argv, agentproto.CodexResume{}, err
-}
-
-// bareTail is what a Codex session's terminal takes the conversation up
-// again with, after its chat or after a chat that did not start: the
-// launch's own arguments less what states asking, the sandbox or yolo
-// (agentproto.CodexTerminalArgs), its model flag, the terminal way's own
-// overrides and Conductor's MCP server; never the yolo recipe or the trust
-// override. The conversation's own saved settings stand. nil for an agent
-// of another protocol, whose move back takes termTail.
-func bareTail(a catalog.Agent, args, model, extra, mcp []string) ([]string, error) {
-	if a.Protocol.Off() || a.Protocol.Name != agentproto.CodexAppServer {
-		return nil, nil
-	}
-	own, err := agentproto.CodexTerminalArgs(args)
-	if err != nil {
-		return nil, err
-	}
-	return slices.Concat(own, model, extra, mcp), nil
 }
 
 // recipeYolo is the catalog's yolo arguments of a, nil for none: what

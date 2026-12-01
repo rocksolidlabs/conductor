@@ -102,11 +102,23 @@ func (s *Server) moveStarts(ctx context.Context, local *session.Local, to string
 	if words := s.chatRefusal(ctx, l, to == session.WayProtocol); words != "" {
 		return session.MoveStarts{}, words
 	}
-	chat, err := s.chatStart(local)
+	m, err := s.startsOf(local, l)
 	if err != nil {
 		return session.MoveStarts{}, session.CannotMoveWords
 	}
-	id := info.ID
+	return m, ""
+}
+
+// startsOf is what a move of local, launched as l, starts each way with:
+// its chat's child (chatStart), its terminal again on the conversation
+// (terminalStart), the proof that the old process's group is gone, and its
+// driver's words for a start that failed.
+func (s *Server) startsOf(local *session.Local, l *chatLaunch) (session.MoveStarts, error) {
+	chat, err := s.chatStart(local)
+	if err != nil {
+		return session.MoveStarts{}, err
+	}
+	id := local.Info().ID
 	m := session.MoveStarts{
 		Protocol: chat,
 		Terminal: s.terminalStart(l),
@@ -116,7 +128,7 @@ func (s *Server) moveStarts(ctx context.Context, local *session.Local, to string
 	if seam := s.moveSeam; seam != nil {
 		m.AfterOldExit = func() { seam(id) }
 	}
-	return m, ""
+	return m, nil
 }
 
 // chatRefusal is the plan's sentence for why the session launched as l
@@ -185,11 +197,12 @@ func (s *Server) moves(a catalog.Agent) bool { return agentproto.MovesFor(a.Prot
 
 // terminalStart starts the session's terminal again on a conversation, as
 // a resume starts it: the agent's command, its recipe's resume arguments on
-// the conversation, and the rest of the launch's arguments (for Codex, less
-// what states asking, the sandbox, yolo or trust: bareTail), on the same
+// the conversation, and the rest of the launch's arguments, on the same
 // Runtime, in the same folder, with the same environment (the same login
 // binding and agent token), at the session's size (the launch's when it
-// has none).
+// has none). A Codex terminal's whole argv is built by
+// agentproto.CodexTerminalArgv, which states nothing of asking, the
+// sandbox, yolo or trust from any source: its saved settings stand.
 func (s *Server) terminalStart(l *chatLaunch) func(context.Context, string, uint16, uint16) (session.Process, error) {
 	return func(ctx context.Context, conversation string, cols, rows uint16) (session.Process, error) {
 		if conversation == "" {
@@ -199,17 +212,19 @@ func (s *Server) terminalStart(l *chatLaunch) func(context.Context, string, uint
 		if !ok {
 			return nil, errNoPipes
 		}
-		argv := slices.Clone(l.agent.Command)
-		argv = append(argv, catalog.Expand(l.agent.Session.ResumeArgs, conversation)...)
+		var argv []string
 		if l.agent.Protocol.Name == agentproto.CodexAppServer {
-			// Codex's terminal takes the conversation up stating nothing
-			// of asking, the sandbox, yolo or trust: its saved settings
-			// stand.
-			if l.termBareErr != nil {
-				return nil, l.termBareErr
+			var err error
+			argv, err = agentproto.CodexTerminalArgv(agentproto.CodexTerminal{
+				Command: l.agent.Command, ResumeArgs: l.agent.Session.ResumeArgs, Conversation: conversation,
+				LaunchArgs: l.args, Model: l.model, Own: l.termOwn,
+			})
+			if err != nil {
+				return nil, err
 			}
-			argv = append(argv, l.termBare...)
 		} else {
+			argv = slices.Clone(l.agent.Command)
+			argv = append(argv, catalog.Expand(l.agent.Session.ResumeArgs, conversation)...)
 			argv = append(argv, l.termTail...)
 		}
 		dirFile, err := l.folder.Dir()

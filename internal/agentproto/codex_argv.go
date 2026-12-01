@@ -122,13 +122,70 @@ func CodexArgs(l CodexLaunch) ([]string, CodexResume, error) {
 	return argv, res, nil
 }
 
-// CodexTerminalArgs are a Codex launch's own arguments as its terminal takes
-// them up again after a chat, or after a chat that did not start: every
-// word the validator reads, as written, but those that state asking, the
-// sandbox or yolo (-a, -s and the bypass flag): the conversation's own saved
-// settings stand. Arguments the validator refuses are refused here too: a
-// session launched with them never leaves its terminal.
-func CodexTerminalArgs(args []string) ([]string, error) {
+// CodexTerminal is what a Codex terminal takes its conversation up again
+// with, after its chat or after a chat that did not start.
+type CodexTerminal struct {
+	// Command is the catalog's command (its program first).
+	Command []string
+	// ResumeArgs are the session recipe's resume arguments, catalog.IDArg
+	// in them as the recipe writes it.
+	ResumeArgs []string
+	// Conversation is the conversation taken up.
+	Conversation string
+	// LaunchArgs are the launch's own arguments (the person's), Model its
+	// model flag.
+	LaunchArgs, Model []string
+	// Own are Conductor's own words as the launch appended them: the
+	// terminal way's overrides and Conductor's MCP server.
+	Own []string
+}
+
+// CodexTerminalArgv is the whole argv of a Codex terminal that takes its
+// conversation up again, never a shell string: the program; then every
+// source of words through the one validator (codexParse), each with the
+// words that state asking, the sandbox or yolo (-a, -s, the bypass flag)
+// left out: the command's own words after the program, the resume recipe's
+// options, the launch's arguments and its model flag; the recipe's
+// structure where the recipe puts it (its resume subcommand and the
+// conversation's id); and Conductor's own words. Nothing of the yolo recipe
+// and no trust override: the conversation's own saved settings stand. A
+// word the validator refuses, in any source, refuses the terminal here too:
+// a session launched with it never leaves its terminal (the move asks
+// CodexArgs, which refuses the same words, before it stops anything).
+func CodexTerminalArgv(t CodexTerminal) ([]string, error) {
+	if len(t.Command) == 0 || strings.TrimSpace(t.Command[0]) == "" {
+		return nil, errors.New("agentproto: a terminal needs the agent's command")
+	}
+	if t.Conversation == "" {
+		return nil, errors.New("agentproto: a terminal takes up a conversation, and none is named")
+	}
+	var structure, options []string
+	for i, a := range t.ResumeArgs {
+		switch {
+		case a == catalog.IDArg:
+			structure = append(structure, t.Conversation)
+		case i == 0 && a == "resume":
+			structure = append(structure, a)
+		default:
+			options = append(options, a)
+		}
+	}
+	sources := [][]string{t.Command[1:], options, t.LaunchArgs, t.Model}
+	bare := make([][]string, len(sources))
+	for i, set := range sources {
+		b, err := codexBare(set)
+		if err != nil {
+			return nil, err
+		}
+		bare[i] = b
+	}
+	return slices.Concat([]string{t.Command[0]}, bare[0], structure, bare[1], bare[2], bare[3], t.Own), nil
+}
+
+// codexBare is args as a terminal takes them up again: every word the
+// validator reads, as written, but those that state asking, the sandbox or
+// yolo. Refused as the validator refuses, an added folder too.
+func codexBare(args []string) ([]string, error) {
 	if addedFolder(args) {
 		return nil, ErrAddedFolder
 	}
@@ -193,7 +250,7 @@ const (
 	codexArgRead
 	// codexArgStates states asking, the sandbox or yolo: read and handed
 	// nowhere, and left out when the terminal takes the conversation up
-	// again (CodexTerminalArgs).
+	// again (CodexTerminalArgv).
 	codexArgStates
 )
 

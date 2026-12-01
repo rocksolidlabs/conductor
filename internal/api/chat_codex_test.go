@@ -43,6 +43,13 @@ func newCodexChatEnv(t *testing.T, env map[string]string, log *slog.Logger) (*ch
 // changed by mutate.
 func newCodexChatEnvWith(t *testing.T, mutate func(*config.Config), env map[string]string, log *slog.Logger) (*chatEnvT, string) {
 	t.Helper()
+	return newCodexChatEnvOf(t, mutate, nil, env, log)
+}
+
+// newCodexChatEnvOf is newCodexChatEnvWith with the catalog's entry changed
+// by edit once the stub is its command.
+func newCodexChatEnvOf(t *testing.T, mutate func(*config.Config), edit func(*catalog.Agent), env map[string]string, log *slog.Logger) (*chatEnvT, string) {
+	t.Helper()
 	stub := stubProtocol(t)
 	codex, _ := catalog.Default().Get("codex")
 	codex = codex.Copy()
@@ -51,6 +58,9 @@ func newCodexChatEnvWith(t *testing.T, mutate func(*config.Config), env map[stri
 		all[k] = v
 	}
 	codex.Command, codex.Env, codex.Protocol = []string{stub}, all, &catalog.ProtocolRecipe{Name: agentproto.CodexAppServer}
+	if edit != nil {
+		edit(&codex)
+	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	if err := os.Mkdir(filepath.Join(home, ".stub-sessions"), 0o700); err != nil {
@@ -438,44 +448,89 @@ func TestCodexMoveChecksEveryArgumentFirst(t *testing.T) {
 }
 
 // Both directions are bare: a Codex session's terminal takes its
-// conversation up again, after its chat and after a chat that did not
-// start (the move's one start of the terminal, terminalStart), with no
-// flag or key that states asking, the sandbox, yolo or trust, whatever the
-// launch stated: the conversation's own saved settings stand. The launch's
-// other words (its model, its drawing, the terminal way's own overrides,
+// conversation up again, after its chat (the move back) and after a chat
+// that did not start (the move's fallback), with no flag that states
+// asking, the sandbox, yolo or trust, whichever source held it: the
+// catalog's command, its resume recipe, the launch's arguments; one at a
+// time and all together. The conversation's own saved settings stand. The
+// program, the resume subcommand and the conversation's id stand first;
+// the launch's other words (its drawing, the terminal way's own overrides,
 // Conductor's MCP server) are kept as they were.
 func TestCodexTerminalTakesItsConversationUpBare(t *testing.T) {
-	c, _ := newCodexChatEnv(t, nil, nil)
-	l := c.launchCodexWith(t, []string{"-a", "on-request", "--sandbox=workspace-write", "-c", "tui.theme=x", "--no-alt-screen"}, true)
-	launched := l.Info().Command
-	for _, w := range []string{"--dangerously-bypass-approvals-and-sandbox", "-a", "--sandbox=workspace-write"} {
-		if !slices.Contains(launched, w) {
-			t.Fatalf("the launch %q holds no %s", launched, w)
+	type source struct {
+		command, recipe, launch bool
+	}
+	for name, src := range map[string]source{
+		"the command": {command: true}, "the resume recipe": {recipe: true}, "the launch": {launch: true}, "every source": {true, true, true},
+	} {
+		for _, path := range []string{"back", "fallback"} {
+			t.Run(name+", "+path, func(t *testing.T) {
+				edit := func(a *catalog.Agent) {
+					if src.command {
+						a.Command = append(a.Command, "--dangerously-bypass-approvals-and-sandbox", "-s", "danger-full-access")
+					}
+					if src.recipe {
+						a.Session.ResumeArgs = []string{"resume", "--yolo", catalog.IDArg, "-a", "never", "-c", `tui.resume_cwd="session"`}
+					}
+				}
+				var env map[string]string
+				if path == "fallback" {
+					// The chat's start fails at once: its initialize is answered
+					// without a user agent.
+					env = map[string]string{"STUB_PROTOCOL_INIT": "bad"}
+				}
+				c, _ := newCodexChatEnvOf(t, nil, edit, env, nil)
+				args := []string{"-c", "tui.theme=x", "--no-alt-screen"}
+				if src.launch {
+					args = append([]string{"-a", "on-request", "--sandbox=workspace-write"}, args...)
+				}
+				l := c.launchCodexWith(t, args, true)
+				launched := l.Info().Command
+				if !slices.Contains(launched, "--dangerously-bypass-approvals-and-sandbox") || !slices.ContainsFunc(launched, func(a string) bool { return strings.HasPrefix(a, "projects=") }) {
+					t.Fatalf("the yolo launch %q holds no bypass or no trust override", launched)
+				}
+				id := l.Info().ID
+				c.turnEnded(t, id)
+				lc := c.chatLaunchOf(t, l)
+				starts, err := c.srv.startsOf(l, lc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The move's own starts, as the route makes them once its
+				// checks pass (Codex's driver does not move yet: the route
+				// refuses before this).
+				if _, err := l.SwapWay(session.WayProtocol, starts); err != nil {
+					t.Fatal(err)
+				}
+				if path == "back" {
+					moved(t, l, session.WayProtocol)
+					if _, err := l.SwapWay(session.WayTerminal, starts); err != nil {
+						t.Fatal(err)
+					}
+				}
+				until(t, "the terminal started again", func() bool { return len(c.rt.Asked("StartTerminal")) == 2 && !l.Moving() })
+				if l.Way() != session.WayTerminal || l.Info().Status.Ended() {
+					t.Fatalf("the session after the move: %q %q", l.Way(), l.Info().Status)
+				}
+				asked := c.rt.Asked("StartTerminal")
+				argv := asked[1].Spec.(ext.TerminalSpec).Argv
+				for _, a := range argv {
+					switch {
+					case a == "-a", a == "-s", a == "on-request", a == "never", a == "danger-full-access", strings.HasPrefix(a, "--sandbox"),
+						a == "--dangerously-bypass-approvals-and-sandbox", a == "--yolo",
+						strings.HasPrefix(a, "projects="), strings.Contains(a, "approval_policy"), strings.Contains(a, "sandbox_mode"), strings.Contains(a, "approvals_reviewer"):
+						t.Errorf("the terminal takes its conversation up with %q: %q", a, argv)
+					}
+				}
+				want := []string{stubProtocol(t), "resume", codexThread, "-c", `tui.resume_cwd="session"`, "-c", "tui.theme=x", "--no-alt-screen"}
+				if len(argv) < len(want) || !slices.Equal(argv[:len(want)], want) {
+					t.Fatalf("argv %q, want it to begin %q", argv, want)
+				}
+				if mcp := lc.mcp; len(mcp) > 0 && !slices.Equal(argv[len(argv)-len(mcp):], mcp) {
+					t.Fatalf("argv %q does not end with Conductor's MCP server %q", argv, mcp)
+				}
+			})
 		}
-	}
-	if !slices.ContainsFunc(launched, func(a string) bool { return strings.HasPrefix(a, "projects=") }) {
-		t.Fatalf("the yolo launch %q holds no trust override", launched)
-	}
-	lc := c.chatLaunchOf(t, l)
-	if _, err := c.srv.terminalStart(lc)(context.Background(), codexThread, 80, 24); err != nil {
-		t.Fatal(err)
-	}
-	asked := c.rt.Asked("StartTerminal")
-	argv := asked[len(asked)-1].Spec.(ext.TerminalSpec).Argv
-	for _, a := range argv {
-		switch {
-		case a == "-a", a == "on-request", strings.HasPrefix(a, "--sandbox"), a == "--dangerously-bypass-approvals-and-sandbox", a == "--yolo",
-			strings.HasPrefix(a, "projects="), strings.Contains(a, "approval_policy"), strings.Contains(a, "sandbox_mode"), strings.Contains(a, "approvals_reviewer"):
-			t.Errorf("the terminal takes its conversation up with %q: %q", a, argv)
-		}
-	}
-	resume := catalog.Expand(lc.agent.Session.ResumeArgs, codexThread)
-	want := slices.Concat([]string{stubProtocol(t)}, resume, []string{"-c", "tui.theme=x", "--no-alt-screen"})
-	if !slices.Equal(argv[:len(want)], want) {
-		t.Fatalf("argv %q, want it to begin %q", argv, want)
-	}
-	if mcp := lc.mcp; len(mcp) > 0 && !slices.Equal(argv[len(argv)-len(mcp):], mcp) {
-		t.Fatalf("argv %q does not end with Conductor's MCP server %q", argv, mcp)
 	}
 }
 

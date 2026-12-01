@@ -622,11 +622,10 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	keepFolder = true
 	// What its chat's child starts from, for an agent that has one (the
 	// protocol way): in memory, while the session is listed.
-	bare, bareErr := bareTail(agent, req.Args, modelArgs, extra, mcpArgs)
 	s.keepChatLaunch(id, chatLaunch{
 		where: where, agent: agent.Copy(), yolo: applied, model: slices.Clone(modelArgs), args: slices.Clone(req.Args),
 		env: chatEnv(procEnv), folder: folder, ref: processRefOf(id, crewRef), mcp: slices.Clone(mcpArgs),
-		termTail: slices.Clone(argv[tailAt:]), termBare: bare, termBareErr: bareErr,
+		termTail: slices.Clone(argv[tailAt:]), termOwn: slices.Concat(extra, mcpArgs),
 		termEnv: slices.Clone(procEnv), cols: cols, rows: rows,
 	}, req.memberWay == crew.WayProtocol)
 	// Its registration complete, its record reconciled once: an exit

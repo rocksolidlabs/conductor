@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/session"
 )
 
@@ -1640,25 +1641,79 @@ func TestCodexOneValidatorForEverySource(t *testing.T) {
 	}
 }
 
-// A Codex terminal takes its conversation up again after a chat, and after
-// a chat that did not start, with the launch's own arguments less what
-// states asking, the sandbox or yolo; everything else as written. A launch
-// the validator refuses is refused here too.
-func TestCodexTerminalArgsStateNoAsking(t *testing.T) {
-	got, err := CodexTerminalArgs([]string{"-a", "on-request", "--sandbox=workspace-write", "-mo3", "--yolo", "-c", "tui.theme=x", "--dangerously-bypass-approvals-and-sandbox", "--no-alt-screen", "-snever-mind"})
-	if err == nil {
-		t.Fatalf("a sandbox the terminal does not take: %q", got)
+// A Codex terminal's whole argv, after a chat and after a chat that did
+// not start, states nothing of asking, the sandbox or yolo whichever source
+// held it: the command's own words, the resume recipe's options, the
+// launch's arguments, the model flag; one source at a time and all
+// together. The program, the resume subcommand and the conversation's id
+// stand where the recipe puts them, every other word as written, and
+// Conductor's own words last. A word the validator refuses, in any source,
+// is refused here too.
+func TestCodexTerminalArgvStatesNoAsking(t *testing.T) {
+	const conv = "019a0000-0000-7000-8000-00000000c0de"
+	asking := [][]string{
+		{"-a", "on-request"}, {"--sandbox=workspace-write"}, {"--yolo"}, {"--dangerously-bypass-approvals-and-sandbox"},
+		{"-sread-only"}, {"--ask-for-approval=never"}, {"-s", "danger-full-access"},
 	}
-	got, err = CodexTerminalArgs([]string{"-a", "on-request", "--sandbox=workspace-write", "-mo3", "--yolo", "-c", "tui.theme=x", "--dangerously-bypass-approvals-and-sandbox", "--no-alt-screen", "-sread-only", "--ask-for-approval=never"})
-	if err != nil || !slices.Equal(got, []string{"-mo3", "-c", "tui.theme=x", "--no-alt-screen"}) {
-		t.Fatalf("%q %v", got, err)
+	stated := func(argv []string) bool {
+		return slices.ContainsFunc(argv, func(a string) bool {
+			return a == "-a" || a == "on-request" || a == "never" || a == "danger-full-access" || strings.HasPrefix(a, "--sandbox") || strings.HasPrefix(a, "--ask-for-approval") ||
+				strings.HasPrefix(a, "-s") || a == "--yolo" || a == "--dangerously-bypass-approvals-and-sandbox"
+		})
+	}
+	base := func() CodexTerminal {
+		return CodexTerminal{
+			Command: []string{"codex", "--no-alt-screen"}, ResumeArgs: []string{"resume", catalog.IDArg, "-c", `tui.resume_cwd="session"`},
+			Conversation: conv, LaunchArgs: []string{"-c", "tui.theme=x"}, Model: []string{"--model=o3"}, Own: []string{"-c", "notify=[]"},
+		}
+	}
+	want := []string{"codex", "--no-alt-screen", "resume", conv, "-c", `tui.resume_cwd="session"`, "-c", "tui.theme=x", "--model=o3", "-c", "notify=[]"}
+	put := func(l *CodexTerminal, source int, words []string) {
+		switch source {
+		case 0:
+			l.Command = slices.Concat(l.Command, words)
+		case 1:
+			// Among the recipe's options, before the id and after it.
+			l.ResumeArgs = slices.Concat([]string{"resume"}, words, []string{catalog.IDArg}, words, l.ResumeArgs[2:])
+		case 2:
+			l.LaunchArgs = slices.Concat(words, l.LaunchArgs, words)
+		case 3:
+			l.Model = slices.Concat(l.Model, words)
+		}
+	}
+	for source := range 4 {
+		for _, words := range asking {
+			l := base()
+			put(&l, source, words)
+			got, err := CodexTerminalArgv(l)
+			if err != nil || !slices.Equal(got, want) || stated(got) {
+				t.Errorf("source %d, %q: %q %v", source, words, got, err)
+			}
+		}
+	}
+	l := base()
+	all := slices.Concat(asking...)
+	for source := range 4 {
+		put(&l, source, all)
+	}
+	if got, err := CodexTerminalArgv(l); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("every source at once: %q %v", got, err)
 	}
 	var e *CodexArgError
-	if _, err := CodexTerminalArgs([]string{"-c", "approval_policy=never"}); !errors.As(err, &e) {
-		t.Fatalf("a refused key: %v", err)
+	for source := range 4 {
+		l := base()
+		put(&l, source, []string{"-c", "approval_policy=never"})
+		if _, err := CodexTerminalArgv(l); !errors.As(err, &e) {
+			t.Errorf("source %d, a refused key: %v", source, err)
+		}
+		l = base()
+		put(&l, source, []string{"--add-dir", "/srv"})
+		if _, err := CodexTerminalArgv(l); !errors.Is(err, ErrAddedFolder) {
+			t.Errorf("source %d, an added folder: %v", source, err)
+		}
 	}
-	if _, err := CodexTerminalArgs([]string{"--add-dir", "/srv"}); !errors.Is(err, ErrAddedFolder) {
-		t.Fatalf("an added folder: %v", err)
+	if _, err := CodexTerminalArgv(CodexTerminal{Command: []string{"codex"}, ResumeArgs: []string{"resume", catalog.IDArg}}); err == nil {
+		t.Fatal("a terminal on no conversation")
 	}
 }
 

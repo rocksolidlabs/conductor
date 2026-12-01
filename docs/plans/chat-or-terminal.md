@@ -3652,10 +3652,14 @@ false and no built-in names `codex-app-server` until the look below.
   cannot take; it stays in its terminal."), `--add-dir` in the added
   folder's words. The terminal takes its conversation up again, after its
   chat and after a chat that did not start, stating nothing of asking, the
-  sandbox, yolo or trust: the launch's own words less `-a`, `-s` and the
-  bypass flag, its model flag, the terminal way's own overrides and
-  Conductor's MCP server, never the yolo recipe or the trust override; the
-  conversation's saved settings stand.
+  sandbox, yolo or trust: its whole command line is built by one function
+  (`CodexTerminalArgv`), which takes `-a`, `-s` and the bypass flag out of
+  every source (the catalog's command after the program, the resume
+  recipe's options, the launch's own words, its model flag), keeps the
+  resume subcommand and the conversation's id where the recipe puts them,
+  and adds the terminal way's own overrides and Conductor's MCP server,
+  never the yolo recipe or the trust override; the conversation's saved
+  settings stand.
 - A Codex chat takes the lines of the operator's own chat connection
   alone (`From` nil and `operatorChatLocked(By)`, under the session's
   lock): every other line (a link's viewer's, a controller's who is not the
