@@ -89,7 +89,11 @@ var (
 // words is an error whose words are a person's to read: one sentence, as
 // the plan gives it (design 13). kind says which of a start's answers it
 // is, the same for every driver.
-type words struct{ s, code, kind string }
+// words is a driver's error in a person's words: s its sentence, code the
+// notice's code, kind its kind (StartWords, BackToTerminal); ended, when
+// set, the sentence a session that ends with it shows in place of s, for
+// an error whose s says the session went back to its terminal.
+type words struct{ s, code, kind, ended string }
 
 // The kinds of a start's answer (StartWords).
 const (
@@ -115,6 +119,9 @@ func (e *words) BackToTerminal() bool {
 func (e *words) EndNotice() (code, words string) {
 	if e.code == "" {
 		return "", ""
+	}
+	if e.ended != "" {
+		return e.code, e.ended
 	}
 	return e.code, e.s
 }

@@ -271,3 +271,38 @@ func TestCodexInterruptWithARequestOpen(t *testing.T) {
 		}
 	}
 }
+
+// A chat that must go back to its terminal (a line past the bound) and
+// cannot (it came into its chat by no move: no terminal to start) ends,
+// and its last sentence says what happened: the session ended, with how
+// to continue, never that it went back. A move that can go back says it
+// went back and to continue there.
+func TestCodexBackThatCannotMoveSaysTheSessionEnded(t *testing.T) {
+	s, srv := codexSession(t)
+	srv.write(`{"method":"item/completed","params":{"pad":"` + strings.Repeat("a", session.MaxProtocolLine) + `"}}`)
+	es := entriesNow(t, s, "the end's notice", func(es []session.TranscriptEntry) bool {
+		for _, e := range es {
+			if e.Kind == session.EntryNotice && e.Code == NoticeDeclined {
+				return true
+			}
+		}
+		return false
+	})
+	var last session.TranscriptEntry
+	for _, e := range es {
+		if e.Kind == session.EntryNotice {
+			last = e
+		}
+	}
+	if last.Words != CodexBackEndedWords || strings.Contains(last.Words, "went back") {
+		t.Fatalf("the last notice %q", last.Words)
+	}
+	select {
+	case <-s.Ended():
+	case <-time.After(time.Until(testDeadline(t))):
+		t.Fatal("the session did not end")
+	}
+	if !strings.Contains(CodexBackWords, "went back to its terminal") || !strings.Contains(CodexBackWords, "Continue there") || !strings.Contains(CodexBackEndedWords, "continue in its terminal") {
+		t.Fatalf("the words %q %q", CodexBackWords, CodexBackEndedWords)
+	}
+}

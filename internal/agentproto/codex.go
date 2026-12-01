@@ -73,8 +73,13 @@ const (
 	// in a session not launched with yolo.
 	CodexNeverAsksWords = "Codex did not start a chat: this conversation never asks."
 	// CodexBackWords (proposed) end a chat whose request the driver cannot
-	// read whole or answer: the session goes back to its terminal.
-	CodexBackWords = "Codex sent something a chat cannot read or answer; the session went back to its terminal."
+	// read whole or answer, a line past the bound among them: the session
+	// goes back to its terminal, where the person continues.
+	CodexBackWords = "Codex sent something a chat cannot read or answer; the session went back to its terminal. Continue there."
+	// CodexBackEndedWords (proposed) are the same end's where the session
+	// cannot go back to its terminal (it did not come into its chat by a
+	// move, or something else is under way): it ends.
+	CodexBackEndedWords = "Codex sent something a chat cannot read or answer; the session ended. Resume it to continue in its terminal."
 	// CodexNotTakenWords is the notice of a message the app server refused.
 	CodexNotTakenWords = "Codex did not take the message."
 	// CodexDeclinedWords is the notice of a request of Codex's that a chat
@@ -113,7 +118,7 @@ var (
 	// ErrCodexBack is Read's answer for a line too long to read whole and
 	// for a request it cannot answer by any response the program lists: the
 	// session goes back to its terminal.
-	ErrCodexBack error = &words{s: CodexBackWords, code: NoticeDeclined, kind: kindBackToTerminal}
+	ErrCodexBack error = &words{s: CodexBackWords, code: NoticeDeclined, kind: kindBackToTerminal, ended: CodexBackEndedWords}
 	// ErrCodexUnreadable is Read's answer for a line that is not a JSON
 	// object.
 	ErrCodexUnreadable error = &words{s: CodexUnreadableWords, code: "unreadable"}
