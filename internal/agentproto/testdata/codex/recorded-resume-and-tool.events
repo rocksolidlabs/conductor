@@ -1,0 +1,11 @@
+conversation 019a0000-0000-7000-8000-000000000001
+accepted m1
+turn_started
+text msg_000000000000000000000000000000000000000000000001 4 call(s) final=true "plumwick"
+tool_started exec-019a0000-0000-7000-8000-000000000103 parent="" mcp__conductor__guide summary="" input={}
+notice declined "Codex asked for something a chat cannot show here; Conductor declined it."
+tool_ended exec-019a0000-0000-7000-8000-000000000103 error exit=none cut=false output="user rejected MCP tool call"
+text msg_000000000000000000000000000000000000000000000002 13 call(s) final=true "plumwick\n\nThe `guide` call was rejected."
+turn_ended done in=83853 out=90 cost=0.00000000
+--- written
+{"id":0,"result":{"_meta":null,"action":"decline","content":null}}

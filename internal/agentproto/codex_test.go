@@ -32,22 +32,23 @@ func asWritten(p string) (string, error) { return p, nil }
 
 // codexReplay feeds a Codex fixture's lines to a driver's Read, as if the
 // driver had written initialize (id 1), thread/resume (id 2) and the turn's
-// message (id 3, ref m1) on the fixture's thread; answer, when set, is the
+// message (id 3, ref m1) on the fixture's thread; a fixture that holds no
+// resume's answer begins past it, on its thread. answer, when set, is the
 // session's verdict on each approval request, given as it is handed over.
 // It returns what the session was told, what the driver wrote, and how Read
 // ended.
 func codexReplay(t *testing.T, name string, answer func(session.PermissionRequest) session.Verdict) (*recorder, *discard, error) {
 	t.Helper()
-	f, err := os.Open(codexFixture(name))
+	b, err := os.ReadFile(codexFixture(name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
 	w := &discard{}
-	c := NewCodex(w, f, CodexOptions{Resume: CodexResume{Thread: fixtureThread}, Folder: codexFolder})
+	c := NewCodex(w, bytes.NewReader(b), CodexOptions{Resume: CodexResume{Thread: fixtureThread}, Folder: codexFolder})
 	c.resolve = asWritten
-	// The fixtures that begin past the resume are of its thread already.
-	c.thread = fixtureThread
+	if !bytes.Contains(b, []byte(`{"id":2,"result":`)) {
+		c.thread = fixtureThread
+	}
 	for id, call := range map[string]*codexCall{
 		"1": {method: "initialize"}, "2": {method: "thread/resume"}, "3": {method: "turn/start", ref: "m1"},
 	} {
@@ -58,8 +59,11 @@ func codexReplay(t *testing.T, name string, answer func(session.PermissionReques
 	rec := &recorder{}
 	if answer != nil {
 		rec.after = func(e event) {
-			if e.kind == "permission" {
-				if err := c.Reply(context.Background(), e.ref, answer(e.perm)); err != nil {
+			if e.kind != "permission" {
+				return
+			}
+			if v := answer(e.perm); v.Message != "none" {
+				if err := c.Reply(context.Background(), e.ref, v); err != nil {
 					t.Errorf("Reply: %v", err)
 				}
 			}
@@ -74,14 +78,45 @@ func fixtureVerdict(r session.PermissionRequest) session.Verdict {
 	return session.Verdict{Allow: r.Tool == "fileChange"}
 }
 
-// Each hand-built fixture fed to Read gives its expected events and the
-// answers the driver wrote.
+// inOrder is the verdicts of a fixture's requests, in the order they are
+// handed over: what the person answered in the recorded run.
+// "allow" and "deny" answer; "none" leaves the request unanswered.
+func inOrder(answers ...string) func(session.PermissionRequest) session.Verdict {
+	i := 0
+	return func(session.PermissionRequest) session.Verdict {
+		a := "deny"
+		if i < len(answers) {
+			a = answers[i]
+		}
+		i++
+		return session.Verdict{Allow: a == "allow", Message: a}
+	}
+}
+
+// Each fixture fed to Read gives its expected events and the answers the
+// driver wrote: the recorded ones, from a real run of CodexMinVersion, every
+// private field rewritten (README.md), answered as the person did there, and
+// the hand-built ones for what no recording holds. The driver tells the
+// session nothing of work after a turn (no background event).
 func TestCodexFixturesReplay(t *testing.T) {
-	for _, name := range []string{"hand-built-command", "hand-built-file-change", "hand-built-declined-and-interrupt", "hand-built-mcp-and-others", "hand-built-limit"} {
+	for name, answer := range map[string]func(session.PermissionRequest) session.Verdict{
+		"recorded-resume-and-tool":               fixtureVerdict,
+		"recorded-commands":                      inOrder("allow", "deny"),
+		"recorded-file-change":                   inOrder("allow"),
+		"recorded-interrupt-with-a-request-open": inOrder("allow", "none"),
+		"recorded-slash-and-at":                  inOrder("allow"),
+		"recorded-writer-held":                   fixtureVerdict,
+		"recorded-unknown-profile":               fixtureVerdict,
+		"hand-built-mcp-and-others":              fixtureVerdict,
+		"hand-built-limit":                       fixtureVerdict,
+	} {
 		t.Run(name, func(t *testing.T) {
-			rec, w, err := codexReplay(t, name+".jsonl", fixtureVerdict)
+			rec, w, err := codexReplay(t, name+".jsonl", answer)
 			if !errors.Is(err, io.EOF) {
 				t.Fatalf("Read: %v", err)
+			}
+			if n := rec.kinds("background"); len(n) != 0 {
+				t.Fatalf("background told: %+v", n)
 			}
 			got := rec.render() + "--- written\n" + w.String()
 			path := codexFixture(name + ".events")

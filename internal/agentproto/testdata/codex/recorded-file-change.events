@@ -1,0 +1,13 @@
+accepted m1
+turn_started
+text msg_000000000000000000000000000000000000000000000001 11 call(s) final=true "I’ll apply all three changes in one patch.\n"
+tool_started exec-019a0000-0000-7000-8000-000000000102 parent="" fileChange summary="/work/new.txt" input={"changes":[{"diff":"kelp\n","kind":{"type":"add"},"path":"/work/new.txt"},{"diff":"@@ -1,3 +1,3 @@\n one\n-two\n+deux\n three marmelquist\n","kind":{"type":"update"},"path":"/work/notes.txt"},{"diff"…
+permission codex-req-1 call=exec-019a0000-0000-7000-8000-000000000102 fileChange cwd="" input={"changes":[{"diff":"kelp\n","kind":{"type":"add"},"path":"/work/new.txt"},{"diff":"@@ -1,3 +1,3 @@\n one\n-two\n+deux\n three marmelquist\n","kind":{"type":"update"},"path":"/work/notes.txt"},{"diff"…
+tool_ended exec-019a0000-0000-7000-8000-000000000102 ok exit=none cut=false output=""
+file_changed tool=exec-019a0000-0000-7000-8000-000000000102 /work/new.txt create +1 -0 diff="kelp\n"
+file_changed tool=exec-019a0000-0000-7000-8000-000000000102 /work/notes.txt edit +1 -1 diff="@@ -1,3 +1,3 @@\n one\n-two\n+deux\n three marmelquist\n"
+file_changed tool=exec-019a0000-0000-7000-8000-000000000102 /work/old.txt delete +0 -1 diff="stale line\n"
+text msg_000000000000000000000000000000000000000000000002 2 call(s) final=true "done"
+turn_ended done in=304169 out=5167 cost=0.00000000
+--- written
+{"id":3,"result":{"decision":"accept"}}
