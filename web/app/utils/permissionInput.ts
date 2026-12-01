@@ -17,13 +17,13 @@ export function plainWords(plain: string | undefined): string {
       return 'Run a skill?'
     case 'server':
       // A request a tool server passed on: never words read off the tool it claims.
-      return 'A tool server asks.'
+      return "Allow a tool server's request?"
   }
   return 'Use a tool?'
 }
 
-/** The line under Allow for this session (proposed): how far a file change's answer for the session reaches. */
-export const SESSION_GRANT = 'Further changes to these files, whatever they are, while this chat runs. Not carried over to the terminal.'
+/** The line beside Allow for this chat: how far a file change's answer for the rest of the chat reaches. */
+export const SESSION_GRANT = 'Allows any later change to these files, in this chat only.'
 
 /** The rows of a request a tool server passed on, in the order the card draws them: the claimed tool, the message, the arguments. */
 export const SERVER_ROWS = ['tool', 'message', 'arguments'] as const

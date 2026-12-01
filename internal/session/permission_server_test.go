@@ -74,10 +74,10 @@ func TestServerRequestIsNotACall(t *testing.T) {
 		acts := s.Activity()
 		last := acts[len(acts)-1]
 		if i == 0 {
-			if !v.Allow || v.ByPerson || v.ForSession || closed.State != PermissionAllowed || last.Message != "Accepted a request from example-tools." {
+			if !v.Allow || v.ByPerson || v.ForSession || closed.State != PermissionAllowed || last.Message != "Allowed a request from tool server example-tools." {
 				t.Fatalf("allowed: %+v %+v %+v", v, closed, last)
 			}
-		} else if v.Allow || !v.ByPerson || v.Cancel || closed.State != PermissionDenied || last.Message != "Refused a request from example-tools." {
+		} else if v.Allow || !v.ByPerson || v.Cancel || closed.State != PermissionDenied || last.Message != "Denied a request from tool server example-tools." {
 			t.Fatalf("denied: %+v %+v %+v", v, closed, last)
 		}
 		for _, a := range acts {
@@ -217,7 +217,7 @@ func TestServerRequestsHaveAQuota(t *testing.T) {
 		t.Fatalf("%d open, want %d", open, MaxServerRequests)
 	}
 	for i := MaxServerRequests; i < MaxServerRequests+3; i++ {
-		if v := replyTo(t, f, "srv-"+string(rune('a'+i))); v.Allow || v.ByPerson || v.Message != ServerTooManyWords {
+		if v := replyTo(t, f, "srv-"+string(rune('a'+i))); v.Allow || v.ByPerson || v.Message != TooManyRequestsWords {
 			t.Fatalf("past the quota: %+v", v)
 		}
 	}
@@ -269,7 +269,7 @@ func TestAllowSessionOnlyWhereOffered(t *testing.T) {
 	}
 	closed := lastEntry(t, s)
 	acts := s.Activity()
-	if closed.State != PermissionAllowedSession || acts[len(acts)-1].Message != "Allowed for this session: Change a file?" {
+	if closed.State != PermissionAllowedSession || acts[len(acts)-1].Message != "Allowed for this chat: Change a file?" {
 		t.Fatalf("recorded %+v %+v", closed, acts[len(acts)-1])
 	}
 

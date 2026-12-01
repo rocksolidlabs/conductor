@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, switchState, type Refusal, type SwitchFacts } from './switchState'
+import { ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, switchState, type Refusal, type SwitchFacts } from './switchState'
 
 const at = (f: Partial<SwitchFacts>): SwitchFacts => ({
   hasProtocol: true, way: 'terminal', noted: '', why: '', canMove: true, firstReply: true, qualified: true, inTurn: false, moving: false, ...f,
@@ -83,6 +83,13 @@ describe('switchState: which sentence the switch shows', () => {
   it('at rest after a turn, to Chat: pressable, and the line says what the move ends', () => {
     expect(switchState(at({}))).toMatchObject({ pressable: true, line: ENDS_TERMINAL_WORK })
     expect(switchState(at({ way: 'protocol' }))).toMatchObject({ pressable: true, line: '' })
+  })
+  it('a chat at rest: what a move to the terminal ends is the Terminal side\'s tooltip alone, never a line; none during a turn', () => {
+    expect(ENDS_CHAT_WORK).toBe('Moving to the terminal stops what the agent left running in Chat.')
+    expect(switchState(at({ way: 'protocol' }))).toMatchObject({ line: '', restTip: ENDS_CHAT_WORK })
+    expect(switchState(at({ way: 'protocol', inTurn: true })).restTip).toBe('')
+    expect(switchState(at({ way: 'protocol', moving: true })).restTip).toBe('')
+    expect(switchState(at({}))).toMatchObject({ line: ENDS_TERMINAL_WORK, restTip: '' })
   })
 })
 

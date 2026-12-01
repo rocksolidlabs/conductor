@@ -223,11 +223,11 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 func deliveredWords(r *openPermission, allow, allowSession bool) string {
 	switch {
 	case r.kind == PermissionServer && allow:
-		return "Accepted a request from " + r.server + "."
+		return "Allowed a request from tool server " + r.server + "."
 	case r.kind == PermissionServer:
-		return "Refused a request from " + r.server + "."
+		return "Denied a request from tool server " + r.server + "."
 	case allowSession:
-		return "Allowed for this session: " + permissionWords(r.plain)
+		return "Allowed for this chat: " + permissionWords(r.plain)
 	}
 	return "Denied: " + permissionWords(r.plain)
 }

@@ -543,6 +543,7 @@ func TestCodexTerminalTakesItsConversationUpBare(t *testing.T) {
 func TestCodexChatPassesOnAToolServersRequest(t *testing.T) {
 	c, kept := newCodexChatEnv(t, nil, nil)
 	l := c.launchCodex(t)
+	srv := c.srv
 	if err := c.enter(t, l); err != nil {
 		t.Fatal(err)
 	}
@@ -590,6 +591,10 @@ func TestCodexChatPassesOnAToolServersRequest(t *testing.T) {
 			}
 			if att := l.Info().Attention; att.Message != session.ServerAsksWords {
 				t.Fatalf("the attention %+v", att)
+			}
+			// Needs you says what it is: no call.
+			if it, ok := srv.newInboxRead(context.Background()).questionItem(l.Info()); !ok || !strings.Contains(it.Brief, "; it passes on a tool server's request: "+PermissionInChatWords) {
+				t.Fatalf("the inbox's item %+v (%v)", it, ok)
 			}
 		} else if !r.OffersSession || r.Tool != "fileChange" {
 			t.Fatalf("the change's entry %+v", r)

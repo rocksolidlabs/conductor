@@ -12,6 +12,8 @@ export const AFTER_FIRST_REPLY = "Moves to Chat after the agent's first reply."
 export const MOVING = 'The session is moving; try again in a moment.'
 /** A move to Chat at rest ends what the agent left running in its terminal (the move's notice says it was ended). */
 export const ENDS_TERMINAL_WORK = 'Moving to Chat stops what the agent left running in its terminal.'
+/** A move to the terminal at rest ends the chat's process and what the agent left running in it: the Terminal side's tooltip. */
+export const ENDS_CHAT_WORK = 'Moving to the terminal stops what the agent left running in Chat.'
 /** A member of a crew whose members run in their terminals (UX3 R13): its Chat side is drawn dimmed, and says this on hover, on focus and at a press. */
 export const MEMBER_TERMINAL = "This crew's members run in their terminals."
 /** A member of a crew whose members run as Chat, in its chat (UX3 R13b): its Terminal side is drawn dimmed, and says this. */
@@ -63,6 +65,8 @@ export interface SwitchState {
    * tooltip says this, and a press of it shows it for a moment as the line, sending nothing.
    */
   held: string
+  /** What a press of the other side at rest ends, said as that side's tooltip alone (never a line), '' for none. */
+  restTip: string
 }
 
 /** The words of a move to `to` pressed during a turn. */
@@ -80,9 +84,9 @@ export function notedWords(to: SessionWay, firstReply: boolean): string {
 
 /** The switch's state from its facts. */
 export function switchState(f: SwitchFacts): SwitchState {
-  const off: SwitchState = { shown: false, selected: f.way, pressable: false, line: '', noted: '', held: '' }
+  const off: SwitchState = { shown: false, selected: f.way, pressable: false, line: '', noted: '', held: '', restTip: '' }
   if (!f.hasProtocol) return off
-  const s: SwitchState = { shown: true, selected: f.way, pressable: f.canMove && !f.moving, line: '', noted: f.noted, held: '' }
+  const s: SwitchState = { shown: true, selected: f.way, pressable: f.canMove && !f.moving, line: '', noted: f.noted, held: '', restTip: '' }
   if (!f.canMove) return { ...s, noted: '' }
   // A crew's member: both sides drawn as on any agent, the other dimmed with why; no line stands, and no press is sent.
   if (f.member) return { ...s, pressable: false, noted: '', held: f.way !== 'terminal' ? MEMBER_CHAT : f.memberChat ? MEMBER_IN_TERMINAL : MEMBER_TERMINAL }
@@ -97,6 +101,8 @@ export function switchState(f: SwitchFacts): SwitchState {
   // During a turn nothing is said until a move is pressed (its `way` message says it is noted, with its sentence); at rest, what a
   // move to Chat ends.
   else if (other === 'protocol' && !f.inTurn) s.line = ENDS_TERMINAL_WORK
+  // A chat at rest: what a move to the terminal ends, on the Terminal side alone.
+  else if (other === 'terminal' && !f.inTurn) s.restTip = ENDS_CHAT_WORK
   if (other === 'protocol' && (!f.firstReply || !f.qualified) && !f.noted) s.pressable = false
   return s
 }

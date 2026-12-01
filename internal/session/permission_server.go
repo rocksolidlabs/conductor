@@ -17,23 +17,23 @@ import (
 // (MaxServerRequests), and the operator alone answers it, by the same
 // check.
 
-// The words of a request a tool server passes on (proposed, for the design
-// review): the question's, a close's, and a refusal's before it is shown.
-// None rests on what the server claims.
+// The words of a request a tool server passes on: the question's, a
+// close's, and a refusal's before it is shown. None rests on what the
+// server claims. One refused for the bound of requests open says
+// TooManyRequestsWords, as a call's does.
 const (
 	// ServerAsksWords are its question's words (its attention, its kept
 	// result).
-	ServerAsksWords = "A tool server asks."
+	ServerAsksWords = "Allow a tool server's request?"
 	// ServerTurnEndedWords close one whose turn ended unanswered.
 	ServerTurnEndedWords = "The turn ended before this request was answered."
 	// ServerWithdrawnWords close one the program took back.
 	ServerWithdrawnWords = "Withdrawn before it was answered."
 	// ServerNotShownWords refuse one Conductor cannot show whole.
-	ServerNotShownWords = "Conductor cannot show this request whole."
-	// ServerTooManyWords refuse one past the bounds of the requests open.
-	ServerTooManyWords = "Too many requests are waiting; this one was refused."
-	// ServerNotNowWords refuse one while the session takes none.
-	ServerNotNowWords = "The session was not taking requests."
+	ServerNotShownWords = "Conductor cannot show its request whole; it was denied."
+	// ServerNotNowWords refuse one while the chat takes none (starting,
+	// restarting or moving).
+	ServerNotNowWords = "The chat was not ready; this one was denied."
 )
 
 // plainServer is the plain words' kind of a request a tool server passes
@@ -82,7 +82,7 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 	case len(r.Input) > MaxTranscriptPart || !clean || !serverObject(canon, r):
 		why = ServerNotShownWords
 	case p.requests+p.inStreamLocked() >= MaxPendingPermissions || servers >= MaxServerRequests:
-		why = ServerTooManyWords
+		why = TooManyRequestsWords
 	}
 	if why != "" {
 		entry.State, entry.Why = PermissionDenied, why

@@ -74,23 +74,22 @@ const (
 )
 
 // The words of the Codex driver's answers (the plan's design 13, for Codex).
-// Those marked proposed are settled by the design review before they ship.
 const (
 	CodexNotQualifiedWords = "This version of Codex can only run in its terminal."
 	CodexNotStartedWords   = "Codex did not start a chat."
 	CodexNotSignedInWords  = "Codex is not signed in; sign in from its terminal."
 	CodexUnreadableWords   = "Codex sent something Conductor cannot read; the session ended."
-	// CodexAutoReviewerWords (proposed) refuse a conversation whose
+	// CodexAutoReviewerWords refuse a conversation whose
 	// approvals go to Codex's automatic reviewer.
 	CodexAutoReviewerWords = "Codex did not start a chat: this conversation's approvals go to an automatic reviewer."
-	// CodexNeverAsksWords (proposed) refuse a conversation that never asks,
-	// in a session not launched with yolo.
-	CodexNeverAsksWords = "Codex did not start a chat: this conversation never asks."
-	// CodexBackWords (proposed) end a chat whose request the driver cannot
-	// read whole or answer, a line past the bound among them: the session
-	// goes back to its terminal, where the person continues.
-	CodexBackWords = "Codex sent something a chat cannot read or answer; the session went back to its terminal. Continue there."
-	// CodexBackEndedWords (proposed) are the same end's where the session
+	// CodexNeverAsksWords refuse a conversation that never asks, in a
+	// session not launched with yolo.
+	CodexNeverAsksWords = "Codex did not start a chat: this conversation is set to never ask."
+	// CodexBackWords end a chat whose request the driver cannot read whole
+	// or answer, a line past the bound among them: the session goes back to
+	// its terminal, where the person continues (the activity says the move).
+	CodexBackWords = "Codex sent something a chat cannot read or answer; continue in its terminal."
+	// CodexBackEndedWords are the same end's where the session
 	// cannot go back to its terminal (it did not come into its chat by a
 	// move, or something else is under way): it ends.
 	CodexBackEndedWords = "Codex sent something a chat cannot read or answer; the session ended. Resume it to continue in its terminal."
@@ -99,9 +98,10 @@ const (
 	// CodexDeclinedWords is the notice of a request of Codex's that a chat
 	// does not put to a person: declined.
 	CodexDeclinedWords = "Codex asked for something a chat cannot show here; Conductor declined it."
-	// CodexStoppedWords (proposed) is the notice of a request a chat cannot
-	// answer and the program offers no refusal of: the turn was stopped.
-	CodexStoppedWords = "Codex asked for something a chat cannot answer; the turn was stopped. Continue in the terminal."
+	// CodexStoppedWords is the notice of a request a chat cannot answer
+	// and the program offers no refusal of: the turn was stopped (its own
+	// line says so).
+	CodexStoppedWords = "Codex asked for something a chat cannot answer. Continue in the terminal."
 	// NoticeAgentError is the code of an error the agent reported, and
 	// NoticeNotTaken and NoticeDeclined the codes of the two above.
 	NoticeAgentError = "agent_error"

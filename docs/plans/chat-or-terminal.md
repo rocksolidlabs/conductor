@@ -3712,8 +3712,9 @@ false and no built-in names `codex-app-server` until the look below.
   program registered it, and its message, claimed tool and claimed
   arguments in one canonical object, which the session keeps, the page
   draws and both hash. It is bound to no call, the deny list and the skill
-  rule judge nothing of it, its words rest on none of its claims ("A tool
-  server asks."; the card "<server> asks", its claims under "It says:",
+  rule judge nothing of it, its words rest on none of its claims ("Allow a
+  tool server's request?"; the card "Tool server <server> asks", the name
+  in the code font, its claims under "It says:",
   which, once the request is answered, opens what was shown from the kept
   input, after a reload too),
   at most 4 are open at once, and the driver holds at most 64 (those whose
@@ -3738,7 +3739,8 @@ false and no built-in names `codex-app-server` until the look below.
   a notice: a Codex chat never accepts a tool's own question (a form with a
   field, a link to open, one without the mark). A file change's request offers an
   answer for the rest of the chat's child's session (`offersSession`,
-  `allow_session`): checked against the request as the answer is matched
+  `allow_session`, the card's Allow for this chat, the program's
+  `acceptForSession`): checked against the request as the answer is matched
   and as it is handed, written `acceptForSession`, and recorded
   `allowedSession` only once written; a command's does not offer it. The program's own question to a person
   (`item/tool/requestUserInput`) and its request for more permissions

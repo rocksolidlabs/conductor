@@ -121,9 +121,11 @@ const (
 	TooManyQueuedWords  = "Too many messages are waiting."
 	PermissionCardWords = "Answer this request with its own buttons."
 	NoExpandWords       = "Not sent: here a message goes to the agent as plain text. Send it again, or use Terminal for a command."
-	// OperatorOnlyWords (proposed, for the design review) refuse a line on
-	// a chat whose driver takes the operator's own lines alone.
-	OperatorOnlyWords = "Not sent: a Codex chat takes the operator's own lines only."
+	// OperatorOnlyWords refuse a line on a chat whose driver takes the
+	// operator's own lines alone (OperatorOnlyLine without "Not sent: ").
+	OperatorOnlyWords = "Not sent: " + OperatorOnlyLine
+	// OperatorOnlyLine says who can message such a chat.
+	OperatorOnlyLine = "only the person who runs this server, signed in to it directly, can message a Codex chat."
 
 	// What a permission request's entry says once it is no longer open,
 	// and what the agent is told with a deny.

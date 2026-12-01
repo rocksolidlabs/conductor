@@ -106,7 +106,7 @@ test('a Codex session runs as a chat: its box says what a / may do, a message is
   }
 })
 
-test("a Codex chat's request a tool server passes on is the operator's to allow or refuse, and a file change can be allowed for the session", async ({ browser }) => {
+test("a Codex chat's request a tool server passes on is the operator's to allow or refuse, and a file change can be allowed for the chat", async ({ browser }) => {
   test.fixme(!CODEX_MOVES, "Codex's move between ways waits for its by-hand observation (row 10)")
   const s = await launch('e2e codex server request')
   const page = await dayPage(browser, { server: own.started })
@@ -125,7 +125,7 @@ test("a Codex chat's request a tool server passes on is the operator's to allow 
       await say(page, 'ask server')
       budget(4 * STEP_MS + 3 * LONG_MS)
       await expect(open).toBeVisible({ timeout: LONG_MS })
-      await expect(open.locator('[data-permission-server]')).toHaveText('stub-tools asks')
+      await expect(open.locator('[data-permission-server]')).toHaveText('Tool server stub-tools asks')
       await expect(open.locator('[data-permission-claims]')).toHaveText('It says:')
       await expect(open.locator('[data-permission-whole]')).toContainText('lookup')
       await expect(open.locator('[data-permission-whole]')).toContainText('kelp')
@@ -134,7 +134,7 @@ test("a Codex chat's request a tool server passes on is the operator's to allow 
       await open.locator(choice === 'allow' ? '[data-permission-allow]' : '[data-permission-deny]').click()
       await expect.poll(() => readStub(own, thread, file).trim().endsWith(line), { timeout: LONG_MS }).toBe(true)
       const closed = chat.locator('[data-permission-question]').last()
-      await expect(closed.locator('[data-permission-end]')).toHaveText(choice === 'allow' ? /^Accepted by / : /^Refused by /, { timeout: LONG_MS })
+      await expect(closed.locator('[data-permission-end]')).toHaveText(choice === 'allow' ? /^Allowed by / : /^Denied by /, { timeout: LONG_MS })
     }
 
     // Answered, then the page loaded again: the request's own "It says:" opens what was shown, read from the kept input.
@@ -147,7 +147,7 @@ test("a Codex chat's request a tool server passes on is the operator's to allow 
     await expect(answered.locator('[data-permission-whole]')).toContainText('lookup', { timeout: LONG_MS })
     await expect(answered.locator('[data-permission-whole]')).toContainText('kelp')
 
-    // A file change: Allow for this session, held to Allow once's checks, reaches the program as acceptForSession.
+    // A file change: Allow for this chat, held to Allow once's checks, reaches the program as acceptForSession.
     await say(page, 'ask edit')
     budget(3 * STEP_MS + 2 * LONG_MS)
     await expect(open).toBeVisible({ timeout: LONG_MS })

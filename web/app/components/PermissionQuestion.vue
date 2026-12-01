@@ -17,10 +17,11 @@ import { permissionEnd, type ReadPart } from '~/utils/transcript'
  * answer carries that digest and the call, so it binds to exactly what was shown. While it waits it looks like nothing to press, and
  * one line says what it waits for. Anyone but the operator sees the question and who answers it, never a button. An answered
  * question reads its input only when its line is opened; until then its line is read out of its summary, never drawn as raw JSON.
- * A request a tool server passed on (`permissionKind` `server`) names no call: its card says who the program registered (`<server> asks`)
+ * A request a tool server passed on (`permissionKind` `server`) names no call: its card says who the program registered (`Tool server
+ * <server> asks`, the name in the code font; `A tool server asks` where the entry keeps none)
  * and, under a line that marks them as the server's own words, the tool it claims, its message and its arguments, drawn whole from its
  * one input object as soon as it is read; Allow once and Deny, no message to the agent. Where the request offers an answer for the
- * session (`offersSession`), Allow for this session is held to exactly what Allow once is held to, the same digest computed here.
+ * session (`offersSession`), Allow for this chat is held to exactly what Allow once is held to, the same digest computed here.
  * Once answered, its "It says:" line opens what was shown, read from the kept input: the tool, the message and the arguments whole,
  * under that same line, whatever its summary holds.
  */
@@ -46,6 +47,9 @@ const props = withDefaults(
 const open = computed(() => props.entry.state === 'open')
 /** A request a tool server passed on: no call, the server's claims. */
 const serverKind = computed(() => props.entry.permissionKind === 'server')
+/** What the card says of an input it cannot show exactly, and of one holding characters not shown as typed: a server's is no call. */
+const inexactWords = computed(() => (serverKind.value ? 'Conductor cannot show this request exactly.' : 'Conductor cannot show this call exactly.'))
+const hiddenWords = computed(() => (serverKind.value ? 'This request holds characters that are not shown as typed.' : 'This call holds characters that are not shown as typed.'))
 /** The request offers an answer for the rest of the chat's session, and lists it among its choices. */
 const offersSession = computed(() => !!props.entry.offersSession && (props.entry.choices ?? []).includes('allow_session'))
 const input = ref<ShownInput | null>(null)
@@ -66,7 +70,7 @@ function load(): Promise<void> {
       const shown = shownInput(props.entry, part.bytes)
       input.value = part.cut || part.total !== props.entry.inputBytes ? { ...shown, exact: false } : shown
     } catch (e) {
-      readError.value = e instanceof ReplyError && e.code === 'transcript_gone' ? 'That part of the chat is no longer kept.' : 'Conductor cannot show this call exactly.'
+      readError.value = e instanceof ReplyError && e.code === 'transcript_gone' ? 'That part of the chat is no longer kept.' : inexactWords.value
     } finally {
       reading = null
     }
@@ -224,7 +228,8 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
     <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       <span v-if="open" class="size-2 flex-none rounded-full bg-warning" aria-hidden="true" />
       <!-- A server's request: who the program registered, as fact. Its tool is the server's claim, drawn below with its words. -->
-      <h3 v-if="serverKind" class="min-w-0 break-all [overflow-wrap:anywhere] text-sm font-semibold text-highlighted" data-permission-words data-permission-server><MarkedText :pieces="serverName.pieces" /> asks</h3>
+      <h3 v-if="serverKind && serverName.pieces.length" class="min-w-0 text-sm font-semibold text-highlighted" data-permission-words data-permission-server>Tool server <code class="break-all [overflow-wrap:anywhere] font-mono font-medium"><MarkedText :pieces="serverName.pieces" /></code> asks</h3>
+      <h3 v-else-if="serverKind" class="text-sm font-semibold text-highlighted" data-permission-words data-permission-server>A tool server asks</h3>
       <h3 v-else class="text-sm font-semibold text-highlighted" data-permission-words>{{ plainWords(entry.plain) }}</h3>
       <!-- The tool that runs it, always: the digest binds it, so it is read before Allow once. -->
       <code v-if="!serverKind" class="min-w-0 break-all [overflow-wrap:anywhere] font-mono text-xs text-muted" data-permission-tool><MarkedText :pieces="tool.pieces" /></code>
@@ -271,9 +276,9 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
     <span ref="inputEnd" class="-mt-2.5 block h-px" aria-hidden="true" data-permission-input-end />
 
     <p v-if="entry.plain === 'skill' && open" class="text-xs text-default" data-permission-skill-grant>{{ SKILL_GRANT }}</p>
-    <p v-if="hidden" class="text-xs font-medium text-default" data-permission-hidden>This call holds characters that are not shown as typed.</p>
+    <p v-if="hidden" class="text-xs font-medium text-default" data-permission-hidden>{{ hiddenWords }}</p>
     <p v-if="readError && (open || opened)" class="text-xs text-muted" data-permission-unread>{{ readError }}</p>
-    <p v-else-if="input && !input.exact && open" class="text-xs text-muted" data-permission-inexact>Conductor cannot show this call exactly.</p>
+    <p v-else-if="input && !input.exact && open" class="text-xs text-muted" data-permission-inexact>{{ inexactWords }}</p>
 
     <template v-if="open">
       <template v-if="canAnswer">
@@ -283,7 +288,7 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
           <!-- Waiting, Allow once has the neutral look of a control that cannot be pressed, never the action's colour dimmed. -->
           <UButton :label="serverKind ? 'Allow' : 'Allow once'" size="sm" :color="allowable ? 'warning' : 'neutral'" :variant="allowable ? 'solid' : 'outline'" :disabled="!allowable" :loading="sending" :data-permission-waiting="!allowable || undefined" data-permission-allow @click="send('allow_once')" />
           <!-- Held to exactly what Allow once is held to. -->
-          <UButton v-if="offersSession" label="Allow for this session" size="sm" color="neutral" variant="outline" :disabled="!allowable" :data-permission-waiting="!allowable || undefined" data-permission-allow-session @click="send('allow_session')" />
+          <UButton v-if="offersSession" label="Allow for this chat" size="sm" color="neutral" variant="outline" :disabled="!allowable" :data-permission-waiting="!allowable || undefined" data-permission-allow-session @click="send('allow_session')" />
           <UButton label="Deny" size="sm" color="neutral" variant="outline" :disabled="sending || tooLong" data-permission-deny @click="send('deny')" />
         </div>
         <p v-if="offersSession" class="text-xs text-muted" data-permission-session-grant>{{ SESSION_GRANT }}</p>

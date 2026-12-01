@@ -9706,8 +9706,9 @@ welcome and `way` message say `expand`. A chat of Codex
 alone: every other line (a link's viewer's, a viewer's through a host or
 a switchyard, a quiet connection's, one on a crew member's chat, one
 relayed for its author, a run's and every line Conductor writes itself,
-the API's input route's among them) is refused `not_sent` (`Not sent: a
-Codex chat takes the operator's own lines only.`), nothing queued or
+the API's input route's among them) is refused `not_sent` (`Not sent: only
+the person who runs this server, signed in to it directly, can message a
+Codex chat.`), nothing queued or
 written.
 
 A prompt entry says who sent it: `by` `person` (a line a person sent on
@@ -9892,7 +9893,7 @@ them, `arguments` (the arguments the server claims, an object, whole: never
 `{}` or `null` in their place), which the page draws and hashes as it hashes
 any input. Past a bound it is refused, never cut. It is not bound to a
 call, the deny list and the skill rule judge nothing of it, and its
-`plain` is `server` (`A tool server asks.`), never words read off the tool
+`plain` is `server` (`Allow a tool server's request?`), never words read off the tool
 it claims. At most 4 such requests are open at once (fewer than the 8 of
 every request, so that calls' requests keep places); one more, one past a
 bound, one that arrives while the session takes none, and one whose sort
@@ -9900,8 +9901,8 @@ does not fit its fields (a call with a server, a server's with a call) is
 denied, its program told no. It is withdrawn `The turn ended before this
 request was answered.` by its turn's end, `The turn was stopped.` by an
 interrupt, `Withdrawn before it was answered.` when the program takes it
-back; the activity says `Accepted a request from <server>.` or `Refused a
-request from <server>.` once the answer was written. Codex's driver
+back; the activity says `Allowed a request from tool server <server>.` or
+`Denied a request from tool server <server>.` once the answer was written. Codex's driver
 writes the program `accept` for Allow, `cancel` with the reason `user`
 for the operator's Deny, and `cancel` with no reason for every refusal
 the session makes.
@@ -9912,7 +9913,7 @@ the chat's child's session: its entry says `offersSession: true` and its
 is taken only for such a request, checked as the answer is matched and
 again as it is handed over; the driver writes `acceptForSession`, and the
 entry is `allowedSession` only once that was written (`withdrawn` if it was
-not), the activity saying `Allowed for this session: Change a file?` once
+not), the activity saying `Allowed for this chat: Change a file?` once
 it was. A page that knows no `allowedSession` shows the request closed with
 no line of how. Nothing else offers it.
 

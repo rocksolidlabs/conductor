@@ -207,8 +207,8 @@ var permissionAsks = map[string]string{
 	"Change a file?": "asks to change a file",
 	"Read a file?":   "asks to read a file",
 	"Use a tool?":    "asks to use a tool",
-	// A request its program passes on from a tool server (proposed words).
-	"A tool server asks.": "passes on a tool server's request",
+	// A request its program passes on from a tool server.
+	"Allow a tool server's request?": "passes on a tool server's request",
 }
 
 // notePermission says in the run's log that member m's chat asks a

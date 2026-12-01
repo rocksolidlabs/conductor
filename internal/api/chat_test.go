@@ -658,7 +658,7 @@ func TestARefusedServerRequestIsOutput(t *testing.T) {
 	p.Permission(ask("srv-past", said))
 	entriesWhen(t, l, "the request refused past the quota", func(es []session.TranscriptEntry) bool {
 		return hasEntry(es, func(e session.TranscriptEntry) bool {
-			return e.Kind == session.EntryPermission && e.State == session.PermissionDenied && e.Why == session.ServerTooManyWords && e.Message == said
+			return e.Kind == session.EntryPermission && e.State == session.PermissionDenied && e.Why == session.TooManyRequestsWords && e.Message == said
 		})
 	})
 	phrase := said[50:250]
@@ -725,7 +725,7 @@ func TestAServerRequestsLinesAreOutputAsShown(t *testing.T) {
 		return hasEntry(es, func(e session.TranscriptEntry) bool {
 			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Message == taken
 		}) && hasEntry(es, func(e session.TranscriptEntry) bool {
-			return e.Kind == session.EntryPermission && e.State == session.PermissionDenied && e.Why == session.ServerTooManyWords && e.Message == refused
+			return e.Kind == session.EntryPermission && e.State == session.PermissionDenied && e.Why == session.TooManyRequestsWords && e.Message == refused
 		})
 	})
 	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(ctx) })

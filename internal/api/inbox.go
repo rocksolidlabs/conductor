@@ -521,7 +521,12 @@ func (rd *inboxRead) questionItem(info session.Info) (*inboxItem, bool) {
 		// A chat's permission request: the operator answers it in the
 		// chat, with its own buttons, bound to its call (design 7); no
 		// action here answers it.
-		it.Brief = fitText(brief+"; it asks permission for a call: "+PermissionInChatWords, 2<<10)
+		asks := "; it asks permission for a call: "
+		if a.Message == session.ServerAsksWords {
+			// A request a tool server passed on names no call.
+			asks = "; it passes on a tool server's request: "
+		}
+		it.Brief = fitText(brief+asks+PermissionInChatWords, 2<<10)
 		it.Blocking.Words = fitText(agent+" does nothing until it is answered. "+PermissionInChatWords, 500)
 	case a.Decision != "":
 		// The decision's card answers it: no choice, no line.

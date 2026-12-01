@@ -496,16 +496,15 @@ export const INLINE_DIFF_LINES = 40
 
 /** What a permission question says once it is no longer open: who answered, or why it ended (the entry's fixed words). */
 export function permissionEnd(e: Pick<TranscriptEntry, 'state' | 'byName' | 'why'> & Partial<Pick<TranscriptEntry, 'permissionKind'>>): string {
-  // A request a tool server passed on names no call: it was accepted or refused, never "allowed once".
+  // A request a tool server passed on names no call: it was allowed, never "allowed once".
   const server = e.permissionKind === 'server'
   switch (e.state) {
     case 'allowed':
-      if (server) return e.byName ? `Accepted by ${e.byName}.` : 'Accepted.'
+      if (server) return e.byName ? `Allowed by ${e.byName}.` : 'Allowed.'
       return e.byName ? `Allowed once by ${e.byName}.` : 'Allowed once.'
     case 'allowedSession':
-      return e.byName ? `Allowed for this session by ${e.byName}.` : 'Allowed for this session.'
+      return e.byName ? `Allowed for this chat by ${e.byName}.` : 'Allowed for this chat.'
     case 'denied':
-      if (server) return e.why || (e.byName ? `Refused by ${e.byName}.` : 'Refused.')
       return e.why || (e.byName ? `Denied by ${e.byName}.` : 'Denied.')
     case 'withdrawn':
       return e.why || 'The request was lost.'

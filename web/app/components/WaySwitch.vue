@@ -6,7 +6,8 @@ import { ENDS_TERMINAL_WORK, pressFor, switchState, type SwitchFacts } from '~/u
  * The header's switch, Terminal | Chat (docs/plans/chat-or-terminal.md, design 11): the side the session runs is selected, the
  * other moves it (`move`, the page's call of POST /api/sessions/{id}/way), at once when the turn has ended, else at its end, with
  * one line saying which (`line` false: the page draws the line where it has room, from the same state). What a move to Chat at
- * rest ends is said on the Chat side itself, as its tooltip, before it is pressed. A link's viewer sees a label of the way, with no
+ * rest ends is said on the Chat side itself, as its tooltip, before it is pressed; what a move to the terminal at rest ends, on the
+ * Terminal side's. A link's viewer sees a label of the way, with no
  * action. A side that cannot be taken for a reason the person should know (a crew's member runs in its terminal: `held`) is drawn
  * dimmed and stays focusable (aria-disabled): its tooltip says why, and a press of it sends nothing and asks the page to show the
  * same words for a moment (`held`).
@@ -22,9 +23,10 @@ const sides: Array<{ way: SessionWay; label: string }> = [
 const atRest = computed(() => state.value.line === ENDS_TERMINAL_WORK)
 /** The other side, held: it cannot be taken, and says why. */
 const heldSide = (way: SessionWay) => way !== state.value.selected && !!state.value.held
-/** A side's tooltip: why it is held, else what a move to Chat at rest ends. */
+/** A side's tooltip: why it is held, else what a move at rest to it ends (to Chat, or to the terminal). */
 function tip(way: SessionWay): string | undefined {
   if (heldSide(way)) return state.value.held
+  if (way === 'terminal' && way !== state.value.selected && state.value.restTip && pressFor(state.value, way)) return state.value.restTip
   return way === 'protocol' && atRest.value ? ENDS_TERMINAL_WORK : undefined
 }
 function press(way: SessionWay) {

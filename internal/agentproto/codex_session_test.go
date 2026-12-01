@@ -312,7 +312,7 @@ func TestCodexBackThatCannotMoveSaysTheSessionEnded(t *testing.T) {
 	case <-time.After(time.Until(testDeadline(t))):
 		t.Fatal("the session did not end")
 	}
-	if !strings.Contains(CodexBackWords, "went back to its terminal") || !strings.Contains(CodexBackWords, "Continue there") || !strings.Contains(CodexBackEndedWords, "continue in its terminal") {
+	if !strings.Contains(CodexBackWords, "continue in its terminal") || !strings.Contains(CodexBackEndedWords, "the session ended") || !strings.Contains(CodexBackEndedWords, "continue in its terminal") {
 		t.Fatalf("the words %q %q", CodexBackWords, CodexBackEndedWords)
 	}
 }
