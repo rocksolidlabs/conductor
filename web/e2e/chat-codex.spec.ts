@@ -187,6 +187,11 @@ test("a Codex chat's request a tool server passes on is the operator's to allow 
     await expect(open.locator('[data-permission-buttons] button')).toHaveText(['Allow once', 'Deny'])
     await expect(open.locator('[data-permission-session-row] [data-permission-allow-session]')).toHaveText('Allow for this chat')
     await expect(open.locator('[data-permission-message]')).toHaveCount(0)
+    // Read from its first row to its end, as a person does where the chat was not at its end as the card came (the answered card
+    // above was opened): then Allow for this chat is offered.
+    await open.locator('[data-permission-input-start]').scrollIntoViewIfNeeded()
+    await open.locator('[data-permission-input-end]').scrollIntoViewIfNeeded()
+    await expect(open.locator('[data-permission-allow-session]')).toBeEnabled({ timeout: STEP_MS })
     await open.locator('[data-permission-allow-session]').click()
     await expect.poll(() => readStub(own, thread, 'allowed').trim().endsWith(' acceptForSession'), { timeout: LONG_MS }).toBe(true)
     await expect(chat.locator('[data-permission-question]').last()).toHaveAttribute('data-permission-state', 'allowedSession', { timeout: LONG_MS })
