@@ -189,7 +189,9 @@ func (s *Server) chatStartWith(local *session.Local, argvFor func(l *chatLaunch,
 			return nil, nil, fmt.Errorf("%w (its Runtime did not start it)", agentproto.NotStartedFor(name))
 		}
 		if name == agentproto.CodexAppServer {
-			return session.PipesChild(pipes), agentproto.NewCodex(pipes.Stdin(), pipes.Stdout(), agentproto.CodexOptions{Resume: resume, InitWait: initWait}), nil
+			// The resume's answer must name the session's folder, and a
+			// conversation that never asks is taken by a yolo launch alone.
+			return session.PipesChild(pipes), agentproto.NewCodex(pipes.Stdin(), pipes.Stdout(), agentproto.CodexOptions{Resume: resume, Folder: l.folder.Path(), Yolo: l.yolo, InitWait: initWait}), nil
 		}
 		if name == agentproto.ACPv1 {
 			// The terminal's session taken up through the protocol, in the

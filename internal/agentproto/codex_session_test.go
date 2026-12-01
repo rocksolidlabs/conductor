@@ -109,15 +109,16 @@ func stepOf(es []session.TranscriptEntry, ref string) session.TranscriptEntry {
 // file change's approval are each the session's question bound to their
 // item: the request's call is the item's id, its tool the name the item was
 // announced under, its digest the announced step's; the operator's answer
-// reaches the server for that request's id. A command's approval that names
-// a folder other than its item's, and a file change's that asks for a root
-// to write under, are bound to no call and denied, the server told decline.
+// reaches the server for that request's own id. A request that names a
+// folder other than its item's, a root to write under, or an item never
+// announced is refused by the driver at once and never reaches the session.
 func TestCodexApprovalsAreTheSessionsQuestionBoundToTheirItem(t *testing.T) {
 	s, srv := codexSession(t)
-	srv.write(`{"method":"item/started","params":{"threadId":"` + fixtureThread + `","turnId":"turn-test-1","item":{"type":"commandExecution","id":"call-1","command":"make test","cwd":"/work","status":"inProgress","commandActions":[]}}}`)
-	srv.write(`{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"` + fixtureThread + `","turnId":"turn-test-1","itemId":"call-1","command":"make test","cwd":"/work","startedAtMs":1}}`)
-	srv.write(`{"method":"item/started","params":{"threadId":"` + fixtureThread + `","turnId":"turn-test-1","item":{"type":"fileChange","id":"call-2","changes":[{"path":"a.txt","kind":{"type":"update","move_path":null},"diff":"-a\n+b\n"}],"status":"inProgress"}}}`)
-	srv.write(`{"id":8,"method":"item/fileChange/requestApproval","params":{"threadId":"` + fixtureThread + `","turnId":"turn-test-1","itemId":"call-2","startedAtMs":1}}`)
+	turn := "turn-test-1"
+	itemEvent(srv, "started", turn, cmdItem("call-1", "make test"))
+	srv.write(cmdApproval(`7`, turn, "call-1", "make test", declineDecisions, ""))
+	itemEvent(srv, "started", turn, changeItem("call-2"))
+	srv.write(changeApproval(`8`, turn, "call-2", ""))
 	es := entriesNow(t, s, "both requests", func(es []session.TranscriptEntry) bool {
 		_, a := requestOf(es, "codex-req-1")
 		_, b := requestOf(es, "codex-req-2")
@@ -156,19 +157,21 @@ func TestCodexApprovalsAreTheSessionsQuestionBoundToTheirItem(t *testing.T) {
 		t.Fatalf("the file change's answer %s", got)
 	}
 
-	// What its item did not show is bound to no call.
-	srv.write(`{"method":"item/started","params":{"threadId":"` + fixtureThread + `","turnId":"turn-test-1","item":{"type":"commandExecution","id":"call-3","command":"ls","cwd":"/work","status":"inProgress","commandActions":[]}}}`)
-	srv.write(`{"id":9,"method":"item/commandExecution/requestApproval","params":{"threadId":"` + fixtureThread + `","turnId":"turn-test-1","itemId":"call-3","cwd":"/","startedAtMs":1}}`)
-	srv.write(`{"method":"item/started","params":{"threadId":"` + fixtureThread + `","turnId":"turn-test-1","item":{"type":"fileChange","id":"call-4","changes":[{"path":"b.txt","kind":{"type":"add"},"diff":"x\n"}],"status":"inProgress"}}}`)
-	srv.write(`{"id":10,"method":"item/fileChange/requestApproval","params":{"threadId":"` + fixtureThread + `","turnId":"turn-test-1","itemId":"call-4","grantRoot":"/","startedAtMs":1}}`)
-	srv.write(`{"id":11,"method":"item/commandExecution/requestApproval","params":{"threadId":"` + fixtureThread + `","turnId":"turn-test-1","itemId":"call-never","command":"ls","cwd":"/work","startedAtMs":1}}`)
-	for id, ref := range map[string]string{"9": "codex-req-3", "10": "codex-req-4", "11": "codex-req-5"} {
+	// What its item did not show is refused at once.
+	itemEvent(srv, "started", turn, cmdItem("call-3", "ls"))
+	srv.write(strings.Replace(cmdApproval(`9`, turn, "call-3", "ls", declineDecisions, ""), `"cwd":"/work"`, `"cwd":"/"`, 1))
+	itemEvent(srv, "started", turn, changeItem("call-4"))
+	srv.write(changeApproval(`10`, turn, "call-4", `,"grantRoot":"/"`))
+	srv.write(cmdApproval(`11`, turn, "call-never", "ls", declineDecisions, ""))
+	for _, id := range []string{"9", "10", "11"} {
 		if got := srv.await(`"id":` + id + `,`); got != `{"id":`+id+`,"result":{"decision":"decline"}}` {
 			t.Fatalf("request %s's answer %s", id, got)
 		}
-		es := entriesNow(t, s, ref, func(es []session.TranscriptEntry) bool { _, ok := requestOf(es, ref); return ok })
-		if r, _ := requestOf(es, ref); r.State != session.PermissionDenied || r.Why != session.NotACallWords || r.Question != "" {
-			t.Fatalf("%s: %+v", ref, r)
+	}
+	es, _ = s.Transcript(0, session.MaxTranscriptPage)
+	for _, ref := range []string{"codex-req-3", "codex-req-4", "codex-req-5"} {
+		if r, ok := requestOf(es, ref); ok {
+			t.Fatalf("a refused request reached the session: %+v", r)
 		}
 	}
 	if n := strings.Count(strings.Join(srv.written(), "\n"), `"accept"`); n != 1 {
@@ -185,15 +188,15 @@ func TestCodexAnAnswerThatReachedNobodyIsRecordedWithdrawn(t *testing.T) {
 	for _, choice := range []string{proto.PermissionAllowOnce, proto.PermissionDeny} {
 		t.Run(choice, func(t *testing.T) {
 			s, srv, drv := codexSessionDriver(t)
-			srv.write(`{"method":"item/started","params":{"threadId":"` + fixtureThread + `","turnId":"turn-test-1","item":{"type":"commandExecution","id":"call-1","command":"ls","cwd":"/work","status":"inProgress","commandActions":[]}}}`)
-			srv.write(`{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"` + fixtureThread + `","turnId":"turn-test-1","itemId":"call-1","startedAtMs":1}}`)
+			itemEvent(srv, "started", "turn-test-1", cmdItem("call-1", "ls"))
+			srv.write(cmdApproval(`7`, "turn-test-1", "call-1", "ls", declineDecisions, ""))
 			es := entriesNow(t, s, "the request", func(es []session.TranscriptEntry) bool { _, ok := requestOf(es, "codex-req-1"); return ok })
 			r, _ := requestOf(es, "codex-req-1")
 			// The server's resolve, read by the driver in the gap between the
 			// session's hand-over and the driver's reply.
 			drv.mu.Lock()
 			delete(drv.requests, "codex-req-1")
-			delete(drv.byID, "7")
+			delete(drv.byKey, "n:7")
 			drv.mu.Unlock()
 			owner, err := s.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: "Ada", Owner: true}, quiet{})
 			if err != nil {
@@ -216,5 +219,43 @@ func TestCodexAnAnswerThatReachedNobodyIsRecordedWithdrawn(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An interrupt with a request open: the program ends the turn before it
+// resolves the request, and the command's item never completes. The
+// session withdraws the request "The turn was stopped.", the step ends
+// interrupted, and nothing is written for the request after the turn's end
+// (the driver cleared it there), nor told for its late resolution.
+func TestCodexInterruptWithARequestOpen(t *testing.T) {
+	s, srv := codexSession(t)
+	turn := "turn-test-1"
+	itemEvent(srv, "started", turn, cmdItem("call-1", "sleep 30"))
+	srv.write(cmdApproval(`5`, turn, "call-1", "sleep 30", recordedDecisions, ""))
+	entriesNow(t, s, "the request", func(es []session.TranscriptEntry) bool { _, ok := requestOf(es, "codex-req-1"); return ok })
+	if err := s.Interrupt(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	es := entriesNow(t, s, "the request withdrawn", func(es []session.TranscriptEntry) bool {
+		e, _ := requestOf(es, "codex-req-1")
+		return e.State == session.PermissionWithdrawn
+	})
+	if e, _ := requestOf(es, "codex-req-1"); e.Why != session.TurnStoppedWords {
+		t.Fatalf("the request %+v", e)
+	}
+	if st := stepOf(es, "call-1"); st.Status != session.ToolInterrupted {
+		t.Fatalf("the step %+v", st)
+	}
+	srv.write(`{"method":"serverRequest/resolved","params":{"threadId":"` + fixtureThread + `","requestId":5}}`)
+	// A line the server answers after the resolution: every line before it
+	// has been read, and every reply the session made has been written.
+	if _, err := s.Submit(context.Background(), session.Submission{Text: "again"}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
+		t.Fatal(err)
+	}
+	srv.await(`"text":"again"`)
+	for _, l := range srv.written() {
+		if strings.Contains(l, `"id":5,"result"`) {
+			t.Fatalf("a line for the cleared request: %s", l)
+		}
 	}
 }

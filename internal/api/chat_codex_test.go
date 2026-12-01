@@ -130,7 +130,9 @@ func TestCodexChatChildThroughPipes(t *testing.T) {
 	if err != nil || json.Unmarshal(b, &resumed) != nil {
 		t.Fatalf("the stub was not asked to resume the thread: %v %s", err, b)
 	}
-	if resumed["threadId"] != codexThread || resumed["cwd"] != info.Cwd || resumed["excludeTurns"] != true {
+	// The resume states the thread alone: what it states is saved in the
+	// conversation.
+	if len(resumed) != 2 || resumed["threadId"] != codexThread || resumed["excludeTurns"] != true {
 		t.Fatalf("thread/resume carried %v", resumed)
 	}
 	if _, err := l.Submit(context.Background(), session.Submission{Text: "hello"}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
@@ -146,7 +148,8 @@ func TestCodexChatChildThroughPipes(t *testing.T) {
 // A Codex chat's approval request is the session's permission question,
 // with the folder the request names; the operator's Allow reaches the app
 // server as accept for that request's own id, and the step runs; the next
-// request, denied, reaches it as decline for its own.
+// request, denied, reaches it as the refusal it lists for its own: cancel,
+// since its list (as the program's) holds accept, an amendment and cancel.
 func TestCodexChatAsksThroughThePermissionPath(t *testing.T) {
 	c, kept := newCodexChatEnv(t, nil, nil)
 	l := c.launchCodex(t)
@@ -189,7 +192,7 @@ func TestCodexChatAsksThroughThePermissionPath(t *testing.T) {
 			return len(bytes.TrimSpace(b)) > 0
 		})
 		b, _ := os.ReadFile(filepath.Join(kept, codexThread+"."+file))
-		if choice == proto.PermissionDeny && !strings.HasSuffix(strings.TrimSpace(string(b)), " decline") {
+		if choice == proto.PermissionDeny && !strings.HasSuffix(strings.TrimSpace(string(b)), " cancel") {
 			t.Fatalf("the stub was told %q", b)
 		}
 		turnEnds := i + 1
@@ -231,7 +234,7 @@ func TestCodexChatAsksThroughThePermissionPath(t *testing.T) {
 			answers = append(answers, line)
 		}
 	}
-	if !slices.Equal(answers, []string{`{"id":1,"result":{"decision":"accept"}}`, `{"id":2,"result":{"decision":"decline"}}`}) {
+	if !slices.Equal(answers, []string{`{"id":1,"result":{"decision":"accept"}}`, `{"id":2,"result":{"decision":"cancel"}}`}) {
 		t.Fatalf("the answers written %q", answers)
 	}
 }

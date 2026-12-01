@@ -36,16 +36,12 @@ type CodexLaunch struct {
 	Dir string
 }
 
-// CodexResume is what the thread is resumed with (thread/resume's stable
-// parameters): the terminal's model, approval policy and sandbox where its
-// arguments chose them, and the session's folder. "" leaves one to the
-// thread and the person's configuration, as the terminal left it.
+// CodexResume is what the thread is resumed with: its id alone. The resume
+// states no model, approval policy, sandbox, reviewer or folder: what a
+// resume states is saved in the conversation, so the chat runs under what
+// the conversation holds, as its terminal does.
 type CodexResume struct {
-	Thread         string
-	Model          string
-	ApprovalPolicy string
-	Sandbox        string
-	Cwd            string
+	Thread string
 }
 
 // CodexArgWords is what a person reads when a session whose arguments hold
@@ -75,12 +71,12 @@ var (
 // terminal's arguments (-c and --config, --enable, --disable,
 // --strict-config) and Conductor's MCP server. The model, the approval
 // policy and the sandbox the terminal's arguments chose (a yolo launch's
-// --dangerously-bypass-approvals-and-sandbox: never asking, no sandbox) go
-// to thread/resume, the app server taking no such flags. A flag that only
-// draws the terminal (--no-alt-screen, --no-daemon) is left out. Any other
-// argument is refused (CodexArgError), an added folder as ErrAddedFolder:
-// the move asks this before it stops anything. The terminal way's notify,
-// title and trust overrides are not passed.
+// --dangerously-bypass-approvals-and-sandbox) are read and passed nowhere:
+// the resume states the thread alone. A flag that only draws the terminal
+// (--no-alt-screen, --no-daemon) is left out. Any other argument is refused
+// (CodexArgError), an added folder as ErrAddedFolder: the move asks this
+// before it stops anything. The terminal way's notify, title and trust
+// overrides are not passed.
 func CodexArgs(l CodexLaunch) ([]string, CodexResume, error) {
 	var res CodexResume
 	if len(l.Command) == 0 || strings.TrimSpace(l.Command[0]) == "" {
@@ -89,7 +85,7 @@ func CodexArgs(l CodexLaunch) ([]string, CodexResume, error) {
 	if !conversationShape(l.Conversation) {
 		return nil, res, fmt.Errorf("agentproto: a chat's child resumes a thread, and %q is none", cutWords(l.Conversation))
 	}
-	res.Thread, res.Cwd = l.Conversation, l.Dir
+	res.Thread = l.Conversation
 	for _, set := range [][]string{l.Command[1:], l.Protocol, l.Model, l.YoloArgs, l.LaunchArgs} {
 		if addedFolder(set) {
 			return nil, res, ErrAddedFolder
@@ -101,7 +97,7 @@ func CodexArgs(l CodexLaunch) ([]string, CodexResume, error) {
 		sets = append(sets, l.YoloArgs)
 	}
 	for _, set := range sets {
-		o, err := codexTake(set, &res)
+		o, err := codexTake(set)
 		if err != nil {
 			return nil, res, err
 		}
@@ -169,9 +165,9 @@ func codexDriverKey(kv string) bool {
 
 // codexTake reads a terminal's arguments: the configuration overrides it
 // returns, to go on the app server's argv; the model, the approval policy
-// and the sandbox into res. Refused: any other flag, and a word that is no
-// flag's value (a prompt, a subcommand).
-func codexTake(args []string, res *CodexResume) ([]string, error) {
+// and the sandbox read and passed nowhere. Refused: any other flag, and a
+// word that is no flag's value (a prompt, a subcommand).
+func codexTake(args []string) ([]string, error) {
 	var out []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -219,24 +215,20 @@ func codexTake(args []string, res *CodexResume) ([]string, error) {
 			if !ok || v == "" {
 				return nil, &CodexArgError{Flag: name}
 			}
-			res.Model = v
 		case "-s", "--sandbox":
 			v, ok := next()
 			if !ok || !contains(codexSandboxes, v) {
 				return nil, &CodexArgError{Flag: name}
 			}
-			res.Sandbox = v
 		case "-a", "--ask-for-approval":
 			v, ok := next()
 			if !ok || !contains(codexApprovals, v) {
 				return nil, &CodexArgError{Flag: name}
 			}
-			res.ApprovalPolicy = v
 		case "--dangerously-bypass-approvals-and-sandbox", "--yolo":
 			if attached {
 				return nil, &CodexArgError{Flag: name}
 			}
-			res.ApprovalPolicy, res.Sandbox = "never", "danger-full-access"
 		case "--no-alt-screen", "--no-daemon":
 			// How the terminal draws, or which server it talks to: nothing
 			// of a chat's.

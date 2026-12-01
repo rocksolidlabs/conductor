@@ -122,7 +122,9 @@ async function ask(kind) {
   const cmd = kind === 'withdraw' ? 'echo withdrawn' : 'echo allowed'
   const item = command(id, cmd)
   started(item)
-  const asked = request('item/commandExecution/requestApproval', { threadId: thread, turnId, itemId: id, approvalId: null, reason: null, command: cmd, cwd: process.cwd(), commandActions: [], startedAtMs: Date.now() })
+  // The recorded shape (0.172): the decisions it lists are accept, an amendment and cancel; a refusal is cancel.
+  const decisions = ['accept', { acceptWithExecpolicyAmendment: { execpolicy_amendment: cmd.split(' ') } }, 'cancel']
+  const asked = request('item/commandExecution/requestApproval', { kind: 'command', threadId: thread, turnId, itemId: id, startedAtMs: Date.now(), environmentId: 'local', approvalId: null, reason: null, command: cmd, cwd: process.cwd(), commandActions: [{ type: 'unknown', command: cmd }], proposedExecpolicyAmendment: cmd.split(' '), availableDecisions: decisions })
   const askedId = reqSeq
   if (kind === 'withdraw') {
     let answered = false

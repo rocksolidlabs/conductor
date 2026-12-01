@@ -3608,8 +3608,20 @@ false and no built-in names `codex-app-server` until the look below.
   slash (`codex_cli_rs/0.163.0 (...)`, the usage reader's recorded form) is
   held to `CodexMinVersion` where it names one, and one that names none
   passes, the probed version having been checked at the start. `Begin` also
-  resumes the thread (`thread/resume` with `excludeTurns`, the session's
-  folder as `cwd`): a thread not resumed stays in the terminal.
+  resumes the thread stating nothing but its id (`thread/resume` with
+  `threadId` and `excludeTurns` alone: what a resume states is saved in the
+  conversation, so the chat runs under what the conversation holds, as its
+  terminal does). The resume's answer is checked on the reader before
+  anything of it reaches the session (`checkResume`): the thread asked for,
+  the session's folder, the reviewer `user`, an approval policy of
+  `untrusted`, `on-request` or `never` (a granular one is not read), a
+  sandbox of its closed shape, a permission profile absent, null or of its
+  shape, and, for a session not launched with yolo, a policy other than
+  `never`; nothing is ranked. A failed check closes the child's input and
+  the session stays in its terminal: "Codex did not start a chat.", or, for
+  an automatic reviewer and for a conversation that never asks, words of
+  their own (proposed, for the design review). Until the check has passed,
+  no message of the thread is read.
 - A message is `turn/start` with one text input, the text as written; the
   answer to it is `Accepted`, and its refusal a notice. `turn/interrupt`
   names the turn; asked before the turn's id is known, it is written as the
@@ -3618,48 +3630,54 @@ false and no built-in names `codex-app-server` until the look below.
   command, `app-server --listen stdio://`, the protocol's arguments, the
   terminal's `-c`, `--config`, `--enable`, `--disable` and
   `--strict-config`, and Conductor's MCP server as the terminal's launch gave
-  it (`agents.MCPFor`); the model, `-a` and `-s` (a yolo launch: `never` and
-  `danger-full-access`) go to `thread/resume`, the app server taking no such
-  flags; `--no-alt-screen` and `--no-daemon` are dropped; any other argument,
+  it (`agents.MCPFor`); the model, `-a`, `-s` and a yolo launch's flag are
+  read and stated nowhere; `--no-alt-screen` and `--no-daemon` are dropped;
+  any other argument,
   a prompt among them, refuses the move with the terminal still running
   ("This session's arguments hold …, which a chat cannot take; it stays in
   its terminal."), `--add-dir` in the added folder's words.
-- Approvals: a command's and a file change's, of the session's thread, are
-  handed to the session with the item's id as the call, the tool name the
-  item was announced under (`commandExecution`, `fileChange`) and an input
-  built as the item's was (`{command, cwd}`, the request's own command and
-  folder where it names them; a file change's `changes`, with its
-  `grantRoot` beside them), the request's `cwd` shown. The session takes an
-  in-stream request only for a call the stream announced (design 7, rule 1,
-  shared with the prompt tool's requests: `bindLocked`), judged at once: a
-  call of the current turn, with that id, the same name and canonical
-  input's digest, no result yet; one request per call ("Already asked.").
-  So a command's approval that names a line or a folder other than its
-  item's, a file change's that asks for a root to write under, and one for
-  an item never announced are denied "Not a call this session is making.",
-  and Codex is told `decline`. Allow answers `accept`; a deny and every withdrawal
-  the session makes answer `decline`, never `cancel`, which also interrupts
-  the turn (design 7's "the protocol's own cancel" is row 10's "accept or
-  decline only"). A file change never announced, another thread's request,
-  an MCP server's form, `item/permissions/requestApproval` and
-  `item/tool/requestUserInput` are declined at once (the last three with a
-  notice), and every other request of the server's refused `-32601`.
-- What the driver does not read is declined, never passed on without it:
-  an approval about an item holding a field beyond the ones it reads (in
-  the item, a change, or a change's kind; a kind of change other than add,
-  delete and update); a command approval asking for more than its command
-  (a network context, added permissions, a sub-approval's `approvalId`, a
-  `reason`, an `environmentId`, a kind other than `command`, a field it
-  does not read); a file change's with a `reason`; one naming no item; and
-  a file change's whose item announced no changes. A change that moves a
-  file carries its destination (`kind.move_path`) into the step's and the
-  request's input, the floor and the record (an edit at the destination,
-  the file it left deleted). A request named by an open one's id closes the
-  open one's card. A verdict on a request the driver no longer holds
-  (answered, resolved, replaced) is `ErrNoRequest`, and the session records
-  the request withdrawn, never as given.
+- Two requests, and no other, reach the session: a command's approval
+  (`kind` `command`) and a file change's. Each is handed over only when its
+  params are of their closed shape (every key known, a null one too; each
+  required key present; each enum value known; nested objects closed; no
+  key twice in the line), it names the chat's thread and the open turn
+  (set by `turn/started`, ended only by a `turn/completed` naming it;
+  `rootTurnId` is not read), and the item it names was announced in that
+  turn, of its kind, of its closed shape, in progress with no result, and
+  unfinished; a command's line and folder are its item's exactly; and it
+  lists `accept` and a refusal. It goes with the item's id as the call, the
+  name the item was announced under (`commandExecution`, `fileChange`) and
+  the item's input, so the session's own binding (design 7, rule 1) judges
+  it again. Allow answers `accept`; a deny and every withdrawal the session
+  makes answer the refusal the request lists, `decline` before `cancel` (the
+  recorded lists hold `accept`, an amendment and `cancel`: there a deny also
+  stops the turn, as the program's own terminal does); a file change's
+  request carries no list, and its schema's `accept` and `decline` are its
+  own. Any other such request is refused at once by the refusal it lists,
+  with a notice; where it lists none (no list, an empty one, or none
+  without accept), no refusal is invented: the open turn is stopped
+  (`turn/interrupt`), with a notice. Request ids are read by their value (a
+  string by the string it decodes to, a number by its whole value); a
+  request whose id names nothing sends the chat back to its terminal. The
+  answer and every clear of its request are one serialized step: `Reply`
+  holds the writer, then checks under the driver's lock that the request is
+  open, of the open turn, its item unfinished, and only then writes; the
+  turn's end, `serverRequest/resolved`, the item's completion and a request
+  that takes its id clear it, and a verdict on a cleared request writes
+  nothing (`ErrNoRequest`), the session recording it withdrawn.
+- Every elicitation is declined (`{"action":"decline","content":null,"_meta":null}`),
+  with a notice: no tool that asks runs in a Codex chat, Conductor's own
+  among them. The program's own question to a person
+  (`item/tool/requestUserInput`) and its request for more permissions
+  (`item/permissions/requestApproval`) take no refusal a chat could give:
+  the open turn is stopped and the chat says to continue in the terminal.
+  Every other request is refused `-32601`. A line past the protocol's bound
+  is never read from its cut start: the chat goes back to its terminal. A
+  change that moves a file carries its destination (`kind.move_path`) into
+  the step's and the request's input, the floor and the record (an edit at
+  the destination, the file it left deleted).
 - The floor reads a Codex step's paths: a file change's `changes[].path`,
-  each change's `kind.move_path` and `grantRoot`, a command's `cwd`, and the
+  each change's `kind.move_path`, a command's `cwd`, and the
   command line's relative words from that folder as well as from the
   session's. An in-stream request that names no call is denied, as is one
   read while a stop is under way, and an answer that arrives during a stop
@@ -3668,7 +3686,9 @@ false and no built-in names `codex-app-server` until the look below.
   it lists no permission tool to Codex's model (Codex asks in its own
   stream); Codex's notify and hooks have the variable from Codex's own
   environment, which the live look confirms.
-- Items: `commandExecution` (its exit, its output, `declined` as denied),
+- Items, of the open turn alone: `commandExecution` (its exit, its output;
+  `declined` is denied only where the driver refused its own request, else
+  an error),
   `fileChange` (each change a `file` entry, counted from its diff),
   `mcpToolCall` (as `mcp__<server>__<tool>`), `dynamicToolCall`, `webSearch`;
   `agentMessage` streamed by its deltas; reasoning, plans and the rest are
