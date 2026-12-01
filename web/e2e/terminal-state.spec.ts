@@ -445,6 +445,15 @@ function allDiffs(a: unknown, b: unknown, path = '', out: string[] = []): string
  */
 const keptByReset = ['icon', 'modes.blinkOption', 'modes.convertEol', 'modes.hidden', 'palette', 'title']
 
+/** The raw replay leaves those and what they change: newline mode kept, every line feed of the replay returns the cursor. */
+const rawLeaves = ['icon', 'modes.blinkOption', 'modes.convertEol', 'modes.hidden', 'normal.lines', 'normal.x', 'palette', 'title']
+
+/**
+ * begin resets, then resizes: a used terminal taller than the new size keeps its alternate screen's room for the old
+ * rows (xterm sizes an empty alternate list only as it grows), which shows only when the alternate screen next scrolls.
+ */
+const beginOrder = ['alt.length', 'alt.lines', 'alt.saved', 'alt.ybase']
+
 /** Uses that leave a terminal in every state the page's begin must undo: inside a sequence or a character, and with what reset() keeps. */
 const uses: { name: string; cols: number; rows: number; w: string }[] = [
   { name: 'inside a CSI', cols: 30, rows: 6, w: 'used\x1b[31;4' },
@@ -471,6 +480,7 @@ test("the page's begin brings a used terminal to a fresh one's state for a writt
   await page.evaluate(pageHelpers)
   const latin1 = (s: string) => btoa(s)
   const failures: string[] = []
+  const order: string[] = []
   const left: Record<string, { raw: string[]; nothing: string[] }> = {}
   let judged = 0
   // The handler corpora, the widths at the edge and 100 generated cases (the two largest corpora are the first test's).
@@ -526,31 +536,34 @@ test("the page's begin brings a used terminal to a fresh one's state for a writt
         const where = `${use.name}; ${c.name}, ${k.why}`
         // The cursor's blink option is the page's own (it sets it at every connect); a written state sets it only where the
         // program did.
-        const strict = (d: string[]) => d.filter((p) => p !== 'modes.blinkOption')
+        // Synchronized output ends by itself after a second (the renderer's own bound): when is not the state.
+        const strict = (d: string[]) => d.filter((p) => p !== 'modes.blinkOption' && p !== 'modes.sync')
         if (k.judgeCut) {
           judged++
           const d = strict(allDiffs(r.atCut.fresh, r.atCut.used))
           if (d.length) failures.push(`${where}: at the cut: ${d.join(', ')}`)
           if (k.judgeEnd) {
             const e = strict(allDiffs(r.atEnd.fresh, r.atEnd.used))
-            if (e.length) failures.push(`${where}: at the end: ${e.join(', ')}`)
+            if (e.length && use.rows > c.rows && e.every((p) => beginOrder.includes(p))) order.push(`${where}: ${e.join(', ')}`)
+            else if (e.length) failures.push(`${where}: at the end: ${e.join(', ')}`)
           }
         }
         if (!c.unopened) {
           const p = r.paths as Record<string, { fresh: unknown; used: unknown }>
           left[use.name] = {
-            raw: [...new Set([...(left[use.name]?.raw ?? []), ...allDiffs(p.raw!.fresh, p.raw!.used)])].sort(),
+            raw: [...new Set([...(left[use.name]?.raw ?? []), ...allDiffs(p.raw!.fresh, p.raw!.used).filter((d) => d !== 'modes.sync')])].sort(),
             nothing: [...new Set([...(left[use.name]?.nothing ?? []), ...allDiffs(p.nothing!.fresh, p.nothing!.used)])].sort(),
           }
         }
       }
     }
   }
-  writeFileSync(testInfo.outputPath('begin.json'), JSON.stringify({ judged, failures, left }, null, 2))
+  writeFileSync(testInfo.outputPath('begin.json'), JSON.stringify({ judged, failures, order, left }, null, 2))
   expect(failures, 'a used terminal begun again and fed a written state differs from a fresh one').toEqual([])
   expect(judged).toBeGreaterThan(0)
   // What the raw replay and nothing-follows paths leave, after the full use: exactly what reset() keeps.
   const full = uses[uses.length - 1]!.name
   expect(left[full]!.nothing, 'what begin leaves when nothing follows').toEqual(keptByReset)
-  for (const p of left[full]!.raw) expect(keptByReset, `the raw replay leaves ${p}`).toContain(p)
+  expect(left[full]!.raw, 'what begin leaves when the raw replay follows').toEqual(rawLeaves)
+  for (const u of uses.slice(0, -1)) expect([...left[u.name]!.raw, ...left[u.name]!.nothing], `${u.name}: what begin leaves`).toEqual([])
 })
