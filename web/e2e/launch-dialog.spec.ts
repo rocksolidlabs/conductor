@@ -22,6 +22,7 @@ const STUB_PROMPT = String.raw`(?m)^> ?[^\n]*\s*\z`
 const PROMPTED = 'Claude Code'
 const PROMPTED_CODEX = 'Codex CLI'
 const PLAIN = 'Plain (e2e stub)'
+const CHAT_ONLY = 'Chat only'
 const re = (name: string) => new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)
 
 test.beforeAll(async () => {
@@ -32,6 +33,8 @@ test.beforeAll(async () => {
     agents: [
       { id: 'prompted', from: 'claude', env: { STUB_TUI: '1' }, promptShape: STUB_PROMPT, name: PROMPTED },
       { id: 'prompted-codex', from: 'codex', env: { STUB_TUI: '1' }, promptShape: STUB_PROMPT, name: PROMPTED_CODEX },
+      // An agent that runs as a chat and takes no model and no arguments: its More options holds nothing (#1227).
+      { id: 'chat-only', from: 'plain', env: {}, protocol: { name: 'claude-stream-json' }, allowArgs: false, name: CHAT_ONLY },
     ],
     keep: ['plain'],
   })
@@ -575,6 +578,30 @@ for (const size of [{ ...DAILY, touch: false }, { width: 1440, height: 810, touc
   })
 }
 
+test('an agent that runs as a chat with nothing to fold has no More options, and Run as keeps its place at the right end of a row', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 810 })
+  const dialog = await openOnPrompted(page)
+  // Picked, the agent that runs as a chat with no model and no arguments: no fold drawn, and its Run as.
+  await pick(dialog, CHAT_ONLY)
+  await expect(dialog.locator('[data-more-options]')).toHaveCount(0)
+  await expect(dialog.locator('[data-launch-more]')).toHaveCount(0)
+  const runAs = dialog.locator('[data-launch-run-as]')
+  await expect(runAs).toBeVisible()
+  await expect(runAs.getByRole('radiogroup', { name: 'Run as' })).toBeVisible()
+  await atRest(dialog)
+  const box = (await runAs.boundingBox())!
+  const name = (await dialog.getByRole('textbox', { name: 'Name', exact: true }).boundingBox())!
+  expect(Math.abs(box.x + box.width - (name.x + name.width)), 'Run as ends at the right edge of the form').toBeLessThanOrEqual(1)
+  // Its side is still sent with the launch: Chat picked, the launch held, says its way.
+  await runAs.locator('[data-run-as-side="protocol"]').click()
+  await expect(runAs.locator('[data-run-as-side="protocol"]')).toHaveAttribute('aria-checked', 'true')
+  const launches = await holdLaunches(page)
+  await dialog.locator('[data-launch-submit]').click()
+  await expect.poll(() => launches.held.length, { message: 'Launch sent the launch' }).toBe(1)
+  expect(launches.held[0]!.request().postDataJSON()).toMatchObject({ agentId: 'chat-only', way: 'protocol' })
+  await launches.refuse()
+})
+
 test('Tab from the agents reaches Name before Folder', async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started })
   const dialog = await openOnPrompted(page)
@@ -705,17 +732,46 @@ test('a model set twice, and Yolo typed by hand, are said before the press, and 
   await expect(dialog.locator('[data-launch-submit]')).toBeEnabled()
 })
 
-for (const size of [DAILY, { width: 1440, height: 810 }]) {
-  test(`at ${size.width} x ${size.height} the dialog with More options open does not scroll, its chips in view`, async ({ browser }) => {
+// More options open, Model filled and the Runs line shown: at 810 high the body may scroll, whichever way the pixels fall; what a person
+// needs there holds either way. At 900 high the open dialog does not scroll, so that a form made taller later is caught.
+for (const size of [DAILY, { width: 1440, height: 810 }, { width: 1440, height: 900 }]) {
+  test(`at ${size.width} x ${size.height} with More options open the footer stays put, the chips are in view at the top, and every field can be scrolled to`, async ({ browser }) => {
     const page = await dayPage(browser, { server: own.started, ...size })
     const dialog = await openOnPrompted(page)
     const more = await openMore(dialog)
     await more.locator('[data-launch-model-input]').fill('opus')
-    await expect(more.locator('[data-launch-runs]')).toBeVisible()
-    await expect(dialog.getByRole('radiogroup', { name: 'Agent' })).toBeInViewport({ ratio: 1 })
+    const runs = more.locator('[data-launch-runs]')
+    await expect(runs).toBeVisible()
+    await atRest(dialog)
     const body = dialog.locator('[data-slot="body"]')
-    const overflow = await body.evaluate((el) => el.scrollHeight - el.clientHeight)
-    expect(overflow, "the open dialog's body does not scroll").toBeLessThanOrEqual(0.5)
+    /** Scrolls the body to `top` at once (never smoothly) and waits for it to be there. */
+    const scrollTo = async (top: 'start' | 'end') => {
+      const want = await body.evaluate((el, at) => {
+        el.scrollTo({ top: at === 'start' ? 0 : el.scrollHeight, behavior: 'instant' })
+        return at === 'start' ? 0 : el.scrollHeight - el.clientHeight
+      }, top)
+      await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeCloseTo(want, 0)
+    }
+    const footer = [dialog.getByRole('button', { name: 'Launch', exact: true }), dialog.getByRole('button', { name: 'Cancel' }), dialog.locator('[data-yolo-switch]')]
+    await scrollTo('start')
+    await expect(dialog.getByRole('radiogroup', { name: 'Agent' })).toBeInViewport({ ratio: 1 })
+    const before = []
+    for (const l of footer) {
+      await expect(l).toBeInViewport({ ratio: 1 })
+      before.push((await l.boundingBox())!)
+    }
+    // The fold's last line, scrolled to; the footer has not moved.
+    await scrollTo('end')
+    await expect(runs).toBeInViewport({ ratio: 1 })
+    for (const [i, l] of footer.entries()) {
+      await expect(l).toBeInViewport({ ratio: 1 })
+      const b = (await l.boundingBox())!
+      expect(Math.abs(b.y - before[i]!.y), 'the footer does not scroll').toBeLessThanOrEqual(0.5)
+    }
+    // And back to the face's first field.
+    await scrollTo('start')
+    await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toBeInViewport({ ratio: 1 })
+    if (size.height >= 900) expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight), "the open dialog's body does not scroll at 900 high").toBeLessThanOrEqual(0.5)
   })
 }
 

@@ -23,6 +23,8 @@ export interface AgentCopy {
   /** The copy's trust question and its answers (the catalog's trustPrompt and trustAnswers), in place of the copied agent's. */
   trustPrompt?: string
   trustAnswers?: Array<{ label: string; input: string }>
+  /** Whether the copy takes extra arguments (the catalog's allowArgs), in place of the copied agent's. */
+  allowArgs?: boolean
 }
 
 export interface OwnServerOptions {
@@ -118,7 +120,7 @@ async function startOwn(o: OwnServerOptions, root: string, log: string, remove: 
   for (const a of o.agents ?? []) {
     const base = cfg.catalog.agents.find((x) => x.id === a.from)
     if (!base) throw new Error(`the e2e catalog has no agent ${a.from} to copy as ${a.id}`)
-    cfg.catalog.agents.push({ ...JSON.parse(JSON.stringify(base)), id: a.id, name: a.name ?? `${base.name}, ${a.id}`, env: { ...base.env, ...a.env }, ...(a.promptShape ? { promptShape: a.promptShape } : {}), ...(a.protocol ? { protocol: a.protocol } : {}), ...(a.trustPrompt ? { trustPrompt: a.trustPrompt, trustAnswers: a.trustAnswers } : {}) })
+    cfg.catalog.agents.push({ ...JSON.parse(JSON.stringify(base)), id: a.id, name: a.name ?? `${base.name}, ${a.id}`, env: { ...base.env, ...a.env }, ...(a.promptShape ? { promptShape: a.promptShape } : {}), ...(a.protocol ? { protocol: a.protocol } : {}), ...(a.trustPrompt ? { trustPrompt: a.trustPrompt, trustAnswers: a.trustAnswers } : {}), ...(a.allowArgs !== undefined ? { allowArgs: a.allowArgs } : {}) })
   }
   if (o.keep) {
     const copies = new Set((o.agents ?? []).map((a) => a.id))
