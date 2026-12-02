@@ -394,7 +394,7 @@ func TestResyncStaysDueWithoutRoom(t *testing.T) {
 	if v := g.Check(ctx, "words of a person's own, long enough to be judged"); v != verdictPending {
 		t.Fatalf("a person's own words with the copy due: %s", v)
 	}
-	if !strings.Contains(x.state(), "waits for room") {
+	if x.state() != termWaitingWords {
 		t.Fatalf("the status: %q", x.state())
 	}
 	release()

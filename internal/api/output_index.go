@@ -1094,6 +1094,10 @@ func (x *outputIndex) behind() bool {
 // terminal starts again (a new model, its copy taken) or it is removed.
 const termFailedWords = "A session's terminal could not be followed. Text written meanwhile waits until that session's terminal starts again or the session is removed."
 
+// termWaitingWords is the sync status while a session's copy of its
+// terminal's history waits for the index (outputGuard.captured).
+const termWaitingWords = "A session's terminal history is waiting to be indexed. Text written meanwhile is checked later."
+
 // state is the index's state in words, for the sync status: "" when whole.
 func (x *outputIndex) state() string {
 	x.mu.Lock()
@@ -1110,7 +1114,7 @@ func (x *outputIndex) state() string {
 	case x.termFailed.Load():
 		return termFailedWords
 	case x.termWaiting.Load():
-		return "a session's terminal history waits for room in the output check: text written meanwhile waits"
+		return termWaitingWords
 	}
 	return ""
 }
