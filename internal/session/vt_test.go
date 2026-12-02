@@ -298,8 +298,9 @@ func TestAPanicInTheModelDropsItAndTheOutputGoesOn(t *testing.T) {
 // The way message of a terminal started again after a chat reaches every
 // viewer before anything the new terminal printed: the session sends it in
 // the hold that renews the model, before the new terminal's pump runs.
-// The move's own notice is held until the new terminal's first output has
-// gone out, so a way message sent at the move's end comes after it.
+// That way message still says the move is under way. The move's own
+// notice is held until the new terminal's first output has gone out, so
+// the way message at the move's end, without moving, comes after it.
 func TestWayFrameBeforeTheNewPumpsOutput(t *testing.T) {
 	p := newFakeProc()
 	s := NewLocal(Info{ID: "sess", Kind: KindServer, Cwd: realDir(t, t.TempDir()), Cols: 80, Rows: 24,
@@ -366,6 +367,23 @@ func TestWayFrameBeforeTheNewPumpsOutput(t *testing.T) {
 	}
 	if wayAt > outAt {
 		t.Fatalf("the way message (frame %d) came after the new terminal's output (frame %d)", wayAt, outAt)
+	}
+	// That way message is the move's, still under way: a window sends no
+	// size and no keys on it. The move's end is told after the output, by
+	// a way message without moving.
+	if f, _ := proto.Decode(sink.frame(wayAt)); !bytes.Contains(f.Payload, []byte(`"moving":true`)) {
+		t.Fatalf("the way message before the output does not say the move is under way: %s", f.Payload)
+	}
+	if !waitFor(10*time.Second, func() bool {
+		for i := outAt + 1; i < sink.count(); i++ {
+			f, _ := proto.Decode(sink.frame(i))
+			if f.Type == proto.TypeControl && bytes.Contains(f.Payload, []byte(`"t":"way"`)) && bytes.Contains(f.Payload, []byte(`"way":"terminal"`)) && !bytes.Contains(f.Payload, []byte(`"moving"`)) {
+				return true
+			}
+		}
+		return false
+	}) {
+		t.Fatal("no way message without moving told the move over after the new terminal's output")
 	}
 	if _, cols, rows := modelOf(s); cols != 80 || rows != 24 {
 		t.Fatalf("the new model is %dx%d", cols, rows)

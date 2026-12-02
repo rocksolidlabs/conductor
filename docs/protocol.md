@@ -10065,7 +10065,10 @@ way on it: the chat's child through the same Runtime, folder, binding and
 environment, or the terminal with the agent's `resumeArgs` and the
 launch's other arguments. Every viewer is sent `way` with `moving` as the
 move begins, whatever began it, and `way` without it at its end; the terminal's
-ring and screens begin empty with the new process; the transcript stays,
+ring, screens and kept state (The replay) begin empty with the new process,
+and a terminal the move starts, the way back from a start that failed
+among them, is told on a `way` message, still with `moving`, before its
+first output; the transcript stays,
 with a `notice` entry at the boundary: `Moved to the terminal.` or `Moved
 to Chat. Earlier terminal messages are not shown here, and commands left
 running in the terminal were stopped.`, and the activity says the
