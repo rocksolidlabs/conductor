@@ -94,10 +94,14 @@ func heldRows(s *Local) (string, uint64, uint64) {
 	return string(buf), top, top + count - 1
 }
 
+// trimmedLen is a row's length without its spaces at either end: the
+// measure the tests read a model's capture by.
+func trimmedLen(s string) int { return len(strings.TrimSpace(s)) }
+
 // captured reads the session's model as a waiting check does.
 func captured(t *testing.T, s *Local, resync bool) TermCapture {
 	t.Helper()
-	c, ok := s.CaptureTerm(context.Background(), resync, 2, 64, func(s string) int { return len(strings.TrimSpace(s)) })
+	c, ok := s.CaptureTerm(context.Background(), resync, 2, 64, trimmedLen, trimmedLen)
 	if !ok {
 		t.Fatal("not captured")
 	}
@@ -374,7 +378,7 @@ func TestAModelThatGaveUpIsCapturedAsFailed(t *testing.T) {
 		t.Fatalf("a model that gave up captured: %+v", c)
 	}
 	plain, _ := newLocalWith(t, Options{})
-	if c, ok := plain.CaptureTerm(context.Background(), true, 2, 64, func(s string) int { return len(s) }); !ok || !c.None || c.Failed {
+	if c, ok := plain.CaptureTerm(context.Background(), true, 2, 64, trimmedLen, trimmedLen); !ok || !c.None || c.Failed {
 		t.Fatalf("a session with no model captured: %+v %v", c, ok)
 	}
 }

@@ -210,7 +210,7 @@ func (f *fedSession) resize(sub *session.Subscription, cols, rows uint16) {
 // due says the session's copy of its history is due.
 func (f *fedSession) due() bool {
 	f.t.Helper()
-	c, ok := f.l.CaptureTerm(context.Background(), false, 2, indexMatch, foldedLen)
+	c, ok := f.l.CaptureTerm(context.Background(), false, 2, indexMatch, foldedLen, foldedLen)
 	if !ok {
 		f.t.Fatal("not captured")
 	}

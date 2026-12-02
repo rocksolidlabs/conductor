@@ -237,6 +237,11 @@ type TermCapture struct {
 	// Normal is the history's tail and the normal screen, Alt the
 	// alternate screen while it is up, as logical lines.
 	Normal, Alt []string
+	// Head is the history's first held line as a window shows it when the
+	// rows let go at the top took its start, while it is shorter than the
+	// measure (the model's HeadLine): the index holds it only as part of
+	// the line it began as.
+	Head string
 	// Due says a copy of the history is due: no lookup may answer clean.
 	Due bool
 	// None says the session keeps no model (it never had one): what the
@@ -254,9 +259,11 @@ type TermCapture struct {
 // that never had a model answers None, one whose model failed Failed. A
 // copy due is tried first when resync says so; a capture that finds one due
 // reads nothing else. Otherwise it is the model's Capture: the history's
-// tail, walked back until folded of its text holds minFolded bytes and
-// minEnds ends of line, the screens after it.
-func (s *Local) CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded int, folded func(string) int) (TermCapture, bool) {
+// tail, walked back until tail's measure of its text holds minFolded bytes
+// and minEnds ends of line, the screens after it; and the history's first
+// line where the top cut its start, while head's measure of it is under
+// minFolded (HeadLine).
+func (s *Local) CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded int, tail, head func(string) int) (TermCapture, bool) {
 	if !s.hasModel {
 		return TermCapture{None: true}, true
 	}
@@ -282,11 +289,12 @@ func (s *Local) CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded
 				return
 			}
 		}
-		normal, alt := vt.Capture(minEnds, minFolded, folded)
+		normal, alt := vt.Capture(minEnds, minFolded, tail)
+		first := vt.HeadLine(minFolded, head)
 		if !vt.Usable() {
 			return
 		}
-		c = TermCapture{Normal: normal, Alt: alt}
+		c = TermCapture{Normal: normal, Alt: alt, Head: first}
 	})
 	return c, true
 }

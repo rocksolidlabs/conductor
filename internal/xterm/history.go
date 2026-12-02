@@ -105,6 +105,47 @@ func (t *Terminal) Capture(minEnds, minFolded int, folded func(string) int) (nor
 	return normal, alt
 }
 
+// HeadLine is the history's first held line as a window shows it when the
+// rows let go at the top took its start (its first held row continues a row
+// no longer held): its text from that row to the line's end, the screen's
+// rows included where it reaches them. It answers "" when the first held
+// row begins its line, when none is held, and when folded of the line
+// reaches minFolded bytes (the walk stops there: the tail's own measure). A
+// model that gave up, or that gives up in the read, answers "".
+func (t *Terminal) HeadLine(minFolded int, folded func(string) int) (head string) {
+	if !t.begin() {
+		return ""
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			head = ""
+			t.end(r, "a read of the history")
+			return
+		}
+		t.end(nil, "")
+	}()
+	b := t.normal
+	if t.held() == 0 || !b.lines.get(0).wrapped {
+		return ""
+	}
+	var sb strings.Builder
+	var line strings.Builder
+	bytes := 0
+	for i := 0; i < b.lines.length; i++ {
+		t.spend(costSlot)
+		l := b.lines.get(i)
+		if i > 0 && !l.wrapped {
+			break
+		}
+		text := rowText(l, &sb)
+		if bytes += folded(text); bytes >= minFolded {
+			return ""
+		}
+		line.WriteString(text)
+	}
+	return line.String()
+}
+
 // appendRows adds rows [from, to) of b to lines, a row that continues the
 // one before joined to the last line.
 func appendRows(lines []string, b *buffer, from, to int, sb *strings.Builder) []string {

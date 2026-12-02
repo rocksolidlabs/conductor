@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -153,7 +154,7 @@ func TestAFailedModelKeepsTextsPendingUntilItsSessionIsRemoved(t *testing.T) {
 	lines, passage := passageLines(r, 400, 60)
 	s.lines(lines, 30)
 	e.srv.termText.beforeWhole.Store(nil)
-	if c, ok := s.l.CaptureTerm(context.Background(), false, 2, indexMatch, foldedLen); !ok || !c.Failed {
+	if c, ok := s.l.CaptureTerm(context.Background(), false, 2, indexMatch, foldedLen, foldedLen); !ok || !c.Failed {
 		t.Fatalf("the model was not dropped: %+v", c)
 	}
 	s.redraws(200)
@@ -361,5 +362,40 @@ func TestADueRoundWaitsForTheIndex(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The first line a window shows, when the rows let go at the top took its
+// wrapped start, is read as the window shows it: a row of 80 letters whose
+// line goes on with 20 more, a second line of 20, then enough short lines
+// that only the first row has left the model's 5,000; the two short lines
+// quoted together are output by both checks, though the index holds the
+// first as part of the hundred.
+func TestTheFirstLineAWindowShowsIsReadWhenTheTopCutItsStart(t *testing.T) {
+	e := termEnv(t, 4096)
+	s := newFedTermSession(t, e, "headcut", 80, 24)
+	head, next := "abcdefghijklmnopqrst", "uvwxyzABCDEFGHIJKLMN"
+	var b strings.Builder
+	b.WriteString(strings.Repeat("P", 80) + head + "\r\n" + next + "\r\n")
+	for i := range 5021 {
+		fmt.Fprintf(&b, "f%d\r\n", i)
+	}
+	s.print(b.String())
+	id := s.l.Info().ID
+	x := e.srv.outputs
+	indexDrained(x)
+	if !sourceHolds(x, "term:"+id, strings.Repeat("P", 80)+head) {
+		t.Fatal("the history's source does not hold the hundred as one line: the test proves nothing")
+	}
+	for _, src := range []string{"ring:", "screen:"} {
+		if sourceHolds(x, src+id, head) || sourceHolds(x, src+id, next) {
+			t.Fatalf("%s holds a short line: the test proves nothing", src)
+		}
+	}
+	if now, waiting := judgeBoth(e, head+"\n"+next); now != verdictOutput || waiting != verdictOutput {
+		t.Fatalf("the first two lines a window shows, quoted together: %s and %s", now, waiting)
+	}
+	if now, waiting := judgeBoth(e, head+"\nwords of a person's own"); now != verdictClean || waiting != verdictClean {
+		t.Fatalf("the first line a window shows and words of a person's own: %s and %s", now, waiting)
 	}
 }

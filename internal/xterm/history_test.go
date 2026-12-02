@@ -106,6 +106,34 @@ func TestCaptureWalksBackOnlyAsFarAsItNeeds(t *testing.T) {
 	}
 }
 
+// The first held line, when the rows let go at the top took its start, is
+// given as a window's selection shows it, while it is shorter than the
+// measure; a first row that begins its line, and a line past the measure,
+// give nothing.
+func TestHeadLineIsTheFirstLineAWindowShowsWhenItsStartLeft(t *testing.T) {
+	bytes := func(s string) int { return len(strings.TrimSpace(s)) }
+	m := New(Options{Cols: 10, Rows: 2, Scrollback: 2})
+	fill1(m, "first\r\n")
+	if h := m.HeadLine(64, bytes); h != "" {
+		t.Fatalf("a first row that begins its line: %q", h)
+	}
+	// Rows of 10: "PPPPPPPPPP" leaves at the top, "abcdefghij" and "klm"
+	// stay, the line's start gone.
+	fill1(m, strings.Repeat("P", 10)+"abcdefghijklm\r\nnext\r\nscreen")
+	top, count, _ := m.HistoryState()
+	var first string
+	m.HistoryRows(top, top+1, func(text string, _ bool) { first = text })
+	if top == 0 || count == 0 || first != "abcdefghij" {
+		t.Fatalf("the history: top %d, %d held, first %q: the test proves nothing", top, count, first)
+	}
+	if h := m.HeadLine(64, bytes); h != "abcdefghijklm" || !strings.HasPrefix(selectionOf(m), h+"\n") {
+		t.Fatalf("the head line %q, the selection %q", h, selectionOf(m))
+	}
+	if h := m.HeadLine(12, bytes); h != "" {
+		t.Fatalf("a line past the measure: %q", h)
+	}
+}
+
 // historyView is the held rows' text and own wrap flags, by row number.
 func historyView(m *Terminal) (uint64, uint64, uint64, []string) {
 	top, count, changed := m.HistoryState()

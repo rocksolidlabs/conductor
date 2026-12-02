@@ -43,7 +43,7 @@ func (t *termText) FeedWhole(name string, p []byte, keep int) bool {
 
 // termModel is a session whose model the check reads (session.Local).
 type termModel interface {
-	CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded int, folded func(string) int) (session.TermCapture, bool)
+	CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded int, tail, head func(string) int) (session.TermCapture, bool)
 }
 
 // termModels is every registered local session that feeds the check its
@@ -103,12 +103,15 @@ func (g *outputGuard) waitNow(ctx context.Context) (context.Context, context.Can
 // there: no check answers clean while one has), and false when a model
 // could not be read before ctx ended. Without resync it stops at the first
 // copy due. A read of every model notes for the status whether one failed.
+// The history's first line where the top cut its start is a text of its own
+// (TermCapture.Head): a window shows it as a line, the index holds it only
+// inside the line it began as.
 func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string, due, failed, ok bool) {
 	if g.terms == nil {
 		return nil, false, false, true
 	}
 	for _, m := range g.terms() {
-		c, got := m.CaptureTerm(ctx, resync, 2, indexMatch, tailMeasure())
+		c, got := m.CaptureTerm(ctx, resync, 2, indexMatch, tailMeasure(), foldedLen)
 		switch {
 		case !got:
 			return nil, false, false, false
@@ -128,6 +131,9 @@ func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string
 			}
 			if len(c.Alt) > 0 {
 				seen = append(seen, c.Alt)
+			}
+			if c.Head != "" {
+				seen = append(seen, []string{c.Head})
 			}
 		}
 	}
