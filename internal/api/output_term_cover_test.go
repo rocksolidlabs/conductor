@@ -14,6 +14,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
+	"github.com/rocksolidlabs/conductor/internal/dispatch"
 )
 
 // What the copied-output check covers of a session's terminal history at
@@ -398,4 +401,117 @@ func TestTheFirstLineAWindowShowsIsReadWhenTheTopCutItsStart(t *testing.T) {
 	if now, waiting := judgeBoth(e, head+"\nwords of a person's own"); now != verdictClean || waiting != verdictClean {
 		t.Fatalf("the first line a window shows and words of a person's own: %s and %s", now, waiting)
 	}
+}
+
+// holedWithACopyDue lets go of a feed of the session's history while its
+// ring stays whole, runs written, if set, while the index's worker is held,
+// then lets the worker go: the history's source is holed and its copy due,
+// with nothing more printed. The ring's feed is queued first at what it may
+// hold (redraws, which move no row into the history), and the queue left
+// with room for that and less than the history's rows: the history's feed
+// is cut, the ring's only held to its own allowance.
+func holedWithACopyDue(t *testing.T, e *testEnv, s *fedSession, r *rand.Rand, written func()) {
+	t.Helper()
+	var filler []string
+	for range 30 {
+		filler = append(filler, words(r, 70))
+	}
+	s.lines(filler, 0)
+	x := e.srv.outputs
+	indexDrained(x)
+	release := holdIndex(t, x)
+	if written != nil {
+		written()
+	}
+	id := s.l.Info().ID
+	full := func() bool {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		ring := x.rings["ring:"+id]
+		return ring != nil && len(ring.buf) == e.srv.cfg.ScrollbackBytes+e.srv.cfg.ScrollbackBytes/4
+	}
+	for i := 0; !full(); i++ {
+		if i == 200 {
+			t.Fatal("the ring's feed is not queued at its allowance: the test proves nothing")
+		}
+		s.redraws(400)
+	}
+	x.mu.Lock()
+	x.maxQueued = x.queued + 2048
+	x.mu.Unlock()
+	var lost []string
+	for range 100 {
+		lost = append(lost, words(r, 70))
+	}
+	s.lines(lost, 24)
+	x.mu.Lock()
+	_, holed := x.holes["term:"+id]
+	_, ringHoled := x.holes["ring:"+id]
+	x.mu.Unlock()
+	if !holed || ringHoled {
+		t.Fatalf("the history's source holed %v, the ring holed %v: the test proves nothing", holed, ringHoled)
+	}
+	release()
+	indexDrained(x)
+	x.mu.Lock()
+	x.maxQueued = defaultMaxQueued
+	x.mu.Unlock()
+	if !s.due() {
+		t.Fatal("no copy due: the test proves nothing")
+	}
+}
+
+// A history's source holed by a feed the index let go, its session silent
+// after it: a settle makes the copy before it asks whether the index is
+// whole, and the row or decision part written meanwhile settles with no
+// further output and no other check; the check that never waits makes it
+// where it answers pending for the hole.
+func TestACopyAHoleWaitsForIsMadeWithNoFurtherOutput(t *testing.T) {
+	own := "a comment of a person's own words, long enough to be judged"
+	t.Run("a Dispatch row", func(t *testing.T) {
+		e := termEnv(t, 4096)
+		e.newDispatchProject(t, "CND", nil)
+		key := e.newDispatchTicket(t, "CND", "The ticket", nil)["key"].(string)
+		s := newFedTermSession(t, e, "silent", 80, 24)
+		holedWithACopyDue(t, e, s, rand.New(rand.NewPCG(1551, 1552)), func() {
+			if rc, err := e.srv.dispatch.AddComment(context.Background(), adminOp(""), key, own); err != nil || rc.Status != dispatch.StatusDone {
+				t.Fatalf("the comment: %+v %v", rc, err)
+			}
+		})
+		e.srv.settlePending(context.Background())
+		if s.due() {
+			t.Fatal("the settle left the copy due")
+		}
+		if v := settledVerdict(t, e, own); v == verdictPending {
+			t.Fatalf("the settled verdict: %s", v)
+		}
+	})
+	t.Run("a decision part", func(t *testing.T) {
+		f := newHeldFixture(t)
+		s := newFedTermSession(t, f.testEnv, "silent", 80, 24)
+		holedWithACopyDue(t, f.testEnv, s, rand.New(rand.NewPCG(1553, 1554)), func() { f.openWithContext(t, "q1") })
+		if v, _, _ := f.srv.ledger.OutputVerdicts(t.Context(), 1); v[ledger.PartContext] != verdictPending {
+			t.Fatalf("the context written with the index held: %v", v)
+		}
+		f.srv.settleDecisionParts(t.Context())
+		if s.due() {
+			t.Fatal("the settle left the copy due")
+		}
+		waitUntil(t, "the context settled", func() bool {
+			f.srv.settleDecisionParts(t.Context())
+			v, _, _ := f.srv.ledger.OutputVerdicts(t.Context(), 1)
+			return v[ledger.PartContext] != verdictPending
+		})
+	})
+	t.Run("the check that never waits", func(t *testing.T) {
+		e := termEnv(t, 4096)
+		s := newFedTermSession(t, e, "silent", 80, 24)
+		holedWithACopyDue(t, e, s, rand.New(rand.NewPCG(1555, 1556)), nil)
+		if v := e.srv.copyCheck.JudgeNow(context.Background(), own, false); v != verdictPending {
+			t.Fatalf("with the source holed: %s", v)
+		}
+		if s.due() {
+			t.Fatal("the check that never waits left the copy due")
+		}
+	})
 }

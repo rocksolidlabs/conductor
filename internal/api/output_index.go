@@ -627,7 +627,14 @@ func (x *outputIndex) closeHole(name string, gen int) {
 	}
 }
 
-// holed says a live source is holed (holes): the caller holds mu.
+// holed says a live source is holed (holes).
+func (x *outputIndex) holed() bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.holedLocked()
+}
+
+// holedLocked says a live source is holed (holes): the caller holds mu.
 func (x *outputIndex) holedLocked() bool { return len(x.holes) > 0 }
 
 // keepText takes the whole text of a kept source (a check's log,

@@ -1194,8 +1194,9 @@ room), waits for the index and reads again (at most three rounds, then
 `pending`), waits for the index after the read
 its lookup uses, and looks the text up against the index and that read
 together; the check inside a write waits for the models 5 ms in all,
-makes no copy, and is `pending` while one is due or a model was not
-read. Two whole lines count wherever each is found (a source, a live
+makes no copy but where a source is holed (it then makes the due copies
+within those 5 ms and answers `pending`), and is `pending` while one is
+due or a model was not read. Two whole lines count wherever each is found (a source, a live
 screen, a model's read), a line found in two places once. A session
 whose model failed (dropped after a fault, or it gave up) keeps every
 check `pending`, the sync status saying so, until its terminal starts
@@ -1228,7 +1229,9 @@ gave the store the check (`dispatch.Store.SetOutputCheck`, at start with
 a sync store registered, after `WithholdPending` made every verdict a
 process before left `pending` `output`); a pending verdict is judged
 again when its write is told and every 2 s, once the index is whole
-(`settlePending`), `output` when a source was pruned after the row was
+(`settlePending`; the sessions' due copies of their histories are made
+first, at most 2 s of waiting for the models in all, so a hole that only
+a copy closes closes with the session silent), `output` when a source was pruned after the row was
 written or when another process wrote it. `DispatchChanges` judges a row from before the check
 at hand-out (an agent's `output` whatever the check finds, every actor but
 the operator's and the store's own taken as an agent's) and ends its page
@@ -1647,7 +1650,8 @@ sees the cut's words in place of the whole part. The ledger judges a
 decision's parts inside its transaction in a form that never waits for
 the index and never reads a kept source (`JudgeNow`); what it cannot
 judge then is `pending`, and the settle loop, running whenever a sync
-store is registered, judges it outside the ledger's lock. While any part
+store is registered, judges it outside the ledger's lock (the sessions'
+due copies of their histories made first, as for a Dispatch row). While any part
 of a request is pending the whole request is kept back, so a request has
 one form at a rev. The door keeps the request part's hash it admitted in
 the answer's authority (`requestSha256`), and the recheck shows the

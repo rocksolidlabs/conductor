@@ -37,9 +37,9 @@ type outputGuard struct {
 	// terms lists the sessions whose terminal's history is fed to the index
 	// (term:<id>): a check reads each one's model first (output_term.go).
 	terms func() []termModel
-	// rounds orders the waiting checks' rounds of captures and copies: one
-	// check's at a time, so a session's model has at most one waiting
-	// check waiting for it.
+	// rounds orders the waiting checks' rounds of captures and copies, and
+	// a settle's making of the due copies: one at a time, so a session's
+	// model has at most one waiting caller.
 	rounds sync.Mutex
 	// nowWait, a test's seam, is the context the check that never waits
 	// waits for the models within (judgeNowWait in all); afterCapture runs
@@ -93,7 +93,8 @@ func (g *outputGuard) Judge(ctx context.Context, text string, agent bool) string
 
 // JudgeNow is Judge in the form the ledger calls inside a transaction,
 // under its lock: it never waits for the index, never reads a kept source,
-// and waits for the sessions' models judgeNowWait in all, making no copy.
+// and waits for the sessions' models judgeNowWait in all, making no copy
+// but where a source is holed (makeCopies).
 // While a session's model cannot be read in that time, has failed, or its
 // copy of the history is due, while the index is behind, or when a hit could only be
 // confirmed by reading a kept source (a check's log, which the ledger
@@ -109,7 +110,18 @@ func (g *outputGuard) JudgeNow(ctx context.Context, text string, agent bool) str
 	if len(text) < indexLine {
 		return verdictClean
 	}
-	if g == nil || g.index == nil || !g.index.wholeNow() {
+	if g == nil || g.index == nil {
+		return verdictPending
+	}
+	if !g.index.wholeNow() {
+		if g.index.holed() {
+			// A hole of a terminal's history closes only with its copy: it is
+			// made here, within the models' judgeNowWait, so that a settle
+			// finds it taken.
+			wait, cancel := g.waitNow(ctx)
+			g.makeCopies(wait)
+			cancel()
+		}
 		return verdictPending
 	}
 	wait, cancel := g.waitNow(ctx)
@@ -319,9 +331,16 @@ const settleEvery = 2 * time.Second
 // beside this one over the same folder or one that ended: what it may
 // have quoted lived in that process's memory), and when a source was
 // pruned after the row was written (what it quoted may be gone), else what
-// the check finds now. It answers how many rows it settled.
+// the check finds now. The sessions' due copies of their histories are made
+// first (settleCopies, bounded): a hole of a terminal's history closes only
+// with its copy, so a silent session's rows settle. It answers how many rows
+// it settled.
 func (s *Server) settlePending(ctx context.Context) int {
-	if s.dispatch == nil || s.copyCheck == nil || !s.outputs.whole(ctx) {
+	if s.dispatch == nil || s.copyCheck == nil {
+		return 0
+	}
+	s.copyCheck.settleCopies(ctx)
+	if !s.outputs.whole(ctx) {
 		return 0
 	}
 	rows, err := s.dispatch.PendingRows(ctx, dispatch.MaxPendingPage)

@@ -498,12 +498,14 @@ func partWrittenAt(rec ledger.DecisionRecord, part string) time.Time {
 
 // settleDecisionParts judges the ledger's pending decision parts again once
 // the index is whole: output when a source was pruned after the decision
-// was opened, else what the check finds now. It answers how many it
-// settled and whether parts are left pending.
+// was opened, else what the check finds now. The sessions' due copies of
+// their histories are made first (settleCopies, bounded). It answers how
+// many it settled and whether parts are left pending.
 func (s *Server) settleDecisionParts(ctx context.Context) (int, bool) {
 	if s.ledger == nil || s.copyCheck == nil || s.syncName() == "" {
 		return 0, false
 	}
+	s.copyCheck.settleCopies(ctx)
 	if !s.outputs.whole(ctx) {
 		return 0, true
 	}

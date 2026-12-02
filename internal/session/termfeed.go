@@ -299,6 +299,31 @@ func (s *Local) CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded
 	return c, true
 }
 
+// MakeTermCopy tries the copy of the history a due change asks for (where
+// the index has room), under the model's lock, waiting for it until ctx ends
+// (false: not tried), and reads nothing else of the model. A session with no
+// feeder, or whose model failed, has none to make.
+func (s *Local) MakeTermCopy(ctx context.Context) bool {
+	if !s.hasModel || s.feeder == nil {
+		return true
+	}
+	if !s.lockVTCtx(ctx) {
+		return false
+	}
+	defer s.unlockVT()
+	f := s.feeder
+	s.modelCall("copy", func(vt *xterm.Terminal) {
+		if !vt.Usable() {
+			return
+		}
+		f.observe(vt.HistoryState())
+		if f.due != f.fedDue {
+			f.resync(vt)
+		}
+	})
+	return true
+}
+
 // lockVTCtx is lockVT waiting until ctx ends; false when the lock was not
 // taken by then (a lock free is taken whatever ctx says).
 func (s *Local) lockVTCtx(ctx context.Context) bool {

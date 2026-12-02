@@ -44,6 +44,7 @@ func (t *termText) FeedWhole(name string, p []byte, keep int) bool {
 // termModel is a session whose model the check reads (session.Local).
 type termModel interface {
 	CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded int, tail, head func(string) int) (session.TermCapture, bool)
+	MakeTermCopy(ctx context.Context) bool
 }
 
 // termModels is every registered local session that feeds the check its
@@ -65,6 +66,9 @@ const (
 	// checkRounds bounds a waiting check's rounds of captures: past them,
 	// a copy still due leaves the verdict pending.
 	checkRounds = 3
+	// copiesWait bounds a settle's making of the due copies (settleCopies):
+	// its wait for the turn and for the sessions' models, all together.
+	copiesWait = indexCatchUp
 )
 
 // foldedLen is a text's length as the index folds it.
@@ -139,6 +143,37 @@ func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string
 	}
 	g.index.termFailed.Store(false)
 	return seen, due, false, true
+}
+
+// makeCopies makes every session's due copy of its history where the index
+// has room, one model's lock at a time, each let go before the next is
+// taken and none held when it returns, waiting for them within ctx: one try
+// for each session. A hole of a terminal's history closes only with its
+// copy, and a silent session's copy is otherwise made only by a check that
+// the index's gate keeps from running.
+func (g *outputGuard) makeCopies(ctx context.Context) {
+	if g.terms == nil {
+		return
+	}
+	for _, m := range g.terms() {
+		if !m.MakeTermCopy(ctx) {
+			return
+		}
+	}
+}
+
+// settleCopies is makeCopies as a settle runs it before it asks whether the
+// index is whole: in the waiting checks' turn (so a session's model still
+// has at most one waiting caller), within copiesWait in all.
+func (g *outputGuard) settleCopies(ctx context.Context) {
+	if g == nil || g.index == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, copiesWait)
+	defer cancel()
+	g.rounds.Lock()
+	defer g.rounds.Unlock()
+	g.makeCopies(ctx)
 }
 
 // captured is a waiting check's read of the models, in rounds: each round
