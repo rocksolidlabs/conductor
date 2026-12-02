@@ -452,14 +452,16 @@ func holedWithACopyDue(t *testing.T, e *testEnv, s *fedSession, r *rand.Rand, wr
 	if !holed || ringHoled {
 		t.Fatalf("the history's source holed %v, the ring holed %v: the test proves nothing", holed, ringHoled)
 	}
+	// Due before the worker goes: no copy is made while the history's feed
+	// is queued, and the server's own settle may make it once it is not.
+	if !s.due() {
+		t.Fatal("no copy due: the test proves nothing")
+	}
 	release()
 	indexDrained(x)
 	x.mu.Lock()
 	x.maxQueued = defaultMaxQueued
 	x.mu.Unlock()
-	if !s.due() {
-		t.Fatal("no copy due: the test proves nothing")
-	}
 }
 
 // A history's source holed by a feed the index let go, its session silent
@@ -507,8 +509,18 @@ func TestACopyAHoleWaitsForIsMadeWithNoFurtherOutput(t *testing.T) {
 	t.Run("the check that never waits", func(t *testing.T) {
 		e := termEnv(t, 4096)
 		s := newFedTermSession(t, e, "silent", 80, 24)
+		// The server's own settles wait for the guard's turn, held here: the
+		// copy is the check's to make.
+		g := e.srv.copyCheck
+		if err := g.takeTurn(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		defer g.giveTurn()
 		holedWithACopyDue(t, e, s, rand.New(rand.NewPCG(1555, 1556)), nil)
-		if v := e.srv.copyCheck.JudgeNow(context.Background(), own, false); v != verdictPending {
+		if !s.due() {
+			t.Fatal("the copy was made before the check: the test proves nothing")
+		}
+		if v := g.JudgeNow(context.Background(), own, false); v != verdictPending {
 			t.Fatalf("with the source holed: %s", v)
 		}
 		if s.due() {
