@@ -271,6 +271,15 @@ function unpack(p: Packed): string {
   return typeof p === 'string' ? p : p.map((x) => (typeof x === 'string' ? x : x[0].repeat(x[1]))).join('')
 }
 
+// Every code unit past the printable ASCII ones, as a JSON text holds it
+// inside its strings. Made from numbers, so that this file holds none.
+const pastAscii = new RegExp('[' + String.fromCharCode(0x7f) + '-' + String.fromCharCode(0xffff) + ']', 'g')
+
+/** A JSON text in ASCII alone: every other code unit as its escape, so that the fixture holds no character a reader cannot see as itself. */
+function ascii(json: string): string {
+  return json.replace(pastAscii, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
+}
+
 describe('the proof that every line a card copies is kept', () => {
   it('packsLongTextWhole: a packed text is the text', () => {
     for (const s of ['short', 'x\t'.repeat(60000) + 'tail', 'head' + '\u007f'.repeat(48000), 'ab'.repeat(100) + 'c'.repeat(5000) + 'abc'.repeat(70)]) expect(unpack(pack(s))).toBe(s)
@@ -280,8 +289,9 @@ describe('the proof that every line a card copies is kept', () => {
     const cases = generate()
     expect(cases.length).toBeGreaterThan(350)
     const packed = cases.map((c) => ({ ...c, input: pack(c.input), lines: c.lines.map(pack) }))
-    // One case a line.
-    const text = `{"seed":1175,"cases":[\n${packed.map((c) => JSON.stringify(c)).join(',\n')}\n]}\n`
+    // One case a line, in ASCII.
+    const text = `{"seed":1175,"cases":[\n${packed.map((c) => ascii(JSON.stringify(c))).join(',\n')}\n]}\n`
+    expect(pastAscii.test(text), 'the fixture holds a character past ASCII as itself').toBe(false)
     const path = fileURLToPath(new URL('../../../internal/api/testdata/card-lines.json', import.meta.url))
     if (process.env.CONDUCTOR_WRITE_FIXTURES === '1') writeFileSync(path, text)
     const committed = existsSync(path) ? readFileSync(path, 'utf8') : ''
