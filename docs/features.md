@@ -1413,9 +1413,15 @@ decision, a ticket or a layout leaves the machine.
   request keeps so is built under 2 MiB, in parts of 256 KiB, each part after a
   cut beginning where 64 bytes before the cut, as the index folds them, are in
   it too; a request whose text would
-  pass it is not shown, refused as too large to show. A session keeps at most
-  32 MiB so: past it the oldest entries that keep it go whole, an open
-  request's never.
+  pass it is not shown, refused as too large to show. A chat's requests keep
+  at most 32 MiB so, held at the door: a request whose text has no room left
+  in it, taken or refused, keeps nothing and is not drawn, the notice "This
+  chat holds too many large requests to show another; Conductor declined
+  it." in its place, and the agent is told the same words. Nothing is
+  dropped for that budget: what an entry keeps goes with the entry when the
+  chat's history lets it go, and the notices move the history on, so room
+  comes back. A tool step's summary as its row draws it is counted and never
+  refused (under 3 MiB in all): 35 MiB at most.
 - **Decisions handed out and answers handed in.** A decision reaches the store as
   its document, its request kept back while a part of it is pending or quotes
   output. An answer made on another machine is taken only for a decision under the

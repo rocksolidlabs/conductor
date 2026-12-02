@@ -1595,7 +1595,7 @@ Every string is one short sentence.
 | a permission answer that no longer matches (`stale_request`) | "This request changed or was answered." |
 | an `answer` or a line naming a permission request (`permission`) | "Answer this request with its own buttons." |
 | a request's entry, ended | "Answered by the agent's own rules." / "The request was lost." / "The turn was stopped." |
-| what the agent is told when Conductor denies | "Conductor keeps agents out of its own files." / "Too many requests are waiting; this one was denied." / "Nobody answered in time." / "The session ended before anyone answered." / "Not a call this session is making." / "Already asked." / "Conductor cannot show this call exactly." / "This call's input is too large for Conductor to show it whole." / "Conductor lost this request." / "Withdrawn: answered elsewhere." |
+| what the agent is told when Conductor denies | "Conductor keeps agents out of its own files." / "Too many requests are waiting; this one was denied." / "Nobody answered in time." / "The session ended before anyone answered." / "Not a call this session is making." / "Already asked." / "Conductor cannot show this call exactly." / "This call's input is too large for Conductor to show it whole." / "This chat holds too many large requests to show another; Conductor declined it." / "Conductor lost this request." / "Withdrawn: answered elsewhere." |
 | `transcript_gone` | "That part of the chat is no longer kept." |
 | an older switchyard | "Chats are not published: the switchyard is older than this server." |
 | another Claude Code session holds the conversation | "Another Claude Code session holds this conversation." |
@@ -3357,10 +3357,22 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   writer that stops at `MaxShownText` (2 MiB, eight parts, each overlap counted
   again): a request whose text would pass it is not shown, refused before its
   entry is published with the words of an input too large to show
-  (`TooLargeWords`, a tool server's `ServerNotShownWords`). A session keeps at
-  most `MaxShownKept` (32 MiB) so, every entry together: past it the oldest
-  entries that keep such text and are not held go whole, as any entry the
-  transcript drops (the eight open requests hold 16 MiB at most). A no-break
+  (`TooLargeWords`, a tool server's `ServerNotShownWords`). A session's
+  requests keep at most `MaxShownKept` (32 MiB) so, every entry's text as
+  drawn counted, held at the door (`shownFitsLocked`, asked under the
+  session's lock before every path that keeps a request's text, its
+  refusals among them, in the same hold as the charge): a request whose text
+  has no room keeps nothing and is not drawn, a `not_shown` notice of fixed
+  words in its place (`ShownFullWords`, which the agent is told too), costing
+  the budget nothing and moving the transcript's own bounds on. The budget
+  adds no eviction beyond what the transcript already did: the count and
+  the kept text leave with their entry when the transcript's bounds let it
+  go, or with the transcript itself, and at no other moment (not at an
+  answer, a withdrawal, a child started again, or a session stopped while
+  its transcript is kept; an input part let go alone gives nothing back).
+  A tool step's summary as drawn is counted and never refused, under 3 MiB
+  for the transcript's thousand entries: 35 MiB at most, of that text
+  alone. A no-break
   space is a mark on both sides (the table takes it out: an engine's copy turns
   it into a space). A tool step keeps its summary as its row draws it
   (`stepShown`). A tool server's request refused past the bound a card reads
