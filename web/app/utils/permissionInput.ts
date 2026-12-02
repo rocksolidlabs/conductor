@@ -340,9 +340,10 @@ export interface InputRow {
 
 /**
  * A value inside an input as the question draws it (docs/plans/chat-or-terminal.md, design 11): a string as text with its line breaks
- * (`text`), a number, true, false, null or an empty object or array as its JSON (`json`), an object as its members' rows in the order
- * the input holds them, an array as its items in order. A value past a bound is its canonical line (`line`): what the whole value was
- * drawn as before. Every member is drawn: none is left out, reordered, merged or summarized.
+ * (`text`), a number, true, false, null or an empty object or array as its JSON (`json`), an object as its members' rows (those drawn
+ * on one line first, then its boxes, then its text of several lines, each in the order the input holds them), an array as its items
+ * in order. A value past a bound is its canonical line (`line`): what the whole value was
+ * drawn as before. Every member is drawn, with its whole value: none is left out, merged or summarized, and none moved but by its kind.
  */
 export type ShownValue =
   | { kind: 'text' | 'json' | 'line'; text: string }
@@ -371,7 +372,16 @@ export function shownValue(v: JsonValue, depth = 1): ShownValue {
   if (n === 0) return { kind: 'json', text: canonical(v) }
   if (depth > MAX_SHOWN_DEPTH || n > MAX_SHOWN_MEMBERS) return { kind: 'line', text: canonical(v) }
   if (Array.isArray(v)) return { kind: 'array', items: v.map((x) => shownValue(x, depth + 1)) }
-  return { kind: 'object', members: v.obj.map(([key, x]) => ({ key, value: shownValue(x, depth + 1) })) }
+  const members = v.obj.map(([key, x]) => ({ key, value: shownValue(x, depth + 1) }))
+  // In a box, what is short comes first: the members drawn on one line, then the boxes, then the text of several lines, each kind in
+  // the input's order (a file's path and kind above its diff). Every name stays with its whole value; an array keeps its order.
+  return { kind: 'object', members: [0, 1, 2].flatMap((k) => members.filter((m) => drawnKind(m.value) === k)) }
+}
+
+/** How a value is drawn in a box: on one line (0), as a box of its own (1), or as text of several lines (2). */
+function drawnKind(v: ShownValue): 0 | 1 | 2 {
+  if (v.kind === 'object' || v.kind === 'array') return 1
+  return v.kind === 'text' && v.text.includes('\n') ? 2 : 0
 }
 
 /** A value as the question draws it, every string marked (markWhole): a name's hidden characters, a text's line ends and all. */

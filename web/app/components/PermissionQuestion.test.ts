@@ -321,7 +321,7 @@ describe('a nested value is drawn so that it can be read', () => {
         ['notebook', text('support')],
         [
           'note',
-          obj(['title', text('Refund policy')], ['body', text('Line 1\nLine 2')], ['pinned', json('true')], ['archived', json('false')], ['parent', json('null')], ['words', json('12')], ['tags', arr(text('refunds'), text('policy'))], ['extra', json('{}')], ['links', json('[]')]),
+          obj(['title', text('Refund policy')], ['pinned', json('true')], ['archived', json('false')], ['parent', json('null')], ['words', json('12')], ['extra', json('{}')], ['links', json('[]')], ['tags', arr(text('refunds'), text('policy'))], ['body', text('Line 1\nLine 2')]),
         ],
       ),
     )
@@ -353,7 +353,7 @@ describe('a nested value is drawn so that it can be read', () => {
     expect([MAX_SHOWN_DEPTH, MAX_SHOWN_MEMBERS, MAX_SHOWN_STRING]).toEqual([3, 100, MAX_PART_READ])
     // Depth: a row's value is at 1; a box at 3 is drawn, one at 4 is its line, its siblings drawn as ever.
     const deep = '{"a":{"b":{"c":{"d":{"e":1}},"k":"v"}}}'
-    expect(shownInput(entryFor('t', deep), enc(deep)).rows[0]!.value).toEqual(obj(['b', obj(['c', obj(['d', line('{"e":1}')])], ['k', text('v')])]))
+    expect(shownInput(entryFor('t', deep), enc(deep)).rows[0]!.value).toEqual(obj(['b', obj(['k', text('v')], ['c', obj(['d', line('{"e":1}')])])]))
     // A value inside a box at 3 that is no box is drawn as ever.
     const fits = '{"a":{"b":{"c":"x\\ny"}}}'
     expect(shownInput(entryFor('t', fits), enc(fits)).rows[0]!.value).toEqual(obj(['b', obj(['c', text('x\ny')])]))
@@ -377,13 +377,38 @@ describe('a nested value is drawn so that it can be read', () => {
     expect(shownValue(over)).toEqual(text(over))
   })
 
-  it('drawsEveryMember: a member the page does not know is drawn in its place, with what it holds, as every other', () => {
+  it('putsWhatIsShortFirst: in a box, the members drawn on one line, then the boxes, then the text of several lines, each in the input\'s order; every name with its whole value; an array in its order; the digest the canonical bytes\'; the end mark after the last row as drawn', () => {
+    const change = { diff: '@@ -1 +1 @@\n-a\n+b\n', kind: { type: 'update' }, path: '/home/ada/code/shop-api/a.md', note: 'one\ntwo', size: 12, tags: ['x', 'y'], empty: {}, z: 'last line' }
+    const input = JSON.stringify({ changes: [change, { path: '/home/ada/code/shop-api/b.md', diff: '+c\n' }] })
+    const s = shownInput(entryFor('fileChange', input), enc(input))
+    expect(s.exact).toBe(true)
+    expect(s.digest).toBe(inputDigest('fileChange', canonical(parseStrict(input)!)))
+    const items = (s.rows[0]!.value as { items: Array<{ members: Array<{ key: string; value: unknown }> }> }).items
+    // The array keeps its order; in each box, one line first, then boxes, then several lines, each kind in the input's order.
+    expect(items.map((i) => i.members.map((m) => m.key))).toEqual([
+      ['path', 'size', 'empty', 'z', 'kind', 'tags', 'diff', 'note'],
+      ['path', 'diff'],
+    ])
+    // The same members, each with its whole value.
+    const first = items[0]!.members
+    expect(new Map(first.map((m) => [m.key, m.value]))).toEqual(new Map(Object.entries(change).map(([k, v]) => [k, shownValue(parseStrict(JSON.stringify(v))!, 3)])))
+    // The rows of the whole input keep the input's order; a box's rows are drawn in the order shownValue gives them.
+    const order = '{"b":{"x":1},"a":"one\\ntwo","c":3}'
+    expect(shownInput(entryFor('t', order), enc(order)).rows.map((r) => r.key)).toEqual(['b', 'a', 'c'])
+    expect(valueSrc).toContain('<div v-for="(m, i) in value.members" :key="i"')
+    // The end mark follows the whole input as drawn: after its list, the last thing in it.
+    const whole = src.slice(src.indexOf('<dl v-if="drawn && input"'))
+    expect(whole.indexOf('</dl>')).toBeLessThan(whole.indexOf('data-permission-input-end'))
+    expect(whole.slice(0, whole.indexOf('</dl>'))).not.toContain('data-permission-input-end')
+  })
+
+  it('drawsEveryMember: a member the page does not know is drawn among its kind, with what it holds, as every other', () => {
     const input = '{"changes":[{"path":"/home/ada/code/shop-api/a.md","kind":{"type":"update","move_path":"/home/ada/code/shop-api/b.md"},"diff":"-a\\n+b\\n","unified":{"hunks":2,"note":"new"}}],"reason":null}'
     const s = shownInput(entryFor('fileChange', input), enc(input))
     expect(s.exact).toBe(true)
     expect(s.rows.map((r) => r.key)).toEqual(['changes', 'reason'])
     expect(s.rows[0]!.value).toEqual(
-      arr(obj(['path', text('/home/ada/code/shop-api/a.md')], ['kind', obj(['type', text('update')], ['move_path', text('/home/ada/code/shop-api/b.md')])], ['diff', text('-a\n+b\n')], ['unified', obj(['hunks', json('2')], ['note', text('new')])])),
+      arr(obj(['path', text('/home/ada/code/shop-api/a.md')], ['kind', obj(['type', text('update')], ['move_path', text('/home/ada/code/shop-api/b.md')])], ['unified', obj(['hunks', json('2')], ['note', text('new')])], ['diff', text('-a\n+b\n')])),
     )
     expect(s.rows[1]!.value).toEqual(json('null'))
   })

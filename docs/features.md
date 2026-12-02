@@ -1042,7 +1042,9 @@ a flag, or its session's start holds one beside its one `--session-id`.
   command or a path never cut, in one line that opens to the whole input; under it
   **Allow once** and **Deny** (with an optional message to the agent, at most
   500 bytes). An object or an array inside the input is drawn member by
-  member: an object's members as rows in a box of their own, an array's items
+  member: an object's members as rows in a box of their own (those on one line
+  first, then the boxes, then the text of several lines: a file's path and kind
+  above its diff), an array's items
   in order, each in a box under its place ("1 of 2"), each string as text with
   its line breaks in a block of its own (a file change's files one by one, each
   with its path, its kind and its diff). Past three levels, past 100 members,

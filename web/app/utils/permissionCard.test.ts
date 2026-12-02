@@ -27,13 +27,13 @@ describe('what a copy of a card yields', () => {
       'Shelf\\tlabel··',
       'next',
       'arguments',
-      'tags',
-      'amber',
-      'birch',
       'n',
       '3',
       'none',
       '{}',
+      'tags',
+      'amber',
+      'birch',
     ])
     expect(copied(text.rows[1]!.value.pieces, false)).toBe('Shelf\\tlabel··⏎ next')
   })

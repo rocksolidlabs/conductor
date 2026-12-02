@@ -3,7 +3,8 @@ import type { MarkedValue } from '~/utils/permissionInput'
 
 /**
  * A value inside a permission request's input, drawn so that it can be read (PermissionQuestion.vue, utils/permissionInput.ts
- * shownValue): an object as its members' rows in a bordered box, each member's name outside its value; an array as its items in
+ * shownValue): an object as its members' rows in a bordered box (those on one line first, then the boxes, then the text of several
+ * lines), each member's name outside its value; an array as its items in
  * order, each in a bordered box under its place, which the page draws ("1 of 2"); a string, and a value past a bound as its canonical
  * line, as text with its line breaks in an inset block of its own; a number, true, false and null as their JSON. A name and a place
  * are never inside a block that holds text, so no text can pass for a name, a place or another item.

@@ -3320,7 +3320,9 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   as text; a tab is drawn `\t`, as a carriage return is `\r`. A value that
   is an object or an array is drawn member by member
   (`permissionInput.ts` `shownValue`, `PermissionValue.vue`): an object's
-  members as rows in a bordered box, in the order the input holds them; an
+  members as rows in a bordered box, those drawn on one line first, then its
+  boxes, then its text of several lines, each in the order the input holds
+  them (a file's path and kind above its diff); an
   array's items in order, each in a bordered box under its place, which the
   page draws ("1 of 2"); a string as text with its line breaks in an inset
   block of its own; a number, true, false, null, `{}` and `[]` as their
