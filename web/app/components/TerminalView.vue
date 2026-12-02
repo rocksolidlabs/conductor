@@ -3,7 +3,7 @@ import { Terminal, type ILink, type ILinkProvider } from '@xterm/xterm'
 import { liveAttention } from '~/utils/attention'
 import { holdsBreak, PASTE_BREAKS, PASTE_HELD, PASTE_MOVED, PASTE_OFFLINE, pasteHeld, pasteKeys, startupShown } from '~/utils/terminalPaste'
 import { FitAddon } from '@xterm/addon-fit'
-import { scaleFontCap, scaleStep, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type FontMeasures, type FontSearch, type SizerView } from '~/utils/terminalSizer'
+import { askOwedFit, scaleFontCap, scaleStep, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type FontMeasures, type FontSearch, type SizerView } from '~/utils/terminalSizer'
 import { clipboardKey, forcesSelection, menuPress, pressClearsSelection, readRightClickPastes, rightClick, RightPress, withholdsMove, writeRightClickPastes } from '~/utils/terminalClipboard'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -330,18 +330,42 @@ const conn = useSessionConnection(() => props.createTransport())
 /** The way the terminal last drew: a move back to the terminal starts it again empty, with the new process. */
 let drawnWay = 'terminal'
 /**
- * A move back to the terminal asks this window's fit (askOwedFit): owed once the terminal has begun again, asked once the move is
- * over too, whichever of the two comes last, since the way message that begins it is sent while the move is still under way.
+ * A move back to the terminal owes this window's fit (askOwed): owed once the terminal has begun again, asked once the move is
+ * over too, whichever of the two comes last, since the way message that begins it is sent while the move is still under way. Asked
+ * by who holds the size (owedFitAsk): a window that holds it fits; one while nobody does measures without changing its terminal; one
+ * that follows another's size asks nothing, its terminal kept at the session's grid, scaled.
  */
 let owedFit = false
-function askOwedFit() {
+function askOwed() {
   if (!owedFit || !conn.takesTerminal()) return
   owedFit = false
-  if (!mayFit() || stream.owe('fit')) return
-  // Asked as the connect asks it: at the font this window would use, not the scaled one.
-  leaveScaled()
-  const { cols, rows } = measure(true)
-  if (cols) conn.resize(cols, rows)
+  if (stream.owe('fit')) return
+  askOwedFit(sizerView(), { fit: () => measure(true), measure: measureOwn, send: (cols, rows) => conn.resize(cols, rows) })
+}
+/**
+ * The cell this full view last measured at its own font (fitPane), with what a cell's size depends on: the renderer, the device pixel
+ * ratio and the fonts loaded. measureOwn reads it only while all three are as they were.
+ */
+let ownCell: { width: number; height: number; renderer: string; dpr: number; fonts: number } | undefined
+/**
+ * The size this full view would ask for, at its own font, read off its pane as the fit addon reads it (the pane less the terminal's
+ * padding and the addon's 14 px kept for a scrollbar, over the cell), its terminal left as it is: 0 × 0 when no cell is known.
+ */
+function measureOwn(): { cols: number; rows: number } {
+  const el = term?.element
+  const pane = el?.parentElement
+  const cell = ownCell
+  if (!term || !el || !pane || !cell || cell.renderer !== renderer.value || cell.dpr !== window.devicePixelRatio || cell.fonts !== fontsLoaded) return helloSize(false, 0, 0)
+  const ps = getComputedStyle(pane)
+  const es = getComputedStyle(el)
+  const px = (v: string) => Number.parseInt(v) || 0
+  const gutter = term.options.scrollback === 0 ? 0 : 14
+  const size = tileFit(
+    { width: px(ps.width), height: px(ps.height) },
+    { width: px(es.paddingLeft) + px(es.paddingRight) + gutter, height: px(es.paddingTop) + px(es.paddingBottom) },
+    cell,
+  )
+  return size ? helloSize(true, size.cols, size.rows) : helloSize(false, 0, 0)
 }
 /** A full view leaves its scaled view for the font it would size the session at; an answer that leaves the size elsewhere scales it again. */
 function leaveScaled() {
@@ -371,7 +395,7 @@ watch(
   (now, was) => {
     if (!was || now) return
     notice.value = noticeAfterMove(notice.value)
-    askOwedFit()
+    askOwed()
     if (!chatShown.value) scheduleResize()
   },
 )
@@ -457,7 +481,15 @@ type RenderService = { dimensions: { css: { cell: { width: number; height: numbe
  */
 function fitPane() {
   if (!term || !fit) return
-  if (props.fit !== 'tile') return fit.fit()
+  if (props.fit !== 'tile') {
+    fit.fit()
+    // At its own font, the cell a later measure without a fit reads (measureOwn).
+    const cell = (term as unknown as { _core?: { _renderService?: RenderService } })._core?._renderService?.dimensions?.css?.cell
+    if (props.fit === 'fill' && term.options.fontSize === props.fontSize && cell?.width && cell.height) {
+      ownCell = { width: cell.width, height: cell.height, renderer: renderer.value, dpr: window.devicePixelRatio, fonts: fontsLoaded }
+    }
+    return
+  }
   const el = term.element
   const pane = el?.parentElement
   const render = (term as unknown as { _core?: { _renderService?: RenderService } })._core?._renderService
@@ -777,7 +809,7 @@ function handleControl(msg: ControlMessage) {
         // (askOwedFit). The begin reads the session's size as it runs, after the resizes written before it have set it.
         stream.way(() => sessionSize.value, () => {
           owedFit = way === 'terminal'
-          askOwedFit()
+          askOwed()
         })
       }
       break

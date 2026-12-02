@@ -52,6 +52,36 @@ export function sizedElsewhere(v: SizerView): boolean {
   return v.fit === 'fill' && v.welcomed && !v.mayFit && !v.compact && !v.ended
 }
 
+/**
+ * How a view asks for its size when a move back to the terminal owes it a fit (TerminalView's askOwedFit), by who holds the size:
+ * - `fit`: the view holds it, and fits its terminal to its pane, as its every fit does;
+ * - `measure`: nobody holds it (the owner gives it to one of the owner's own windows that asks); the view measures what it would
+ *   ask for and changes nothing in its terminal, for an owner that does not give it the size answers nothing;
+ * - null: another window holds it, or the view may not size the session; the view asks nothing, and its terminal keeps the
+ *   session's grid and its scaled view.
+ * An older owner (no `sizer`) takes every controller's size: every view holds it.
+ */
+export function owedFitAsk(v: Pick<SizerView, 'mayFit' | 'sizer' | 'sizedBy' | 'me'>): 'fit' | 'measure' | null {
+  if (!v.mayFit) return null
+  if (holdsSize(v)) return 'fit'
+  return v.sizedBy === '' ? 'measure' : null
+}
+
+/** What asking an owed fit does, as the view does it: `fit` fits its terminal to the pane, `measure` reads the pane alone. */
+export interface OwedFitWays {
+  fit(): { cols: number; rows: number }
+  measure(): { cols: number; rows: number }
+  send(cols: number, rows: number): void
+}
+
+/** Asks an owed fit by owedFitAsk's rule: a view that follows another's size calls none of `ways`. */
+export function askOwedFit(v: Pick<SizerView, 'mayFit' | 'sizer' | 'sizedBy' | 'me'>, ways: OwedFitWays): void {
+  const ask = owedFitAsk(v)
+  if (!ask) return
+  const { cols, rows } = ask === 'fit' ? ways.fit() : ways.measure()
+  if (cols) ways.send(cols, rows)
+}
+
 /** The font sizes a scaled pane may draw the session's grid at. */
 export const SCALE_FONT = { min: 5, max: 28 } as const
 

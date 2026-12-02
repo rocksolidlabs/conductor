@@ -1058,7 +1058,10 @@ not take stays in its terminal, the switch saying which.
   moving, and the window sends it no size and no keys until the move ends.
   A move back to the terminal begins the window's terminal again before the
   new process's first output, and the window's size is asked once that
-  terminal has begun and the move has ended.
+  terminal has begun and the move has ended: by a window that holds the
+  session's size, or, while no window holds it, measured without changing
+  the window's terminal; a window that follows another's size asks
+  nothing and keeps the session's grid, scaled.
 - **Run as, at launch.** The Launch agent dialog offers **Run as: Terminal |
   Chat** for an agent that can run as a chat: the choice alone, nothing of
   how it is carried out. With Chat, the session starts in its terminal, its
