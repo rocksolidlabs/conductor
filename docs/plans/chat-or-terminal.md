@@ -3335,12 +3335,16 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   read from the first row to the end, cover every string drawn. Every string
   the card draws as text (the tool, the folder, a tool server's name, tool and
   message, every string of the input at any depth, names too, the words of an
-  array joined as the line draws them, and the canonical line of every object
-  and array) is kept for the copied-output check twice, as it is and as drawn
-  (`internal/session/shown.go`: `drawnText` mirrors `markWhole` and
-  `markHidden`; the fixture `web/app/utils/hiddenMarks.drawn.json` is read by
-  the page's test and the session's), under `<seq>/shown`, at most
-  `MaxTranscriptPart` an entry, cut at the end of its last whole line.
+  array joined as the line draws them, and the canonical line of the input and
+  of every box the card draws as one line) is kept for the copied-output check
+  twice, as it is and as drawn (`internal/session/shown.go`: `drawnText`
+  mirrors `markWhole` and `markHidden`; the fixture
+  `web/app/utils/hiddenMarks.drawn.json` is read by the page's test and the
+  session's), under `<seq>/shown/1` and on: parts of `MaxTranscriptPart`, each
+  beginning 1 KiB before the last one's end so that every line shorter than
+  that is whole in one, never cut off (`maxShownParts`, 24, the most an input
+  at its bound needs). A tool server's request refused past the bound a card
+  reads keeps and draws none of its words.
 - **The note shown once** (the first press of Chat in a browser, kept in
   its storage) is a toast: the vendor's-terms sentence as its title, with
   the agent's site as its action where the catalog gives an `https`

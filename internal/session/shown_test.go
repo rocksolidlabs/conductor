@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // The session draws a string as the permission card does: the fixture the
@@ -49,46 +52,127 @@ func TestTheSessionDrawsTextAsTheCardDoes(t *testing.T) {
 // An entry keeps every string of its input, at any depth, its names too,
 // the words of a command given as an array joined, and the canonical line
 // of every object and array, each as it is and as drawn, on lines of its
-// own; and its tool and folder. Past maxShownKept the text is cut at the
-// end of the last whole line within it.
+// own; and its tool and folder.
 func TestAnEntryKeepsEveryStringItsCardDraws(t *testing.T) {
 	input := []byte(`{"changes":[{"diff":"+Crate\tamber 4417 \n","kind":{"type":"update"},"path":"/home/ada/code/shop-api/a.md"}],"cmd":["git","log"],"deep":{"a":{"b":{"c":{"note":"Crate birch 9921"}}}},"pa` + "\u200b" + `th":1}`)
-	p := shownKept(7, "fileChange", "/home/ada/code/shop-api", input)
-	if len(p) != 1 || p[0].key != "7/shown" || !p[0].again {
+	p := shownKept(7, TranscriptEntry{Tool: "fileChange", Cwd: "/home/ada/code/shop-api"}, input)
+	if len(p) != 1 || p[0].key != "7/shown/1" || !p[0].again {
 		t.Fatalf("kept %+v", p)
 	}
 	lines := strings.Split(string(p[0].b), "\n")
-	has := func(l string) bool {
-		for _, x := range lines {
-			if x == l {
-				return true
-			}
-		}
-		return false
-	}
 	for _, want := range []string{
 		"fileChange", "/home/ada/code/shop-api",
 		"+Crate\tamber 4417 ", `+Crate\tamber 4417·`, `+Crate\tamber 4417 ⏎ `,
 		"update", "/home/ada/code/shop-api/a.md", "changes", "kind", "type",
 		"git log", "Crate birch 9921",
-		`{"note":"Crate birch 9921"}`, `{"c":{"note":"Crate birch 9921"}}`,
+		`{"note":"Crate birch 9921"}`,
 		"pa\u200bth", `pa\u200Bth`,
 	} {
-		if !has(want) {
+		if !slices.Contains(lines, want) {
 			t.Errorf("no line %q in %q", want, p[0].b)
 		}
 	}
-	// Past the bound: cut at a line's end, within it.
-	big := make([]string, 0, 3000)
-	for i := range 3000 {
-		big = append(big, strings.Repeat("x", 100)+string(rune('a'+i%26)))
+	// A box inside one the card draws as its line is not drawn: its line is
+	// not kept.
+	if slices.Contains(lines, `{"c":{"note":"Crate birch 9921"}}`) {
+		t.Error("kept the line of a box the card never draws")
 	}
-	b, _ := json.Marshal(map[string]any{"rows": big})
-	kept := shownKept(8, "", "", b)
-	if n := len(kept[0].b); n > maxShownKept || n < maxShownKept-200 || kept[0].b[n-1] != '\n' {
-		t.Fatalf("kept %d bytes, ending %q", n, kept[0].b[n-1:])
-	}
-	if shownKept(9, "", "", []byte("not json")) != nil {
+	if shownKept(9, TranscriptEntry{}, []byte("not json")) != nil {
 		t.Fatal("an input that is not JSON, no tool or folder, kept something")
+	}
+}
+
+// What an entry keeps is cut into parts, never cut off: each part within
+// MaxTranscriptPart, the next beginning shownOverlap bytes before the cut,
+// so that every line shorter than that is whole in one part and every run
+// of a longer line that long is too. An input past the bound a card reads
+// is not walked: its card draws none of it.
+func TestAnEntryKeepsItsTextInPartsWhole(t *testing.T) {
+	rows := make([]string, 0, 2500)
+	for i := range 2500 {
+		rows = append(rows, strings.Repeat("x", 80)+"\t"+strconv.Itoa(i))
+	}
+	b, _ := json.Marshal(map[string]any{"rows": rows})
+	parts := shownKept(8, TranscriptEntry{}, b)
+	if len(parts) < 2 {
+		t.Fatalf("kept in %d parts", len(parts))
+	}
+	for i, p := range parts {
+		if p.key != "8/shown/"+strconv.Itoa(i+1) || !p.again || len(p.b) > MaxTranscriptPart || !utf8.Valid(p.b) {
+			t.Fatalf("part %d: key %q, %d bytes, valid %v", i, p.key, len(p.b), utf8.Valid(p.b))
+		}
+	}
+	inPart := func(s string) bool {
+		return slices.ContainsFunc(parts, func(p capturedPiece) bool { return bytes.Contains(p.b, []byte(s)) })
+	}
+	for _, r := range rows {
+		if !inPart("\n"+r+"\n") || !inPart("\n"+strings.ReplaceAll(r, "\t", `\t`)+"\n") {
+			t.Fatalf("the row %q is not whole in a part, as it is and as drawn", r)
+		}
+	}
+	// One line longer than a part: every run of shownOverlap bytes of it is
+	// whole in one part.
+	long := strings.Repeat("\x7f", MaxTranscriptPart/3)
+	b, _ = json.Marshal(map[string]any{"a": long})
+	parts = shownKept(9, TranscriptEntry{}, b)
+	drawn := strings.Repeat(`\u007F`, MaxTranscriptPart/3)
+	for i := 0; i+shownOverlap <= len(drawn); i += shownOverlap / 2 {
+		if !inPart(drawn[i : i+shownOverlap]) {
+			t.Fatalf("the run at %d of the long line is in no part", i)
+		}
+	}
+	// Past the bound: the input is not walked.
+	big, _ := json.Marshal(map[string]any{"a": strings.Repeat("Crate amber 4417 ", MaxTranscriptPart/16)})
+	if p := shownKept(10, TranscriptEntry{Tool: "Bash"}, big); len(p) != 1 || bytes.Contains(p[0].b, []byte("Crate")) {
+		t.Fatalf("an input past the bound kept %d parts", len(p))
+	}
+}
+
+// maxShownParts holds for the worst inputs the bound allows: one string of
+// one-byte characters each drawn as six (a DEL) at the bound, as a value,
+// deep past the card's depth and as a tool server's message, and an array of
+// such strings of one character each.
+func TestTheMostAnEntryKeepsFitsItsParts(t *testing.T) {
+	fill := func(wrap func(string) any) []byte {
+		lo, hi := 0, MaxTranscriptPart
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if b, _ := json.Marshal(wrap(strings.Repeat("\x7f", mid))); len(b) <= MaxTranscriptPart {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		b, _ := json.Marshal(wrap(strings.Repeat("\x7f", lo)))
+		return b
+	}
+	many := func(s string) any {
+		items := make([]any, len(s)/4)
+		for i := range items {
+			items[i] = "\x7f"
+		}
+		return map[string]any{"a": items}
+	}
+	for name, c := range map[string]struct {
+		e     TranscriptEntry
+		input []byte
+	}{
+		"a value": {TranscriptEntry{Tool: "Bash"}, fill(func(s string) any { return map[string]any{"a": s} })},
+		"deep": {TranscriptEntry{Tool: "Bash"}, fill(func(s string) any {
+			return map[string]any{"a": map[string]any{"b": map[string]any{"c": map[string]any{"d": map[string]any{"e": s}}}}}
+		})},
+		"a message": {TranscriptEntry{Tool: "search", Server: "notes"}, fill(func(s string) any { return map[string]any{"server": "notes", "tool": "search", "message": s} })},
+		"an array":  {TranscriptEntry{Tool: "Bash"}, fill(many)},
+	} {
+		if c.e.Server != "" {
+			var m map[string]string
+			_ = json.Unmarshal(c.input, &m)
+			c.e.Message = m["message"]
+		}
+		if n := len(shownKept(1, c.e, c.input)); n > maxShownParts {
+			t.Errorf("%s: %d parts, past maxShownParts (%d)", name, n, maxShownParts)
+		} else {
+			t.Logf("%s: %d parts", name, n)
+		}
 	}
 }

@@ -86,8 +86,9 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 	}
 	if why != "" {
 		entry.State, entry.Why = PermissionDenied, why
-		if why == ServerNotShownWords || why == NotACallWords {
-			// Nothing of it shown: its server and message are not drawn.
+		if why == ServerNotShownWords || why == NotACallWords || len(r.Input) > MaxTranscriptPart || len(r.Server)+len(r.Message) > MaxTranscriptPart {
+			// Nothing of it shown: its server and message are not drawn, nor
+			// kept (a request past the bound a card reads is not shown).
 			entry.Tool = ""
 		} else {
 			entry.Server, entry.Message = r.Server, r.Message
@@ -96,7 +97,8 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 		// What the entry keeps is output as a refused call's is: its input
 		// to the copied-output check, its summary under the entry's words.
 		out.captured = append(out.captured, capturedPiece{key: "", b: r.Input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(entry.Summary), again: true})
-		out.captured = append(out.captured, serverKept(seq, entry)...)
+		// Its card's words, as they are and as drawn (no input is kept).
+		out.captured = append(out.captured, shownKept(seq, entry, nil)...)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
 		s.mu.Unlock()
 		s.sendApplied(out)
@@ -108,28 +110,8 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 	entry.Tool = r.Tool
 	taken := s.takeLocked(p, entry, "", r.Ref, canon, nil, &out)
 	taken.kind, taken.server = PermissionServer, r.Server
-	out.captured = append(out.captured, serverKept(taken.seq, entry)...)
 	s.mu.Unlock()
 	s.sendApplied(out)
-}
-
-// serverKept is what the entry at seq of a request a tool server passes on
-// keeps as text of its own beside its input: the server's name, its
-// message and the tool it claims, captured and kept under the entry's
-// words as it is and as the card draws them (keptAsShown), each on lines
-// of its own (the words before them ended, the message's own line breaks
-// kept, the last line ended), so that the copied-output check knows every
-// string and every line the transcript holds of it and the card shows,
-// whatever the input's JSON escapes and the card's marks.
-func serverKept(seq uint64, e TranscriptEntry) []capturedPiece {
-	var b []byte
-	for _, s := range []string{e.Server, e.Message, e.Tool} {
-		b = keptAsShown(b, s)
-	}
-	if b == nil {
-		return nil
-	}
-	return []capturedPiece{{key: pieceKey(seq, "text"), b: b}}
 }
 
 // serverObject says canon (an input's canonical JSON) is the one object a

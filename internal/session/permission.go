@@ -302,7 +302,7 @@ func (s *Local) RequestPermission(ctx context.Context, a PermissionAsk, reply fu
 		seq := s.addEntryLocked(entry, &out)
 		out.captured = append(out.captured, capturedPiece{key: "", b: a.Input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(entry.Summary), again: true})
 		// Its card's line, read out of its summary, as it is and as drawn.
-		out.captured = append(out.captured, shownKept(seq, entry.Tool, entry.Cwd, a.Input)...)
+		out.captured = append(out.captured, shownKept(seq, entry, a.Input)...)
 		s.mu.Unlock()
 		s.sendApplied(out)
 		deny(FloorWords)
@@ -439,7 +439,7 @@ func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref stri
 	s.transcript.pin(seq, true)
 	out.captured = append(out.captured, capturedPiece{key: pieceKey(seq, PartInput), b: input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(entry.Summary), again: true})
 	// Every string its card draws as text, as it is and as drawn.
-	out.captured = append(out.captured, shownKept(seq, entry.Tool, entry.Cwd, input)...)
+	out.captured = append(out.captured, shownKept(seq, entry, input)...)
 	r := &openPermission{seq: seq, ref: ref, call: entry.Call, question: entry.Question, digest: entry.InputSha256, plain: entry.Plain, held: held}
 	p.perms = append(p.perms, r)
 	gen := p.gen

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // What a permission request's card draws as text, kept for the copied-output
@@ -24,15 +26,31 @@ import (
 // (web/app/utils/hiddenMarks.drawn.json) is read by the page's test and by
 // this package's, so that the two cannot drift.
 
-// PartShown is the key part ("<seq>/shown") under which an entry's strings
-// are kept as it is and as drawn.
+// PartShown is the key part under which an entry keeps what its card
+// draws as text, as it is and as drawn: in parts, "<seq>/shown/1",
+// "<seq>/shown/2" and on (shownParts).
 const PartShown = "shown"
 
-// maxShownKept bounds what one entry keeps under PartShown, in bytes: a
-// transcript part's bound. Past it the text is cut at the end of the last
-// line within it, as a part past its bound is kept cut; the strings before
-// the cut are kept whole.
-const maxShownKept = MaxTranscriptPart
+// maxShownParts is the most parts an entry's kept text can need. What is
+// kept is read from an input of at most MaxTranscriptPart bytes (a longer
+// one is refused, and its card draws none of it: shownKept walks it not),
+// a tool server's words within the same bound, and a tool and a folder
+// within theirs. Each byte of the input is kept at most three times over
+// (the string that holds it, the canonical line of the box past the card's
+// depth that holds it, and the input's own canonical line), each time as it
+// is (one byte) and as drawn (six at most: a DEL, one byte, is drawn as
+// "\u007F"), with a line's end before and after each form: past 21 times
+// the input for an input of one-byte strings, at most 22 parts of
+// MaxTranscriptPart, and 24 with the server's words, the folder, the tool
+// and the cuts' overlaps (TestTheMostAnEntryKeepsFitsItsParts tries the
+// worst inputs).
+const maxShownParts = 24
+
+// shownOverlap is how far back the next part begins where one line is
+// longer than a part and must be cut inside: past the copied-output index's
+// longest matched run (64 bytes), so that every run of the line up to this
+// length is whole in one part.
+const shownOverlap = 1 << 10
 
 // hiddenRune says r is a character the card does not show as typed
 // (hiddenMarks.ts HIDDEN_SOURCE): one that is not a letter, a mark, a
@@ -115,49 +133,93 @@ func keptAsShown(b []byte, s string) []byte {
 }
 
 // shownKept is what the entry at seq of a permission request keeps under
-// PartShown: its tool and its folder, then every string of its input at any
-// depth (a member's name too) and, for an array of strings, its items
-// joined by a space (a command's line), then the canonical line of every
-// object and array inside it (what the card draws a value past its bounds
-// as), each as it is and as drawn (keptAsShown). The session does not guess
-// which of them the card's bounds fall back on: it keeps them all. An input
-// that is not JSON keeps its tool and folder alone. Bounded by
-// maxShownKept.
-func shownKept(seq uint64, tool, cwd string, input []byte) []capturedPiece {
-	b := keptAsShown(keptAsShown(nil, tool), cwd)
-	dec := json.NewDecoder(bytes.NewReader(input))
-	dec.UseNumber()
-	var v any
-	if dec.Decode(&v) == nil {
-		var lines []string
-		b = keptStrings(b, v, &lines)
-		for _, l := range lines {
-			b = keptAsShown(b, l)
+// PartShown: its tool, its folder and, for a request a tool server passed
+// on, the server's name and message, then, when the input is within the
+// bound a card reads (MaxTranscriptPart), every string of it at any depth (a
+// member's name too) and, for an array of strings, its items joined by a
+// space (a command's line), then the canonical line of every object and
+// array inside it (what the card draws a value past its bounds as), each as
+// it is and as drawn (keptAsShown). The session does not guess which of
+// them the card's bounds fall back on: it keeps them all. An input that is
+// not JSON keeps the entry's words alone. Nothing of it is left out for
+// size: it is cut into parts (shownParts).
+func shownKept(seq uint64, e TranscriptEntry, input []byte) []capturedPiece {
+	var b []byte
+	for _, s := range []string{e.Tool, e.Cwd} {
+		b = keptAsShown(b, s)
+	}
+	if input == nil {
+		// A request refused unread: its server's words as the entry keeps
+		// them (a request taken keeps them in its input).
+		for _, s := range []string{e.Server, e.Message} {
+			b = keptAsShown(b, s)
 		}
 	}
-	if len(b) > maxShownKept {
-		b = b[:bytes.LastIndexByte(b[:maxShownKept], '\n')+1]
+	if len(input) <= MaxTranscriptPart {
+		dec := json.NewDecoder(bytes.NewReader(input))
+		dec.UseNumber()
+		var v any
+		if dec.Decode(&v) == nil {
+			b = keptValue(b, v, 0, true)
+		}
 	}
-	if len(b) == 0 {
-		return nil
-	}
-	// Drawn from what reached OnCaptured already (the input, the entry's
-	// words): kept under its key alone.
-	return []capturedPiece{{key: pieceKey(seq, PartShown), b: b, again: true}}
+	return shownParts(seq, b)
 }
 
-// keptStrings appends every string of v, names too, as keptAsShown keeps
-// them, and adds the canonical line of each object and array to lines,
-// the deepest first.
-func keptStrings(b []byte, v any, lines *[]string) []byte {
+// shownParts cuts b, lines each ended, into the parts an entry keeps under
+// PartShown, each at most MaxTranscriptPart (what the transcript keeps of a
+// part, and the copied-output index of a source), full: each cut at a
+// character's start at a part's end, the next part beginning shownOverlap
+// bytes before the cut, so that every line shorter than that is whole in
+// one part and every run of a longer line that long is too. Nothing is left
+// out. Drawn from what reached OnCaptured already (the input, the entry's
+// words): kept under their keys alone.
+func shownParts(seq uint64, b []byte) []capturedPiece {
+	var out []capturedPiece
+	for n := 1; len(b) > 0; n++ {
+		end, next := len(b), len(b)
+		if end > MaxTranscriptPart {
+			end = MaxTranscriptPart
+			for !utf8.RuneStart(b[end]) {
+				end--
+			}
+			next = end - shownOverlap
+			for !utf8.RuneStart(b[next]) {
+				next++
+			}
+		}
+		out = append(out, capturedPiece{key: pieceKey(seq, PartShown+"/"+strconv.Itoa(n)), b: b[:end], again: true})
+		b = b[next:]
+	}
+	return out
+}
+
+// The card's bounds (web/app/utils/permissionInput.ts): a box deeper than
+// shownDepth (a row's value is at 1) or of more than shownMembers members
+// is drawn as its canonical line, its members not one by one.
+const (
+	shownDepth   = 3
+	shownMembers = 100
+)
+
+// keptValue appends v, at depth (the input itself at 0, a row's value at
+// 1), as the card may draw it: every string of it, a member's name too, as
+// keptAsShown keeps it, at any depth; the words of an array of strings
+// joined (a command's line); and the canonical line of the input itself
+// and of each box the card draws as a line (boxed: its parent drawn member
+// by member), never of a box inside one so drawn (each byte of the input is
+// in at most two such lines).
+func keptValue(b []byte, v any, depth int, boxed bool) []byte {
 	switch x := v.(type) {
 	case string:
 		return keptAsShown(b, x)
 	case []any:
+		line := boxed && (depth == 0 || depth > shownDepth || len(x) > shownMembers)
 		all := len(x) > 0
 		words := make([]string, 0, len(x))
 		for _, it := range x {
-			b = keptStrings(b, it, lines)
+			// An array at the input's top is drawn as its line alone.
+			b = keptValue(b, it, depth+1, boxed && !line && depth > 0)
 			s, ok := it.(string)
 			all = all && ok
 			words = append(words, s)
@@ -168,15 +230,20 @@ func keptStrings(b []byte, v any, lines *[]string) []byte {
 			b = append(append(append(b, '\n'), j...), '\n')
 			b = append(append(append(b, '\n'), drawnText(j, false, false)...), '\n')
 		}
-		*lines = append(*lines, canonicalLine(x))
+		if line {
+			b = keptAsShown(b, canonicalLine(x))
+		}
 	case map[string]any:
-		// In the canonical order, so that a cut falls in the same place
+		line := boxed && (depth == 0 || depth > shownDepth || len(x) > shownMembers)
+		// In the canonical order, so that a part is cut in the same place
 		// every time.
 		for _, k := range slices.Sorted(maps.Keys(x)) {
 			b = keptAsShown(b, k)
-			b = keptStrings(b, x[k], lines)
+			b = keptValue(b, x[k], depth+1, boxed && (depth == 0 || !line))
 		}
-		*lines = append(*lines, canonicalLine(x))
+		if line {
+			b = keptAsShown(b, canonicalLine(x))
+		}
 	}
 	return b
 }

@@ -1387,10 +1387,11 @@ decision, a ticket or a layout leaves the machine.
   bytes Conductor captured, as the owner decided on 2026-11-20. A chat's permission
   request keeps every string its card can draw as text (its tool, its folder, a
   tool server's name and message, every string of its input at any depth, the
-  canonical line of each object and array in it) both as it is and as the card
-  draws it, a tab as `\t` and spaces at a line's end as `·` (`internal/session`
-  `shownKept`, 256 KiB an entry, cut at a line's end past it), so that lines
-  copied off the card are known.
+  canonical line of the input and of each box drawn as one line) both as it is
+  and as the card draws it, a tab as `\t` and spaces at a line's end as `·`
+  (`internal/session` `shownKept`), so that lines copied off the card are known.
+  Nothing of it is left out for size: it is kept in parts of 256 KiB, 24 at most
+  for an input at its bound.
 - **Decisions handed out and answers handed in.** A decision reaches the store as
   its document, its request kept back while a part of it is pending or quotes
   output. An answer made on another machine is taken only for a decision under the

@@ -899,6 +899,58 @@ func TestACallsDrawnLinesAreOutput(t *testing.T) {
 	}
 }
 
+// serverAsk is a request a tool server passed on, its input the one
+// canonical object of it, arguments with it where given.
+func serverAsk(t *testing.T, ref, message string, arguments map[string]any) session.PermissionRequest {
+	t.Helper()
+	m := map[string]any{"server": "notes", "message": message, "tool": "search"}
+	if arguments != nil {
+		m["arguments"] = arguments
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canon, ok := session.StrictCanonical(b)
+	if !ok {
+		t.Fatal("not canonical")
+	}
+	return session.PermissionRequest{Ref: ref, Kind: session.PermissionServer, Tool: "search", Input: canon, Server: "notes", Message: message}
+}
+
+// Nothing a card draws is left out of what its entry keeps for size: an
+// early value that grows large when drawn (60,000 of "x" and a tab, each
+// tab drawn as "\\t") and two short lines after it, the card drawing them
+// whole, copied off it, are judged output.
+func TestAValueDrawnLargeLeavesNoLineAfterItUnkept(t *testing.T) {
+	f := newFakeSync()
+	e := syncEnv(t, syncDataDir(t), f)
+	ctx := context.Background()
+	id := e.createSession("cat")
+	l, _ := e.srv.lookupLocal(id)
+	p := sessiontest.NewFakeProtocol()
+	if err := sessiontest.EnterProtocol(l, p.Start()); err != nil {
+		t.Fatal(err)
+	}
+	const copied = "Shelf label amber 4417\nShelf label birch 9921"
+	shortLines(t, copied)
+	req := serverAsk(t, "srv-large", "Add these?", map[string]any{"a": strings.Repeat("x\t", 60000), "z": copied})
+	if len(req.Input) > session.MaxTranscriptPart {
+		t.Fatalf("the input is %d bytes, past the bound", len(req.Input))
+	}
+	p.TurnStarted("")
+	p.Permission(req)
+	entriesWhen(t, l, "the request open", func(es []session.TranscriptEntry) bool {
+		return hasEntry(es, func(e session.TranscriptEntry) bool {
+			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Ref == "srv-large"
+		})
+	})
+	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(ctx) })
+	const run = "team-00000001"
+	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
+	quotedOutput(t, e, run, "g1", copied)
+}
+
 // The catalog route shows an agent's protocol, read-only: its name and its
 // arguments; a save that sends none keeps the one it replaces, {} turns it
 // off, a name Conductor does not speak is refused, and a clone carries the
