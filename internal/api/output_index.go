@@ -176,7 +176,28 @@ type outputIndex struct {
 	wg        sync.WaitGroup
 	// now is the clock of a prune's time.
 	now func() time.Time
+	// betweenPieces, a test's seam, runs between two pieces of a feed of a
+	// terminal's history (termPiece), with mu not held.
+	betweenPieces func(name string)
 }
+
+// liveFileSources is the condition, in the file's terms, of the sources a
+// process holds live and lets go with it: a session's ring, its screen's
+// snapshots and its terminal's history. Their rows in the file go at the
+// open, and a lookup reads them from memory alone.
+const liveFileSources = `source LIKE 'ring:%' OR source LIKE 'screen:%' OR source LIKE 'term:%'`
+
+// liveOnly says source is one liveFileSources names: its fingerprints are
+// read from memory, never from the file or its cache.
+func liveOnly(source string) bool {
+	return strings.HasPrefix(source, "ring:") || strings.HasPrefix(source, "screen:") || strings.HasPrefix(source, "term:")
+}
+
+// termPiece bounds the bytes of a terminal's history (term:<id>) one hold
+// of mu indexes: a feed is handed to addLive in pieces of at most this
+// many, mu let go between them, so no feed holds the index's lock long
+// (the feeder waits for that lock in the session's pump).
+const termPiece = 256 << 10
 
 // waitCount is the context key of a counter whole adds to each time it
 // waits for the feeds: a test counts the waits of one call (a write's)
@@ -201,7 +222,8 @@ CREATE INDEX IF NOT EXISTS prunes_at ON prunes (at);
 
 // openOutputIndex opens the index in dir (its file made when absent),
 // bounded at bound bytes (defaultIndexBound for 0). A live source of a
-// process before this one (a ring, a screen) went with that process, so
+// process before this one (a ring, a screen, a terminal's history) went
+// with that process, so
 // its fingerprints are let go at the open, each source's prune recorded
 // with the open's time.
 func openOutputIndex(dir string, bound int64) (*outputIndex, error) {
@@ -259,11 +281,11 @@ func (x *outputIndex) open() error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO prunes (source, upto, at) SELECT DISTINCT source, -1, ? FROM fp WHERE source LIKE 'ring:%' OR source LIKE 'screen:%'`, at); err != nil {
+	if _, err := tx.Exec(`INSERT INTO prunes (source, upto, at) SELECT DISTINCT source, -1, ? FROM fp WHERE `+liveFileSources, at); err != nil {
 		db.Close()
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM fp WHERE source LIKE 'ring:%' OR source LIKE 'screen:%'`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM fp WHERE ` + liveFileSources); err != nil {
 		db.Close()
 		return err
 	}
@@ -360,23 +382,27 @@ func (x *outputIndex) reader(kind string, f func(id string) ([]byte, bool)) {
 	x.readers[kind] = f
 }
 
-// ringFeed is a live source's bytes queued and not yet indexed, and
-// whether some were let go before the index took them.
+// ringFeed is a live source's bytes queued and not yet indexed, whether
+// some were let go before the index took them, and the allowance of the
+// latest feed joined to it, which the index takes the bytes with.
 type ringFeed struct {
 	buf  []byte
 	lost bool
+	keep int
 }
 
 // defaultMaxQueued bounds the bytes of live sources queued across them.
 const defaultMaxQueued = 64 << 20
 
 // feed takes captured bytes of the live source name (a session's ring,
-// `ring:<id>`), at most keep bytes of whose folded text it holds; never
-// waits on the file. A chunk arriving while the source's feed is queued
-// joins it; the queued bytes are held to keep and a quarter (what the
-// source itself holds before it cuts), and to maxQueued across sources:
-// what is let go is a prune of the source when the index takes the feed,
-// so a text written meanwhile that may have quoted it is output.
+// `ring:<id>`; its terminal's history, `term:<id>`), at most keep bytes of
+// whose folded text it holds: the allowance of every feed, a queued feed
+// carrying the latest (a ring's is one for its life); never waits on the
+// file. A chunk arriving while the source's feed is queued joins it; the
+// queued bytes are held to keep and a quarter (what the source itself
+// holds before it cuts), and to maxQueued across sources: what is let go
+// is a prune of the source when the index takes the feed, so a text
+// written meanwhile that may have quoted it is output.
 func (x *outputIndex) feed(name string, p []byte, keep int) {
 	x.mu.Lock()
 	if x.closed {
@@ -387,14 +413,7 @@ func (x *outputIndex) feed(name string, p []byte, keep int) {
 	if keep <= 0 {
 		limit = x.maxQueued
 	}
-	x.fed[name] += int64(len(p))
-	closing := 0
-	if h := x.holes[name]; h != nil && !h.closing && x.fed[name] >= h.mark {
-		// The ring has turned over past the cut: what it held then is gone
-		// from it, and every text written while it was holed is output. The
-		// hole stays until that prune's row is committed (closeHole).
-		h.closing, closing = true, h.gen
-	}
+	closing := x.closingLocked(name, len(p))
 	holeAt := func(cut bool) {
 		if !cut {
 			return
@@ -409,6 +428,7 @@ func (x *outputIndex) feed(name string, p []byte, keep int) {
 	if q := x.rings[name]; q != nil {
 		x.queued -= len(q.buf)
 		q.buf = append(q.buf, p...)
+		q.keep = keep
 		lost, cut := x.holdQueued(q, limit)
 		q.lost = lost || q.lost
 		holeAt(cut)
@@ -419,7 +439,7 @@ func (x *outputIndex) feed(name string, p []byte, keep int) {
 		}
 		return
 	}
-	q := &ringFeed{buf: bytes.Clone(p)}
+	q := &ringFeed{buf: bytes.Clone(p), keep: keep}
 	lost, cut := x.holdQueued(q, limit)
 	q.lost = lost
 	holeAt(cut)
@@ -429,19 +449,100 @@ func (x *outputIndex) feed(name string, p []byte, keep int) {
 	if closing != 0 {
 		x.enqueue(func() { x.closeHole(name, closing) })
 	}
-	x.enqueue(func() {
-		x.mu.Lock()
-		if x.rings[name] == q {
-			delete(x.rings, name)
-		}
-		x.queued -= len(q.buf)
-		buf, lost := q.buf, q.lost
-		x.mu.Unlock()
-		if lost {
-			x.dropSource(name, -1)
-		}
+	x.enqueue(func() { x.takeQueued(name, q) })
+}
+
+// closingLocked counts p's bytes as fed to the live source name and says
+// which of its holes, if any, closes with them (0 for none): the ring has
+// turned over past the cut. The caller holds mu.
+func (x *outputIndex) closingLocked(name string, n int) int {
+	x.fed[name] += int64(n)
+	if h := x.holes[name]; h != nil && !h.closing && x.fed[name] >= h.mark {
+		// What it held then is gone from it, and every text written while it
+		// was holed is output. The hole stays until that prune's row is
+		// committed (closeHole).
+		h.closing = true
+		return h.gen
+	}
+	return 0
+}
+
+// takeQueued indexes the queued feed q of the live source name, with the
+// allowance of the latest feed joined to it. A terminal's history is
+// handed to addLive in pieces of at most termPiece bytes, the index's lock
+// let go between them; every other source whole.
+func (x *outputIndex) takeQueued(name string, q *ringFeed) {
+	x.mu.Lock()
+	if x.rings[name] == q {
+		delete(x.rings, name)
+	}
+	x.queued -= len(q.buf)
+	buf, lost, keep := q.buf, q.lost, q.keep
+	between := x.betweenPieces
+	x.mu.Unlock()
+	if lost {
+		x.dropSource(name, -1)
+	}
+	if !strings.HasPrefix(name, "term:") {
 		x.addLive(name, buf, keep)
-	})
+		return
+	}
+	for first := true; first || len(buf) > 0; first = false {
+		if !first && between != nil {
+			between(name)
+		}
+		n := min(len(buf), termPiece)
+		x.addLive(name, buf[:n], keep)
+		buf = buf[n:]
+	}
+}
+
+// room is what a feed of the live source name could take now: nothing
+// while a feed of it is queued, else the queue's free space across
+// sources. It only says whether a copy is worth building; feedWhole alone
+// applies the limits, with the allowance it is handed.
+func (x *outputIndex) room(name string) int {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.closed || x.rings[name] != nil {
+		return 0
+	}
+	return max(x.maxQueued-x.queued, 0)
+}
+
+// feedWhole takes all of p as the next bytes of the live source name, with
+// the allowance keep, or nothing: under one hold of mu it takes p only if
+// no feed of name is queued, p is within keep and a quarter, and p fits
+// the queue's free space across sources; otherwise it answers false and
+// nothing of p is counted. What it takes is queued as a feed is, so a
+// later feed joins it.
+func (x *outputIndex) feedWhole(name string, p []byte, keep int) bool {
+	x.mu.Lock()
+	limit := keep + keep/4
+	if keep <= 0 {
+		limit = x.maxQueued
+	}
+	if x.closed || x.rings[name] != nil || len(p) > limit || len(p) > x.maxQueued-x.queued {
+		x.mu.Unlock()
+		return false
+	}
+	closing := x.closingLocked(name, len(p))
+	if len(p) == 0 {
+		x.mu.Unlock()
+		if closing != 0 {
+			x.enqueue(func() { x.closeHole(name, closing) })
+		}
+		return true
+	}
+	q := &ringFeed{buf: bytes.Clone(p), keep: keep}
+	x.queued += len(q.buf)
+	x.rings[name] = q
+	x.mu.Unlock()
+	if closing != 0 {
+		x.enqueue(func() { x.closeHole(name, closing) })
+	}
+	x.enqueue(func() { x.takeQueued(name, q) })
+	return true
 }
 
 // holdQueued cuts q's bytes to their last limit, and further so the bytes
@@ -600,14 +701,16 @@ func (x *outputIndex) prunePrefix(prefix string) {
 	})
 }
 
-// addLive indexes p as the next bytes of the live source.
+// addLive indexes p as the next bytes of the live source, which holds at
+// most keep bytes of its folded text from now on (each call's allowance).
 func (x *outputIndex) addLive(name string, p []byte, keep int) {
 	x.mu.Lock()
 	s := x.live[name]
 	if s == nil {
-		s = &liveSource{cap: keep, picked: -1}
+		s = &liveSource{picked: -1}
 		x.live[name] = s
 	}
+	s.cap = keep
 	var out []fpHash
 	for _, c := range s.plain.next(p) {
 		out = s.add(c, out)
@@ -1007,12 +1110,16 @@ func (x *outputIndex) lookup(hs []uint64) (map[uint64][]fpRef, error) {
 			x.cache = map[uint64][]fpRef{}
 		}
 		for _, h := range batch {
-			x.cache[h] = found[h]
+			// A live source's rows are read from memory alone: the file's and
+			// the cache's hold the kept sources'.
+			var kept []fpRef
 			for _, r := range found[h] {
-				if !strings.HasPrefix(r.source, "ring:") && !strings.HasPrefix(r.source, "screen:") {
-					out[h] = append(out[h], r)
+				if !liveOnly(r.source) {
+					kept = append(kept, r)
 				}
 			}
+			x.cache[h] = kept
+			out[h] = append(out[h], kept...)
 		}
 		x.mu.Unlock()
 	}

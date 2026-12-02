@@ -130,6 +130,9 @@ type Server struct {
 	// on a switchyard and without a data directory.
 	outputs   *outputIndex
 	copyCheck *outputGuard
+	// termText is the index as a registered session's feeder of its
+	// terminal's history takes it (output_term.go); nil with no index.
+	termText *termText
 	// chatLaunches is what each listed server session's chat's child starts
 	// from (chatLaunch, by session id); chatInitWait and chatMaxInput, when a
 	// test sets them before a start, the driver's wait for its initialize
@@ -823,6 +826,7 @@ func New(cfg *config.Config, cat catalog.Catalog, log *slog.Logger, web http.Han
 		if !cfg.Switchyard.Enabled && st != nil && s.syncName() != "" {
 			if x, err := openOutputIndex(st.Dir(), 0); err == nil {
 				s.outputs, s.copyCheck = x, &outputGuard{index: x}
+				s.termText = &termText{x: x}
 				// Another live server over this folder: every text is output
 				// while it runs, and so it is where this server cannot tell
 				// whether it is alone.
@@ -1039,11 +1043,12 @@ func New(cfg *config.Config, cat catalog.Catalog, log *slog.Logger, web http.Han
 		// the rest, its publication's end among it, takes its time. What
 		// they change as they leave reaches no browser's list (publishIf:
 		// the session is no longer listed).
-		// Its ring goes with it: the index lets its fingerprints go, the
-		// prune's time recorded.
+		// Its ring goes with it, and its terminal's history: the index lets
+		// their fingerprints go, the prunes' time recorded.
 		if s.outputs != nil {
 			s.outputs.prune("ring:" + id)
 			s.outputs.prune("screen:" + id)
+			s.outputs.prune("term:" + id)
 		}
 		s.forgetTranscript(id)
 		s.forgetChatLaunch(id)
