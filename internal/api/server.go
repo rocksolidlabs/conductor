@@ -1050,6 +1050,8 @@ func New(cfg *config.Config, cat catalog.Catalog, log *slog.Logger, web http.Han
 			s.outputs.prune("ring:" + id)
 			s.outputs.prune("screen:" + id)
 			s.outputs.prune("term:" + id)
+			// What the status said of it goes with it.
+			s.outputs.termClear("term:" + id)
 		}
 		s.forgetTranscript(id)
 		s.forgetChatLaunch(id)

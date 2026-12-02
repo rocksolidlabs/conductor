@@ -32,6 +32,10 @@ type TermIndex interface {
 	// allowance keep, or nothing (false): never while a feed of name is
 	// queued, never past what the index can queue.
 	FeedWhole(name string, p []byte, keep int) bool
+	// Renewed tells the index that name's terminal started again (a new
+	// model, or none until one is made): what it noted of the one before
+	// goes. Called in the hold of the model's lock and the session's.
+	Renewed(name string)
 }
 
 // termSlack is the least a source keeps beyond the rows the model holds:
@@ -191,10 +195,11 @@ func (f *termFeeder) resync(vt *xterm.Terminal) {
 }
 
 // renewed notes a new terminal (its model new, or none until one is made):
-// a copy is due, which begins the stream's rows anew.
+// a copy is due, which begins the stream's rows anew, and the index is told.
 func (f *termFeeder) renewed() {
 	f.due++
 	f.seen = false
+	f.index.Renewed(f.name)
 }
 
 // feedTerm is the feeder's place in the pump: after the model has taken a

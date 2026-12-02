@@ -165,13 +165,15 @@ type outputIndex struct {
 	waited atomic.Int64
 	// readsCut counts the checks that met maxSourceReads (quotesIf).
 	readsCut atomic.Int64
-	// termWaiting says the last waiting check ended pending because a
-	// session's copy of its terminal's history stayed due through its
-	// rounds (outputGuard.captured); termFailed that the last read of the
-	// sessions' models met one that failed (outputGuard.capture): the
-	// state names each.
-	termWaiting atomic.Bool
-	termFailed  atomic.Bool
+	// termWaiting names the terminals' histories (term:<id>) whose copy a
+	// waiting check ended pending for, still due (outputGuard.captured);
+	// termFailed those whose model a check found failed
+	// (outputGuard.capture). Each is kept for its session and goes when its
+	// copy is taken (feedWhole), at a renewal of its terminal (termClear,
+	// from termText.Renewed) and at its session's removal (termClear): the
+	// state names each while any is held.
+	termWaiting map[string]bool
+	termFailed  map[string]bool
 	done        uint64
 	progress    chan struct{}
 	wake        chan struct{}
@@ -252,7 +254,7 @@ func openOutputIndex(dir string, bound int64) (*outputIndex, error) {
 	x := &outputIndex{path: filepath.Join(dir, indexFile), bound: bound, live: map[string]*liveSource{}, mem: map[uint64][]fpRef{},
 		cache: map[uint64][]fpRef{}, readers: map[string]func(string) ([]byte, bool){}, progress: make(chan struct{}),
 		shots: map[string]bool{}, lastShot: map[string]string{}, rings: map[string]*ringFeed{}, maxQueued: defaultMaxQueued,
-		fed: map[string]int64{}, holes: map[string]*hole{},
+		fed: map[string]int64{}, holes: map[string]*hole{}, termWaiting: map[string]bool{}, termFailed: map[string]bool{},
 		wake: make(chan struct{}, 1), now: time.Now}
 	if _, err := os.Stat(x.path); errors.Is(err, os.ErrNotExist) {
 		x.fresh = true
@@ -553,6 +555,9 @@ func (x *outputIndex) feedWhole(name string, p []byte, keep int) bool {
 		return false
 	}
 	closing := x.closingLocked(name, len(p))
+	// The copy taken: what the status said of the source's session goes.
+	delete(x.termWaiting, name)
+	delete(x.termFailed, name)
 	copied := 0
 	if h := x.holes[name]; h != nil && !h.closing && strings.HasPrefix(name, "term:") {
 		h.closing = true
@@ -625,6 +630,27 @@ func (x *outputIndex) closeHole(name string, gen int) {
 	if h := x.holes[name]; h != nil && h.gen == gen {
 		delete(x.holes, name)
 	}
+}
+
+// termNote notes for the status that the session's terminal history name
+// waits for its copy (failed false) or that its model failed (failed true).
+func (x *outputIndex) termNote(name string, failed bool) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if failed {
+		x.termFailed[name] = true
+	} else {
+		x.termWaiting[name] = true
+	}
+}
+
+// termClear lets go of what the status says of the session's terminal
+// history name: its terminal started again, or its session removed.
+func (x *outputIndex) termClear(name string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	delete(x.termWaiting, name)
+	delete(x.termFailed, name)
 }
 
 // holed says a live source is holed (holes).
@@ -1118,9 +1144,9 @@ func (x *outputIndex) state() string {
 		return "the output check is reindexing: text written meanwhile waits"
 	case x.holedLocked():
 		return "a session printed past what the output check could take: text written meanwhile stays on this machine"
-	case x.termFailed.Load():
+	case len(x.termFailed) > 0:
 		return termFailedWords
-	case x.termWaiting.Load():
+	case len(x.termWaiting) > 0:
 		return termWaitingWords
 	}
 	return ""

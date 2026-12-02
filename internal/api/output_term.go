@@ -29,6 +29,10 @@ func (t *termText) Feed(name string, p []byte, keep int) bool {
 	return t.x.feed(name, p, keep)
 }
 
+// Renewed lets go of what the status says of name's session: its terminal
+// started again (a new model, its copy due).
+func (t *termText) Renewed(name string) { t.x.termClear(name) }
+
 // Room is what a feed of name could take now (outputIndex.room).
 func (t *termText) Room(name string) int { return t.x.room(name) }
 
@@ -45,6 +49,7 @@ func (t *termText) FeedWhole(name string, p []byte, keep int) bool {
 type termModel interface {
 	CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded int, tail, head func(string) int) (session.TermCapture, bool)
 	MakeTermCopy(ctx context.Context) bool
+	Info() session.Info
 }
 
 // termModels is every registered local session that feeds the check its
@@ -102,31 +107,31 @@ func (g *outputGuard) waitNow(ctx context.Context) (context.Context, context.Can
 // capture reads every session's model, one at a time, each model's lock let
 // go before the next is taken and none held after: the texts read (each
 // one's history tail and normal screen, and its alternate screen while it
-// is up), whether a session's copy of its history was due (with resync, it
+// is up), the sessions whose copy of their history was due (with resync, it
 // was tried in the same hold), whether a session's model failed (it stops
-// there: no check answers clean while one has), and false when a model
-// could not be read before ctx ended. Without resync it stops at the first
-// copy due. A read of every model notes for the status whether one failed.
+// there: no check answers clean while one has; the status notes that
+// session), and false when a model could not be read before ctx ended.
+// Without resync it stops at the first copy due.
 // The history's first line where the top cut its start is a text of its own
 // (TermCapture.Head): a window shows it as a line, the index holds it only
 // inside the line it began as.
-func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string, due, failed, ok bool) {
+func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string, due []termModel, failed, ok bool) {
 	if g.terms == nil {
-		return nil, false, false, true
+		return nil, nil, false, true
 	}
 	for _, m := range g.terms() {
 		c, got := m.CaptureTerm(ctx, resync, 2, indexMatch, tailMeasure(), foldedLen)
 		switch {
 		case !got:
-			return nil, false, false, false
+			return nil, nil, false, false
 		case c.Failed:
-			g.index.termFailed.Store(true)
-			return nil, false, true, true
+			g.noteTerm([]termModel{m}, true)
+			return nil, nil, true, true
 		case c.Due:
 			if !resync {
-				return nil, true, false, true
+				return nil, []termModel{m}, false, true
 			}
-			due = true
+			due = append(due, m)
 		case c.None:
 			// No model, ever: the session is read by its ring and its screen.
 		default:
@@ -141,8 +146,33 @@ func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string
 			}
 		}
 	}
-	g.index.termFailed.Store(false)
 	return seen, due, false, true
+}
+
+// termName is the index's name of a session's terminal history.
+func termName(m termModel) string { return "term:" + m.Info().ID }
+
+// noteTerm notes for the status that each of the sessions waits for its
+// copy (failed false) or that its model failed (failed true), kept for that
+// session until its copy is taken, its terminal starts again or it is
+// removed. A session that left the list meanwhile is let go again: a
+// removal between the read and the note leaves nothing behind (the removal
+// lets go of what was noted before it).
+func (g *outputGuard) noteTerm(ms []termModel, failed bool) {
+	names := make([]string, 0, len(ms))
+	for _, m := range ms {
+		names = append(names, termName(m))
+		g.index.termNote(names[len(names)-1], failed)
+	}
+	listed := map[string]bool{}
+	for _, m := range g.terms() {
+		listed[termName(m)] = true
+	}
+	for _, n := range names {
+		if !listed[n] {
+			g.index.termClear(n)
+		}
+	}
 }
 
 // makeCopies makes every session's due copy of its history where the index
@@ -207,9 +237,9 @@ func (g *outputGuard) giveTurn() { <-g.turnSlot() }
 
 // captureInTurn is one round's capture of a waiting check, in the guard's
 // turn (capture with resync); not taken before ctx ends, it is not read.
-func (g *outputGuard) captureInTurn(ctx context.Context) (seen [][]string, due, failed, ok bool) {
+func (g *outputGuard) captureInTurn(ctx context.Context) (seen [][]string, due []termModel, failed, ok bool) {
 	if g.takeTurn(ctx) != nil {
-		return nil, false, false, false
+		return nil, nil, false, false
 	}
 	defer g.giveTurn()
 	return g.capture(ctx, true)
@@ -225,33 +255,35 @@ func (g *outputGuard) captureInTurn(ctx context.Context) (seen [][]string, due, 
 // checkRounds, where a session's model failed, or where the index cannot
 // be whole, it answers false.
 func (g *outputGuard) captured(ctx context.Context) ([][]string, bool) {
+	var due []termModel
 	for round := range checkRounds {
-		seen, due, failed, ok := g.captureInTurn(ctx)
+		var seen [][]string
+		var failed, ok bool
+		seen, due, failed, ok = g.captureInTurn(ctx)
 		if g.afterCapture != nil {
-			g.afterCapture(round, due)
+			g.afterCapture(round, len(due) > 0)
 		}
 		if !ok || failed {
 			return nil, false
 		}
-		if due {
+		if len(due) > 0 {
 			// The index takes what is queued before the next round's capture:
 			// the copy made, or the source's feed that left it no room.
 			if round+1 < checkRounds {
 				g.index.whole(ctx)
 				if ctx.Err() != nil {
 					// Ended with the copy due: the status says it waits.
-					g.index.termWaiting.Store(true)
+					g.noteTerm(due, false)
 					return nil, false
 				}
 			}
 			continue
 		}
-		g.index.termWaiting.Store(false)
 		if !g.index.whole(ctx) {
 			return nil, false
 		}
 		return seen, true
 	}
-	g.index.termWaiting.Store(true)
+	g.noteTerm(due, false)
 	return nil, false
 }

@@ -131,7 +131,7 @@ func (g *outputGuard) JudgeNow(ctx context.Context, text string, agent bool) str
 	cancel()
 	// The index whole after the read: what the read did not hold was fed
 	// before it, and is taken.
-	if !ok || due || failed || !g.index.wholeNow() {
+	if !ok || len(due) > 0 || failed || !g.index.wholeNow() {
 		return verdictPending
 	}
 	hit, deferred, err := g.index.quotesIf(text, false, seen)

@@ -1243,7 +1243,9 @@ alone) and leaves only when clean. Not built here: the sync status's
 words for an index past its bound and for a hosted agent's row (OS-4's
 status); the state is in `outputIndex.state`, which also says when a
 session's copy of its history waits to be indexed and when a session's
-terminal could not be followed. The edges of
+terminal could not be followed, each kept for its session (set by a
+check) until its copy is taken, its terminal starts again or it is
+removed, whether or not a check runs again. The edges of
 a session's history: a line that leaves the top of the history is still
 found until about 64 KiB more of it was indexed; history let go at once
 (an erase of it, a reset, a terminal started again) and the history

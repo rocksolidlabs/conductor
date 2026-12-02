@@ -574,3 +574,128 @@ func TestACheckWaitingForItsTurnReturnsWhenItsContextEnds(t *testing.T) {
 	open.Do(func() { close(gate) })
 	<-first
 }
+
+// The status's sentences follow the sessions: each, set by a check, goes
+// when its cause does, with no further check: the copy waiting for the
+// index once the session's own write takes it, or the session's removal;
+// the model that could not be followed once its session is removed or its
+// terminal starts again.
+func TestTheStatusFollowsTheSessionsNotTheLastCheck(t *testing.T) {
+	waiting := func(t *testing.T) (*testEnv, *fedSession) {
+		e := termEnv(t, 4096)
+		s := newFedTermSession(t, e, "waits", 80, 24)
+		sub := s.attach()
+		r := rand.New(rand.NewPCG(1557, 1558))
+		lines, _ := passageLines(r, 300, 70)
+		s.lines(lines, 30)
+		x := e.srv.outputs
+		indexDrained(x)
+		release := holdIndex(t, x)
+		x.mu.Lock()
+		x.maxQueued = 64 << 10
+		x.mu.Unlock()
+		x.feed("ring:other", []byte(words(r, 64<<10)), 1<<20)
+		s.resize(sub, 60, 24)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if v := e.srv.copyCheck.Check(ctx, "words of a person's own, long enough to be judged"); v != verdictPending {
+			t.Fatalf("with the copy due and no room: %s", v)
+		}
+		if x.state() != termWaitingWords {
+			t.Fatalf("the status: %q", x.state())
+		}
+		release()
+		indexDrained(x)
+		x.mu.Lock()
+		x.maxQueued = defaultMaxQueued
+		x.mu.Unlock()
+		return e, s
+	}
+	failed := func(t *testing.T) (*testEnv, *fedSession) {
+		e := termEnv(t, 4096)
+		s := newFedTermSession(t, e, "failed", 80, 24)
+		sub := s.attach()
+		s.lines([]string{"a line of the session's own before the resize"}, 30)
+		indexDrained(e.srv.outputs)
+		s.resize(sub, 70, 24)
+		fault := func(string) { panic("a fault of the test's") }
+		e.srv.termText.beforeWhole.Store(&fault)
+		s.lines([]string{"a line that makes the copy"}, 2)
+		e.srv.termText.beforeWhole.Store(nil)
+		if now, _ := judgeBoth(e, "words of a person's own, long enough to be judged"); now != verdictPending {
+			t.Fatalf("with the model failed: %s", now)
+		}
+		if e.srv.outputs.state() != termFailedWords {
+			t.Fatalf("the status: %q", e.srv.outputs.state())
+		}
+		return e, s
+	}
+	removed := func(e *testEnv, s *fedSession) {
+		s.proc.End(0)
+		e.srv.registry.Remove(s.l.Info().ID)
+	}
+	for _, c := range []struct {
+		name string
+		set  func(*testing.T) (*testEnv, *fedSession)
+		gone func(*testEnv, *fedSession)
+	}{
+		{"waiting, the copy taken at a write", waiting, func(e *testEnv, s *fedSession) { s.print("one more line\r\n") }},
+		{"waiting, the session removed", waiting, removed},
+		{"could not be followed, the session removed", failed, removed},
+		{"could not be followed, the terminal started again", failed, func(e *testEnv, s *fedSession) {
+			e.srv.termText.Renewed("term:" + s.l.Info().ID)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, s := c.set(t)
+			c.gone(e, s)
+			indexDrained(e.srv.outputs)
+			if st := e.srv.outputs.state(); st != "" {
+				t.Fatalf("the status once the cause is gone: %q", st)
+			}
+		})
+	}
+}
+
+// A session removed while a check that ends pending for its copy is still
+// running leaves no sentence behind: what the check notes after the
+// removal is let go again.
+func TestASessionRemovedDuringACheckLeavesNoStatus(t *testing.T) {
+	e := termEnv(t, 4096)
+	s := newFedTermSession(t, e, "removed", 80, 24)
+	sub := s.attach()
+	r := rand.New(rand.NewPCG(1559, 1560))
+	lines, _ := passageLines(r, 300, 70)
+	s.lines(lines, 30)
+	x := e.srv.outputs
+	indexDrained(x)
+	release := holdIndex(t, x)
+	x.mu.Lock()
+	x.maxQueued = 64 << 10
+	x.mu.Unlock()
+	x.feed("ring:other", []byte(words(r, 64<<10)), 1<<20)
+	s.resize(sub, 60, 24)
+	g := e.srv.copyCheck
+	ctx, cancel := context.WithCancel(context.Background())
+	g.afterCapture = func(round int, due bool) {
+		if round == 0 && due {
+			// Between the round's read and its note: the session removed,
+			// and the check's time ended.
+			s.proc.End(0)
+			e.srv.registry.Remove(s.l.Info().ID)
+			cancel()
+		}
+	}
+	if v := g.Check(ctx, "words of a person's own, long enough to be judged"); v != verdictPending {
+		t.Fatalf("with the copy due and no room: %s", v)
+	}
+	g.afterCapture = nil
+	release()
+	indexDrained(x)
+	x.mu.Lock()
+	x.maxQueued = defaultMaxQueued
+	x.mu.Unlock()
+	if st := x.state(); st != "" {
+		t.Fatalf("the status once the session is removed: %q", st)
+	}
+}

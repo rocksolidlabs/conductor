@@ -23,6 +23,8 @@ type fakeTermIndex struct {
 	refuse  int // copies to refuse before taking one
 	refused int
 	room    int // what Room answers; 0 for plenty
+	// renewals counts the terminals started again it was told of.
+	renewals int
 }
 
 func (f *fakeTermIndex) Feed(_ string, p []byte, keep int) bool {
@@ -55,6 +57,12 @@ func (f *fakeTermIndex) FeedWhole(_ string, p []byte, keep int) bool {
 	f.copies = append(f.copies, slices.Clone(p))
 	f.keeps = append(f.keeps, keep)
 	return true
+}
+
+func (f *fakeTermIndex) Renewed(string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.renewals++
 }
 
 func (f *fakeTermIndex) snapshot() (stream string, feeds, copies int) {
@@ -414,6 +422,12 @@ func TestARenewalBeginsTheRowsAnew(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(t, s)
+	idx.mu.Lock()
+	renewals := idx.renewals
+	idx.mu.Unlock()
+	if renewals != 1 {
+		t.Fatalf("the index was told of %d terminals started again", renewals)
+	}
 	ts.mu.Lock()
 	fresh := ts.procs[len(ts.procs)-1]
 	ts.mu.Unlock()
