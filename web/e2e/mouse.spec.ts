@@ -216,7 +216,11 @@ test('while the program holds the mouse, clicks are its own and Shift reaches th
     await reporting(page, false)
     await setClip(page, 'echo pasted-again > again.txt')
     await screen.click()
+    // The paste reads the clipboard as a promise: Enter pressed before its text is typed runs an empty line, and the text waits
+    // on the next. Enter goes once the page has typed it.
+    const pasted = await pastesSeen(page)
     await page.mouse.click(mid.x, mid.y, { button: 'right' })
+    await expect.poll(pasted).toBe(1)
     await page.keyboard.press('Enter')
     await expect.poll(() => (existsSync(join(cwd, 'again.txt')) ? readFileSync(join(cwd, 'again.txt'), 'utf8') : ''), { timeout: 15_000 }).toBe('pasted-again\n')
 
@@ -246,6 +250,26 @@ test('while the program holds the mouse, clicks are its own and Shift reaches th
     await api.stopSession(s.id)
   }
 })
+
+/**
+ * Counts the page's clipboard reads from now on, each once what follows the read has run (the paste typed, by the page's code
+ * after its await), and returns the count's reader.
+ */
+async function pastesSeen(page: Page): Promise<() => Promise<number>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { pastesSeen?: number }
+    const c = navigator.clipboard
+    const read = c.readText.bind(c)
+    w.pastesSeen = 0
+    c.readText = async () => {
+      const text = await read()
+      // A task after the read's own continuation, which types the text.
+      setTimeout(() => (w.pastesSeen = (w.pastesSeen ?? 0) + 1))
+      return text
+    }
+  })
+  return () => page.evaluate(() => (window as unknown as { pastesSeen?: number }).pastesSeen ?? 0)
+}
 
 /** The toast a link opens with a plain click (or a Shift+click): its address, and what to do with it. */
 const linkToast = (page: Page, url: string) => page.locator('li').filter({ hasText: url })
