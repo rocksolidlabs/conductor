@@ -66,28 +66,89 @@ export function scaledFont(font: number, k: number, fit: SizerView['fit'], own: 
   return Math.max(SCALE_FONT.min, Math.min(max, Math.round(font * k)))
 }
 
-/**
- * What a scaled pane's tries have shown for one grid in one pane: the largest font whose grid fit (`fits`) and the least whose grid
- * did not (`over`). Begun again when the grid, the pane or the font's cells change.
- */
-export interface FontTries {
-  fits?: number
-  over?: number
+/** The largest font a scaled pane may draw at: a full view's own size, a scale view's SCALE_FONT.max (scaledFont's bound). */
+export function scaleFontCap(fit: SizerView['fit'], own: number): number {
+  return fit === 'fill' ? Math.max(SCALE_FONT.min, Math.min(own, SCALE_FONT.max)) : SCALE_FONT.max
 }
 
 /**
- * The font a scaled pane draws at next, from `font`, the one drawn now, whose grid is `k` times smaller than the pane (below 1, it
- * does not fit), noted in `tries`: scaledFont's guess, never a font already seen too large for the pane and never below one seen to
- * fit. A font's cells are whole pixels, so one size up can be a fifth wider, and the guess alone went back and forth between two
- * sizes (9 and 10 for a 132-column grid in a 712-pixel pane) until the view's count of changes ran out, stopping on either, the
- * larger shrunk to fit. Kept between its tries, it stops on the largest size whose grid fits, drawn unshrunk; only a grid that does
- * not fit at the least size is shrunk.
+ * The font changes one search may make: above what a search needs (a step into SCALE_FONT, one try of each size in it and the step
+ * back to the largest that fit, twice over for a search that forgets once), so that it only bounds a hang.
  */
-export function nextScaledFont(font: number, k: number, fit: SizerView['fit'], own: number, tries: FontTries): number {
-  if (k < 1) tries.over = Math.min(tries.over ?? Number.POSITIVE_INFINITY, font)
-  else tries.fits = Math.max(tries.fits ?? 0, font)
-  let want = scaledFont(font, k, fit, own)
-  if (tries.over !== undefined && want >= tries.over) want = tries.over - 1
-  if (tries.fits !== undefined && want < tries.fits) want = tries.fits
-  return Math.max(SCALE_FONT.min, want)
+export const SCALE_CHANGES = 2 * (SCALE_FONT.max - SCALE_FONT.min + 3)
+
+/**
+ * What names a search: everything that decides whether a font's grid fits the pane. The grid, the pane's box (less the line under
+ * it), the largest font allowed, and what makes a font's cells what they are: the device pixel ratio, the renderer, and how many
+ * times the font has loaded.
+ */
+export interface SearchAt {
+  cols: number
+  rows: number
+  width: number
+  height: number
+  cap: number
+  dpr: number
+  renderer: string
+  fonts: number
+}
+
+export function searchKey(at: SearchAt): string {
+  return `${at.cols}x${at.rows}:${at.width}x${at.height}:${at.cap}:${at.dpr}:${at.renderer}:${at.fonts}`
+}
+
+/**
+ * One search of a scaled pane for its font: the largest font seen to fit (`fits`), the least seen not to (`over`), the changes it
+ * has made (`changes`), and `last` once its count ran out and its last change was made.
+ */
+export interface FontSearch {
+  key: string
+  fits?: number
+  over?: number
+  changes: number
+  last?: boolean
+}
+
+/**
+ * One step of a scaled pane's search for the largest font within SCALE_FONT and `cap` whose grid fits the pane: `font` is drawn now,
+ * its grid `k` times smaller than the pane (below 1, it does not fit). Returns the search (a new one, its bounds empty and its count at
+ * zero, when `key` names another) and the font to draw next; the same font ends the search, drawn shrunk by `k` only where it is below
+ * 1.
+ *
+ * A font's cells are whole pixels, so one size up can be a fifth wider or exactly as wide, and a guess (the font times `k`, rounded)
+ * cannot say which: it only chooses the next try, within the sizes not yet seen. The search ends on a font that fits once the next
+ * size up has been seen not to fit or the font is `cap`, and on the least size when that does not fit. What it remembers that the
+ * pane now contradicts (a size seen to fit does not, or the reverse) it forgets, and searches again from what it sees. Past
+ * SCALE_CHANGES it settles on the largest size it has seen fit, or the least size, and draws that.
+ */
+export function scaleStep(search: FontSearch | undefined, key: string, font: number, k: number, cap: number): { search: FontSearch; font: number } {
+  const s: FontSearch = search?.key === key ? search : { key, changes: 0 }
+  if (s.last) return { search: s, font }
+  const lo = SCALE_FONT.min
+  const hi = Math.max(lo, cap)
+  const fits = k >= 1
+  if (fits) {
+    if (s.over !== undefined && s.over <= font) s.fits = s.over = undefined
+    s.fits = Math.max(s.fits ?? Number.NEGATIVE_INFINITY, font)
+  } else {
+    if (s.fits !== undefined && s.fits >= font) s.fits = s.over = undefined
+    s.over = Math.min(s.over ?? Number.POSITIVE_INFINITY, font)
+  }
+  const inBounds = font >= lo && font <= hi
+  if (inBounds && fits && (font === hi || s.over === font + 1)) return { search: s, font }
+  if (inBounds && !fits && font === lo) return { search: s, font }
+  // The largest size seen to fit (or the least size, where none has): where the search ends without another try.
+  const best = Math.min(hi, Math.max(lo, s.fits ?? lo))
+  let next: number
+  if (s.changes >= SCALE_CHANGES) {
+    s.last = true
+    next = best
+  } else {
+    // The sizes not yet seen, between the largest seen to fit and the least seen not to.
+    const from = Math.max(lo, (s.fits ?? lo - 1) + 1)
+    const to = Math.min(hi, (s.over ?? hi + 1) - 1)
+    next = from > to ? best : Math.min(to, Math.max(from, Math.round(font * k)))
+  }
+  if (next !== font) s.changes++
+  return { search: s, font: next }
 }

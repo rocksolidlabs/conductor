@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { holdsSize, nextScaledFont, SCALE_FONT, scaledFont, showsScaled, sizedElsewhere, sizerChip, sizesSession, type FontTries, type SizerView } from './terminalSizer'
+import { holdsSize, SCALE_CHANGES, SCALE_FONT, scaledFont, scaleStep, searchKey, showsScaled, sizedElsewhere, sizerChip, sizesSession, type FontSearch, type SizerView } from './terminalSizer'
 
 const base: SizerView = { fit: 'fill', mayFit: true, welcomed: true, sizer: true, sizedBy: 'me', me: 'me', compact: false, ended: false, roster: [{ id: 'me', name: 'Nate' }, { id: 'j', name: 'Jane' }], cols: 212, rows: 54 }
 
@@ -70,47 +70,226 @@ describe('the font a scaled pane draws the grid at (#906)', () => {
   })
 })
 
-describe('the font a scaled pane settles on, try by try', () => {
-  /** A font's cell in whole pixels, as xterm.js measures the bundled font: 5 x 12 at 9 px, 6 x 13 at 10 px, 8 x 17 at 13 px. */
-  const cell = (font: number) => ({ w: Math.round(font * 0.6), h: Math.round(font * 1.3) })
-  /** The view's own steps (TerminalView's applyScale): at most six changes, each drawn, its grid measured again. */
-  function settle(start: number, grid: { cols: number; rows: number }, pane: { w: number; h: number }, fit: SizerView['fit'] = 'fill', own = 13) {
-    const tries: FontTries = {}
-    const drawn = [start]
-    /** The sizes drawn after a size the grid did not fit at, and as large: none, for a search that stops. */
-    const backAgain: number[] = []
-    let over = Number.POSITIVE_INFINITY
-    let font = start
-    for (let i = 0; i < 6; i++) {
-      const c = cell(font)
-      const k = Math.min(pane.w / (grid.cols * c.w), pane.h / (grid.rows * c.h))
-      if (k < 1) over = Math.min(over, font)
-      const want = nextScaledFont(font, k, fit, own, tries)
-      if (want === font) return { font, drawn, backAgain, settled: true }
-      if (want >= over) backAgain.push(want)
-      font = want
-      drawn.push(font)
-    }
-    return { font, drawn, backAgain, settled: false }
+describe("a scaled pane's search for its font", () => {
+  /** A font's cell in CSS pixels, as a renderer measures the bundled font. */
+  type Cells = (font: number) => { w: number; h: number }
+  const SHAPES: Record<string, Cells> = {
+    // One step up is a pixel wider every other size or so: 5 x 12 at 9 px, 6 x 13 at 10 px, 8 x 17 at 13 px.
+    plain: (f) => ({ w: Math.round(f * 0.6), h: Math.round(f * 1.3) }),
+    // Two sizes share each width and height: 10 and 11 px are both 5 px wide.
+    plateau: (f) => ({ w: Math.floor(f / 2), h: Math.floor(f * 1.2) }),
+    // WebGL at a device pixel ratio of 1: a whole device pixel, 10 and 11 px both 6 px wide.
+    webgl: (f) => ({ w: Math.floor(f * 0.6015), h: Math.ceil(f * 1.17) }),
+    // WebGL at a ratio of 2: whole device pixels, half pixels of CSS.
+    webgl2: (f) => ({ w: Math.floor(f * 0.6015 * 2) / 2, h: Math.ceil(f * 1.17 * 2) / 2 }),
+    // The DOM renderer: the measured width as it is.
+    dom: (f) => ({ w: f * 0.6015, h: Math.ceil(f * 1.17) }),
   }
-  const grid = { cols: 132, rows: 47 }
-
-  it('stops on the largest size whose grid fits, from any size, never going back to a size too large', () => {
-    // A guest's pane 712 pixels wide: the grid fits at 9 px (660), not at 10 (792). The guess alone went 13, 9, 10, 9, 10, 9, 10 and
-    // stopped there as its six changes ran out, shrunk.
-    for (let start = SCALE_FONT.min; start <= SCALE_FONT.max; start++) {
-      const got = settle(start, grid, { w: 712, h: 700 })
-      expect(got, `from ${start} px: ${got.drawn.join(', ')}`).toMatchObject({ font: 9, settled: true, backAgain: [] })
+  /** What one view sees: the grid, the pane, the cells, and the largest font it may draw at. */
+  interface Scene {
+    cols: number
+    rows: number
+    width: number
+    height: number
+    cap: number
+    dpr: number
+    renderer: string
+    fonts: number
+    cells: Cells
+  }
+  /** The terminal's padding: the grid drawn at a font is its cells and this. */
+  const PAD = 16
+  /** How many times smaller than the pane the grid drawn at `font` is (TerminalView's applyScale: the element's box, whole pixels). */
+  function kOf(sc: Scene, font: number): number {
+    const c = sc.cells(font)
+    return Math.min(sc.width / Math.round(sc.cols * c.w + PAD), sc.height / Math.round(sc.rows * c.h + PAD))
+  }
+  /** The answer: the largest font within the bounds whose grid fits, else the least. */
+  function largest(sc: Scene): number {
+    for (let f = Math.min(sc.cap, SCALE_FONT.max); f > SCALE_FONT.min; f--) if (kOf(sc, f) >= 1) return f
+    return SCALE_FONT.min
+  }
+  /** A view's search as applyScale keeps it, and the font its terminal draws at. */
+  interface View {
+    search?: FontSearch
+    font: number
+  }
+  /** The view's own steps: applyScale, called again as the element resizes after each change, until a step keeps the font. */
+  function settle(v: View, sc: Scene) {
+    const key = searchKey(sc)
+    const drawn = [v.font]
+    for (let i = 0; i <= SCALE_CHANGES + 2; i++) {
+      const step = scaleStep(v.search, key, v.font, kOf(sc, v.font), sc.cap)
+      v.search = step.search
+      if (step.font === v.font) return { font: v.font, k: kOf(sc, v.font), drawn, changes: drawn.length - 1 }
+      v.font = step.font
+      drawn.push(v.font)
     }
+    throw new Error(`no end: ${drawn.join(', ')}`)
+  }
+  /** Settles `v` in `sc` and judges it: on the largest font that fits, unshrunk; shrunk at the least size only where it does not fit. */
+  function judge(v: View, sc: Scene, at: string) {
+    const got = settle(v, sc)
+    const want = largest(sc)
+    const shrunk = got.k < 1
+    if (got.font !== want || shrunk !== kOf(sc, want) < 1) {
+      throw new Error(`${at}: ended on ${got.font}${shrunk ? ' shrunk' : ''}, the largest that fits is ${want} (${got.drawn.join(', ')})`)
+    }
+    return got
+  }
+  const scene = (o: Partial<Scene>): Scene => ({ cols: 132, rows: 47, width: 712, height: 700, cap: 13, dpr: 1, renderer: 'webgl', fonts: 1, cells: SHAPES.plain!, ...o })
+
+  it('E1: the device pixel ratio changing under the same grid and pane begins a new search, and the view ends unshrunk on a size that fits', () => {
+    // 132 columns in an 850-pixel pane: at a ratio of 1, 11 px is 808 pixels with the padding and 12 px is 940; at a ratio of 2 the
+    // same 11 px is 874, and 10 px (808) is the largest that fits. A search remembered from the first ratio kept 11, shrunk.
+    const v: View = { font: 13 }
+    const at1 = scene({ width: 850, rows: 10, cap: 28, cells: SHAPES.webgl! })
+    expect(judge(v, at1, 'at a ratio of 1').font).toBe(11)
+    const at2 = { ...at1, dpr: 2, cells: SHAPES.webgl2! }
+    expect(judge(v, at2, 'at a ratio of 2')).toMatchObject({ font: 10 })
+    expect(kOf(at2, 10)).toBeGreaterThanOrEqual(1)
+    // And back: 11 px fits again.
+    expect(judge(v, at1, 'back at a ratio of 1').font).toBe(11)
   })
 
-  it("keeps a view's own size where the grid fits at it, and a scale view's largest size that fits", () => {
-    expect(settle(9, grid, { w: 1440, h: 900 })).toMatchObject({ font: 13, settled: true })
-    expect(settle(9, grid, { w: 1440, h: 900 }, 'scale')).toMatchObject({ font: 14, settled: true })
+  it("E2: the owner's grid changing back and forth begins a new search each time, with a count of its own", () => {
+    // A 712 x 700 pane: 132 x 47 fits at 9 px, not at 10; 80 x 24 fits at the view's own 13. Six changes for the view's life ran out
+    // on the fourth grid, and 132 x 47 stayed at 13 px, shrunk to 0.76.
+    const v: View = { font: 13 }
+    const big = scene({})
+    const small = scene({ cols: 80, rows: 24 })
+    for (const [i, sc] of [big, small, big, small, big, small, big, small, big, small, big].entries()) {
+      const got = judge(v, sc, `grid ${i + 1}, ${sc.cols} x ${sc.rows}`)
+      expect(got.k, `grid ${i + 1} unshrunk`).toBeGreaterThanOrEqual(1)
+    }
+    expect(v.font).toBe(9)
   })
 
-  it('stops on the least size where no size fits: only that grid is shrunk', () => {
-    expect(settle(13, grid, { w: 300, h: 200 })).toMatchObject({ font: SCALE_FONT.min, settled: true })
+  it('E3: a size whose guess rounds to itself is not the end where the next size up has cells as wide and fits', () => {
+    // 132 columns in an 820-pixel pane: 10 and 11 px are both 6 pixels wide (808 with the padding), 12 px is 940.
+    const sc = scene({ width: 820, rows: 10, cap: 28, cells: SHAPES.webgl! })
+    expect(Math.round(10 * kOf(sc, 10))).toBe(10)
+    expect(settle({ font: 10 }, sc)).toMatchObject({ font: 11, drawn: [10, 11, 12, 11] })
+  })
+
+  const GRIDS = [
+    [20, 6],
+    [40, 12],
+    [80, 24],
+    [100, 30],
+    [132, 47],
+    [160, 50],
+    [202, 41],
+    [250, 60],
+    [300, 80],
+  ] as const
+  const PANES = [
+    [150, 120],
+    [300, 200],
+    [372, 287],
+    [390, 600],
+    [600, 400],
+    [712, 700],
+    [726, 533],
+    [820, 600],
+    [850, 900],
+    [1000, 700],
+    [1286, 533],
+    [1440, 900],
+    [2000, 900],
+  ] as const
+  const CAPS = [13, 16, SCALE_FONT.max]
+  /** The most changes a search here makes. */
+  const WORST_CHANGES = 5
+  const STARTS = Array.from({ length: SCALE_FONT.max - SCALE_FONT.min + 5 }, (_, i) => SCALE_FONT.min - 2 + i)
+
+  it('ends on the largest size that fits from every starting size, for every grid, pane, shape of cells and bound', () => {
+    let searches = 0
+    let worst = 0
+    for (const [name, cells] of Object.entries(SHAPES)) {
+      for (const [cols, rows] of GRIDS) {
+        for (const [width, height] of PANES) {
+          for (const cap of CAPS) {
+            const sc = scene({ cols, rows, width, height, cap, cells, renderer: name })
+            for (const start of STARTS) {
+              const got = judge({ font: start }, sc, `${name} ${cols} x ${rows} in ${width} x ${height}, up to ${cap}, from ${start}`)
+              worst = Math.max(worst, got.changes)
+              searches++
+            }
+          }
+        }
+      }
+    }
+    expect(searches).toBe(5 * GRIDS.length * PANES.length * CAPS.length * STARTS.length)
+    // The worst search makes few changes; SCALE_CHANGES only bounds a hang.
+    expect(worst).toBeLessThanOrEqual(WORST_CHANGES)
+  })
+
+  it('ends on the largest size that fits after each event of a sequence: grids back and forth, the pane, the cells under them', () => {
+    let events = 0
+    let worst = 0
+    for (const [width, height] of PANES) {
+      for (const cap of CAPS) {
+        for (const [a, b] of GRIDS.flatMap((g, i) => GRIDS.filter((_, j) => j !== i).map((h) => [g, h] as const))) {
+          const v: View = { font: 13 }
+          const base = scene({ cols: a[0], rows: a[1], width, height, cap, cells: SHAPES.webgl! })
+          const seq: Array<[string, Scene]> = [
+            ['first grid', base],
+            ['second grid', { ...base, cols: b[0], rows: b[1] }],
+            ['first again', base],
+            ['second again', { ...base, cols: b[0], rows: b[1] }],
+            ['first a third time', base],
+            ['a ratio of 2', { ...base, dpr: 2, cells: SHAPES.webgl2! }],
+            ['the second grid at 2', { ...base, cols: b[0], rows: b[1], dpr: 2, cells: SHAPES.webgl2! }],
+            ['the DOM renderer', { ...base, cols: b[0], rows: b[1], dpr: 2, renderer: 'dom', cells: SHAPES.dom! }],
+            ['the font loaded again', { ...base, cols: b[0], rows: b[1], dpr: 2, renderer: 'dom', fonts: 2, cells: SHAPES.plateau! }],
+            ['a narrower pane', { ...base, cols: b[0], rows: b[1], width: Math.round(width * 0.7), cells: SHAPES.plain! }],
+            ['a wider pane', { ...base, cols: b[0], rows: b[1], width: Math.round(width * 1.4), cells: SHAPES.plain! }],
+            ['the first grid in it', { ...base, width: Math.round(width * 1.4), cells: SHAPES.plain! }],
+            ['back to a ratio of 1', base],
+          ]
+          for (const [name, sc] of seq) {
+            const got = judge(v, sc, `${a.join(' x ')} and ${b.join(' x ')} in ${width} x ${height} up to ${cap}: ${name}`)
+            worst = Math.max(worst, got.changes)
+            events++
+          }
+        }
+      }
+    }
+    expect(events).toBe(PANES.length * CAPS.length * GRIDS.length * (GRIDS.length - 1) * 13)
+    expect(worst).toBeLessThanOrEqual(WORST_CHANGES)
+  })
+
+  it("a step that keeps the font is the end: the view's next measure of the same grid changes nothing", () => {
+    const sc = scene({})
+    const v: View = { font: 20 }
+    judge(v, sc, 'first')
+    const again = settle(v, sc)
+    expect(again.changes).toBe(0)
+  })
+
+  it('where what it sees contradicts what it saw, it searches again, and past its count ends on a size it saw fit, or the least', () => {
+    // A pane whose measure of a font is a coin toss (a seeded one): nothing a real pane does, and the search still ends, within its
+    // count and one change more, on the largest size seen to fit in its last tries, never on one only seen not to fit.
+    let seed = 7
+    const coin = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648)
+    for (let run = 0; run < 2000; run++) {
+      const seenFit = new Set<number>()
+      let font = 5 + (run % 24)
+      let search: FontSearch | undefined
+      let changes = 0
+      for (;;) {
+        const k = coin() < 0.5 ? 0.9 : 1.1
+        if (k >= 1) seenFit.add(font)
+        const step = scaleStep(search, 'one pane', font, k, SCALE_FONT.max)
+        search = step.search
+        if (step.font === font) break
+        font = step.font
+        changes++
+        expect(changes, `run ${run}`).toBeLessThanOrEqual(SCALE_CHANGES + 1)
+      }
+      if (search?.last) expect(font === SCALE_FONT.min || seenFit.has(font), `run ${run} ended on ${font}`).toBe(true)
+    }
   })
 })
 

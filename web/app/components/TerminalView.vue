@@ -3,7 +3,7 @@ import { Terminal, type ILink, type ILinkProvider } from '@xterm/xterm'
 import { liveAttention } from '~/utils/attention'
 import { holdsBreak, PASTE_BREAKS, PASTE_HELD, PASTE_MOVED, PASTE_OFFLINE, pasteHeld, pasteKeys, startupShown } from '~/utils/terminalPaste'
 import { FitAddon } from '@xterm/addon-fit'
-import { nextScaledFont, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type FontTries, type SizerView } from '~/utils/terminalSizer'
+import { scaleFontCap, scaleStep, searchKey, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type FontSearch, type SizerView } from '~/utils/terminalSizer'
 import { clipboardKey, forcesSelection, menuPress, pressClearsSelection, readRightClickPastes, rightClick, RightPress, withholdsMove, writeRightClickPastes } from '~/utils/terminalClipboard'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -517,17 +517,18 @@ function scheduleTileScale() {
   })
 }
 
-// Scale mode: pick the largest font size whose grid fits the pane (a full view:
-// up to its own size; nextScaledFont), then apply the remaining factor, when it
+// Scale mode: search for the largest font size whose grid fits the pane (a full
+// view: up to its own size; scaleStep), then apply the remaining factor, when it
 // shrinks, as a CSS transform so the whole screen stays visible: only where the
-// least size does not fit or its six changes ran out, since xterm.js places a
-// pointer in a shrunk grid as if it were not. The font it settled on is on the host as data-scaled-font, for a
+// least size does not fit, since xterm.js places a pointer in a shrunk grid as if
+// it were not. The font it settled on is on the host as data-scaled-font, for a
 // test to read once it has settled.
 const scaledAt = ref<number>()
 let scaleFrame: number | undefined
-let fontAdjustments = 0
-/** The fonts tried for the grid and pane named by `at` (nextScaledFont). */
-let fontTries: FontTries & { at?: string } = {}
+/** The search for the font of the grid, pane and cells it is named by (scaleStep): begun again when any of them changes. */
+let fontSearch: FontSearch | undefined
+/** How many times the bundled font has loaded: a font's cells are measured again then. */
+let fontsLoaded = 0
 
 function applyScale() {
   const el = term?.element
@@ -542,13 +543,18 @@ function applyScale() {
   if (!natW || !natH || !hw || hh <= 0) return
   const k = Math.min(hw / natW, hh / natH)
   const font = term.options.fontSize ?? props.fontSize
-  // What the tries showed holds for this grid in this pane.
-  const tried = `${term.cols}x${term.rows}:${hw}x${hh}`
-  if (fontTries.at !== tried) fontTries = { at: tried }
-  const want = nextScaledFont(font, k, props.fit, props.fontSize, fontTries)
-  if (want !== font && fontAdjustments < 6) {
-    fontAdjustments++
-    term.options.fontSize = want // the element resizes; the observer calls applyScale again
+  const cap = scaleFontCap(props.fit, props.fontSize)
+  const key = searchKey({ cols: term.cols, rows: term.rows, width: hw, height: hh, cap, dpr: window.devicePixelRatio, renderer: renderer.value, fonts: fontsLoaded })
+  const step = scaleStep(fontSearch, key, font, k, cap)
+  fontSearch = step.search
+  if (step.font !== font) {
+    // A try: drawn at about the size the grid has now, so that a size that does not fit shows inside the pane until it is measured.
+    const t = Math.min((k * font) / step.font, 1)
+    el.style.transform = `translate(${Math.round((hw - (natW * step.font * t) / font) / 2)}px, ${Math.round((hh - (natH * step.font * t) / font) / 2)}px) scale(${t})`
+    term.options.fontSize = step.font
+    // Measured again on the next frame: xterm.js sizes the element as the font is set, and two sizes with cells as large resize
+    // nothing for the observer to see.
+    scheduleScale()
     return
   }
   scaledAt.value = font
@@ -571,7 +577,7 @@ function applyFitMode() {
   }
   scaledView.value = want
   if (want) {
-    fontAdjustments = 0
+    fontSearch = undefined
     if (el) observer?.observe(el)
     scheduleScale()
   } else {
@@ -605,10 +611,26 @@ function takeSize() {
 
 // The line under the grid shown or gone: the grid is placed again around it.
 watch(sizedHere, () => {
-  if (!scaledView.value) return
-  fontAdjustments = 0
-  scheduleScale()
+  if (scaledView.value) scheduleScale()
 }, { flush: 'post' })
+
+// Another renderer draws a font's cells otherwise: the search begins again (its name holds the renderer).
+watch(renderer, () => {
+  if (scaledView.value) scheduleScale()
+})
+
+// The device pixel ratio changed (a zoom, another screen): a font's cells may be other widths, and the search begins again (its name
+// holds the ratio), whether or not the grid's box changed with it.
+let dprQuery: MediaQueryList | undefined
+function onDprChange() {
+  watchDpr()
+  if (scaledView.value) scheduleScale()
+}
+function watchDpr() {
+  dprQuery?.removeEventListener('change', onDprChange)
+  dprQuery = window.matchMedia?.(`(resolution: ${window.devicePixelRatio}dppx)`)
+  dprQuery?.addEventListener('change', onDprChange)
+}
 
 function scheduleScale() {
   if (scaleFrame !== undefined) return
@@ -935,8 +957,8 @@ onMounted(() => {
   // Re-measure once the bundled font has loaded so cell metrics are exact.
   document.fonts?.ready.then(() => {
     if (!term) return
-    // A font's cells are measured again: what the tries showed no longer holds.
-    fontTries = {}
+    // A font's cells are measured again: the search begins again (its name holds the count).
+    fontsLoaded++
     if (scaledView.value) scheduleScale()
     else scheduleResize()
   })
@@ -962,9 +984,8 @@ onMounted(() => {
     conn.sendInput(bytes)
   })
   if (sizes() && host.value?.clientWidth && host.value.clientHeight) fitPane()
-  observer = new ResizeObserver((entries) => {
+  observer = new ResizeObserver(() => {
     if (scaledView.value) {
-      if (entries.some((e) => e.target === host.value)) fontAdjustments = 0
       scheduleScale()
     } else {
       scheduleResize()
@@ -972,6 +993,7 @@ onMounted(() => {
   })
   observer.observe(host.value!)
   if (scaledView.value && term.element) observer.observe(term.element)
+  watchDpr()
   // A tab brought back sizes its session again: the view the person looks at wins.
   document.addEventListener('visibilitychange', onVisibility)
   pingTimer = window.setInterval(() => conn.ping(), 10000)
@@ -986,6 +1008,7 @@ onBeforeUnmount(() => {
   screenEl?.removeEventListener('mousemove', onScreenMouseMove)
   screenEl = null
   observer?.disconnect()
+  dprQuery?.removeEventListener('change', onDprChange)
   document.removeEventListener('visibilitychange', onVisibility)
   stopTheme?.()
   if (scaleFrame !== undefined) window.cancelAnimationFrame(scaleFrame)

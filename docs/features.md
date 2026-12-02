@@ -4365,8 +4365,13 @@ first, found measuring the echo over the switchyard (round 13, PR #81).
   link included: drawn at the largest font whose grid fits the pane, and
   shrunk only where the least font does not fit, since xterm.js places a
   pointer in a shrunk grid as if it were not (a drag selects the cells it
-  passes over; `terminalSizer.test.ts` tries every starting font,
-  `mouse.spec.ts` drags on a view link); a controller's view says "Sized by Jane · 212 × 54"
+  passes over). The font is a search, begun again whenever the grid, the
+  pane, the device pixel ratio, the renderer or the font's load changes,
+  that ends only once the next size up is seen not to fit
+  (`terminalSizer.test.ts` runs it from every starting font and through
+  grids changed back and forth, `sizing.spec.ts` resizes the owner's
+  window five times under a view link, `mouse.spec.ts` drags on one); a
+  controller's view says "Sized by Jane · 212 × 54"
   with **Fit to my window** in the terminal's corner; tiles keep their own
   fit. Tests: Go `session` (the owner's window, a second window and a
   control link joining without a resize, their passive resizes refused, a
