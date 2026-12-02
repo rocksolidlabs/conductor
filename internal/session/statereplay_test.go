@@ -931,3 +931,45 @@ func TestWhatFollowsTheWelcome(t *testing.T) {
 		})
 	}
 }
+
+// BenchmarkAnAskingAttachHoldsTheModel is how long an attach that asks for
+// the state holds the model's lock (the costs, the snapshot and the attach's
+// section, which the whole attach bounds), at two sizes with a full history
+// of styled lines: what a chunk of output waits for behind it at most.
+func BenchmarkAnAskingAttachHoldsTheModel(b *testing.B) {
+	for _, size := range [][2]uint16{{200, 50}, {500, 500}} {
+		b.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(b *testing.B) {
+			p := newFakeProc()
+			s := NewLocal(Info{ID: "bench", Cwd: b.TempDir(), Cols: size[0], Rows: size[1]}, p, Options{Model: true})
+			defer p.exit()
+			pumped := make(chan struct{}, 1)
+			hook := func([]byte) { pumped <- struct{}{} }
+			s.afterBroadcast.Store(&hook)
+			var c strings.Builder
+			for i := range modelLines + int(size[1]) {
+				fmt.Fprintf(&c, "\x1b[3%d;1mline %d\x1b[0m of the history, \x1b[4msome words\x1b[24m and more words\r\n", i%8, i)
+				if c.Len() > proto.MaxOutput-200 {
+					p.outW.Write([]byte(c.String()))
+					<-pumped
+					c.Reset()
+				}
+			}
+			var held time.Duration
+			lines := 5000
+			b.ResetTimer()
+			for range b.N {
+				start := time.Now()
+				sub, err := s.AttachWith(AttachOptions{Role: RoleView, Name: "Bo", State: &proto.StateAsk{Format: proto.StateFormat, Lines: &lines}}, discardSink{})
+				held += time.Since(start)
+				if err != nil {
+					b.Fatal(err)
+				}
+				b.StopTimer()
+				s.Detach(sub)
+				waitFor(10*time.Second, func() bool { return s.Viewers() == 0 })
+				b.StartTimer()
+			}
+			b.ReportMetric(float64(held.Microseconds())/float64(b.N), "us/attach")
+		})
+	}
+}

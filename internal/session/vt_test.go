@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -368,5 +369,58 @@ func TestWayFrameBeforeTheNewPumpsOutput(t *testing.T) {
 	}
 	if _, cols, rows := modelOf(s); cols != 80 || rows != 24 {
 		t.Fatalf("the new model is %dx%d", cols, rows)
+	}
+}
+
+// Every call of the session's into the model is contained, each where it
+// is made: a panic in a resize, in the costs an asking attach reads, or in
+// its snapshot drops the model, and what made the call goes on as it would
+// without one (the terminal resized, the window attached with the raw
+// replay).
+func TestEveryCallIntoTheModelIsContained(t *testing.T) {
+	for _, call := range []string{"resize", "cost", "snapshot"} {
+		t.Run(call, func(t *testing.T) {
+			logs := &logRecords{}
+			s, p := newModelSession(t, Options{Log: slog.New(logs)})
+			newPumpedWriter(t, s, p).write("words\r\n")
+			var once sync.Once
+			hook := func(c string) {
+				if c == call {
+					once.Do(func() { panic("a word of the panic") })
+				}
+			}
+			s.beforeModel.Store(&hook)
+			owner, err := s.AttachWith(AttachOptions{ID: "va", Role: RoleControl, Name: "Ada", Cols: 80, Rows: 24}, newChanSink(false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Detach(owner)
+			if err := s.ResizeWith(owner, 100, 30, false); err != nil {
+				t.Fatalf("a resize: %v", err)
+			}
+			if info := s.Info(); info.Cols != 100 || info.Rows != 30 {
+				t.Fatalf("the terminal is %dx%d", info.Cols, info.Rows)
+			}
+			lines := 5000
+			sink := newChanSink(false)
+			sub, err := s.AttachWith(AttachOptions{Role: RoleView, Name: "Bo", State: &proto.StateAsk{Format: proto.StateFormat, Lines: &lines}}, sink)
+			if err != nil {
+				t.Fatalf("an asking attach: %v", err)
+			}
+			defer s.Detach(sub)
+			sink.waitFrames(t, 2)
+			var w proto.Welcome
+			f, _ := proto.Decode(sink.frame(0))
+			_ = json.Unmarshal(f.Payload, &w)
+			if w.Replay != proto.ReplayRaw {
+				t.Fatalf("after the model's panic in %s, the welcome says %q", call, w.Replay)
+			}
+			if f, _ := proto.Decode(sink.frame(1)); f.Type != proto.TypeScrollback || string(f.Payload) != "words\r\n" {
+				t.Fatalf("the raw replay %q", f.Payload)
+			}
+			if errs := logs.errors(); len(errs) != 1 || !strings.Contains(errs[0], "call="+call) {
+				t.Fatalf("logged %q", errs)
+			}
+		})
 	}
 }

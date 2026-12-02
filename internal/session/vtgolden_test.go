@@ -191,3 +191,42 @@ func BenchmarkPumpStyledOutput(b *testing.B) {
 		<-pumped
 	}
 }
+
+// BenchmarkThePumpsHoldOfTheModel is how long the pump holds the model's
+// lock for a chunk of ordinary styled output (16 KiB a read): the model's
+// write, the ring's and the broadcast, measured from the lock taken to the
+// chunk handed on.
+func BenchmarkThePumpsHoldOfTheModel(b *testing.B) {
+	p := newFakeProc()
+	s := NewLocal(Info{ID: "bench", Cwd: b.TempDir(), Cols: 120, Rows: 40}, p, Options{Model: true})
+	defer p.exit()
+	sub, err := s.AttachWith(AttachOptions{Role: RoleControl, Name: "Ada", Cols: 120, Rows: 40}, discardSink{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Detach(sub)
+	var c bytes.Buffer
+	for n := 0; c.Len() < proto.MaxOutput-200; n++ {
+		fmt.Fprintf(&c, "\x1b[38;5;%dm%4d\x1b[0m \x1b[1mfile.go\x1b[22m: \x1b[32m+ added a line of words here\x1b[0m\r\n", n%256, n)
+	}
+	chunk := c.Bytes()
+	var start time.Time
+	var held time.Duration
+	took := func([]byte) { start = time.Now() }
+	s.pumpHoldsVT.Store(&took)
+	pumped := make(chan struct{}, 1024)
+	hook := func([]byte) {
+		held += time.Since(start)
+		pumped <- struct{}{}
+	}
+	s.afterBroadcast.Store(&hook)
+	b.SetBytes(int64(len(chunk)))
+	b.ResetTimer()
+	for range b.N {
+		if _, err := p.outW.Write(chunk); err != nil {
+			b.Fatal(err)
+		}
+		<-pumped
+	}
+	b.ReportMetric(float64(held.Microseconds())/float64(b.N), "us/hold")
+}
