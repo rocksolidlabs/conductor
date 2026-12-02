@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -94,6 +96,35 @@ func TestANoBreakSpaceIsDrawnAsAMark(t *testing.T) {
 		return hasEntry(es, func(e session.TranscriptEntry) bool {
 			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Ref == "srv-nbsp"
 		})
+	})
+	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(context.Background()) })
+	const run = "team-00000001"
+	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
+	quotedOutput(t, e, run, "g1", copied)
+}
+
+// A tool step keeps its summary as its row draws it (ToolStepRow.vue,
+// markHidden), under its own entry: the read's example, an object of eight
+// short strings each with a zero-width space, its summary copied off the
+// row as drawn (178 bytes, one line), is judged output. No permission is
+// asked for the call: nothing of a request's card keeps it.
+func TestAToolStepsSummaryIsKeptAsItsRowDrawsIt(t *testing.T) {
+	tags := make([]any, 8)
+	for i := range tags {
+		tags[i] = fmt.Sprintf("item%02dabcdef\u200b", i)
+	}
+	input, err := json.Marshal(map[string]any{"tags": tags})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := strings.ReplaceAll(string(input), "\u200b", `\u200B`)
+	if len(copied) != 178 {
+		t.Fatalf("the summary is %d bytes as drawn", len(copied))
+	}
+	e, l, f := chatWith(t)
+	f.ToolStarted(session.ToolStep{Ref: "call-tags", Name: "mcp__notes__tag", Input: input})
+	entriesWhen(t, l, "the step running", func(es []session.TranscriptEntry) bool {
+		return hasEntry(es, func(e session.TranscriptEntry) bool { return e.Kind == session.EntryTool && e.Ref == "call-tags" })
 	})
 	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(context.Background()) })
 	const run = "team-00000001"

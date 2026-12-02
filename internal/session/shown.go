@@ -47,7 +47,8 @@ const (
 	// (TestTheWorstOrdinaryInputIsShown says how much).
 	MaxShownText = 8 * MaxTranscriptPart
 	// MaxShownKept bounds what a SESSION keeps as drawn, of all its
-	// entries together: past it the oldest entries that keep such text and
+	// entries together (a request's card, a tool step's summary as its row
+	// draws it: stepShown): past it the oldest entries that keep such text and
 	// are not held go whole, entry and parts (transcriptRing.keepShown), by
 	// the path the transcript drops any entry on. An open request's entry
 	// is held, as its input is: the MaxPendingPermissions requests open
@@ -392,6 +393,32 @@ func shownOf(e TranscriptEntry, input []byte) (parts [][]byte, fits bool) {
 func shownKept(seq uint64, e TranscriptEntry, input []byte) ([]capturedPiece, bool) {
 	parts, fits := shownOf(e, input)
 	return shownPieces(seq, parts), fits
+}
+
+// stepShown is what a tool step's entry keeps as its row draws its summary
+// (ToolStepRow.vue: markHidden, in one line), where that differs from the
+// summary as it is (kept under the entry's words): its parts under
+// PartShown, none where it does not differ. A summary is at most
+// MaxEntrySummary bytes, so its text is within MaxShownText. A step of
+// Conductor's own tools is drawn as words of the page's (conductorStep):
+// those are not kept so.
+func stepShown(summary string) [][]byte {
+	differs := false
+	for _, r := range summary {
+		if r == '\n' || r != ' ' && hiddenRune(r) {
+			differs = true
+			break
+		}
+	}
+	if !differs {
+		return nil
+	}
+	var w shownWriter
+	w.byte1('\n')
+	w.marked(runesOf(summary), false, false)
+	w.byte1('\n')
+	parts, _ := shownParts(w.b)
+	return parts
 }
 
 // shownPieces is the parts of an entry's text as drawn under its keys:

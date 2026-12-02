@@ -1739,6 +1739,11 @@ func (e protocolEvents) ToolStarted(t ToolStep) {
 	}, &out)
 	s.transcript.putPart(seq, PartInput, t.Input, false, false)
 	out.captured = append(out.captured, capturedPiece{key: pieceKey(seq, PartInput), b: t.Input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(summary), again: true})
+	// Its summary as its row draws it, counted in the session's budget.
+	if shown := stepShown(summary); shown != nil {
+		out.captured = append(out.captured, shownPieces(seq, shown)...)
+		s.keepShownLocked(seq, shownSize(shown))
+	}
 	if ref != "" {
 		if _, open := p.tools[ref]; open {
 			s.forgetToolLocked(p, ref)
