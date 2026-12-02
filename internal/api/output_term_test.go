@@ -748,10 +748,11 @@ func TestEdgeHistoryLetGoAtOnce(t *testing.T) {
 // A Dispatch row written while a session's copy of its history is due is
 // pending (the check inside the write makes no copy); the settle waits for
 // the index, then its check makes the copy and judges the row output.
-// The write's commit wakes the server's own settle, which makes the due
-// copy in the guard's turn, as every waiting check does: the test holds
-// the turn from before the write until it has read the copy still due, so
-// that what it reads is the write's check's doing alone.
+// The server's own settle (every two seconds, and woken by the write's
+// commit) makes a due copy in the guard's turn, as every waiting check
+// does: the test holds the turn from before the resize that makes the copy
+// due until it has read the copy still due after the write, so that what
+// it reads is the write's check's doing alone.
 func TestASettleMakesTheDueCopyAndJudges(t *testing.T) {
 	e := termEnv(t, 4096)
 	e.newDispatchProject(t, "CND", nil)
@@ -765,21 +766,21 @@ func TestASettleMakesTheDueCopyAndJudges(t *testing.T) {
 	}
 	s.print(strings.Join(rows, "\r\n"))
 	indexDrained(e.srv.outputs)
-	s.resize(sub, 200, 24)
 	body := "pasted: " + rows[60][20:140]
-	g := e.srv.copyCheck
-	if err := g.takeTurn(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	rc, err := e.srv.dispatch.AddComment(context.Background(), adminOp(""), key, body)
-	due := s.due()
-	g.giveTurn()
-	if err != nil || rc.Status != dispatch.StatusDone {
-		t.Fatalf("the comment: %+v %v", rc, err)
-	}
-	if !due {
-		t.Fatal("the write made the copy")
-	}
+	func() {
+		g := e.srv.copyCheck
+		if err := g.takeTurn(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		defer g.giveTurn()
+		s.resize(sub, 200, 24)
+		if rc, err := e.srv.dispatch.AddComment(context.Background(), adminOp(""), key, body); err != nil || rc.Status != dispatch.StatusDone {
+			t.Fatalf("the comment: %+v %v", rc, err)
+		}
+		if !s.due() {
+			t.Fatal("the write made the copy")
+		}
+	}()
 	if v := settledVerdict(t, e, body); v != verdictOutput {
 		t.Fatalf("the settled verdict: %s", v)
 	}
