@@ -52,7 +52,9 @@
 //                Bash call has), reason (a short command with a reason of 36 lines beside it, a zero-width space in its first,
 //                as Codex's command request carries one), seven (a command of six lines), edit or bigedit (an Edit of a deep path, its change small or
 //                twenty lines long), skill (a call of the Skill tool for the folder's command hello, as the model makes one) or
-//                withdraw (short, its request given up once <conversation>.withdraw exists, as a cancelled call ends its POST). Allowed, the step runs (its output "ran: <command's first line>") and <conversation>.allowed
+//                withdraw (short, its request given up once <conversation>.withdraw exists, as a cancelled call ends its POST; the
+//                step's result then waits until <conversation>.result exists, so that the server reads the POST's end before the
+//                stream shows the result, which it reads as the agent's own rules answering). Allowed, the step runs (its output "ran: <command's first line>") and <conversation>.allowed
 //                is written; denied, the step fails and the answer's message is written to <conversation>.denied.
 //   "question"   a report and a question through Conductor's own tools, as an agent calls them (mcp__conductor__report with a
 //                progress, then mcp__conductor__ask "Shall I go on?"): each a step announced in the stream, the question put to the
@@ -211,6 +213,8 @@ async function ask(kind) {
     // the request went: the documented deny
   }
   watching = false
+  // "ask withdraw": the step's result waits for <conversation>.result (or the turn's interrupt).
+  if (kind === 'withdraw') while (!existsSync(keptFile('result')) && !interrupted) await sleep(20)
   const first = (input.command ?? input.file_path ?? input.skill).split('\n')[0]
   if (answer.behavior === 'allow') {
     if (existsSync(kept)) writeFileSync(keptFile('allowed'), `${call}\n`)
