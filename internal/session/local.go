@@ -22,6 +22,7 @@ import (
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/pty"
+	"github.com/rocksolidlabs/conductor/internal/xterm"
 )
 
 // Process is what Local needs from a PTY-backed process.
@@ -38,6 +39,11 @@ type Process interface {
 type Options struct {
 	ScrollbackBytes int
 	MaxViewers      int
+	// Model says the session keeps a model of its terminal (vt.go, issue
+	// 1228): a window that asks for the terminal's state (its hello's
+	// state) is written it in place of the raw ring's tail. Every session a
+	// server registers keeps one, and a host's; a side shell does not.
+	Model bool
 	// FileView decides which roles may read files: "view" (both), "control", "off".
 	FileView string
 	// FileEdit decides whether a controller may edit files through the
@@ -693,6 +699,28 @@ type Local struct {
 	notedWhy    string
 	notedStarts MoveStarts
 	hasNoted    atomic.Bool
+
+	// The model of the terminal (vt.go), when the session keeps one
+	// (hasModel, Options.Model, fixed as it is made). vtMu is its lock,
+	// taken before mu. vt is the model, under vtMu; nil once a panic in it
+	// dropped it, until a renewal makes a new one. vtOwed and vtOwe are the
+	// size the model owes (sized: written under vtMu and mu), applied as
+	// vtMu is let go (unlockVT). vtBroken is a model whose snapshot's
+	// writer panicked, dropped by vtMu's next holder.
+	hasModel bool
+	vtMu     chan struct{}
+	vt       *xterm.Terminal
+	vtOwed   bool
+	vtOwe    [2]uint16
+	vtBroken atomic.Pointer[xterm.Terminal]
+	// beforeModel, a test's hook, runs as a call on the model begins, inside
+	// its containment (modelCall), with the call's name; pumpHoldsVT runs as
+	// the pump has taken the model's lock for a chunk, before the model
+	// takes it; vtWaitAfter is the timer of an attach's wait for the model's
+	// lock (lockVTWithin).
+	beforeModel atomic.Pointer[func(call string)]
+	pumpHoldsVT atomic.Pointer[func(chunk []byte)]
+	vtWaitAfter atomic.Pointer[func(d time.Duration) <-chan time.Time]
 }
 
 // NewLocal wraps a started process and begins pumping its output.
@@ -796,6 +824,11 @@ func NewLocal(info Info, proc Process, opts Options) *Local {
 		}
 	}
 	s.shot = NewScreenModelWatcher(matchNothing, patternQuiet, int(info.Cols), int(info.Rows), func(string) {}, s.screenQuiet)
+	if opts.Model {
+		s.hasModel = true
+		s.vtMu = make(chan struct{}, 1)
+		s.vt = s.newModel(info.Cols, info.Rows)
+	}
 	if opts.WatchGit && info.Cwd != "" {
 		s.gitSeenStart()
 	}
@@ -877,6 +910,16 @@ func (s *Local) pump(proc Process, gen uint64, done chan struct{}) {
 			if s.opts.OnOutput != nil {
 				s.opts.OnOutput(s.info.ID, chunk)
 			}
+			// The model takes the chunk under its lock, in the hold in which
+			// the ring and the viewers take it: a window that asks for the
+			// state is snapshotted and joins the viewers in one hold of the
+			// same lock, so it has every byte once (vt.go).
+			s.lockVT()
+			if hook := s.pumpHoldsVT.Load(); hook != nil {
+				(*hook)(chunk)
+			}
+			s.modelCall("write", func(vt *xterm.Terminal) { vt.Write(chunk) })
+			s.feedTerm(chunk)
 			s.mu.Lock()
 			s.ring.Write(chunk)
 			s.hub.BroadcastLoud(proto.Encode(proto.TypeOutput, chunk))
@@ -884,6 +927,7 @@ func (s *Local) pump(proc Process, gen uint64, done chan struct{}) {
 				s.lastOutput = time.Now()
 			}
 			s.mu.Unlock()
+			s.unlockVT()
 			if hook := s.afterBroadcast.Load(); hook != nil {
 				(*hook)(chunk)
 			}
@@ -3191,6 +3235,19 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 	if id == "" {
 		id = NewID()
 	}
+	// Every attach to a session that keeps a model takes the model's lock
+	// before mu, asking for a state or not: it may size the terminal
+	// (sized). Its wait is bounded (attachVTWait), and past it the attach is
+	// refused as for no room.
+	if !s.lockVTWithin(attachVTWait) {
+		return nil, ErrTooManyViewers
+	}
+	vtHeld := true
+	defer func() {
+		if vtHeld {
+			s.unlockVT()
+		}
+	}()
 	s.mu.Lock()
 	if s.retired {
 		s.mu.Unlock()
@@ -3413,6 +3470,8 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 	}
 	sessionID := s.info.ID
 	s.mu.Unlock()
+	vtHeld = false
+	s.unlockVT()
 	if told {
 		s.chatHook(sessionID, joined)
 	}
@@ -3443,6 +3502,9 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 // Detach removes a client. It is safe to call more than once.
 func (s *Local) Detach(sub *Subscription) {
 	s.closeNvims(sub)
+	// Its leave may hand the size on (handOverSize): the model's lock first,
+	// let go with mu.
+	s.lockVT()
 	s.mu.Lock()
 	present := s.hub.remove(sub)
 	sub.closeWith(nil)
@@ -3479,6 +3541,7 @@ func (s *Local) Detach(sub *Subscription) {
 	sessionID := s.info.ID
 	room := s.opts.RunChat
 	s.mu.Unlock()
+	s.unlockVT()
 	if told {
 		s.chatHook(sessionID, left)
 	}
@@ -4119,9 +4182,12 @@ func (s *Local) askedIn(text string, cols int) (q *StartupQuestion, words string
 }
 
 // sized records the PTY's new size, which the screen the questions asked
-// during the work are read from follows. The caller holds s.mu.
+// during the work are read from follows, and the model of the terminal as
+// its lock is let go (owesSizeLocked). The caller holds s.mu, and vtMu
+// when the session keeps a model.
 func (s *Local) sized(cols, rows uint16) {
 	s.info.Cols, s.info.Rows = cols, rows
+	s.owesSizeLocked(cols, rows)
 	if s.asked != nil {
 		s.asked.Resize(int(cols), int(rows))
 	}
@@ -6289,6 +6355,8 @@ func (s *Local) ResizeWith(sub *Subscription, cols, rows uint16, take bool) erro
 	if !proto.ValidDimension(cols) || !proto.ValidDimension(rows) {
 		return ErrBadDimension
 	}
+	s.lockVT()
+	defer s.unlockVT()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.info.Status.Ended() {

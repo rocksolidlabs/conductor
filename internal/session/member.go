@@ -163,13 +163,18 @@ func (s *Local) moveFresh(m MoveStarts) {
 	}
 	s.mu.Unlock()
 	ended, why := false, ""
+	// told says the terminal's start told every viewer the way already
+	// (startWay), before its first output.
+	told := false
 	defer func() {
 		cancel()
 		s.mu.Lock()
 		done := s.moveDone
 		s.moveDone, s.moveCancel = nil, nil
 		if !ended && !s.info.Status.Ended() {
-			s.sendWayLocked(why)
+			if !told {
+				s.sendWayLocked(why)
+			}
 			s.lastMoveWhy = why
 		}
 		p := s.way.Load()
@@ -217,7 +222,7 @@ func (s *Local) moveFresh(m MoveStarts) {
 		return
 	}
 	s.freshConversation()
-	left, err := s.startWay(ctx, WayProtocol, m, false)
+	left, err := s.startWay(ctx, WayProtocol, m, false, "")
 	if err == nil {
 		s.mu.Lock()
 		s.movedWith = m
@@ -248,7 +253,7 @@ func (s *Local) moveFresh(m MoveStarts) {
 	// No conversation exists to resume: a terminal started afresh on a new
 	// one, its startup watch watching again.
 	s.freshConversation()
-	if _, err := s.startWay(ctx, WayTerminal, m, true); err != nil {
+	if _, err := s.startWay(ctx, WayTerminal, m, true, first); err != nil {
 		s.log.Warn("a member's terminal did not start afresh either", "err", err)
 		if stopped() {
 			endStopped()
@@ -258,7 +263,7 @@ func (s *Local) moveFresh(m MoveStarts) {
 		ended = true
 		return
 	}
-	why = first
+	why, told = first, true
 	s.moved(WayTerminal, first)
 }
 

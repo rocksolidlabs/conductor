@@ -120,7 +120,7 @@ func notAskingStream(t *testing.T, opts Options) (owner, link string) {
 
 // notAskingOptions are the options of the golden's session: as a server
 // registers its sessions (with the model of the terminal).
-func notAskingOptions() Options { return Options{} }
+func notAskingOptions() Options { return Options{Model: true} }
 
 // A viewer that does not ask for a state is sent what it was sent before the
 // server kept a model of the terminal, byte for byte and in the same order:

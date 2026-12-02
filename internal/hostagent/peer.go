@@ -280,10 +280,13 @@ func (p *peer) startRelay() {
 	pc := p.pc
 	p.pc = nil
 	p.dc = nil
-	if p.sub != nil {
-		p.a.local.Detach(p.sub)
-		// The relay's attach takes this one's slot while its transport closes.
-		p.replaces = p.sub
+	left := p.sub
+	if left != nil {
+		// The relay's attach takes this one's slot while its transport
+		// closes; it is let go once the peer's lock is (the session takes
+		// its model's lock first, holding no other): a relay's attach
+		// before that ends it in its place, and the leave then finds it gone.
+		p.replaces = left
 		p.sub = nil
 	}
 	old := p.relay
@@ -292,6 +295,9 @@ func (p *peer) startRelay() {
 	p.relay = newRelaySink(p.a, p.id)
 	p.relay.room = &p.room
 	p.mu.Unlock()
+	if left != nil {
+		p.a.local.Detach(left)
+	}
 	if old != nil {
 		old.let()
 	}
