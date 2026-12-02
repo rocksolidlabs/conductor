@@ -15,7 +15,8 @@ import (
 
 // The table of the characters shown as typed (shown_table.go, and the
 // page's web/app/utils/shownAsTyped.json, from which both sides draw every
-// other character as a mark) is the Go toolchain's own Unicode tables:
+// other character as a mark) is the Go toolchain's own Unicode tables, the
+// no-break space taken out (toolchainHidden):
 // written from them with CONDUCTOR_WRITE_FIXTURES=1, and checked against
 // them on every run, so that a toolchain whose tables differ (a newer
 // Unicode) fails here until both files are written again and committed.
@@ -48,7 +49,7 @@ func TestTheShownTableIsTheToolchains(t *testing.T) {
 			t.Fatalf("U+%04X: hidden %v, the toolchain %v", r, hiddenRune(r), toolchainHidden(r))
 		}
 	}
-	for _, r := range []rune{'\n', 0xd800, 0x10ffff, unicode.MaxRune + 1, -1} {
+	for _, r := range []rune{'\n', 0xa0, 0xd800, 0x10ffff, unicode.MaxRune + 1, -1} {
 		if !hiddenRune(r) {
 			t.Errorf("U+%04X is shown as typed", r)
 		}
@@ -57,9 +58,11 @@ func TestTheShownTableIsTheToolchains(t *testing.T) {
 
 // toolchainHidden is the toolchain's answer: a character that is not a
 // letter, a mark, a number, punctuation, a symbol or a space separator, or
-// is a default-ignorable code point or a variation selector.
+// is a default-ignorable code point or a variation selector; and the
+// no-break space (U+00A0), which an engine's copy of a selection turns into
+// an ordinary space, so that it is never shown as typed.
 func toolchainHidden(r rune) bool {
-	if unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || unicode.Is(unicode.Variation_Selector, r) {
+	if r == 0xa0 || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || unicode.Is(unicode.Variation_Selector, r) {
 		return true
 	}
 	return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsNumber(r) && !unicode.IsPunct(r) && !unicode.IsSymbol(r) && !unicode.Is(unicode.Zs, r)

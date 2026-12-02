@@ -3,7 +3,7 @@ import table from './shownAsTyped.json'
 // The characters a person cannot see (docs/plans/chat-or-terminal.md, design 11): what the task file's quoting judges draws nothing
 // (internal/quoted). Every character the table of the characters shown as typed (shownAsTyped.json) does not hold: a control, a format
 // character such as a bidirectional one or a zero-width space, a line or paragraph separator, a private-use, a surrogate or an
-// unassigned one, a default-ignorable one, or a variation selector. The table is written from the Go toolchain's Unicode tables and
+// unassigned one, a default-ignorable one, a variation selector, or a no-break space (an engine's copy turns it into a space). The table is written from the Go toolchain's Unicode tables and
 // read by the session too (internal/session shownAsTyped), never from this engine's own classes, so that a character one side knows
 // and the other does not is a mark on both. The run page's origin line (runOrigin.ts) and a chat's permission question draw each as a
 // mark of its own, never applied.

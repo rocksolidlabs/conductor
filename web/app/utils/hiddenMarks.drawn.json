@@ -103,9 +103,9 @@
  },
  {
   "in": "nbsp\u00a0 ideographic\u3000 space",
-  "whole": "nbsp\u00a0 ideographic\u3000 space",
-  "hidden": "nbsp\u00a0 ideographic\u3000 space",
-  "line": "nbsp\u00a0 ideographic\u3000 space"
+  "whole": "nbsp\\u00A0 ideographic\u3000 space",
+  "hidden": "nbsp\\u00A0 ideographic\u3000 space",
+  "line": "nbsp\\u00A0 ideographic\u3000 space"
  },
  {
   "in": "astral \ud835\udc00 letter, cafe\u0301 combined",

@@ -10,7 +10,7 @@ const shownTableUnicode = "15.0.0"
 // last, in order (the page's web/app/utils/shownAsTyped.json holds the same).
 var shownAsTyped = []rune{
 	0x0020, 0x007E,
-	0x00A0, 0x00AC,
+	0x00A1, 0x00AC,
 	0x00AE, 0x034E,
 	0x0350, 0x0377,
 	0x037A, 0x037F,

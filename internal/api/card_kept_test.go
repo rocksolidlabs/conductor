@@ -79,3 +79,24 @@ func TestARunAcrossACutBetweenPartsIsKeptWhole(t *testing.T) {
 	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
 	quotedOutput(t, e, run, "g1", copied)
 }
+
+// A no-break space is drawn as a mark, on the page and by the session (the
+// one table): an engine's copy would turn it into an ordinary space. The
+// read's two lines, each with one between "Shelf" and "label", copied off
+// the card as drawn (55 bytes, each line matched whole), are judged output.
+func TestANoBreakSpaceIsDrawnAsAMark(t *testing.T) {
+	const message = "Shelf\u00a0label amber 4417\nShelf\u00a0label birch 9921"
+	const copied = `Shelf\u00A0label amber 4417` + "\n" + `Shelf\u00A0label birch 9921`
+	shortLines(t, copied)
+	e, l, f := chatWith(t)
+	f.Permission(serverAsk(t, "srv-nbsp", message, nil))
+	entriesWhen(t, l, "the request open", func(es []session.TranscriptEntry) bool {
+		return hasEntry(es, func(e session.TranscriptEntry) bool {
+			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Ref == "srv-nbsp"
+		})
+	})
+	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(context.Background()) })
+	const run = "team-00000001"
+	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
+	quotedOutput(t, e, run, "g1", copied)
+}
