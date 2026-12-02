@@ -183,6 +183,37 @@ func TestTheFootprintStaysUnderTheBudget(t *testing.T) {
 	runtime.KeepAlive(m)
 }
 
+// TestErasedLinesKeepNoMapStorageTheBudgetDoesNotCount: a line's maps
+// (extended attributes, combined characters) are let go where their charge
+// is given back. A row of 500 underlined letters (each an extended
+// attribute), erased and fed into a history of 5,000 lines, 5,000 times: the
+// heap the terminal then holds (allocated bytes after a collection) stays
+// within its budget and the screens.
+func TestErasedLinesKeepNoMapStorageTheBudgetDoesNotCount(t *testing.T) {
+	const cols, rows = 500, 1
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	m := New(Options{Cols: cols, Rows: rows, Scrollback: 5000})
+	row := "\x1b[4m" + strings.Repeat("é", cols) + "\x1b[0m\x1b[2J\r\n"
+	var b strings.Builder
+	for i := 0; i < 5000; i++ {
+		b.WriteString(row)
+	}
+	writeChunks(m, b.String())
+	checkInvariants(t, m)
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	held := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	screens := int64(2 * rows * (cols*cellSize*4 + lineBytes))
+	allowed := int64(DefaultMaxBytes) + screens + 1<<20
+	t.Logf("held %d bytes: spent %d of the budget's %d, screens %d", held, m.used, DefaultMaxBytes, screens)
+	if held > allowed {
+		t.Fatalf("the terminal holds %d bytes, past %d", held, allowed)
+	}
+	runtime.KeepAlive(m)
+}
+
 // The worst chunks a program can send, each 16 KiB, at the largest size a
 // session can have (500 x 500) with a full history: the work one may cost.
 
@@ -269,6 +300,7 @@ func TestTheWorstChunksAreBounded(t *testing.T) {
 // share storage copy-on-write, so the clone writes its own.
 func (t *Terminal) clone() *Terminal {
 	c := t.Snapshot().t
+	c.marks = nil
 	c.lt.byKey = map[string]*linkEntry{}
 	for _, e := range c.lt.byNum {
 		if e.key != "" {

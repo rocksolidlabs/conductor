@@ -3,6 +3,7 @@ package xterm
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -352,4 +353,53 @@ func printedTwice(_, _ *Terminal, dw, dl dump) string {
 		}
 		return ""
 	})
+}
+
+// TestAnOSCStringCutPastTheBoundIsWrittenToDoNothing: the limit of an OSC
+// string past the model's bound, cut before its end (doc.go). The state at
+// the cut is exact (a late window is inside a string as the watching one is)
+// and names the limit; the string it writes takes the rest to its end and
+// dispatches nothing (its number aborted, as xterm's parser aborts it), so
+// that what follows is never read as a string of its own: the browser's
+// differential spec holds a late xterm.js to say nothing back and to end as
+// the watching one but for what the whole string does there. A whole string
+// past the bound is named over the model's bound at its end.
+func TestAnOSCStringCutPastTheBoundIsWrittenToDoNothing(t *testing.T) {
+	judged := 0
+	for _, c := range stringCutCases() {
+		if !strings.Contains(c.Name, "OSC") || strings.Contains(c.Name, "no handler") || strings.Contains(c.Name, "aborted") {
+			continue
+		}
+		judged++
+		k := c.Cuts[0]
+		w := New(Options{Cols: c.Cols, Rows: c.Rows, Scrollback: c.Scrollback})
+		for _, s := range c.Steps[:k.At] {
+			apply(w, s)
+		}
+		res := serializeSafe(w)
+		if !reflect.DeepEqual(res.Inexact, []string{noteStringCut}) || !exactNow(res.Inexact) || exactAfter(res.Inexact) {
+			t.Errorf("%s: the state names %v", c.Name, res.Inexact)
+		}
+		l := New(Options{Cols: c.Cols, Rows: c.Rows, Scrollback: c.Scrollback})
+		l.Write(res.Bytes)
+		if d := dumpDiff(dumpTerminal(w), dumpTerminal(l)); d != "" {
+			t.Errorf("%s: a late window differs at the cut: %s", c.Name, d)
+		}
+		if l.parser.state != stOSCString || l.parser.oscState != oscAbort {
+			t.Errorf("%s: a late window's string is not one that does nothing (state %d, its string's %d)", c.Name, l.parser.state, l.parser.oscState)
+		}
+		for _, s := range c.Steps[k.At:] {
+			apply(w, s)
+			apply(l, s)
+		}
+		if !slices.Contains(w.over, "an OSC string") {
+			t.Errorf("%s: the whole string past the bound is not named: %v", c.Name, w.over)
+		}
+		if len(l.over) != 0 {
+			t.Errorf("%s: a late window's string met a bound: %v", c.Name, l.over)
+		}
+	}
+	if judged < 13 {
+		t.Fatalf("%d cases judged", judged)
+	}
 }

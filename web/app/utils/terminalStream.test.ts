@@ -223,13 +223,29 @@ describe('the terminal stream', () => {
     stream.ready()
     bytes('a chat drawn over it')
     let asked = ''
-    stream.way(100, 30, () => (asked = `${term.cols}x${term.rows}`))
+    stream.way(() => ({ cols: 100, rows: 30 }), () => (asked = `${term.cols}x${term.rows}`))
     term.parse()
     expect(term.log.slice(-3)).toEqual(['CAN', 'resize 100x30', 'reset'])
     expect(asked).toBe('100x30')
     // A size of none keeps the terminal's own.
-    stream.way(0, 0)
+    stream.way(() => ({ cols: 0, rows: 0 }))
     term.parse()
     expect(term.log.slice(-2)).toEqual(['CAN', 'reset'])
+  })
+
+  it("a move's begin reads the session's size as it runs, after the resizes written before it", () => {
+    const { term, stream } = setup()
+    stream.connect(5000)
+    stream.welcome(welcome(80, 24), false)
+    stream.ready()
+    term.parse()
+    // A resize, a move to the chat and back, none of them parsed yet: the resize's barrier sets the size the moves read.
+    let size = { cols: 80, rows: 24 }
+    stream.barrier(() => (size = { cols: 120, rows: 30 }))
+    stream.way(() => size)
+    stream.way(() => size)
+    term.parse()
+    expect(term.log.slice(-6)).toEqual(['CAN', 'resize 120x30', 'reset', 'CAN', 'resize 120x30', 'reset'])
+    expect(`${term.cols}x${term.rows}`).toBe('120x30')
   })
 })

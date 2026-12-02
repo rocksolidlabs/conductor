@@ -85,6 +85,9 @@ type replay struct {
 	stop    func() bool
 	// broke tells the session a snapshot's writer panicked; serialized, a
 	// test's hook, runs inside the writer's containment before it writes.
+	// broke holds the model the snapshot was taken from: it is let go once
+	// the snapshot is written, and at the release, so that a replay a window
+	// keeps holds nothing of a model a renewal replaced.
 	broke      func(r any)
 	serialized func()
 	sub        *Subscription
@@ -155,6 +158,7 @@ func (r *replay) release() {
 			r.stop()
 		}
 		r.snap, r.bytes = nil, nil
+		r.broke, r.serialized = nil, nil
 		r.giveBack()
 		if r.sub != nil {
 			r.sub.unsent.Add(-1)
@@ -217,7 +221,7 @@ func (s *Subscription) writeReplay() bool {
 		return false
 	}
 	res, ok := r.serialize()
-	r.snap = nil
+	r.snap, r.broke, r.serialized = nil, nil, nil
 	if !ok || res.Outcome == xterm.None {
 		s.closeWith(ErrReplayFailed)
 		return false

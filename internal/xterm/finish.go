@@ -459,14 +459,18 @@ func (w *writer) pending() {
 		if p.oscID >= 0 {
 			w.b.WriteString(itoa(p.oscID))
 		}
-		switch p.oscState {
-		case oscPayload:
+		switch {
+		case p.oscOver:
+			// The model let the string's payload go: written again, the rest
+			// alone would be read as the whole (a question mark a query). A
+			// letter in its number aborts the string: xterm takes the rest of
+			// it to its end and dispatches nothing.
+			w.b.WriteByte('x')
+			w.note(noteStringCut)
+		case p.oscState == oscPayload:
 			w.b.WriteString(";" + string(p.oscData))
-		case oscAbort:
+		case p.oscState == oscAbort:
 			w.print("x")
-		}
-		if p.oscOver {
-			w.note("a string cut where the model keeps none of it")
 		}
 	case stDCSEntry:
 		w.b.WriteString("\x1bP")
@@ -515,9 +519,15 @@ func splitCollect(c uint32) (byte, uint32) {
 
 // paramsText writes parameters that a parser reading them reaches the same
 // params with: each value (held at its bound), its sub-parameters (":" for
-// one with no digits yet), and one more separator where digits were refused.
+// one with no digits yet), and one more separator where digits were refused,
+// where it leaves a digit that follows going where it went in the stream.
+// Sub-parameters refused before the last parameter began (it has none, and
+// digits go to it) are refused again by a ":" before that parameter, past
+// the sub-parameters stored: one at the end would make the digits that
+// follow sub-parameters, and refuse them.
 func paramsText(p *params) string {
 	var s strings.Builder
+	refusedBefore := p.rejectSubDigits && !p.digitIsSub && !p.rejectDigits && p.length >= 2
 	for i := 0; i < p.length; i++ {
 		if i > 0 {
 			s.WriteByte(';')
@@ -531,11 +541,14 @@ func paramsText(p *params) string {
 				s.WriteString(itoa(int(sv)))
 			}
 		}
+		if refusedBefore && i == p.length-2 {
+			s.WriteByte(':')
+		}
 	}
 	if p.rejectDigits {
 		s.WriteByte(';')
 	}
-	if p.rejectSubDigits {
+	if p.rejectSubDigits && !refusedBefore {
 		s.WriteByte(':')
 	}
 	return s.String()

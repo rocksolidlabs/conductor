@@ -228,7 +228,7 @@ func fixedBound(t *Terminal) int {
 	n += 4*len(t.parser.oscData) + 2*paramMaxLength*12 + 64
 	for _, e := range t.lt.byNum {
 		if e.key != "" {
-			n += len(e.markers) * (len(e.data.id) + len(e.data.uri) + 16)
+			n += t.markerCount(e) * (len(e.data.id) + len(e.data.uri) + 16)
 		}
 	}
 	return n + historySlack(t)
@@ -271,6 +271,9 @@ func (s *Snapshot) ScreenBound() int { return s.t.ScreenBound() }
 var (
 	lineHeaderBytes = int(unsafe.Sizeof(line{}))
 	terminalBytes   = int(unsafe.Sizeof(Terminal{})) + 2*int(unsafe.Sizeof(buffer{}))
+	// linkCopyBytes is what a snapshot holds for a link: its copy of the
+	// entry, and the entry's place in its table and its index.
+	linkCopyBytes = int(unsafe.Sizeof(linkEntry{})) + 64
 )
 
 // SnapshotCost is an upper bound of the memory a snapshot taken now holds
@@ -283,7 +286,7 @@ func (t *Terminal) SnapshotCost() int {
 	lines := t.normal.lines.length + t.alt.lines.length
 	n := terminalBytes + lines*(lineHeaderBytes+8) + 8*(t.normal.lines.maxLength+t.alt.lines.maxLength)
 	n += len(t.normal.tabs) + len(t.alt.tabs) + 4*len(t.parser.oscData)
-	n += len(t.lt.byNum) * 64
+	n += len(t.lt.byNum) * linkCopyBytes
 	n += t.screensBytes() + t.pastEndBytes()
 	n += t.used
 	return n
@@ -338,5 +341,5 @@ func (s *Snapshot) SnapshotCost() int { return s.t.SnapshotCost() }
 // keeps them alive while the terminal goes on).
 func (s *Snapshot) Held() int {
 	t := s.t
-	return terminalBytes + (t.normal.lines.length+t.alt.lines.length)*(lineHeaderBytes+8) + len(t.lt.byNum)*64 + t.screensBytes() + t.pastEndBytes() + t.used
+	return terminalBytes + (t.normal.lines.length+t.alt.lines.length)*(lineHeaderBytes+8) + len(t.lt.byNum)*linkCopyBytes + t.screensBytes() + t.pastEndBytes() + t.used
 }

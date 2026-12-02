@@ -62,6 +62,12 @@ type cut struct {
 	// Selection is what xterm.js's selection of every line of the active
 	// screen gives, made from HistoryRows (history_test.go).
 	Selection string `json:"selection"`
+	// StringCut: the cut is inside a string the model keeps none or only part
+	// of (an OSC past its bound, a DCS, SOS, PM or APC). A late window says
+	// nothing back after it, and ends as the watching one but for EndBut:
+	// what the string does in a watching window and not in a late one.
+	StringCut bool     `json:"stringCut,omitempty"`
+	EndBut    []string `json:"endBut,omitempty"`
 }
 
 func w(s string) step { return step{W: []byte(s)} }

@@ -59,12 +59,12 @@ func (b *buffer) remake(l *line, a attr, wrapped bool) *line {
 		return b.blankLine(a, wrapped)
 	}
 	b.t.refund(l.acct + l.mapBytes)
+	// The maps go with their charge (emptied, they would keep their storage).
+	l.combined, l.ext = nil, nil
 	if l.shared {
-		l.data, l.combined, l.ext, l.shared = nil, nil, nil, false
+		l.data, l.shared = nil, false
 	} else {
 		l.data = l.data[:0]
-		clear(l.combined)
-		clear(l.ext)
 	}
 	l.acct, l.mapBytes = 0, 0
 	l.length, l.wrapped = b.t.cols, wrapped
@@ -146,11 +146,10 @@ func (b *buffer) scroll(erase attr, wrapped bool) {
 		leaving = b.lines.get(b.ybase - 1)
 		spare = leaving.compactInto(spare)
 	}
+	// The recycled line's maps went with their charge, given back above.
+	nl.combined, nl.ext = nil, nil
 	if nl.shared {
-		nl.data, nl.combined, nl.ext, nl.shared = nil, nil, nil, false
-	} else {
-		clear(nl.combined)
-		clear(nl.ext)
+		nl.data, nl.shared = nil, false
 	}
 	nl.data = spare[:0]
 	nl.length, nl.wrapped, nl.tail, nl.mayProt = t.cols, wrapped, blankTail, false
@@ -351,14 +350,20 @@ func (b *buffer) reflowSmaller(newCols, newRows int) {
 		if next == nil || !next.wrapped && next.getTrimmedLength() <= newCols {
 			continue
 		}
-		wrapped := []*line{next}
+		// The wrapped line's rows are found first (the walk is counted with
+		// the lines above), and collected once, counted before.
+		end := y
 		for next.wrapped && y > 0 {
 			y--
 			next = b.lines.get(y)
-			wrapped = append([]*line{next}, wrapped...)
 		}
-		if abs := b.ybase + b.y; abs >= y && abs < y+len(wrapped) {
+		if abs := b.ybase + b.y; abs >= y && abs <= end {
 			continue
+		}
+		b.t.spend((end - y + 1) * costSlot)
+		wrapped := make([]*line, end-y+1)
+		for i := range wrapped {
+			wrapped[i] = b.lines.get(y + i)
 		}
 		lastLen := wrapped[len(wrapped)-1].getTrimmedLength()
 		destLens := reflowSmallerGetNewLineLengths(wrapped, b.cols, newCols)

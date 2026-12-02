@@ -60,10 +60,10 @@ async function hand(page: Page, n: number, frames: Wire[]): Promise<void> {
 /**
  * Waits until the page's terminal has parsed everything written to it so far (an empty write's callback: xterm.js parses in
  * order) and two frames have passed for a fit's own check, then dumps it, and a reference fed `ref` and resized to the page's
- * size at the end.
+ * size at the end (`atItsOwnSize`: left at the size `ref` gave it, where the page's own size is what is judged).
  */
-async function judge(page: Page, ref: Ref[]): Promise<{ page: unknown; reference: unknown }> {
-  return page.evaluate(async (ref) => {
+async function judge(page: Page, ref: Ref[], atItsOwnSize = false): Promise<{ page: unknown; reference: unknown }> {
+  return page.evaluate(async ({ ref, atItsOwnSize }) => {
     type Line = { isWrapped: boolean; translateToString(trim: boolean): string }
     type Buf = { type: string; length: number; baseY: number; cursorX: number; cursorY: number; getLine(i: number): Line | undefined }
     type Term = {
@@ -103,11 +103,11 @@ async function judge(page: Page, ref: Ref[]): Promise<{ page: unknown; reference
       } else if ('write' in step) await new Promise<void>((done) => r!.write(Uint8Array.from(step.write, (c) => c.charCodeAt(0)), done))
       else r!.resize(step.resize[0], step.resize[1])
     }
-    if (r!.cols !== t.cols || r!.rows !== t.rows) r!.resize(t.cols, t.rows)
+    if (!atItsOwnSize && (r!.cols !== t.cols || r!.rows !== t.rows)) r!.resize(t.cols, t.rows)
     const out = { page: dump(t), reference: dump(r!) }
     r!.dispose()
     return out
-  }, ref)
+  }, { ref, atItsOwnSize })
 }
 
 /** Opens a session's page with the seam in place, once its terminal is made and the server's first frame is held. */
@@ -160,6 +160,21 @@ test('a fit during a replay waits for its ready, and is made then', async ({ pag
   const got = await judge(page, [{ begin: [60, 15] }, { write: state }])
   // The window's fit was made, at the ready: the terminal fills its pane.
   expect((got.page as { cols: number }).cols).toBeGreaterThan(60)
+  expect(got.page).toEqual(got.reference)
+})
+
+test('a move to the chat and back begins the terminal at the size the session has then, after the resizes before it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open(page, session!)
+  // A window that only watches: its own fit never sizes the session.
+  await hand(page, 0, [{ control: welcomeOf({ cols: 80, rows: 24, replay: 'state' }) }, { scrollback: 'first screen\r\n' }, { control: { t: 'ready' } }])
+  await judge(page, [])
+  // In one task, none of it parsed yet: the session made 120 x 30, a move to the chat and back, then output at column 110.
+  const out = '\x1b[1;110HX'
+  await hand(page, 0, [{ control: { t: 'resize', cols: 120, rows: 30 } }, { control: { t: 'way', way: 'protocol' } }, { control: { t: 'way', way: 'terminal' } }, { output: out }])
+  const got = await judge(page, [{ begin: [120, 30] }, { write: out }], true)
+  // The size the session says, outright: the moves began the terminal at it.
+  expect(got.page).toMatchObject({ cols: 120, rows: 30 })
   expect(got.page).toEqual(got.reference)
 })
 
