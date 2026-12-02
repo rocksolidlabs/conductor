@@ -291,6 +291,8 @@ test("a person reading an opened input is not carried past it by the chat's next
   }
 })
 
+// The value's no-break spaces are figure spaces (U+2007), drawn as typed: a no-break space U+00A0 is drawn as a mark, and marks give
+// a line places to break that the value's own characters do not.
 test('a value of no-break spaces wraps inside the question: its last word is not cut at the chat\'s edge', async ({ browser }) => {
   const api = own.api
   const { s, conv } = await launch(api, sessions, 'e2e chat permission nbsp', 'asker-proto')
@@ -306,6 +308,10 @@ test('a value of no-break spaces wraps inside the question: its last word is not
     await lineButton(q).click()
     const whole = q.locator('[data-permission-whole]')
     await expect(whole).toBeVisible()
+    // Drawn as typed: no mark, and the spaces themselves in what the question draws.
+    await expect(q.locator('[data-hidden-mark]')).toHaveCount(0)
+    await expect(q.locator('[data-permission-hidden]')).toHaveCount(0)
+    expect(await whole.innerText()).toContain(`echo ${'\u2007'.repeat(800)}tailword`)
     await q.locator('[data-permission-allow]').scrollIntoViewIfNeeded()
     // The word's own box, from the browser's Range, lies inside the question's.
     const inside = await q.evaluate((el) => {
