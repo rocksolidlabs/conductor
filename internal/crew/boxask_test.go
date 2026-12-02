@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -449,12 +450,39 @@ func TestTheBoxAskSaysTheRunLogsLine(t *testing.T) {
 	}
 }
 
+// fed prints frame into lead's terminal and waits until the session has
+// taken it as a readiness wait reads it: the screen showing want, the
+// output's time moved past the one before, and bracketed paste on or off
+// as the frame leaves it. The session takes a frame's time and its paste
+// mode after its screen, so a wait for the frame's word alone, a word the
+// frame before showed too ("Try") above all, can end with the frame read
+// and its time and its paste mode still the frame before's.
+func fed(t *testing.T, p *sessiontest.FakeProc, l *session.Local, frame, want string, pasteOn bool) {
+	t.Helper()
+	before := l.LastOutputAt()
+	_ = p.Print(frame)
+	taken := func() bool {
+		_, on := l.BracketedPaste()
+		return on == pasteOn && l.LastOutputAt().After(before) && strings.Contains(strings.Join(l.ScreenLines(24), "\n"), want)
+	}
+	if !boxUntil(10*time.Second, taken) {
+		_, on := l.BracketedPaste()
+		t.Errorf("the session never took the frame showing %q, paste on %v: paste on %v, %q", want, pasteOn, on, l.ScreenLines(24))
+	}
+}
+
 // The box's ask says nothing of whether the member's terminal is ready
 // (#1205, C3-2): with it up and the box cleared, the line waits for the
 // readiness rule exactly as with no ask, on the wait's own clock and its
 // ticks: output just drawn is not quiet; bracketed paste turned on and
 // then off is between two screens. Nothing is typed until the rule holds;
 // then the line is typed once, inside the paste the agent has on.
+//
+// Each tick's send returns as the wait takes it, before the look it lets
+// go, so the look let go by the tick before the clock moves to quiet can
+// read the quiet clock and type with no tick: the test holds that look
+// until the clock has moved (took), and lets ticks go until the line is
+// typed, at most one taken.
 func TestABoxAskLeavesTheMembersReadinessAsItWas(t *testing.T) {
 	for _, pasteOff := range []bool{false, true} {
 		name := "fresh output"
@@ -467,7 +495,17 @@ func TestABoxAskLeavesTheMembersReadinessAsItWas(t *testing.T) {
 			e.boxNow = func() time.Time { return time.Now().Add(time.Hour) }
 			var clock atomic.Int64
 			ticks := make(chan time.Time)
-			ready := readyWait{poll: time.Hour, quiet: time.Second, ticks: ticks, clock: func() time.Time { return time.Unix(0, clock.Load()) }}
+			// The ticks sent, the ticks the wait took, and the one whose look
+			// is held until hold is closed.
+			var sent, taken, holdAt atomic.Int64
+			hold := make(chan struct{})
+			var release sync.Once
+			t.Cleanup(func() { release.Do(func() { close(hold) }) })
+			ready := readyWait{poll: time.Hour, quiet: time.Second, ticks: ticks, clock: func() time.Time { return time.Unix(0, clock.Load()) }, took: func() {
+				if taken.Add(1) == holdAt.Load() {
+					<-hold
+				}
+			}}
 			gate := make(chan struct{})
 			e.await = func(ctx context.Context, l *session.Local, held func(string)) error {
 				select {
@@ -484,9 +522,9 @@ func TestABoxAskLeavesTheMembersReadinessAsItWas(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				_ = p.Print("\x1b[?2004h")
+				fed(t, p, l, "\x1b[?2004h", "", true)
 				keys(t, l, sub, "pear")
-				drawn(t, p, l, claudeBox("pear", 7, true), "pear")
+				fed(t, p, l, claudeBox("pear", 7, true), "pear", true)
 				// Quiet long since: the first try is ready, and refused at the box.
 				clock.Store(l.LastOutputAt().Add(2 * time.Second).UnixNano())
 				subs <- sub
@@ -502,9 +540,11 @@ func TestABoxAskLeavesTheMembersReadinessAsItWas(t *testing.T) {
 				t.Fatalf("typed: %q", got)
 			}
 			// From now the output is fresh on the wait's clock: the next try
-			// waits for a tick, and takes one only from its wait.
+			// waits for a tick, and takes one only from its wait. A tick the
+			// wait took says the look the tick before let go has ended.
 			tick := func() {
 				t.Helper()
+				sent.Add(1)
 				select {
 				case ticks <- time.Now():
 				case <-time.After(10 * time.Second):
@@ -521,25 +561,47 @@ func TestABoxAskLeavesTheMembersReadinessAsItWas(t *testing.T) {
 			if pasteOff {
 				frame += "\x1b[?2004l"
 			}
-			drawn(t, p, l, frame, "Try")
+			fed(t, p, l, frame, "Try", !pasteOff)
 			clock.Store(l.LastOutputAt().UnixNano())
-			tick()
-			tick()
-			if pasteOff {
+			if !pasteOff {
+				tick()
+				// The look this tick lets go is held until the clock is quiet.
+				holdAt.Store(sent.Load() + 1)
+				tick()
+			} else {
+				tick()
+				tick()
 				// Quiet now, but between two screens: still not ready.
 				clock.Store(l.LastOutputAt().Add(2 * time.Second).UnixNano())
 				tick()
+				holdAt.Store(sent.Load() + 1)
 				tick()
 			}
 			if got := typed(p); len(got) != 0 {
 				t.Fatalf("typed before the terminal was ready: %q", got)
 			}
 			if pasteOff {
-				drawn(t, p, l, "\x1b[?2004h"+claudeBox(placeholder, 3, true), "Try")
+				fed(t, p, l, "\x1b[?2004h"+claudeBox(placeholder, 3, true), "Try", true)
 			}
 			clock.Store(l.LastOutputAt().Add(2 * time.Second).UnixNano())
-			tick()
-			if got := waitTyped(t, p, 10*time.Second); got != "\x1b[200~Plan it.\x1b[201~\r" {
+			release.Do(func() { close(hold) })
+			// Ready now: the held look types the line, or a look a tick lets
+			// go does; the first look on the quiet clock is ready.
+			var got string
+			ticked := 0
+			for !strings.HasSuffix(got, "\r") {
+				select {
+				case ticks <- time.Now():
+					if ticked++; ticked > 1 {
+						t.Fatalf("a second look on the quiet clock was not ready (written %q)", got)
+					}
+				case b := <-p.Input:
+					got += string(b)
+				case <-time.After(10 * time.Second):
+					t.Fatalf("not typed once the terminal was ready (written %q)", got)
+				}
+			}
+			if got != "\x1b[200~Plan it.\x1b[201~\r" {
 				t.Fatalf("typed %q", got)
 			}
 			waitTrue(t, "the ask gone", func() bool { return !boxAsking(l) })

@@ -399,6 +399,13 @@ add its rule here.
   #1205). Wait for what only the new frame shows (`redrawn` in
   `internal/crew`), and step the tries until the state the test needs,
   each try seen to end (`typedOnce`), never one step and a wait.
+  So again for the readiness wait's ticks: the session takes a frame's
+  time and its paste mode after its screen, and a tick's send returns as
+  the wait takes it, before the look it lets go; that look read the clock
+  the test moved next and typed, and the test's last tick found no wait
+  (`TestABoxAskLeavesTheMembersReadinessAsItWas`, CI, 2026-12-02). Wait
+  for the frame's time and paste mode (`fed`), hold the look in flight
+  until the clock has moved (`took`), and step until typed.
 - A run's log is not its ledger, and neither is the rest of the engine's
   view. The engine makes a change (its log line, a task's state, an
   attempt's) inside the change and commits its rows and events after it,

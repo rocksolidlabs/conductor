@@ -3494,6 +3494,9 @@ type readyWait struct {
 	// hands them one by one (each send returns once the wait has taken
 	// it), so that it says when the wait looks.
 	ticks <-chan time.Time
+	// took, when set, is called as the wait takes each tick, before the
+	// look the tick lets go: a test holds that look there.
+	took func()
 	// chatCap, when set, is the bound of the wait for a chat's readiness
 	// in place of protocolReadyCap (awaitChat): a test fires it.
 	chatCap func() <-chan time.Time
@@ -3564,6 +3567,9 @@ func (w readyWait) await(ctx context.Context, l *session.Local, held func(questi
 		case <-l.Ended():
 			return session.ErrSessionEnded
 		case <-ticks:
+			if w.took != nil {
+				w.took()
+			}
 		}
 	}
 }
