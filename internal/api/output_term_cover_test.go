@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"math/rand/v2"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -186,3 +187,82 @@ func TestAFailedModelKeepsTextsPendingUntilItsSessionIsRemoved(t *testing.T) {
 }
 
 // heapAfterCollection is the bytes the heap holds after a collection.
+func heapAfterCollection() uint64 {
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
+// A line that never ends (a carriage return and 81 letters at 80 columns,
+// again and again: each a row the next continues) holds bounded room in the
+// index: once the history has turned over, megabytes more of it leave the
+// heap where it was, and what the index holds for the source is its text's
+// allowance and that text's fingerprints.
+func TestALineThatNeverEndsHoldsBoundedRoom(t *testing.T) {
+	e := termEnv(t, 4096)
+	s := newFedTermSession(t, e, "unended", 80, 24)
+	r := rand.New(rand.NewPCG(1547, 1548))
+	letters := make([]byte, 81)
+	chunk := func() string {
+		var b strings.Builder
+		for range 400 {
+			for i := range letters {
+				letters[i] = byte('a' + r.IntN(26))
+			}
+			b.WriteByte('\r')
+			b.Write(letters)
+		}
+		return b.String()
+	}
+	x := e.srv.outputs
+	id := s.l.Info().ID
+	// Printed at a pace the index keeps up with (each print indexed before
+	// the next): the source is fed every row, never cut by its queue.
+	print := func() {
+		s.print(chunk())
+		indexDrained(x)
+	}
+	// The model's 5,000 rows and the source's allowance turned over.
+	for range 40 {
+		print()
+	}
+	capacity, held := liveOf(x, "term:"+id)
+	if capacity <= 0 || held < capacity {
+		t.Fatalf("the source has not turned over: allowance %d, %d bytes held", capacity, held)
+	}
+	before := heapAfterCollection()
+	const more = 3 << 20
+	for n := 0; n < more; n += 400 * 82 {
+		print()
+	}
+	after := heapAfterCollection()
+	if after > before && after-before > 1<<20 {
+		t.Fatalf("the heap grew by %d bytes over %d bytes more of a line that never ends", after-before, more)
+	}
+	// What the index holds for the source: the heap with it, less the heap
+	// once it is let go.
+	x.mu.Lock()
+	fingerprints := len(x.live["term:"+id].refs)
+	x.mu.Unlock()
+	with := heapAfterCollection()
+	x.dropSource("term:"+id, -1)
+	without := heapAfterCollection()
+	bound := termSourceBound(capacity, fingerprints)
+	if source := int64(with) - int64(without); source > int64(bound) {
+		t.Fatalf("the index holds %d bytes for the source, past %d for an allowance of %d and %d fingerprints", source, bound, capacity, fingerprints)
+	}
+	t.Logf("allowance %d, %d fingerprints; the heap %d -> %d over %d bytes more; the source %d bytes of %d", capacity, fingerprints,
+		before, after, more, int64(with)-int64(without), bound)
+}
+
+// termSourceBound is the most the index holds for a live source of
+// allowance capacity holding fingerprints fingerprints: its text, at most
+// the allowance and a quarter, in a slice grown to at most twice that, and
+// 256 bytes for each fingerprint (its entry in the source's list and in the
+// index's map, each in storage grown to at most twice it); nothing for the
+// line it is reading, however long.
+func termSourceBound(capacity, fingerprints int) int {
+	return 2*(capacity+capacity/4) + 256*fingerprints
+}

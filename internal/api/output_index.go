@@ -85,17 +85,28 @@ type fpRef struct {
 // session's ring as rendered, a screen's rows): its folded text from base
 // on, at most cap bytes, and the winnowing's state across the feeds.
 type liveSource struct {
-	text    []byte
-	base    int64
-	cap     int
-	plain   plainState
-	space   bool   // the last byte of text is a folded space
-	line    []byte // the line being read, plain and folded
-	lineOff int64  // where it begins in the folded text
-	wins    []winHash
-	picked  int64
-	pickedH uint64
-	refs    []fpHash // the fingerprints it holds, for its prune
+	text  []byte
+	base  int64
+	cap   int
+	plain plainState
+	space bool // the last byte of text is a folded space
+	// The line being read, its whole-line fingerprint made as its bytes
+	// come: lineOpen says one is begun, lineOff where it begins in the
+	// folded text, lineH the FNV-64a of its bytes up to its last that is not
+	// a space and lineN their number, lineSp the spaces read after them
+	// (left out of a line's fingerprint unless more follows). No byte of the
+	// line is held: its room is these five fields however long the line
+	// runs, so a line that never ends (rows a terminal wraps for ever) costs
+	// a source nothing beyond its text and that text's fingerprints.
+	lineOpen bool
+	lineOff  int64
+	lineH    uint64
+	lineN    int
+	lineSp   int
+	wins     []winHash
+	picked   int64
+	pickedH  uint64
+	refs     []fpHash // the fingerprints it holds, for its prune
 }
 
 type winHash struct {
@@ -785,15 +796,31 @@ func (s *liveSource) add(c byte, out []fpHash) []fpHash {
 	} else {
 		s.space = false
 	}
-	if len(s.line) == 0 {
+	if !s.lineOpen {
 		if c == ' ' {
 			return s.push(c, out)
 		}
-		s.lineOff = s.base + int64(len(s.text))
+		s.lineOpen, s.lineOff, s.lineH, s.lineN, s.lineSp = true, s.base+int64(len(s.text)), fnvOffset, 0, 0
 	}
-	s.line = append(s.line, c)
+	if c == ' ' {
+		s.lineSp++
+	} else {
+		for ; s.lineSp > 0; s.lineSp-- {
+			s.lineH = (s.lineH ^ ' ') * fnvPrime
+			s.lineN++
+		}
+		s.lineH = (s.lineH ^ uint64(c)) * fnvPrime
+		s.lineN++
+	}
 	return s.push(c, out)
 }
+
+// FNV-64a's offset and prime (hash/fnv): a line's running digest is
+// hashBytes of its bytes.
+const (
+	fnvOffset = 14695981039346656037
+	fnvPrime  = 1099511628211
+)
 
 // push appends c to the folded text and winnows the window it ends.
 func (s *liveSource) push(c byte, out []fpHash) []fpHash {
@@ -844,13 +871,13 @@ func robustPick(wins []winHash, picked int64, pickedH uint64) (winHash, bool) {
 	return m, true
 }
 
-// endLine hashes the line read so far whole, when long enough.
+// endLine fingerprints the line read so far whole, its trailing spaces
+// left out, when long enough.
 func (s *liveSource) endLine(out []fpHash) []fpHash {
-	line := bytes.TrimRight(s.line, " ")
-	if len(line) >= indexLine {
-		out = append(out, fpHash{h: hashBytes(line) ^ lineSalt, ref: fpRef{off: s.lineOff, kind: fpLine, n: len(line)}})
+	if s.lineOpen && s.lineN >= indexLine {
+		out = append(out, fpHash{h: s.lineH ^ lineSalt, ref: fpRef{off: s.lineOff, kind: fpLine, n: s.lineN}})
 	}
-	s.line = s.line[:0]
+	s.lineOpen = false
 	return out
 }
 

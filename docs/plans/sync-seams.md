@@ -1174,7 +1174,10 @@ by the session in the hold of its model's lock in which the model takes
 the output (`session.Options.OnTermText`, `internal/session/termfeed.go`):
 each row that enters the history but the newest, as xterm.js's selection
 copies it, the source holding the rows the model holds and a quarter
-more, never less than 64 KiB beyond them, indexed in pieces of 256 KiB.
+more, never less than 64 KiB beyond them, indexed in pieces of 256 KiB. A
+live source's whole-line fingerprint is made as the line's bytes come, no
+byte of the line held, so a line that never ends (rows a terminal wraps
+for ever) costs a source nothing beyond its text and its fingerprints.
 A change of the held history other than rows entering or leaving (a
 re-wrap, a resize, an erase of the history, a reset, a terminal started
 again) makes a copy of it due: the ordinary feeds stop, and the whole
