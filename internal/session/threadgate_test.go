@@ -72,6 +72,16 @@ func untouched(t *testing.T, s *Local, p *fakeProc, f *sessiontest.FakeProtocol,
 	}
 }
 
+// gateWait waits for ch to close; the bound only bounds a hang.
+func gateWait(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("waited for %s", what)
+	}
+}
+
 // prefix is the part of an id the session last read from a title ("" for
 // none).
 func prefix(s *Local) string { return partOf(s.threadPrefix.Load()) }
@@ -195,7 +205,7 @@ func TestTheGateJudgesByTheTitleAViewerWasSent(t *testing.T) {
 	}
 	s.afterBroadcast.Store(&hook)
 	go p.outW.Write([]byte(threadTitle(convH)))
-	<-held
+	gateWait(t, held, "the chunk held after its send")
 	_, err := s.SwapWay(WayProtocol, m)
 	refusedWith(t, err, OtherConversationWords)
 	once.Do(func() { close(release) })
@@ -354,7 +364,7 @@ func TestANotedMoveRefusedBeforeTheStopKeepsItsNote(t *testing.T) {
 			}
 			s.afterGateRefused.Store(&after)
 			s.SetAttention(AttentionDone, "the turn's end", SourceAPI)
-			<-refused
+			gateWait(t, refused, "the gate's refusal before the stop")
 			s.afterGateRefused.Store(nil)
 			if !during {
 				settled(t, s)
