@@ -1930,15 +1930,20 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	entry.Ref = cutAt(r.Ref, MaxEntryRef)
 	why := ""
 	var call string
+	// What its card draws, kept as drawn, built under its bound before the
+	// entry is published.
+	shown, fits := shownOf(entry, r.Input)
 	switch {
 	case s.skillRefusedLocked(p, r.Tool):
 		// Before any other check: refused with no entry, whatever else it
 		// is.
 		why = SkillOwnLineWords
-	case len(r.Input) > MaxTranscriptPart:
+	case len(r.Input) > MaxTranscriptPart || !fits:
 		// Kept whole or not shown: a part past its bound would be cut
-		// under a digest of the whole.
+		// under a digest of the whole, and a card whose text as drawn
+		// passes MaxShownText is not shown.
 		why = TooLargeWords
+		shown, _ = shownOf(entry, nil)
 	case !clean:
 		why = NotExactWords
 	case p.requests+p.inStreamLocked() >= MaxPendingPermissions:
@@ -1963,7 +1968,7 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	if why != "" {
 		entry.State, entry.Why = PermissionDenied, why
 		seq := s.addEntryLocked(entry, &out)
-		out.captured = append(out.captured, requestKept(seq, entry, r.Input, false)...)
+		s.keepRequestLocked(seq, entry, r.Input, false, shown, &out)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
 		s.mu.Unlock()
 		s.sendApplied(out)
@@ -1977,7 +1982,7 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 		entry.Choices = permissionChoicesOf(true)
 	}
 	entry.DenyStopsTurn, entry.DenyNoMessage = r.DenyStopsTurn, r.DenyNoMessage
-	taken := s.takeLocked(p, entry, call, r.Ref, r.Input, nil, &out)
+	taken := s.takeLocked(p, entry, call, r.Ref, r.Input, shown, nil, &out)
 	taken.offersSession = r.OffersSession
 	s.mu.Unlock()
 	s.sendApplied(out)

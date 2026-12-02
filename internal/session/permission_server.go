@@ -82,20 +82,30 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 	case p.requests+p.inStreamLocked() >= MaxPendingPermissions || servers >= MaxServerRequests:
 		why = TooManyRequestsWords
 	}
+	var shown [][]byte
+	if why == "" {
+		// What its card draws, kept as drawn, built under its bound before
+		// the entry is published: past it the request is not shown.
+		var fits bool
+		if shown, fits = shownOf(serverTaken(entry, r), canon); !fits {
+			why = ServerNotShownWords
+		}
+	}
 	if why != "" {
 		entry = serverRefused(entry, r, why)
+		shown, _ = shownOf(entry, nil)
 		seq := s.addEntryLocked(entry, &out)
 		// What the entry keeps is output as a refused call's is: its input
 		// to the copied-output check, its summary under the entry's words,
 		// its card's words as they are and as drawn.
-		out.captured = append(out.captured, requestKept(seq, entry, r.Input, false)...)
+		s.keepRequestLocked(seq, entry, r.Input, false, shown, &out)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
 		s.mu.Unlock()
 		s.sendApplied(out)
 		return
 	}
 	entry = serverTaken(entry, r)
-	taken := s.takeLocked(p, entry, "", r.Ref, canon, nil, &out)
+	taken := s.takeLocked(p, entry, "", r.Ref, canon, shown, nil, &out)
 	taken.kind, taken.server = PermissionServer, r.Server
 	s.mu.Unlock()
 	s.sendApplied(out)

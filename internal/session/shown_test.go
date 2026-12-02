@@ -55,7 +55,7 @@ func TestTheSessionDrawsTextAsTheCardDoes(t *testing.T) {
 // own; and its tool and folder.
 func TestAnEntryKeepsEveryStringItsCardDraws(t *testing.T) {
 	input := []byte(`{"changes":[{"diff":"+Crate\tamber 4417 \n","kind":{"type":"update"},"path":"/home/ada/code/shop-api/a.md"}],"cmd":["git","log"],"deep":{"a":{"b":{"c":{"note":"Crate birch 9921"}}}},"pa` + "\u200b" + `th":1}`)
-	p := shownKept(7, TranscriptEntry{Tool: "fileChange", Cwd: "/home/ada/code/shop-api"}, input)
+	p := shown(t, 7, TranscriptEntry{Tool: "fileChange", Cwd: "/home/ada/code/shop-api"}, input)
 	if len(p) != 1 || p[0].key != "7/shown/1" || !p[0].again {
 		t.Fatalf("kept %+v", p)
 	}
@@ -73,7 +73,7 @@ func TestAnEntryKeepsEveryStringItsCardDraws(t *testing.T) {
 		}
 	}
 	// Every other leaf the card draws on a line of its own, by its literal.
-	lit := shownKept(11, TranscriptEntry{}, []byte(`{"n":[1234567890123456,-2.50e+3,true,false,null,{},[]],"s":"x"}`))
+	lit := shown(t, 11, TranscriptEntry{}, []byte(`{"n":[1234567890123456,-2.50e+3,true,false,null,{},[]],"s":"x"}`))
 	litLines := strings.Split(string(lit[0].b), "\n")
 	for _, want := range []string{"1234567890123456", "-2.50e+3", "true", "false", "null", "{}", "[]"} {
 		if !slices.Contains(litLines, want) {
@@ -81,7 +81,7 @@ func TestAnEntryKeepsEveryStringItsCardDraws(t *testing.T) {
 		}
 	}
 	// A string or a number as the whole input is drawn as its JSON.
-	if top := shownKept(12, TranscriptEntry{}, []byte(`"Crate amber 4417"`)); !slices.Contains(strings.Split(string(top[0].b), "\n"), `"Crate amber 4417"`) {
+	if top := shown(t, 12, TranscriptEntry{}, []byte(`"Crate amber 4417"`)); !slices.Contains(strings.Split(string(top[0].b), "\n"), `"Crate amber 4417"`) {
 		t.Errorf("a string as the whole input: %q", top[0].b)
 	}
 	// A box inside one the card draws as its line is not drawn: its line is
@@ -91,10 +91,10 @@ func TestAnEntryKeepsEveryStringItsCardDraws(t *testing.T) {
 	}
 	// An input that is not strict JSON is drawn as its text: kept so; one
 	// that is not UTF-8 is drawn as nothing.
-	if p := shownKept(9, TranscriptEntry{}, []byte("{\"a\":1,\"a\":\"Crate\tamber 4417\"}")); len(p) != 1 || !bytes.Contains(p[0].b, []byte("\n"+`{"a":1,"a":"Crate\tamber 4417"}`+"\n")) {
+	if p := shown(t, 9, TranscriptEntry{}, []byte("{\"a\":1,\"a\":\"Crate\tamber 4417\"}")); len(p) != 1 || !bytes.Contains(p[0].b, []byte("\n"+`{"a":1,"a":"Crate\tamber 4417"}`+"\n")) {
 		t.Fatalf("an input that is not strict JSON kept %d parts", len(p))
 	}
-	if shownKept(9, TranscriptEntry{}, []byte("not\xffjson")) != nil {
+	if len(shown(t, 9, TranscriptEntry{}, []byte("not\xffjson"))) != 0 {
 		t.Fatal("an input that is not UTF-8, no tool or folder, kept something")
 	}
 }
@@ -110,7 +110,7 @@ func TestAnEntryKeepsItsTextInPartsWhole(t *testing.T) {
 		rows = append(rows, strings.Repeat("x", 80)+"\t"+strconv.Itoa(i))
 	}
 	b, _ := json.Marshal(map[string]any{"rows": rows})
-	parts := shownKept(8, TranscriptEntry{}, b)
+	parts := shown(t, 8, TranscriptEntry{}, b)
 	if len(parts) < 2 {
 		t.Fatalf("kept in %d parts", len(parts))
 	}
@@ -131,7 +131,7 @@ func TestAnEntryKeepsItsTextInPartsWhole(t *testing.T) {
 	// whole in one part.
 	long := strings.Repeat("\x7f", MaxTranscriptPart/3)
 	b, _ = json.Marshal(map[string]any{"a": long})
-	parts = shownKept(9, TranscriptEntry{}, b)
+	parts = shown(t, 9, TranscriptEntry{}, b)
 	drawn := strings.Repeat(`\u007F`, MaxTranscriptPart/3)
 	for i := 0; i+shownOverlap <= len(drawn); i += shownOverlap / 2 {
 		if !inPart(drawn[i : i+shownOverlap]) {
@@ -140,55 +140,20 @@ func TestAnEntryKeepsItsTextInPartsWhole(t *testing.T) {
 	}
 	// Past the bound: the input is not walked.
 	big, _ := json.Marshal(map[string]any{"a": strings.Repeat("Crate amber 4417 ", MaxTranscriptPart/16)})
-	if p := shownKept(10, TranscriptEntry{Tool: "Bash"}, big); len(p) != 1 || bytes.Contains(p[0].b, []byte("Crate")) {
+	if p := shown(t, 10, TranscriptEntry{Tool: "Bash"}, big); len(p) != 1 || bytes.Contains(p[0].b, []byte("Crate")) {
 		t.Fatalf("an input past the bound kept %d parts", len(p))
 	}
 }
 
-// maxShownParts holds for the worst inputs the bound allows: one string of
-// one-byte characters each drawn as six (a DEL) at the bound, as a value,
-// deep past the card's depth and as a tool server's message, and an array of
-// such strings of one character each.
-func TestTheMostAnEntryKeepsFitsItsParts(t *testing.T) {
-	// At the bound: a DEL is one byte as JSON, so the string fills what the
-	// input's other bytes leave.
-	fill := func(wrap func(string) any) []byte {
-		empty, _ := json.Marshal(wrap(""))
-		b, _ := json.Marshal(wrap(strings.Repeat("\x7f", MaxTranscriptPart-len(empty))))
-		if len(b) > MaxTranscriptPart || len(b) < MaxTranscriptPart-16 {
-			t.Fatalf("an input of %d bytes", len(b))
-		}
-		return b
+// shown is what the entry at seq keeps as drawn (shownKept), within its
+// bound.
+func shown(t *testing.T, seq uint64, e TranscriptEntry, input []byte) []capturedPiece {
+	t.Helper()
+	p, fits := shownKept(seq, e, input)
+	if !fits {
+		t.Fatalf("the entry's text as drawn passes MaxShownText")
 	}
-	many := func(s string) any {
-		items := make([]any, max(0, len(s)-12)/4)
-		for i := range items {
-			items[i] = "\x7f"
-		}
-		return map[string]any{"a": items}
-	}
-	for name, c := range map[string]struct {
-		e     TranscriptEntry
-		input []byte
-	}{
-		"a value": {TranscriptEntry{Tool: "Bash"}, fill(func(s string) any { return map[string]any{"a": s} })},
-		"deep": {TranscriptEntry{Tool: "Bash"}, fill(func(s string) any {
-			return map[string]any{"a": map[string]any{"b": map[string]any{"c": map[string]any{"d": map[string]any{"e": s}}}}}
-		})},
-		"a message": {TranscriptEntry{Tool: "search", Server: "notes"}, fill(func(s string) any { return map[string]any{"server": "notes", "tool": "search", "message": s} })},
-		"an array":  {TranscriptEntry{Tool: "Bash"}, fill(many)},
-	} {
-		if c.e.Server != "" {
-			var m map[string]string
-			_ = json.Unmarshal(c.input, &m)
-			c.e.Message = m["message"]
-		}
-		if n := len(shownKept(1, c.e, c.input)); n > maxShownParts {
-			t.Errorf("%s: %d parts, past maxShownParts (%d)", name, n, maxShownParts)
-		} else {
-			t.Logf("%s: %d parts", name, n)
-		}
-	}
+	return p
 }
 
 // The line a card reads out of a summary before its input is read is the

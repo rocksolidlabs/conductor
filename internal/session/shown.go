@@ -34,20 +34,27 @@ import (
 // "<seq>/shown/2" and on (shownParts).
 const PartShown = "shown"
 
-// maxShownParts is the most parts an entry's kept text can need. What is
-// kept is read from an input of at most MaxTranscriptPart bytes (a longer
-// one is refused, and its card draws none of it: shownKept walks it not),
-// a tool server's words within the same bound, and a tool and a folder
-// within theirs. Each byte of the input is kept at most three times over
-// (the string that holds it, the canonical line of the box past the card's
-// depth that holds it, and the input's own canonical line), each time as it
-// is (one byte) and as drawn (six at most: a DEL, one byte, is drawn as
-// "\u007F"), with a line's end before and after each form: past 21 times
-// the input for an input of one-byte strings, at most 22 parts of
-// MaxTranscriptPart, and 24 with the server's words, the folder, the tool
-// and the cuts' overlaps (TestTheMostAnEntryKeepsFitsItsParts tries the
-// worst inputs).
-const maxShownParts = 24
+// The bounds of what is kept as drawn (an entry's text under PartShown).
+const (
+	// MaxShownText bounds what ONE entry keeps as drawn, counted as the
+	// copied-output index is handed it: its parts, each overlap counted
+	// again (shownParts). The text is built through a writer that stops at
+	// it (shownWriter), so nothing past it is ever allocated or handed on,
+	// and a request whose text would pass it is not shown: refused as one
+	// whose input passes the bound a card reads is (TooLargeWords, for a
+	// tool server's ServerNotShownWords). Eight parts. An ordinary input at
+	// its own bound (MaxTranscriptPart) keeps well under it
+	// (TestTheWorstOrdinaryInputIsShown says how much).
+	MaxShownText = 8 * MaxTranscriptPart
+	// MaxShownKept bounds what a SESSION keeps as drawn, of all its
+	// entries together: past it the oldest entries that keep such text and
+	// are not held go whole, entry and parts (transcriptRing.keepShown), by
+	// the path the transcript drops any entry on. An open request's entry
+	// is held, as its input is: the MaxPendingPermissions requests open
+	// keep at most 8 x MaxShownText = 16 MiB of it, inside the budget, so
+	// a session's kept text never passes it.
+	MaxShownKept = 32 << 20
+)
 
 // shownOverlap is how far back the next part begins where one line is
 // longer than a part and must be cut inside: past the copied-output index's
@@ -67,116 +74,209 @@ func hiddenRune(r rune) bool {
 	return !(found && i%2 == 0 || i%2 == 1)
 }
 
-// hiddenMark is the mark a hidden character is drawn as (hiddenMarks.ts
-// hiddenMark): a carriage return `\r`, a tab `\t`, any other its `\u`
-// escape in capitals, four digits at least, braced past U+FFFF.
-func hiddenMark(r rune) string {
-	switch r {
-	case '\r':
-		return `\r`
-	case '\t':
-		return `\t`
-	}
-	hex := strings.ToUpper(strconv.FormatInt(int64(r), 16))
-	if r > 0xffff {
-		return `\u{` + hex + `}`
-	}
-	return `\u` + strings.Repeat("0", 4-len(hex)) + hex
+// shownWriter is the text an entry keeps as drawn, built under
+// MaxShownText: a write that would pass it writes nothing, and nothing
+// after it is written (over). Its buffer never grows past the bound.
+type shownWriter struct {
+	b    []byte
+	over bool
 }
 
-// drawnText is s as the card draws it and a person copies it: every hidden
-// character its mark; whole (markWhole: a value's) with a run of spaces at
-// a line's end drawn "·" a space (a line's end mark cannot be selected, so
-// it adds nothing), else as markHidden draws it (a name, a tool, a line);
-// its line feeds kept (breaks) or each drawn "⏎ " (one line).
+// room says n more bytes fit, the buffer grown to hold them; past the
+// bound it says no from then on.
+func (w *shownWriter) room(n int) bool {
+	if w.over || len(w.b)+n > MaxShownText {
+		w.over = true
+		return false
+	}
+	if len(w.b)+n > cap(w.b) {
+		nb := make([]byte, len(w.b), min(MaxShownText, max(2*cap(w.b), len(w.b)+n, 1<<10)))
+		copy(nb, w.b)
+		w.b = nb
+	}
+	return true
+}
+
+func (w *shownWriter) str(s string) {
+	if w.room(len(s)) {
+		w.b = append(w.b, s...)
+	}
+}
+
+func (w *shownWriter) byte1(c byte) {
+	if w.room(1) {
+		w.b = append(w.b, c)
+	}
+}
+
+// rune1 writes r as a Go string holds it (a surrogate as U+FFFD).
+func (w *shownWriter) rune1(r rune) {
+	n := utf8.RuneLen(r)
+	if n < 0 {
+		r, n = utf8.RuneError, 3
+	}
+	if w.room(n) {
+		w.b = utf8.AppendRune(w.b, r)
+	}
+}
+
+// mark writes the mark the hidden character r is drawn as (hiddenMarks.ts
+// hiddenMark): a carriage return `\r`, a tab `\t`, any other its `\u`
+// escape in capitals, four digits at least, braced past U+FFFF.
+func (w *shownWriter) mark(r rune) {
+	switch r {
+	case '\r':
+		w.str(`\r`)
+		return
+	case '\t':
+		w.str(`\t`)
+		return
+	}
+	var d [8]byte
+	hex := strconv.AppendInt(d[:0], int64(r), 16)
+	for i, c := range hex {
+		if c >= 'a' {
+			hex[i] = c - 'a' + 'A'
+		}
+	}
+	if r > 0xffff {
+		w.str(`\u{`)
+		w.str(string(hex))
+		w.byte1('}')
+		return
+	}
+	w.str(`\u`)
+	for range 4 - len(hex) {
+		w.byte1('0')
+	}
+	w.str(string(hex))
+}
+
+// marked writes rs as the card draws it and a person copies it: every
+// hidden character its mark; whole (markWhole: a value's) with a run of
+// spaces at a line's end drawn "·" a space (a line's end mark cannot be
+// selected, so it adds nothing), else as markHidden draws it (a name, a
+// tool, a line); its line feeds kept (breaks) or each drawn "⏎ " (one
+// line).
+func (w *shownWriter) marked(rs iter.Seq[rune], whole, breaks bool) {
+	spaces := 0
+	// spaced writes the spaces read before a character (as they are) or
+	// before a line's end (each "·" when whole).
+	spaced := func(atEnd bool) {
+		for ; spaces > 0; spaces-- {
+			if whole && atEnd {
+				w.str("·")
+			} else {
+				w.byte1(' ')
+			}
+		}
+	}
+	for r := range rs {
+		switch {
+		case r == '\n':
+			spaced(true)
+			if breaks {
+				w.byte1('\n')
+			} else {
+				w.str("⏎ ")
+			}
+		case r == ' ':
+			spaces++
+		default:
+			spaced(false)
+			if hiddenRune(r) {
+				w.mark(r)
+			} else {
+				w.rune1(r)
+			}
+		}
+		if w.over {
+			return
+		}
+	}
+	spaced(true)
+}
+
+// drawnText is s as the card draws it (shownWriter.marked), for the tests.
 func drawnText(s string, whole, breaks bool) string { return markedRunes([]rune(s), whole, breaks) }
 
 // markedRunes is drawnText of code points.
 func markedRunes(rs []rune, whole, breaks bool) string {
-	var b strings.Builder
-	for i, line := range slices.Collect(splitRunes(rs, '\n')) {
-		if i > 0 {
-			if breaks {
-				b.WriteByte('\n')
-			} else {
-				b.WriteString("⏎ ")
-			}
-		}
-		trail := 0
-		if whole {
-			for trail < len(line) && line[len(line)-1-trail] == ' ' {
-				trail++
-			}
-			line = line[:len(line)-trail]
-		}
-		for _, r := range line {
-			if hiddenRune(r) {
-				b.WriteString(hiddenMark(r))
-			} else {
-				b.WriteRune(r)
-			}
-		}
-		b.WriteString(strings.Repeat("·", trail))
-	}
-	return b.String()
+	var w shownWriter
+	w.marked(slices.Values(rs), whole, breaks)
+	return string(w.b)
 }
 
-// splitRunes yields rs's pieces between each sep, as strings.Split does.
-func splitRunes(rs []rune, sep rune) iter.Seq[[]rune] {
-	return func(yield func([]rune) bool) {
-		start := 0
-		for i, r := range rs {
-			if r == sep {
-				if !yield(rs[start:i]) {
-					return
-				}
-				start = i + 1
+// runesOf yields the code points of s, as ranging over it does.
+func runesOf(s string) iter.Seq[rune] {
+	return func(yield func(rune) bool) {
+		for _, r := range s {
+			if !yield(r) {
+				return
 			}
 		}
-		yield(rs[start:])
 	}
 }
 
-// keptAsShown appends s to b as the copied-output check keeps a string a
-// card draws as text: as it is, then each way the card draws it that
-// differs, each on lines of its own, the line before ended and its last
-// line ended.
-func keptAsShown(b []byte, s string) []byte {
-	if s == "" {
-		return b
+// keptAsShown writes s as the copied-output check keeps a string a card
+// draws as text: as it is, then each way the card draws it that differs,
+// each on lines of its own, the line before ended and its last line ended.
+func (w *shownWriter) keptAsShown(s string) {
+	if s != "" {
+		w.kept(runesOf(s))
 	}
-	return keptRunes(b, []rune(s))
 }
 
-// keptRunes is keptAsShown of code points (a lone surrogate among them, as
-// the page holds one). Where the text as it is holds an escape (ESC), the
-// copied-output index's reading of escape sequences is ended after it
-// (escEnd), so that no sequence it begins swallows the lines after it.
-func keptRunes(b []byte, rs []rune) []byte {
-	if len(rs) == 0 {
-		return b
-	}
-	raw := string(rs)
-	forms := []string{raw}
-	for _, f := range []string{markedRunes(rs, true, true), markedRunes(rs, false, true), markedRunes(rs, false, false)} {
-		if !slices.Contains(forms, f) {
-			forms = append(forms, f)
+// kept is keptAsShown of code points (a lone surrogate among them, as the
+// page holds one). Which forms differ is read off rs first, so that no
+// form is built to be compared: drawn whole, rs differs where it holds a
+// hidden character or a line ending in a space; as a name, where it holds
+// a hidden character, and from whole where a line ends in a space; in one
+// line, where it holds a line feed. Where the text as it is holds an
+// escape (ESC), the copied-output index's reading of escape sequences is
+// ended after it (escEnd), so that no sequence it begins swallows the
+// lines after it.
+func (w *shownWriter) kept(rs iter.Seq[rune]) {
+	var hidden, trailing, feeds, esc, any bool
+	last := rune(-1)
+	for r := range rs {
+		any = true
+		switch {
+		case r == '\n':
+			feeds, trailing = true, trailing || last == ' '
+		case r == 0x1b:
+			esc, hidden = true, true
+		case r != ' ' && hiddenRune(r):
+			hidden = true
 		}
+		last = r
 	}
-	for _, f := range forms {
-		b = shownLine(b, f)
+	if !any {
+		return
 	}
-	return b
-}
-
-// shownLine appends f on lines of its own, the line before ended and its
-// last line ended, the index's reading of an escape it holds ended after it.
-func shownLine(b []byte, f string) []byte {
-	b = append(append(b, '\n'), f...)
-	if strings.IndexByte(f, 0x1b) >= 0 {
-		b = append(b, escEnd...)
+	trailing = trailing || last == ' '
+	w.byte1('\n')
+	for r := range rs {
+		w.rune1(r)
 	}
-	return append(b, '\n')
+	if esc {
+		w.str(escEnd)
+	}
+	w.byte1('\n')
+	form := func(whole, breaks bool) {
+		w.byte1('\n')
+		w.marked(rs, whole, breaks)
+		w.byte1('\n')
+	}
+	if hidden || trailing {
+		form(true, true)
+	}
+	if hidden && trailing {
+		form(false, true)
+	}
+	if feeds {
+		form(false, false)
+	}
 }
 
 // escEnd ends whatever escape sequence the copied-output index is reading
@@ -188,25 +288,21 @@ const escEnd = "\x07\x1b\\"
 // requestKept is what the entry at seq of a permission request keeps for
 // the copied-output check, as every request's path keeps it: its input (the
 // transcript's part when taken, else captured under no key), its summary
-// under the entry's words, and what its card draws under PartShown
-// (shownKept): of the input too for a call's request, taken or refused, and
-// for a tool server's taken (a server's refused keeps its words alone).
-func requestKept(seq uint64, e TranscriptEntry, input []byte, taken bool) []capturedPiece {
+// under the entry's words, and the parts of what its card draws (shown,
+// shownOf's) under PartShown.
+func requestKept(seq uint64, e TranscriptEntry, input []byte, taken bool, shown [][]byte) []capturedPiece {
 	key := ""
 	if taken {
 		key = pieceKey(seq, PartInput)
 	}
 	out := []capturedPiece{{key: key, b: input}, {key: pieceKey(seq, "text"), b: []byte(e.Summary), again: true}}
-	walk := input
-	if !taken && e.PermissionKind == PermissionKindServer {
-		walk = nil
-	}
-	return append(out, shownKept(seq, e, walk)...)
+	return append(out, shownPieces(seq, shown)...)
 }
 
 // keptOf is what requestKept keeps of r, taken or refused (with too many
-// requests: a reason that shows it), its entry built as its path builds it
-// (way.Kept, for the tests).
+// requests: a reason that shows it), its entry built as its path builds it,
+// one whose text as drawn passes MaxShownText refused as its path refuses
+// it (way.Kept, for the tests).
 func keptOf(r PermissionRequest, taken bool) way.KeptEntry {
 	canon, clean := strictCanonical(r.Input)
 	digest := inputDigest(r.Tool, r.Input)
@@ -215,46 +311,59 @@ func keptOf(r PermissionRequest, taken bool) way.KeptEntry {
 	}
 	input := r.Input
 	var e TranscriptEntry
+	var shown [][]byte
+	fits := true
 	switch {
 	case r.Kind == PermissionServer && taken:
 		e, input = serverTaken(serverEntry(r, digest), r), canon
+		if shown, fits = shownOf(e, input); !fits {
+			e, input, taken = serverRefused(serverEntry(r, digest), r, ServerNotShownWords), r.Input, false
+			shown, _ = shownOf(e, nil)
+		}
 	case r.Kind == PermissionServer:
 		e = serverRefused(serverEntry(r, digest), r, TooManyRequestsWords)
+		shown, _ = shownOf(e, nil)
 	default:
 		e = requestEntry(r.Call, r.Tool, r.Input, digest, r.Cwd)
+		if shown, fits = shownOf(e, r.Input); !fits {
+			e.State, e.Why, taken = PermissionDenied, TooLargeWords, false
+			shown, _ = shownOf(e, nil)
+		}
 	}
 	k := way.KeptEntry{Tool: e.Tool, Plain: e.Plain, Summary: e.Summary, Cwd: e.Cwd, Server: e.Server}
-	for _, p := range requestKept(1, e, input, taken) {
+	for _, p := range requestKept(1, e, input, taken, shown) {
 		k.Keys, k.Pieces = append(k.Keys, p.key), append(k.Pieces, p.b)
 	}
 	return k
 }
 
-// shownKept is what the entry at seq of a permission request keeps under
-// PartShown: its tool, its folder, a tool server's name in the card's head
-// (the page's words around it, on its line), the line the card reads out of
-// its summary before its input is read, and, for a request refused unread,
-// the server's name and message; then, when the input is within the bound a
-// card reads (MaxTranscriptPart), what the card draws of it (keptValue), or,
-// for one that is not strict JSON, its text as the card draws it whole. Each
-// as it is and as drawn (keptAsShown). Nothing of it is left out for size:
-// it is cut into parts (shownParts).
-func shownKept(seq uint64, e TranscriptEntry, input []byte) []capturedPiece {
-	var b []byte
+// shownOf is what the entry e of a permission request keeps under
+// PartShown, cut into its parts (shownParts): its tool, its folder, a tool
+// server's name in the card's head (the page's words around it, on its
+// line), the line the card reads out of its summary before its input is
+// read, and, for a request whose input is not walked (input nil: one
+// refused unread), the server's name and message; then, when the input is
+// within the bound a card reads (MaxTranscriptPart), what the card draws of
+// it (keptValue), or, for one that is not strict JSON, its text as the card
+// draws it whole. Each as it is and as drawn (keptAsShown). It is built
+// under MaxShownText: fits false where it would pass it, and nothing past
+// the bound is built; the request is then not shown.
+func shownOf(e TranscriptEntry, input []byte) (parts [][]byte, fits bool) {
+	var w shownWriter
 	for _, s := range []string{e.Tool, e.Cwd} {
-		b = keptAsShown(b, s)
+		w.keptAsShown(s)
 	}
 	if e.Server != "" {
-		b = keptAsShown(b, serverHeadBefore+e.Server+serverHeadAfter)
+		w.keptAsShown(serverHeadBefore + e.Server + serverHeadAfter)
 	}
 	if l, ok := summaryLine(e.Plain, e.Summary); ok {
-		b = keptRunes(b, l)
+		w.kept(slices.Values(l))
 	}
 	if input == nil {
 		// A request refused unread: its server's words as the entry keeps
 		// them (a request taken keeps them in its input).
 		for _, s := range []string{e.Server, e.Message} {
-			b = keptAsShown(b, s)
+			w.keptAsShown(s)
 		}
 	}
 	if len(input) <= MaxTranscriptPart {
@@ -262,14 +371,44 @@ func shownKept(seq uint64, e TranscriptEntry, input []byte) []capturedPiece {
 		dec.UseNumber()
 		var v any
 		if _, clean := strictCanonical(input); clean && dec.Decode(&v) == nil {
-			b = keptValue(b, v, 0, true)
+			w.keptValue(v, 0, true)
 		} else if len(input) > 0 && utf8.Valid(input) {
 			// Not an input the session could have taken: the card draws its
 			// text whole, as one row and as its line.
-			b = keptAsShown(b, string(input))
+			w.keptAsShown(string(input))
 		}
 	}
-	return shownParts(seq, b)
+	if w.over {
+		return nil, false
+	}
+	return shownParts(w.b)
+}
+
+// shownKept is shownOf's parts under the keys of the entry at seq.
+func shownKept(seq uint64, e TranscriptEntry, input []byte) ([]capturedPiece, bool) {
+	parts, fits := shownOf(e, input)
+	return shownPieces(seq, parts), fits
+}
+
+// shownPieces is the parts of an entry's text as drawn under its keys:
+// "<seq>/shown/1" and on. Drawn from what reached OnCaptured already (the
+// input, the entry's words): kept under their keys alone.
+func shownPieces(seq uint64, parts [][]byte) []capturedPiece {
+	out := make([]capturedPiece, 0, len(parts))
+	for i, b := range parts {
+		out = append(out, capturedPiece{key: pieceKey(seq, PartShown+"/"+strconv.Itoa(i+1)), b: b, again: true})
+	}
+	return out
+}
+
+// shownSize is what parts count toward MaxShownKept: their bytes, as the
+// copied-output index is handed them.
+func shownSize(parts [][]byte) int {
+	n := 0
+	for _, b := range parts {
+		n += len(b)
+	}
+	return n
 }
 
 // The page's own words around a tool server's name in its card's head
@@ -392,11 +531,11 @@ func decodeJSString(lit string) ([]rune, bool) {
 // character's start at a part's end, the next part beginning shownOverlap
 // bytes before the cut, so that every line shorter than that is whole in
 // one part and every run of a longer line that long is too. Nothing is left
-// out. Drawn from what reached OnCaptured already (the input, the entry's
-// words): kept under their keys alone.
-func shownParts(seq uint64, b []byte) []capturedPiece {
-	var out []capturedPiece
-	for n := 1; len(b) > 0; n++ {
+// out; fits false where the parts, each overlap counted again, would pass
+// MaxShownText.
+func shownParts(b []byte) (parts [][]byte, fits bool) {
+	total := 0
+	for len(b) > 0 {
 		end, next := len(b), len(b)
 		if end > MaxTranscriptPart {
 			end = MaxTranscriptPart
@@ -408,10 +547,13 @@ func shownParts(seq uint64, b []byte) []capturedPiece {
 				next++
 			}
 		}
-		out = append(out, capturedPiece{key: pieceKey(seq, PartShown+"/"+strconv.Itoa(n)), b: b[:end], again: true})
+		if total += end; total > MaxShownText {
+			return nil, false
+		}
+		parts = append(parts, b[:end])
 		b = b[next:]
 	}
-	return out
+	return parts, true
 }
 
 // The card's bounds (web/app/utils/permissionInput.ts): a box deeper than
@@ -422,7 +564,7 @@ const (
 	shownMembers = 100
 )
 
-// keptValue appends v, at depth (the input itself at 0, a row's value at
+// keptValue writes v, at depth (the input itself at 0, a row's value at
 // 1), as the card may draw it: every string of it, a member's name too, as
 // keptAsShown keeps it, at any depth; every other leaf the card draws on a
 // line of its own (a number, true, false, null, an empty object and an
@@ -432,56 +574,83 @@ const (
 // by member), never of a box inside one so drawn (each byte of the input is
 // in at most two such lines). The places the card draws over an array's
 // items ("1 of 2") are the page's own words, not what was captured: none is
-// kept.
-func keptValue(b []byte, v any, depth int, boxed bool) []byte {
+// kept. Past the bound it walks no further.
+func (w *shownWriter) keptValue(v any, depth int, boxed bool) {
+	if w.over {
+		return
+	}
 	switch x := v.(type) {
 	case string:
-		b = keptAsShown(b, x)
+		w.keptAsShown(x)
 		if depth == 0 {
 			// A string as the whole input is drawn as its JSON.
-			b = keptAsShown(b, canonicalLine(x))
+			w.keptAsShown(canonicalLine(x))
 		}
 	case json.Number, bool, nil:
 		// Drawn on a line of its own as its literal, a number as written.
-		b = keptAsShown(b, canonicalLine(x))
+		w.keptAsShown(canonicalLine(x))
 	case []any:
 		if len(x) == 0 {
-			return append(b, "\n[]\n"...)
+			w.str("\n[]\n")
+			return
 		}
 		line := boxed && (depth == 0 || depth > shownDepth || len(x) > shownMembers)
 		all := len(x) > 0
 		words := make([]string, 0, len(x))
 		for _, it := range x {
 			// An array at the input's top is drawn as its line alone.
-			b = keptValue(b, it, depth+1, boxed && !line && depth > 0)
+			w.keptValue(it, depth+1, boxed && !line && depth > 0)
 			s, ok := it.(string)
 			all = all && ok
 			words = append(words, s)
 		}
 		if all {
-			// The card's line of a command given as words.
-			j := strings.Join(words, " ")
-			b = shownLine(shownLine(b, j), drawnText(j, false, false))
+			// The card's line of a command given as words: as it is, and
+			// in one line as drawn.
+			joined := func(yield func(rune) bool) {
+				for i, s := range words {
+					if i > 0 && !yield(' ') {
+						return
+					}
+					for _, r := range s {
+						if !yield(r) {
+							return
+						}
+					}
+				}
+			}
+			w.byte1('\n')
+			esc := false
+			for r := range joined {
+				w.rune1(r)
+				esc = esc || r == 0x1b
+			}
+			if esc {
+				w.str(escEnd)
+			}
+			w.str("\n\n")
+			w.marked(joined, false, false)
+			w.byte1('\n')
 		}
 		if line {
-			b = keptAsShown(b, canonicalLine(x))
+			w.keptAsShown(canonicalLine(x))
 		}
 	case map[string]any:
 		if len(x) == 0 {
-			return append(b, "\n{}\n"...)
+			w.str("\n{}\n")
+			return
 		}
 		line := boxed && (depth == 0 || depth > shownDepth || len(x) > shownMembers)
 		// In the canonical order, so that a part is cut in the same place
 		// every time.
 		for _, k := range slices.Sorted(maps.Keys(x)) {
-			b = keptAsShown(b, k)
-			b = keptValue(b, x[k], depth+1, boxed && (depth == 0 || !line))
+			w.keptAsShown(k)
+			w.keptValue(x[k], depth+1, boxed && (depth == 0 || !line))
 		}
 		if line {
-			b = keptAsShown(b, canonicalLine(x))
+			w.keptAsShown(canonicalLine(x))
 		}
 	}
-	return b
 }
 
 // canonicalLine is v as canonical JSON (StrictCanonical's form: keys

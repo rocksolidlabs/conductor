@@ -296,18 +296,32 @@ func (s *Local) RequestPermission(ctx context.Context, a PermissionAsk, reply fu
 		return
 	}
 	entry := s.permissionEntryLocked(p, ref, a.Tool, a.Input, digest, "")
+	// What its card draws, kept as drawn, built under its bound before the
+	// entry is published: past it the request is not shown, refused as an
+	// in-stream one whose input passes the bound a card reads.
+	shown, fits := shownOf(entry, a.Input)
+	if !fits {
+		entry.State, entry.Why = PermissionDenied, TooLargeWords
+		shown, _ = shownOf(entry, nil)
+		seq := s.addEntryLocked(entry, &out)
+		s.keepRequestLocked(seq, entry, a.Input, false, shown, &out)
+		s.mu.Unlock()
+		s.sendApplied(out)
+		deny(TooLargeWords)
+		return
+	}
 	if s.flooredLocked(a.Tool, a.Input) {
 		// Conductor's own files: denied before any question.
 		entry.State, entry.Why = PermissionDenied, FloorWords
 		seq := s.addEntryLocked(entry, &out)
-		out.captured = append(out.captured, requestKept(seq, entry, a.Input, false)...)
+		s.keepRequestLocked(seq, entry, a.Input, false, shown, &out)
 		s.mu.Unlock()
 		s.sendApplied(out)
 		deny(FloorWords)
 		return
 	}
 	held := &heldRequest{verdict: make(chan heldVerdict, 1), done: make(chan struct{})}
-	r := s.takeLocked(p, entry, ref, "", a.Input, held, &out)
+	r := s.takeLocked(p, entry, ref, "", a.Input, shown, held, &out)
 	s.mu.Unlock()
 	s.sendApplied(out)
 
@@ -433,24 +447,31 @@ func requestEntry(call, tool string, input []byte, digest, cwd string) Transcrip
 }
 
 // takeLocked takes a request: its entry open with its question's id, held
-// with its input while open, put in the list (the oldest shown as the
-// session's question), and PermissionWait armed. ref is an in-stream
-// request's own id ("" for a held one), held a held request's. The caller
-// holds s.mu.
-func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref string, input []byte, held *heldRequest, out *applied) *openPermission {
+// with its input and what its card draws (shown, shownOf's) while open, put
+// in the list (the oldest shown as the session's question), and
+// PermissionWait armed. ref is an in-stream request's own id ("" for a held
+// one), held a held request's. The caller holds s.mu.
+func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref string, input []byte, shown [][]byte, held *heldRequest, out *applied) *openPermission {
 	entry.Question = NewID()
 	entry.Ref = cutAt(ref, MaxEntryRef)
 	seq := s.addEntryLocked(entry, out)
 	s.transcript.putPart(seq, PartInput, input, false, true)
 	s.transcript.pin(seq, true)
 	// Its input, its summary and every string its card draws as text.
-	out.captured = append(out.captured, requestKept(seq, entry, input, true)...)
+	s.keepRequestLocked(seq, entry, input, true, shown, out)
 	r := &openPermission{seq: seq, ref: ref, call: entry.Call, question: entry.Question, digest: entry.InputSha256, plain: entry.Plain, held: held}
 	p.perms = append(p.perms, r)
 	gen := p.gen
 	r.stop = s.afterFunc(s.permissionWait(), func() { s.permissionTimedOut(p, gen, r) })
 	s.showPermissionsLocked(p, out)
 	return r
+}
+
+// keepRequestLocked keeps for the copied-output check what the entry at
+// seq of a permission request keeps (requestKept): handed on with out. The
+// caller holds s.mu.
+func (s *Local) keepRequestLocked(seq uint64, e TranscriptEntry, input []byte, taken bool, shown [][]byte, out *applied) {
+	out.captured = append(out.captured, requestKept(seq, e, input, taken, shown)...)
 }
 
 // permissionTimedOut is PermissionWait passed with r unanswered: denied.
