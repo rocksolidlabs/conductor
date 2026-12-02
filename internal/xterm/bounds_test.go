@@ -266,17 +266,24 @@ func fullAtLargest() *Terminal {
 // TestTheWorstChunksAreBounded runs each worst chunk once and the resize of
 // a full history back and forth, and reports the time each took. With
 // XTERM_PERF_GATE=1 a step past 250 ms fails (a gate for a quiet machine; on a
-// loaded one the numbers are reported, not judged).
+// loaded one the numbers are reported, not judged); a chunk that ends at the
+// bound of work (the repeat with a link) is held to the gate of a call that
+// gives up, 1 s.
 func TestTheWorstChunksAreBounded(t *testing.T) {
 	if testing.Short() || raceOn {
 		t.Skip("builds a full history at 500 x 500")
 	}
 	gate := os.Getenv("XTERM_PERF_GATE") == "1"
 	base := fullAtLargest()
-	judge := func(name string, d time.Duration) {
+	judge := func(name string, d time.Duration, m *Terminal) {
+		limit := 250 * time.Millisecond
+		if !m.Usable() {
+			limit = giveUpTime
+			name += " (ends at the bound of work)"
+		}
 		t.Logf("%-40s %v", name, d)
-		if gate && d > 250*time.Millisecond {
-			t.Errorf("%s took %v, past 250 ms", name, d)
+		if gate && d > limit {
+			t.Errorf("%s took %v, past %v", name, d, limit)
 		}
 	}
 	for _, c := range worstCases() {
@@ -284,14 +291,14 @@ func TestTheWorstChunksAreBounded(t *testing.T) {
 		m.Write([]byte(c.setup))
 		start := time.Now()
 		m.Write([]byte(c.chunk))
-		judge(c.name, time.Since(start))
+		judge(c.name, time.Since(start), m)
 		checkInvariants(t, m)
 	}
 	m := base.clone()
 	for _, sz := range [][2]int{{250, 500}, {500, 500}, {2, 500}, {500, 2}, {500, 500}} {
 		start := time.Now()
 		m.Resize(sz[0], sz[1])
-		judge(fmt.Sprintf("resize to %d x %d", sz[0], sz[1]), time.Since(start))
+		judge(fmt.Sprintf("resize to %d x %d", sz[0], sz[1]), time.Since(start), m)
 		checkInvariants(t, m)
 	}
 }

@@ -200,7 +200,11 @@ func TestTheLimitsAsALateWindowShowsThem(t *testing.T) {
 	var counts []string
 	for i, lim := range limits {
 		counts = append(counts, fmt.Sprintf("%5d %s", met[i], lim.words))
-		if met[i] == 0 {
+		// The generated cases that reach some limits are past the first 200:
+		// a short run judges the cuts it has, and says what it did not reach.
+		if met[i] == 0 && testing.Short() {
+			t.Logf("no case of a short run reaches: %s", lim.words)
+		} else if met[i] == 0 {
 			fails = append(fails, "no case reaches: "+lim.words)
 		}
 	}

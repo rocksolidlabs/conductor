@@ -229,8 +229,9 @@ func BenchmarkCapture(b *testing.B) {
 	}
 }
 
-// TestCaptureIsFastEnough is the gate: 2 ms at the largest, under
-// XTERM_PERF_GATE=1; reported otherwise.
+// TestCaptureIsFastEnough is the gate: 2 ms at the largest, and 10 ms where
+// every cell of the screen holds a combining mark (a map lookup a cell, as
+// xterm keeps them), under XTERM_PERF_GATE=1; reported otherwise.
 func TestCaptureIsFastEnough(t *testing.T) {
 	if testing.Short() || raceOn {
 		t.Skip("timing means nothing here")
@@ -245,8 +246,12 @@ func TestCaptureIsFastEnough(t *testing.T) {
 			best = min(best, time.Since(start))
 		}
 		t.Logf("capture, %s, %d rows of history at 500 x 500: %v", kind, count, best)
-		if os.Getenv("XTERM_PERF_GATE") == "1" && best > 2*time.Millisecond {
-			t.Errorf("capture, %s: %v, past the 2 ms gate", kind, best)
+		gate := 2 * time.Millisecond
+		if kind == "combining" {
+			gate = 10 * time.Millisecond
+		}
+		if os.Getenv("XTERM_PERF_GATE") == "1" && best > gate {
+			t.Errorf("capture, %s: %v, past the %v gate", kind, best, gate)
 		}
 	}
 }
