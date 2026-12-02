@@ -97,6 +97,9 @@ test('a Codex session runs as a chat: its box says what a / may do, a message is
       await expect(guest.locator('[data-chat-box] textarea')).toHaveCount(0)
       await expect(guest.locator('[data-chat-send]')).toHaveCount(0)
       await expect(turnWith(g, 'stub chat: hello codex')).toBeVisible()
+      // The people's chat beside it offers nothing for the agent either: its line could not reach the chat.
+      await expect(g.locator('[data-chat][data-chat-scope="session"] textarea').first()).toBeVisible()
+      await expect(g.locator('[data-chat-to-agent]')).toHaveCount(0)
     } finally {
       await ctx.close()
     }

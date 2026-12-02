@@ -77,3 +77,32 @@ func TestNoMessageOverTheSocket(t *testing.T) {
 		t.Fatalf("%d writes", n)
 	}
 }
+
+// A post for the agent from a window whose lines cannot reach the chat: the
+// post is kept in the people's chat, and its send to the agent is refused
+// to its sender in the product's own sentence, naming the kept message,
+// nothing written to the chat.
+func TestAPostForTheAgentFromAWindowThatCannotMessageIsToldWhy(t *testing.T) {
+	e := providerEnv(t, nil, newTurningIdentity())
+	id, f := operatorOnlyChat(t, e)
+	_, control, err := e.srv.links.Create(id, session.RoleControl, "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := dialViewer(t, e, id, control)
+	helloChat(link, ^uint64(0))
+	link.until("a control link's welcome", controlOf(proto.CtlWelcome), nil)
+	link.until("ready", controlOf(proto.CtlReady), nil)
+	link.send(proto.MustControl(proto.ChatPost{T: proto.CtlChat, Text: "Reply with the single word pelicane.", Nonce: "n1", To: proto.ChatToAgent}))
+	kept := link.until("the post kept", func(c chatFrame) bool { return c.m["t"] == proto.CtlChat && c.m["nonce"] == "n1" }, nil)
+	ref, _ := kept.m["id"].(string)
+	if ref == "" {
+		t.Fatalf("the kept post %v", kept.m)
+	}
+	if c := link.until("the refusal", func(c chatFrame) bool { return c.names(ref) }, nil); c.m["code"] != proto.ErrCodeNotSent || c.m["message"] != session.OperatorOnlyLine {
+		t.Fatalf("the send's refusal: %v", c.m)
+	}
+	if n := sessiontest.Count(f.Calls(), "send"); n != 0 {
+		t.Fatalf("%d writes", n)
+	}
+}

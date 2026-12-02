@@ -153,9 +153,12 @@ export function mergeMessage(list: readonly ChatMessage[], m: ChatMessage): Chat
   return out
 }
 
-/** Whether a message can be typed into the agent from here: a controller, on a session still running. */
-export function canSendToAgent(role: Role, ended: boolean): boolean {
-  return role === 'control' && !ended
+/**
+ * Whether a message can be typed into the agent from here: a controller, on a session still running, whose lines reach its chat
+ * (`noMessage`, the server's word that they cannot, the fact the chat's own box follows).
+ */
+export function canSendToAgent(role: Role, ended: boolean, noMessage = false): boolean {
+  return role === 'control' && !ended && !noMessage
 }
 
 /** A message's own id for the optimistic row, echoed back by the owner. */

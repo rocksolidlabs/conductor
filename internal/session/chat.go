@@ -652,6 +652,10 @@ func ChatErrorFrame(err error, requestID string) []byte {
 	case errors.Is(err, ErrTrustQuestion), errors.Is(err, ErrQuestion), errors.Is(err, ErrNotAtPrompt):
 		code = proto.ErrCodeNotSent
 		msg, _ = NotSentWords(err)
+	case errors.Is(err, ErrOperatorOnly):
+		// A chat that takes the operator's own lines alone: the sender is
+		// told who can message it.
+		code, msg = proto.ErrCodeNotSent, OperatorOnlyLine
 	case errors.Is(err, ErrLineStranded):
 		msg = strandedWords(err)
 	case errors.Is(err, ErrChatRateLimited):

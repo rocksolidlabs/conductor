@@ -17,6 +17,8 @@ const props = withDefaults(
     offline?: boolean
     viewers?: ViewerInfo[]
     note?: string
+    /** The server's word that this connection's lines cannot reach the session's chat: nothing is offered for the agent. */
+    noMessage?: boolean
     scope?: 'session' | 'run'
     phone?: boolean
     bare?: boolean
@@ -34,6 +36,7 @@ const props = withDefaults(
     offline: false,
     viewers: () => [],
     note: '',
+    noMessage: false,
     scope: 'session',
     phone: false,
     bare: false,
@@ -45,7 +48,7 @@ const props = withDefaults(
 /** `to` is '' for the chat alone, `agent` for the session's agent, else a run member's name; `answer` is a question's choice. */
 const emit = defineEmits<{ send: [text: string, to: string]; sendToAgent: [ref: string]; sendTo: [ref: string, to: string]; retry: [nonce: string]; answer: [m: ChatMessage, index: number] }>()
 
-const agentOk = computed(() => canSendToAgent(props.role, props.ended))
+const agentOk = computed(() => canSendToAgent(props.role, props.ended, props.noMessage))
 const here = computed(() => props.viewers.length)
 const words = computed(() => (props.scope === 'run' ? `everyone on this run's link sees it` : props.role === 'control' && !props.note ? 'everyone on this session sees the chat' : 'everyone on this link sees it'))
 const empty = computed(() => props.thread.messages.every((m) => m.kind === 'system') && !props.thread.pending.length)

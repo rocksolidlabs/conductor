@@ -1068,7 +1068,8 @@ a flag, or its session's start holds one beside its one `--session-id`.
 - **Links.** A view link and a control link see the chat on the join page; a
   control link may write and press Stop (on a Codex chat it is told, in the
   box's place, that only the person who runs the server, signed in to it
-  directly, can message it); no link answers a permission question
+  directly, can message it, and People offers it no To agent; a message for
+  the agent from such a window is refused in those words); no link answers a permission question
   or moves a session. The Share dialog says, for a chat: "People with this link
   can read the whole chat, including what its tools read and printed."
 - **People.** The people's chat and who is here are one rail item, **People**

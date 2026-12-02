@@ -21,6 +21,7 @@ import type { FileHeader, SessionWay, TranscriptEntry } from '~/utils/protocol'
 import type { SessionConnection } from '~/composables/useSessionConnection'
 import { ENDS_TERMINAL_WORK, firstReplyOf, refusalStands, switchState, type Refusal, type RefusalBasis, type SwitchFacts } from '~/utils/switchState'
 import { joinTop } from '~/utils/changes'
+import { canSendToAgent } from '~/utils/chat'
 import { ApiError } from '~/composables/useApi'
 import { READ_SAID, stripRunOf } from '~/utils/memberStrip'
 import type { TabsState } from '~/utils/editorTabs'
@@ -147,6 +148,8 @@ function showChat() {
 }
 const viaChat = (post: ChatPost) => terminal.value?.chat(post) ?? false
 const viaChatSend = (send: ChatSend) => terminal.value?.chatSend(send) ?? false
+/** The server's word that this connection's lines cannot reach the session's chat: People offers nothing for the agent then. */
+const chatNoMessage = computed(() => unref(terminal.value?.connection?.noMessage) === true)
 // A member's connection carries its run's chat too (scope run): it feeds the run's thread, so its count is right everywhere.
 const runKey = computed(() => (current.value?.crew?.runId ? `run:${current.value.crew.runId}` : ''))
 const runChat = useChat(runKey)
@@ -1106,7 +1109,7 @@ palette.registerPage(() => {
       />
       <UAlert v-else-if="error" color="error" variant="subtle" icon="i-lucide-triangle-alert" :title="error" class="m-4" />
       <div v-else-if="ready && session" class="flex flex-1 min-h-0">
-        <EditorColumn ref="columnRef" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" commenting :can-ask="!ended" :cwd="current?.cwd" :raw-url="rawUrl" :host-away="hostAway" :bar-text="attention.message || agentLabel" :shell-folder="current?.cwd" class="p-3" @comment="onComment" @shell-shown="showShell">
+        <EditorColumn ref="columnRef" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" commenting :can-ask="canSendToAgent('control', ended, chatNoMessage)" :cwd="current?.cwd" :raw-url="rawUrl" :host-away="hostAway" :bar-text="attention.message || agentLabel" :shell-folder="current?.cwd" class="p-3" @comment="onComment" @shell-shown="showShell">
           <template v-if="shellOffered" #shell>
             <ShellPane ref="shellPane" :key="id" :session-id="id" @unavailable="shellRefused = id" />
           </template>
@@ -1186,6 +1189,7 @@ palette.registerPage(() => {
             :chat="chat.thread.value"
             :chat-unread="chatUnread"
             :chat-offline="chatOffline"
+            :chat-no-message="chatNoMessage"
             :ended="ended"
             @new-link="share = true"
             @revoke="revoke"
@@ -1220,5 +1224,5 @@ palette.registerPage(() => {
       />
     </template>
   </USlideover>
-  <ChatSheet v-model:open="chatSheet" title="People" :thread="chat.thread.value" role="control" :ended="ended" :offline="chatOffline" :viewers="viewers" @send="chatSend" @send-to-agent="chatSendToAgent" @retry="chatRetry" @answer="chatAnswer" />
+  <ChatSheet v-model:open="chatSheet" title="People" :thread="chat.thread.value" role="control" :ended="ended" :no-message="chatNoMessage" :offline="chatOffline" :viewers="viewers" @send="chatSend" @send-to-agent="chatSendToAgent" @retry="chatRetry" @answer="chatAnswer" />
 </template>

@@ -190,3 +190,28 @@ describe("the agent's box", () => {
     expect(src).not.toContain('use the Terminal')
   })
 })
+
+describe('To agent', () => {
+  // The People panel's To agent, a message's own send to the agent and the editor's Ask the agent follow the fact the chat's box
+  // follows (the server's noMessage): a window whose lines cannot reach the chat is offered none of them.
+  it("follows the server's word that this window's lines cannot reach the chat", () => {
+    const panel = readFileSync(new URL('./ChatPanel.vue', import.meta.url), 'utf8')
+    const sheet = readFileSync(new URL('./ChatSheet.vue', import.meta.url), 'utf8')
+    const inspector = readFileSync(new URL('./SessionInspector.vue', import.meta.url), 'utf8')
+    const session = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+    const join = readFileSync(new URL('../pages/join/[token].vue', import.meta.url), 'utf8')
+    expect(panel).toContain('const agentOk = computed(() => canSendToAgent(props.role, props.ended, props.noMessage))')
+    expect(panel).toContain(':can-send-to-agent="agentOk"')
+    expect(panel).toContain('<ChatComposer :can-send-to-agent="agentOk"')
+    expect(sheet.match(/:no-message="noMessage"/g)).toHaveLength(2)
+    expect(inspector).toContain(':no-message="chatNoMessage"')
+    expect(session).toContain('const chatNoMessage = computed(() => unref(terminal.value?.connection?.noMessage) === true)')
+    expect(session).toContain(':chat-no-message="chatNoMessage"')
+    expect(session).toMatch(/<ChatSheet [^>]*:no-message="chatNoMessage"/)
+    expect(session).toContain(`:can-ask="canSendToAgent('control', ended, chatNoMessage)"`)
+    expect(join).toContain('const chatNoMessage = computed(() => unref(terminal.value?.connection?.noMessage) === true)')
+    expect(join).toMatch(/<ChatPanel [^>]*:no-message="chatNoMessage"/)
+    expect(join).toMatch(/<ChatSheet [^>]*:no-message="chatNoMessage"/)
+    expect(join).toContain(':can-ask="canSendToAgent(info.role, ended, chatNoMessage)"')
+  })
+})
