@@ -683,6 +683,12 @@ type Local struct {
 	// notedStarts what it starts with; hasNoted says one is noted, read
 	// without the lock by the events that may let it be made (tryNoted).
 	moveDone chan struct{}
+	// adopting holds the session for a crew formed around it
+	// (ReserveAdoption): taken only where no move has begun, and while it
+	// stands no move begins; backAfter is a chat's own way back to its
+	// terminal that came meanwhile, made as the hold is let go. Under mu.
+	adopting  bool
+	backAfter *chatBack
 	// moveCancel ends what the move under way waits on (a Stop's), and
 	// movedWith is what the last move to the chat moved with: the way a
 	// chat goes back to its terminal by itself (a signed-out agent,

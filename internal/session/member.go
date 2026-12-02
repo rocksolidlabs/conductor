@@ -108,7 +108,7 @@ func (s *Local) moveMember(m MoveStarts, fresh bool) error {
 	switch {
 	case s.info.Status.Ended():
 		refused = ErrSessionEnded
-	case s.moveDone != nil:
+	case s.moveDone != nil, s.adopting:
 		refused = ErrMoving
 	case s.info.Crew == nil || s.info.Kind != KindServer || s.opts.MemberWay != WayProtocol || s.opts.MemberResumes == fresh || s.way.Load() != nil:
 		refused = moveRefused(CannotMoveWords)

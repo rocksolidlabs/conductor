@@ -140,6 +140,11 @@ type Server struct {
 	// moveSeam, a test's, runs in a move once the old process is proven
 	// gone, before the new one starts (session.MoveStarts.AfterOldExit).
 	moveSeam func(id string)
+	// selfCrewBodySeam and adoptSeam, a test's, run in a crew formed
+	// around a session (handleSelfCrew): as its body is about to be read,
+	// and once the session is held for it (session.ReserveAdoption).
+	selfCrewBodySeam func(id string)
+	adoptSeam        func(id string)
 	// hookDropped holds, by session, that a chat has noted the hook reports
 	// it dropped (dropForChat): once.
 	hookDropped sync.Map
