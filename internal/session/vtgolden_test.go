@@ -18,15 +18,19 @@ var updateNotAsking = flag.Bool("update-not-asking", false, "rewrite testdata/no
 
 // stampOf is a time a frame carries (a roster's since, an entry's at), and
 // minted is a chat line's id: the parts of a frame that are the clock's and
-// the random source's, not the session's.
+// the random source's, not the session's. editorOffer is a welcome's offer
+// of Neovim, made only where Neovim is installed: the machine's, not the
+// session's either, so a run on a machine without it reads the same.
 var (
-	stampOf = regexp.MustCompile(`"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z"`)
-	minted  = regexp.MustCompile(`"id":"[0-9a-f]{16}"`)
+	stampOf     = regexp.MustCompile(`"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z"`)
+	minted      = regexp.MustCompile(`"id":"[0-9a-f]{16}"`)
+	editorOffer = regexp.MustCompile(`"nvim":true,|"nvimSettled":true,`)
 )
 
 // goldenFrames writes each frame of sink as a line: its type, and its
 // payload as Go quotes it, a time in it as the word "stamp" and a chat
-// line's id as "minted", the session's folder as "the folder".
+// line's id as "minted", the session's folder as "the folder", and a
+// welcome's offer of Neovim left out.
 func goldenFrames(sink *chanSink, cwd string) string {
 	var b strings.Builder
 	for i := range sink.count() {
@@ -39,6 +43,7 @@ func goldenFrames(sink *chanSink, cwd string) string {
 		if f.Type == proto.TypeControl {
 			payload = stampOf.ReplaceAll(payload, []byte(`"stamp"`))
 			payload = minted.ReplaceAll(payload, []byte(`"id":"minted"`))
+			payload = editorOffer.ReplaceAll(payload, nil)
 			payload = bytes.ReplaceAll(payload, []byte(`"cwd":"`+cwd+`"`), []byte(`"cwd":"the folder"`))
 		}
 		fmt.Fprintf(&b, "%d %q\n", f.Type, payload)
