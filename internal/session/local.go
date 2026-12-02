@@ -713,8 +713,9 @@ type Local struct {
 	notedStarts MoveStarts
 	hasNoted    atomic.Bool
 	// moveNote is the note of the move under way when a noted move began it
-	// (tryNoted), put back if the gate's look before the stop refuses it
-	// (threadgate.go); nil for any other move. Under mu.
+	// (tryNoted), put back as the move ends if the gate's look before the
+	// stop refused it (finishMove, threadgate.go); nil for any other move.
+	// Under mu.
 	moveNote *keptNote
 	// threadPrefix is the part of an id the last window title read names
 	// (nil for none), kept apart from mu: the pump sets it, the gate reads
@@ -3380,11 +3381,10 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 		welcome.NoMessage = s.refusesAsNotOwnLocked(chat, sub, false)
 	}
 	// A move noted during a turn (move.go): another window or a reload
-	// shows it too.
-	welcome.Noted = s.noted
-	// A move under way: another window or a reload sends no size or keys
-	// until its end, as the window that pressed it does.
-	welcome.Moving = s.moveDone != nil
+	// shows it too. A move under way: another window or a reload sends no
+	// size or keys until its end, as the window that pressed it does.
+	// Never both (moveStandingLocked).
+	welcome.Noted, welcome.Moving = s.moveStandingLocked()
 	sub.send(proto.MustControl(welcome))
 	if !sub.quiet && chat == nil {
 		snap := s.ring.Snapshot()

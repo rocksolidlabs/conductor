@@ -182,7 +182,6 @@ func (s *Local) SwapWay(to string, m MoveStarts) (MoveState, error) {
 		s.broadcastWayLocked()
 		return MoveState{Way: from, Noted: to, Why: why}, nil
 	}
-	s.clearNotedLocked()
 	s.beginMoveLocked()
 	go s.move(from, to, m, "")
 	return MoveState{Way: from, Moving: true}, nil
@@ -327,24 +326,43 @@ func (s *Local) clearNotedLocked() {
 
 // beginMoveLocked marks the session moving and tells every viewer so
 // (Way.Moving), whatever began the move: a press, a noted move made at
-// last, a crew member's move, a chat going back by itself. Until the way
-// message at the move's end, a window sends the session no size and no
-// keys. The caller holds s.mu.
+// last, a crew member's move, a chat going back by itself. The noted move
+// goes as the move begins: a noted move is never beside one under way, and
+// only the move's end puts a note back (finishMove). Until the way message
+// at the move's end, a window sends the session no size and no keys. The
+// caller holds s.mu.
 func (s *Local) beginMoveLocked() {
+	s.clearNotedLocked()
 	s.moveDone = make(chan struct{})
 	s.moveNote = nil
 	s.broadcastWayLocked()
+}
+
+// moveStandingLocked is what the welcome and every way message say of the
+// moves: the noted move and whether one is under way, never both
+// (docs/protocol.md). No path makes both hold (beginMoveLocked clears the
+// note, finishMove puts one back as it marks the move over); were both
+// ever to, the move under way is said alone, and the fault logged. The
+// caller holds s.mu.
+func (s *Local) moveStandingLocked() (noted string, moving bool) {
+	noted, moving = s.noted, s.moveDone != nil
+	if moving && noted != "" {
+		s.log.Error("a noted move beside a move under way; the move under way is told", "noted", noted)
+		noted = ""
+	}
+	return noted, moving
 }
 
 // wayFrameLocked is the way message as the session stands, expands its
 // word to the operator's own chat connection (Way.Expands). The caller
 // holds s.mu.
 func (s *Local) wayFrameLocked(why string, expands, noMessage bool) []byte {
-	m := proto.Way{Way: s.wayLocked(), Noted: s.noted, Expands: expands, NoMessage: noMessage, Moving: s.moveDone != nil}
+	noted, moving := s.moveStandingLocked()
+	m := proto.Way{Way: s.wayLocked(), Noted: noted, Expands: expands, NoMessage: noMessage, Moving: moving}
 	if p := s.way.Load(); p != nil {
 		m.Protocol = p.name
 	}
-	if s.noted != "" {
+	if noted != "" {
 		why = s.notedWhy
 	}
 	m.Why = cutAt(CleanMessage(why), proto.MaxWayWhy)
@@ -431,7 +449,6 @@ func (s *Local) tryNoted() {
 	}
 	from, to, m := s.wayLocked(), s.noted, s.notedStarts
 	note := &keptNote{to: to, why: s.notedWhy, m: m}
-	s.clearNotedLocked()
 	s.beginMoveLocked()
 	// Put back if the gate refuses the move before the terminal's stop
 	// (keepNoteLocked).
@@ -458,16 +475,12 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 	}
 	s.mu.Unlock()
 	why := cause
-	// retry: the gate refused a noted move before the terminal's stop and
-	// its note was put back; it is tried again once the move has unwound,
-	// whatever the title said meanwhile.
-	retry := false
+	// refused: the gate's words when it refused the move before the
+	// terminal's stop; a noted move's note is put back as the move ends.
+	refused := ""
 	defer func() {
 		cancel()
-		s.finishMove(why)
-		if retry {
-			s.tryNoted()
-		}
+		s.finishMove(why, refused)
 	}()
 	stopped := func() bool {
 		s.mu.Lock()
@@ -483,11 +496,8 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 	var gate *gateRefusal
 	if errors.As(err, &gate) {
 		// The gate's look before the stop refused it: the terminal is as it
-		// was, and a noted move keeps its note.
-		s.mu.Lock()
-		retry = s.keepNoteLocked(gate.words)
-		s.mu.Unlock()
-		why = gate.words
+		// was, and a noted move keeps its note (finishMove).
+		why, refused = gate.words, gate.words
 		if hook := s.afterGateRefused.Load(); hook != nil {
 			(*hook)()
 		}
@@ -571,9 +581,15 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 // ended it), before what waits for the move's end is let go. why is the
 // way message's sentence for a session still running (a move that went
 // back, the gate's refusal), kept for the member's move (lastMoveWhy).
-func (s *Local) finishMove(why string) {
+// refused, when set, is the gate's words for a move it refused before the
+// terminal's stop: a noted move's note is put back in the same hold that
+// marks the move over (keepNoteLocked), so that no welcome and no way
+// message says it beside moving, and the move is tried again once it has
+// unwound, whatever the title said meanwhile.
+func (s *Local) finishMove(why, refused string) {
 	s.mu.Lock()
 	done := s.moveDone
+	retry := refused != "" && s.keepNoteLocked(refused)
 	s.moveDone, s.moveCancel, s.moveNote = nil, nil, nil
 	if s.info.Status.Ended() {
 		// The session's end says why (its activity and transcript).
@@ -593,6 +609,9 @@ func (s *Local) finishMove(why string) {
 		p.wake()
 	}
 	s.notifyChange()
+	if retry {
+		s.tryNoted()
+	}
 }
 
 // MoveEndWords is the words of a move neither way of which started, which

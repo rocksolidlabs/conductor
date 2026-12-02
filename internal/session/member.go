@@ -125,7 +125,6 @@ func (s *Local) moveMember(m MoveStarts, fresh bool) error {
 		s.mu.Unlock()
 		return refused
 	}
-	s.clearNotedLocked()
 	s.beginMoveLocked()
 	s.lastMoveWhy = ""
 	done := s.moveDone
@@ -165,7 +164,7 @@ func (s *Local) moveFresh(m MoveStarts) {
 	why := ""
 	defer func() {
 		cancel()
-		s.finishMove(why)
+		s.finishMove(why, "")
 	}()
 	stopped := func() bool {
 		s.mu.Lock()

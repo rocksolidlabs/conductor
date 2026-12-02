@@ -147,7 +147,9 @@ func (s *Local) threadRefusalLocked() string {
 // keepNoteLocked puts back the note of a noted move the gate refused before
 // the terminal's stop, why its words, and reports whether it did: the move
 // is tried again once it has unwound. A move no note began, or one of a
-// session ended or being stopped, keeps none. The caller holds s.mu.
+// session ended or being stopped, keeps none. The caller holds s.mu, in the
+// hold that marks the move over (finishMove): the note is never beside a
+// move under way.
 func (s *Local) keepNoteLocked(words string) bool {
 	n := s.moveNote
 	s.moveNote = nil

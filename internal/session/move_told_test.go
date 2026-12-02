@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
@@ -73,7 +74,10 @@ func TestEveryMoveIsToldAsItBegins(t *testing.T) {
 	}
 }
 
-// A way message never says a move under way beside a noted one.
+// Neither a way message nor a welcome ever says a move under way beside a
+// noted one: the wire refuses such a way message, and where the session
+// builds either, a state that holds both (forced here, as no path makes
+// it) is told as the move under way alone.
 func TestAWayMessageIsNeverMovingAndNoted(t *testing.T) {
 	if _, err := proto.EncodeWay(proto.Way{Way: proto.WayTerminal, Noted: proto.WayProtocol, Moving: true}); err == nil {
 		t.Fatal("moving beside noted was encoded")
@@ -81,4 +85,84 @@ func TestAWayMessageIsNeverMovingAndNoted(t *testing.T) {
 	if _, err := proto.EncodeWay(proto.Way{Way: proto.WayTerminal, Moving: true}); err != nil {
 		t.Fatal(err)
 	}
+	s := launched(t, Info{})
+	s.mu.Lock()
+	s.moveDone, s.noted, s.notedWhy = make(chan struct{}), WayProtocol, MovesToChatWords
+	way := s.wayFrameLocked("", false, false)
+	s.mu.Unlock()
+	_, sink := attachAs(t, s, AttachOptions{Role: RoleControl, Name: "Ada", Owner: true, ViewerSocket: true})
+	welcome := welcomeOf(t, sink)
+	s.mu.Lock()
+	s.moveDone, s.noted, s.notedWhy = nil, "", ""
+	s.mu.Unlock()
+	if !bytes.Contains(welcome, []byte(`"moving":true`)) || bytes.Contains(welcome, []byte(`"noted"`)) {
+		t.Fatalf("the welcome: %s", welcome)
+	}
+	m := decodeControl(t, way)
+	if m["t"] != proto.CtlWay || m["moving"] != true || m["noted"] != nil || m["why"] != nil {
+		t.Fatalf("the way message: %v", m)
+	}
+}
+
+// A noted move the gate refuses at its last look, before the terminal's
+// stop, has its note put back as the move is marked over, in one hold: a
+// window that attaches while the move unwinds (held at the seam after the
+// refusal) is welcomed moving and not noted, and is then told the note,
+// moving no more; no way message either window is sent says both.
+func TestANotedMoveRefusedAtItsLastLookIsNeverToldMovingAndNoted(t *testing.T) {
+	s, p := gatedMovable(t)
+	m, f, ts := gateStarts(t)
+	out(p, threadTitle(convA))
+	sub, sink := attachAs(t, s, AttachOptions{Role: RoleControl, Name: "Ada", Owner: true, ViewerSocket: true})
+	s.SetAttention(AttentionWorking, "", SourceAPI)
+	if st, err := s.SwapWay(WayProtocol, m); err != nil || st.Noted != WayProtocol {
+		t.Fatalf("the press during the turn: %+v %v", st, err)
+	}
+	var looks atomic.Int32
+	look := func() {
+		if looks.Add(1) == 1 {
+			out(p, otherProgram)
+		}
+	}
+	s.beforeGateLook.Store(&look)
+	var late *Subscription
+	lateSink := newChanSink(false)
+	var lateErr error
+	refused := make(chan struct{})
+	after := func() {
+		defer close(refused)
+		late, lateErr = s.AttachWith(AttachOptions{Role: RoleControl, Name: "Bo", Owner: true, ViewerSocket: true}, lateSink)
+	}
+	s.afterGateRefused.Store(&after)
+	s.SetAttention(AttentionDone, "the turn's end", SourceAPI)
+	gateWait(t, refused, "the gate's refusal before the stop")
+	s.afterGateRefused.Store(nil)
+	if lateErr != nil {
+		t.Fatal(lateErr)
+	}
+	t.Cleanup(func() { s.Detach(late) })
+	settled(t, s)
+	if to, why := s.Noted(); to != WayProtocol || why != CannotTellWords {
+		t.Fatalf("after the refusal: noted %q %q", to, why)
+	}
+	if w := welcomeOf(t, lateSink); !bytes.Contains(w, []byte(`"moving":true`)) || bytes.Contains(w, []byte(`"noted"`)) {
+		t.Fatalf("a window welcomed while the move unwound: %s", w)
+	}
+	drainedOf(t, sub)
+	drainedOf(t, late)
+	for name, k := range map[string]*chanSink{"the window attached before": sink, "the window attached during the unwinding": lateSink} {
+		ways := wayMessages(k)
+		for _, w := range ways {
+			if w["moving"] != nil && w["noted"] != nil {
+				t.Fatalf("%s was told moving beside noted: %v", name, w)
+			}
+		}
+		if len(ways) == 0 {
+			t.Fatalf("%s was told no way message", name)
+		}
+		if end := ways[len(ways)-1]; end["noted"] != proto.WayProtocol || end["moving"] != nil || end["why"] != CannotTellWords {
+			t.Fatalf("%s was told last: %v", name, end)
+		}
+	}
+	untouched(t, s, p, f, ts)
 }

@@ -864,7 +864,6 @@ func (s *Local) goBackLocked(b chatBack, out *applied) bool {
 		s.closePermissionLocked(b.p, b.p.perms[0], PermissionWithdrawn, b.why, nil, out)
 	}
 	out.replies = nil
-	s.clearNotedLocked()
 	s.beginMoveLocked()
 	return true
 }
