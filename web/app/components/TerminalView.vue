@@ -690,8 +690,9 @@ function handleControl(msg: ControlMessage) {
         const way = msg.way
         // Back in the terminal: the new process starts at the size the session had before the chat, which refused every resize
         // meanwhile; this window's fit is asked again, as its connect asks it (the owner takes it from the window that sizes the
-        // session, or from one of the owner's own when none does), once the terminal has begun again.
-        stream.way(sessionSize.value.cols, sessionSize.value.rows, () => {
+        // session, or from one of the owner's own when none does), once the terminal has begun again. The begin reads the
+        // session's size as it runs, after the resizes written before it have set it.
+        stream.way(() => sessionSize.value, () => {
           if (way !== 'terminal' || !mayFit() || stream.owe('fit')) return
           const { cols, rows } = measure(true)
           if (cols) conn.resize(cols, rows)

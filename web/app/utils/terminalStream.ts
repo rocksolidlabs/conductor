@@ -132,7 +132,7 @@ export class TerminalStream {
     this.welcomeGen++
     this.mark = { replaying: true, ended: endedAtWelcome, owed: null }
     this.last = { state: replay === 'state', ready: false }
-    this.begin(w.cols, w.rows)
+    this.begin(() => w)
   }
 
   /** `ready`: a barrier that ends the welcome's replay, marks the session ended if the welcome said so, and makes the fit it owes. */
@@ -149,9 +149,12 @@ export class TerminalStream {
     })
   }
 
-  /** A move back to the terminal (the `way` message): a begin at the last size known, `then` after it. */
-  way(cols: number, rows: number, then?: () => void): void {
-    this.begin(cols, rows, then)
+  /**
+   * A move between the terminal and the chat (the `way` message): a begin at the session's size as `size` reads it when the begin
+   * runs (after the resizes written before it), `then` after it.
+   */
+  way(size: () => { cols: number; rows: number }, then?: () => void): void {
+    this.begin(size, then)
   }
 
   /**
@@ -170,9 +173,10 @@ export class TerminalStream {
     return this.mark?.owed ?? null
   }
 
-  /** CAN as a byte, then the terminal begun again at cols × rows: fenced. */
-  begin(cols: number, rows: number, then?: () => void): void {
+  /** CAN as a byte, then the terminal begun again at the size `size` reads as it runs: fenced. */
+  begin(size: () => { cols: number; rows: number }, then?: () => void): void {
     this.write(new Uint8Array([BEGIN_BYTE]), (term) => {
+      const { cols, rows } = size()
       beginTerminal(term, cols, rows)
       this.hooks.begun?.(term.cols, term.rows)
       then?.()
