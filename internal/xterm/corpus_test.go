@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rocksolidlabs/conductor/internal/proto"
 )
 
 // The corpora of leg 0's three tests (the report's spike). A case is steps,
@@ -39,7 +41,7 @@ type corpusCase struct {
 type cut struct {
 	At      int      `json:"at"`
 	Why     string   `json:"why"`
-	State   []string `json:"state"` // base64, frames of at most 16 KiB as SCROLLBACK carries them
+	State   []string `json:"state"` // base64, in the frames the session sends (frames)
 	Bytes   int      `json:"bytes"`
 	Nanos   int64    `json:"nanos"`
 	Inexact []string `json:"inexact"`
@@ -207,11 +209,12 @@ func apply(t *Terminal, s step) {
 	t.Write(s.W)
 }
 
-// frames cuts the state into SCROLLBACK frames of at most 16 KiB.
+// frames cuts the state into the SCROLLBACK frames the session sends it in
+// (internal/session's writeReplay): FrameEnd at proto.MaxOutput.
 func frames(b []byte) []string {
 	var out []string
 	for len(b) > 0 {
-		n := min(len(b), 16<<10)
+		n := FrameEnd(b, proto.MaxOutput)
 		out = append(out, base64.StdEncoding.EncodeToString(b[:n]))
 		b = b[n:]
 	}

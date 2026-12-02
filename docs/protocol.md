@@ -83,8 +83,9 @@ of it), as they always did. To a `hello` that asked for a `state` whose
 window that watched from the start holds it (the lines that scrolled away,
 up to the `lines` asked, with their colours and styles; the screen; the
 cursor; every mode that changes how later bytes are drawn), written as
-bytes for a fresh xterm.js of the welcome's `cols` × `rows`; live output
-follows after `ready`, each byte once. A window that opens late is sent
+bytes for a fresh xterm.js of the welcome's `cols` × `rows`, each frame
+ending on a whole character (a client writes each frame to its terminal as
+it comes); live output follows after `ready`, each byte once. A window that opens late is sent
 more than before when a session's history is long: a state of up to 4 MiB
 where the raw replay was 256 KiB. A client begins its terminal again at
 every `welcome`, whatever follows.

@@ -201,9 +201,10 @@ func (s *Subscription) mayReplay(r *replay) bool {
 
 // writeReplay is the first phase of the subscription's writer (run): the
 // welcome, then the state, as SCROLLBACK frames of at most proto.MaxOutput
-// bytes; true when the whole was written, and run goes on to the queue (the
-// ready first). What the replay holds is given back as it returns, before
-// run closes the sink.
+// bytes, each ending on a whole character (xterm.FrameEnd: the page writes
+// each frame to its terminal as it comes); true when the whole was written,
+// and run goes on to the queue (the ready first). What the replay holds is
+// given back as it returns, before run closes the sink.
 func (s *Subscription) writeReplay() bool {
 	r := s.replay
 	if r == nil {
@@ -232,7 +233,7 @@ func (s *Subscription) writeReplay() bool {
 		if !s.mayReplay(r) {
 			return false
 		}
-		n := min(len(b), proto.MaxOutput)
+		n := xterm.FrameEnd(b, proto.MaxOutput)
 		if err := s.sink.WriteFrame(proto.Encode(proto.TypeScrollback, b[:n])); err != nil {
 			s.closeWith(err)
 			return false

@@ -477,8 +477,9 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
         results.push({ case: c.name, cut: 'the whole stream, the model at the end', port: firstDiff(c.final, r.end.a), writer: '', promise: '', inexact: [], stateBytes: 0, writeMs: 0, feedMs: 0, judgeCut: false, judgeEnd: false, over: c.finalOver ?? [] })
       }
     }
-    // The goldens keep the fixture small: the handler corpora, the widths at the edge, the first 300 generated cases.
-    if (c.name.startsWith('generated ') ? Number(c.name.slice(10)) < 300 : !/^(prompt box|resize in the middle)/.test(c.name)) goldens.push(golden)
+    // The goldens keep the fixture small: the handler corpora but the characters at a frame's edge (16 KiB states, for the
+    // frames), the widths at the edge, the first 300 generated cases.
+    if (c.name.startsWith('generated ') ? Number(c.name.slice(10)) < 300 : !/^(prompt box|resize in the middle|a character at a frame's edge)/.test(c.name)) goldens.push(golden)
   }
   for (const r of results) {
     // A written state asks nothing: while a late window reads it, it sends nothing back to the program. But for one thing, counted

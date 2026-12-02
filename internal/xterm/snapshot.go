@@ -1,6 +1,9 @@
 package xterm
 
-import "slices"
+import (
+	"slices"
+	"unicode/utf8"
+)
 
 // Not a port: what the model gives out. A Snapshot is the terminal's state
 // at one moment, which nothing changes after: it shares the lines' storage
@@ -33,6 +36,24 @@ type SerializeResult struct {
 	Omitted int
 	// Inexact names what the bytes do not bring a fresh xterm.js to exactly.
 	Inexact []string
+}
+
+// FrameEnd is where the first frame of a written state b ends when b is sent
+// in frames of at most max bytes (at least utf8.UTFMax): at max, or before
+// the character max would cut, so that each frame ends on a whole character.
+// xterm.js 6.0.0 drops a character whose bytes two writes split after a
+// continuation byte with no bits of its own (0x80): the decoder keeps the
+// bytes and reads that one as missing. A fragment the state ends with (the
+// stream was cut inside a character) is sent as it is, in the last frame.
+func FrameEnd(b []byte, max int) int {
+	if len(b) <= max {
+		return len(b)
+	}
+	n := max
+	for k := 1; k < utf8.UTFMax && !utf8.RuneStart(b[n]); k++ {
+		n--
+	}
+	return n
 }
 
 // Snapshot is a terminal's state at one moment.

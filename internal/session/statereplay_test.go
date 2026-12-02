@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 	"weak"
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
@@ -229,6 +230,63 @@ func TestAskerFramesInOrder(t *testing.T) {
 	}
 	if !budgetsWhole(s) {
 		t.Fatal("the budgets were not given back")
+	}
+}
+
+// A state's frames end on whole characters: the review's sequence at 20 x 4
+// (a title of 8,168 two-byte letters, then a three-byte letter whose second
+// byte is 0x80) puts the letter across 16 KiB of the state, where frames of
+// a fixed size cut it and the page's terminal drops it (xterm.js 6.0.0's
+// decoder reads a kept 0x80 as missing). Every frame is within its bound,
+// the frames are the state, and a terminal written them one by one holds
+// what the model holds.
+func TestAStatesFramesEndOnWholeCharacters(t *testing.T) {
+	s, p := newModelSession(t, Options{})
+	ownBudgets(s)
+	w := newPumpedWriter(t, s, p)
+	sizer, err := s.Attach("", RoleControl, "", 20, 4, newChanSink(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Detach(sizer)
+	letter := "\u1001"
+	w.write("\x1b]0;" + strings.Repeat("\u00e9", 8168) + "A\x1b\\" + letter + "ABC\x1b[H")
+	want, cols, rows := modelOf(s)
+	if cols != 20 || rows != 4 {
+		t.Fatalf("the model is %dx%d", cols, rows)
+	}
+	// What the test is for: the letter's bytes across a frame's bound.
+	if at := bytes.Index(want, []byte(letter)); at >= proto.MaxOutput || at+len(letter) <= proto.MaxOutput {
+		t.Fatalf("the letter at byte %d of the state: not across %d", at, proto.MaxOutput)
+	}
+	sink := newChanSink(false)
+	sub, err := s.AttachWith(AttachOptions{Role: RoleView, Name: "Ada", Cols: 20, Rows: 4, State: askFor(5000)}, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Detach(sub)
+	if !waitFor(10*time.Second, func() bool { return sub.drained() && sink.count() > 0 }) {
+		t.Fatal("the window was never handed what it was sent")
+	}
+	frames := framesOf(t, sink)
+	var state []byte
+	for i, f := range frames {
+		if f.Type != proto.TypeScrollback {
+			continue
+		}
+		if len(f.Payload) > proto.MaxOutput {
+			t.Fatalf("a state frame of %d bytes", len(f.Payload))
+		}
+		if i+1 < len(frames) && frames[i+1].Type == proto.TypeScrollback && !utf8.Valid(f.Payload) {
+			t.Errorf("state frame %d ends inside a character: %q", i, f.Payload[max(len(f.Payload)-4, 0):])
+		}
+		state = append(state, f.Payload...)
+	}
+	if !bytes.Equal(state, want) {
+		t.Fatalf("the frames are not the state: %d bytes of %d", len(state), len(want))
+	}
+	if got := picture(t, frames); !bytes.Equal(got, want) {
+		t.Fatalf("a terminal written the frames differs from the model:\n got  %.200q\n want %.200q", got[len(got)-200:], want[len(want)-200:])
 	}
 }
 

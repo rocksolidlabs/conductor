@@ -27,6 +27,10 @@
 //     WholeLessHistory (the oldest lines left out to fit: Omitted); None
 //     only where ScreenBound was past maxBytes. Inexact names what the bytes
 //     do not bring a fresh xterm.js to exactly (the limits, below).
+//   - FrameEnd(b, max): where the first frame of written bytes b ends when
+//     they are sent in frames of at most max bytes: on a whole character
+//     (xterm.js drops a character two writes split after a byte 0x80), a
+//     fragment the state ends with sent as it is, last.
 //   - ScreenBound, SnapshotCost, SerializeCost(maxBytes): upper bounds in
 //     bytes, known before a snapshot is taken: what Serialize writes with no
 //     history; what a snapshot holds while it lives (at most the budget and

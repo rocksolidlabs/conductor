@@ -283,6 +283,7 @@ func handlerCorpora() []corpusCase {
 		out = append(out, c)
 	}
 	out = append(out, ignoreCutCases()...)
+	out = append(out, frameCases()...)
 	return append(out, stringCutCases()...)
 }
 
