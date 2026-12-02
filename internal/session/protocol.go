@@ -1404,6 +1404,23 @@ func (s *Local) reviseLocked(seq uint64, change func(*TranscriptEntry), out *app
 	return s.transcript.revise(seq, change)
 }
 
+// stepSummary is a tool step's summary as its entry keeps it and a page is
+// sent it, cleaned once, before either: its control characters but tab and
+// line feed dropped and a byte that is not UTF-8 read as U+FFFD (as
+// CleanMessage reads them), cut to MaxAttentionMessage bytes on a
+// character's boundary, every run of white space one space, within
+// MaxEntrySummary. The wire's cleaning (wireText) leaves it as it is, so
+// what its row draws is what stepShown keeps of it.
+func stepSummary(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+	return cutAt(strings.Join(strings.Fields(cutAt(s, MaxAttentionMessage)), " "), MaxEntrySummary)
+}
+
 // noticeLocked adds a notice of the session's own. The caller holds s.mu.
 func (s *Local) noticeLocked(p *protocolWay, code, words string, out *applied) {
 	s.addEntryLocked(TranscriptEntry{Kind: EntryNotice, Turn: p.turns, Code: cutAt(code, MaxNoticeCode), Words: cutAt(CleanMessage(words), MaxNoticeWords)}, out)
@@ -1738,7 +1755,7 @@ func (e protocolEvents) ToolStarted(t ToolStep) {
 	if summary == "" {
 		summary = compactJSON(t.Input)
 	}
-	summary = cutAt(strings.Join(strings.Fields(CleanMessage(summary)), " "), MaxEntrySummary)
+	summary = stepSummary(summary)
 	seq := s.addEntryLocked(TranscriptEntry{
 		Kind: EntryTool, Turn: p.turns, Ref: ref, Parent: cutAt(t.Parent, MaxEntryRef), Tool: name, Summary: summary,
 		InputBytes: len(t.Input), InputSha256: inputDigest(t.Name, t.Input), Status: "running",

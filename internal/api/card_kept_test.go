@@ -149,6 +149,49 @@ func TestAToolStepsSummaryIsKeptAsItsRowDrawsIt(t *testing.T) {
 	quotedOutput(t, e, run, "g1", copied)
 }
 
+// A tool step's summary is cleaned once, cut on a character's boundary,
+// before it is kept and before it is sent: the review's example, two
+// steps whose summaries put a two-byte letter across the summary's bound
+// (475 spaces, then "Shelf", a zero-width space and "label amber 4417",
+// the letter at byte 499). Each entry holds the summary its row draws,
+// (TestAStepsSummaryIsWhatTheWireSends: the wire leaves it as it is), and
+// the two lines copied off the rows as
+// drawn (55 bytes, each line matched whole) are judged output.
+func TestAStepsSummaryIsCleanedOnceBeforeItIsKeptAndSent(t *testing.T) {
+	rows := []string{"Shelf\u200blabel amber 4417", "Shelf\u200blabel birch 9921"}
+	const copied = `Shelf\u200Blabel amber 4417` + "\n" + `Shelf\u200Blabel birch 9921`
+	shortLines(t, copied)
+	e, l, f := chatWith(t)
+	for i, row := range rows {
+		summary := strings.Repeat(" ", 475) + row + "\u00e9 and the rest of the line"
+		if strings.Index(summary, "\u00e9") != 499 {
+			t.Fatalf("the letter begins at byte %d", strings.Index(summary, "\u00e9"))
+		}
+		f.ToolStarted(session.ToolStep{Ref: fmt.Sprintf("call-shelf-%d", i), Name: "commandExecution", Summary: summary, Input: []byte(`{"command":"ls"}`)})
+	}
+	es := entriesWhen(t, l, "both steps running", func(es []session.TranscriptEntry) bool {
+		n := 0
+		for _, en := range es {
+			if en.Kind == session.EntryTool && strings.HasPrefix(en.Ref, "call-shelf-") {
+				n++
+			}
+		}
+		return n == 2
+	})
+	for _, en := range es {
+		if en.Kind != session.EntryTool || !strings.HasPrefix(en.Ref, "call-shelf-") {
+			continue
+		}
+		if want := rows[en.Ref[len(en.Ref)-1]-'0']; en.Summary != want {
+			t.Fatalf("%s keeps %q, want %q", en.Ref, en.Summary, want)
+		}
+	}
+	indexedAll(t, e)
+	const run = "team-00000001"
+	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
+	quotedOutput(t, e, run, "g1", copied)
+}
+
 // A command's reason is a row of its card, kept as drawn for the copied-output
 // check as the command's is: Codex's request, its input the command, the
 // folder and the reason (two lines, a zero-width space in each), bound to
