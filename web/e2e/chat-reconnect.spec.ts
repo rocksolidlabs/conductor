@@ -60,7 +60,7 @@ test('a connection made again is sent only what changed after its mark, and a re
     await firstTurn(page, api, s.id)
     await toChat(api, s.id, view)
     await say(page, 'steps first')
-    budget(6 * STEP_MS + 9 * LONG_MS)
+    budget(6 * STEP_MS + 10 * LONG_MS)
     await expect(turnWith(page, 'stub chat: steps first')).toHaveAttribute('data-turn-outcome', 'done', { timeout: LONG_MS })
     // A request open as the connection drops.
     await say(page, 'ask withdraw')
@@ -75,6 +75,10 @@ test('a connection made again is sent only what changed after its mark, and a re
     const again = page.getByRole('button', { name: 'Reconnect', exact: true })
     await expect(again).toBeVisible({ timeout: LONG_MS })
     writeFileSync(stubFile(own, conv, 'withdraw'), 'go\n')
+    // The server reads the POST's end (the request lost) before the stream shows the call's result, which it would read as
+    // the agent's own rules answering: the stub's result waits until the request has left the attention.
+    await expect.poll(async () => (await api.session(s.id)).attention?.state, { timeout: LONG_MS }).toBe('working')
+    writeFileSync(stubFile(own, conv, 'result'), 'go\n')
     await expect.poll(async () => (await api.session(s.id)).attention?.state, { timeout: LONG_MS }).toBe('done')
 
     // Made again: its hello names the mark held, and it is sent the changes after it alone.
