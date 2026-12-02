@@ -350,14 +350,20 @@ func (b *buffer) reflowSmaller(newCols, newRows int) {
 		if next == nil || !next.wrapped && next.getTrimmedLength() <= newCols {
 			continue
 		}
-		wrapped := []*line{next}
+		// The wrapped line's rows are found first (the walk is counted with
+		// the lines above), and collected once, counted before.
+		end := y
 		for next.wrapped && y > 0 {
 			y--
 			next = b.lines.get(y)
-			wrapped = append([]*line{next}, wrapped...)
 		}
-		if abs := b.ybase + b.y; abs >= y && abs < y+len(wrapped) {
+		if abs := b.ybase + b.y; abs >= y && abs <= end {
 			continue
+		}
+		b.t.spend((end - y + 1) * costSlot)
+		wrapped := make([]*line, end-y+1)
+		for i := range wrapped {
+			wrapped[i] = b.lines.get(y + i)
 		}
 		lastLen := wrapped[len(wrapped)-1].getTrimmedLength()
 		destLens := reflowSmallerGetNewLineLengths(wrapped, b.cols, newCols)

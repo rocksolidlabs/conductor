@@ -3,6 +3,8 @@ package xterm
 import (
 	"fmt"
 	"os"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -242,5 +244,58 @@ func TestASnapshotAtTheTablesBounds(t *testing.T) {
 	}
 	if os.Getenv("XTERM_PERF_GATE") == "1" && best > 20*time.Millisecond {
 		t.Errorf("a snapshot at the tables' bounds took %v, past 20 ms", best)
+	}
+}
+
+// TestANarrowingThroughALongWrappedLineCountsWhatItDoes: a narrowing walks
+// a wrapped line's rows once, and what it allocates for them it counts
+// before it allocates. One letter repeated to fill a whole history of 3
+// columns and one row (one wrapped line, the cursor on it), then a narrowing
+// to 2 columns: at the session's own largest history the call allocates in
+// proportion to the rows and counts what it does, the cursor on the line (the
+// narrowing leaves it as it is) or below it (the narrowing wraps it again);
+// with a history of 100,000 it returns within the gate's time
+// (XTERM_PERF_GATE=1; reported otherwise) or gives the model up at the bound.
+func TestANarrowingThroughALongWrappedLineCountsWhatItDoes(t *testing.T) {
+	gate := os.Getenv("XTERM_PERF_GATE") == "1"
+	for _, c := range []struct {
+		name       string
+		scrollback int
+		after      string
+	}{
+		{"the session's largest history", 5000, ""},
+		{"the session's largest history, the cursor below the line", 5000, "\r\n"},
+		{"a history of 100,000", 100_000, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.scrollback > 5000 && (testing.Short() || raceOn) {
+				t.Skip("a history of 100,000 lines")
+			}
+			m := New(Options{Cols: 3, Rows: 1, Scrollback: c.scrollback})
+			m.Write([]byte("x\x1b[" + strconv.Itoa(3*(c.scrollback+1)-1) + "b" + c.after))
+			rows := m.normal.lines.length
+			if rows != c.scrollback+1 || !m.Usable() {
+				t.Fatalf("%d rows, usable %v", rows, m.Usable())
+			}
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			start := time.Now()
+			m.Resize(2, 1)
+			d := time.Since(start)
+			runtime.ReadMemStats(&after)
+			allocated := after.TotalAlloc - before.TotalAlloc
+			t.Logf("%d rows: %v, %d units (%.2f ns a unit), %d bytes allocated, usable %v", rows, d, m.work, float64(d.Nanoseconds())/float64(max(m.work, 1)), allocated, m.Usable())
+			if m.Usable() && m.work > WorkBound {
+				t.Errorf("%d units past the bound and still usable", m.work)
+			}
+			// The rows wrapped again are new lines of their cells.
+			if limit := uint64(512*rows + 1<<20); allocated > limit {
+				t.Errorf("the narrowing allocated %d bytes for %d rows, past %d", allocated, rows, limit)
+			}
+			if gate && d > giveUpTime {
+				t.Errorf("the narrowing took %v, past %v", d, giveUpTime)
+			}
+		})
 	}
 }
