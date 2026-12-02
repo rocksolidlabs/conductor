@@ -11,12 +11,13 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
 )
 
-// What a session keeps as drawn is held to its budget through the hooks
-// and the index: a session whose budget holds about four cards keeps an
-// open request's card and its newest closed ones; the oldest closed cards
-// go whole, and their lines, copied off them, are no longer output, while
-// the open card's and the newest card's still are.
-func TestTheOldestShownCardsLeaveTheIndexPastTheBudget(t *testing.T) {
+// What a session keeps as drawn is held to its budget at the door, through
+// the hooks and the index: a session whose budget holds three cards keeps
+// an open request's card and the first two closed ones whole, in the
+// transcript and in the index, their lines output; the later cards are
+// not shown, a notice in each one's place, and their lines are not
+// output. No card leaves the transcript or the index for the budget.
+func TestACardPastTheBudgetIsNotShownAndNoCardLeavesForIt(t *testing.T) {
 	e := syncEnv(t, syncDataDir(t), newFakeSync())
 	ctx := context.Background()
 	const card = 20 << 10
@@ -59,19 +60,25 @@ func TestTheOldestShownCardsLeaveTheIndexPastTheBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept := map[string]session.TranscriptEntry{}
+	notices := 0
 	for _, en := range es {
-		if en.Kind == session.EntryPermission {
+		switch {
+		case en.Kind == session.EntryPermission:
 			kept[en.Ref] = en
+		case en.Kind == session.EntryNotice && en.Words == session.ShownFullWords:
+			notices++
 		}
 	}
 	if en, ok := kept["req-open"]; !ok || en.State != session.PermissionOpen {
 		t.Fatalf("the open request: %+v", en)
 	}
-	if _, ok := kept["req-1"]; ok {
-		t.Fatal("the oldest closed card is still in the transcript")
+	for i := 1; i < 8; i++ {
+		if _, ok := kept[fmt.Sprintf("req-%d", i)]; ok != (i < 3) {
+			t.Fatalf("card %d in the transcript: %v", i, ok)
+		}
 	}
-	if _, ok := kept["req-7"]; !ok {
-		t.Fatal("the newest closed card left the transcript")
+	if notices != 5 {
+		t.Fatalf("%d notices", notices)
 	}
 	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(ctx) })
 	quoted := func(text string) bool {
@@ -82,10 +89,9 @@ func TestTheOldestShownCardsLeaveTheIndexPastTheBudget(t *testing.T) {
 		}
 		return q
 	}
-	if quoted(lines(1)) {
-		t.Fatal("the dropped card's lines are still output")
-	}
-	if !quoted(lines(0)) || !quoted(lines(7)) {
-		t.Fatalf("the open card's lines output %v, the newest card's %v", quoted(lines(0)), quoted(lines(7)))
+	for i := range 8 {
+		if quoted(lines(i)) != (i < 3) {
+			t.Fatalf("card %d's lines output: %v", i, quoted(lines(i)))
+		}
 	}
 }

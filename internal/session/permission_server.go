@@ -94,6 +94,16 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 	if why != "" {
 		entry = serverRefused(entry, r, why)
 		shown, _ = shownOf(entry, nil)
+	}
+	// The budget's door, before anything of it is kept, taken or refused.
+	if !s.shownFitsLocked(shown) {
+		s.notShownLocked(p, &out)
+		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: ShownFullWords}})
+		s.mu.Unlock()
+		s.sendApplied(out)
+		return
+	}
+	if why != "" {
 		seq := s.addEntryLocked(entry, &out)
 		// What the entry keeps is output as a refused call's is: its input
 		// to the copied-output check, its summary under the entry's words,

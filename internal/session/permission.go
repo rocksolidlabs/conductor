@@ -56,6 +56,11 @@ const (
 	NotExactWords           = "Conductor cannot show this call exactly."
 	WithdrawnElsewhereWords = "Withdrawn: answered elsewhere."
 	TooLargeWords           = "This call's input is too large for Conductor to show it whole."
+	// ShownFullWords are a request's refusal where the chat's budget of
+	// what its cards keep as drawn has no room for its text (MaxShownKept):
+	// the agent is told them, and a notice of them stands in the request's
+	// place, nothing of it kept.
+	ShownFullWords = "This chat holds too many large requests to show another; Conductor declined it."
 	// TooMuchToCheckWords is the refusal of a call past the bounds of the
 	// floor's walk of its strings.
 	TooMuchToCheckWords = "This call holds too much for Conductor to check; ask the agent for smaller steps."
@@ -303,6 +308,16 @@ func (s *Local) RequestPermission(ctx context.Context, a PermissionAsk, reply fu
 	if !fits {
 		entry.State, entry.Why = PermissionDenied, TooLargeWords
 		shown, _ = shownOf(entry, nil)
+	}
+	// The budget's door, before anything of it is kept, taken or refused.
+	if !s.shownFitsLocked(shown) {
+		s.notShownLocked(p, &out)
+		s.mu.Unlock()
+		s.sendApplied(out)
+		deny(ShownFullWords)
+		return
+	}
+	if !fits {
 		seq := s.addEntryLocked(entry, &out)
 		s.keepRequestLocked(seq, entry, a.Input, false, shown, &out)
 		s.mu.Unlock()
@@ -469,24 +484,42 @@ func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref stri
 
 // keepRequestLocked keeps for the copied-output check what the entry at
 // seq of a permission request keeps (requestKept): handed on with out, what
-// it keeps as drawn counted in the session's budget (keepShownLocked). The
-// caller holds s.mu.
+// it keeps as drawn counted toward the session's budget (keepShownLocked).
+// Every path calls it only for a request whose text the door let in
+// (shownFitsLocked), in the same hold of s.mu: the check and the charge
+// are one step. The caller holds s.mu.
 func (s *Local) keepRequestLocked(seq uint64, e TranscriptEntry, input []byte, taken bool, shown [][]byte, out *applied) {
 	out.captured = append(out.captured, requestKept(seq, e, input, taken, shown)...)
 	s.keepShownLocked(seq, shownSize(shown))
 }
 
-// keepShownLocked counts n bytes the entry seq keeps as drawn toward the
-// session's budget (Options.MaxShownKept, else MaxShownKept): past it the
-// oldest entries that keep such bytes and are not held go whole, named to
-// the hooks as any entry dropped is, after the pieces out hands on. The
-// caller holds s.mu.
+// keepShownLocked counts n bytes the entry seq keeps as drawn toward what
+// the session keeps so; the count goes with the entry, and nothing is
+// dropped for it. The caller holds s.mu.
 func (s *Local) keepShownLocked(seq uint64, n int) {
+	s.transcript.keepShown(seq, n)
+}
+
+// shownFitsLocked is the budget's door (Options.MaxShownKept, else
+// MaxShownKept), asked before every path that keeps a request's text, its
+// refusals among them: whether shown, what its entry would keep as drawn,
+// has room. Where it has none, nothing of the request is kept or drawn,
+// and its notice stands in its place (notShownLocked). The caller holds
+// s.mu, and keeps it until the request's text is kept.
+func (s *Local) shownFitsLocked(shown [][]byte) bool {
 	budget := s.opts.MaxShownKept
 	if budget <= 0 {
 		budget = MaxShownKept
 	}
-	s.transcript.keepShown(seq, n, budget)
+	return s.transcript.shownRoom(shownSize(shown), budget)
+}
+
+// notShownLocked is the notice that stands in the place of a request the
+// budget had no room for: fixed words, nothing of the request in it, and
+// nothing kept as drawn. It moves the transcript's own bounds on, so that
+// room comes back as old entries leave. The caller holds s.mu.
+func (s *Local) notShownLocked(p *protocolWay, out *applied) {
+	s.noticeLocked(p, noticeNotShown, ShownFullWords, out)
 }
 
 // permissionTimedOut is PermissionWait passed with r unanswered: denied.

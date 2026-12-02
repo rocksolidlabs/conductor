@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -201,108 +200,73 @@ func largestKept(t *testing.T, e TranscriptEntry) ([]byte, int) {
 	return nil, 0
 }
 
-// What a session keeps as drawn is held to MaxShownKept: eight requests
-// open and forty closed, each keeping the largest text an entry keeps.
-// The session's total stays within the budget; the oldest closed entries
-// go whole, named to the hooks as any entry dropped (so the index lets
-// every piece of them go) and gone from the transcript; the newest closed
-// entry and every open one stay, each with every piece it handed on.
-func TestASessionsKeptTextIsHeldToItsBudget(t *testing.T) {
-	var mu sync.Mutex
-	pieces := map[string]int{}
-	var dropped []string
-	s, _, f := protocolSession(t, Options{
-		OnTranscriptPiece: func(_, key string, b []byte) { mu.Lock(); pieces[key] += len(b); mu.Unlock() },
-		OnTranscriptDropped: func(_ string, keys []string) {
-			mu.Lock()
-			dropped = append(dropped, keys...)
-			mu.Unlock()
-		},
-	})
+// The budget is held at the door: eight requests open, each keeping the
+// largest text an entry keeps, then forty more refused past the requests
+// open (each would keep its card's text as drawn). With a budget the
+// eight fill, none of the forty keeps anything: each leaves the notice in
+// its place and the agent is told its words. With the session's own
+// budget, those that fit are kept whole and the rest leave the notice.
+// Either way the count stays within the budget, every open request is
+// whole, and no entry leaves the transcript: nothing is dropped for the
+// budget.
+func TestTheBudgetIsHeldAtTheDoor(t *testing.T) {
 	input, kept := largestKept(t, TranscriptEntry{Tool: "Bash"})
 	if kept < MaxShownText-MaxShownText/32 {
 		t.Fatalf("the largest text kept is %d bytes", kept)
 	}
-	f.TurnStarted("")
-	for i := range MaxPendingPermissions {
-		call := fmt.Sprintf("call-open-%d", i)
-		f.ToolStarted(ToolStep{Ref: call, Name: "Bash", Input: input})
-		f.Permission(PermissionRequest{Ref: fmt.Sprintf("req-open-%d", i), Call: call, Tool: "Bash", Input: input})
-	}
-	const closed = 40
-	for i := range closed {
-		// Past the requests open: refused, its card drawing its input.
-		f.Permission(PermissionRequest{Ref: fmt.Sprintf("req-closed-%d", i), Call: fmt.Sprintf("call-closed-%d", i), Tool: "Bash", Input: input})
-	}
-	seqOf := map[string]uint64{}
-	for _, e := range allEntries(t, s) {
-		if e.Kind == EntryPermission {
-			seqOf[e.Ref] = e.Seq
-		}
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	gone := map[uint64]bool{}
-	for _, d := range dropped {
-		if seq, err := strconv.ParseUint(d, 10, 64); err == nil {
-			gone[seq] = true
-		}
-	}
-	shownOfSeq := func(seq uint64) int {
-		n := 0
-		for key, b := range pieces {
-			if strings.HasPrefix(key, pieceKey(seq, PartShown)+"/") {
-				n += b
+	const refused = 40
+	for _, c := range []struct {
+		name   string
+		budget int
+		fit    int
+	}{
+		{"the open requests fill it", MaxPendingPermissions * kept, 0},
+		{"the session's own", MaxShownKept, MaxShownKept/kept - MaxPendingPermissions},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var k handedLog
+			s, _, f := protocolSession(t, k.options(Options{MaxShownKept: c.budget}))
+			f.TurnStarted("")
+			for i := range MaxPendingPermissions {
+				call := fmt.Sprintf("call-open-%d", i)
+				f.ToolStarted(ToolStep{Ref: call, Name: "Bash", Input: input})
+				f.Permission(PermissionRequest{Ref: fmt.Sprintf("req-open-%d", i), Call: call, Tool: "Bash", Input: input})
 			}
-		}
-		return n
-	}
-	top := uint64(0)
-	for _, seq := range seqOf {
-		top = max(top, seq)
-	}
-	total := 0
-	for seq := range top + 1 {
-		if !gone[seq] {
-			total += shownOfSeq(seq)
-		}
-	}
-	if total > MaxShownKept {
-		t.Fatalf("the session keeps %d bytes as drawn, past %d", total, MaxShownKept)
-	}
-	for i := range MaxPendingPermissions {
-		ref := fmt.Sprintf("req-open-%d", i)
-		seq, ok := seqOf[ref]
-		if !ok || gone[seq] || shownOfSeq(seq) != kept {
-			t.Fatalf("the open request %s: kept %v, dropped %v, %d bytes as drawn", ref, ok, gone[seq], shownOfSeq(seq))
-		}
-		if e := entryOf(t, s, seq); e.State != PermissionOpen {
-			t.Fatalf("the open request %s is %s", ref, e.State)
-		}
-	}
-	first, last := "req-closed-0", fmt.Sprintf("req-closed-%d", closed-1)
-	if _, ok := seqOf[first]; ok {
-		t.Fatalf("the oldest closed request is still in the transcript")
-	}
-	if seq, ok := seqOf[last]; !ok || gone[seq] || shownOfSeq(seq) != kept {
-		t.Fatalf("the newest closed request: kept %v, %d bytes as drawn", ok, shownOfSeq(seq))
-	}
-	// Every closed entry let go was named to the hooks.
-	named := 0
-	for i := range closed {
-		if _, ok := seqOf[fmt.Sprintf("req-closed-%d", i)]; !ok {
-			named++
-		}
-	}
-	if len(gone) < named || named == 0 {
-		t.Fatalf("%d closed entries left the transcript, %d were named to the hooks", named, len(gone))
-	}
-	// A page that read up to the last open request is told the entry after
-	// it is gone, as for any entry dropped.
-	mu.Unlock()
-	_, err := s.Transcript(seqOf[fmt.Sprintf("req-open-%d", MaxPendingPermissions-1)], 1)
-	mu.Lock()
-	if err != ErrTranscriptGone {
-		t.Fatalf("a read past the open requests: %v", err)
+			for i := range refused {
+				f.Permission(PermissionRequest{Ref: fmt.Sprintf("req-closed-%d", i), Call: fmt.Sprintf("call-closed-%d", i), Tool: "Bash", Input: input})
+			}
+			if n := shownCount(s); n > c.budget || n != (MaxPendingPermissions+c.fit)*kept {
+				t.Fatalf("counted %d bytes as drawn, the budget %d", n, c.budget)
+			}
+			for i := range MaxPendingPermissions {
+				e, ok := refOf(t, s, fmt.Sprintf("req-open-%d", i))
+				if !ok || e.State != PermissionOpen || k.shownOfSeq(e.Seq) != kept {
+					t.Fatalf("the open request %d: %v %+v, %d bytes as drawn", i, ok, e, k.shownOfSeq(e.Seq))
+				}
+			}
+			for i := range refused {
+				ref := fmt.Sprintf("req-closed-%d", i)
+				e, ok := refOf(t, s, ref)
+				v := replyTo(t, f, ref)
+				if i < c.fit {
+					if !ok || e.Why != TooManyRequestsWords || k.shownOfSeq(e.Seq) != kept || v.Message != TooManyRequestsWords {
+						t.Fatalf("%s: %v %+v, %d bytes as drawn, told %q", ref, ok, e, k.shownOfSeq(e.Seq), v.Message)
+					}
+				} else if ok || v.Message != ShownFullWords {
+					t.Fatalf("%s: an entry %v, told %q", ref, ok, v.Message)
+				}
+			}
+			if n := notShown(t, s); n != refused-c.fit {
+				t.Fatalf("%d notices, want %d", n, refused-c.fit)
+			}
+			// The input reached the check as the eight steps', the eight
+			// open requests' and the kept refusals' alone.
+			if n := k.capturedHolding(input); n != 2*MaxPendingPermissions+c.fit {
+				t.Fatalf("the input was captured %d times", n)
+			}
+			if d := k.droppedKeys(); len(d) != 0 {
+				t.Fatalf("let go %v", d)
+			}
+		})
 	}
 }

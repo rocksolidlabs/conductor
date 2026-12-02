@@ -46,14 +46,22 @@ const (
 	// its own bound (MaxTranscriptPart) keeps well under it
 	// (TestTheWorstOrdinaryInputIsShown says how much).
 	MaxShownText = 8 * MaxTranscriptPart
-	// MaxShownKept bounds what a SESSION keeps as drawn, of all its
-	// entries together (a request's card, a tool step's summary as its row
-	// draws it: stepShown): past it the oldest entries that keep such text and
-	// are not held go whole, entry and parts (transcriptRing.keepShown), by
-	// the path the transcript drops any entry on. An open request's entry
-	// is held, as its input is: the MaxPendingPermissions requests open
-	// keep at most 8 x MaxShownText = 16 MiB of it, inside the budget, so
-	// a session's kept text never passes it.
+	// MaxShownKept is a SESSION's budget of what its requests' cards keep
+	// as drawn, held at the door: a request is taken or refused with its
+	// text kept only where its text fits what is left of it, every entry's
+	// text as drawn counted (shownFitsLocked, before every path that keeps
+	// a request's text); one that does not fit keeps nothing, a notice of
+	// fixed words in its place (ShownFullWords). Nothing is dropped for the
+	// budget: what an entry keeps leaves with it, when the transcript's own
+	// bounds let it go. A tool step's summary as its row draws it
+	// (stepShown) is counted and never refused: at most MaxTranscriptEntries
+	// of them, each of at most MaxAttentionMessage bytes drawn at most six
+	// bytes to one, with two line feeds, under 3 MiB. So the most a session
+	// keeps as drawn is 35 MiB: 32 MiB of requests' text (the eight open
+	// among it) and the steps' summaries. It counts that text alone, as
+	// the copied-output index is handed it, not the session's or the
+	// index's whole memory (the inputs, the entries' words, the index's own
+	// fingerprints).
 	MaxShownKept = 32 << 20
 )
 

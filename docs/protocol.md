@@ -9884,7 +9884,12 @@ person who runs this server`, with no action. The entry's `summary` is
 its input as compact JSON, every run of white space one space, cut to
 1 KiB with `…` at its end when cut; the whole input is its part. An
 in-stream request whose input is past 256 KiB is denied `This call's
-input is too large for Conductor to show it whole.`.
+input is too large for Conductor to show it whole.`. A request, taken or
+refused, whose card's text as drawn has no room left in the chat's budget
+for it (32 MiB, every entry together) gets no entry: a `notice` entry of
+code `not_shown` and fixed words stands in its place, and the agent is
+told the same words, `This chat holds too many large requests to show
+another; Conductor declined it.`.
 
 A request the agent's program passes on from a tool server (Codex's tool
 approval asking for nothing: its driver alone makes one, for a request

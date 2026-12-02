@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -267,7 +266,8 @@ type transcriptRing struct {
 	partOrder []partKey
 	partBytes int
 	// shownBytes is what every entry keeps as drawn, together
-	// (MaxShownKept).
+	// (MaxShownKept): a request's text is taken only within its room
+	// (shownRoom), and the count goes down only as an entry goes.
 	shownBytes int
 	// dropped is the keys of what the bounds let go since the last
 	// takeDropped: "<seq>" for an entry (and its parts), "<seq>/<part>" for
@@ -376,25 +376,25 @@ func (r *transcriptRing) dropEntry(i int) {
 }
 
 // keepShown counts n bytes the entry seq keeps as drawn (its pieces under
-// PartShown, as the copied-output index is handed them) toward the
-// session's budget, budget bytes (MaxShownKept), and, past it, lets the
-// oldest entries that keep such bytes and are not held go whole
-// (dropEntry), by the path every entry the ring drops goes: an open
-// request's entry is held, as its input is.
-func (r *transcriptRing) keepShown(seq uint64, n, budget int) {
+// PartShown, as the copied-output index is handed them) toward what the
+// session keeps so (shownBytes). The count leaves with the entry
+// (dropEntry), when the ring's own bounds let it go, and at no other
+// moment; nothing is dropped for it: a request's text is held to the
+// budget before it is kept (shownRoom).
+func (r *transcriptRing) keepShown(seq uint64, n int) {
 	re := r.find(seq)
 	if re == nil {
 		return
 	}
 	r.shownBytes += n - re.shown
 	re.shown = n
-	for r.shownBytes > budget {
-		i := slices.IndexFunc(r.entries, func(o *ringEntry) bool { return o.shown > 0 && !o.pinned })
-		if i < 0 {
-			return
-		}
-		r.dropEntry(i)
-	}
+}
+
+// shownRoom says the session's budget, budget bytes (MaxShownKept), has
+// room for n bytes more kept as drawn: none are needed, or what the ring
+// counts and n together are within it.
+func (r *transcriptRing) shownRoom(n, budget int) bool {
+	return n == 0 || r.shownBytes+n <= budget
 }
 
 // putPart keeps data as the part name of the entry seq: cut to

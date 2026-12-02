@@ -142,6 +142,9 @@ const (
 	noticeRestarted   = "restarted"
 	noticeRestartFail = "restart_failed"
 	noticeUnreadable  = "unreadable"
+	// noticeNotShown stands in the place of a request the budget of what
+	// cards keep as drawn had no room for (ShownFullWords).
+	noticeNotShown = "not_shown"
 )
 
 var (
@@ -1981,6 +1984,14 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	if why == SkillOwnLineWords {
 		// Refused, nothing put to anyone and no entry: the agent told why.
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
+		s.mu.Unlock()
+		s.sendApplied(out)
+		return
+	}
+	// The budget's door, before anything of it is kept, taken or refused.
+	if !s.shownFitsLocked(shown) {
+		s.notShownLocked(p, &out)
+		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: ShownFullWords}})
 		s.mu.Unlock()
 		s.sendApplied(out)
 		return
