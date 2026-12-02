@@ -17,6 +17,7 @@ import type { LaneWire } from '~/utils/transport/decide'
 import type { QuestionReply, ReplyTaken } from '~/utils/reply'
 import { useSessionConnection } from '~/composables/useSessionConnection'
 import { FIT_DEBOUNCE_MS, helloSize, tileFit, tileScale } from '~/utils/tile'
+import { noticeAfterWay, type WayNotice } from '~/utils/wayNotice'
 
 const props = withDefaults(
   defineProps<{
@@ -55,8 +56,13 @@ const props = withDefaults(
     agentName?: string
     draftKey?: string
     asked?: { id?: string; choices: boolean; reply: boolean } | null
+    /**
+     * A move of the session between its terminal and its chat that this page pressed is under way (its switch says "moving"): the
+     * session may already run its chat, and is sent no size until the move has ended.
+     */
+    moving?: boolean
   }>(),
-  { readOnly: false, autoConnect: true, fontSize: 13, scrollback: 5000, compact: false, fit: 'fill', autoFocus: true, operator: false, verbatim: undefined, opensChanges: false, chatNote: null, agentName: undefined, draftKey: undefined, asked: null },
+  { moving: false, readOnly: false, autoConnect: true, fontSize: 13, scrollback: 5000, compact: false, fit: 'fill', autoFocus: true, operator: false, verbatim: undefined, opensChanges: false, chatNote: null, agentName: undefined, draftKey: undefined, asked: null },
 )
 
 const emit = defineEmits<{
@@ -94,7 +100,12 @@ const renderer = ref<'webgl' | 'dom' | ''>('')
 const overlay = ref<{ title: string; detail?: string } | null>(null)
 const connecting = ref(false)
 const fileView = ref(false)
-const notice = ref('')
+/** The badge over the pane, with the way it was told for (noticeAfterWay): a move takes away what was told for the way left. */
+const notice = ref<WayNotice | null>(null)
+/** Shows text as the badge, told for the way the session runs now. */
+function tell(text: string) {
+  notice.value = { text, way: conn.way.value }
+}
 /** The role the server gave this connection: a view-only one never sizes the session, whatever the page asked for. */
 const role = ref<Role | ''>('')
 // Who sizes the session (round 14). An owner whose welcome says `sizer` sizes it by one viewer: this view fills its pane and sizes the
@@ -166,7 +177,7 @@ async function pasteClipboard(): Promise<void> {
     if (text) term.paste(text)
     term.focus()
   } catch {
-    notice.value = 'This page cannot read the clipboard: paste with Ctrl+Shift+V'
+    tell('This page cannot read the clipboard: paste with Ctrl+Shift+V')
   }
 }
 /**
@@ -453,8 +464,9 @@ function scheduleResize() {
 function fitAndResize(retries: number) {
   fitPasses.value++
   const { cols, rows } = measure()
-  // A chat has no terminal to size: the pane is fitted for the move back, and the session is asked nothing.
-  if (cols && conn.transport.value && !chatShown.value) {
+  // A chat has no terminal to size: the pane is fitted for the move back, and the session is asked nothing; nor is a session whose
+  // move is under way, which may run its chat already (the move's own line above the pane changes its size as the move begins).
+  if (cols && conn.transport.value && !chatShown.value && !props.moving) {
     fitResizes.value++
     conn.resize(cols, rows)
   }
@@ -672,6 +684,8 @@ function handleControl(msg: ControlMessage) {
       // process (its ring and screens are new on the owner too).
       if (msg.way !== drawnWay) {
         drawnWay = msg.way
+        // What was told for the way left goes with it (a refusal of a size sent as the move began).
+        notice.value = noticeAfterWay(notice.value, msg.way)
         term?.reset()
         // Back in the terminal: the new process starts at the size the session had before the chat, which refused every resize
         // meanwhile; this window's fit is asked again, as its connect asks it (the owner takes it from the window that sizes the
@@ -697,8 +711,8 @@ function handleControl(msg: ControlMessage) {
         emit('requestError', { code: msg.code, message: msg.message, requestId: msg.requestId })
         break
       }
-      if (msg.code === 'read_only') notice.value = 'This link is view-only'
-      else if (msg.code !== 'bad_frame' && !(msg.code === 'not_terminal' && chatShown.value)) notice.value = msg.message
+      if (msg.code === 'read_only') tell('This link is view-only')
+      else if (msg.code !== 'bad_frame' && !(msg.code === 'not_terminal' && chatShown.value)) tell(msg.message)
       break
   }
 }
@@ -707,7 +721,7 @@ async function connect() {
   if (!term || connecting.value) return
   disconnect(false)
   overlay.value = null
-  notice.value = ''
+  notice.value = null
   connecting.value = true
   // A fresh connection starts live again; reset() also re-shows the cursor.
   ended.value = false
@@ -927,8 +941,12 @@ onMounted(() => {
   } catch {
     /* canvas renderer fallback */
   }
-  term.onData((data) => void conn.sendInput(encodeText(data)))
+  // A chat takes no keys: what the hidden terminal would send (a key, a report it answers) is sent nothing.
+  term.onData((data) => {
+    if (!chatShown.value) void conn.sendInput(encodeText(data))
+  })
   term.onBinary((data) => {
+    if (chatShown.value) return
     const bytes = new Uint8Array(data.length)
     for (let i = 0; i < data.length; i++) bytes[i] = data.charCodeAt(i) & 0xff
     conn.sendInput(bytes)
@@ -1019,7 +1037,7 @@ onBeforeUnmount(() => {
     </template>
 
     <div v-if="notice && !compact" class="absolute top-2 right-2 z-10">
-      <UBadge :label="notice" color="warning" variant="solid" size="sm" class="cursor-pointer" @click="notice = ''" />
+      <UBadge :label="notice.text" color="warning" variant="solid" size="sm" class="cursor-pointer" data-terminal-notice @click="notice = null" />
     </div>
 
     <div v-if="compact && overlay" class="absolute inset-0 z-20 flex items-center justify-center bg-black/60 text-[10px] text-white">{{ overlay.title }}</div>

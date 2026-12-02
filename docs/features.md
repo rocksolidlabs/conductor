@@ -1015,7 +1015,9 @@ a flag, or its session's start holds one beside its one `--session-id`.
   drawn it is not drawn again, on any device, after a restart too (the server
   keeps the mark, `POST /api/launch/chat-noted`; `chat-terms.spec.ts`). A
   refused move says the server's words. A link's
-  viewer sees the way as a label.
+  viewer sees the way as a label. A window sends a chat nothing a terminal
+  takes (keys, a size), and what it was told for one way (a refusal of keys
+  sent to a chat) goes as the session moves to the other.
 - **Run as, at launch.** The Launch agent dialog offers **Run as: Terminal |
   Chat** for an agent that can run as a chat: the choice alone, nothing of
   how it is carried out. With Chat, the session starts in its terminal, its

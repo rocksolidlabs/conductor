@@ -1124,6 +1124,7 @@ palette.registerPage(() => {
               <TerminalView
                 ref="terminal"
                 :create-transport="createTransport"
+                :moving="moving"
                 operator
                 opens-changes
                 :chat-note="chatNote"

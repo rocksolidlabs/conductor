@@ -29,6 +29,8 @@
 //                           pending_permission_requests list (the shape check fails)
 //   STUB_PROTOCOL_SIGNED_OUT=1  the first message is answered as a signed-out Claude Code answers it
 //   STUB_PROTOCOL_HOLD      a file: each turn's words wait until it exists (a test's gate on a turn)
+// While $HOME/.stub-sessions/initialize.hold exists, the initialize request waits for its answer (a test's gate on a start:
+// a move to the chat stays under way, the session already in its chat's way, until the file is gone).
 //   STUB_PROTOCOL_NO_RECEIPT=1  the init offers no interrupt receipt
 //   STUB_PROTOCOL_CHILD=1   it starts a process of its own in its group (a sleep, its standard streams closed) that
 //                           outlives it, as a tool's process may: what a move proves gone with the group
@@ -432,11 +434,14 @@ lines.on('line', (line) => {
     const sub = m.request?.subtype
     if (sub === 'initialize') {
       if (process.env.STUB_PROTOCOL_INIT === 'none') return
-      const response = { subtype: 'success', request_id: m.request_id,
-        response: { output_style: 'default', pid: process.pid, claude_code_version: version, current_permission_mode: permissionMode, capabilities: ['ui_surface_v1'], commands: STUB_COMMAND_LIST },
-        pending_user_dialog_requests: [] }
-      if (process.env.STUB_PROTOCOL_INIT !== 'bad') response.pending_permission_requests = []
-      send({ type: 'control_response', response })
+      void (async () => {
+        while (existsSync(join(kept, 'initialize.hold'))) await sleep(20)
+        const response = { subtype: 'success', request_id: m.request_id,
+          response: { output_style: 'default', pid: process.pid, claude_code_version: version, current_permission_mode: permissionMode, capabilities: ['ui_surface_v1'], commands: STUB_COMMAND_LIST },
+          pending_user_dialog_requests: [] }
+        if (process.env.STUB_PROTOCOL_INIT !== 'bad') response.pending_permission_requests = []
+        send({ type: 'control_response', response })
+      })()
     } else if (sub === 'interrupt') {
       interrupted = true
       send({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { still_queued: [] } } })
