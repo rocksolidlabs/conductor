@@ -40,8 +40,11 @@
 //     history; what a snapshot holds while it lives (at most the budget and
 //     the screens' allowance); what Serialize works in (about 4.1 MiB at
 //     MaxStateBytes). Snapshot.Held is what one holds.
-//   - HistoryState, HistoryRows, Capture: the history's rows as xterm.js's
-//     selection gives their text (history.go), for the copied-output check.
+//   - HistoryState, HistoryRows, Capture, HeadLines: the history's rows as
+//     xterm.js's selection gives their text (history.go), for the
+//     copied-output check; HeadLines the first line a window shows whose
+//     top is a given number of rows before the history's end, where that
+//     row continues one it let go, every number in one walk.
 //   - Usable: false once the budget dropped something on the screen, or one
 //     call passed WorkBound units of work (work.go), until the terminal is
 //     made anew; WhyUnusable says which. A model that gave up lets go of what

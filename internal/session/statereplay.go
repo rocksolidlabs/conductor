@@ -267,12 +267,14 @@ func (s *Local) firstLook(replaces *Subscription) error {
 }
 
 // armReplay hands the state r to sub's writer, which writes it first
-// (writeReplay) and gives it back, and arms its deadline. The caller holds
-// mu; it starts sub's writer after.
+// (writeReplay) and gives it back, and arms its deadline; the window's lines
+// asked are counted among the retentions while it is attached. The caller
+// holds vtMu and mu; it starts sub's writer after.
 func (s *Local) armReplay(sub *Subscription, r *replay) {
 	r.sub = sub
 	sub.replay = r
 	sub.unsent.Add(1)
+	s.retainLocked(sub, r.lines)
 	after := func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
 	if seam := s.replayAfter.Load(); seam != nil {
 		after = *seam

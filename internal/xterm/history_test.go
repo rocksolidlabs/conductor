@@ -2,6 +2,7 @@ package xterm
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -112,9 +113,10 @@ func TestCaptureWalksBackOnlyAsFarAsItNeeds(t *testing.T) {
 // give nothing.
 func TestHeadLineIsTheFirstLineAWindowShowsWhenItsStartLeft(t *testing.T) {
 	bytes := func(s string) int { return len(strings.TrimSpace(s)) }
+	own := func(m *Terminal, measure int) string { return m.HeadLines([]int{math.MaxInt}, measure, bytes)[0] }
 	m := New(Options{Cols: 10, Rows: 2, Scrollback: 2})
 	fill1(m, "first\r\n")
-	if h := m.HeadLine(64, bytes); h != "" {
+	if h := own(m, 64); h != "" {
 		t.Fatalf("a first row that begins its line: %q", h)
 	}
 	// Rows of 10: "PPPPPPPPPP" leaves at the top, "abcdefghij" and "klm"
@@ -126,10 +128,48 @@ func TestHeadLineIsTheFirstLineAWindowShowsWhenItsStartLeft(t *testing.T) {
 	if top == 0 || count == 0 || first != "abcdefghij" {
 		t.Fatalf("the history: top %d, %d held, first %q: the test proves nothing", top, count, first)
 	}
-	if h := m.HeadLine(64, bytes); h != "abcdefghijklm" || !strings.HasPrefix(selectionOf(m), h+"\n") {
+	if h := own(m, 64); h != "abcdefghijklm" || !strings.HasPrefix(selectionOf(m), h+"\n") {
 		t.Fatalf("the head line %q, the selection %q", h, selectionOf(m))
 	}
-	if h := m.HeadLine(12, bytes); h != "" {
+	if h := own(m, 12); h != "" {
+		t.Fatalf("a line past the measure: %q", h)
+	}
+}
+
+// The line a window that keeps back rows of history shows first, its top
+// that many rows before the history's end: where that row continues one the
+// window let go, the line from it to its end, as that window's selection
+// gives it; nothing where the row begins its line or the line reaches the
+// measure. Several backs are read in one walk, each as it would be alone.
+func TestHeadLinesAreTheFirstLinesWindowsOfEachRetentionShow(t *testing.T) {
+	bytes := func(s string) int { return len(strings.TrimSpace(s)) }
+	m := New(Options{Cols: 10, Rows: 2, Scrollback: 100})
+	// Rows: 0 "one", 1-3 a line of 25 (its rows 10, 10, 5), 4 "two", 5-6 a
+	// line of 13 (10 and 3), 7 "three", then the screen.
+	fill1(m, "one\r\n"+strings.Repeat("a", 20)+"bcdef\r\ntwo\r\n"+strings.Repeat("c", 10)+"xyz\r\nthree\r\nscreen\r\nlast")
+	_, held, _ := m.HistoryState()
+	if held != 8 {
+		t.Fatalf("%d rows held: the test proves nothing", held)
+	}
+	backs := []int{6, 7, 5, 8, 2, 3, 0, math.MaxInt, -1}
+	want := []string{strings.Repeat("a", 10) + "bcdef", "", "bcdef", "", "xyz", "", "", "", ""}
+	got := m.HeadLines(backs, 64, bytes)
+	if !slices.Equal(got, want) {
+		t.Fatalf("heads %q, want %q", got, want)
+	}
+	for i, back := range backs {
+		if alone := m.HeadLines([]int{back}, 64, bytes)[0]; alone != got[i] {
+			t.Fatalf("back %d alone %q, with the others %q", back, alone, got[i])
+		}
+	}
+	// A window that keeps 6 rows: its selection's first line is the head.
+	w := New(Options{Cols: 10, Rows: 2, Scrollback: 6})
+	fill1(w, "one\r\n"+strings.Repeat("a", 20)+"bcdef\r\ntwo\r\n"+strings.Repeat("c", 10)+"xyz\r\nthree\r\nscreen\r\nlast")
+	if sel := selectionOf(w); !strings.HasPrefix(sel, got[0]+"\n") {
+		t.Fatalf("a window keeping 6 rows selects %q, the head %q", sel, got[0])
+	}
+	// Past the measure the line gives nothing; a measure past it, the line.
+	if h := m.HeadLines([]int{6}, 15, bytes)[0]; h != "" {
 		t.Fatalf("a line past the measure: %q", h)
 	}
 }
@@ -247,19 +287,35 @@ func captureCase(kind string) *Terminal {
 func foldedLen(s string) int { return len(strings.Join(strings.Fields(s), " ")) }
 
 func BenchmarkCapture(b *testing.B) {
+	backs := captureBacks(32)
 	for _, kind := range []string{"wrapped", "blank", "combining"} {
 		m := captureCase(kind)
 		b.Run(kind, func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				m.Capture(2, 64, foldedLen)
+				m.HeadLines(backs, 64, foldedLen)
 			}
 		})
 	}
 }
 
+// captureBacks is where a session reads the heads with n windows sent a
+// state attached, each asking for its own number of lines: the model's own
+// top and n retentions spread over the history.
+func captureBacks(n int) []int {
+	backs := []int{math.MaxInt}
+	for i := 0; i < n; i++ {
+		backs = append(backs, i*5)
+	}
+	return backs
+}
+
 // TestCaptureIsFastEnough is the gate: 2 ms at the largest, and 10 ms where
 // every cell of the screen holds a combining mark (a map lookup a cell, as
-// xterm keeps them), under XTERM_PERF_GATE=1; reported otherwise.
+// xterm keeps them), under XTERM_PERF_GATE=1; reported otherwise. A capture
+// is the session's: the tail and the screens, and the heads at the model's
+// own top and at a retention for each window of the viewers' default limit
+// (32); at the most a session may be configured to hold (1,000), reported.
 func TestCaptureIsFastEnough(t *testing.T) {
 	if testing.Short() || raceOn {
 		t.Skip("timing means nothing here")
@@ -267,13 +323,18 @@ func TestCaptureIsFastEnough(t *testing.T) {
 	for _, kind := range []string{"wrapped", "blank", "combining"} {
 		m := captureCase(kind)
 		_, count, _ := m.HistoryState()
-		best := time.Hour
-		for i := 0; i < 20; i++ {
-			start := time.Now()
-			m.Capture(2, 64, foldedLen)
-			best = min(best, time.Since(start))
+		took := func(backs []int) time.Duration {
+			best := time.Hour
+			for i := 0; i < 20; i++ {
+				start := time.Now()
+				m.Capture(2, 64, foldedLen)
+				m.HeadLines(backs, 64, foldedLen)
+				best = min(best, time.Since(start))
+			}
+			return best
 		}
-		t.Logf("capture, %s, %d rows of history at 500 x 500: %v", kind, count, best)
+		best, most := took(captureBacks(32)), took(captureBacks(1000))
+		t.Logf("capture, %s, %d rows of history at 500 x 500: %v with 32 retentions, %v with 1,000", kind, count, best, most)
 		gate := 2 * time.Millisecond
 		if kind == "combining" {
 			gate = 10 * time.Millisecond

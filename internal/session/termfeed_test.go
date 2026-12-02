@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -574,5 +575,69 @@ func feederWindowHolds(t *testing.T, s *Local, idx *fakeTermIndex) {
 		if !strings.HasPrefix(stream[p.off:], string(text)) {
 			t.Fatalf("row %d fed as %q, the model holds %q", p.row, stream[p.off:min(len(stream), int(p.off)+len(text))], text)
 		}
+	}
+}
+
+// retentionsOf is the session's retentions, read under the model's lock.
+func retentionsOf(s *Local) map[int]int {
+	s.lockVT()
+	defer s.unlockVT()
+	return maps.Clone(s.retentions)
+}
+
+// A capture reads the first line a window shows at each retention of an
+// attached window that was sent a state, where its top cuts a line: two
+// windows that asked for the same lines count once, one leaving keeps the
+// number, the last leaving takes it; a window sent no state counts for
+// none.
+func TestTheHeadsAreReadAtTheRetentionsOfTheWindowsSentAState(t *testing.T) {
+	s, w, _ := newFedSession(t)
+	head := "abcdefghijklmnopqrst"
+	// Rows of 80: 0 "first", 1 the P's, 2 head (the P's line), 3 "next",
+	// then 53 lines: 34 rows of history, the screen after them.
+	w.write("first\r\n" + strings.Repeat("P", 80) + head + "\r\nnext\r\n")
+	var b strings.Builder
+	for i := range 53 {
+		fmt.Fprintf(&b, "a line of the session's own %d\r\n", i)
+	}
+	w.write(b.String())
+	_, top, end := heldRows(s)
+	if top != 0 || end+1 != 34 {
+		t.Fatalf("history rows %d to %d: the test proves nothing", top, end)
+	}
+	const back = 32 // the window's top, once it holds 32 rows: head's row
+	heads := func() []string { return captured(t, s, false).Heads }
+	if h := heads(); len(h) != 0 {
+		t.Fatalf("heads with no window: %q", h)
+	}
+	raw, err := s.AttachWith(AttachOptions{Role: RoleView, Name: "Bo"}, discardSink{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := heads(); len(h) != 0 || len(retentionsOf(s)) != 0 {
+		t.Fatalf("a window sent no state: heads %q, retentions %v", h, retentionsOf(s))
+	}
+	var subs []*Subscription
+	for range 2 {
+		sub, err := s.AttachWith(AttachOptions{Role: RoleView, Name: "Bo", State: askFor(back)}, discardSink{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		subs = append(subs, sub)
+	}
+	if r := retentionsOf(s); len(r) != 1 || r[back] != 2 {
+		t.Fatalf("two windows asking %d: retentions %v", back, r)
+	}
+	if h := heads(); !slices.Equal(h, []string{head}) {
+		t.Fatalf("heads with windows keeping %d rows: %q", back, h)
+	}
+	s.Detach(subs[0])
+	s.Detach(raw)
+	if h := heads(); !slices.Equal(h, []string{head}) {
+		t.Fatalf("heads once one of the two left: %q", h)
+	}
+	s.Detach(subs[1])
+	if h := heads(); len(h) != 0 || len(retentionsOf(s)) != 0 {
+		t.Fatalf("once the last left: heads %q, retentions %v", h, retentionsOf(s))
 	}
 }

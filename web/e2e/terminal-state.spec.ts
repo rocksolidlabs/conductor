@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -738,4 +738,72 @@ test("the page's begin brings a used terminal to a fresh one's state for a writt
   expect(left[full]!.nothing, 'what begin leaves when nothing follows').toEqual(keptByReset)
   expect(left[full]!.raw, 'what begin leaves when the raw replay follows').toEqual(rawLeaves)
   for (const u of uses.slice(0, -1)) expect([...left[u.name]!.raw, ...left[u.name]!.nothing], `${u.name}: what begin leaves`).toEqual([])
+})
+
+/** The most the Go test that serves the window may take to build and reach its first step: a bound on a hang. */
+const WINDOW_BUILD_MS = 20 * 60_000
+
+/** Waits until cond holds or the child has exited, polling: false when it exited first. */
+async function untilOrExit(cond: () => boolean, exited: () => boolean, ms: number): Promise<boolean> {
+  const end = Date.now() + ms
+  while (!cond()) {
+    if (exited()) return cond()
+    if (Date.now() > end) throw new Error(`not reached in ${ms} ms`)
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  return true
+}
+
+test("a late window's first two lines, as xterm.js selects them from the session's own replay, are output to the server's copied-output check", async ({ page }, testInfo) => {
+  // The Go test (internal/api TestTheFirstLinesAWindowShowsAreOutput) makes the session, asks its replay of 1,000 lines and,
+  // later, 500 more lines; it hands each step's bytes here and judges this terminal's selection of its first two lines by both
+  // checks. Its build and its steps each bring their cap.
+  testInfo.setTimeout(testInfo.timeout + WINDOW_BUILD_MS + 2 * CASE_MS)
+  await page.setContent('<!doctype html><meta charset="utf-8"><body></body>')
+  await page.addScriptTag({ path: xtermJS })
+  await page.evaluate(pageHelpers)
+  const wdir = mkdtempSync(join(tmpdir(), 'terminal-window-'))
+  let out = ''
+  let code: number | null = null
+  const child = spawn('go', ['test', './internal/api/', '-run', '^TestTheFirstLinesAWindowShowsAreOutput$', '-count=1', '-v'], {
+    cwd: root,
+    env: { ...process.env, XTERM_WINDOW_DIR: wdir, GOFLAGS: '-buildvcs=false' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  child.stdout.on('data', (d: Buffer) => (out += d.toString()))
+  child.stderr.on('data', (d: Buffer) => (out += d.toString()))
+  const ended = new Promise<void>((r) => child.on('exit', (c) => ((code = c ?? -1), r())))
+  const exited = () => code !== null
+  try {
+    let made = false
+    for (const [i, step] of ['replay', 'watched'].entries()) {
+      const file = join(wdir, `${step}.json`)
+      const there = await untilOrExit(() => existsSync(file), exited, i === 0 ? WINDOW_BUILD_MS : CASE_MS)
+      expect(there, `the Go test ended before its ${step}:\n${out}`).toBe(true)
+      const { parts, cols, rows, retention } = JSON.parse(readFileSync(file, 'utf8')) as { parts: string[]; cols: number; rows: number; retention: number }
+      const selection = await page.evaluate(
+        async ({ parts, cols, rows, retention, made }) => {
+          const w = window as unknown as Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+          if (!made) w.win = w.makeTerm(cols, rows, retention)
+          await w.feed(w.win, parts.map((p: string) => ({ w: p })))
+          w.win.selectLines(0, 1)
+          const s = w.win.getSelection() as string
+          w.win.clearSelection()
+          return s
+        },
+        { parts, cols, rows, retention, made },
+      )
+      made = true
+      const answer = join(wdir, `${step}.selection`)
+      writeFileSync(`${answer}.new`, selection)
+      renameSync(`${answer}.new`, answer)
+    }
+    await untilOrExit(exited, () => false, CASE_MS)
+    await ended
+    expect(code, out).toBe(0)
+    expect(out, 'the Go test ran').toContain('--- PASS: TestTheFirstLinesAWindowShowsAreOutput')
+  } finally {
+    if (!exited()) child.kill()
+    rmSync(wdir, { recursive: true, force: true })
+  }
 })

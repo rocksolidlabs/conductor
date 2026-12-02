@@ -718,10 +718,15 @@ type Local struct {
 	vt       *xterm.Terminal
 	// feeder feeds the copied-output check the terminal's history
 	// (termfeed.go), under vtMu; nil for a session with no OnTermText.
-	feeder   *termFeeder
-	vtOwed   bool
-	vtOwe    [2]uint16
-	vtBroken atomic.Pointer[xterm.Terminal]
+	feeder *termFeeder
+	// retentions counts, for each number of lines of history asked, the
+	// attached windows that were sent a state with it (termfeed.go's heads),
+	// under vtMu: at most one entry for each window, so the viewers' limit
+	// bounds it.
+	retentions map[int]int
+	vtOwed     bool
+	vtOwe      [2]uint16
+	vtBroken   atomic.Pointer[xterm.Terminal]
 	// beforeModel, a test's hook, runs as a call on the model begins, inside
 	// its containment (modelCall), with the call's name; pumpHoldsVT runs as
 	// the pump has taken the model's lock for a chunk, before the model
@@ -3605,6 +3610,7 @@ func (s *Local) Detach(sub *Subscription) {
 	// Its leave may hand the size on (handOverSize): the model's lock first,
 	// let go with mu.
 	s.lockVT()
+	s.forgetRetainedLocked(sub)
 	s.mu.Lock()
 	present := s.hub.remove(sub)
 	sub.closeWith(nil)

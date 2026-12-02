@@ -149,6 +149,11 @@ type Subscription struct {
 	// replay is the state the writer writes first (writeReplay), set
 	// before the writer starts; nil for a window sent the raw replay.
 	replay *replay
+	// retains is the lines of history the window asked for with the state
+	// it was sent, counted among the session's retentions until it leaves
+	// (retained says it still is); under the session's vtMu.
+	retains  int
+	retained bool
 }
 
 // sendThen enqueues frame as send does, and runs after once the sink has

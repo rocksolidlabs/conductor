@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"math"
+	"slices"
 
 	"github.com/rocksolidlabs/conductor/internal/xterm"
 )
@@ -251,11 +253,14 @@ type TermCapture struct {
 	// Normal is the history's tail and the normal screen, Alt the
 	// alternate screen while it is up, as logical lines.
 	Normal, Alt []string
-	// Head is the history's first held line as a window shows it when the
-	// rows let go at the top took its start, while it is shorter than the
-	// measure (the model's HeadLine): the index holds it only as part of
-	// the line it began as.
-	Head string
+	// Heads are the lines a window shows first where its top continues a
+	// row it let go, while each is shorter than the measure (the model's
+	// HeadLines): at the history's first held row (the model's own top),
+	// and at each retention of an attached window that was sent a state
+	// (its top once it holds that many rows; a state begins on a line's
+	// first row). The index holds each only as part of the line it began
+	// as.
+	Heads []string
 	// Due says a copy of the history is due: no lookup may answer clean.
 	Due bool
 	// None says the session keeps no model (it never had one): what the
@@ -281,8 +286,9 @@ type TermCapture struct {
 // reads nothing else. Otherwise it is the model's Capture: the history's
 // tail, walked back until tail's measure of its text holds minFolded bytes
 // and minEnds ends of line, the screens after it; and the history's first
-// line where the top cut its start, while head's measure of it is under
-// minFolded (HeadLine).
+// line where the top cut its start, and the first line of each retention of
+// an attached window sent a state where its top cuts a line, while head's
+// measure of it is under minFolded (HeadLines).
 func (s *Local) CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded int, tail, head func(string) int) (TermCapture, bool) {
 	if !s.hasModel {
 		return TermCapture{None: true}, true
@@ -315,14 +321,64 @@ func (s *Local) CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded
 			}
 		}
 		normal, alt := vt.Capture(minEnds, minFolded, tail)
-		first := vt.HeadLine(minFolded, head)
+		heads := vt.HeadLines(s.headBacks(), minFolded, head)
 		if !vt.Usable() {
 			return
 		}
-		c = TermCapture{Normal: normal, Alt: alt, Head: first}
+		c = TermCapture{Normal: normal, Alt: alt, Heads: distinctHeads(heads)}
 	})
 	c.Copies = copies
 	return c, true
+}
+
+// headBacks is where the heads are read: the model's own top, and each
+// retention of an attached window that was sent a state. The caller holds
+// vtMu.
+func (s *Local) headBacks() []int {
+	backs := make([]int, 0, 1+len(s.retentions))
+	backs = append(backs, math.MaxInt)
+	for lines := range s.retentions {
+		backs = append(backs, lines)
+	}
+	return backs
+}
+
+// distinctHeads is the heads read, each once, none empty.
+func distinctHeads(heads []string) []string {
+	var out []string
+	for _, h := range heads {
+		if h != "" && !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// retainLocked counts the lines of history sub asked for with the state it
+// is sent among the session's retentions, until it leaves
+// (forgetRetainedLocked). The caller holds vtMu.
+func (s *Local) retainLocked(sub *Subscription, lines int) {
+	if sub.retained {
+		return
+	}
+	if s.retentions == nil {
+		s.retentions = map[int]int{}
+	}
+	s.retentions[lines]++
+	sub.retains, sub.retained = lines, true
+}
+
+// forgetRetainedLocked takes sub's lines out of the retentions, its number
+// going with it unless another window holds the same. The caller holds vtMu
+// (none needed for a session without a model, which retains nothing).
+func (s *Local) forgetRetainedLocked(sub *Subscription) {
+	if !sub.retained {
+		return
+	}
+	sub.retained = false
+	if s.retentions[sub.retains]--; s.retentions[sub.retains] <= 0 {
+		delete(s.retentions, sub.retains)
+	}
 }
 
 // MakeTermCopy tries the copy of the history a due change asks for (where

@@ -1,6 +1,9 @@
 package xterm
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Not a port: what the session's copied-output check reads of the model
 // (DESIGN-T4 section 7, items 1 to 3) and whether the model still holds what
@@ -105,45 +108,109 @@ func (t *Terminal) Capture(minEnds, minFolded int, folded func(string) int) (nor
 	return normal, alt
 }
 
-// HeadLine is the history's first held line as a window shows it when the
-// rows let go at the top took its start (its first held row continues a row
-// no longer held): its text from that row to the line's end, the screen's
-// rows included where it reaches them. It answers "" when the first held
-// row begins its line, when none is held, and when folded of the line
-// reaches minFolded bytes (the walk stops there: the tail's own measure). A
-// model that gave up, or that gives up in the read, answers "".
-func (t *Terminal) HeadLine(minFolded int, folded func(string) int) (head string) {
+// HeadLines is, for each back in backs, the line a window shows first when
+// its top is the row back rows before the history's end (a window that
+// keeps back rows of history, once it holds that many; a back at or past
+// the rows held is the history's first held row, the model's own top), where
+// that row continues a row before it (a row the window let go): its text
+// from that row to the line's end, the screen's rows included where it
+// reaches them. It answers "" where the row begins its line, when no
+// history is held, and when folded of the line from that row reaches
+// minFolded bytes (each walk stops there: the tail's own measure). folded
+// measures one row's text alone. The rows are walked once for every back
+// together, each read at most once. A model that gave up, or that gives up
+// in the read, answers "" for each.
+func (t *Terminal) HeadLines(backs []int, minFolded int, folded func(string) int) (heads []string) {
+	heads = make([]string, len(backs))
 	if !t.begin() {
-		return ""
+		return heads
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			head = ""
+			heads = make([]string, len(backs))
 			t.end(r, "a read of the history")
 			return
 		}
 		t.end(nil, "")
 	}()
 	b := t.normal
-	if t.held() == 0 || !b.lines.get(0).wrapped {
-		return ""
+	held := t.held()
+	if held == 0 {
+		return heads
 	}
-	var sb strings.Builder
-	var line strings.Builder
-	bytes := 0
-	for i := 0; i < b.lines.length; i++ {
+	// The rows a head begins at, each with the backs it answers.
+	at := map[int][]int{}
+	var rows []int
+	for i, back := range backs {
+		r := held - min(max(back, 0), held)
+		if l := b.lines.get(r); l == nil || !l.wrapped {
+			continue
+		}
+		if at[r] == nil {
+			rows = append(rows, r)
+		}
+		at[r] = append(at[r], i)
+	}
+	slices.Sort(rows)
+	// The walk: the text from the earliest head still open, once, and each
+	// open head's place in it and its measure so far.
+	type open struct {
+		backs []int
+		from  int
+		bytes int
+	}
+	var opens []open
+	var line, sb strings.Builder
+	closeAll := func() {
+		text := line.String()
+		for _, o := range opens {
+			for _, i := range o.backs {
+				heads[i] = text[o.from:]
+			}
+		}
+		opens = opens[:0]
+		line.Reset()
+	}
+	k := 0
+	for r := 0; r < b.lines.length && (k < len(rows) || len(opens) > 0); r++ {
+		if len(opens) == 0 {
+			r = rows[k]
+		}
 		t.spend(costSlot)
-		l := b.lines.get(i)
-		if i > 0 && !l.wrapped {
+		l := b.lines.get(r)
+		if l == nil {
 			break
 		}
+		if !l.wrapped {
+			// The line of every open head ended at the row before.
+			closeAll()
+		}
+		if k < len(rows) && rows[k] == r {
+			opens = append(opens, open{backs: at[r], from: line.Len()})
+			k++
+		}
+		if len(opens) == 0 {
+			continue
+		}
 		text := rowText(l, &sb)
-		if bytes += folded(text); bytes >= minFolded {
-			return ""
+		if n := folded(text); n > 0 {
+			kept := opens[:0]
+			for _, o := range opens {
+				// Past the measure the line is in the rows fed: nothing more.
+				if o.bytes += n; o.bytes < minFolded {
+					kept = append(kept, o)
+				}
+			}
+			opens = kept
+		}
+		if len(opens) == 0 {
+			line.Reset()
+			continue
 		}
 		line.WriteString(text)
 	}
-	return line.String()
+	closeAll()
+	return heads
 }
 
 // appendRows adds rows [from, to) of b to lines, a row that continues the

@@ -1191,7 +1191,13 @@ tail back to two ends of line and 64 bytes as folded before its newest row
 whole), the screen and the alternate screen, and, where the rows let go
 at the top took the start of the history's first held line, that line as
 a window shows it while it is under 64 bytes as folded (the index holds
-it only inside the line it began as); a waiting check makes a due copy (where there is
+it only inside the line it began as); the same at the top of every
+attached window that was sent a state, the row as many rows before the
+history's end as the lines it asked for (a state begins on a line's
+first row, and the window's top then moves only as its own terminal lets
+rows go: the session keeps one number for each distinct ask among such
+windows, at most one for each viewer, and the rows are walked once for
+all of them); a waiting check makes a due copy (where there is
 room), waits for the index and reads again (at most three rounds, then
 `pending`; the waiting checks read in turn, one at a time, and a check
 whose context ends while it waits for its turn answers `pending` at

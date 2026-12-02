@@ -115,9 +115,10 @@ func (g *outputGuard) waitNow(ctx context.Context) (context.Context, context.Can
 // there: no check answers clean while one has; the status notes that
 // session), and false when a model could not be read before ctx ended.
 // Without resync it stops at the first copy due.
-// The history's first line where the top cut its start is a text of its own
-// (TermCapture.Head): a window shows it as a line, the index holds it only
-// inside the line it began as. Each session due comes with its count of
+// The first line a window shows where its top cut a line's start (the
+// history's own top, and each retention of a window sent a state) is a text
+// of its own (TermCapture.Heads): a window shows it as a line, the index
+// holds it only inside the line it began as. Each session due comes with its count of
 // copies and renewals as its capture began (TermCapture.Copies), which a
 // note for the status carries.
 func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string, due []termAt, failed, ok bool) {
@@ -146,8 +147,8 @@ func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string
 			if len(c.Alt) > 0 {
 				seen = append(seen, c.Alt)
 			}
-			if c.Head != "" {
-				seen = append(seen, []string{c.Head})
+			for _, h := range c.Heads {
+				seen = append(seen, []string{h})
 			}
 		}
 	}
