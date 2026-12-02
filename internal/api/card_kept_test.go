@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/session"
@@ -25,6 +26,22 @@ func chatWith(t *testing.T) (*testEnv, *session.Local, *sessiontest.FakeProtocol
 	}
 	p.TurnStarted("")
 	return e, l, p
+}
+
+// indexedAll waits for the index to hold all that was fed it: folding the
+// megabyte a card past a part keeps takes tens of seconds under the race
+// detector on a loaded machine, past the shared wait's bound, so this wait
+// has a bound of its own, which only bounds a hang. Each check waits on the
+// feeds itself (whole, up to its catch-up bound).
+func indexedAll(t *testing.T, e *testEnv) {
+	t.Helper()
+	end := time.Now().Add(3 * time.Minute)
+	for !e.srv.outputs.whole(context.Background()) {
+		if time.Now().After(end) {
+			t.Fatal("the index never held all that was fed it")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // A cut between two parts of what a card keeps falls where it falls, and
@@ -76,7 +93,7 @@ func TestARunAcrossACutBetweenPartsIsKeptWhole(t *testing.T) {
 			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Ref == "srv-cut"
 		})
 	})
-	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(context.Background()) })
+	indexedAll(t, e)
 	const run = "team-00000001"
 	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
 	quotedOutput(t, e, run, "g1", copied)
@@ -97,7 +114,7 @@ func TestANoBreakSpaceIsDrawnAsAMark(t *testing.T) {
 			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Ref == "srv-nbsp"
 		})
 	})
-	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(context.Background()) })
+	indexedAll(t, e)
 	const run = "team-00000001"
 	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
 	quotedOutput(t, e, run, "g1", copied)
@@ -126,7 +143,7 @@ func TestAToolStepsSummaryIsKeptAsItsRowDrawsIt(t *testing.T) {
 	entriesWhen(t, l, "the step running", func(es []session.TranscriptEntry) bool {
 		return hasEntry(es, func(e session.TranscriptEntry) bool { return e.Kind == session.EntryTool && e.Ref == "call-tags" })
 	})
-	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(context.Background()) })
+	indexedAll(t, e)
 	const run = "team-00000001"
 	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
 	quotedOutput(t, e, run, "g1", copied)
