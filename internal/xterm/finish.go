@@ -447,11 +447,7 @@ func (w *writer) pending() {
 		}
 		w.b.WriteString(paramsText(&p.params))
 		w.collected(inter)
-		if inter != 0 {
-			w.b.WriteByte('0')
-		} else {
-			w.b.WriteByte('<')
-		}
+		w.ignore(trivial && prefix == 0, inter)
 	case stSOSPMAPCString:
 		c1(0x98, "\x1bX")
 	case stOSCString:
@@ -478,11 +474,7 @@ func (w *writer) pending() {
 		dcs()
 	case stDCSIgnore:
 		dcs()
-		if inter != 0 {
-			w.b.WriteByte('0')
-		} else {
-			w.b.WriteByte('<')
-		}
+		w.ignore(trivial && prefix == 0, inter)
 	case stDCSPassthrough:
 		// The final the string was hooked with answers only (DECRQSS): any
 		// final with no handler holds the same state.
@@ -490,6 +482,22 @@ func (w *writer) pending() {
 		w.b.WriteByte('p')
 	}
 	w.b.Write(w.t.decoder.pending())
+}
+
+// ignore writes the byte that puts a CSI or DCS the parameters and
+// intermediates were written for into its ignore state: a parameter byte
+// after an intermediate, else a prefix byte after the parameters. With
+// nothing written yet a prefix byte would be the sequence's prefix, so a
+// first parameter of 0 goes before it.
+func (w *writer) ignore(nothingYet bool, inter uint32) {
+	switch {
+	case inter != 0:
+		w.b.WriteByte('0')
+	case nothingYet:
+		w.b.WriteString("0<")
+	default:
+		w.b.WriteByte('<')
+	}
 }
 
 func (w *writer) collected(c uint32) {

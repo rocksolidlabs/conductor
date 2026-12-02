@@ -282,7 +282,43 @@ func handlerCorpora() []corpusCase {
 		add(&c, p.after, " words after")
 		out = append(out, c)
 	}
+	out = append(out, ignoreCutCases()...)
 	return append(out, stringCutCases()...)
+}
+
+// ignoreCutCases cut a window open inside a sequence the parser is ignoring
+// (a prefix byte after the parameters, a parameter byte after an
+// intermediate), and beside it in the states it is restored from, a case
+// each: a letter of two bytes, digits, a final and text follow, and for a
+// DCS the string's end. A late window ignores what the watching one ignores.
+func ignoreCutCases() []corpusCase {
+	var out []corpusCase
+	for _, p := range []struct{ why, before, after string }{
+		{"a CSI with a prefix byte after its first parameter", "\x1b[0<", "\u00e9123mX"},
+		{"a CSI with a prefix byte after two zeros", "\x1b[00>", "\u00e9123mX"},
+		{"a CSI with a question mark after its first parameter, then parameters", "\x1b[0?1;2", "\u00e9123mX"},
+		{"a CSI opened by C1 with a prefix byte after its first parameter", "\u009b0=", "1;4hX"},
+		{"a CSI with a prefix byte after a prefix", "\x1b[<<", "\u00e9123mX"},
+		{"a CSI with a prefix byte after a private mode's number", "\x1b[?1<", "\u00e9123mX"},
+		{"a CSI with a digit after an intermediate", "\x1b[$0", "\u00e9123mX"},
+		{"a CSI with a prefix byte after a parameter", "\x1b[1<", "\u00e94hX"},
+		{"a DCS with a prefix byte after its first parameter", "\x1bP0<", "\u00e9123mX\x1b\\Z"},
+		{"a DCS with a question mark after two zeros", "\x1bP00?", "\u00e9123mX\x1b\\Z"},
+		{"a DCS opened by C1 with a prefix byte after its first parameter", "\u00900<", "1$qm\u009cZ"},
+		{"a DCS with a prefix byte after a prefix", "\x1bP??", "\u00e9123mX\x1b\\Z"},
+		{"a DCS with a digit after an intermediate", "\x1bP$0", "\u00e9123mX\x1b\\Z"},
+		{"a DCS with a prefix byte after a parameter", "\x1bP1<", "\u00e9123mX\x1b\\Z"},
+		{"a CSI's first parameter", "\x1b[0", "\u00e9123mX"},
+		{"a DCS's first parameter", "\x1bP0", "\u00e9123mX\x1b\\Z"},
+		{"an OSC opened by C1 inside an ignored CSI", "\x1b[0<\u009d2;ti", "tle\x07X"},
+	} {
+		c := corpusCase{Name: "a cut inside a sequence: " + p.why, Cols: 30, Rows: 4, Scrollback: 5}
+		add(&c, "words\r\n"+p.before)
+		cuts(&c, "after "+fmt.Sprintf("%q", p.before))
+		add(&c, p.after, " words after")
+		out = append(out, c)
+	}
+	return out
 }
 
 // stringCutCases cut a window open inside each kind of string the parser
