@@ -3,7 +3,7 @@ import { Terminal, type ILink, type ILinkProvider } from '@xterm/xterm'
 import { liveAttention } from '~/utils/attention'
 import { holdsBreak, PASTE_BREAKS, PASTE_HELD, PASTE_MOVED, PASTE_OFFLINE, pasteHeld, pasteKeys, startupShown } from '~/utils/terminalPaste'
 import { FitAddon } from '@xterm/addon-fit'
-import { scaledFont, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type SizerView } from '~/utils/terminalSizer'
+import { nextScaledFont, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type FontTries, type SizerView } from '~/utils/terminalSizer'
 import { clipboardKey, forcesSelection, menuPress, pressClearsSelection, readRightClickPastes, rightClick, RightPress, withholdsMove, writeRightClickPastes } from '~/utils/terminalClipboard'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -517,13 +517,17 @@ function scheduleTileScale() {
   })
 }
 
-// Scale mode: pick a font size that roughly fills the pane (a full view: up to
-// its own size, scaledFont), then apply the remaining factor, when it shrinks,
-// as a CSS transform so the whole screen stays visible. The font it settled on
-// is on the host as data-scaled-font, for a test to read once it has settled.
+// Scale mode: pick the largest font size whose grid fits the pane (a full view:
+// up to its own size; nextScaledFont), then apply the remaining factor, when it
+// shrinks, as a CSS transform so the whole screen stays visible: only where the
+// least size does not fit or its six changes ran out, since xterm.js places a
+// pointer in a shrunk grid as if it were not. The font it settled on is on the host as data-scaled-font, for a
+// test to read once it has settled.
 const scaledAt = ref<number>()
 let scaleFrame: number | undefined
 let fontAdjustments = 0
+/** The fonts tried for the grid and pane named by `at` (nextScaledFont). */
+let fontTries: FontTries & { at?: string } = {}
 
 function applyScale() {
   const el = term?.element
@@ -538,7 +542,10 @@ function applyScale() {
   if (!natW || !natH || !hw || hh <= 0) return
   const k = Math.min(hw / natW, hh / natH)
   const font = term.options.fontSize ?? props.fontSize
-  const want = scaledFont(font, k, props.fit, props.fontSize)
+  // What the tries showed holds for this grid in this pane.
+  const tried = `${term.cols}x${term.rows}:${hw}x${hh}`
+  if (fontTries.at !== tried) fontTries = { at: tried }
+  const want = nextScaledFont(font, k, props.fit, props.fontSize, fontTries)
   if (want !== font && fontAdjustments < 6) {
     fontAdjustments++
     term.options.fontSize = want // the element resizes; the observer calls applyScale again
@@ -928,6 +935,8 @@ onMounted(() => {
   // Re-measure once the bundled font has loaded so cell metrics are exact.
   document.fonts?.ready.then(() => {
     if (!term) return
+    // A font's cells are measured again: what the tries showed no longer holds.
+    fontTries = {}
     if (scaledView.value) scheduleScale()
     else scheduleResize()
   })

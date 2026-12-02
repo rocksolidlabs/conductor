@@ -4362,7 +4362,11 @@ first, found measuring the echo over the switchyard (round 13, PR #81).
   `sizedBy`; a page talking to an older host (no `sizer`) keeps the old
   rule. In the browser a full view that does not hold the size shows the
   session's grid scaled to its pane (the run tiles' scale), a view-only
-  link included, and a controller's view says "Sized by Jane · 212 × 54"
+  link included: drawn at the largest font whose grid fits the pane, and
+  shrunk only where the least font does not fit, since xterm.js places a
+  pointer in a shrunk grid as if it were not (a drag selects the cells it
+  passes over; `terminalSizer.test.ts` tries every starting font,
+  `mouse.spec.ts` drags on a view link); a controller's view says "Sized by Jane · 212 × 54"
   with **Fit to my window** in the terminal's corner; tiles keep their own
   fit. Tests: Go `session` (the owner's window, a second window and a
   control link joining without a resize, their passive resizes refused, a

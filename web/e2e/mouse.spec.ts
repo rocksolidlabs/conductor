@@ -380,6 +380,8 @@ test('a click clears the selection under the first encoding and on a view link',
     await expect.poll(() => got().slice(after)).toMatch(/\x1b\[MC[\s\S]{2}/)
 
     // A view link's terminal reports nothing: a Shift+drag selects there, and a click on a link opens it and clears the selection.
+    // Its grid is the session's, drawn at the largest size that fits the window (9 px here; 10 px does not fit), unshrunk: xterm.js
+    // places a pointer in a grid shrunk to fit as if it were not, and a drag over the word ended a cell early.
     const { token } = await api.ok<{ token: string }>('POST', `/api/sessions/${s.id}/links`, { role: 'view' })
     const guestCtx = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] })
     try {
@@ -391,6 +393,8 @@ test('a click clears the selection under the first encoding and on a view link',
       await expect(guest.locator('[data-transport-state]').first()).toHaveAttribute('data-transport-state', 'open', { timeout: 30_000 })
       await reporting(guest, true)
       const gmid = await cell(guest, 40, 10)
+      const shrunk = await guest.locator('.terminal-host .xterm-screen').first().evaluate((el) => el.getBoundingClientRect().width / (el as HTMLElement).offsetWidth)
+      expect(shrunk, 'the grid drawn unshrunk').toBe(1)
       await setClip(guest, 'nothing-copied')
       await shiftDragWord(guest, gmid)
       await guest.keyboard.press('Control+Shift+C')

@@ -65,3 +65,29 @@ export function scaledFont(font: number, k: number, fit: SizerView['fit'], own: 
   const max = fit === 'fill' ? Math.min(own, SCALE_FONT.max) : SCALE_FONT.max
   return Math.max(SCALE_FONT.min, Math.min(max, Math.round(font * k)))
 }
+
+/**
+ * What a scaled pane's tries have shown for one grid in one pane: the largest font whose grid fit (`fits`) and the least whose grid
+ * did not (`over`). Begun again when the grid, the pane or the font's cells change.
+ */
+export interface FontTries {
+  fits?: number
+  over?: number
+}
+
+/**
+ * The font a scaled pane draws at next, from `font`, the one drawn now, whose grid is `k` times smaller than the pane (below 1, it
+ * does not fit), noted in `tries`: scaledFont's guess, never a font already seen too large for the pane and never below one seen to
+ * fit. A font's cells are whole pixels, so one size up can be a fifth wider, and the guess alone went back and forth between two
+ * sizes (9 and 10 for a 132-column grid in a 712-pixel pane) until the view's count of changes ran out, stopping on either, the
+ * larger shrunk to fit. Kept between its tries, it stops on the largest size whose grid fits, drawn unshrunk; only a grid that does
+ * not fit at the least size is shrunk.
+ */
+export function nextScaledFont(font: number, k: number, fit: SizerView['fit'], own: number, tries: FontTries): number {
+  if (k < 1) tries.over = Math.min(tries.over ?? Number.POSITIVE_INFINITY, font)
+  else tries.fits = Math.max(tries.fits ?? 0, font)
+  let want = scaledFont(font, k, fit, own)
+  if (tries.over !== undefined && want >= tries.over) want = tries.over - 1
+  if (tries.fits !== undefined && want < tries.fits) want = tries.fits
+  return Math.max(SCALE_FONT.min, want)
+}
