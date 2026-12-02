@@ -118,6 +118,11 @@ type Options struct {
 	// long as the transcript does. Neither may block.
 	OnTranscriptPiece   func(sessionID, key string, data []byte)
 	OnTranscriptDropped func(sessionID string, keys []string)
+	// MaxShownKept is the session's budget of what its entries keep as
+	// drawn for the copied-output check (the bytes of their pieces under
+	// "<seq>/shown/<n>"): past it the oldest that are not held go whole.
+	// MaxShownKept when zero; a test's smaller one.
+	MaxShownKept int
 	// AcceptWait is how long a message written into a session in the
 	// protocol way waits for the agent's acknowledgement before it is
 	// unconfirmed; AcceptWait when zero.

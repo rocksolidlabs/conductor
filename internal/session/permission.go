@@ -468,10 +468,25 @@ func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref stri
 }
 
 // keepRequestLocked keeps for the copied-output check what the entry at
-// seq of a permission request keeps (requestKept): handed on with out. The
+// seq of a permission request keeps (requestKept): handed on with out, what
+// it keeps as drawn counted in the session's budget (keepShownLocked). The
 // caller holds s.mu.
 func (s *Local) keepRequestLocked(seq uint64, e TranscriptEntry, input []byte, taken bool, shown [][]byte, out *applied) {
 	out.captured = append(out.captured, requestKept(seq, e, input, taken, shown)...)
+	s.keepShownLocked(seq, shownSize(shown))
+}
+
+// keepShownLocked counts n bytes the entry seq keeps as drawn toward the
+// session's budget (Options.MaxShownKept, else MaxShownKept): past it the
+// oldest entries that keep such bytes and are not held go whole, named to
+// the hooks as any entry dropped is, after the pieces out hands on. The
+// caller holds s.mu.
+func (s *Local) keepShownLocked(seq uint64, n int) {
+	budget := s.opts.MaxShownKept
+	if budget <= 0 {
+		budget = MaxShownKept
+	}
+	s.transcript.keepShown(seq, n, budget)
 }
 
 // permissionTimedOut is PermissionWait passed with r unanswered: denied.

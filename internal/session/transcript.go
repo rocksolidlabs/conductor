@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -223,11 +224,13 @@ type TurnUsage struct {
 	CostUSD      float64 `json:"costUsd,omitempty"`
 }
 
-// ringEntry is an entry as the ring keeps it: its encoded size, and
-// whether it is held (an open request's).
+// ringEntry is an entry as the ring keeps it: its encoded size, the bytes
+// it keeps as drawn for the copied-output check (shown, under PartShown:
+// keepShown), and whether it is held (an open request's).
 type ringEntry struct {
 	e      TranscriptEntry
 	size   int
+	shown  int
 	pinned bool
 }
 
@@ -263,6 +266,9 @@ type transcriptRing struct {
 	parts     map[partKey]*ringPart
 	partOrder []partKey
 	partBytes int
+	// shownBytes is what every entry keeps as drawn, together
+	// (MaxShownKept).
+	shownBytes int
 	// dropped is the keys of what the bounds let go since the last
 	// takeDropped: "<seq>" for an entry (and its parts), "<seq>/<part>" for
 	// a part alone. Bounded by what the ring held.
@@ -350,14 +356,44 @@ func (r *transcriptRing) trim() {
 		if i == len(r.entries) {
 			return
 		}
-		re := r.entries[i]
-		r.entries = append(r.entries[:i], r.entries[i+1:]...)
-		r.bytes -= re.size
-		r.droppedMark = max(r.droppedMark, re.e.Mark)
-		r.dropped = append(r.dropped, strconv.FormatUint(re.e.Seq, 10))
-		for _, name := range []string{PartInput, PartOutput, PartDiff} {
-			r.dropPart(partKey{re.e.Seq, name})
+		r.dropEntry(i)
+	}
+}
+
+// dropEntry lets the i-th entry go, whole: its parts, what it keeps as
+// drawn, and its key named for the hooks ("<seq>": every piece under it
+// goes from the copied-output index) and its mark for the pages.
+func (r *transcriptRing) dropEntry(i int) {
+	re := r.entries[i]
+	r.entries = append(r.entries[:i], r.entries[i+1:]...)
+	r.bytes -= re.size
+	r.shownBytes -= re.shown
+	r.droppedMark = max(r.droppedMark, re.e.Mark)
+	r.dropped = append(r.dropped, strconv.FormatUint(re.e.Seq, 10))
+	for _, name := range []string{PartInput, PartOutput, PartDiff} {
+		r.dropPart(partKey{re.e.Seq, name})
+	}
+}
+
+// keepShown counts n bytes the entry seq keeps as drawn (its pieces under
+// PartShown, as the copied-output index is handed them) toward the
+// session's budget, budget bytes (MaxShownKept), and, past it, lets the
+// oldest entries that keep such bytes and are not held go whole
+// (dropEntry), by the path every entry the ring drops goes: an open
+// request's entry is held, as its input is.
+func (r *transcriptRing) keepShown(seq uint64, n, budget int) {
+	re := r.find(seq)
+	if re == nil {
+		return
+	}
+	r.shownBytes += n - re.shown
+	re.shown = n
+	for r.shownBytes > budget {
+		i := slices.IndexFunc(r.entries, func(o *ringEntry) bool { return o.shown > 0 && !o.pinned })
+		if i < 0 {
+			return
 		}
+		r.dropEntry(i)
 	}
 }
 
