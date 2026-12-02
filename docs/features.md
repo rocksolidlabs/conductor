@@ -1059,7 +1059,9 @@ a flag, or its session's start holds one beside its one `--session-id`.
   like nothing to press, and one line says why), and only when the digest the page
   computes of what it drew is the request's: the answer carries it. Only the
   operator gets the buttons; anyone else reads "Only the person who runs this
-  server can answer." No reply bar repeats the question beside the chat, and
+  server can answer." A Codex command's reason (the program gives one with
+  every command it asks about, at most 4,096 bytes) is a row of the card
+  under the command and its folder, read to its end before Allow once. No reply bar repeats the question beside the chat, and
   the sidebar's row says "Answer it in the chat."
 - **Links.** A view link and a control link see the chat on the join page; a
   control link may write and press Stop (on a Codex chat it is told, in the

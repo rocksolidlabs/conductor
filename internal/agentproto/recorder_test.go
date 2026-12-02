@@ -147,6 +147,9 @@ func (r *recorder) render() string {
 			if e.perm.DenyNoMessage {
 				extra += " denyNoMessage"
 			}
+			if e.perm.StepInput != nil {
+				extra += " step=" + compact(e.perm.StepInput)
+			}
 			fmt.Fprintf(&b, "permission %s call=%s %s cwd=%q%s input=%s\n", e.ref, e.perm.Call, e.perm.Tool, e.perm.Cwd, extra, compact(e.perm.Input))
 		case "commands":
 			fmt.Fprintf(&b, "commands %d", len(e.cmds))

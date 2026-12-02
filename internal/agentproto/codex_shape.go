@@ -283,11 +283,24 @@ var codexDecision = func(raw json.RawMessage) bool {
 
 var codexNetworkAmendment = codexObject{"action": req(oneOf("allow", "deny")), "host": req(isString)}
 
+// MaxCodexReason bounds a command's request's reason, in bytes of its text
+// as it decodes (whatever its JSON spelling).
+const MaxCodexReason = 4096
+
+// codexReason is a reason a command's request may carry: a string whose
+// decoded text is at most MaxCodexReason bytes, the empty string and one of
+// spaces alone too.
+func codexReason(raw json.RawMessage) bool {
+	var s string
+	return isString(raw) && json.Unmarshal(raw, &s) == nil && len(s) <= MaxCodexReason
+}
+
 // codexCommandApproval is item/commandExecution/requestApproval's params
-// as the driver takes them: what it asks no more than its item showed. A
-// network context, added permissions, a sub-approval, a reason or another
+// as the driver takes them: what it asks no more than its item showed, and
+// its reason, which the card shows with the command and the folder. A
+// network context, added permissions, a sub-approval or another
 // environment are values the card does not show: present (not null), the
-// request is not read.
+// request is not read; so is a reason past its bound or of another type.
 var codexCommandApproval = codexObject{
 	"threadId":                        req(isString),
 	"turnId":                          req(isString),
@@ -301,7 +314,7 @@ var codexCommandApproval = codexObject{
 	"proposedExecpolicyAmendment":     null(arrayOf(isString)),
 	"proposedNetworkPolicyAmendments": null(arrayOf(closedObject(codexNetworkAmendment))),
 	"availableDecisions":              null(arrayOf(codexDecision)),
-	"reason":                          absentOrNull,
+	"reason":                          null(codexReason),
 	"networkApprovalContext":          absentOrNull,
 	"additionalPermissions":           absentOrNull,
 	"approvalId":                      absentOrNull,

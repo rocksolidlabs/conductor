@@ -269,8 +269,10 @@ func (s *Local) closeNotAsShownLocked(p *protocolWay, r *openPermission, err err
 
 // matchLocked is the open request a answers, checked as the hand-over
 // checks it: ErrQuestionAnswered when none is open by its question,
-// ErrStaleRequest when its call or digest differ or its call has a
-// result. The caller holds s.mu.
+// ErrStaleRequest when its call or digest (the input shown's) differ or its
+// call has a result; errNotAsShown when the session no longer holds the
+// call announced as it was bound (its step's digest). The caller holds
+// s.mu.
 func (s *Local) matchLocked(p *protocolWay, a proto.PermissionAnswer) (*openPermission, error) {
 	for _, r := range p.perms {
 		if r.question != a.Question {
@@ -285,7 +287,7 @@ func (s *Local) matchLocked(p *protocolWay, a proto.PermissionAnswer) (*openPerm
 		// The call as it was shown: a call the session no longer holds, or
 		// holds announced again with another input, is not the one asked
 		// about.
-		if t := p.tools[r.call]; r.call != "" && (t == nil || t.digest != r.digest) {
+		if t := p.tools[r.call]; r.call != "" && (t == nil || t.digest != r.stepDigest) {
 			return r, errNotAsShown
 		}
 		return r, nil

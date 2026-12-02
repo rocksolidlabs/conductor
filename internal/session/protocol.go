@@ -331,7 +331,9 @@ type openPermission struct {
 	ref      string
 	call     string
 	question string
-	// digest is the input's (inputSha256), plain the question's plain
+	// digest is the input's (inputSha256), stepDigest the announced call's
+	// it was bound to (the input's own, unless the request named a step
+	// input: PermissionRequest.StepInput), plain the question's plain
 	// words' kind; held the POST that holds a request put to the prompt
 	// tool (nil for an in-stream one); claim the operator's answer's while
 	// it is checked, handed once its verdict is on its way; stop ends its
@@ -339,6 +341,7 @@ type openPermission struct {
 	// a tool server passes on), server that server's name, offersSession
 	// that it offers an answer for the rest of the child's session.
 	digest        string
+	stepDigest    string
 	plain         string
 	kind          string
 	server        string
@@ -1931,6 +1934,16 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	if clean {
 		digest = digestOf(r.Tool, canon)
 	}
+	// The announced call's digest, which the binding compares: the step
+	// input's where the request names one, and it is canonical and held
+	// whole in the input shown (a member shown can stand in for none of the
+	// step's); else the input's own.
+	stepDigest, stepHeld := digest, true
+	if r.StepInput != nil {
+		stepCanon, stepClean := strictCanonical(r.StepInput)
+		stepHeld = stepClean && clean && holdsMembers(canon, stepCanon)
+		stepDigest = digestOf(r.Tool, stepCanon)
+	}
 	entry := s.permissionEntryLocked(p, r.Call, r.Tool, r.Input, digest, r.Cwd)
 	entry.Ref = cutAt(r.Ref, MaxEntryRef)
 	why := ""
@@ -1951,11 +1964,13 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 		shown, _ = shownOf(entry, nil)
 	case !clean:
 		why = NotExactWords
+	case !stepHeld:
+		why = NotACallWords
 	case p.requests+p.inStreamLocked() >= MaxPendingPermissions:
 		// Past the bound: denied, never left waiting.
 		why = TooManyRequestsWords
 	default:
-		call, why = s.bindInStreamLocked(p, r.Call, r.Tool, digest)
+		call, why = s.bindInStreamLocked(p, r.Call, r.Tool, stepDigest)
 		if why == "" && walked != "" {
 			why = walked
 		}
@@ -1988,7 +2003,7 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	}
 	entry.DenyStopsTurn, entry.DenyNoMessage = r.DenyStopsTurn, r.DenyNoMessage
 	taken := s.takeLocked(p, entry, call, r.Ref, r.Input, shown, nil, &out)
-	taken.offersSession = r.OffersSession
+	taken.offersSession, taken.stepDigest = r.OffersSession, stepDigest
 	s.mu.Unlock()
 	s.sendApplied(out)
 }

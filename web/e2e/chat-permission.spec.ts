@@ -160,6 +160,44 @@ test("a call with its description, as every real one has, is allowed with one pr
   }
 })
 
+test("a command's reason is a row of its card: drawn with its marks, read to its end before Allow once, inside what the answer names", async ({ browser }) => {
+  const api = own.api
+  const { s, conv } = await launch(api, sessions, 'e2e chat permission reason', 'asker-proto')
+  // A window short enough that the reason's 36 lines cannot lie whole in the chat's pane above the box.
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 560 })
+  try {
+    const view = await openSession(page, s.id)
+    await firstTurn(page, api, s.id)
+    await toChat(api, s.id, view)
+    const chat = page.locator('[data-chat-view]')
+    await say(page, 'ask reason')
+    budget(10 * STEP_MS + 3 * LONG_MS)
+    const q = openQuestion(page)
+    await expect(lineButton(q)).toBeVisible({ timeout: LONG_MS })
+    await lineButton(q).click()
+    const whole = q.locator('[data-permission-whole]')
+    await expect(whole).toContainText('May I run it? (reasonend)')
+    // The row named as the input names it, under the command, its zero-width space a mark.
+    await expect(whole.locator('dt').filter({ hasText: /^reason$/ })).toHaveCount(1)
+    await expect(whole.locator('[data-hidden-mark]').first()).toBeVisible()
+    expect(await whole.innerText()).toContain(`Ada asked for${'\\'}u200B notes`)
+    await expect(q.locator('[data-permission-hidden]')).toHaveText('This call holds characters that are not shown as typed.')
+    // Read to its end: the input's last row is the reason's last line; until it has been in view, Allow once waits.
+    await lineButton(q).evaluate((el) => el.scrollIntoView({ block: 'start' }))
+    await expect(q.locator('[data-permission-input-end]')).not.toBeInViewport()
+    await expect(q.locator('[data-permission-allow]')).toBeDisabled()
+    await q.locator('[data-permission-input-end]').evaluate((el) => el.scrollIntoView({ block: 'end' }))
+    await q.locator('[data-permission-allow]').scrollIntoViewIfNeeded()
+    await expect(q.locator('[data-permission-allow]')).toBeEnabled()
+    // Allowed under the digest of the whole input, the reason in it: the session takes the answer and the call runs.
+    await q.locator('[data-permission-allow]').click()
+    await expect.poll(() => readStub(own, conv, 'allowed'), { timeout: LONG_MS }).not.toBe('')
+    await expect(chat.locator('[data-permission-question]').first()).toHaveAttribute('data-permission-state', 'allowed', { timeout: LONG_MS })
+  } finally {
+    await page.context().close()
+  }
+})
+
 test("an Edit's question: a small change drawn whole with its path, a large one's path whole in its line", async ({ browser }) => {
   const api = own.api
   const { s } = await launch(api, sessions, 'e2e chat permission edit', 'asker-proto')

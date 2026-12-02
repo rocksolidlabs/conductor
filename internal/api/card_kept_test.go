@@ -148,3 +148,34 @@ func TestAToolStepsSummaryIsKeptAsItsRowDrawsIt(t *testing.T) {
 	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
 	quotedOutput(t, e, run, "g1", copied)
 }
+
+// A command's reason is a row of its card, kept as drawn for the copied-output
+// check as the command's is: Codex's request, its input the command, the
+// folder and the reason (two lines, a zero-width space in each), bound to
+// its step by the command and the folder; the reason copied off the card as
+// drawn (55 bytes, each line matched whole) is judged output.
+func TestACommandsReasonIsKeptAsItsRowDrawsIt(t *testing.T) {
+	const reason = "Shelf\u200blabel amber 4417\nShelf\u200blabel birch 9921"
+	const copied = `Shelf\u200Blabel amber 4417` + "\n" + `Shelf\u200Blabel birch 9921`
+	shortLines(t, copied)
+	step, err := json.Marshal(map[string]string{"command": "ls", "cwd": "/home/ada/code/shop-api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, err := json.Marshal(map[string]string{"command": "ls", "cwd": "/home/ada/code/shop-api", "reason": reason})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, l, f := chatWith(t)
+	f.ToolStarted(session.ToolStep{Ref: "call-reason", Name: "commandExecution", Input: step})
+	f.Permission(session.PermissionRequest{Ref: "req-reason", Call: "call-reason", Tool: "commandExecution", Input: shown, StepInput: step, Cwd: "/home/ada/code/shop-api"})
+	entriesWhen(t, l, "the request open", func(es []session.TranscriptEntry) bool {
+		return hasEntry(es, func(e session.TranscriptEntry) bool {
+			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Ref == "req-reason"
+		})
+	})
+	indexedAll(t, e)
+	const run = "team-00000001"
+	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
+	quotedOutput(t, e, run, "g1", copied)
+}

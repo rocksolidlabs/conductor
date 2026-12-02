@@ -236,6 +236,13 @@ type PermissionRequest struct {
 	// where the request carries them, arguments}).
 	Tool  string
 	Input []byte
+	// StepInput is the input of the call the request names as the stream
+	// announced it, where the input put to the person holds more (Codex's
+	// command request with its reason): every member of it is in Input,
+	// with the same value. The checks that the request is for the announced
+	// call compare its digest; the card, the answer and the check at the
+	// hand-over compare Input's. nil where Input is the call's own.
+	StepInput []byte
 	// Cwd is the folder the request names, where it names one.
 	Cwd string
 	// Server and Message are a PermissionServer request's: the server's

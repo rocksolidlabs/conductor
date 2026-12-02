@@ -109,6 +109,8 @@ test('a Codex session runs as a chat: its box says what a / may do, a message is
     await expect(q).toBeVisible({ timeout: LONG_MS })
     await expect(q.locator('[data-permission-words]')).toHaveText('Run a command?')
     await expect(q.locator('[data-permission-tool]')).toHaveText('commandExecution')
+    // Every command the program asks about carries its reason: a row of the card, as the command and its folder are.
+    await expect(q.locator('[data-permission-whole]')).toContainText('Ada asked for this, and the sandbox keeps the project read-only.')
     // Its refusal is the program's cancel, which stops the turn, and carries no message: the button says so, and no field is drawn.
     await expect(q.locator('[data-permission-deny]')).toHaveText('Deny and stop turn')
     await expect(q.locator('[data-permission-message]')).toHaveCount(0)

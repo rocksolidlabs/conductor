@@ -25,8 +25,8 @@
 //   "edit"        a file change that really writes notes.txt in the folder (a line added), its diff the change's
 //   "hold"        the turn's words wait at a gate of its own: <thread>.held is written as it waits, and it goes on once
 //                 <thread>.go exists (or the turn is interrupted)
-//   "ask command" a command announced, then put to the client as item/commandExecution/requestApproval, held until
-//                 answered; "ask edit" a file change put as item/fileChange/requestApproval; "ask withdraw" a command
+//   "ask command" a command announced, then put to the client as item/commandExecution/requestApproval with a reason, held
+//                 until answered; "ask edit" a file change put as item/fileChange/requestApproval; "ask withdraw" a command
 //                 asked about and taken back (serverRequest/resolved with no answer) once <thread>.withdraw exists.
 //                 Accepted, the step runs (its output "ran: <command>", or the file written) and <thread>.allowed is
 //                 written with the request's id; declined, the step is declined and <thread>.denied holds the request's
@@ -147,9 +147,11 @@ async function ask(kind) {
   const cmd = kind === 'withdraw' ? 'echo withdrawn' : 'echo allowed'
   const item = command(id, cmd)
   started(item)
-  // The recorded shape (0.172): the decisions it lists are accept, an amendment and cancel; a refusal is cancel.
+  // The recorded shape (0.172): the decisions it lists are accept, an amendment and cancel; a refusal is cancel. The program
+  // gives every command it asks about a reason.
   const decisions = ['accept', { acceptWithExecpolicyAmendment: { execpolicy_amendment: cmd.split(' ') } }, 'cancel']
-  const asked = request('item/commandExecution/requestApproval', { kind: 'command', threadId: thread, turnId, itemId: id, startedAtMs: Date.now(), environmentId: 'local', approvalId: null, reason: null, command: cmd, cwd: process.cwd(), commandActions: [{ type: 'unknown', command: cmd }], proposedExecpolicyAmendment: cmd.split(' '), availableDecisions: decisions })
+  const reason = 'Ada asked for this, and the sandbox keeps the project read-only.'
+  const asked = request('item/commandExecution/requestApproval', { kind: 'command', threadId: thread, turnId, itemId: id, startedAtMs: Date.now(), environmentId: 'local', approvalId: null, reason, command: cmd, cwd: process.cwd(), commandActions: [{ type: 'unknown', command: cmd }], proposedExecpolicyAmendment: cmd.split(' '), availableDecisions: decisions })
   const askedId = reqSeq
   if (kind === 'withdraw') {
     let answered = false

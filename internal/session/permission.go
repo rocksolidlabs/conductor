@@ -459,7 +459,7 @@ func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref stri
 	s.transcript.pin(seq, true)
 	// Its input, its summary and every string its card draws as text.
 	s.keepRequestLocked(seq, entry, input, true, shown, out)
-	r := &openPermission{seq: seq, ref: ref, call: entry.Call, question: entry.Question, digest: entry.InputSha256, plain: entry.Plain, held: held}
+	r := &openPermission{seq: seq, ref: ref, call: entry.Call, question: entry.Question, digest: entry.InputSha256, stepDigest: entry.InputSha256, plain: entry.Plain, held: held}
 	p.perms = append(p.perms, r)
 	gen := p.gen
 	r.stop = s.afterFunc(s.permissionWait(), func() { s.permissionTimedOut(p, gen, r) })
@@ -912,6 +912,22 @@ func strictCanonical(input []byte) ([]byte, bool) {
 // StrictCanonical is strictCanonical, for a driver that judges a line or a
 // value as the session does: false for what does not decode cleanly.
 func StrictCanonical(input []byte) ([]byte, bool) { return strictCanonical(input) }
+
+// holdsMembers says the canonical object whole holds every member of the
+// canonical object part, each with the same value: a step input held in
+// the input shown. False where either is no object.
+func holdsMembers(whole, part []byte) bool {
+	var w, p map[string]json.RawMessage
+	if json.Unmarshal(whole, &w) != nil || json.Unmarshal(part, &p) != nil || w == nil || p == nil {
+		return false
+	}
+	for k, v := range p {
+		if got, ok := w[k]; !ok || !bytes.Equal(got, v) {
+			return false
+		}
+	}
+	return true
+}
 
 // KeysOnce says input, one JSON value, gives no object a key twice, its
 // nesting within maxInputDepth.

@@ -110,6 +110,7 @@ func TestCodexFixturesReplay(t *testing.T) {
 		"recorded-unknown-profile":               fixtureVerdict,
 		"hand-built-mcp-and-others":              fixtureVerdict,
 		"hand-built-limit":                       fixtureVerdict,
+		"hand-built-command-reason":              inOrder("allow"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec, w, err := codexReplay(t, name+".jsonl", answer)
@@ -147,6 +148,8 @@ type codexSurface struct {
 		ClientNotifications []string            `json:"clientNotifications"`
 		ClientInfo          []string            `json:"clientInfo"`
 		TextUserInput       []string            `json:"textUserInput"`
+		// InitializeCapabilities are the capabilities initialize may name.
+		InitializeCapabilities []string `json:"initializeCapabilities"`
 	} `json:"stable"`
 	Answers map[string]map[string][]string `json:"answers"`
 }
@@ -168,9 +171,9 @@ func loadSurface(t *testing.T) codexSurface {
 }
 
 // stableLine says what is wrong with one line the driver wrote, against the
-// stable schema: a method or a field it does not name, the experimental API
-// declared, an answer it does not take, or one a chat never gives (a
-// session's or a lasting one).
+// stable schema: a method or a field it does not name, an initialize whose
+// capabilities are anything but experimentalApi true alone, an answer it
+// does not take, or one a chat never gives (a session's or a lasting one).
 func (s codexSurface) stableLine(line string) string {
 	var m map[string]json.RawMessage
 	if json.Unmarshal([]byte(line), &m) != nil {
@@ -198,8 +201,14 @@ func (s codexSurface) stableLine(line string) string {
 		}
 		switch method {
 		case "initialize":
-			if _, ok := params["capabilities"]; ok {
-				return "initialize declares capabilities"
+			caps := object(params["capabilities"])
+			for k := range caps {
+				if !slices.Contains(s.Stable.InitializeCapabilities, k) {
+					return "the capability " + k + " is not of the stable surface"
+				}
+			}
+			if len(caps) != 1 || string(caps["experimentalApi"]) != "true" {
+				return "initialize declares capabilities other than experimentalApi alone"
 			}
 			for k := range object(params["clientInfo"]) {
 				if !slices.Contains(s.Stable.ClientInfo, k) {
@@ -585,18 +594,22 @@ func codexBegun(t *testing.T, opts CodexOptions) (*Codex, *codexServer, *recorde
 	return c, s, rec, read
 }
 
-// The driver speaks the stable surface alone: every line it writes across a
+// The driver writes the stable surface alone: every line it writes across a
 // start, two messages, approvals answered both ways, the requests a chat
 // declines and a turn it stops names a method and fields of the stable
-// schema of CodexMinVersion, never declares the experimental API (no
-// capabilities at all), and never writes an amendment or a lasting meta.
-// The check itself breaks on an experimental field, a declared experimental
-// API, an amendment written and a meta other than the person's cancel.
+// schema of CodexMinVersion, declares the capability experimentalApi and no
+// other, and never writes an amendment or a lasting meta. The check itself
+// breaks on an experimental field, an initialize with no capability, with
+// experimentalApi false or with another capability beside it, an amendment
+// written and a meta other than the person's cancel.
 func TestCodexStableSurfaceOnly(t *testing.T) {
 	surf := loadSurface(t)
 	for _, bad := range []string{
 		`{"id":1,"method":"thread/resume","params":{"threadId":"x","history":[]}}`,
-		`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"conductor","version":"1"},"capabilities":{"experimentalApi":true}}}`,
+		`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"conductor","version":"1"}}}`,
+		`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"conductor","version":"1"},"capabilities":{"experimentalApi":false}}}`,
+		`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"conductor","version":"1"},"capabilities":{"experimentalApi":true,"requestAttestation":true}}}`,
+		`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"conductor","version":"1"},"capabilities":{"experimentalApi":true,"optOutNotificationMethods":[]}}}`,
 		`{"id":1,"method":"thread/memory/read","params":{}}`,
 		`{"id":1,"result":{"decision":"acceptWithExecpolicyAmendment"}}`,
 		`{"id":1,"result":{"action":"cancel","content":null,"_meta":{"persist":"always"}}}`,
@@ -1030,7 +1043,13 @@ func TestCodexClosedSchemas(t *testing.T) {
 			return strings.Replace(cmdApproval(id, "t", item, "ls", declineDecisions, ""), `"environmentId":"local"`, `"environmentId":"remote-1"`, 1)
 		},
 		func(id, item string) string {
-			return cmdApproval(id, "t", item, "ls", declineDecisions, `,"reason":"needs network"`)
+			return cmdApproval(id, "t", item, "ls", declineDecisions, `,"reason":"`+strings.Repeat("r", MaxCodexReason+1)+`"`)
+		},
+		func(id, item string) string {
+			return cmdApproval(id, "t", item, "ls", declineDecisions, `,"reason":7`)
+		},
+		func(id, item string) string {
+			return cmdApproval(id, "t", item, "ls", declineDecisions, `,"reason":"needs network","additionalPermissions":{}`)
 		},
 		func(id, item string) string {
 			return cmdApproval(id, "t", item, "ls", declineDecisions, `,"networkApprovalContext":{"host":"h","protocol":"https"}`)

@@ -3673,7 +3673,20 @@ false and no built-in names `codex-app-server` until the look below.
   declined or its resume refused. The fixtures are recorded from a real run
   of 0.172.0, every private field rewritten (`testdata/codex/README.md`);
   hand-built ones stay for what no recording holds.
-- `initialize` sends `clientInfo` (`conductor`) and no `capabilities` at all.
+- `initialize` sends `clientInfo` (`conductor`) and the capabilities
+  `{"experimentalApi": true}`, no other; nothing of the experimental surface
+  is ever sent (no experimental method, no experimental field of a request):
+  the driver's requests are the stable surface's. For a connection without
+  that capability the app server's outgoing filter removes the field
+  `additionalPermissions` from a command's approval (the only field it
+  removes) and holds back the 25 notifications marked experimental; with
+  it, a request that carries added permissions arrives with them and is not
+  read (below). The driver reads an approval's parameters through its
+  closed table, refuses a request method it does not know (`-32601`), and
+  ignores a notification method it does not know, those the capability
+  lets through among them. What the capability changes was read from the
+  source of 0.172.0, `CodexMinVersion`: a later version's source is read
+  again for it before the oldest qualified version is moved.
   Its answer's shape check needs a `userAgent`; the version after its first
   slash (`conductor/0.172.0 (...)`, the form the program gives a client named
 `conductor`) is
@@ -3740,10 +3753,26 @@ false and no built-in names `codex-app-server` until the look below.
   `rootTurnId` is not read), and the item it names was announced in that
   turn, of its kind, of its closed shape, in progress with no result, and
   unfinished; a command's line and folder are its item's exactly; and it
-  lists `accept` and a refusal. It goes with the item's id as the call, the
-  name the item was announced under (`commandExecution`, `fileChange`) and
-  the item's input, so the session's own binding (design 7, rule 1) judges
-  it again. Allow answers `accept`; a deny and every withdrawal the session
+  lists `accept` and a refusal. A command's `reason` is absent, null, or a
+  string whose decoded text is at most 4,096 bytes (`MaxCodexReason`,
+  whatever its JSON spelling), kept untrimmed, the empty string too; longer
+  or of another type, the request is not read. Its `additionalPermissions`
+  absent or null is read; any other value, an empty object too, means the
+  request is not read. A file change's request with a reason is not read.
+  It goes with the item's id as the call, the name the item was announced
+  under (`commandExecution`, `fileChange`) and the item's input, so the
+  session's own binding (design 7, rule 1) judges it again; a command's
+  request that carries a reason goes with an input of the command, the
+  folder and the reason (`reason`, a row of the card as `command` and
+  `cwd` are, drawn with its marks, inside the digest the answer names and
+  what "read to its end" covers, kept as drawn for the copied-output check)
+  and the step's own input beside it (`PermissionRequest.StepInput`, the
+  command and the folder): the session binds the request to the announced
+  step by the step input's digest, at its opening and at the hand-over,
+  requires every member of the step input in the input shown with the same
+  value, and shows, answers and checks the answer against the whole input's
+  digest. The step is never announced again, and no digest leaves the
+  reason out. Allow answers `accept`; a deny and every withdrawal the session
   makes answer the refusal the request lists, `decline` before `cancel` (the
   recorded lists hold `accept`, an amendment and `cancel`: there a deny also
   stops the turn, as the program's own terminal does); a file change's

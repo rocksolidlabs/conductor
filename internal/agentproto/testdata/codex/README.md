@@ -69,6 +69,15 @@ shapes:
   `unauthorized`.
 - `hand-built-limit.jsonl`: a retried error, then a turn that fails
   `usageLimitExceeded`.
+- `hand-built-command-reason.jsonl`: a turn of two commands asked about in
+  the shape 0.172.0 sends a moved conversation's command approval (`kind`,
+  `environmentId`, a `reason`, `commandActions`, the decisions `accept`, an
+  amendment and `cancel`), made-up words throughout: the first allowed, put
+  to the person with its reason; the second carrying
+  `additionalPermissions`, refused at once (`cancel`).
+- `initialize-exchange.jsonl`: the `initialize` the driver writes (its
+  `clientInfo`, the capabilities `{"experimentalApi": true}` and no other;
+  `VERSION` the build's), and the answer of the recorded run.
 
 Their ids are made up, their paths `/work` and `/codex-home`. No fixture
 holds an account, a plan, an email or a token

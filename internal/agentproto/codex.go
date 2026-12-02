@@ -27,10 +27,12 @@ const CodexAppServer = "codex-app-server"
 // CodexMinVersion is the oldest Codex the driver was qualified against: the
 // version whose stable schema (`codex app-server generate-json-schema`,
 // without --experimental) the driver and its fixtures were written to
-// (testdata/codex/README.md). There is no maximum: a later version that
-// asks less asks less in its terminal too, and one that sends what the
-// closed shapes do not know has that request declined or its resume
-// refused.
+// (testdata/codex/README.md), and whose source was read for what the
+// experimentalApi capability changes for this client (Begin). There is no
+// maximum: a later version that asks less asks less in its terminal too,
+// and one that sends what the closed shapes do not know has that request
+// declined or its resume refused. A later version's source is read again
+// for the capability's effects before this one is moved.
 const CodexMinVersion = "0.172.0"
 
 // codexMoves is Codex's Moves: false until a thread handed from the terminal
@@ -160,9 +162,10 @@ const (
 )
 
 // Codex is the driver of Codex's app server on stdio (session.Protocol). It
-// speaks the app server's stable surface alone: it never declares
-// experimentalApi, and sends initialize, initialized, thread/resume,
-// turn/start and turn/interrupt, and its answers to the server's requests.
+// declares the capability experimentalApi and no other, and sends nothing of
+// the experimental surface: initialize, initialized, thread/resume,
+// turn/start and turn/interrupt as the stable surface has them, and its
+// answers to the server's requests.
 // The resume states nothing but the thread: the conversation runs under
 // what it holds, as its terminal does, and its answer is checked before
 // anything of it reaches the session. Three requests are answered through
@@ -344,8 +347,23 @@ func codexClientInfo() map[string]any {
 	return map[string]any{"name": "conductor", "title": "Conductor", "version": version.Version}
 }
 
-// Begin writes initialize (clientInfo alone: no capabilities, so no
-// experimental method or field is ever taken), checks its answer's shape (a
+// codexCapabilities are the capabilities initialize declares:
+// experimentalApi alone. With it the app server takes nothing out of a
+// command's approval: for a connection without it, its outgoing filter
+// removes the field additionalPermissions (the only field it removes) and
+// holds back the notifications marked experimental. The driver reads an
+// approval's parameters through its closed table, where
+// additionalPermissions present and not null makes the request one it does
+// not read; it refuses a request method it does not know, and ignores a
+// notification method it does not know, those the capability lets through
+// among them. Nothing else the capability allows (an experimental method,
+// an experimental field of a request) is ever sent. What it changes was
+// read from CodexMinVersion's source.
+func codexCapabilities() map[string]any { return map[string]any{"experimentalApi": true} }
+
+// Begin writes initialize (clientInfo, and the capabilities
+// {"experimentalApi": true} and nothing else; codexCapabilities), checks
+// its answer's shape (a
 // userAgent; a version in it below CodexMinVersion is ErrCodexNotQualified),
 // writes initialized, and resumes the terminal's thread stating nothing but
 // its id (thread/resume with its turns left out). The resume's answer is
@@ -366,7 +384,7 @@ func (c *Codex) Begin(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.initWait)
 	defer cancel()
-	init, err := c.call(ctx, "initialize", map[string]any{"clientInfo": codexClientInfo()}, "")
+	init, err := c.call(ctx, "initialize", map[string]any{"clientInfo": codexClientInfo(), "capabilities": codexCapabilities()}, "")
 	if err != nil {
 		return err
 	}
@@ -1675,7 +1693,11 @@ func codexRefusal(method string, p map[string]json.RawMessage) (refusal string, 
 // unfinished; a command's line and folder are its item's, exactly; and the
 // request lists accept and a refusal. Otherwise it is refused at once, by
 // the refusal it lists, and the session is told nothing but a notice; where
-// it lists none, the open turn is stopped.
+// it lists none, the open turn is stopped. A command's request that carries
+// a reason is put to the person with it: its input is the command, the
+// folder and the reason (shownCommandInput), what the card shows and the
+// answer names, and its step's input is the command and the folder alone,
+// what the session binds it to the announced step by (StepInput).
 func (c *Codex) approval(method string, id json.RawMessage, key string, line []byte, p map[string]json.RawMessage, e session.ProtocolEvents) error {
 	refusal, allow := codexRefusal(method, p)
 	shape := codexFileChangeApproval
@@ -1688,11 +1710,15 @@ func (c *Codex) approval(method string, id json.RawMessage, key string, line []b
 	step, announced := c.r.tools[item]
 	read := session.KeysOnce(line) && shape.read(get(object(line), "params")) && c.ofThread(p) && c.ofTurn(p) &&
 		announced && step.bindable && step.name == kind
+	input, stepInput := step.input, []byte(nil)
 	if read && kind == "commandExecution" {
 		var command, cwd string
 		field(p, "command", &command)
 		field(p, "cwd", &cwd)
 		read = bytes.Equal(commandInput(command, cwd), step.input)
+		if reason, ok := reasonOf(p); read && ok {
+			input, stepInput = shownCommandInput(command, cwd, reason), step.input
+		}
 	}
 	c.mu.Lock()
 	full := len(c.requests) >= maxCodexRequests || c.replyWaits >= maxCodexReplyWaits
@@ -1712,9 +1738,32 @@ func (c *Codex) approval(method string, id json.RawMessage, key string, line []b
 	// A deny writes the request's refusal alone, with no message; where
 	// that refusal is cancel (the request lists no decline) it stops the
 	// turn.
-	e.Permission(session.PermissionRequest{Ref: ref, Call: item, Tool: kind, Input: bytes.Clone(step.input), Cwd: cwdOf(kind, p), OffersSession: kind == "fileChange",
-		DenyStopsTurn: refusal == "cancel", DenyNoMessage: true})
+	e.Permission(session.PermissionRequest{Ref: ref, Call: item, Tool: kind, Input: bytes.Clone(input), StepInput: bytes.Clone(stepInput), Cwd: cwdOf(kind, p),
+		OffersSession: kind == "fileChange", DenyStopsTurn: refusal == "cancel", DenyNoMessage: true})
 	return nil
+}
+
+// reasonOf is the reason a command's request carries, as its string
+// decodes, and false where it carries none (absent or null). The table
+// took only a string of at most MaxCodexReason bytes decoded.
+func reasonOf(p map[string]json.RawMessage) (string, bool) {
+	raw, present := p["reason"]
+	if !present || isNull(raw) {
+		return "", false
+	}
+	var reason string
+	if json.Unmarshal(raw, &reason) != nil {
+		return "", false
+	}
+	return reason, true
+}
+
+// shownCommandInput is a command's input as the person is asked about it
+// when its request carries a reason: its command line, its folder and the
+// reason, untrimmed (an empty one too).
+func shownCommandInput(command, cwd, reason string) []byte {
+	b, _ := marshal(map[string]any{"command": command, "cwd": cwd, "reason": reason})
+	return b
 }
 
 // cwdOf is the folder a command's request names, "" for a file change's.
