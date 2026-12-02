@@ -1151,9 +1151,14 @@ a flag, or its session's start holds one beside its one `--session-id`.
   to its terminal reads the new terminal's screen by the same rule from
   its first frame: a line sent before the agent draws its prompt is
   refused, and the numbered lines the session entered before the move
-  are still read as its own in the history the agent draws again. A move
-  pressed while the turn is held, or while a line's Enter is under way,
-  waits until the session is at rest.
+  are still read as its own in the history the agent draws again. The
+  new terminal's startup questions (Codex's update question, a folder's
+  trust question) are watched for again until its first line is entered,
+  as at a launch: one drawn is asked with its own choices and answered
+  by its choice, and a line sent while one shows is refused in its words,
+  nothing typed; the numbered rows of the history are not read as a
+  question's choices. A move pressed while the turn is held, or while a
+  line's Enter is under way, waits until the session is at rest.
 - **Unchanged.** Keys a person types in the terminal; an answer to a
   question the session reads off the screen (its choices, a reply naming
   it); a session whose agent has no prompt shape. A hosted session follows

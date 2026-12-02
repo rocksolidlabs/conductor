@@ -662,9 +662,15 @@ func (s *Local) leaveProtocol(ctx context.Context) (int, error) {
 
 // startWay starts the way to on the conversation as it stands now, within
 // the move's ctx (a Stop cancels it). A chat's start that failed answers its
-// child's group, to be proven gone before the way back. fresh, for a
-// terminal, starts its startup watch again (a crew member's terminal
-// started afresh: MoveFresh).
+// child's group, to be proven gone before the way back. A terminal it
+// starts is watched for its program's startup questions again, from its
+// start until its first line's Enter: fresh (a crew member's terminal
+// started afresh on a new conversation: MoveFresh) by the launch's watch
+// (trust), its line's rule with it; otherwise (a terminal started again on
+// its conversation, after a chat or a chat's start that failed) by again,
+// the questions asked as at a launch and a line refused only where one
+// shows (startupLine), the conversation's numbered rows read as after the
+// launch's watch.
 func (s *Local) startWay(mctx context.Context, to string, m MoveStarts, fresh bool) (int, error) {
 	s.mu.Lock()
 	conv := ""
@@ -710,6 +716,17 @@ func (s *Local) startWay(mctx context.Context, to string, m MoveStarts, fresh bo
 	if err != nil {
 		return 0, err
 	}
+	// The other startup watch ends first, outside the lock: Stop waits
+	// for a fire in flight, which takes it.
+	watch := s.again
+	if s.trust != nil {
+		if fresh {
+			watch = s.trust
+			s.again.Stop()
+		} else {
+			s.trust.Stop()
+		}
+	}
 	s.mu.Lock()
 	if s.info.Status.Ended() || s.stopRequested {
 		// Stopped while it started: the session never runs it.
@@ -718,17 +735,16 @@ func (s *Local) startWay(mctx context.Context, to string, m MoveStarts, fresh bo
 		return groupOf(term), ErrSessionEnded
 	}
 	s.renewTerminalLocked()
-	if fresh {
-		// A terminal started afresh asks its startup questions again: the
-		// watch of them starts over, with no memory of what the terminal
-		// before answered, so that a question asked afresh is held afresh.
-		if s.trust != nil {
-			s.trust.Renew(int(s.info.Cols), int(s.info.Rows))
-		}
-		s.startupAnswered, s.startupAnsweredAt = false, 0
-		s.startupAnsweredWords, s.startupAnsweredFed = "", 0
-		s.heldAnswer = heldStartup{}
+	// The terminal started asks its startup questions again: the watch of
+	// them starts over, with no memory of what the terminal before
+	// answered, so that a question asked again is held again.
+	if s.trust != nil {
+		watch.Renew(int(s.info.Cols), int(s.info.Rows))
+		s.questionsBy.Store(watch)
 	}
+	s.startupAnswered, s.startupAnsweredAt = false, 0
+	s.startupAnsweredWords, s.startupAnsweredFed = "", 0
+	s.heldAnswer = heldStartup{}
 	s.way.Store(nil)
 	s.startTerminal(term)
 	s.mu.Unlock()

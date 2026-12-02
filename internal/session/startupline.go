@@ -228,14 +228,32 @@ func (s *Local) lineAt(v Sight, tail string) lineVerdict {
 // meanwhile (feedMu). ok is false while the startup questions' watch does
 // not last (it has ended, or the session has no startup questions).
 func (s *Local) startupReading() (v Sight, tail string, ok bool) {
-	if s.trust == nil || !s.trust.Watching() || s.asked == nil {
+	return s.readingOf(s.trust)
+}
+
+// readingOf is startupReading with w's output, while w watches.
+func (s *Local) readingOf(w *PatternWatcher) (v Sight, tail string, ok bool) {
+	if w == nil || !w.Watching() || s.asked == nil {
 		return v, "", false
 	}
 	s.feedMu.Lock()
 	v = s.asked.Seen()
-	tail = s.trust.Text()
+	tail = w.Text()
 	s.feedMu.Unlock()
 	return v, tail, true
+}
+
+// questionAt is the rule while the startup questions are watched for
+// again after a move back (again): whether a startup question's pattern
+// shows on v, a whole frame, or, v not whole, in tail, that watch's
+// output. A numbered row is nothing to it: the terminal redraws the
+// conversation's history, and promptRead reads it as after the launch's
+// watch, the lines the session entered known.
+func (s *Local) questionAt(v Sight, tail string) bool {
+	if v.Uncut {
+		return s.startupIn(v.Text)
+	}
+	return s.lastStartup(tail) != ""
 }
 
 // startupLine is a line's refusal while the startup questions' watch
@@ -244,7 +262,16 @@ func (s *Local) startupReading() (v Sight, tail string, ok bool) {
 // and no startup question; ErrStartupNotAtPrompt where the screen is not
 // the agent's prompt. A line typed only at the prompt (onlyAtPrompt) gets
 // ErrNotAtPrompt for either of the last two, as atPrompt refuses it.
+// While the startup questions are watched for again after a move back
+// (again) it is ErrTrustQuestion where one shows (questionAt), and nil
+// anywhere else.
 func (s *Local) startupLine(onlyAtPrompt bool) error {
+	if v, tail, ok := s.readingOf(s.again); ok {
+		if s.questionAt(v, tail) {
+			return ErrTrustQuestion
+		}
+		return nil
+	}
 	v, tail, ok := s.startupReading()
 	if !ok {
 		return nil

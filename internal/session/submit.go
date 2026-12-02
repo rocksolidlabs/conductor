@@ -1701,11 +1701,13 @@ func (s *Local) pressEnter(ctx context.Context, sub Submission, res SubmitResult
 }
 
 // enteredLine is what follows a line's Enter written, or begun: the
-// startup watch ends (a trust question comes before the first prompt,
-// never after), and a controller's line stamps it typing.
+// startup watch ends, the launch's or the one a move back started (a
+// startup question comes before the terminal's first prompt, never
+// after), and a controller's line stamps it typing.
 func (s *Local) enteredLine(sub Submission) {
 	if s.trust != nil {
 		s.trust.Stop()
+		s.again.Stop()
 		if s.asked != nil && len(s.askedQuestions) == 0 {
 			// The screen kept for the startup questions alone.
 			s.asked.Stop()
