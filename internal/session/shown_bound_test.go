@@ -220,7 +220,7 @@ func TestASessionsKeptTextIsHeldToItsBudget(t *testing.T) {
 		},
 	})
 	input, kept := largestKept(t, TranscriptEntry{Tool: "Bash"})
-	if kept < MaxShownText-MaxShownText/64 {
+	if kept < MaxShownText-MaxShownText/32 {
 		t.Fatalf("the largest text kept is %d bytes", kept)
 	}
 	f.TurnStarted("")

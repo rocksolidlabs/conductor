@@ -1,0 +1,81 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
+	"github.com/rocksolidlabs/conductor/internal/session"
+	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
+)
+
+// chatWith is a chat on the test server, in the protocol way, in a turn.
+func chatWith(t *testing.T) (*testEnv, *session.Local, *sessiontest.FakeProtocol) {
+	t.Helper()
+	e := syncEnv(t, syncDataDir(t), newFakeSync())
+	id := e.createSession("cat")
+	l, _ := e.srv.lookupLocal(id)
+	p := sessiontest.NewFakeProtocol()
+	if err := sessiontest.EnterProtocol(l, p.Start()); err != nil {
+		t.Fatal(err)
+	}
+	p.TurnStarted("")
+	return e, l, p
+}
+
+// A cut between two parts of what a card keeps falls where it falls, and
+// the next part begins far enough back that the run a copy matches is
+// whole in it however much whitespace it spans: two strings of 32 bytes as
+// drawn, each with a mark (a zero-width space, drawn "\u200B", so that
+// the input's own bytes hold no such run) and a quotation mark (so that the
+// input's canonical line drawn holds none either), around 3,000 spaces, the
+// cut 1,500 spaces in, copied off the card (65 bytes as the index folds
+// them, one line), are judged output.
+func TestARunAcrossACutBetweenPartsIsKeptWhole(t *testing.T) {
+	const s1 = "Shelf\u200blabel amber 4417 \"ok\""
+	const s2 = "\"ok\" Shelf\u200blabel birch 9921"
+	drawn := func(s string) string { return strings.ReplaceAll(s, "\u200b", `\u200B`) }
+	if len(drawn(s1)) != 32 || len(drawn(s2)) != 32 {
+		t.Fatalf("strings of %d and %d bytes as drawn", len(drawn(s1)), len(drawn(s2)))
+	}
+	spaces := strings.Repeat(" ", 3000)
+	copied := drawn(s1) + spaces + drawn(s2)
+	if n := len(foldText([]byte(copied))); n != 65 {
+		t.Fatalf("the copy folds to %d bytes", n)
+	}
+	// The cut, at the first part's end, falls 1,500 spaces into the drawn
+	// value: the pad before it is set so.
+	at := func(pad int) (session.PermissionRequest, int) {
+		r := serverAsk(t, "srv-cut", "Add these?", map[string]any{"a": strings.Repeat("crate ", pad/6) + strings.Repeat("x", pad%6) + "end", "b": s1 + spaces + s2})
+		k := sessiontest.RequestKept(r, true)
+		for i, key := range k.Keys {
+			if strings.HasSuffix(key, "/"+session.PartShown+"/1") {
+				return r, bytes.Index(k.Pieces[i], []byte(drawn(s1)))
+			}
+		}
+		t.Fatal("no first part")
+		return r, 0
+	}
+	want := session.MaxTranscriptPart - 1500 - len(drawn(s1))
+	_, p := at(240000)
+	if p < 0 {
+		t.Fatal("the drawn value is not in the first part")
+	}
+	req, p := at(240000 + want - p)
+	if p != want || len(req.Input) > session.MaxTranscriptPart {
+		t.Fatalf("the drawn value at %d, not %d; an input of %d bytes", p, want, len(req.Input))
+	}
+	e, l, f := chatWith(t)
+	f.Permission(req)
+	entriesWhen(t, l, "the request open", func(es []session.TranscriptEntry) bool {
+		return hasEntry(es, func(e session.TranscriptEntry) bool {
+			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Ref == "srv-cut"
+		})
+	})
+	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(context.Background()) })
+	const run = "team-00000001"
+	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
+	quotedOutput(t, e, run, "g1", copied)
+}

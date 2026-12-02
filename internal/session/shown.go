@@ -56,11 +56,15 @@ const (
 	MaxShownKept = 32 << 20
 )
 
-// shownOverlap is how far back the next part begins where one line is
-// longer than a part and must be cut inside: past the copied-output index's
-// longest matched run (64 bytes), so that every run of the line up to this
-// length is whole in one part.
+// shownOverlap is how far back, at the least, the next part begins where
+// one line is longer than a part and must be cut inside (shownBack).
 const shownOverlap = 1 << 10
+
+// shownFolded is how many bytes, as the copied-output index folds them,
+// the overlap before a cut holds at the least (shownBack): the index's
+// longest matched run (64 bytes) less the one it may end with past the cut,
+// and one more for a space the index drops at a source's start.
+const shownFolded = 64
 
 // hiddenRune says r is a character the card does not show as typed: one
 // that is not in the table of the characters shown as typed (shownAsTyped,
@@ -528,11 +532,11 @@ func decodeJSString(lit string) ([]rune, bool) {
 // shownParts cuts b, lines each ended, into the parts an entry keeps under
 // PartShown, each at most MaxTranscriptPart (what the transcript keeps of a
 // part, and the copied-output index of a source), full: each cut at a
-// character's start at a part's end, the next part beginning shownOverlap
-// bytes before the cut, so that every line shorter than that is whole in
-// one part and every run of a longer line that long is too. Nothing is left
-// out; fits false where the parts, each overlap counted again, would pass
-// MaxShownText.
+// character's start at a part's end, the next part beginning where
+// shownBack says, so that every line shorter than shownOverlap is whole in
+// one part and every run the index matches that a cut falls inside begins
+// in the next. Nothing is left out; fits false where the parts, each
+// overlap counted again, would pass MaxShownText.
 func shownParts(b []byte) (parts [][]byte, fits bool) {
 	total := 0
 	for len(b) > 0 {
@@ -542,10 +546,7 @@ func shownParts(b []byte) (parts [][]byte, fits bool) {
 			for !utf8.RuneStart(b[end]) {
 				end--
 			}
-			next = end - shownOverlap
-			for !utf8.RuneStart(b[next]) {
-				next++
-			}
+			next = shownBack(b, end)
 		}
 		if total += end; total > MaxShownText {
 			return nil, false
@@ -554,6 +555,46 @@ func shownParts(b []byte) (parts [][]byte, fits bool) {
 		b = b[next:]
 	}
 	return parts, true
+}
+
+// shownBack is where the next part begins after a cut at end of the part
+// b[:end]: shownOverlap bytes before the cut at the least, and further back
+// until the bytes from there to the cut hold shownFolded AS THE
+// COPIED-OUTPUT INDEX FOLDS THEM (internal/api foldText: a run of
+// whitespace one byte, a control character none, an escape sequence none),
+// so that a run of 64 folded bytes the cut falls inside begins in the next
+// part, however many bytes of whitespace or control characters it spans.
+// The count is never more than the index's: past an ESC, walking back, the
+// bytes after it are not counted (its sequence may hold them). It goes back
+// to the part's start at most, the next part beginning at its second
+// character: where a whole part folds to fewer bytes, parts follow a
+// character apart until the cut passes it, and the parts' bound
+// (MaxShownText) is then what holds them.
+func shownBack(b []byte, end int) int {
+	folded, space := 0, false
+	i := end
+	for i > 1 && (i > end-shownOverlap || folded < shownFolded) {
+		i--
+		switch c := b[i]; {
+		case c == 0x1b:
+			folded, space = 0, false
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			if !space {
+				folded, space = folded+1, true
+			}
+		case c < 0x20 || c == 0x7f:
+			// Dropped: a run of whitespace goes on across it.
+		default:
+			folded, space = folded+1, false
+		}
+	}
+	for i > 1 && !utf8.RuneStart(b[i]) {
+		i--
+	}
+	for !utf8.RuneStart(b[i]) {
+		i++
+	}
+	return i
 }
 
 // The card's bounds (web/app/utils/permissionInput.ts): a box deeper than
