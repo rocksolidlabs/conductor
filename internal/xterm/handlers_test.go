@@ -134,9 +134,10 @@ func handlerCorpora() []corpusCase {
 		cuts(&c, "titles, then DECSTR")
 		add(&c, "\x1b[?25l\x1b[1;4:3;58;5;3m\x1b#8\x1b[3;3Hx")
 		cuts(&c, "DECALN with an underline style in the pen")
-		add(&c, "\x1b]2;"+strings.Repeat("t", 9000)+"\x07\x1b]0;\x07\x1b]2\x07\x1b]x;y\x07\x1bc after reset")
-		cuts(&c, "a title over the bound, empty titles, RIS")
-		add(&c, "\x1b]2;kept")
+		add(&c, "\x1b]0;\x07\x1b]2\x07\x1b]x;y\x07\x1bc after reset")
+		cuts(&c, "empty titles, RIS")
+		// A title past the model's bound is named over it (no later cut is judged).
+		add(&c, "\x1b]2;"+strings.Repeat("t", 9000)+"\x07\x1b]0;\x07\x1b]2;kept")
 		out = append(out, c)
 	}
 	{
@@ -261,6 +262,51 @@ func handlerCorpora() []corpusCase {
 		add(&c, "\x1b[H\x1b[2J\u05930")
 		c.Steps = append(c.Steps, resize(2, 4))
 		add(&c, "\x1b[99999b")
+		out = append(out, c)
+	}
+	return append(out, stringCutCases()...)
+}
+
+// stringCutCases cut a window open inside each kind of string the parser
+// can be in whose payload the model keeps none or only part of: an OSC of
+// every number xterm handles, past the model's bound (8 KiB), and one xterm
+// does not handle or that aborted; a DCS xterm answers and one it does not;
+// SOS, PM and APC. What follows the cut would be a query, or a change, read
+// alone: a late window must take it as the rest of the string, and do
+// nothing with it.
+func stringCutCases() []corpusCase {
+	over := strings.Repeat("x", maxOSCData+1)
+	list := []struct {
+		name, before, open, rest string
+		endBut                   []string
+	}{
+		{"OSC 10 past the bound, ended by a question mark", "", "\x1b]10;" + over, "?\x07", nil},
+		{"OSC 11 past the bound, ended by a question mark", "", "\x1b]11;" + over, "?\x07", nil},
+		{"OSC 12 past the bound, ended by a question mark", "", "\x1b]12;" + over, "?\x1b\\", nil},
+		{"OSC 10 opened by C1 past the bound, ended by a question mark", "", "\u009d10;" + over, "?\u009c", nil},
+		{"OSC 4 past the bound, ended by an index and a question mark", "\x1b]4;1;#102030\x07", "\x1b]4;" + over, "1;?\x07", nil},
+		{"OSC 104 past the bound", "\x1b]4;1;#102030\x07", "\x1b]104;" + over, "\x07", nil},
+		{"OSC 110 past the bound", "\x1b]10;#102030\x07", "\x1b]110;" + over, "\x07", []string{"palette"}},
+		{"OSC 111 past the bound", "\x1b]11;#102030\x07", "\x1b]111;" + over, "\x07", []string{"palette"}},
+		{"OSC 112 past the bound", "\x1b]12;#102030\x07", "\x1b]112;" + over, "\x07", []string{"palette"}},
+		{"OSC 0 past the bound", "\x1b]0;before\x07", "\x1b]0;" + over, "tail\x07", []string{"title", "icon"}},
+		{"OSC 1 past the bound", "\x1b]1;before\x07", "\x1b]1;" + over, "tail\x07", []string{"icon"}},
+		{"OSC 2 past the bound", "\x1b]2;before\x07", "\x1b]2;" + over, "tail\x07", []string{"title"}},
+		{"OSC 8 past the bound", "", "\x1b]8;" + over, "\x07", nil},
+		{"an OSC no handler takes", "", "\x1b]7;" + over, "?\x07", nil},
+		{"an OSC aborted by its number", "", "\x1b]1x" + over, "0;?\x07", nil},
+		{"a DCS xterm answers", "", "\x1bP$q" + over, "m\x1b\\", nil},
+		{"a DCS no handler takes", "", "\x1bP1;2|" + over, "?\x1b\\", nil},
+		{"SOS", "", "\x1bX" + over, "?\x1b\\", nil},
+		{"PM", "", "\x1b^" + over, "?\u009c", nil},
+		{"APC", "", "\x1b_" + over, "?\x1b\\", nil},
+	}
+	var out []corpusCase
+	for _, s := range list {
+		c := corpusCase{Name: "a cut inside a string: " + s.name, Cols: 30, Rows: 4, Scrollback: 5}
+		add(&c, "words before\r\n"+s.before, s.open)
+		c.Cuts = append(c.Cuts, cut{At: len(c.Steps), Why: "inside the string", StringCut: true, EndBut: s.endBut})
+		add(&c, s.rest, "words after\r\n")
 		out = append(out, c)
 	}
 	return out

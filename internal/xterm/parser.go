@@ -340,8 +340,13 @@ func (t *Terminal) oscEnd(success bool) {
 	if p.oscState == oscStart {
 		return
 	}
-	if p.oscState != oscAbort && success && !p.oscOver && t.oscHandled(p.oscID) {
-		t.osc(p.oscID, string(p.oscData))
+	if p.oscState != oscAbort && success && t.oscHandled(p.oscID) {
+		if p.oscOver {
+			// xterm runs its handler on the whole string; the model kept none.
+			t.overBound("an OSC string")
+		} else {
+			t.osc(p.oscID, string(p.oscData))
+		}
 	}
 	p.oscReset()
 }

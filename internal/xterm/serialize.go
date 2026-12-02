@@ -382,6 +382,11 @@ func (w *writer) setURL(num uint32) {
 const (
 	noteAltRoom  = "an alternate screen with room for more rows than the screen"
 	noteTabsPast = "tab stops a wider size left past the last column"
+	// noteStringCut: the stream was cut inside an OSC string past the model's
+	// bound, which the model let go of. The late window is inside a string as
+	// the watching one is; at its end the watching window's handler acts on
+	// it, and the late window's string does nothing.
+	noteStringCut = "an OSC string past the model's bound, cut before its end: a late window takes the rest of it and does nothing with it"
 )
 
 // The notes after which what shows is exact (every row of both screens as
@@ -418,7 +423,7 @@ const noteNoLine = "a row of the screen with no line in its slot"
 // view).
 func exactNow(inexact []string) bool {
 	for _, s := range inexact {
-		if s != NoteLinkRuns && s != noteAltRoom && s != noteTabsPast && s != noteLinkMarks {
+		if s != NoteLinkRuns && s != noteAltRoom && s != noteTabsPast && s != noteLinkMarks && s != noteStringCut {
 			return false
 		}
 	}

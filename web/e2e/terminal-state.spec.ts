@@ -40,6 +40,10 @@ interface Cut {
   /** The steps after the cut through the program's next full redraw (0 or absent: none follows). */
   redraw?: number
   selection: string
+  /** The cut is inside a string the model keeps none or only part of: a late window says nothing back after it, and ends as the
+   * watching one but for endBut (what the string does in a watching window and not in a late one). */
+  stringCut?: boolean
+  endBut?: string[]
 }
 interface Case {
   name: string
@@ -267,6 +271,13 @@ function pageHelpers(): void {
         r()
       }),
     )
+  // What a terminal sends back (its answers to queries, as the page sends them to the program as typed input), from now on.
+  w.said = (t: Core) => {
+    const out = { s: '' }
+    t.onData((d: string) => (out.s += d))
+    t.onBinary((d: string) => (out.s += d))
+    return out
+  }
   w.disposeTerm = (t: Core) => {
     t.dispose()
     t.__el?.remove()
@@ -354,6 +365,12 @@ interface Result {
   judgeCut: boolean
   judgeEnd: boolean
   over?: string[]
+  /** What the late window sent back while it read the written state, and what each window sent back after the cut. */
+  said?: { state: string; a: string; b: string; focus: boolean }
+  stringCut?: boolean
+  endBut?: string[]
+  /** Where the two windows' ends differ (a cut inside a string). */
+  endDiffs?: string[]
 }
 
 /** The goldens (XTERM_GOLDEN names the file): xterm.js's own dumps at every cut and end, read by the Go test of the same name. */
@@ -367,7 +384,7 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
   const results: Result[] = []
   const controls: { case: string; cut: string; diff: string }[] = []
   const goldens: { name: string; cuts: { why: string; dump: unknown }[]; end: unknown }[] = []
-  const judged = { port: 0, writer: 0, promise: 0, selection: 0, shown: 0, shownRedraw: 0, shownEnd: 0, notJudged: [] as string[] }
+  const judged = { port: 0, writer: 0, promise: 0, selection: 0, shown: 0, shownRedraw: 0, shownEnd: 0, quiet: 0, focusReports: 0, answers: 0, stringCuts: 0, notJudged: [] as string[] }
   for (const c of cases) {
     // Each case raises the test's timeout by its own bound (AGENTS.md: a long walk's steps each bring their cap).
     testInfo.setTimeout(testInfo.timeout + CASE_MS)
@@ -381,6 +398,7 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
           const steps = w.steps as Step[]
           const a = w.makeTerm(c.cols, c.rows, c.scrollback, c.unopened)
           await w.feed(a, steps.slice(0, k.at))
+          const aSaid = w.said(a)
           const atCut = w.dumpXterm(a)
           // What xterm.js's own selection of every line gives (an opened terminal has a selection service).
           let selection: string | null = null
@@ -390,9 +408,12 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
             a.clearSelection()
           }
           const b = w.makeTerm(a.cols, a.rows, c.scrollback, c.unopened)
+          const bSaid = w.said(b)
           const t0 = performance.now()
           await w.feed(b, (k.state ?? []).map((s: string) => ({ w: s })))
           const feedMs = performance.now() - t0
+          const stateSaid = bSaid.s
+          bSaid.s = ''
           const bAtCut = w.dumpXterm(b)
           const shownCut = { a: w.shownXterm(a), b: w.shownXterm(b) }
           // Through the program's next full redraw, then the rest.
@@ -404,6 +425,7 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
           await w.feed(b, steps.slice(k.at + redraw))
           const end = { a: w.dumpXterm(a), b: w.dumpXterm(b) }
           const shownEnd = { a: w.shownXterm(a), b: w.shownXterm(b) }
+          const said = { state: stateSaid, a: aSaid.s, b: bSaid.s, focus: !!bAtCut.modes.focus }
           let control: unknown = null
           if (k.raw) {
             const r = w.makeTerm(c.cols, c.rows, c.scrollback, c.unopened)
@@ -417,7 +439,7 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
           }
           w.disposeTerm(a)
           w.disposeTerm(b)
-          return { atCut, bAtCut, end, feedMs, control, selection, shownCut, shownRedraw, shownEnd }
+          return { atCut, bAtCut, end, feedMs, control, selection, shownCut, shownRedraw, shownEnd, said }
         },
         { c: { cols: c.cols, rows: c.rows, scrollback: c.scrollback, unopened: c.unopened }, k: { at: k.at, state: k.state ?? [], redraw: k.redraw ?? 0, raw: k === c.cuts[c.cuts.length - 2] ? rawReplay(c.steps, k.at) : '' } },
       )
@@ -446,6 +468,10 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
         judgeCut: k.judgeCut,
         judgeEnd: k.judgeEnd,
         over: k.over ?? [],
+        said: r.said,
+        stringCut: k.stringCut,
+        endBut: k.endBut ?? [],
+        endDiffs: k.stringCut ? allDiffs(r.end.a, r.end.b) : undefined,
       })
       if (k === c.cuts[c.cuts.length - 1]) {
         results.push({ case: c.name, cut: 'the whole stream, the model at the end', port: firstDiff(c.final, r.end.a), writer: '', promise: '', inexact: [], stateBytes: 0, writeMs: 0, feedMs: 0, judgeCut: false, judgeEnd: false, over: c.finalOver ?? [] })
@@ -455,6 +481,23 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
     if (c.name.startsWith('generated ') ? Number(c.name.slice(10)) < 300 : !/^(prompt box|resize in the middle)/.test(c.name)) goldens.push(golden)
   }
   for (const r of results) {
+    // A written state asks nothing: while a late window reads it, it sends nothing back to the program. But for one thing, counted
+    // apart: a state with focus reports on (CSI ? 1004 h) makes xterm.js report its focus as it sets the mode, and no sequence sets
+    // the mode without it (InputHandler's DECSET 1004).
+    if (r.said) {
+      judged.quiet++
+      const focusReport = r.said.focus && r.said.state === '\x1b[O'
+      if (focusReport) judged.focusReports++
+      expect.soft(focusReport ? '' : r.said.state, `${r.case}, ${r.cut}: what a late window sent back while it read the written state`).toBe('')
+    }
+    // A cut inside a string the model let go of: a late window takes the rest of the string and does nothing with it. It says
+    // nothing back (it is never made to answer what the watching window was not asked), and ends as the watching one but for what
+    // the string did there (the stated limit).
+    if (r.stringCut && r.said) {
+      judged.stringCuts++
+      expect.soft(r.said.b, `${r.case}, ${r.cut}: what a late window sent back after a cut inside a string`).toBe('')
+      expect.soft(r.endDiffs!.filter((p) => !r.endBut!.includes(p)), `${r.case}, ${r.cut}: where a late window ends otherwise than a watching one, past what the string does`).toEqual([])
+    }
     // Past a bound of its own (the budget, 32 code points a cell, ...) the model is not xterm.js by design: such cuts are
     // listed in the results with what bound they met, and not judged.
     if (r.over?.length) {
@@ -481,6 +524,12 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
     if (r.judgeEnd) {
       judged.promise++
       expect.soft(r.promise, `${r.case}, ${r.cut}: a late window against a watching one at the end`).toBe('')
+      // And it answers what the watching one answers, no more (a cut inside a string is judged above: a late window answers
+      // nothing of it, where a watching one may answer the whole).
+      if (!r.stringCut) {
+        judged.answers++
+        expect.soft(r.said!.b, `${r.case}, ${r.cut}: what a late window sent back after the cut, against a watching one`).toBe(r.said!.a)
+      }
     } else if (r.judgeShownEnd) {
       judged.shownEnd++
       expect.soft(r.shownEnd, `${r.case}, ${r.cut}: what shows of a late window against a watching one at the end`).toBe('')
@@ -490,6 +539,7 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
   // The everyday full-screen sequences reach the cuts judged on what shows, and their program's redraws.
   expect(judged.shown, 'cuts judged on what shows').toBeGreaterThan(0)
   expect(judged.shownRedraw, 'redraws judged on what shows').toBeGreaterThan(0)
+  expect(judged.stringCuts, 'cuts inside a string judged').toBeGreaterThan(0)
   if (goldenOut) writeFileSync(goldenOut, JSON.stringify({ cases: goldens }))
   for (const c of controls) expect.soft(c.diff, `${c.case}, ${c.cut}: today's raw replay differs from a watching window (the control)`).not.toBe('')
 })
@@ -619,9 +669,15 @@ test("the page's begin brings a used terminal to a fresh one's state for a writt
           }
         }
         if (!c.unopened) {
-          const p = r.paths as Record<string, { fresh: unknown; used: unknown }>
+          const p = r.paths as Record<string, { fresh: { parser: string }; used: { parser: string } }>
+          // A raw replay that ends inside a string a C1 control opened keeps the parameters of the used terminal's last sequence:
+          // reset() keeps them, and a C1 string start clears nothing (a written state begins with ESC, which clears them). The
+          // string's end clears them; nothing else differs.
+          const [fs, , fc] = p.raw!.fresh.parser.split('|')
+          const [us, , uc] = p.raw!.used.parser.split('|')
+          const staleParams = (d: string) => d === 'parser' && fs === us && fc === uc && ['7', '8'].includes(fs!)
           left[use.name] = {
-            raw: [...new Set([...(left[use.name]?.raw ?? []), ...allDiffs(p.raw!.fresh, p.raw!.used).filter((d) => d !== 'modes.sync')])].sort(),
+            raw: [...new Set([...(left[use.name]?.raw ?? []), ...allDiffs(p.raw!.fresh, p.raw!.used).filter((d) => d !== 'modes.sync' && !staleParams(d))])].sort(),
             nothing: [...new Set([...(left[use.name]?.nothing ?? []), ...allDiffs(p.nothing!.fresh, p.nothing!.used)])].sort(),
           }
         }

@@ -459,14 +459,18 @@ func (w *writer) pending() {
 		if p.oscID >= 0 {
 			w.b.WriteString(itoa(p.oscID))
 		}
-		switch p.oscState {
-		case oscPayload:
+		switch {
+		case p.oscOver:
+			// The model let the string's payload go: written again, the rest
+			// alone would be read as the whole (a question mark a query). A
+			// letter in its number aborts the string: xterm takes the rest of
+			// it to its end and dispatches nothing.
+			w.b.WriteByte('x')
+			w.note(noteStringCut)
+		case p.oscState == oscPayload:
 			w.b.WriteString(";" + string(p.oscData))
-		case oscAbort:
+		case p.oscState == oscAbort:
 			w.print("x")
-		}
-		if p.oscOver {
-			w.note("a string cut where the model keeps none of it")
 		}
 	case stDCSEntry:
 		w.b.WriteString("\x1bP")

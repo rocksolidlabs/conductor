@@ -61,7 +61,13 @@
 //     sizes its list only while it holds lines: a terminal once taller):
 //     when up it scrolls into rows of its own above what shows, which a late
 //     window's does not, and a cursor saved on it before such a scroll is
-//     restored that many rows lower in a late window.
+//     restored that many rows lower in a late window;
+//   - an OSC string past the model's bound (8 KiB), cut before its end: the
+//     model let it go, and writes a string that takes the rest to its end
+//     and does nothing; a late window says nothing back to it (a query in
+//     what follows is not answered) and does not do what the watching
+//     window's handler does with the whole string (a title, a colour, a
+//     colour put back).
 //
 // What shows is exact (every row of both screens as xterm's renderer reads
 // it, the cursors, the regions, the saved cursors as a restore puts them,
@@ -131,7 +137,8 @@
 //
 // Not ports, and named in Inexact when met: the budget (budget.go says what
 // each kind does at it); 32 code points a cell; 8 KiB a string an OSC
-// carries; 65,536 links, 4 MiB of their text, 262,144 markers; a repeat
+// carries (a whole one past it is named at its end; one cut before its end
+// is the limit above); 65,536 links, 4 MiB of their text, 262,144 markers; a repeat
 // whose copies xterm would make into one array of a gigabyte or more (it
 // throws or hangs the page). And one more that ends the model: the work of
 // one call (Write, Resize, Capture, HistoryRows) is counted where it is
