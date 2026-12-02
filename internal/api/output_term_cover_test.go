@@ -404,6 +404,66 @@ func TestTheFirstLineAWindowShowsIsReadWhenTheTopCutItsStart(t *testing.T) {
 	}
 }
 
+// Rows that leave the history before they were fed (one chunk scrolls more
+// rows through it than it holds, the last row fed an unfinished line) make
+// a whole copy due: the two short lines after them, quoted together, are
+// pending while the copy waits for room and output once it is taken; never
+// clean.
+func TestRowsThatLeftBeforeTheyWereFedMakeACopyDue(t *testing.T) {
+	e := termEnv(t, 4096)
+	s := newFedTermSession(t, e, "skipped", 80, 24)
+	head, next := "abcdefghijklmnopqrst", "uvwxyzABCDEFGHIJKLMN"
+	// Two history rows fed, the line they begin not ended.
+	s.print(strings.Repeat("P", 2081))
+	id := s.l.Info().ID
+	x := e.srv.outputs
+	indexDrained(x)
+	if !sourceHolds(x, "term:"+id, strings.Repeat("P", 160)) || sourceHolds(x, "term:"+id, strings.Repeat("P", 161)) {
+		t.Fatal("the history's source does not hold the two rows alone: the test proves nothing")
+	}
+	// Room for an ordinary feed of the burst, none for a whole copy.
+	x.mu.Lock()
+	x.maxQueued = x.queued + 200<<10
+	x.mu.Unlock()
+	var b strings.Builder
+	b.WriteString("\r\n" + head + "\r\n" + next + "\r\n")
+	b.WriteString(strings.Repeat("f\r\n", 5021))
+	if b.Len() > 16<<10 {
+		t.Fatalf("the burst is %d bytes: more than one chunk", b.Len())
+	}
+	// One print, so one chunk reaches the model; the empty one returns once
+	// the session has taken it.
+	if err := s.proc.Print(b.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.proc.Print(""); err != nil {
+		t.Fatal(err)
+	}
+	indexDrained(x)
+	for _, src := range []string{"ring:", "screen:"} {
+		if sourceHolds(x, src+id, head) || sourceHolds(x, src+id, next) {
+			t.Fatalf("%s holds a short line: the test proves nothing", src)
+		}
+	}
+	quote := head + "\n" + next
+	if now, waiting := judgeBoth(e, quote); now != verdictPending || waiting != verdictPending {
+		t.Fatalf("the two short lines after rows that left unfed, the copy waiting for room: %s and %s", now, waiting)
+	}
+	x.mu.Lock()
+	x.maxQueued = defaultMaxQueued
+	x.mu.Unlock()
+	g := e.srv.copyCheck
+	if v := g.Check(context.Background(), quote); v != verdictOutput {
+		t.Fatalf("the two short lines once the copy can be taken: %s", v)
+	}
+	if v := g.JudgeNow(context.Background(), quote, false); v != verdictOutput {
+		t.Fatalf("the two short lines once the copy is taken, the check that never waits: %s", v)
+	}
+	if s.due() {
+		t.Fatal("the copy was not taken")
+	}
+}
+
 // holedWithACopyDue lets go of a feed of the session's history while its
 // ring stays whole, runs written, if set, while the index's worker is held,
 // then lets the worker go: the history's source is holed and its copy due,

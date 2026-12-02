@@ -80,9 +80,14 @@ type termPlace struct {
 }
 
 // observe notes the model's history as it is now: a change other than rows
-// entering at the bottom or leaving at the top makes a copy due.
+// entering at the bottom or leaving at the top makes a copy due, and so does
+// a top past the first row not fed (one chunk let rows go before they were
+// fed: the stream would join the next row fed to a line fed before them).
 func (f *termFeeder) observe(top, count, changed uint64) {
 	if f.seen && (changed != f.changed || top < f.top || top+count < f.top+f.count) {
+		f.due++
+	}
+	if f.seen && top > f.next && f.due == f.fedDue {
 		f.due++
 	}
 	f.top, f.count, f.changed, f.seen = top, count, changed, true

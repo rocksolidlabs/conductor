@@ -1180,7 +1180,9 @@ byte of the line held, so a line that never ends (rows a terminal wraps
 for ever) costs a source nothing beyond its text and its fingerprints.
 A change of the held history other than rows entering or leaving (a
 re-wrap, a resize, an erase of the history, a reset, a terminal started
-again) makes a copy of it due: the ordinary feeds stop, and the whole
+again), and rows that leave it before they were fed (one chunk scrolls
+more rows through it than it holds), make a copy of it due: the ordinary
+feeds stop, and the whole
 history is fed again at the next write or by a check, taken by the index
 all or nothing, only when its queue has room for it. A check reads every
 session's model first, one at a time (`Local.CaptureTerm`): the history's
