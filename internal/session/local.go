@@ -461,7 +461,7 @@ type Local struct {
 	// while it lasts (startupLine's, promptRead's); nil without a startup
 	// question. again watches a terminal started again on its conversation
 	// after a chat (a move back, startWay) for the same questions, asked as
-	// at a launch, and refuses a line only where one shows (againLine),
+	// at a launch, and refuses a line only where one is up (questionAt),
 	// nothing else of the launch's rule armed. Each lasts until the first
 	// line's Enter after its start (enteredLine) or the session's end.
 	// questionsBy is the one the startup questions are read from now
@@ -797,7 +797,7 @@ func NewLocal(info Info, proc Process, opts Options) *Local {
 		s.trust = NewScreenWatcher(anyOf(s.questions), patternQuiet, s.fireTrust)
 		s.questionsBy.Store(s.trust)
 		// Watching from a move back on (startWay).
-		s.again = NewScreenWatcher(anyOf(s.questions), patternQuiet, s.fireTrust)
+		s.again = NewScreenWatcher(anyOf(s.questions), patternQuiet, s.fireAgain)
 		s.again.Stop()
 	}
 	if len(s.askedQuestions) > 0 || len(s.questions) > 0 {
@@ -1482,6 +1482,25 @@ func (s *Local) fireTrust(text string) {
 	}
 }
 
+// fireAgain is the fire of the watch after a move back (again): the look's
+// text is asked as fireTrust asks it where a startup question is up
+// (questionAt) on the screen as one reading now, or, that reading not a
+// whole frame, in the look's text; elsewhere (the words are history above
+// the agent's prompt) nothing is asked, and only a question held answered
+// that the screen shows gone is withdrawn (escGone), as fireTrust would.
+func (s *Local) fireAgain(text string) {
+	if s.asked != nil {
+		s.feedMu.Lock()
+		v := s.asked.Seen()
+		s.feedMu.Unlock()
+		if !s.questionAt(v, text) {
+			s.escGone()
+			return
+		}
+	}
+	s.fireTrust(text)
+}
+
 // fireAsked is the fire of the watcher for the questions the agent asks
 // during its work (Options.Questions marked Anytime): one is on the screen,
 // text the screen's (Screen.Text). The session needs input with source
@@ -1573,9 +1592,10 @@ func (s *Local) missAsked(text string) {
 // (rawKeys keeps the hold); or, while the launch's watch lasts (trust),
 // shows a dialog's numbered choices with no heading (startupChoiceShown),
 // the heading scrolled off a short screen while its choices stay. While
-// the questions are watched for again after a move back (again), a
-// numbered row is the conversation's history the terminal redraws, and
-// keys reach a startup question only where one shows. A window grown, nothing lost,
+// the questions are watched for again after a move back (again), the
+// terminal redraws the conversation's history, its numbered rows and words
+// a startup question has among them, and keys reach a startup question
+// only where one is up (questionAt). A window grown, nothing lost,
 // leaves the frame readable though not laid out for its size until erased
 // whole (Settled): what it shows is read. A dialog the program erased, row
 // by row or whole, leaves none of these, and the keys enter the text. The
@@ -1589,6 +1609,9 @@ func (s *Local) startupMayShow() bool {
 	launch := s.trust.Watching()
 	if !launch && !s.again.Watching() {
 		return false
+	}
+	if !launch {
+		return s.questionAt(s.asked.Seen(), s.again.Text())
 	}
 	whole, _, uncut, _, _ := s.asked.Frame()
 	if !uncut {
@@ -1604,7 +1627,7 @@ func (s *Local) startupMayShow() bool {
 	if s.lastStartup(whole) != "" {
 		return true
 	}
-	return launch && startupChoiceShown(whole)
+	return startupChoiceShown(whole)
 }
 
 // startupWatch is the watcher the startup questions are read from now
