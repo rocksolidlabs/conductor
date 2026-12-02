@@ -350,10 +350,12 @@ add its rule here.
   the background's read held until the log is in place
   (`TestTheReadsLogHoldsTheReadsAlone`). The same for what a write is
   judged by: a session's copy of its history read as still due after a
-  Dispatch write was made by the settle the write's commit woke
+  Dispatch write was made by the server's settle, woken by the write's
+  commit or on its own two-second round
   (`TestASettleMakesTheDueCopyAndJudges`, 2026-12-02); the test holds the
   check's turn, in which the settle and every waiting check make their
-  copies, from before the write until its read.
+  copies, from before the resize that makes the copy due until its read
+  after the write, given back by a defer.
 - What a child keeps under HOME is shared by every process of the same
   HOME. A test that gives each child its own `XDG_STATE_HOME` hides what
   the product does where it gives none: the e2e's one server HOME then
