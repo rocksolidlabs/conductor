@@ -348,7 +348,12 @@ add its rule here.
   Bring what runs on its own to an end through its seam before the log
   begins (`gitLog` stops the server's indexer first), and prove it with
   the background's read held until the log is in place
-  (`TestTheReadsLogHoldsTheReadsAlone`).
+  (`TestTheReadsLogHoldsTheReadsAlone`). The same for what a write is
+  judged by: a session's copy of its history read as still due after a
+  Dispatch write was made by the settle the write's commit woke
+  (`TestASettleMakesTheDueCopyAndJudges`, 2026-12-02); the test holds the
+  check's turn, in which the settle and every waiting check make their
+  copies, from before the write until its read.
 - What a child keeps under HOME is shared by every process of the same
   HOME. A test that gives each child its own `XDG_STATE_HOME` hides what
   the product does where it gives none: the e2e's one server HOME then
