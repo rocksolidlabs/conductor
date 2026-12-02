@@ -264,6 +264,24 @@ func handlerCorpora() []corpusCase {
 		add(&c, "\x1b[99999b")
 		out = append(out, c)
 	}
+	// Sub-parameters past their bound (32), then ordinary parameters: a digit after the cut goes to the parameter it went to in
+	// the stream (a private mode of five digits is ignored, a colour of two digits is that colour), each cut, a case each so
+	// that what one changes is not undone by another.
+	colons := strings.Repeat(":", 33)
+	for _, p := range []struct{ why, before, after string }{
+		{"a private mode's digits after exhausted sub-parameters", "\x1b[?" + colons + ";1004", "0h"},
+		{"a colour's first digit after exhausted sub-parameters", "\x1b[" + colons + ";3", "1mred\x1b[m"},
+		{"a parameter begun after exhausted sub-parameters", "\x1b[" + colons + ";", "4hins"},
+		{"digits refused to a sub-parameter past the bound", "\x1b[" + colons + "5", "5;4hins"},
+		{"sub-parameters exhausted over two parameters, a third begun", "\x1b[1" + strings.Repeat(":7", 20) + ";2" + strings.Repeat(":8", 12) + ":;", "4hins"},
+		{"two parameters after exhausted sub-parameters", "\x1b[?" + colons + ";1;100", "4h"},
+	} {
+		c := corpusCase{Name: "ordinary parameters after exhausted sub-parameters: " + p.why, Cols: 30, Rows: 4, Scrollback: 5}
+		add(&c, "words\r\n"+p.before)
+		cuts(&c, "after the parameters")
+		add(&c, p.after, " words after")
+		out = append(out, c)
+	}
 	return append(out, stringCutCases()...)
 }
 
