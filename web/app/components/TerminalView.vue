@@ -17,7 +17,7 @@ import type { LaneWire } from '~/utils/transport/decide'
 import type { QuestionReply, ReplyTaken } from '~/utils/reply'
 import { useSessionConnection } from '~/composables/useSessionConnection'
 import { FIT_DEBOUNCE_MS, helloSize, tileFit, tileScale } from '~/utils/tile'
-import { noticeAfterWay, type WayNotice } from '~/utils/wayNotice'
+import { noticeAfterMove, noticeAfterWay, type WayNotice } from '~/utils/wayNotice'
 
 const props = withDefaults(
   defineProps<{
@@ -95,11 +95,14 @@ const renderer = ref<'webgl' | 'dom' | ''>('')
 const overlay = ref<{ title: string; detail?: string } | null>(null)
 const connecting = ref(false)
 const fileView = ref(false)
-/** The badge over the pane, with the way it was told for (noticeAfterWay): a move takes away what was told for the way left. */
+/**
+ * The badge over the pane, with the way it was told for (noticeAfterWay): a move takes away what was told for the way left, and its
+ * end what its own refusal told (noticeAfterMove).
+ */
 const notice = ref<WayNotice | null>(null)
-/** Shows text as the badge, told for the way the session runs now. */
-function tell(text: string) {
-  notice.value = { text, way: conn.way.value }
+/** Shows text as the badge, told for the way the session runs now; move, a refusal the move under way made. */
+function tell(text: string, move = false) {
+  notice.value = move ? { text, way: conn.way.value, move } : { text, way: conn.way.value }
 }
 /** The role the server gave this connection: a view-only one never sizes the session, whatever the page asked for. */
 const role = ref<Role | ''>('')
@@ -329,11 +332,13 @@ conn.onTranscript(() => transcriptFrames.value++)
  */
 const chatShown = computed(() => conn.way.value === 'protocol')
 // A move that ended where it began (its chat did not start) leaves the terminal at the size it had: the fit skipped meanwhile is
-// asked again.
+// asked again. What the move's own refusal told goes with the move.
 watch(
   () => conn.moving.value,
   (now, was) => {
-    if (was && !now && !chatShown.value) scheduleResize()
+    if (!was || now) return
+    notice.value = noticeAfterMove(notice.value)
+    if (!chatShown.value) scheduleResize()
   },
 )
 const chatView = ref<{ showQuestion: () => void } | null>(null)
@@ -468,12 +473,9 @@ function fitAndResize(retries: number) {
   fitPasses.value++
   const { cols, rows } = measure()
   // A chat has no terminal to size: the pane is fitted for the move back, and the session is asked nothing; nor is a session whose
-  // move is under way, whoever began it (conn.moving: it may run its chat already, and the switch's line above the pane changes its
-  // size as the move begins).
-  if (cols && conn.transport.value && !chatShown.value && !conn.moving.value) {
-    fitResizes.value++
-    conn.resize(cols, rows)
-  }
+  // move is under way, whoever began it (it may run its chat already, and the switch's line above the pane changes its size as the
+  // move begins): conn.resize sends nothing then (takesTerminal).
+  if (cols && conn.resize(cols, rows)) fitResizes.value++
   window.requestAnimationFrame(() => {
     if (retries > 0 && cols && overflows()) fitAndResize(retries - 1)
     else scheduleTileScale()
@@ -588,7 +590,8 @@ function applyFitMode() {
  */
 function takeSize() {
   const h = host.value
-  if (!term || !fit || !conn.transport.value || !mayFit() || !h?.clientWidth || !h.clientHeight) return
+  // Nothing is taken from a chat or a session whose move is under way (takesTerminal), whatever asks: the menu's Fit to my window too.
+  if (!term || !fit || !conn.takesTerminal() || !mayFit() || !h?.clientWidth || !h.clientHeight) return
   const el = term.element
   if (el) el.style.transform = ''
   term.options.fontSize = props.fontSize
@@ -716,7 +719,7 @@ function handleControl(msg: ControlMessage) {
         break
       }
       if (msg.code === 'read_only') tell('This link is view-only')
-      else if (msg.code !== 'bad_frame' && !(msg.code === 'not_terminal' && chatShown.value)) tell(msg.message)
+      else if (msg.code !== 'bad_frame' && !(msg.code === 'not_terminal' && chatShown.value)) tell(msg.message, conn.moving.value || msg.code === 'moving')
       break
   }
 }
@@ -751,9 +754,10 @@ async function connect() {
     stopWatch = watch([t.kind, t.state, t.rtt], ([kind, state, rtt]) => emit('transport', { kind, state, rtt }), { immediate: true })
     await connected
     t.ping()
-    if (sizes() && !chatShown.value) {
+    // Through the connection's guard: a welcome that says a chat or a move under way is sent no size (takesTerminal).
+    if (sizes() && conn.transport.value === t && conn.takesTerminal()) {
       const { cols, rows } = measure()
-      if (cols) t.resize(cols, rows)
+      if (cols) conn.resize(cols, rows)
     }
     // The terminal takes the focus only when nothing else has it: a person who moved to the filter, the chat or a field while it
     // connected keeps their place (the connect used to take it back, and a shortcut pressed meanwhile lost its target).
@@ -797,7 +801,7 @@ function requestFile(path: string, stat = false, extra: FileGetExtra = {}): Prom
   return conn.requestFile(path, stat, extra)
 }
 
-/** Sends text to the PTY as if typed; false when the transport is not open. */
+/** Sends text to the PTY as if typed; false when not sent: not open, a chat, a move under way (the connection's takesTerminal). */
 function sendInput(text: string): boolean {
   // A read-only view (a thumbnail, a view link's) types nothing, whatever asks: a chord's newline or a page's call.
   if (props.readOnly) return false
@@ -945,12 +949,13 @@ onMounted(() => {
   } catch {
     /* canvas renderer fallback */
   }
-  // A chat takes no keys: what the hidden terminal would send (a key, a report it answers) is sent nothing.
+  // A chat takes no keys, nor a session whose move is under way: what the hidden terminal would send (a key, a paste, a report it
+  // answers) is sent nothing (the connection's takesTerminal).
   term.onData((data) => {
-    if (!chatShown.value && !conn.moving.value) void conn.sendInput(encodeText(data))
+    void conn.sendInput(encodeText(data))
   })
   term.onBinary((data) => {
-    if (chatShown.value || conn.moving.value) return
+    if (!conn.takesTerminal()) return
     const bytes = new Uint8Array(data.length)
     for (let i = 0; i < data.length; i++) bytes[i] = data.charCodeAt(i) & 0xff
     conn.sendInput(bytes)

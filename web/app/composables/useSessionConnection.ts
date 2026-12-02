@@ -67,7 +67,13 @@ export interface SessionConnection {
   nvimInput(id: string, keys: string, seq?: number): void
   nvimSwap(id: string, choice: NvimSwapChoice): void
   nvimClose(id: string, discard?: boolean): void
-  /** Keys to the terminal; false when not open. */
+  /**
+   * Whether the session takes a size or keys from this window now (`takesTerminal`): the connection open, the session in its terminal
+   * and no move under way (the welcome's and each `way` message's `moving`: "a window sends the session no size and no keys
+   * meanwhile"). Every size and every key a view sends goes through it, in sendInput and resize.
+   */
+  takesTerminal(): boolean
+  /** Keys to the terminal; false when not sent (not open, a chat, a move under way: takesTerminal). */
   sendInput(data: Uint8Array): boolean
   submit(text: string): boolean
   /** A message with the owner's word on it (a chat's: `submit_ok` once the agent took it, or the owner's refusal in its words). */
@@ -77,7 +83,8 @@ export interface SessionConnection {
   chatSend(send: ChatSend): boolean
   /** The lane of a decision link's connection, null otherwise. */
   lane(): LaneWire | null
-  resize(cols: number, rows: number, take?: boolean): void
+  /** The size this window gives the session, `take` to take it (Fit to my window); false when not sent (takesTerminal). */
+  resize(cols: number, rows: number, take?: boolean): boolean
   ping(): void
   transcriptGet(req: TranscriptRequest): Promise<TranscriptReply>
   interrupt(): Promise<boolean>
@@ -194,6 +201,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
   }
 
   const open = () => transport.value?.state.value === 'open'
+  const takesTerminal = () => open() && way.value === 'terminal' && !moving.value
   const notConnected = () => Promise.reject(new Error('not connected'))
   return {
     transport,
@@ -212,6 +220,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
     connect,
     disconnect,
     open,
+    takesTerminal,
     onOutput: (cb) => listen(outputs, cb),
     onControl: (cb) => listen(controls, cb),
     onTranscript: (cb) => listen(transcripts, cb),
@@ -223,7 +232,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
     nvimSwap: (id, choice) => transport.value?.nvimSwap(id, choice),
     nvimClose: (id, discard) => transport.value?.nvimClose(id, discard),
     sendInput(data) {
-      if (!open()) return false
+      if (!takesTerminal()) return false
       transport.value!.sendInput(data)
       return true
     },
@@ -244,7 +253,11 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       return true
     },
     lane: () => (transport.value?.decisions ? transport.value : null),
-    resize: (cols, rows, take) => transport.value?.resize(cols, rows, take),
+    resize(cols, rows, take) {
+      if (!takesTerminal()) return false
+      transport.value!.resize(cols, rows, take)
+      return true
+    },
     ping: () => transport.value?.ping(),
     transcriptGet: (req) => transport.value?.transcriptGet(req) ?? Promise.reject(new ReplyError('not_connected', 'not connected')),
     interrupt: () => transport.value?.interrupt() ?? Promise.reject(new ReplyError('not_connected', 'not connected')),

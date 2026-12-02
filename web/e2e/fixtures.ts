@@ -101,6 +101,7 @@ export interface Session {
   command?: string[]
   cwd?: string
   cols?: number
+  rows?: number
   /** How many viewers are attached. */
   viewers?: number
   crew?: { runId: string; crewId: string; member: string; way?: 'chat' }

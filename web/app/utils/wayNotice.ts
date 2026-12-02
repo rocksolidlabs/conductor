@@ -8,9 +8,16 @@ import type { SessionWay } from './protocol'
 export interface WayNotice {
   text: string
   way: SessionWay
+  /** Told by the move under way (a refusal of what a window sent as it began): it goes as the move ends. */
+  move?: boolean
 }
 
 /** The notice still shown once the session runs `way`: none where it was told for the other way. */
 export function noticeAfterWay(notice: WayNotice | null, way: SessionWay): WayNotice | null {
   return notice && notice.way === way ? notice : null
+}
+
+/** The notice still shown once a move has ended: none that the move's own refusal told. */
+export function noticeAfterMove(notice: WayNotice | null): WayNotice | null {
+  return notice?.move ? null : notice
 }

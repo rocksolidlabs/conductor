@@ -20,7 +20,7 @@ function fakeTransport() {
     sendInput: (d: Uint8Array) => void sent.push(`input ${new TextDecoder().decode(d)}`),
     submit: (text: string) => (sent.push(`submit ${text}`), true),
     ping: () => {},
-    resize: () => {},
+    resize: (cols: number, rows: number, take?: boolean) => void sent.push(`resize ${cols}x${rows}${take ? ' take' : ''}`),
     close: () => close({ code: 1000, reason: '' }),
     onOutput: (cb: typeof output) => void (output = cb),
     onControl: (cb: typeof control) => void (control = cb),
@@ -153,6 +153,40 @@ describe('useSessionConnection, a move under way', () => {
     expect([conn.way.value, conn.moving.value]).toEqual(['protocol', true])
     await conn.connect({ cols: 80, rows: 24 })
     expect(conn.moving.value).toBe(false)
+  })
+})
+
+describe('useSessionConnection, the one guard on a size and keys', () => {
+  it('takesTerminal: no size and no keys go while a move is under way, whoever learnt of it how, nor to a chat; both go again at its end', async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    const key = (s: string) => conn.sendInput(new TextEncoder().encode(s))
+    // Every door: keys, a size, a size taken.
+    const doors = () => [key('k'), conn.resize(100, 30), conn.resize(120, 40, true)]
+    await conn.connect({ cols: 80, rows: 24 })
+    made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true } as unknown as Welcome)
+    expect([conn.takesTerminal(), ...doors()]).toEqual([true, true, true, true])
+    expect(made[0]!.sent).toEqual(['input k', 'resize 100x30', 'resize 120x40 take'])
+    made[0]!.sent.length = 0
+    // Told as the move begins, on the session's way message.
+    made[0]!.owner.control({ t: 'way', way: 'terminal', moving: true } as unknown as ControlMessage)
+    expect([conn.takesTerminal(), ...doors()]).toEqual([false, false, false, false])
+    // A connection made again during the move: told by its welcome.
+    await conn.connect({ cols: 80, rows: 24 })
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, moving: true } as unknown as Welcome)
+    expect([conn.takesTerminal(), ...doors()]).toEqual([false, false, false, false])
+    // A move that ended where it began: both go again.
+    made[1]!.owner.control({ t: 'way', way: 'terminal', why: 'Claude Code did not start a chat.' } as unknown as ControlMessage)
+    expect([conn.takesTerminal(), ...doors()]).toEqual([true, true, true, true])
+    // A chat takes neither.
+    made[1]!.owner.control({ t: 'way', way: 'protocol', protocol: 'claude-stream-json' } as unknown as ControlMessage)
+    expect([conn.takesTerminal(), ...doors()]).toEqual([false, false, false, false])
+    expect(made[0]!.sent).toEqual([])
+    expect(made[1]!.sent).toEqual(['input k', 'resize 100x30', 'resize 120x40 take'])
   })
 })
 
