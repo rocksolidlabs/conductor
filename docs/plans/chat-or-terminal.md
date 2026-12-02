@@ -3956,7 +3956,9 @@ of them):
   the session.
 - **What a Codex chat does not do.** A command has no lasting answer: each
   one asks. Only the person who runs the server, signed in to it directly,
-  can message it.
+  can message it. It forms no crew: its agent's form_crew is refused
+  (`409 chat_no_crew`, "A Codex chat cannot join a crew. Move it to its
+  terminal first.") before anything of the crew is made.
 
 **Row 10's live look, before the declaration** (one session of the real
 Codex at `CodexMinVersion` or later, in a throwaway repository): the

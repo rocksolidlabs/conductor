@@ -110,8 +110,9 @@ func (s *Server) selfSession(w http.ResponseWriter, r *http.Request) (*session.L
 // the crew is saved under the session's working directory and yolo choice,
 // the member named self is the session itself, the others start as at
 // launch. 201 {run, crew, member, url}. A session of a comparison's run
-// (its own crew reference carries a lane) is answered 409 lane, whichever
-// token asks, before anything is read or made.
+// (its own crew reference carries a lane) is answered 409 lane, and a chat
+// that takes the operator's own lines alone (a Codex chat) 409 chat_no_crew,
+// whichever token asks, before anything is read or made.
 func (s *Server) handleSelfCrew(w http.ResponseWriter, r *http.Request) {
 	local, ok := s.selfSession(w, r)
 	if !ok || brakemanCannot(w, local) {
@@ -119,6 +120,11 @@ func (s *Server) handleSelfCrew(w http.ResponseWriter, r *http.Request) {
 	}
 	if ref := local.Info().Crew; ref != nil && ref.Lane != nil {
 		writeLaneClosed(w)
+		return
+	}
+	if local.TakesOperatorOnly() {
+		// Adopted, it would take no one's lines and could not move back.
+		writeError(w, http.StatusConflict, "chat_no_crew", session.ChatNoCrewWords)
 		return
 	}
 	if s.crews == nil {

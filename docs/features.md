@@ -1018,7 +1018,9 @@ not take stays in its terminal, the switch saying which.
   tool server's request (Conductor's own tools among them) is a card of its
   own, "Tool server <name> asks", with **Allow** and **Deny**, each time.
   Only the person who runs the server, signed in to it directly, can
-  message a Codex chat.
+  message a Codex chat. A Codex chat forms no crew: its agent's request to
+  form one is refused with "A Codex chat cannot join a crew. Move it to its
+  terminal first.", and nothing of the crew is made.
 
 - **The switch.** The session's header has **Terminal | Chat** after its name
   (below `sm`, two items of More). Before the agent's first reply it says "Chat

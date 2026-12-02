@@ -127,6 +127,12 @@ const (
 	OperatorOnlyWords = "Not sent: " + OperatorOnlyLine
 	// OperatorOnlyLine says who can message such a chat.
 	OperatorOnlyLine = "only the person who runs this server, signed in to it directly, can message a Codex chat."
+	// ChatNoCrewWords refuse a crew asked around a chat whose driver takes
+	// the operator's own lines alone (TakesOperatorOnly): a crew member's
+	// chat takes no one's lines (operatorChatLocked) and a crew member does
+	// not move back to its terminal (CrewStaysWords). The agent that asked
+	// is told the same words.
+	ChatNoCrewWords = "A Codex chat cannot join a crew. Move it to its terminal first."
 
 	// What a permission request's entry says once it is no longer open,
 	// and what the agent is told with a deny.
@@ -367,6 +373,16 @@ func (s *Local) Way() string {
 		return WayProtocol
 	}
 	return WayTerminal
+}
+
+// TakesOperatorOnly says the session runs a chat whose driver takes the
+// operator's own chat connection's lines alone (takesOperatorOnly): such a
+// chat is not adopted into a crew (ChatNoCrewWords).
+func (s *Local) TakesOperatorOnly() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.way.Load()
+	return p != nil && p.operatorOnly
 }
 
 // Ready is closed once a protocol session's first child answered its
