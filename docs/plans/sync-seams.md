@@ -1190,14 +1190,25 @@ tail back to two ends of line and 64 bytes as folded before its newest row
 (which is never fed, so a run across it and the last row fed is read
 whole), the screen and the alternate screen, and, where the rows let go
 at the top took the start of the history's first held line, that line as
-a window shows it while it is under 64 bytes as folded (the index holds
-it only inside the line it began as); the same at the top of every
-attached window that was sent a state, the row as many rows before the
-history's end as the lines it asked for (a state begins on a line's
-first row, and the window's top then moves only as its own terminal lets
-rows go: the session keeps one number for each distinct ask among such
-windows, at most one for each viewer, and the rows are walked once for
-all of them); a waiting check makes a due copy (where there is
+the model now holds it, its end alone, while it is under 64 bytes as
+folded (the index holds it only inside the line it began as): the first
+line of a source is a line of it, which is the rule. Past the rule, the
+check reads the same at the top of every attached window that was sent a
+state, the row as many rows before the history's end as the lines it
+asked for (a state begins on a line's first row unless every row it
+keeps continues one line, and the window's top then moves only as its
+own terminal lets rows go: the session keeps one number for each
+distinct ask among such windows, at most one for each viewer, and the
+rows are walked once for all of them), and takes a line's end there as a
+whole line. That second read uses the server's rows, not the window's,
+and is not exact: a window whose terminal re-wrapped differently from
+the server's after a resize, a page left open after its connection
+closed, and a window that was sent the raw replay can each show at
+their first row a line's end that neither read takes as a whole line.
+Such an end is a fragment of a line the server holds, and the rule
+treats it as one: it makes a text output-like only by a run of at least
+64 bytes as folded, found as any run is while the server holds it. A
+waiting check makes a due copy (where there is
 room), waits for the index and reads again (at most three rounds, then
 `pending`; the waiting checks read in turn, one at a time, and a check
 whose context ends while it waits for its turn answers `pending` at
