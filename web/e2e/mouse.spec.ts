@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, test, type Api, type Session } from './fixtures'
@@ -109,8 +109,8 @@ async function reporting(page: Page, on: boolean) {
 }
 
 test('while the program holds the mouse, clicks are its own and Shift reaches the terminal', async ({ page, api, state }) => {
-  const cwd = join(state.root, 'mouse')
-  mkdirSync(cwd, { recursive: true })
+  // A folder of its own for each start: a repeat reads only the files its own program writes.
+  const cwd = mkdtempSync(join(state.root, 'mouse-'))
   writeFileSync(join(cwd, 'app.py'), APP)
   const got = () => (existsSync(join(cwd, 'got.txt')) ? readFileSync(join(cwd, 'got.txt'), 'latin1') : '')
   const s = await api.ok<Session>('POST', '/api/sessions', { agentId: 'shell', name: 'mouse', cwd })
@@ -252,8 +252,7 @@ const linkToast = (page: Page, url: string) => page.locator('li').filter({ hasTe
 
 /** Starts the probe with args in a shell session, on the session's page, and waits until xterm has taken its request for the mouse. */
 async function probe(page: Page, api: Api, root: string, name: string, args: string) {
-  const cwd = join(root, name)
-  mkdirSync(cwd, { recursive: true })
+  const cwd = mkdtempSync(join(root, `${name}-`))
   writeFileSync(join(cwd, 'app.py'), APP)
   const got = () => (existsSync(join(cwd, 'got.txt')) ? readFileSync(join(cwd, 'got.txt'), 'latin1') : '')
   const s = await api.ok<Session>('POST', '/api/sessions', { agentId: 'shell', name, cwd })
