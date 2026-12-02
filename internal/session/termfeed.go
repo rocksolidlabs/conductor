@@ -36,6 +36,10 @@ type TermIndex interface {
 	// model, or none until one is made): what it noted of the one before
 	// goes. Called in the hold of the model's lock and the session's.
 	Renewed(name string)
+	// Copies is name's count of copies the index took (FeedWhole) and of
+	// renewals it was told (Renewed): a check's note made at one count is
+	// let go once it has moved.
+	Copies(name string) uint64
 }
 
 // termSlack is the least a source keeps beyond the rows the model holds:
@@ -262,6 +266,12 @@ type TermCapture struct {
 	// may answer clean until a new terminal's model has its copy taken or
 	// the session is removed.
 	Failed bool
+	// Copies is the index's count of the session's copies taken and
+	// renewals told (TermIndex.Copies) as the capture began, in its hold of
+	// the model's lock, before a copy it makes: what a check notes of Due
+	// or Failed carries it, and is let go where a copy or a renewal since
+	// moved it.
+	Copies uint64
 }
 
 // CaptureTerm reads the session's model for a check, under the model's
@@ -285,6 +295,11 @@ func (s *Local) CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded
 	// each a model that failed.
 	c := TermCapture{Failed: true}
 	f := s.feeder
+	var copies uint64
+	if f != nil {
+		// Read before any copy this hold makes: a copy it makes moves it.
+		copies = f.index.Copies(f.name)
+	}
 	s.modelCall("capture", func(vt *xterm.Terminal) {
 		if !vt.Usable() {
 			return
@@ -306,6 +321,7 @@ func (s *Local) CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded
 		}
 		c = TermCapture{Normal: normal, Alt: alt, Head: first}
 	})
+	c.Copies = copies
 	return c, true
 }
 

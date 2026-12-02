@@ -171,9 +171,13 @@ type outputIndex struct {
 	// (outputGuard.capture). Each is kept for its session and goes when its
 	// copy is taken (feedWhole), at a renewal of its terminal (termClear,
 	// from termText.Renewed) and at its session's removal (termClear): the
-	// state names each while any is held.
+	// state names each while any is held. termCopies counts, for each
+	// session, the copies taken and the renewals told (termRenewed): a note
+	// carries the count its cause was seen at and is let go where it has
+	// moved since (termNote).
 	termWaiting map[string]bool
 	termFailed  map[string]bool
+	termCopies  map[string]uint64
 	done        uint64
 	progress    chan struct{}
 	wake        chan struct{}
@@ -255,7 +259,7 @@ func openOutputIndex(dir string, bound int64) (*outputIndex, error) {
 		cache: map[uint64][]fpRef{}, readers: map[string]func(string) ([]byte, bool){}, progress: make(chan struct{}),
 		shots: map[string]bool{}, lastShot: map[string]string{}, rings: map[string]*ringFeed{}, maxQueued: defaultMaxQueued,
 		fed: map[string]int64{}, holes: map[string]*hole{}, termWaiting: map[string]bool{}, termFailed: map[string]bool{},
-		wake: make(chan struct{}, 1), now: time.Now}
+		termCopies: map[string]uint64{}, wake: make(chan struct{}, 1), now: time.Now}
 	if _, err := os.Stat(x.path); errors.Is(err, os.ErrNotExist) {
 		x.fresh = true
 	}
@@ -555,9 +559,11 @@ func (x *outputIndex) feedWhole(name string, p []byte, keep int) bool {
 		return false
 	}
 	closing := x.closingLocked(name, len(p))
-	// The copy taken: what the status said of the source's session goes.
+	// The copy taken: what the status said of the source's session goes,
+	// and a note made before it is let go.
 	delete(x.termWaiting, name)
 	delete(x.termFailed, name)
+	x.termCopies[name]++
 	copied := 0
 	if h := x.holes[name]; h != nil && !h.closing && strings.HasPrefix(name, "term:") {
 		h.closing = true
@@ -633,10 +639,16 @@ func (x *outputIndex) closeHole(name string, gen int) {
 }
 
 // termNote notes for the status that the session's terminal history name
-// waits for its copy (failed false) or that its model failed (failed true).
-func (x *outputIndex) termNote(name string, failed bool) {
+// waits for its copy (failed false) or that its model failed (failed true),
+// a cause a check saw when the session's count of copies and renewals was
+// at: where it has moved since, the copy or the renewal answered the cause
+// and the note is let go.
+func (x *outputIndex) termNote(name string, failed bool, at uint64) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if x.termCopies[name] != at {
+		return
+	}
 	if failed {
 		x.termFailed[name] = true
 	} else {
@@ -645,12 +657,31 @@ func (x *outputIndex) termNote(name string, failed bool) {
 }
 
 // termClear lets go of what the status says of the session's terminal
-// history name: its terminal started again, or its session removed.
+// history name, and of its count: its session removed.
 func (x *outputIndex) termClear(name string) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	delete(x.termWaiting, name)
 	delete(x.termFailed, name)
+	delete(x.termCopies, name)
+}
+
+// termRenewed lets go of what the status says of the session's terminal
+// history name, its terminal started again, and counts the renewal: a note
+// made before it is let go.
+func (x *outputIndex) termRenewed(name string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	delete(x.termWaiting, name)
+	delete(x.termFailed, name)
+	x.termCopies[name]++
+}
+
+// termCopiesOf is the session's count of copies taken and renewals told.
+func (x *outputIndex) termCopiesOf(name string) uint64 {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.termCopies[name]
 }
 
 // holed says a live source is holed (holes).

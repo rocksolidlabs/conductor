@@ -31,7 +31,10 @@ func (t *termText) Feed(name string, p []byte, keep int) bool {
 
 // Renewed lets go of what the status says of name's session: its terminal
 // started again (a new model, its copy due).
-func (t *termText) Renewed(name string) { t.x.termClear(name) }
+func (t *termText) Renewed(name string) { t.x.termRenewed(name) }
+
+// Copies is name's count of copies taken and renewals told.
+func (t *termText) Copies(name string) uint64 { return t.x.termCopiesOf(name) }
 
 // Room is what a feed of name could take now (outputIndex.room).
 func (t *termText) Room(name string) int { return t.x.room(name) }
@@ -114,8 +117,10 @@ func (g *outputGuard) waitNow(ctx context.Context) (context.Context, context.Can
 // Without resync it stops at the first copy due.
 // The history's first line where the top cut its start is a text of its own
 // (TermCapture.Head): a window shows it as a line, the index holds it only
-// inside the line it began as.
-func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string, due []termModel, failed, ok bool) {
+// inside the line it began as. Each session due comes with its count of
+// copies and renewals as its capture began (TermCapture.Copies), which a
+// note for the status carries.
+func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string, due []termAt, failed, ok bool) {
 	if g.terms == nil {
 		return nil, nil, false, true
 	}
@@ -125,13 +130,13 @@ func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string
 		case !got:
 			return nil, nil, false, false
 		case c.Failed:
-			g.noteTerm([]termModel{m}, true)
+			g.noteTerm([]termAt{{m, c.Copies}}, true)
 			return nil, nil, true, true
 		case c.Due:
 			if !resync {
-				return nil, []termModel{m}, false, true
+				return nil, []termAt{{m, c.Copies}}, false, true
 			}
-			due = append(due, m)
+			due = append(due, termAt{m, c.Copies})
 		case c.None:
 			// No model, ever: the session is read by its ring and its screen.
 		default:
@@ -152,17 +157,29 @@ func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string
 // termName is the index's name of a session's terminal history.
 func termName(m termModel) string { return "term:" + m.Info().ID }
 
+// termAt is a session a check found due or failed, with its count of copies
+// and renewals as the check's capture of it began.
+type termAt struct {
+	m      termModel
+	copies uint64
+}
+
 // noteTerm notes for the status that each of the sessions waits for its
 // copy (failed false) or that its model failed (failed true), kept for that
 // session until its copy is taken, its terminal starts again or it is
-// removed. A session that left the list meanwhile is let go again: a
-// removal between the read and the note leaves nothing behind (the removal
-// lets go of what was noted before it).
-func (g *outputGuard) noteTerm(ms []termModel, failed bool) {
-	names := make([]string, 0, len(ms))
-	for _, m := range ms {
-		names = append(names, termName(m))
-		g.index.termNote(names[len(names)-1], failed)
+// removed. A note whose session's copy was taken or whose terminal started
+// again since its capture is let go (its count moved: termNote), and a
+// session that left the list meanwhile is let go again: a removal between
+// the read and the note leaves nothing behind (the removal lets go of what
+// was noted before it).
+func (g *outputGuard) noteTerm(ats []termAt, failed bool) {
+	names := make([]string, 0, len(ats))
+	for _, a := range ats {
+		names = append(names, termName(a.m))
+		if h := g.beforeNote.Load(); h != nil {
+			(*h)(names[len(names)-1], failed)
+		}
+		g.index.termNote(names[len(names)-1], failed, a.copies)
 	}
 	listed := map[string]bool{}
 	for _, m := range g.terms() {
@@ -237,7 +254,7 @@ func (g *outputGuard) giveTurn() { <-g.turnSlot() }
 
 // captureInTurn is one round's capture of a waiting check, in the guard's
 // turn (capture with resync); not taken before ctx ends, it is not read.
-func (g *outputGuard) captureInTurn(ctx context.Context) (seen [][]string, due []termModel, failed, ok bool) {
+func (g *outputGuard) captureInTurn(ctx context.Context) (seen [][]string, due []termAt, failed, ok bool) {
 	if g.takeTurn(ctx) != nil {
 		return nil, nil, false, false
 	}
@@ -255,7 +272,7 @@ func (g *outputGuard) captureInTurn(ctx context.Context) (seen [][]string, due [
 // checkRounds, where a session's model failed, or where the index cannot
 // be whole, it answers false.
 func (g *outputGuard) captured(ctx context.Context) ([][]string, bool) {
-	var due []termModel
+	var due []termAt
 	for round := range checkRounds {
 		var seen [][]string
 		var failed, ok bool

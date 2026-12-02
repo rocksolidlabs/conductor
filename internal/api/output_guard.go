@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
@@ -49,6 +50,9 @@ type outputGuard struct {
 	// was due, no lock held.
 	nowWait      func(ctx context.Context) (context.Context, context.CancelFunc)
 	afterCapture func(round int, due bool)
+	// beforeNote, a test's seam, runs as a check is about to note a
+	// session for the status (noteTerm), no lock held.
+	beforeNote atomic.Pointer[func(name string, failed bool)]
 }
 
 // alone says no other live server shares the data folder.

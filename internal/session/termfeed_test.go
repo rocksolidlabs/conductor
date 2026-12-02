@@ -65,6 +65,12 @@ func (f *fakeTermIndex) Renewed(string) {
 	f.renewals++
 }
 
+func (f *fakeTermIndex) Copies(string) uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return uint64(len(f.copies) + f.renewals)
+}
+
 func (f *fakeTermIndex) snapshot() (stream string, feeds, copies int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

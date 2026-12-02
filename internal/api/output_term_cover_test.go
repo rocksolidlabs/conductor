@@ -729,6 +729,95 @@ func TestTheStatusFollowsTheSessionsNotTheLastCheck(t *testing.T) {
 	}
 }
 
+// A check's note for the status is let go where the session's copy was taken
+// or its terminal started again after the check saw the cause: a check whose
+// own capture took the copy, cancelled before the index took it, leaves no
+// sentence once it is taken; a model's failure seen before a renewal leaves
+// none after it.
+func TestANoteOlderThanTheCopyOrRenewalThatAnsweredItIsNotKept(t *testing.T) {
+	t.Run("a copy taken, then the check cancelled", func(t *testing.T) {
+		e := termEnv(t, 4096)
+		s := newFedTermSession(t, e, "copied", 80, 24)
+		sub := s.attach()
+		r := rand.New(rand.NewPCG(1561, 1562))
+		lines, _ := passageLines(r, 300, 70)
+		s.lines(lines, 30)
+		x := e.srv.outputs
+		indexDrained(x)
+		release := holdIndex(t, x)
+		s.resize(sub, 60, 24)
+		if !s.due() {
+			t.Fatal("the resize made no copy due")
+		}
+		g := e.srv.copyCheck
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		g.afterCapture = func(round int, due bool) {
+			if round == 0 && due {
+				// The round took the copy (the index's worker held, its queue
+				// with room) and says due; the check ends before the index
+				// has taken it.
+				cancel()
+			}
+		}
+		if v := g.Check(ctx, "words of a person's own, long enough to be judged"); v != verdictPending {
+			t.Fatalf("a check cancelled after its round took the copy: %s", v)
+		}
+		g.afterCapture = nil
+		if s.due() {
+			t.Fatal("the check's round did not take the copy: the test proves nothing")
+		}
+		release()
+		indexDrained(x)
+		if st := x.state(); st != "" {
+			t.Fatalf("the status once the copy is indexed: %q", st)
+		}
+	})
+	t.Run("a renewal before a could-not-be-followed note", func(t *testing.T) {
+		e := termEnv(t, 4096)
+		s := newFedTermSession(t, e, "renewed", 80, 24)
+		sub := s.attach()
+		s.lines([]string{"a line of the session's own before the resize"}, 30)
+		indexDrained(e.srv.outputs)
+		s.resize(sub, 70, 24)
+		fault := func(string) { panic("a fault of the test's") }
+		e.srv.termText.beforeWhole.Store(&fault)
+		s.lines([]string{"a line that makes the copy"}, 2)
+		e.srv.termText.beforeWhole.Store(nil)
+		if c, ok := s.l.CaptureTerm(context.Background(), false, 2, indexMatch, foldedLen, foldedLen); !ok || !c.Failed {
+			t.Fatalf("the model was not dropped: %+v", c)
+		}
+		g := e.srv.copyCheck
+		name := "term:" + s.l.Info().ID
+		var once sync.Once
+		renewed := make(chan struct{})
+		renew := func(n string, failed bool) {
+			if n == name && failed {
+				// Between the check's read of the failed model and its note:
+				// the terminal starts again.
+				once.Do(func() {
+					e.srv.termText.Renewed(name)
+					close(renewed)
+				})
+			}
+		}
+		g.beforeNote.Store(&renew)
+		defer g.beforeNote.Store(nil)
+		indexDrained(e.srv.outputs)
+		if v := g.JudgeNow(context.Background(), "words of a person's own, long enough to be judged", false); v != verdictPending {
+			t.Fatalf("with the model failed: %s", v)
+		}
+		select {
+		case <-renewed:
+		default:
+			t.Fatal("the check noted nothing: the test proves nothing")
+		}
+		if st := e.srv.outputs.state(); st != "" {
+			t.Fatalf("the status after a renewal the note was older than: %q", st)
+		}
+	})
+}
+
 // A session removed while a check that ends pending for its copy is still
 // running leaves no sentence behind: what the check notes after the
 // removal is let go again.
