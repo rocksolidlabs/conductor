@@ -19,8 +19,8 @@ import (
 
 // Every session the server makes in this package is in the table: those it
 // registers take their options through registeredOptions, and so keep a
-// model of their terminal; the side shell, which the registry never lists,
-// keeps none. A session made anywhere else in the package fails here until
+// model of their terminal and feed the copied-output check its history;
+// the side shell, which the registry never lists, does neither. A session made anywhere else in the package fails here until
 // it is placed in the table.
 func TestEveryRegisteredSessionPlacesItsOptions(t *testing.T) {
 	want := map[string]bool{
@@ -60,7 +60,7 @@ func TestEveryRegisteredSessionPlacesItsOptions(t *testing.T) {
 			opts := call.Args[len(call.Args)-1]
 			through := false
 			if c, ok := opts.(*ast.CallExpr); ok {
-				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "registeredOptions" {
+				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "registeredOptions" {
 					through = true
 				}
 			}
