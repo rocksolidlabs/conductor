@@ -148,7 +148,13 @@
 # line `stub clear` begins another (a thread id above the session's, whose
 # turns are reported with its id, as after Codex's /clear), and `stub back`
 # shows the session's own again; `stub title <text>` writes the title
-# <text> as another program in the terminal would.
+# <text> as another program in the terminal would. `stub start` is a
+# conversation's start as Codex 0.172.0 writes it (its tool servers
+# starting): the title "Starting" and the status working, then, once the
+# spec writes $HOME/.stub-sessions/<id>.start (a gate, waited for at most
+# 120 s), the title "Ready" and the status idle. `stub esc` is a turn begun
+# and interrupted: the title Working and the status working, then, once
+# <id>.esc is written, "Ready" and idle. Neither reports a turn's end.
 # Launched with -c tui.terminal_title=["activity","run-state"] (Conductor's
 # Codex launch), the stub writes its window title as Codex 0.161 does
 # (ESC ] 0 ; title BEL, seen on 2026-10-14): "Ready" at rest, a braille
@@ -2346,6 +2352,26 @@ handle_line() {
 			show "$id"
 		fi
 		printf '%s\n' "$line" >>"$transcript"
+		title_ready
+	elif [[ $line == 'stub start' || $line == 'stub esc' ]]; then
+		# A conversation's start, or a turn interrupted: working until the
+		# spec's gate, then at rest, and no report of a turn's end.
+		local gate=$transcripts/$id.${line#stub } k
+		printf '%s\n' "$line" >>"$transcript"
+		rm -f "$gate"
+		if [[ $line == 'stub start' ]]; then
+			status_set working
+			if [[ -n $titles ]]; then
+				title_stop
+				printf '\e]0;Starting%s\a' "$title_tail"
+			fi
+		else
+			title_working
+		fi
+		for ((k = 0; k < 1200; k++)); do
+			[[ -e $gate ]] && break
+			sleep 0.1
+		done
 		title_ready
 	elif [[ $line =~ ^stub\ title\ ([A-Za-z0-9\ ._-]{1,80})$ ]]; then
 		# Another program's window title.
