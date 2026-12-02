@@ -2,10 +2,17 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"math/rand/v2"
+	"net/http"
+	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // What the copied-output check covers of a session's terminal history at
@@ -265,4 +272,94 @@ func TestALineThatNeverEndsHoldsBoundedRoom(t *testing.T) {
 // line it is reading, however long.
 func termSourceBound(capacity, fingerprints int) int {
 	return 2*(capacity+capacity/4) + 256*fingerprints
+}
+
+// A round of a waiting check in which a copy was due waits for the index
+// before the next: a copy due while its source's feed is queued is taken in
+// the second round, and the check judges in the third; a pin's name judged
+// right after a resize is clean and delivered.
+func TestADueRoundWaitsForTheIndex(t *testing.T) {
+	for _, via := range []string{"a check", "a pin's name"} {
+		t.Run(via, func(t *testing.T) {
+			e := termEnv(t, 4096)
+			s := newFedTermSession(t, e, "resized", 80, 24)
+			sub := s.attach()
+			r := rand.New(rand.NewPCG(1549, 1550))
+			lines, passage := passageLines(r, 400, 70)
+			s.lines(lines, 30)
+			x := e.srv.outputs
+			indexDrained(x)
+			id := s.l.Info().ID
+			release := holdIndex(t, x)
+			s.lines([]string{"one more line of the session's own"}, 2)
+			x.mu.Lock()
+			queued := x.rings["term:"+id] != nil
+			x.mu.Unlock()
+			if !queued {
+				t.Fatal("no feed of the history queued: the test proves nothing")
+			}
+			s.resize(sub, 70, 24)
+			if !s.due() {
+				t.Fatal("the resize made no copy due")
+			}
+			g := e.srv.copyCheck
+			var mu sync.Mutex
+			var rounds []bool
+			seen := func() []bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return slices.Clone(rounds)
+			}
+			done := make(chan struct{})
+			t.Cleanup(func() { close(done) })
+			g.afterCapture = func(round int, due bool) {
+				mu.Lock()
+				rounds = append(rounds, due)
+				mu.Unlock()
+				if round != 0 {
+					return
+				}
+				// The index's worker is let go once the check waits for it.
+				waits := x.waited.Load()
+				go func() {
+					for x.waited.Load() == waits {
+						select {
+						case <-done:
+							return
+						case <-time.After(time.Millisecond):
+						}
+					}
+					release()
+				}()
+			}
+			name := "a pin's name of a person's own words, long enough to quote what a terminal printed"
+			switch via {
+			case "a check":
+				if v := g.Check(context.Background(), "pasted: "+passage[100:220]); v != verdictOutput {
+					t.Fatalf("a copy due while its source's feed is queued: %s, rounds %v", v, seen())
+				}
+			case "a pin's name":
+				pin := map[string]any{"session": id, "name": name, "agent": "claude", "at": 1_700_000_000_000}
+				putUIDoc(t, e, "pins", map[string]any{"v": 1, "pins": []any{pin}}, http.StatusOK)
+				raw, err := os.ReadFile(filepath.Join(e.srv.store.Dir(), "ui", "pins.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out uiPinsDoc
+				if err := json.Unmarshal(deliveredUIDoc("ui/pins.json", raw), &out); err != nil || len(out.Pins) != 1 || out.Pins[0].Name != name {
+					t.Fatalf("the pin delivered: %+v %v, rounds %v", out.Pins, err, seen())
+				}
+			}
+			g.afterCapture = nil
+			if got := seen(); len(got) != 3 || !got[0] || !got[1] || got[2] {
+				t.Fatalf("the rounds' copies due: %v", got)
+			}
+			if via == "a pin's name" {
+				x.feed("ring:other", []byte(name+"\r\n"), 1<<20)
+				if v := g.Check(context.Background(), name); v != verdictOutput {
+					t.Fatalf("the name once another source holds it: %s", v)
+				}
+			}
+		})
+	}
 }

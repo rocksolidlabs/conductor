@@ -1186,8 +1186,9 @@ all or nothing, only when its queue has room for it. A check reads every
 session's model first, one at a time (`Local.CaptureTerm`): the history's
 tail back to two ends of line and 64 bytes as folded before its newest row
 (which is never fed, so a run across it and the last row fed is read
-whole), the screen and the alternate screen; a waiting check makes a due copy and reads again (at
-most three rounds, then `pending`), waits for the index after the read
+whole), the screen and the alternate screen; a waiting check makes a due copy (where there is
+room), waits for the index and reads again (at most three rounds, then
+`pending`), waits for the index after the read
 its lookup uses, and looks the text up against the index and that read
 together; the check inside a write waits for the models 5 ms in all,
 makes no copy, and is `pending` while one is due or a model was not

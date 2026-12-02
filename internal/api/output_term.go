@@ -137,9 +137,10 @@ func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string
 
 // captured is a waiting check's read of the models, in rounds: each round
 // captures every model (one waiting check's rounds at a time); where a copy
-// was due it is made where there is room and a new round begins; where none
-// was, the index is waited for (whole) and that round's capture is the one
-// the lookup uses, so a capture never borrows a wait made before it. Past
+// was due it is made where there is room, the index is waited for, and a
+// new round begins; where none was, the index is waited for (whole) and
+// that round's capture is the one the lookup uses, so a capture never
+// borrows a wait made before it. Past
 // checkRounds, where a session's model failed, or where the index cannot
 // be whole, it answers false.
 func (g *outputGuard) captured(ctx context.Context) ([][]string, bool) {
@@ -154,6 +155,16 @@ func (g *outputGuard) captured(ctx context.Context) ([][]string, bool) {
 			return nil, false
 		}
 		if due {
+			// The index takes what is queued before the next round's capture:
+			// the copy made, or the source's feed that left it no room.
+			if round+1 < checkRounds {
+				g.index.whole(ctx)
+				if ctx.Err() != nil {
+					// Ended with the copy due: the status says it waits.
+					g.index.termWaiting.Store(true)
+					return nil, false
+				}
+			}
 			continue
 		}
 		g.index.termWaiting.Store(false)
