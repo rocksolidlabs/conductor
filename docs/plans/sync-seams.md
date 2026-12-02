@@ -1194,7 +1194,10 @@ whose model was dropped or gave up is read by its ring and its screen
 alone. The index is opened only with a sync store registered. A feed never waits on the
 file; a live source has at most one feed queued, held to what it keeps
 and a quarter, and the bytes queued across sources to 64 MiB, what is let
-go recorded as a prune of the source. A check made outside a write waits
+go recorded as a prune of the source. A feed of a terminal's history that
+bound lets go makes a copy of the history due, as a resize does, and its
+source stays holed (every check `pending`) until that copy is indexed: a
+history keeps its rows, so the bytes fed after a cut never close it. A check made outside a write waits
 up to 2 s for the feeds queued before it, then answers `pending`; one
 made inside a write never waits and never reads a kept source. A hit
 is confirmed against its source's text; one that cannot be confirmed

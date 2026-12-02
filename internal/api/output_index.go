@@ -142,8 +142,9 @@ type outputIndex struct {
 	// fed is the bytes fed to each live source; holes the live sources
 	// whose queued bytes were let go below what their rings still hold
 	// (cut by the bound across sources), each until fed reaches its mark,
-	// when the ring has turned over past the cut. While any source is
-	// holed no text is judged clean: the index is not whole.
+	// when the ring has turned over past the cut, and a terminal's history
+	// (term:) until a whole copy of it is indexed (feedWhole). While any
+	// source is holed no text is judged clean: the index is not whole.
 	fed     map[string]int64
 	holes   map[string]*hole
 	holeGen int
@@ -406,12 +407,16 @@ const defaultMaxQueued = 64 << 20
 // queued bytes are held to keep and a quarter (what the source itself
 // holds before it cuts), and to maxQueued across sources: what is let go
 // is a prune of the source when the index takes the feed, so a text
-// written meanwhile that may have quoted it is output.
-func (x *outputIndex) feed(name string, p []byte, keep int) {
+// written meanwhile that may have quoted it is output. It answers whether
+// it let go of bytes the source still holds (the cut by maxQueued): the
+// source is holed. A ring's hole closes once the ring has turned over past
+// the cut; a terminal's history keeps its rows, so its hole closes only
+// with a whole copy of it (feedWhole), which its feeder owes from then on.
+func (x *outputIndex) feed(name string, p []byte, keep int) (dropped bool) {
 	x.mu.Lock()
 	if x.closed {
 		x.mu.Unlock()
-		return
+		return false
 	}
 	limit := keep + keep/4
 	if keep <= 0 {
@@ -423,7 +428,7 @@ func (x *outputIndex) feed(name string, p []byte, keep int) {
 			return
 		}
 		mark := int64(math.MaxInt64)
-		if keep > 0 {
+		if keep > 0 && !strings.HasPrefix(name, "term:") {
 			mark = x.fed[name] + int64(keep)
 		}
 		x.holeGen++
@@ -441,7 +446,7 @@ func (x *outputIndex) feed(name string, p []byte, keep int) {
 		if closing != 0 {
 			x.enqueue(func() { x.closeHole(name, closing) })
 		}
-		return
+		return cut
 	}
 	q := &ringFeed{buf: bytes.Clone(p), keep: keep}
 	lost, cut := x.holdQueued(q, limit)
@@ -454,6 +459,7 @@ func (x *outputIndex) feed(name string, p []byte, keep int) {
 		x.enqueue(func() { x.closeHole(name, closing) })
 	}
 	x.enqueue(func() { x.takeQueued(name, q) })
+	return cut
 }
 
 // closingLocked counts p's bytes as fed to the live source name and says
@@ -519,7 +525,9 @@ func (x *outputIndex) room(name string) int {
 // no feed of name is queued, p is within keep and a quarter, and p fits
 // the queue's free space across sources; otherwise it answers false and
 // nothing of p is counted. What it takes is queued as a feed is, so a
-// later feed joins it.
+// later feed joins it. A terminal's history holed by a feed let go (feed)
+// is whole again with the copy it takes: the hole closes once the copy is
+// indexed, its prune recorded.
 func (x *outputIndex) feedWhole(name string, p []byte, keep int) bool {
 	x.mu.Lock()
 	limit := keep + keep/4
@@ -531,21 +539,27 @@ func (x *outputIndex) feedWhole(name string, p []byte, keep int) bool {
 		return false
 	}
 	closing := x.closingLocked(name, len(p))
-	if len(p) == 0 {
-		x.mu.Unlock()
-		if closing != 0 {
-			x.enqueue(func() { x.closeHole(name, closing) })
-		}
-		return true
+	copied := 0
+	if h := x.holes[name]; h != nil && !h.closing && strings.HasPrefix(name, "term:") {
+		h.closing = true
+		copied = h.gen
 	}
-	q := &ringFeed{buf: bytes.Clone(p), keep: keep}
-	x.queued += len(q.buf)
-	x.rings[name] = q
+	var q *ringFeed
+	if len(p) > 0 {
+		q = &ringFeed{buf: bytes.Clone(p), keep: keep}
+		x.queued += len(q.buf)
+		x.rings[name] = q
+	}
 	x.mu.Unlock()
 	if closing != 0 {
 		x.enqueue(func() { x.closeHole(name, closing) })
 	}
-	x.enqueue(func() { x.takeQueued(name, q) })
+	if q != nil {
+		x.enqueue(func() { x.takeQueued(name, q) })
+	}
+	if copied != 0 {
+		x.enqueue(func() { x.closeHole(name, copied) })
+	}
 	return true
 }
 

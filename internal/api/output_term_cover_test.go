@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -57,5 +58,67 @@ func TestARunAcrossTheLastRowFedAndTheNewest(t *testing.T) {
 				t.Fatalf("a run across the last row fed and the newest: %s and %s", now, waiting)
 			}
 		})
+	}
+}
+
+// A feed of the history the index lets go (the queue full across sources)
+// makes a copy due: a quote of a row it let go is pending while the copy is
+// due, and output once the copy is taken, however much more the session
+// prints; never clean.
+func TestADroppedHistoryFeedMakesACopyDue(t *testing.T) {
+	e := termEnv(t, 4096)
+	s := newFedTermSession(t, e, "dropped", 80, 24)
+	r := rand.New(rand.NewPCG(1543, 1544))
+	var filler []string
+	for range 30 {
+		filler = append(filler, words(r, 70))
+	}
+	s.lines(filler, 0)
+	x := e.srv.outputs
+	indexDrained(x)
+	id := s.l.Info().ID
+	release := holdIndex(t, x)
+	// Another source takes the queue; what is left is less than a hundred
+	// rows.
+	x.feed("ring:other", []byte(words(r, 4096)), 1<<20)
+	x.mu.Lock()
+	x.maxQueued = x.queued + 1024
+	x.mu.Unlock()
+	var lost []string
+	for range 100 {
+		lost = append(lost, words(r, 70))
+	}
+	s.lines(lost, 24)
+	x.mu.Lock()
+	_, holed := x.holes["term:"+id]
+	x.mu.Unlock()
+	if !holed {
+		t.Fatal("the history's feed was not let go: the test proves nothing")
+	}
+	release()
+	indexDrained(x)
+	x.mu.Lock()
+	x.maxQueued = defaultMaxQueued
+	x.mu.Unlock()
+	quote := "pasted: " + strings.TrimSpace(lost[50]) + " " + lost[51][:20]
+	if now := e.srv.copyCheck.JudgeNow(context.Background(), quote, false); now != verdictPending {
+		t.Errorf("a quote of a row let go, the copy due: %s", now)
+	}
+	var more []string
+	for range 1100 {
+		more = append(more, words(r, 70))
+	}
+	s.lines(more, 0)
+	indexDrained(x)
+	for _, src := range []string{"ring:", "screen:"} {
+		if sourceHolds(x, src+id, lost[50]) {
+			t.Fatalf("%s holds the row let go: the test proves nothing", src)
+		}
+	}
+	if now, waiting := judgeBoth(e, quote); now != verdictOutput || waiting != verdictOutput {
+		t.Fatalf("a quote of a row let go, after %d more rows: %s and %s", len(more), now, waiting)
+	}
+	if s.due() || !sourceHolds(x, "term:"+id, lost[50]) {
+		t.Fatal("the copy was not taken")
 	}
 }

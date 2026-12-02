@@ -20,12 +20,13 @@ type termText struct {
 	beforeFeed, beforeWhole atomic.Pointer[func(name string)]
 }
 
-// Feed takes the rows the history let in (outputIndex.feed).
-func (t *termText) Feed(name string, p []byte, keep int) {
+// Feed takes the rows the history let in (outputIndex.feed), answering
+// whether the index let go of rows the history still holds.
+func (t *termText) Feed(name string, p []byte, keep int) bool {
 	if h := t.beforeFeed.Load(); h != nil {
 		(*h)(name)
 	}
-	t.x.feed(name, p, keep)
+	return t.x.feed(name, p, keep)
 }
 
 // Room is what a feed of name could take now (outputIndex.room).

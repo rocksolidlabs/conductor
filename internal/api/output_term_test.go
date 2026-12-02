@@ -612,8 +612,8 @@ func TestResizeNarrowerThenWiderNeverClean(t *testing.T) {
 
 // A session printing faster than the index takes it, past what the index
 // may queue: its history's source is holed, every check is pending and the
-// status says so, until its history has turned over past the cut; then the
-// index is whole again.
+// status says so, until a copy of its history is taken (its ring turned over
+// past its own cut); then the index is whole again.
 func TestFloodOutrunsTheIndex(t *testing.T) {
 	e := termEnv(t, 4096)
 	s := newFedTermSession(t, e, "flood", 80, 24)
@@ -647,10 +647,17 @@ func TestFloodOutrunsTheIndex(t *testing.T) {
 	x.mu.Lock()
 	x.maxQueued = defaultMaxQueued
 	x.mu.Unlock()
-	// The history turns over past each cut: printed until no source of
-	// the session is holed, the test's timeout bounding a hang.
+	// Printed until no source of the session is holed (the history's copy
+	// taken at a write, the ring turned over past its cut), the test's
+	// timeout bounding a hang.
 	var more []string
-	for x.state() != "" {
+	for {
+		x.mu.Lock()
+		holed := x.holedLocked()
+		x.mu.Unlock()
+		if !holed {
+			break
+		}
 		more = more[:0]
 		for range 2000 {
 			more = append(more, words(r, 70))

@@ -24,12 +24,13 @@ type fakeTermIndex struct {
 	room    int // what Room answers; 0 for plenty
 }
 
-func (f *fakeTermIndex) Feed(_ string, p []byte, keep int) {
+func (f *fakeTermIndex) Feed(_ string, p []byte, keep int) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stream = append(f.stream, p...)
 	f.feeds++
 	f.keeps = append(f.keeps, keep)
+	return false
 }
 
 func (f *fakeTermIndex) Room(string) int {

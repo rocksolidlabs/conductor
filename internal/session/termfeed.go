@@ -21,8 +21,10 @@ import (
 // (internal/api). Its calls never wait on the index's file.
 type TermIndex interface {
 	// Feed takes p as the next bytes of the live source name, holding at
-	// most keep bytes of its text from now on.
-	Feed(name string, p []byte, keep int)
+	// most keep bytes of its text from now on. It answers whether it let go
+	// of bytes the source still holds (its queue full): the source then
+	// waits for a whole copy (FeedWhole), which the feeder owes.
+	Feed(name string, p []byte, keep int) (dropped bool)
 	// Room is what a feed of name could take now; it only says whether a
 	// copy is worth building.
 	Room(name string) int
@@ -60,7 +62,8 @@ type termFeeder struct {
 	top, count, changed uint64
 	seen                bool
 	// due counts the changes of the history a copy must follow (a change
-	// other than rows entering or leaving, a resize, a new terminal);
+	// other than rows entering or leaving, a resize, a new terminal, a feed
+	// the index let go);
 	// fedDue is due as the last copy taken saw it. While they differ the
 	// ordinary feeds stop and no check answers clean.
 	due, fedDue uint64
@@ -136,7 +139,11 @@ func (f *termFeeder) feedNew(vt *xterm.Terminal) {
 	}
 	f.stream += int64(len(buf))
 	f.open = buf[len(buf)-1] != '\n'
-	f.index.Feed(f.name, buf, f.keep())
+	if f.index.Feed(f.name, buf, f.keep()) {
+		// The index let rows go that the history still holds: a copy is due,
+		// as for a resize.
+		f.due++
+	}
 }
 
 // resync tries the copy a due change asks for: every held row but the
