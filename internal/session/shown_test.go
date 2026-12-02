@@ -150,21 +150,18 @@ func TestAnEntryKeepsItsTextInPartsWhole(t *testing.T) {
 // deep past the card's depth and as a tool server's message, and an array of
 // such strings of one character each.
 func TestTheMostAnEntryKeepsFitsItsParts(t *testing.T) {
+	// At the bound: a DEL is one byte as JSON, so the string fills what the
+	// input's other bytes leave.
 	fill := func(wrap func(string) any) []byte {
-		lo, hi := 0, MaxTranscriptPart
-		for lo < hi {
-			mid := (lo + hi + 1) / 2
-			if b, _ := json.Marshal(wrap(strings.Repeat("\x7f", mid))); len(b) <= MaxTranscriptPart {
-				lo = mid
-			} else {
-				hi = mid - 1
-			}
+		empty, _ := json.Marshal(wrap(""))
+		b, _ := json.Marshal(wrap(strings.Repeat("\x7f", MaxTranscriptPart-len(empty))))
+		if len(b) > MaxTranscriptPart || len(b) < MaxTranscriptPart-16 {
+			t.Fatalf("an input of %d bytes", len(b))
 		}
-		b, _ := json.Marshal(wrap(strings.Repeat("\x7f", lo)))
 		return b
 	}
 	many := func(s string) any {
-		items := make([]any, len(s)/4)
+		items := make([]any, max(0, len(s)-12)/4)
 		for i := range items {
 			items[i] = "\x7f"
 		}

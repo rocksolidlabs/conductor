@@ -3,7 +3,6 @@ package session
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"iter"
 	"maps"
 	"regexp"
@@ -78,10 +77,11 @@ func hiddenMark(r rune) string {
 	case '\t':
 		return `\t`
 	}
+	hex := strings.ToUpper(strconv.FormatInt(int64(r), 16))
 	if r > 0xffff {
-		return fmt.Sprintf(`\u{%X}`, r)
+		return `\u{` + hex + `}`
 	}
-	return fmt.Sprintf(`\u%04X`, r)
+	return `\u` + strings.Repeat("0", 4-len(hex)) + hex
 }
 
 // drawnText is s as the card draws it and a person copies it: every hidden
