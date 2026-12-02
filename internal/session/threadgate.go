@@ -115,8 +115,26 @@ func (s *Local) readThread(chunk []byte) {
 		}
 	}
 	if changed {
+		if s.gateNoted.Load() {
+			s.withdrawGateNote()
+		}
 		s.tryNoted()
 	}
+}
+
+// withdrawGateNote takes the gate's words down once the last title read
+// names the conversation the session keeps: every viewer is told the way
+// as it stands, a way message, which replaces the line a window shows (a
+// press's refusal, a refused move's why), as any change of it is. Only a
+// press puts the gate's words up (gateNoted); a title read never does, and
+// words that are not the gate's are left as they are.
+func (s *Local) withdrawGateNote() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.gateNoted.Load() || s.info.Status.Ended() || s.threadRefusalLocked() != "" {
+		return
+	}
+	s.broadcastWayLocked()
 }
 
 func partOf(p *string) string {

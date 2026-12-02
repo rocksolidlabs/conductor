@@ -1036,7 +1036,8 @@ not take stays in its terminal, the switch saying which.
   which conversation this terminal is on, so it stays in its terminal."
   A press is refused and nothing is stopped; a move noted before (pressed
   during a turn, or a launch as a chat) waits, and is made once the title
-  names the kept conversation again.
+  names the kept conversation again. Once it does, the line goes by itself,
+  with nothing pressed, in every window.
 
 - **The switch.** The session's header has **Terminal | Chat** after its name
   (below `sm`, two items of More). Before the agent's first reply it says "Chat

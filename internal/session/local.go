@@ -735,6 +735,11 @@ type Local struct {
 	// for it, ahead of the viewers.
 	threadPrefix atomic.Pointer[string]
 	threadScan   Scanner
+	// gateNoted says the gate's words are the last a window was given for
+	// a move to Chat (a press's refusal, a refused move's way message), so
+	// that a title naming the kept conversation again takes them down
+	// (threadgate.go). Written under mu; read by the pump without it.
+	gateNoted atomic.Bool
 	// beforeGateLook, a test's hook, runs in a move to Chat before the
 	// gate's look before the terminal's stop; afterGateRefused once that
 	// look has refused, before the move unwinds.

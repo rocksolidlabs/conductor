@@ -138,6 +138,9 @@ func (s *Local) SwapWay(to string, m MoveStarts) (MoveState, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The answer replaces the line the pressing window showed: the gate's
+	// words stand only where they are this answer (threadgate.go).
+	s.gateNoted.Store(false)
 	from := s.wayLocked()
 	st := MoveState{Way: from, Noted: s.noted, Why: s.notedWhy}
 	switch {
@@ -172,6 +175,9 @@ func (s *Local) SwapWay(to string, m MoveStarts) (MoveState, error) {
 		// A Codex terminal on another conversation than the kept one, or
 		// on one its title does not name (threadgate.go).
 		if words := s.threadRefusalLocked(); words != "" {
+			// Taken down once the title names the kept conversation again
+			// (withdrawGateNote).
+			s.gateNoted.Store(true)
 			return st, moveRefused(words)
 		}
 	}
@@ -393,6 +399,9 @@ func (s *Local) standingChangedLocked() { s.sendWayLocked("") }
 // every other connection is told its lines cannot reach it (Way.NoMessage,
 // by refusesAsNotOwnLocked). The caller holds s.mu.
 func (s *Local) sendWayLocked(why string) {
+	// A way message replaces the line every window shows: the gate's words
+	// stand no longer, unless this one says them (finishMove).
+	s.gateNoted.Store(false)
 	plain := s.wayFrameLocked(why, false, false)
 	p := s.way.Load()
 	if p == nil {
@@ -601,6 +610,12 @@ func (s *Local) finishMove(why, refused string) {
 		s.lastMoveWhy = why
 	}
 	s.sendWayLocked(why)
+	if refused != "" && !retry && !s.info.Status.Ended() {
+		// A pressed move the gate refused says its words as the way
+		// message's why: taken down once the title names the kept
+		// conversation again (withdrawGateNote).
+		s.gateNoted.Store(true)
+	}
 	p := s.way.Load()
 	s.mu.Unlock()
 	if done != nil {

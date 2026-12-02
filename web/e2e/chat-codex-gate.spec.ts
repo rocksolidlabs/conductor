@@ -7,8 +7,9 @@ import { ownServer, type OwnServer } from './own-server'
 // row 10), on a server of the spec's own: the Codex stub at 0.172.0 with its chat declared, launched asking for the shown thread's id in its
 // title (web/e2e/stub-agent.sh). A line `stub clear` begins another conversation in the terminal, `stub title` writes another program's
 // title and `stub back` shows the session's own again. A press of Chat is refused in the gate's words while the title names another
-// conversation or none, nothing stopped; back on its own, the press is noted as on any terminal during a turn, and made at that turn's
-// end. Each refusal is drawn at a wide short window, at 1440 and at a phone's width.
+// conversation or none, nothing stopped, and the words go once the title names its own again, nothing pressed; back on its own, the
+// press is noted as on any terminal during a turn, and made at that turn's end. Each refusal is drawn at a wide short window, at 1440
+// and at a phone's width.
 
 test.describe.configure({ mode: 'serial' })
 
@@ -93,12 +94,14 @@ test('a Codex terminal on another conversation, or on none its title names, stay
     await expect.poll(() => sent('notes.txt - vim'), { timeout: STEP_MS }).toBeGreaterThanOrEqual(0)
     await refusedAtEverySize(page, s.id, NONE, 'none')
 
-    // The session's own conversation shown again. The line's Enter began a turn in the session's view, so the press is noted as any
-    // press during a turn is, and the move is made at the next turn's end, on that conversation.
-    budget(4 * STEP_MS + 2 * LONG_MS)
+    // The session's own conversation shown again: the gate's words go with nothing pressed. The line's Enter began a turn in the
+    // session's view, so the press is noted as any press during a turn is, and the move is made at the next turn's end, on that
+    // conversation.
+    budget(5 * STEP_MS + 2 * LONG_MS)
     await page.setViewportSize({ width: 2000, height: 810 })
     await typeLine(page, 'stub back')
     await expect.poll(() => sent(`Ready | ${thread.slice(0, 29)}...`) > sent('notes.txt - vim'), { timeout: STEP_MS }).toBe(true)
+    await expect(page.locator('[data-way-line]')).toHaveCount(0, { timeout: STEP_MS })
     await page.locator('[data-way-side="protocol"]').click()
     await expect(page.locator('[data-way-line]').first()).toHaveText(MOVES_TO_CHAT, { timeout: STEP_MS })
     await page.screenshot({ path: test.info().outputPath('r7-noted-2000.png') })

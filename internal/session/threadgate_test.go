@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -718,4 +719,152 @@ func TestATitleOfTheEndedTurnArmsNothingForTheNextWithTheIDsPart(t *testing.T) {
 			}
 		})
 	}
+}
+
+// wayFrames counts the way messages sink holds, once the viewer sub has
+// been handed every frame the session queued for it.
+func wayFrames(t *testing.T, sub *Subscription, sink *chanSink) int {
+	t.Helper()
+	drainedSub(t, sub)
+	n := 0
+	for i := 0; i < sink.count(); i++ {
+		f, err := proto.Decode(sink.frame(i))
+		if err != nil || f.Type != proto.TypeControl {
+			continue
+		}
+		var m struct {
+			T string `json:"t"`
+		}
+		if json.Unmarshal(f.Payload, &m) == nil && m.T == proto.CtlWay {
+			n++
+		}
+	}
+	return n
+}
+
+// The gate's words are the gate's to take down: once a title the session
+// reads names the conversation it keeps again, words the gate gave a
+// window (a press's refusal, a refused move's way message) are withdrawn by
+// a way message to every viewer, which replaces the line a window shows. A
+// title that names another conversation, or none, leaves them; words that
+// are not the gate's are never touched, and a title read puts up nothing.
+func TestTheGatesWordsGoWhenTheTitleNamesTheKeptConversationAgain(t *testing.T) {
+	attach := func(t *testing.T, s *Local) (*Subscription, *chanSink) {
+		t.Helper()
+		sink := newChanSink(false)
+		sub, err := s.Attach("", RoleView, "", 80, 24, sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sub, sink
+	}
+	withdrawn := func(t *testing.T, s *Local, sink *chanSink) {
+		t.Helper()
+		wayMsg(t, sink, "the gate's words withdrawn", func(w proto.Way) bool {
+			return w.Way == WayTerminal && !w.Moving && w.Noted == "" && w.Why == ""
+		})
+		if s.gateNoted.Load() {
+			t.Fatal("the gate's words still noted as standing")
+		}
+	}
+	for _, c := range []struct{ name, title, words string }{
+		{"another conversation", threadTitle(convH), OtherConversationWords},
+		{"none named", otherProgram, CannotTellWords},
+	} {
+		t.Run("a press refused, "+c.name, func(t *testing.T) {
+			s, p := gatedMovable(t)
+			m, f, ts := gateStarts(t)
+			out(p, c.title)
+			_, sink := attach(t, s)
+			_, err := s.SwapWay(WayProtocol, m)
+			refusedWith(t, err, c.words)
+			out(p, threadTitle(convA))
+			withdrawn(t, s, sink)
+			untouched(t, s, p, f, ts)
+			// The next press is the base's move.
+			if st, err := s.SwapWay(WayProtocol, m); err != nil || !st.Moving {
+				t.Fatalf("SwapWay = %+v, %v", st, err)
+			}
+			settled(t, s)
+			if s.Way() != WayProtocol || f.StartedOn() != convA {
+				t.Fatalf("way %q, chat on %q", s.Way(), f.StartedOn())
+			}
+		})
+	}
+	t.Run("a pressed move refused before the stop", func(t *testing.T) {
+		s, p := gatedMovable(t)
+		m, f, ts := gateStarts(t)
+		out(p, threadTitle(convA))
+		_, sink := attach(t, s)
+		hook := func() { out(p, threadTitle(convH)) }
+		s.beforeGateLook.Store(&hook)
+		if st, err := s.SwapWay(WayProtocol, m); err != nil || !st.Moving {
+			t.Fatalf("SwapWay = %+v, %v", st, err)
+		}
+		settled(t, s)
+		wayMsg(t, sink, "the move's end in the gate's words", func(w proto.Way) bool { return !w.Moving && w.Why == OtherConversationWords })
+		s.beforeGateLook.Store(nil)
+		out(p, threadTitle(convA))
+		withdrawn(t, s, sink)
+		untouched(t, s, p, f, ts)
+	})
+	t.Run("a title that names another conversation, or none, leaves them", func(t *testing.T) {
+		s, p := gatedMovable(t)
+		m, _, _ := gateStarts(t)
+		out(p, threadTitle(convH))
+		sub, sink := attach(t, s)
+		_, err := s.SwapWay(WayProtocol, m)
+		refusedWith(t, err, OtherConversationWords)
+		before := wayFrames(t, sub, sink)
+		out(p, otherProgram)
+		out(p, threadTitle(convL))
+		out(p, "\x1b]0;Ready\x07")
+		if n := wayFrames(t, sub, sink); n != before || !s.gateNoted.Load() {
+			t.Fatalf("%d way messages after %d, the gate's words noted %v", n, before, s.gateNoted.Load())
+		}
+	})
+	t.Run("words that are not the gate's are left", func(t *testing.T) {
+		// A refusal before the first reply, then a noted move's why: the
+		// title back on the kept conversation sends nothing.
+		p := newFakeProc()
+		s := NewLocal(Info{ID: "sess", Kind: KindServer, Cwd: realDir(t, t.TempDir()), Cols: 80, Rows: 24,
+			AgentSession: &AgentSession{ID: convA, Resumable: true}}, p, codexTerminal(true))
+		t.Cleanup(func() {
+			_ = s.Stop(context.Background())
+			p.exit()
+		})
+		m, _, _ := gateStarts(t)
+		out(p, threadTitle(convH))
+		sub, sink := attach(t, s)
+		_, err := s.SwapWay(WayProtocol, m)
+		refusedWith(t, err, FirstReplyWords)
+		before := wayFrames(t, sub, sink)
+		out(p, threadTitle(convA))
+		if n := wayFrames(t, sub, sink); n != before {
+			t.Fatalf("%d way messages after %d for a refusal not the gate's", n, before)
+		}
+		s.SetAttention(AttentionDone, "the first reply", SourceAPI)
+		s.SetAttention(AttentionWorking, "", SourceAPI)
+		if st, err := s.SwapWay(WayProtocol, m); err != nil || st.Why != MovesToChatWords {
+			t.Fatalf("the press during the turn: %+v %v", st, err)
+		}
+		out(p, threadTitle(convH))
+		before = wayFrames(t, sub, sink)
+		out(p, threadTitle(convA))
+		if n := wayFrames(t, sub, sink); n != before {
+			t.Fatalf("%d way messages after %d for a noted move's why", n, before)
+		}
+		if to, why := s.Noted(); to != WayProtocol || why != MovesToChatWords {
+			t.Fatalf("noted %q %q", to, why)
+		}
+	})
+	t.Run("a title read puts up nothing", func(t *testing.T) {
+		s, p := gatedMovable(t)
+		sub, sink := attach(t, s)
+		before := wayFrames(t, sub, sink)
+		out(p, threadTitle(convH), otherProgram, threadTitle(convA))
+		if n := wayFrames(t, sub, sink); n != before || s.gateNoted.Load() {
+			t.Fatalf("%d way messages after %d, the gate's words noted %v", n, before, s.gateNoted.Load())
+		}
+	})
 }
