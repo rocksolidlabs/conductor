@@ -239,18 +239,23 @@ type TermCapture struct {
 	Normal, Alt []string
 	// Due says a copy of the history is due: no lookup may answer clean.
 	Due bool
-	// None says the session keeps no usable model (it was dropped, or gave
-	// up): what the check reads of it is its ring and its screen, as for a
-	// session that keeps none.
+	// None says the session keeps no model (it never had one): what the
+	// check reads of it is its ring and its screen.
 	None bool
+	// Failed says the session's model failed (dropped after a fault, or it
+	// gave up): what its history held is followed no more, and no lookup
+	// may answer clean until a new terminal's model has its copy taken or
+	// the session is removed.
+	Failed bool
 }
 
 // CaptureTerm reads the session's model for a check, under the model's
-// lock, waiting for it until ctx ends (false: not captured). A copy due
-// is tried first when resync says so; a capture that finds one due reads
-// nothing else. Otherwise it is the model's Capture: the history's tail,
-// walked back until folded of its text holds minFolded bytes and minEnds
-// ends of line, the screens after it.
+// lock, waiting for it until ctx ends (false: not captured). A session
+// that never had a model answers None, one whose model failed Failed. A
+// copy due is tried first when resync says so; a capture that finds one due
+// reads nothing else. Otherwise it is the model's Capture: the history's
+// tail, walked back until folded of its text holds minFolded bytes and
+// minEnds ends of line, the screens after it.
 func (s *Local) CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded int, folded func(string) int) (TermCapture, bool) {
 	if !s.hasModel {
 		return TermCapture{None: true}, true
@@ -259,7 +264,9 @@ func (s *Local) CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded
 		return TermCapture{}, false
 	}
 	defer s.unlockVT()
-	c := TermCapture{None: true}
+	// A model dropped (nil), one that gave up, and a read that failed are
+	// each a model that failed.
+	c := TermCapture{Failed: true}
 	f := s.feeder
 	s.modelCall("capture", func(vt *xterm.Terminal) {
 		if !vt.Usable() {

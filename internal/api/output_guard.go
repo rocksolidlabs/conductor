@@ -94,8 +94,8 @@ func (g *outputGuard) Judge(ctx context.Context, text string, agent bool) string
 // JudgeNow is Judge in the form the ledger calls inside a transaction,
 // under its lock: it never waits for the index, never reads a kept source,
 // and waits for the sessions' models judgeNowWait in all, making no copy.
-// While a session's model cannot be read in that time or its copy of the
-// history is due, while the index is behind, or when a hit could only be
+// While a session's model cannot be read in that time, has failed, or its
+// copy of the history is due, while the index is behind, or when a hit could only be
 // confirmed by reading a kept source (a check's log, which the ledger
 // itself holds), the verdict is pending, and the settle loop judges the
 // part again outside the lock.
@@ -113,11 +113,11 @@ func (g *outputGuard) JudgeNow(ctx context.Context, text string, agent bool) str
 		return verdictPending
 	}
 	wait, cancel := g.waitNow(ctx)
-	seen, due, ok := g.capture(wait, false)
+	seen, due, failed, ok := g.capture(wait, false)
 	cancel()
 	// The index whole after the read: what the read did not hold was fed
 	// before it, and is taken.
-	if !ok || due || !g.index.wholeNow() {
+	if !ok || due || failed || !g.index.wholeNow() {
 		return verdictPending
 	}
 	hit, deferred, err := g.index.quotesIf(text, false, seen)

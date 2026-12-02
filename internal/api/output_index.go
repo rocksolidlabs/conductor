@@ -156,8 +156,11 @@ type outputIndex struct {
 	readsCut atomic.Int64
 	// termWaiting says the last waiting check ended pending because a
 	// session's copy of its terminal's history stayed due through its
-	// rounds (outputGuard.captured): the state names it.
+	// rounds (outputGuard.captured); termFailed that the last read of the
+	// sessions' models met one that failed (outputGuard.capture): the
+	// state names each.
 	termWaiting atomic.Bool
+	termFailed  atomic.Bool
 	done        uint64
 	progress    chan struct{}
 	wake        chan struct{}
@@ -1059,6 +1062,11 @@ func (x *outputIndex) behind() bool {
 	return x.done < x.taken && x.db != nil && x.broken == "" && !x.saturated && !x.rebuilding
 }
 
+// termFailedWords is the sync status while a session's model has failed
+// (outputGuard.capture): every text is pending until that session's
+// terminal starts again (a new model, its copy taken) or it is removed.
+const termFailedWords = "A session's terminal could not be followed. Text written meanwhile waits until that session's terminal starts again or the session is removed."
+
 // state is the index's state in words, for the sync status: "" when whole.
 func (x *outputIndex) state() string {
 	x.mu.Lock()
@@ -1072,6 +1080,8 @@ func (x *outputIndex) state() string {
 		return "the output check is reindexing: text written meanwhile waits"
 	case x.holedLocked():
 		return "a session printed past what the output check could take: text written meanwhile stays on this machine"
+	case x.termFailed.Load():
+		return termFailedWords
 	case x.termWaiting.Load():
 		return "a session's terminal history waits for room in the output check: text written meanwhile waits"
 	}

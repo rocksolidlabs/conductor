@@ -122,3 +122,67 @@ func TestADroppedHistoryFeedMakesACopyDue(t *testing.T) {
 		t.Fatal("the copy was not taken")
 	}
 }
+
+// A session whose model failed (dropped here: the copy it owed panicked,
+// with rows printed and not fed) keeps every text pending, and the status
+// says why, until the session is removed; then the verdict is what the
+// other sources give: clean for a quote they do not hold, output once one
+// holds it.
+func TestAFailedModelKeepsTextsPendingUntilItsSessionIsRemoved(t *testing.T) {
+	e := termEnv(t, 4096)
+	s := newFedTermSession(t, e, "failed", 80, 24)
+	sub := s.attach()
+	r := rand.New(rand.NewPCG(1545, 1546))
+	s.lines([]string{"a line of the session's own before the resize"}, 30)
+	x := e.srv.outputs
+	indexDrained(x)
+	s.resize(sub, 70, 24)
+	if !s.due() {
+		t.Fatal("the resize made no copy due")
+	}
+	fault := func(string) { panic("a fault of the test's") }
+	e.srv.termText.beforeWhole.Store(&fault)
+	lines, passage := passageLines(r, 400, 60)
+	s.lines(lines, 30)
+	e.srv.termText.beforeWhole.Store(nil)
+	if c, ok := s.l.CaptureTerm(context.Background(), false, 2, indexMatch, foldedLen); !ok || !c.Failed {
+		t.Fatalf("the model was not dropped: %+v", c)
+	}
+	s.redraws(200)
+	id := s.l.Info().ID
+	indexDrained(x)
+	quote := "pasted: " + passage[100:220]
+	for _, src := range []string{"ring:", "screen:", "term:"} {
+		if sourceHolds(x, src+id, passage[100:220]) {
+			t.Fatalf("%s holds the passage: the test proves nothing", src)
+		}
+	}
+	own := "words of a person's own, long enough to be judged by the rule of sixty-four bytes"
+	for _, text := range []string{quote, own} {
+		if now, waiting := judgeBoth(e, text); now != verdictPending || waiting != verdictPending {
+			t.Fatalf("%q with the session's model failed: %s and %s", text, now, waiting)
+		}
+	}
+	if x.state() != termFailedWords {
+		t.Fatalf("the status: %q", x.state())
+	}
+	s.proc.End(0)
+	e.srv.registry.Remove(id)
+	indexDrained(x)
+	for _, text := range []string{quote, own} {
+		if now, waiting := judgeBoth(e, text); now != verdictClean || waiting != verdictClean {
+			t.Fatalf("%q once the session is removed: %s and %s", text, now, waiting)
+		}
+	}
+	if x.state() != "" {
+		t.Fatalf("the status once the session is removed: %q", x.state())
+	}
+	x.feed("ring:other", []byte(strings.Join(lines, "\r\n")+"\r\n"+own+"\r\n"), 1<<20)
+	for _, text := range []string{quote, own} {
+		if now, waiting := judgeBoth(e, text); now != verdictOutput || waiting != verdictOutput {
+			t.Fatalf("%q once another source holds it: %s and %s", text, now, waiting)
+		}
+	}
+}
+
+// heapAfterCollection is the bytes the heap holds after a collection.

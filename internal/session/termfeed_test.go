@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
+	"github.com/rocksolidlabs/conductor/internal/xterm"
 )
 
 // fakeTermIndex records what a feeder hands it: the stream of every feed
@@ -324,7 +325,7 @@ func TestACopyWaitsForRoom(t *testing.T) {
 }
 
 // A model the session dropped (a panic in a feed or in a capture) feeds
-// nothing more and is captured as no model; the output goes on.
+// nothing more and is captured as failed; the output goes on.
 func TestADroppedModelFeedsNothing(t *testing.T) {
 	for _, call := range []string{"feed", "capture"} {
 		t.Run(call, func(t *testing.T) {
@@ -340,7 +341,7 @@ func TestADroppedModelFeedsNothing(t *testing.T) {
 			}
 			s.beforeModel.Store(&hook)
 			if call == "capture" {
-				if c := captured(t, s, true); !c.None {
+				if c := captured(t, s, true); !c.Failed || c.None {
 					t.Fatalf("the capture whose call panicked: %+v", c)
 				}
 			}
@@ -352,10 +353,29 @@ func TestADroppedModelFeedsNothing(t *testing.T) {
 			if _, n, _ := idx.snapshot(); n != feeds {
 				t.Fatalf("a dropped model fed %d more", n-feeds)
 			}
-			if c := captured(t, s, true); !c.None || c.Due {
+			if c := captured(t, s, true); !c.Failed || c.None || c.Due {
 				t.Fatalf("a dropped model captured: %+v", c)
 			}
 		})
+	}
+}
+
+// A model that gave up (its budget could not hold what a write kept) is
+// captured as failed, not as a session with no model; a session that never
+// had a model is captured as none.
+func TestAModelThatGaveUpIsCapturedAsFailed(t *testing.T) {
+	s, w, _ := newFedSession(t)
+	w.write("a line before\r\n")
+	s.lockVT()
+	s.vt = xterm.New(xterm.Options{Cols: 80, Rows: 24, Scrollback: 100, MaxBytes: 512})
+	s.unlockVT()
+	w.write(strings.Repeat("á", 400))
+	if c := captured(t, s, true); !c.Failed || c.None || c.Due || len(c.Normal) != 0 {
+		t.Fatalf("a model that gave up captured: %+v", c)
+	}
+	plain, _ := newLocalWith(t, Options{})
+	if c, ok := plain.CaptureTerm(context.Background(), true, 2, 64, func(s string) int { return len(s) }); !ok || !c.None || c.Failed {
+		t.Fatalf("a session with no model captured: %+v %v", c, ok)
 	}
 }
 

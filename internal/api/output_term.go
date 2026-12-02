@@ -99,25 +99,29 @@ func (g *outputGuard) waitNow(ctx context.Context) (context.Context, context.Can
 // go before the next is taken and none held after: the texts read (each
 // one's history tail and normal screen, and its alternate screen while it
 // is up), whether a session's copy of its history was due (with resync, it
-// was tried in the same hold), and false when a model could not be read
-// before ctx ended. Without resync it stops at the first copy due.
-func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string, due, ok bool) {
+// was tried in the same hold), whether a session's model failed (it stops
+// there: no check answers clean while one has), and false when a model
+// could not be read before ctx ended. Without resync it stops at the first
+// copy due. A read of every model notes for the status whether one failed.
+func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string, due, failed, ok bool) {
 	if g.terms == nil {
-		return nil, false, true
+		return nil, false, false, true
 	}
 	for _, m := range g.terms() {
 		c, got := m.CaptureTerm(ctx, resync, 2, indexMatch, tailMeasure())
 		switch {
 		case !got:
-			return nil, false, false
+			return nil, false, false, false
+		case c.Failed:
+			g.index.termFailed.Store(true)
+			return nil, false, true, true
 		case c.Due:
 			if !resync {
-				return nil, true, true
+				return nil, true, false, true
 			}
 			due = true
 		case c.None:
-			// No usable model: the session is read as one that keeps none
-			// (its ring and its screen).
+			// No model, ever: the session is read by its ring and its screen.
 		default:
 			if len(c.Normal) > 0 {
 				seen = append(seen, c.Normal)
@@ -127,7 +131,8 @@ func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string
 			}
 		}
 	}
-	return seen, due, true
+	g.index.termFailed.Store(false)
+	return seen, due, false, true
 }
 
 // captured is a waiting check's read of the models, in rounds: each round
@@ -135,16 +140,17 @@ func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string
 // was due it is made where there is room and a new round begins; where none
 // was, the index is waited for (whole) and that round's capture is the one
 // the lookup uses, so a capture never borrows a wait made before it. Past
-// checkRounds, or where the index cannot be whole, it answers false.
+// checkRounds, where a session's model failed, or where the index cannot
+// be whole, it answers false.
 func (g *outputGuard) captured(ctx context.Context) ([][]string, bool) {
 	for round := range checkRounds {
 		g.rounds.Lock()
-		seen, due, ok := g.capture(ctx, true)
+		seen, due, failed, ok := g.capture(ctx, true)
 		g.rounds.Unlock()
 		if g.afterCapture != nil {
 			g.afterCapture(round, due)
 		}
-		if !ok {
+		if !ok || failed {
 			return nil, false
 		}
 		if due {
