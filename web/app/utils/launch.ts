@@ -189,13 +189,21 @@ export function launchRefusal(code: string, message: string, way: AllowWay = 'se
 }
 
 /**
- * The line beside Launch agent's More options while it is closed: what is set inside it, so that nothing folded away goes unseen. A
- * typed name in quotes, the model, the extra arguments as typed, each trimmed, joined with " · "; "" when all is as it comes.
- * The caller passes only what the picked agent takes (no arguments for an agent that takes none, no model where Model is not shown).
+ * The line beside Launch agent's More options while it is closed: what is set inside it, so that nothing folded away goes unseen. The
+ * model and the extra arguments as typed, each trimmed, joined with " · "; "" when all is as it comes. The Name is on the form's face
+ * (#1227), so the line never names it. The caller passes only what the picked agent takes (no arguments for an agent that takes none,
+ * no model where Model is not shown).
  */
-export function optionsSummary(o: { name?: string; model?: string; args?: string }): string {
-  const name = o.name?.trim() ?? ''
-  return moreLine([name && `"${name}"`, o.model, o.args])
+export function optionsSummary(o: { model?: string; args?: string }): string {
+  return moreLine([o.model, o.args])
+}
+
+/**
+ * Whether Launch agent's More options holds anything, and so is drawn: Where it runs when the dialog asks it, and on this server Model
+ * where an account is chosen, or the arguments' line. The Name is on the form's face (#1227) and never in the fold.
+ */
+export function moreHolds(o: { runsOnChoice: boolean; onServer: boolean; takesAccount: boolean; argsShown: boolean }): boolean {
+  return o.runsOnChoice || (o.onServer && (o.takesAccount || o.argsShown))
 }
 
 /** The parts of a key press the Launch dialog reads to launch (a KeyboardEvent's). */

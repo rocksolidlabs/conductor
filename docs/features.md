@@ -615,7 +615,10 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   under its title ("Start an agent in a folder.") and holds, in order: the
   agents as chips (one Tab stop, the arrows within the row, each chip's
   tooltip the agent's description; a chip pressed with the pointer hands the
-  cursor back to the task), Folder (its placeholder the folder a launch that
+  cursor back to the task), Name (used at most launches, so on the face for
+  every launch, #1227: optional on this server, its placeholder "Made from
+  the task", then the name the task gives; required for a clone and on this
+  computer), Folder (its placeholder the folder a launch that
   names none runs in; a leading `~/` typed is the server's home), the Account
   with its usage in one line under it (Details shows the full panel in
   place), and What should it do?, which has the cursor as the dialog opens.
@@ -623,9 +626,9 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   launches from any field. An agent that takes no task says it starts at its
   prompt and where to type its task, and the dialog opened on it has the
   focus on Launch. More options, folded, holds Where it runs (on a window
-  opened from another computer), Name, Model and Extra arguments; closed, its
-  line names what is set there (a name in quotes, the model, the arguments as
-  typed). Run as sits at the right end of its row, outside the fold. Yolo is
+  opened from another computer), Model and Extra arguments; closed, its
+  line names what is set there (the model, the arguments as typed); a fold
+  that would hold nothing is not drawn. Run as sits at the right end of its row, outside the fold. Yolo is
   beside Launch, one press, "Yolo skips permission prompts" on and off, never
   in a warning colour, starting as Settings' default says; for an agent that
   cannot skip its prompts it is off and disabled and says so. A folder the
@@ -638,9 +641,8 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   (`launch.test.ts`, `yolo.test.ts`, `dirInput.test.ts`;
   `launch-dialog.spec.ts`, `capacity.spec.ts`, `launch-first-message.spec.ts`,
   `launch-plain.spec.ts`, `main-action.spec.ts`).
-  More options holds, in order: Where it runs (when asked), Name and
-  Model on one row (Name's placeholder "Made from the task", then the
-  name the task gives; Model's "The agent's choice"), then Extra
+  More options holds, in order: Where it runs (when asked), Model in
+  the first half of its row (its placeholder "The agent's choice"), then Extra
   arguments where the agent takes them, with what the launch runs under
   it (the command, the arguments and Yolo's own, and the model in words).
   Each agent keeps its own model and arguments while the dialog is open;

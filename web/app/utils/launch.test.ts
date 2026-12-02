@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { argsHoldYolo, argsNameModel, chipStep, cutAtWord, firstMessageLine, isLoopbackHost, launchKey, launchNote, launchRefusal, messageProblem, namePlaceholderFor, namePreview, noTaskLine, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage } from './launch'
+import { argsHoldYolo, argsNameModel, chipStep, cutAtWord, firstMessageLine, isLoopbackHost, launchKey, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, namePreview, noTaskLine, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage } from './launch'
 
 describe('showsRunsOn', () => {
   it('never asks in the desktop app', () => {
@@ -166,10 +166,31 @@ describe('a launch the server refused, in the dialog', () => {
 describe("the closed line of Launch agent's More options", () => {
   it('names what is set inside, in order, and nothing when all is as it comes', () => {
     expect(optionsSummary({})).toBe('')
-    expect(optionsSummary({ name: '  ', model: '', args: ' ' })).toBe('')
+    expect(optionsSummary({ model: '', args: ' ' })).toBe('')
     expect(optionsSummary({ model: 'opus' })).toBe('opus')
-    expect(optionsSummary({ name: 'fix the build', model: ' opus ', args: '--add-dir ../shared' })).toBe('"fix the build" · opus · --add-dir ../shared')
+    expect(optionsSummary({ model: ' opus ', args: '--add-dir ../shared' })).toBe('opus · --add-dir ../shared')
     expect(optionsSummary({ args: '--model opus "two words"' })).toBe('--model opus "two words"')
+  })
+  it('never names the Name, which is on the face (#1227)', () => {
+    // A caller that still hands it one: the line names only what the fold holds.
+    expect(optionsSummary({ name: 'fix the build' } as Parameters<typeof optionsSummary>[0])).toBe('')
+    expect(optionsSummary({ name: 'fix the build', model: 'opus' } as Parameters<typeof optionsSummary>[0])).toBe('opus')
+  })
+})
+
+describe("whether Launch agent's More options holds anything", () => {
+  const at = (o: Partial<Parameters<typeof moreHolds>[0]> = {}) => moreHolds({ runsOnChoice: false, onServer: true, takesAccount: false, argsShown: false, ...o })
+  it('holds Where it runs when the dialog asks it, on this server or this computer', () => {
+    expect(at({ runsOnChoice: true })).toBe(true)
+    expect(at({ runsOnChoice: true, onServer: false })).toBe(true)
+  })
+  it('holds Model where an account is chosen, and the arguments, on this server', () => {
+    expect(at({ takesAccount: true })).toBe(true)
+    expect(at({ argsShown: true })).toBe(true)
+    expect(at({ onServer: false, takesAccount: true, argsShown: true })).toBe(false)
+  })
+  it('holds nothing for a launch on this server whose agent takes no model and no arguments: the Name is on the face (#1227)', () => {
+    expect(at()).toBe(false)
   })
 })
 
