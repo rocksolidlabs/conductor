@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -289,5 +290,57 @@ func BenchmarkWorstChunk(b *testing.B) {
 				m.Write([]byte(c.chunk))
 			}
 		})
+	}
+}
+
+// TestARepeatLeavesWhatItsCopiesLeave: a repeat leaves what its copies
+// printed one by one leave (what xterm does), where the cell before the
+// cursor is a plain, wide or combined character, and where a narrowing left
+// there another character than the join holds: a wide one, or a lone mark
+// that every copy joins. FuzzHistory found both of the last two printed
+// copy by copy whatever the count (minutes a chunk); the largest count now
+// takes the bounded path.
+func TestARepeatLeavesWhatItsCopiesLeave(t *testing.T) {
+	setups := []struct {
+		name       string
+		cols, rows int
+		pre        string
+		resize     []int
+	}{
+		{"a wide character a narrowing left before the cursor", 9, 4, "000\u11000", []int{5, 48}},
+		{"a lone mark a narrowing left before the cursor", 9, 4, "\u05930", []int{1, 4}},
+		{"a plain character", 9, 4, "ab", nil},
+		{"a wide character", 9, 4, "\u65e5", nil},
+		{"a wide character on an odd width", 7, 5, "x\u65e5", nil},
+		{"a combined character", 10, 3, "e\u0301", nil},
+		{"wide characters, then a narrowing", 12, 6, "\u65e5\u672c", []int{5, 6}},
+	}
+	for _, s := range setups {
+		mk := func() *Terminal {
+			m := New(Options{Cols: s.cols, Rows: s.rows, Scrollback: 20})
+			m.Write([]byte(s.pre))
+			if s.resize != nil {
+				m.Resize(s.resize[0], s.resize[1])
+			}
+			return m
+		}
+		for _, n := range []int{1, 2, 7, 40, 41, 333, 1001, 5003} {
+			a := mk()
+			a.Write([]byte("\x1b[" + strconv.Itoa(n) + "b"))
+			b := mk()
+			bb := b.active
+			text := []rune(bb.lines.get(bb.ybase + bb.y).getString(bb.x - int(propWidth(b.parser.precedingJoinState))))
+			buf := make([]rune, 0, n*len(text))
+			for i := 0; i < n; i++ {
+				buf = append(buf, text...)
+			}
+			b.print(buf, 0, len(buf))
+			b.parser.precedingJoinState = 0 // the CSI that carries a repeat ends the join
+			if d := dumpDiff(dumpTerminal(b), dumpTerminal(a)); d != "" {
+				t.Errorf("%s, REP %d: %s", s.name, n, d)
+			}
+		}
+		// The largest count a repeat may carry before xterm cannot make it, at once.
+		mk().Write([]byte("\x1b[" + strconv.Itoa(1<<28-1) + "b"))
 	}
 }

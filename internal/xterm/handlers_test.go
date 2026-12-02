@@ -225,6 +225,23 @@ func handlerCorpora() []corpusCase {
 		add(&c, "lqqk\x1b[?1049lwords")
 		out = append(out, c)
 	}
+	{
+		// FuzzHistory's finds: the alignment pattern reaching slots past the list's end that a narrowing let go; a repeat of
+		// a character a narrowing left before the cursor other than the one the join holds (a wide one; a lone mark).
+		c := corpusCase{Name: "an alignment pattern and repeats after a narrowing", Cols: 9, Rows: 4, Scrollback: 12}
+		add(&c, strings.Repeat("0", 29)+"\x1b[?6h")
+		c.Steps = append(c.Steps, resize(48, 48))
+		add(&c, "\x1b[2r\x1b#8")
+		cuts(&c, "the alignment pattern under origin mode past the list's end")
+		add(&c, "\x1b[?6l\x1b[r\x1b[H\x1b[2J000\u11000")
+		c.Steps = append(c.Steps, resize(5, 48))
+		add(&c, "\x1b[99999b")
+		cuts(&c, "a repeat of a wide character a narrowing left before the cursor")
+		add(&c, "\x1b[H\x1b[2J\u05930")
+		c.Steps = append(c.Steps, resize(2, 4))
+		add(&c, "\x1b[99999b")
+		out = append(out, c)
+	}
 	return out
 }
 

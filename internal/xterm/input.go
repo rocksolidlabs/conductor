@@ -469,6 +469,14 @@ func (t *Terminal) repeatPrecedingCharacter(p *params) {
 	if len(text) == 0 {
 		return
 	}
+	// The copies advance by what the text prints as. A narrowing can leave
+	// the cell before the cursor other than the character the join holds
+	// (that one wrapped onto the next row), so the counts below go by the
+	// text's own width, never by the join's.
+	w = 0
+	for _, r := range text {
+		w += max(wcwidth(r), 0)
+	}
 	n := p01(p)
 	if n*len(text) >= 1<<28 {
 		// xterm makes the whole repeat in one array first: a gigabyte or
@@ -502,10 +510,17 @@ func (t *Terminal) repeatPrecedingCharacter(p *params) {
 			k -= m
 		}
 	}
-	// Up to the end of the row the cursor is on, copy by copy.
+	// Up to the end of the row the cursor is on, copy by copy. A copy that
+	// leaves the cursor where it was (characters of no width, joined to the
+	// cell before it) is followed by copies that do the same: a cell holds
+	// at most maxCombined code points, and past them a copy changes nothing.
 	for n > 0 && t.active.x+w <= t.cols {
+		x, y := t.active.x, t.active.ybase+t.active.y
 		t.print(buf, 0, len(text))
 		n--
+		if t.active.x == x && t.active.ybase+t.active.y == y {
+			n = min(n, maxCombined+8)
+		}
 	}
 	if n < 2*perRow || !t.dec.wraparound || t.active.x+w <= t.cols {
 		printN(t.repCount(n, w))
@@ -999,7 +1014,10 @@ func (t *Terminal) screenAlignmentPattern() {
 			// lines again: xterm fills history there.
 			t.historyChanged()
 		}
-		if l := b.lines.get(b.ybase + b.y + off); l != nil {
+		// A slot whose line the list let go holds no line of the buffer:
+		// xterm fills the old one there, which no read shows again (a line
+		// put in that slot is a new one).
+		if l := b.lines.get(b.ybase + b.y + off); l != nil && l != staleLine {
 			l.fill(c, false)
 			l.wrapped = false
 		}
