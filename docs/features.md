@@ -4284,7 +4284,15 @@ request each from main.
   the done of a turn just reported, is recorded once per failed turn, and
   stays through `idle`, `clear` and the screen moving on: working again, a
   later turn's done, an Enter in the terminal or the session's end take it
-  away (#991, seen live with Codex 0.169.0 on 2026-11-17).
+  away (#991, seen live with Codex 0.169.0 on 2026-11-17). Codex writes
+  `working` as it starts a conversation (its launch, `/clear`, a resume) and
+  `idle` once the start is over, and `idle` when a turn is interrupted, with
+  no report of a turn's end: its `idle` or `done` puts the working shown back
+  to rest a second after the last thing said (#1240). The row reads at rest;
+  nothing is recorded, no turn ends and no first reply is counted, and a
+  turn's end reported later shows done as ever. A question kept aside, a
+  reply under way, a held turn, a line being typed or a crew's line waiting
+  on the box keeps the working shown.
 - **A question answered in its terminal is offered nowhere** (#284, issue
   #258). A dialog answered by a key typed in its terminal stays a question
   while the program's dialog is on the screen, by design, and now carries

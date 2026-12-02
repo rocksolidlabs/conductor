@@ -340,6 +340,7 @@ func (s *Local) clearNotedLocked() {
 // caller holds s.mu.
 func (s *Local) beginMoveLocked() {
 	s.clearNotedLocked()
+	s.dropRestLocked()
 	s.moveDone = make(chan struct{})
 	s.moveNote = nil
 	s.broadcastWayLocked()
@@ -880,6 +881,8 @@ func (s *Local) startWay(mctx context.Context, to string, m MoveStarts, fresh bo
 // terminal's pump has returned.
 func (s *Local) renewTerminalLocked() {
 	s.ring.Reset()
+	// The program's word back to rest was the old terminal's.
+	s.dropRestLocked()
 	cols, rows := int(s.info.Cols), int(s.info.Rows)
 	for _, w := range []*PatternWatcher{s.pattern, s.asked, s.shot} {
 		if w != nil {

@@ -1630,7 +1630,18 @@ question. The state outlives Conductor's turns, since Codex writes it only
 when it changes. With Codex 0.163 a wait raised while an async question is
 pending stands until the status says `working` again, when the question is
 answered or resolves by itself, as under the title alone; with 0.164 it
-gives way after its `TitleSettle`.
+gives way after its `TitleSettle`. An `idle` or a `done` read while
+`working` shows, the status's or a hook's report, puts the session back to
+rest once `TitleSettle` has passed with nothing else since (another status,
+a report, a write to the terminal, a change of what the session keeps
+aside): the empty state, source `status`, with no entry, no `done` and no
+`firstTurn` (Codex writes `working` as it starts a conversation and `idle`
+once the start is over, and `idle` as a turn is interrupted, with no report
+of a turn's end); a report of the turn's end that comes later shows `done`.
+It does not act while the session keeps a question aside, a reply's claim,
+a turn held for a typed text, a submission under way or the box's ask:
+`working` stands then. That empty state is not a turn's end for a move: a
+move to Chat noted then waits for a reported one.
 
 An agent's catalog entry can carry a `promptShape` (#714), its own prompt
 at rest matched by its shape against the server session's whole screen (its

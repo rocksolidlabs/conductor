@@ -521,6 +521,16 @@ type Local struct {
 	statusSeen bool
 	lastStatus string
 	statusKind string
+	// restGen is the generation of the watch of the program's word back to
+	// rest (watchRestLocked): every status read, every report, every write
+	// to the program and every change of what the session keeps aside makes
+	// a new one. restArmed is the generation the watch's timer was armed
+	// for (0: none), restStop that timer's stop. statusTerm is the terminal
+	// (termGen) whose program declared lastStatus. Guarded by mu.
+	restGen    uint64
+	restArmed  uint64
+	restStop   func() bool
+	statusTerm uint64
 	// statusReconciled says withdrawShownLocked put the status's wait in a
 	// held question's place; the caller records its entry once unlocked
 	// (recordStatusReconciled). Guarded by mu.
@@ -1059,6 +1069,7 @@ func (s *Local) markEnded(status Status) {
 		return
 	}
 	s.info.Status = status
+	s.dropRestLocked()
 	// A move noted goes with the session (move.go), and the conversation
 	// its terminal's title named with its process.
 	s.clearNotedLocked()
@@ -1415,10 +1426,18 @@ func statusKindOf(kind string) string {
 // and only working (settling it), a done, a person's Enter in the terminal
 // and the session's end withdraw it; nor does the screen moving on
 // (screenQuiet).
+//
+// Idle and done also put a working shown back to rest once TitleSettle
+// has passed with nothing else said (watchRestLocked, programRested): the
+// program writes working as it starts a conversation and idle once the
+// start is over, and idle as a turn is interrupted, and no report of a
+// turn's end follows either.
 func (s *Local) readStatus(state, kind string, turn uint64) {
 	s.mu.Lock()
 	s.statusSeen = true
 	s.lastStatus, s.statusKind = state, kind
+	s.statusTerm = s.termGen.Load()
+	s.watchRestLocked()
 	if state == StatusWorking {
 		if cur := s.info.Attention; cur.State == AttentionNeedsInput && cur.ID != "" && cur.ID == s.settleID && time.Now().Before(s.settleAt) {
 			s.armSettleLocked()
@@ -1461,6 +1480,9 @@ func (s *Local) readStatus(state, kind string, turn uint64) {
 func (s *Local) settleLocked(att Attention) {
 	s.noteResumedLocked(att)
 	s.noteGoneLocked()
+	// The attention shown changed: the watch of the program's word back to
+	// rest follows it.
+	s.watchRestLocked()
 	if s.opts.WorkingTitle == nil && !s.statusSeen {
 		return
 	}
@@ -1520,6 +1542,93 @@ func (s *Local) settled(gen uint64) {
 	}
 	s.mu.Unlock()
 	s.setAttentionLooked(AttentionWorking, "", source, "", nil, titleRules|onlySettling, anyTurn, gen, "")
+}
+
+// watchRestLocked follows the program's own word back to rest. Each call
+// is an event (a status read, a report, a write to the program, a change
+// of what the session keeps aside) and makes a new generation, the timer
+// armed for the last one dropped. While the program's last word is idle
+// or done and the session shows working (restMayLocked), a timer of
+// TitleSettle is armed for the new generation: the settle time runs from
+// the last event, so keys typed meanwhile only put it off. The caller
+// holds s.mu.
+func (s *Local) watchRestLocked() {
+	if !s.statusSeen {
+		return
+	}
+	s.dropRestLocked()
+	if !s.restMayLocked() {
+		return
+	}
+	gen := s.restGen
+	s.restArmed = gen
+	s.restStop = s.afterFunc(s.opts.TitleSettle, func() { s.programRested(gen) })
+}
+
+// dropRestLocked makes a new generation of the watch and drops the timer
+// armed for the last one, arming none: a stop, a terminal started again
+// and a move begun. A timer that fired already finds its generation gone
+// (programRested). The caller holds s.mu.
+func (s *Local) dropRestLocked() {
+	s.restGen++
+	if s.restStop != nil {
+		s.restStop()
+		s.restStop = nil
+	}
+	s.restArmed = 0
+}
+
+// watchRest is watchRestLocked for a change of attention asked
+// (setAttentionLooked), applied or not.
+func (s *Local) watchRest() {
+	s.mu.Lock()
+	s.watchRestLocked()
+	s.mu.Unlock()
+}
+
+// restMayLocked says whether the program's word may put the working shown
+// back to rest: the program declares its status, its last word, written
+// in the terminal that runs now, is idle or done, and the session, in its
+// terminal, not moving, not stopped and not ended, shows working that its
+// status or a report (its hook's) supplied. The caller holds s.mu.
+func (s *Local) restMayLocked() bool {
+	att := s.info.Attention
+	return s.statusSeen && (s.lastStatus == StatusIdle || s.lastStatus == StatusDone) && s.statusTerm == s.termGen.Load() &&
+		att.State == AttentionWorking && (att.Source == SourceStatus || att.Source == SourceAPI) &&
+		s.way.Load() == nil && s.moveDone == nil && !s.stopRequested && !s.info.Status.Ended()
+}
+
+// restHeldLocked says the session keeps something the program's word back
+// to rest leaves as it is, the working shown with it: a question kept
+// aside or held over, a claim, a turn held for a typed text (or about to
+// be), a submission under way, the box's ask. The caller holds s.mu.
+func (s *Local) restHeldLocked() bool {
+	return s.own.ID != "" || s.heldOver.ID != "" || len(s.claims) > 0 || s.held != nil || s.holdPending ||
+		len(s.submitting) > 0 || s.boxAsk.ID != ""
+}
+
+// programRested is the fire of the timer watchRestLocked armed for
+// generation gen. Under the lock, if that generation is still the watch's,
+// the program's word still idle or done over a working shown and nothing
+// kept that it leaves alone (restHeldLocked), the session shows the empty
+// state, source status. It makes no done and records nothing: no entry,
+// no turn, no first reply; a report of the turn's end that comes later
+// shows done as ever. A move noted is judged again (tryNoted): this state
+// is not at rest for one, and its sentence says so.
+func (s *Local) programRested(gen uint64) {
+	s.mu.Lock()
+	if gen == 0 || gen != s.restArmed || gen != s.restGen || !s.restMayLocked() || s.restHeldLocked() {
+		s.mu.Unlock()
+		return
+	}
+	s.restArmed, s.restStop = 0, nil
+	s.info.Attention = Attention{State: AttentionNone, Source: SourceStatus}
+	s.settleLocked(s.info.Attention)
+	s.signalAttention()
+	s.hub.Broadcast(proto.MustControl(attentionMessage(s.attentionLocked())))
+	s.mu.Unlock()
+	s.notifyChange()
+	s.tryNoted()
 }
 
 // firePattern is the pattern watcher's fire: the last line matched after the
@@ -2518,6 +2627,9 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	// A move noted during the turn (move.go) is made once the session is
 	// at rest: after this change, the lock let go.
 	defer s.tryNoted()
+	// A report, applied or not, is an event of the watch of the program's
+	// word back to rest (watchRestLocked).
+	defer s.watchRest()
 	s.mu.Lock()
 	if readsScreen(source) && s.way.Load() != nil {
 		// A session in the protocol way has no screen: no rule that reads
@@ -4426,6 +4538,7 @@ func (s *Local) dropOwnLocked(reason string) {
 		s.typedLocked(id)
 	}
 	s.noteGoneLocked()
+	s.watchRestLocked()
 }
 
 // questionClaim is the structured answer being written to a question
@@ -4496,6 +4609,7 @@ func (s *Local) dropClaimLocked(c questionClaim) {
 		delete(s.endedQs, c.id)
 		s.noteGoneLocked()
 	}
+	s.watchRestLocked()
 }
 
 // endClaimsLocked is the claims at the session's end (markEnded): one
@@ -6585,6 +6699,7 @@ func (s *Local) Stop(ctx context.Context) error {
 		// The move cancels what it waits on (moveCancel) and starts
 		// nothing more: it ends the session stopped.
 		s.stopRequested = true
+		s.dropRestLocked()
 		if s.moveCancel != nil {
 			s.moveCancel()
 		}
@@ -6603,6 +6718,7 @@ func (s *Local) Stop(ctx context.Context) error {
 	s.mu.Lock()
 	ended := s.info.Status.Ended()
 	s.stopRequested = true
+	s.dropRestLocked()
 	s.mu.Unlock()
 	select {
 	case <-s.proc.Done():

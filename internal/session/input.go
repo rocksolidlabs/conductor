@@ -540,6 +540,11 @@ func (s *Local) writeProc(ctx context.Context, data []byte, o writeWait) (pendin
 	if err := o.withdrawn(); err != nil {
 		return nil, err
 	}
+	// A write to the program is an event of the watch of its word back to
+	// rest (watchRestLocked): keys typed put it off.
+	s.mu.Lock()
+	s.watchRestLocked()
+	s.mu.Unlock()
 	var deadline time.Time
 	var expired <-chan time.Time
 	if o.wait > 0 {
