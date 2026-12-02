@@ -35,10 +35,11 @@ const CodexAppServer = "codex-app-server"
 // for the capability's effects before this one is moved.
 const CodexMinVersion = "0.172.0"
 
-// codexMoves is Codex's Moves: false until a thread handed from the terminal
-// to the app server and back, its writer lock released each way, is
-// observed by hand (docs/plans/chat-or-terminal.md, row 10).
-const codexMoves = false
+// codexMoves is Codex's Moves: set on the by-hand observation of a thread
+// handed from the terminal to the app server and back with Codex 0.172.0,
+// one process on the thread at a time (docs/plans/chat-or-terminal.md,
+// row 10's As built).
+const codexMoves = true
 
 // codexVerbatim is Codex's Verbatim: its app server's pages state no mark
 // that a message's text is taken as written (no /command run, no @path

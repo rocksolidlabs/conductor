@@ -995,14 +995,30 @@ The design system's rules (`docs/design/system.md`) say what holds, and
 
 ## Chat or terminal: a session run as a chat, and its permission question (#1088, row 7 #1110; 2026-11-25)
 
-A Claude Code session can run as a chat (`docs/plans/chat-or-terminal.md`,
-designs 11 and 12). Every session still starts in its terminal. In Chat the
-agent has Conductor's own tools. The person's own tool servers and a folder's
+A Claude Code or Codex session can run as a chat
+(`docs/plans/chat-or-terminal.md`, designs 11 and 12, rows 5 and 10). Every
+session still starts in its terminal. In Claude Code's chat the agent has
+Conductor's own tools. The person's own tool servers and a folder's
 stay with the session's terminal, and a session launched with its own
 `--mcp-config`, or another flag that would change the chat's tool servers,
 settings or permissions, stays in its terminal. An agent of Claude Code's
 protocol is refused as it is saved when its protocol's arguments hold such
 a flag, or its session's start holds one beside its one `--session-id`.
+Codex's chat (Codex 0.172.0 or later) loads what its terminal loads for the
+folder: its `AGENTS.md`, and the folder's own Codex configuration and tool
+servers where Codex trusts the folder; the person's own tool servers start
+in it as in the terminal, and it runs under the approval policy and sandbox
+its conversation holds. A Codex session launched with a flag its chat does
+not take stays in its terminal, the switch saying which.
+
+- **What a Codex chat does not do.** A command has no lasting answer: each
+  one asks, and its Deny stops the turn ("Deny and stop turn"). A file
+  change's **Allow for this chat** holds for later changes of that file in
+  the chat, and is asked again after a move to the terminal and back. A
+  tool server's request (Conductor's own tools among them) is a card of its
+  own, "Tool server <name> asks", with **Allow** and **Deny**, each time.
+  Only the person who runs the server, signed in to it directly, can
+  message a Codex chat.
 
 - **The switch.** The session's header has **Terminal | Chat** after its name
   (below `sm`, two items of More). Before the agent's first reply it says "Chat
@@ -1011,7 +1027,8 @@ a flag, or its session's start holds one beside its one `--session-id`.
   move ends. The first time a person presses Chat, one note in
   the chat, under the move's notice, says the agent's own terms decide how its
   non-interactive mode may be used and counted, with a link to the agent's
-  site, and under it that in Chat the agent has Conductor's tools only; once
+  site, and under it, for Claude Code, that in Chat the agent has
+  Conductor's tools only; once
   drawn it is not drawn again, on any device, after a restart too (the server
   keeps the mark, `POST /api/launch/chat-noted`; `chat-terms.spec.ts`). A
   refused move says the server's words. A link's

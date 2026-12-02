@@ -644,8 +644,8 @@ exec --json` rejects every approval request (its source,
 | types are "specific to the Codex version you ran" (`codex app-server generate-json-schema`) | app-server.md | documented | the row records the schema of `MinVersion` and decodes leniently |
 | a TUI resumes an app-server thread by its id (`codex resume <UUID>`); one writer per thread across processes ("already has an active writer") | Codex's source (`codex-rs/tui/src/lib.rs`, `codex-rs/rollout/src/writer_lock.rs`) | undocumented | the move is offered only after its own observation (design 9) |
 | several clients of one app server: the first answer to an approval settles it | Codex's source (`outgoing_message.rs`) | undocumented | Conductor never attaches a second client: no `--remote` terminal on a protocol thread |
-| whether a message's text is taken as written | not found | not stated | row 10 reads and states it before Codex is declared; `Verbatim` is set from it |
-| whether the app server loads the same folder settings the TUI loaded for the session | to be read by row 10 | open | row 10 answers it before Codex is declared |
+| whether a message's text is taken as written | not found | not stated; row 10's looks saw it reach the program as written (Codex 0.172.0) | `Verbatim` stays false: no documented mark (row 10, The declaration) |
+| whether the app server loads the same folder settings the TUI loaded for the session | row 10's looks (Codex 0.172.0) | seen: the same, the folder's own configuration and tool servers only where Codex trusts it | stated in row 10, The declaration |
 
 #### The Agent Client Protocol (one client, third)
 
@@ -3672,8 +3672,10 @@ the stub with its Playwright run. **18 h.**
 **As built, row 10** (#1175; `internal/agentproto/codex.go`,
 `codex_argv.go`, its fixtures in `testdata/codex`, `internal/api/chat_start.go`,
 `move.go`, `internal/session/permission.go`, `web/e2e/stub-protocol-codex.mjs`).
-Codex's catalog declaration is not made: `codexMoves` and `codexVerbatim` are
-false and no built-in names `codex-app-server` until the look below.
+Codex's catalog declaration is made, on the looks with Codex 0.172.0 (the
+facts they settled are under "The declaration" below): the built-in Codex
+names `codex-app-server`, `codexMoves` is true, and `codexVerbatim` stays
+false.
 
 - `CodexMinVersion` is 0.172.0, the version whose schema
   (`codex app-server generate-json-schema`, with and without
@@ -3686,7 +3688,11 @@ false and no built-in names `codex-app-server` until the look below.
   of 0.172.0, every private field rewritten (`testdata/codex/README.md`);
   hand-built ones stay for what no recording holds.
 - `initialize` sends `clientInfo` (`conductor`) and the capabilities
-  `{"experimentalApi": true}`, no other; nothing of the experimental surface
+  `{"experimentalApi": true}`, no other (the Scope above said no
+  `experimentalApi`: the capability is named so that the app server takes
+  nothing out of a command's approval, and a request that carries added
+  permissions arrives with them and is refused, rather than arriving
+  without them and being read as an ordinary one); nothing of the experimental surface
   is ever sent (no experimental method, no experimental field of a request):
   the driver's requests are the stable surface's. For a connection without
   that capability the app server's outgoing filter removes the field
@@ -3734,9 +3740,10 @@ false and no built-in names `codex-app-server` until the look below.
   `model_verbosity`, `hide_agent_reasoning`, `show_raw_agent_reasoning`)
   and of any key under `tui`, and `--strict-config`, are passed; `-m`,
   `--no-alt-screen` and `--no-daemon` are read; `-a`, `-s` and the bypass
-  flag are read and state nothing (`-a` and `-s` stay on the list only if
-  the look shows a terminal's resume does not hold them where a chat's
-  would not). Any other flag, key or word refuses the move with the
+  flag are read and state nothing (the looks settled that `-a` and `-s`
+  stay: a resumed conversation keeps the approval policy and the sandbox
+  it holds, and overrides given to a process do not reach it, a terminal's
+  resume as a chat's). Any other flag, key or word refuses the move with the
   terminal still running ("This session's arguments hold …, which a chat
   cannot take; it stays in its terminal."), `--add-dir` in the added
   folder's words. The terminal takes its conversation up again, after its
@@ -3896,8 +3903,8 @@ false and no built-in names `codex-app-server` until the look below.
   `stub-protocol.mjs` by `app-server` or `STUB_PROTOCOL_AGENT=codex`, and
   from the terminal stub by `app-server` with `CONDUCTOR_PROTOCOL=1`);
   `TestStubCodexSpeaksTheDriver` holds it to the driver, and
-  `chat-codex.spec.ts` walks a Codex chat (its `fixme` lifted with
-  `CODEX_MOVES` by the declaration).
+  `chat-codex.spec.ts` walks a Codex chat (`CODEX_MOVES` true since the
+  declaration).
 
 **Read and stated before Codex is declared, beside the look below:**
 
@@ -3914,6 +3921,42 @@ false and no built-in names `codex-app-server` until the look below.
   reads, its reads and commands asked as any other. The look reads its own
   tool list; one that has such a tool adds its name to
   `session.SkillTools` before the declaration.
+
+**The declaration.** Made in one commit on the looks with Codex 0.172.0
+(the looks are below; what they settled is stated here and nothing else
+of them):
+
+- **The move.** A conversation begun in Codex's terminal is taken up by
+  the chat and back, each side seeing the other's turns. The terminal's
+  process ends before the chat's child starts, and the chat's before the
+  terminal starts again: never a second client on a thread.
+- **What the chat runs under.** A resumed conversation keeps the approval
+  policy and the sandbox it holds, and overrides given to a process do not
+  reach it. So the chat's resume states nothing, and `-a`, `-s` and the
+  bypass flag are read and state nothing.
+- **Folder settings.** The app server loads what the terminal loads for
+  the folder: its `AGENTS.md` either way, and the folder's own Codex
+  configuration and tool servers only where Codex trusts the folder. The
+  person's own tool servers start in a chat as they do in the terminal.
+- **A message that starts with `/` or holds `@path`** reaches the program
+  as written: its text unchanged, nothing attached by the app server.
+  `Verbatim` stays false all the same, since the app server's pages state
+  no as-written mark; the chat's box says nothing that suggests otherwise.
+- **A command that asks** carries a reason and lists `accept`, an
+  amendment and `cancel`. Its card shows the command, its folder and the
+  reason; Allow once runs it; the refusal is `cancel`, which ends the turn,
+  so the button says "Deny and stop turn".
+- **A file change** lists a refusal that lets the turn go on ("Deny").
+  "Allow for this chat" holds for later changes of the same file in that
+  chat, and is asked again after a move back to the terminal and into the
+  chat again.
+- **A tool server's request**, Conductor's own tools among them, comes as
+  `mcpServer/elicitation/request` and is put to the operator on a card of
+  its own ("Tool server <server> asks"), each time: no answer is kept for
+  the session.
+- **What a Codex chat does not do.** A command has no lasting answer: each
+  one asks. Only the person who runs the server, signed in to it directly,
+  can message it.
 
 **Row 10's live look, before the declaration** (one session of the real
 Codex at `CodexMinVersion` or later, in a throwaway repository): the

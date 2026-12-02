@@ -45,14 +45,17 @@ func TestCatalogProtocolValidated(t *testing.T) {
 		}
 	}
 
-	// The built-in.
+	// The built-ins: Claude Code's and Codex's, and no other.
 	cat := Default()
-	claude, _ := cat.Get("claude")
-	if claude.Protocol == nil || claude.Protocol.Name != "claude-stream-json" || len(claude.Protocol.Args) != 0 {
-		t.Fatalf("Claude Code's protocol: %+v", claude.Protocol)
+	declared := map[string]string{"claude": "claude-stream-json", "codex": "codex-app-server"}
+	for id, name := range declared {
+		a, _ := cat.Get(id)
+		if a.Protocol == nil || a.Protocol.Name != name || len(a.Protocol.Args) != 0 {
+			t.Fatalf("%s's protocol: %+v, want %s", id, a.Protocol, name)
+		}
 	}
 	for _, a := range cat.List() {
-		if a.ID != "claude" && a.Protocol != nil {
+		if _, ok := declared[a.ID]; !ok && a.Protocol != nil {
 			t.Errorf("%s declares a protocol before its row: %+v", a.ID, a.Protocol)
 		}
 	}

@@ -30,10 +30,9 @@ import (
 const codexThread = "019a0000-0000-7000-8000-0000000000c1"
 
 // newCodexChatEnv is newChatEnv for Codex (docs/plans/chat-or-terminal.md,
-// row 10): Codex's built-in entry with codex-app-server declared, its
-// command the stub agent in its Codex mode (stub-protocol-codex.mjs). The
-// declaration is this test's: no built-in declares it until the live look.
-// The stub's own folder is under the server's HOME.
+// row 10): Codex's built-in entry, codex-app-server declared, its command
+// the stub agent in its Codex mode (stub-protocol-codex.mjs). The stub's own
+// folder is under the server's HOME.
 func newCodexChatEnv(t *testing.T, env map[string]string, log *slog.Logger) (*chatEnvT, string) {
 	t.Helper()
 	return newCodexChatEnvWith(t, nil, env, log)
@@ -306,43 +305,62 @@ func TestCodexChatHoldsNoVendorCredential(t *testing.T) {
 	}
 }
 
-// The move to Chat of a Codex session is refused while Codex's Moves is
-// false (no thread handed between the terminal and the app server has been
-// observed by hand), in the plan's words, the terminal left running. Its
-// declaration, made on that observation, changes this test with it.
-func TestCodexMoveWaitsForItsObservation(t *testing.T) {
-	if agentproto.Moves(agentproto.CodexAppServer) {
-		t.Fatal("Codex moves before its by-hand observation is recorded (row 10)")
+// A Codex session moves to its chat and back through the move's route:
+// Codex's driver moves (agentproto.Moves), on the by-hand observation of
+// row 10. After its terminal's first turn the move to Chat starts the
+// chat's child through the session's Runtime's pipes; the move back starts
+// its terminal again on the same conversation.
+func TestACodexSessionMovesToItsChatAndBack(t *testing.T) {
+	if !agentproto.Moves(agentproto.CodexAppServer) {
+		t.Fatal("Codex's driver does not move")
 	}
 	c, _ := newCodexChatEnv(t, nil, nil)
 	l := c.launchCodex(t)
-	resp, out := c.do("POST", "/api/sessions/"+l.Info().ID+"/way", adminToken, map[string]any{"to": "protocol"})
-	if got, words := refusalOf(out); resp.StatusCode != http.StatusConflict || got != proto.ErrCodeMoveRefused || words != session.CannotMoveWords {
-		t.Fatalf("the move: %d %v", resp.StatusCode, out)
+	id := l.Info().ID
+	c.turnEnded(t, id)
+	if code, out := c.move(t, id, session.WayProtocol); code != http.StatusOK || out["moving"] != true {
+		t.Fatalf("to Chat: %d %v", code, out)
 	}
-	if l.Way() != session.WayTerminal || len(c.pipeSpecs()) != 0 {
-		t.Fatal("the session left its terminal")
+	moved(t, l, session.WayProtocol)
+	if n := len(c.pipeSpecs()); n != 1 || l.Info().Protocol != agentproto.CodexAppServer {
+		t.Fatalf("%d chats started, protocol %q", n, l.Info().Protocol)
+	}
+	if code, out := c.move(t, id, session.WayTerminal); code != http.StatusOK {
+		t.Fatalf("back to the terminal: %d %v", code, out)
+	}
+	moved(t, l, session.WayTerminal)
+	if n := len(c.rt.Asked("StartTerminal")); n != 2 {
+		t.Fatalf("%d terminals started, want the launch's and the move back's", n)
+	}
+	if as := l.Info().AgentSession; as == nil || as.ID != codexThread {
+		t.Fatalf("the terminal moved back to is on %+v, want %s", as, codexThread)
 	}
 }
 
-// A launch as a chat of Codex is refused, before anything starts, in the
-// switch's words while Codex's driver does not move yet; its launch in its
-// terminal is unchanged.
-func TestCodexLaunchAsChatWaitsForItsMove(t *testing.T) {
-	if agentproto.Moves(agentproto.CodexAppServer) {
-		t.Fatal("Codex moves before its by-hand observation is recorded (row 10)")
-	}
+// A launch of Codex as a chat is taken: its session starts in its terminal
+// with its move to Chat noted, and the move is made at its first turn's
+// end.
+func TestACodexLaunchAsChatMovesAtItsFirstTurnsEnd(t *testing.T) {
 	c, _ := newCodexChatEnv(t, nil, nil)
 	resp, out := c.do("POST", "/api/sessions", adminToken, map[string]any{"agentId": "codex", "way": "protocol"})
-	if got, words := refusalOf(out); resp.StatusCode != http.StatusConflict || got != proto.ErrCodeMoveRefused || words != session.CannotMoveWords {
+	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("a launch as a chat: %d %v", resp.StatusCode, out)
 	}
-	if n := len(c.rt.Asked("StartTerminal")); n != 0 || len(c.srv.registry.List()) != 0 {
-		t.Fatalf("a refused launch started %d terminals", n)
+	id, _ := out["id"].(string)
+	t.Cleanup(func() {
+		if d, ok := c.srv.registry.Get(id); ok {
+			_ = d.Stop(t.Context())
+		}
+	})
+	l := c.local(id)
+	if to, _ := l.Noted(); l.Way() != session.WayTerminal || to != session.WayProtocol || len(c.pipeSpecs()) != 0 {
+		t.Fatalf("launched as a chat: way %q, noted %q, %d chats", l.Way(), to, len(c.pipeSpecs()))
 	}
-	l := c.launchCodex(t)
-	if l.Way() != session.WayTerminal || len(c.pipeSpecs()) != 0 {
-		t.Fatal("a launch in its terminal started a chat")
+	l.ReportAgentSession(codexThread, session.PolicyLatest, true)
+	c.turnEnded(t, id)
+	moved(t, l, session.WayProtocol)
+	if n := len(c.pipeSpecs()); n != 1 {
+		t.Fatalf("%d chats started", n)
 	}
 }
 

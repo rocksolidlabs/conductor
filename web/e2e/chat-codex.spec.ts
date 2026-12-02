@@ -5,10 +5,11 @@ import { ownServer, type OwnServer } from './own-server'
 // A Codex session as a chat (docs/plans/chat-or-terminal.md, row 10), on a server of the spec's own: a copy of the Codex stub with its
 // chat declared (codex-proto: web/e2e/stub-agent.sh in its terminal, the protocol stub's Codex mode, web/e2e/stub-protocol-codex.mjs,
 // as its chat's child, run by this suite's node, one transcript under the server's $HOME/.stub-sessions by thread), which no other
-// spec's server offers. Codex moves between ways only once a thread handed from its terminal to its app server and back has been
-// observed by hand: until Codex's declaration sets codexMoves (internal/agentproto/codex.go) and CODEX_MOVES with it, a Codex session
-// stays in its terminal, and the chat's walk waits (fixme). Each step raises the test's timeout by its own waits' caps (budget).
-const CODEX_MOVES = false
+// spec's server offers. Codex moves between ways since its declaration, made on the by-hand observation of a thread handed from its
+// terminal to its app server and back: codexMoves (internal/agentproto/codex.go) and CODEX_MOVES with it are true, the chat's walks
+// run, and the walk of a Codex session kept in its terminal is skipped. Each step raises the test's timeout by its own waits' caps
+// (budget).
+const CODEX_MOVES = true
 
 test.describe.configure({ mode: 'serial' })
 

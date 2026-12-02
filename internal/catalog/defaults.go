@@ -329,6 +329,9 @@ func defaults() []Agent {
 			}},
 			// Verified live (0.159.0); the id is captured, never chosen.
 			Session: &SessionRecipe{IDFrom: "hook", IDPolicy: "lowest", ResumeArgs: []string{"resume", IDArg, "-c", `tui.resume_cwd="session"`}, IDPattern: uuidPattern, ResumeNeedsCwd: true},
+			// Its app server on stdio (internal/agentproto, codex.go),
+			// declared on the looks with Codex 0.172.0 (the plan's row 10).
+			Protocol: &ProtocolRecipe{Name: "codex-app-server"},
 		},
 		{
 			ID:          "agy",
