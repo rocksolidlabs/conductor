@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { holdsSize, SCALE_CHANGES, SCALE_FONT, scaledFont, scaleStep, searchKey, showsScaled, sizedElsewhere, sizerChip, sizesSession, type FontSearch, type SizerView } from './terminalSizer'
+import { holdsSize, SCALE_CHANGES, SCALE_FONT, scaledFont, scaleStep, showsScaled, sizedElsewhere, sizerChip, sizesSession, type Box, type FontMeasures, type FontSearch, type SizerView } from './terminalSizer'
 
 const base: SizerView = { fit: 'fill', mayFit: true, welcomed: true, sizer: true, sizedBy: 'me', me: 'me', compact: false, ended: false, roster: [{ id: 'me', name: 'Nate' }, { id: 'j', name: 'Jane' }], cols: 212, rows: 54 }
 
@@ -99,29 +99,37 @@ describe("a scaled pane's search for its font", () => {
   }
   /** The terminal's padding: the grid drawn at a font is its cells and this. */
   const PAD = 16
-  /** How many times smaller than the pane the grid drawn at `font` is (TerminalView's applyScale: the element's box, whole pixels). */
-  function kOf(sc: Scene, font: number): number {
+  /** The terminal element's box at `font`, as TerminalView's applyScale measures it: whole pixels. */
+  function boxOf(sc: Scene, font: number): Box {
     const c = sc.cells(font)
-    return Math.min(sc.width / Math.round(sc.cols * c.w + PAD), sc.height / Math.round(sc.rows * c.h + PAD))
+    return { width: Math.round(sc.cols * c.w + PAD), height: Math.round(sc.rows * c.h + PAD) }
+  }
+  /** How many times smaller than the pane the grid drawn at `font` is. */
+  function kOf(sc: Scene, font: number): number {
+    const b = boxOf(sc, font)
+    return Math.min(sc.width / b.width, sc.height / b.height)
   }
   /** The answer: the largest font within the bounds whose grid fits, else the least. */
   function largest(sc: Scene): number {
     for (let f = Math.min(sc.cap, SCALE_FONT.max); f > SCALE_FONT.min; f--) if (kOf(sc, f) >= 1) return f
     return SCALE_FONT.min
   }
-  /** A view's search as applyScale keeps it, and the font its terminal draws at. */
+  /** A view's search and measures as applyScale keeps them, and the font its terminal draws at. */
   interface View {
     search?: FontSearch
+    measures?: FontMeasures
     font: number
   }
-  /** The view's own steps: applyScale, called again as the element resizes after each change, until a step keeps the font. */
+  /** The view's own steps: applyScale, called again on the frame after each change, until a step keeps the font. */
   function settle(v: View, sc: Scene) {
-    const key = searchKey(sc)
     const drawn = [v.font]
+    let tries = 0
     for (let i = 0; i <= SCALE_CHANGES + 2; i++) {
-      const step = scaleStep(v.search, key, v.font, kOf(sc, v.font), sc.cap)
+      const step = scaleStep(v.search, v.measures, sc, v.font, boxOf(sc, v.font))
       v.search = step.search
-      if (step.font === v.font) return { font: v.font, k: kOf(sc, v.font), drawn, changes: drawn.length - 1 }
+      v.measures = step.measures
+      if (step.font === v.font) return { font: v.font, k: kOf(sc, v.font), drawn, changes: drawn.length - 1, tries }
+      if (step.tried) tries++
       v.font = step.font
       drawn.push(v.font)
     }
@@ -170,6 +178,34 @@ describe("a scaled pane's search for its font", () => {
     const sc = scene({ width: 820, rows: 10, cap: 28, cells: SHAPES.webgl! })
     expect(Math.round(10 * kOf(sc, 10))).toBe(10)
     expect(settle({ font: 10 }, sc)).toMatchObject({ font: 11, drawn: [10, 11, 12, 11] })
+  })
+
+  it('a pane dragged narrower and back changes the font only when the largest size that fits changes, and once measured in one change with no try', () => {
+    // A 202 x 41 grid, WebGL at a ratio of 1, its own font up to 13; the pane 1600 pixels wide down to 450 in fifty steps and back.
+    // The largest size that fits goes 13, 11, 9, 8, 6, 5 (the size between each pair has the larger one's width) and back up.
+    const widths = Array.from({ length: 50 }, (_, i) => 1600 - Math.round((i * (1600 - 450)) / 49))
+    const v: View = { font: 13 }
+    const base = scene({ cols: 202, rows: 41, width: widths[0]!, height: 900, cap: 13, cells: SHAPES.webgl! })
+    judge(v, base, 'before the drag')
+    const count = { narrower: { changes: 0, moved: 0, tries: 0 }, wider: { changes: 0, moved: 0, tries: 0 } }
+    let last = v.font
+    for (const [pass, list] of [['narrower', widths], ['wider', [...widths].reverse()]] as const) {
+      for (const width of list) {
+        const got = judge(v, { ...base, width }, `${pass}, ${width} pixels`)
+        const moved = got.font !== last
+        // A step whose largest size stays makes no change; one whose largest size moves makes one, and a try more for each size it
+        // had never measured that was not the answer.
+        expect(got.changes, `${pass}, ${width} pixels: ${got.drawn.join(', ')}`).toBe((moved ? 1 : 0) + got.tries - (moved && got.tries > 0 ? 1 : 0))
+        count[pass].changes += got.changes
+        count[pass].tries += got.tries
+        if (moved) count[pass].moved++
+        last = got.font
+      }
+    }
+    // On the way down each change is a try of a size never measured: five land on the next largest size, three are the size above it.
+    expect(count.narrower).toEqual({ changes: 8, moved: 5, tries: 8 })
+    // Every size measured on the way down: the way back changes the font exactly when the largest size moves, and tries nothing.
+    expect(count.wider).toEqual({ changes: 5, moved: 5, tries: 0 })
   })
 
   const GRIDS = [
@@ -243,9 +279,10 @@ describe("a scaled pane's search for its font", () => {
             ['the second grid at 2', { ...base, cols: b[0], rows: b[1], dpr: 2, cells: SHAPES.webgl2! }],
             ['the DOM renderer', { ...base, cols: b[0], rows: b[1], dpr: 2, renderer: 'dom', cells: SHAPES.dom! }],
             ['the font loaded again', { ...base, cols: b[0], rows: b[1], dpr: 2, renderer: 'dom', fonts: 2, cells: SHAPES.plateau! }],
-            ['a narrower pane', { ...base, cols: b[0], rows: b[1], width: Math.round(width * 0.7), cells: SHAPES.plain! }],
-            ['a wider pane', { ...base, cols: b[0], rows: b[1], width: Math.round(width * 1.4), cells: SHAPES.plain! }],
-            ['the first grid in it', { ...base, width: Math.round(width * 1.4), cells: SHAPES.plain! }],
+            ['a narrower pane', { ...base, cols: b[0], rows: b[1], width: Math.round(width * 0.7), fonts: 3, cells: SHAPES.plain! }],
+            ['a wider pane', { ...base, cols: b[0], rows: b[1], width: Math.round(width * 1.4), fonts: 3, cells: SHAPES.plain! }],
+            ['the first grid in it', { ...base, width: Math.round(width * 1.4), fonts: 3, cells: SHAPES.plain! }],
+            ['the first grid in a narrower pane', { ...base, width: Math.round(width * 0.8), fonts: 3, cells: SHAPES.plain! }],
             ['back to a ratio of 1', base],
           ]
           for (const [name, sc] of seq) {
@@ -256,7 +293,7 @@ describe("a scaled pane's search for its font", () => {
         }
       }
     }
-    expect(events).toBe(PANES.length * CAPS.length * GRIDS.length * (GRIDS.length - 1) * 13)
+    expect(events).toBe(PANES.length * CAPS.length * GRIDS.length * (GRIDS.length - 1) * 14)
     expect(worst).toBeLessThanOrEqual(WORST_CHANGES)
   })
 
@@ -277,12 +314,15 @@ describe("a scaled pane's search for its font", () => {
       const seenFit = new Set<number>()
       let font = 5 + (run % 24)
       let search: FontSearch | undefined
+      let measures: FontMeasures | undefined
       let changes = 0
+      const pane = scene({ width: 1000, height: 1000, cap: SCALE_FONT.max })
       for (;;) {
-        const k = coin() < 0.5 ? 0.9 : 1.1
-        if (k >= 1) seenFit.add(font)
-        const step = scaleStep(search, 'one pane', font, k, SCALE_FONT.max)
+        const fit = coin() < 0.5
+        if (fit) seenFit.add(font)
+        const step = scaleStep(search, measures, pane, font, { width: fit ? 900 : 1100, height: 500 + font })
         search = step.search
+        measures = step.measures
         if (step.font === font) break
         font = step.font
         changes++

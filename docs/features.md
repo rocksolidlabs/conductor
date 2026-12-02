@@ -4367,10 +4367,14 @@ first, found measuring the echo over the switchyard (round 13, PR #81).
   pointer in a shrunk grid as if it were not (a drag selects the cells it
   passes over). The font is a search, begun again whenever the grid, the
   pane, the device pixel ratio, the renderer or the font's load changes,
-  that ends only once the next size up is seen not to fit
-  (`terminalSizer.test.ts` runs it from every starting font and through
-  grids changed back and forth, `sizing.spec.ts` resizes the owner's
-  window five times under a view link, `mouse.spec.ts` drags on one); a
+  that ends only once the next size up is seen not to fit. Each font's
+  measured box is kept while the grid and those metrics stand, so a pane
+  that changes is answered from it: the font changes only when the
+  largest size that fits does, and a size is drawn to be measured only
+  once (`terminalSizer.test.ts` runs it from every starting font, through
+  grids changed back and forth and a pane dragged; `sizing.spec.ts`
+  resizes the owner's window five times under a view link and drags the
+  guest's; `mouse.spec.ts` drags on one); a
   controller's view says "Sized by Jane · 212 × 54"
   with **Fit to my window** in the terminal's corner; tiles keep their own
   fit. Tests: Go `session` (the owner's window, a second window and a

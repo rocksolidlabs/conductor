@@ -3,7 +3,7 @@ import { Terminal, type ILink, type ILinkProvider } from '@xterm/xterm'
 import { liveAttention } from '~/utils/attention'
 import { holdsBreak, PASTE_BREAKS, PASTE_HELD, PASTE_MOVED, PASTE_OFFLINE, pasteHeld, pasteKeys, startupShown } from '~/utils/terminalPaste'
 import { FitAddon } from '@xterm/addon-fit'
-import { scaleFontCap, scaleStep, searchKey, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type FontSearch, type SizerView } from '~/utils/terminalSizer'
+import { scaleFontCap, scaleStep, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type FontMeasures, type FontSearch, type SizerView } from '~/utils/terminalSizer'
 import { clipboardKey, forcesSelection, menuPress, pressClearsSelection, readRightClickPastes, rightClick, RightPress, withholdsMove, writeRightClickPastes } from '~/utils/terminalClipboard'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -527,6 +527,11 @@ const scaledAt = ref<number>()
 let scaleFrame: number | undefined
 /** The search for the font of the grid, pane and cells it is named by (scaleStep): begun again when any of them changes. */
 let fontSearch: FontSearch | undefined
+/** Each font's measured box for the grid and cells now (scaleStep): a pane that changes is answered from them, with no draw. */
+let fontMeasures: FontMeasures | undefined
+/** The font changes the scaled view has made, and how many of them drew a size never measured for its grid: for a test to read. */
+const scaleChanges = ref(0)
+const scaleTries = ref(0)
 /** How many times the bundled font has loaded: a font's cells are measured again then. */
 let fontsLoaded = 0
 
@@ -544,10 +549,13 @@ function applyScale() {
   const k = Math.min(hw / natW, hh / natH)
   const font = term.options.fontSize ?? props.fontSize
   const cap = scaleFontCap(props.fit, props.fontSize)
-  const key = searchKey({ cols: term.cols, rows: term.rows, width: hw, height: hh, cap, dpr: window.devicePixelRatio, renderer: renderer.value, fonts: fontsLoaded })
-  const step = scaleStep(fontSearch, key, font, k, cap)
+  const at = { cols: term.cols, rows: term.rows, width: hw, height: hh, cap, dpr: window.devicePixelRatio, renderer: renderer.value, fonts: fontsLoaded }
+  const step = scaleStep(fontSearch, fontMeasures, at, font, { width: natW, height: natH })
   fontSearch = step.search
+  fontMeasures = step.measures
   if (step.font !== font) {
+    scaleChanges.value++
+    if (step.tried) scaleTries.value++
     // A try: drawn at about the size the grid has now, so that a size that does not fit shows inside the pane until it is measured.
     const t = Math.min((k * font) / step.font, 1)
     el.style.transform = `translate(${Math.round((hw - (natW * step.font * t) / font) / 2)}px, ${Math.round((hh - (natH * step.font * t) / font) / 2)}px) scale(${t})`
@@ -1025,7 +1033,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="relative h-full w-full overflow-hidden" :class="compact ? '' : 'rounded-lg border border-default'" :data-session-way="conn.way.value" :data-way-noted="conn.noted.value || undefined" :data-welcomed="welcomed || undefined" :data-transcript-frames="transcriptFrames">
     <UContextMenu :items="terminalMenu" :disabled="compact">
-      <div ref="host" class="terminal-host" :class="{ 'terminal-compact': compact, 'terminal-scale': scaledView, 'terminal-tile': props.fit === 'tile', invisible: chatShown }" :data-ended="ended ? 'true' : undefined" :data-renderer="renderer" :data-cols="grid.cols || undefined" :data-rows="grid.rows || undefined" :data-scaled-font="scaledAt" :data-fit-passes="fitPasses" :data-fit-resizes="fitResizes" :aria-label="readOnly ? 'terminal (read-only)' : 'terminal'" role="region" />
+      <div ref="host" class="terminal-host" :class="{ 'terminal-compact': compact, 'terminal-scale': scaledView, 'terminal-tile': props.fit === 'tile', invisible: chatShown }" :data-ended="ended ? 'true' : undefined" :data-renderer="renderer" :data-cols="grid.cols || undefined" :data-rows="grid.rows || undefined" :data-scaled-font="scaledAt" :data-scale-changes="scaleChanges" :data-scale-tries="scaleTries" :data-fit-passes="fitPasses" :data-fit-resizes="fitResizes" :aria-label="readOnly ? 'terminal (read-only)' : 'terminal'" role="region" />
     </UContextMenu>
 
     <!-- A chat, over the terminal's pane: the whole view, or a tile's form (the end of the conversation, read-only). The page's `ask` (the card for a question) goes to the chat,

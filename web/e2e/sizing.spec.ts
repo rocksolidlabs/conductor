@@ -273,3 +273,141 @@ test("a view-only guest's grid is drawn unshrunk at a font that fits after each 
     await api.stopSession(s.id)
   }
 })
+
+// A person drags a view-only guest's window narrower and back, the owner's window unchanged. The guest's view remembers each font's
+// box for the session's grid, so each step is answered from what it measured: the font changes only when the largest size that fits
+// changes, and a size is drawn to be measured only the first time it is needed, never one size up and back at every step.
+test("a view-only guest's window dragged narrower and back changes its font only when the largest size that fits changes", async ({ page, api, browser }) => {
+  await page.setViewportSize({ width: 2000, height: 810 })
+  await page.addInitScript(() => localStorage.setItem('conductor.displayName', 'Ada'))
+  const s = await api.ok<Session>('POST', '/api/sessions', { agentId: 'claude', name: 'e2e guest drag' })
+  const contexts: Array<{ close: () => Promise<void> }> = []
+  try {
+    await page.goto(`/sessions/${s.id}`)
+    await expect(page.locator('.xterm-screen')).toBeVisible({ timeout: 30_000 })
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    const owner = page.locator('.terminal-host')
+    let grid = ''
+    await expect
+      .poll(
+        async () => {
+          const { session } = await api.ok<{ session: { cols: number; rows: number; viewers: number } }>('GET', `/api/sessions/${s.id}`)
+          grid = `${session.cols}x${session.rows}`
+          return session.viewers > 0 && (await owner.evaluate((h) => `${h.dataset.cols}x${h.dataset.rows}`)) === grid
+        },
+        { timeout: 15_000, message: "the owner's window sizes the session" },
+      )
+      .toBe(true)
+
+    const view = await api.ok<{ token: string }>('POST', `/api/sessions/${s.id}/links`, { role: 'view' })
+    const WIDE = 2000
+    const guestCtx = await browser.newContext({ viewport: { width: WIDE, height: 810 } })
+    contexts.push(guestCtx)
+    await guestCtx.addInitScript(() => {
+      localStorage.setItem('conductor.displayName', 'Priya')
+      // The frame seam hands the test the view's terminal (utils/transport/frameSeam.ts); frames pass. Every font the page sets on it
+      // is counted here, apart from the page: how many sets changed the font, and which fonts it set for each grid.
+      type Term = { options: Record<string, unknown>; cols: number; rows: number; element?: HTMLElement }
+      const seen = { terms: [] as Term[], changes: 0, fonts: [] as string[] }
+      const w = window as unknown as Record<string, unknown>
+      w.__seen = seen
+      w.__conductorFrameSeam = {
+        terminal: (t: Term) => {
+          seen.terms.push(t)
+          const options = t.options
+          Object.defineProperty(t, 'options', {
+            configurable: true,
+            get: () =>
+              new Proxy(options, {
+                set(o, k, v) {
+                  if (k === 'fontSize' && v !== o.fontSize) {
+                    seen.changes++
+                    const at = `${t.cols}x${t.rows}:${v}`
+                    if (!seen.fonts.includes(at)) seen.fonts.push(at)
+                  }
+                  o[k as string] = v
+                  return true
+                },
+              }),
+          })
+        },
+      }
+    })
+    const guest = await guestCtx.newPage()
+    await guest.goto(`/join/${view.token}`)
+    await guest.getByRole('button', { name: 'Join session' }).click()
+    const host = guest.locator('.terminal-host.terminal-scale')
+    await expect(host).toHaveCount(1, { timeout: 30_000 })
+
+    /** The guest's view as drawn now, read twice four frames apart (a search under way changes the font within two). */
+    async function drawn(): Promise<string> {
+      return guest.evaluate(async () => {
+        const read = () => {
+          const h = document.querySelector<HTMLElement>('.terminal-host.terminal-scale')
+          const terms = (window as unknown as { __seen: { terms: Array<{ element?: HTMLElement; options: { fontSize?: number } }> } }).__seen.terms
+          const term = terms[terms.length - 1]
+          const el = term?.element
+          if (!h || !el) return 'no view'
+          const line = h.closest('[data-session-way]')?.querySelector<HTMLElement>('[data-terminal-sized-elsewhere]')
+          const room = h.clientHeight - (line ? line.offsetHeight + 12 : 0)
+          const fits = el.offsetWidth <= h.clientWidth && el.offsetHeight <= room
+          const scale = /scale\(([^)]+)\)/.exec(el.style.transform)?.[1] ?? 'none'
+          return `${h.dataset.cols}x${h.dataset.rows} pane ${h.clientWidth} settled ${h.dataset.scaledFont} drawn ${term.options.fontSize} scale ${scale} fits ${fits}`
+        }
+        const first = read()
+        for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(() => r(undefined)))
+        const again = read()
+        return first === again ? first : `moving: ${first} then ${again}`
+      })
+    }
+    /** The guest at the session's grid, settled at the font it draws, unshrunk and whole in its pane of `pane` pixels or other. */
+    async function unshrunk(at: string, notPane?: number): Promise<{ font: number; pane: number }> {
+      let got = ''
+      await expect
+        .poll(
+          async () => {
+            got = await drawn()
+            const m = new RegExp(`^${grid} pane (\\d+) settled (\\d+) drawn \\2 scale 1 fits true$`).exec(got)
+            return m && Number(m[1]) !== notPane ? 'unshrunk' : got
+          },
+          { timeout: 15_000, message: `the guest's grid drawn unshrunk at a font that fits ${at}` },
+        )
+        .toBe('unshrunk')
+      const m = / pane (\d+) settled (\d+) /.exec(got)!
+      return { pane: Number(m[1]), font: Number(m[2]) }
+    }
+    let now = await unshrunk('on joining')
+    const counts = () =>
+      guest.evaluate(() => {
+        const seen = (window as unknown as { __seen: { changes: number; fonts: string[] } }).__seen
+        return { changes: seen.changes, fonts: seen.fonts.length }
+      })
+    const before = await counts()
+    const pageBefore = Number(await host.getAttribute('data-scale-changes'))
+    let moves = 0
+    const fonts = new Set([now.font])
+    // Ten steps narrower, 60 pixels each, and ten back: down to a 1400-pixel window, whose pane still fits the grid at 5 px.
+    const steps = [...Array.from({ length: 10 }, (_, i) => WIDE - 60 * (i + 1)), ...Array.from({ length: 10 }, (_, i) => WIDE - 540 + 60 * i)]
+    for (const width of steps) {
+      await guest.setViewportSize({ width, height: 810 })
+      const next = await unshrunk(`in a window ${width} wide`, now.pane)
+      if (next.font !== now.font) moves++
+      fonts.add(next.font)
+      now = next
+    }
+    const after = await counts()
+    const changes = after.changes - before.changes
+    // Sizes set for the first time for this grid: the only tries the view had to make.
+    const tries = after.fonts - before.fonts
+    const said = `${changes} font changes, ${moves} moves of the settled font over ${[...fonts].join(', ')} px, ${tries} sizes never drawn before`
+    test.info().annotations.push({ type: 'counts', description: said })
+    expect(fonts.size, said).toBeGreaterThan(2)
+    expect(changes, said).toBeLessThanOrEqual(moves + tries)
+    expect(changes, said).toBeLessThanOrEqual(fonts.size + tries)
+    // The page's own count says the same.
+    expect(Number(await host.getAttribute('data-scale-changes')) - pageBefore, said).toBe(changes)
+  } finally {
+    for (const c of contexts) await c.close()
+    await api.stopSession(s.id)
+  }
+})
