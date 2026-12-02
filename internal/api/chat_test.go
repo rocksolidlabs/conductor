@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -973,6 +974,56 @@ func TestNumbersDrawnOnLinesOfTheirOwnAreOutput(t *testing.T) {
 	entriesWhen(t, l, "the request open", func(es []session.TranscriptEntry) bool {
 		return hasEntry(es, func(e session.TranscriptEntry) bool {
 			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Ref == "srv-numbers"
+		})
+	})
+	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(ctx) })
+	const run = "team-00000001"
+	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
+	quotedOutput(t, e, run, "g1", copied)
+}
+
+// One table decides which characters a card draws as marks, for the page
+// and the session: a character assigned after the table's Unicode (U+1C89,
+// a letter from Unicode 16 on, which a browser of Unicode 16 knows) is a mark
+// on both sides, so that two lines holding it and a tab, copied off the card
+// as the table draws them (43 bytes, each matched whole), are judged output.
+// The page's table holds no such character (web/app/utils/shownAsTyped.json,
+// the shared fixture's last case draws these lines so on both sides).
+func TestACharacterNewerThanTheTableIsAMarkOnBothSides(t *testing.T) {
+	raw, err := os.ReadFile("../../web/app/utils/shownAsTyped.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct{ Unicode, Ranges string }
+	if err := json.Unmarshal(raw, &table); err != nil {
+		t.Fatal(err)
+	}
+	next, nums := int64(0), strings.Split(table.Ranges, ",")
+	for i := 0; i+1 < len(nums); i += 2 {
+		gap, _ := strconv.ParseInt(nums[i], 36, 32)
+		n, _ := strconv.ParseInt(nums[i+1], 36, 32)
+		if lo := next + gap; 0x1c89 >= lo && 0x1c89 <= lo+n {
+			t.Fatalf("the table (Unicode %s) shows U+1C89 as typed", table.Unicode)
+		}
+		next += gap + n + 1
+	}
+	f := newFakeSync()
+	e := syncEnv(t, syncDataDir(t), f)
+	ctx := context.Background()
+	id := e.createSession("cat")
+	l, _ := e.srv.lookupLocal(id)
+	p := sessiontest.NewFakeProtocol()
+	if err := sessiontest.EnterProtocol(l, p.Start()); err != nil {
+		t.Fatal(err)
+	}
+	const message = "Shelf\t\u1c89 amber 4417\nShelf\t\u1c89 birch 9921"
+	const copied = `Shelf\t\u1C89 amber 4417` + "\n" + `Shelf\t\u1C89 birch 9921`
+	shortLines(t, copied)
+	p.TurnStarted("")
+	p.Permission(serverAsk(t, "srv-new", message, nil))
+	entriesWhen(t, l, "the request open", func(es []session.TranscriptEntry) bool {
+		return hasEntry(es, func(e session.TranscriptEntry) bool {
+			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Ref == "srv-new"
 		})
 	})
 	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(ctx) })

@@ -124,5 +124,11 @@
   "whole": "@@ -1 +1,2 @@\n context\n+added line\u00b7\u00b7\n-removed\\t\n",
   "hidden": "@@ -1 +1,2 @@\n context\n+added line  \n-removed\\t\n",
   "line": "@@ -1 +1,2 @@\u23ce  context\u23ce +added line  \u23ce -removed\\t\u23ce "
+ },
+ {
+  "in": "Shelf\t\u1c89 amber 4417\nShelf\t\u1c89 birch 9921",
+  "whole": "Shelf\\t\\u1C89 amber 4417\nShelf\\t\\u1C89 birch 9921",
+  "hidden": "Shelf\\t\\u1C89 amber 4417\nShelf\\t\\u1C89 birch 9921",
+  "line": "Shelf\\t\\u1C89 amber 4417\u23ce Shelf\\t\\u1C89 birch 9921"
  }
 ]

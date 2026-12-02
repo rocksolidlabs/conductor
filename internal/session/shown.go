@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -52,16 +51,16 @@ const maxShownParts = 24
 // length is whole in one part.
 const shownOverlap = 1 << 10
 
-// hiddenRune says r is a character the card does not show as typed
-// (hiddenMarks.ts HIDDEN_SOURCE): one that is not a letter, a mark, a
-// number, punctuation, a symbol or a space separator, or one that is a
-// default-ignorable code point or a variation selector. A line feed is one;
-// the card draws it as a line break.
+// hiddenRune says r is a character the card does not show as typed: one
+// that is not in the table of the characters shown as typed (shownAsTyped,
+// written from the Go toolchain's Unicode tables, which the page reads too:
+// web/app/utils/shownAsTyped.json). A character the table does not know, a
+// newer one too, is a mark on both sides. A line feed is one; the card
+// draws it as a line break.
 func hiddenRune(r rune) bool {
-	if unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || unicode.Is(unicode.Variation_Selector, r) {
-		return true
-	}
-	return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsNumber(r) && !unicode.IsPunct(r) && !unicode.IsSymbol(r) && !unicode.Is(unicode.Zs, r)
+	i, found := slices.BinarySearch(shownAsTyped, r)
+	// Inside a range: at its first (found, even) or past a first (odd).
+	return !(found && i%2 == 0 || i%2 == 1)
 }
 
 // hiddenMark is the mark a hidden character is drawn as (hiddenMarks.ts

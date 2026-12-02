@@ -3340,7 +3340,13 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   words of an array joined as the line draws them, and the canonical line of the input and
   of every box the card draws as one line) is kept for the copied-output check
   twice, as it is and as drawn (`internal/session/shown.go`: `drawnText`
-  mirrors `markWhole` and `markHidden`; the fixture
+  mirrors `markWhole` and `markHidden`; which characters are marks is one
+  table, `internal/session/shown_table.go` and
+  `web/app/utils/shownAsTyped.json`, written from the Go toolchain's Unicode
+  tables by `TestTheShownTableIsTheToolchains` with
+  `CONDUCTOR_WRITE_FIXTURES=1`, which fails when the toolchain's tables
+  differ; the page never asks its engine's classes, and a character the table
+  does not hold is a mark on both sides; the fixture
   `web/app/utils/hiddenMarks.drawn.json` is read by the page's test and the
   session's), under `<seq>/shown/1` and on: parts of `MaxTranscriptPart`, each
   beginning 1 KiB before the last one's end so that every line shorter than

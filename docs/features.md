@@ -1048,7 +1048,10 @@ a flag, or its session's start holds one beside its one `--session-id`.
   with its path, its kind and its diff). Past three levels, past 100 members,
   or for a nested string past 256 KiB, that value alone is its one line of JSON.
   Every character a person cannot see is drawn as a mark of its
-  own, with one line saying the call holds some; each line's end and the spaces
+  own (any character not in one table of the characters shown as typed, written
+  from the server's Go toolchain's Unicode tables and read by the page and the
+  server alike, so a character newer than the table is a mark on both), with one
+  line saying the call holds some; each line's end and the spaces
   left at it are marked too. Allow once is offered only once the whole input is
   drawn and its first row and its end have been in view (until then it looks
   like nothing to press, and one line says why), and only when the digest the page
