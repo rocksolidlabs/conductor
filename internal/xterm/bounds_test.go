@@ -269,6 +269,7 @@ func TestTheWorstChunksAreBounded(t *testing.T) {
 // share storage copy-on-write, so the clone writes its own.
 func (t *Terminal) clone() *Terminal {
 	c := t.Snapshot().t
+	c.marks = nil
 	c.lt.byKey = map[string]*linkEntry{}
 	for _, e := range c.lt.byNum {
 		if e.key != "" {

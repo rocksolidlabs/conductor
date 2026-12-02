@@ -16,11 +16,11 @@ const noteLinkMarks = "a link marked on other lines than xterm marked it"
 // snapshot is taken (a marker belongs to the live terminal).
 type markIndex struct {
 	normal, alt map[uint32][]int
-	orphan      map[uint32]bool // a marker a reset left: the link never goes
+	orphan      map[uint32]int // markers a reset left: the link never goes
 }
 
 func (t *Terminal) indexMarks() *markIndex {
-	ix := &markIndex{normal: map[uint32][]int{}, alt: map[uint32][]int{}, orphan: map[uint32]bool{}}
+	ix := &markIndex{normal: map[uint32][]int{}, alt: map[uint32][]int{}, orphan: map[uint32]int{}}
 	for _, b := range []*buffer{t.normal, t.alt} {
 		into := ix.normal
 		if b == t.alt {
@@ -33,7 +33,7 @@ func (t *Terminal) indexMarks() *markIndex {
 	for num, e := range t.lt.byNum {
 		for _, m := range e.markers {
 			if m.buf == nil {
-				ix.orphan[num] = true
+				ix.orphan[num]++
 			}
 		}
 	}
@@ -94,7 +94,7 @@ func (w *writer) checkMarks() {
 		if e.key == "" && w.opened[num] == 0 && w.marks[num] == nil && w.altMarks[num] == nil {
 			continue
 		}
-		if ix.orphan[num] {
+		if ix.orphan[num] > 0 {
 			w.note(noteLinkMarks)
 			return
 		}
@@ -130,6 +130,16 @@ func (w *writer) checkMarks() {
 			}
 		}
 	}
+}
+
+// markerCount is how many markers link e has: in a snapshot, as its index
+// holds them, taken with it (its entries keep none): every marker is on a
+// screen's list or one a reset left.
+func (t *Terminal) markerCount(e *linkEntry) int {
+	if ix := t.marks; ix != nil {
+		return len(ix.normal[e.num]) + len(ix.alt[e.num]) + ix.orphan[e.num]
+	}
+	return len(e.markers)
 }
 
 func sameLines(a, b []int) bool {

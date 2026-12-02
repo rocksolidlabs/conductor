@@ -1,9 +1,6 @@
 package xterm
 
-import (
-	"maps"
-	"slices"
-)
+import "slices"
 
 // Not a port: what the model gives out. A Snapshot is the terminal's state
 // at one moment, which nothing changes after: it shares the lines' storage
@@ -44,14 +41,24 @@ type Snapshot struct {
 }
 
 // Snapshot takes the terminal's state as it is now. It costs a header a line
-// (about 150 bytes) and the links' table's index; the lines' cells are
-// shared until either side writes to them.
+// (about 150 bytes), a copy of the links' entries and their markers' index;
+// the lines' cells are shared until either side writes to them.
 func (t *Terminal) Snapshot() *Snapshot {
 	c := *t
 	c.runes, c.repBuf = nil, nil
 	c.over = slices.Clone(t.over)
 	c.parser.oscData = slices.Clone(t.parser.oscData)
-	c.lt = linkTable{t: &c, byNum: maps.Clone(t.lt.byNum), byKey: map[string]*linkEntry{}, next: t.lt.next}
+	// The links' entries are the snapshot's own (an entry's markers change as
+	// the terminal writes): what it needs of each, its number, id and address;
+	// its markers' lines and count are in its index.
+	c.lt = linkTable{t: &c, byNum: make(map[uint32]*linkEntry, len(t.lt.byNum)), byKey: map[string]*linkEntry{}, next: t.lt.next}
+	entries := make([]linkEntry, len(t.lt.byNum))
+	i := 0
+	for num, e := range t.lt.byNum {
+		entries[i] = linkEntry{num: e.num, data: e.data, key: e.key}
+		c.lt.byNum[num] = &entries[i]
+		i++
+	}
 	c.marks = t.indexMarks()
 	c.normal = t.normal.snapshot(&c)
 	c.alt = t.alt.snapshot(&c)
