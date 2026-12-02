@@ -1,0 +1,145 @@
+package api
+
+import (
+	"context"
+	"sync/atomic"
+	"time"
+
+	"github.com/rocksolidlabs/conductor/internal/session"
+)
+
+// termText is the index as a session's feeder of its terminal's history
+// takes it (session.TermIndex, termfeed.go): the live source term:<id>.
+// Its calls are made in the session's hold of its model's lock, and take
+// the index's lock after it.
+type termText struct {
+	x *outputIndex
+	// beforeFeed and beforeWhole, a test's seams, run as a feed or a whole
+	// copy reaches the index, in the session's hold of its model's lock:
+	// a gate there holds the session's model.
+	beforeFeed, beforeWhole atomic.Pointer[func(name string)]
+}
+
+// Feed takes the rows the history let in (outputIndex.feed).
+func (t *termText) Feed(name string, p []byte, keep int) {
+	if h := t.beforeFeed.Load(); h != nil {
+		(*h)(name)
+	}
+	t.x.feed(name, p, keep)
+}
+
+// Room is what a feed of name could take now (outputIndex.room).
+func (t *termText) Room(name string) int { return t.x.room(name) }
+
+// FeedWhole takes a copy of the history all or nothing
+// (outputIndex.feedWhole).
+func (t *termText) FeedWhole(name string, p []byte, keep int) bool {
+	if h := t.beforeWhole.Load(); h != nil {
+		(*h)(name)
+	}
+	return t.x.feedWhole(name, p, keep)
+}
+
+// termModel is a session whose model the check reads (session.Local).
+type termModel interface {
+	CaptureTerm(ctx context.Context, resync bool, minEnds, minFolded int, folded func(string) int) (session.TermCapture, bool)
+}
+
+// termModels is every registered local session that feeds the check its
+// terminal's history, read now.
+func (s *Server) termModels() []termModel {
+	var out []termModel
+	s.registry.Each(func(d session.Driver) {
+		if l, ok := d.(*session.Local); ok && l.FeedsTerm() {
+			out = append(out, l)
+		}
+	})
+	return out
+}
+
+const (
+	// judgeNowWait bounds the check that never waits's waits for the
+	// sessions' models, all of them together.
+	judgeNowWait = 5 * time.Millisecond
+	// checkRounds bounds a waiting check's rounds of captures: past them,
+	// a copy still due leaves the verdict pending.
+	checkRounds = 3
+)
+
+// foldedLen is the measure the model's capture walks its history back by:
+// a text's length as the index folds it.
+func foldedLen(s string) int { return len(foldText([]byte(s))) }
+
+// waitNow is the context the check that never waits reads the models
+// within: judgeNowWait in all (a test's, nowWait).
+func (g *outputGuard) waitNow(ctx context.Context) (context.Context, context.CancelFunc) {
+	if g.nowWait != nil {
+		return g.nowWait(ctx)
+	}
+	return context.WithTimeout(ctx, judgeNowWait)
+}
+
+// capture reads every session's model, one at a time, each model's lock let
+// go before the next is taken and none held after: the texts read (each
+// one's history tail and normal screen, and its alternate screen while it
+// is up), whether a session's copy of its history was due (with resync, it
+// was tried in the same hold), and false when a model could not be read
+// before ctx ended. Without resync it stops at the first copy due.
+func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string, due, ok bool) {
+	if g.terms == nil {
+		return nil, false, true
+	}
+	for _, m := range g.terms() {
+		c, got := m.CaptureTerm(ctx, resync, 2, indexMatch, foldedLen)
+		switch {
+		case !got:
+			return nil, false, false
+		case c.Due:
+			if !resync {
+				return nil, true, true
+			}
+			due = true
+		case c.None:
+			// No usable model: the session is read as one that keeps none
+			// (its ring and its screen).
+		default:
+			if len(c.Normal) > 0 {
+				seen = append(seen, c.Normal)
+			}
+			if len(c.Alt) > 0 {
+				seen = append(seen, c.Alt)
+			}
+		}
+	}
+	return seen, due, true
+}
+
+// captured is a waiting check's read of the models, in rounds: each round
+// captures every model (one waiting check's rounds at a time); where a copy
+// was due it is made where there is room and a new round begins; where none
+// was, the index is waited for (whole) and that round's capture is the one
+// the lookup uses, so a capture never borrows a wait made before it. Past
+// checkRounds, or where the index cannot be whole, it answers false.
+func (g *outputGuard) captured(ctx context.Context) ([][]string, bool) {
+	for round := range checkRounds {
+		g.rounds.Lock()
+		seen, due, ok := g.capture(ctx, true)
+		g.rounds.Unlock()
+		if g.afterCapture != nil {
+			g.afterCapture(round, due)
+		}
+		if !ok {
+			return nil, false
+		}
+		if due {
+			continue
+		}
+		g.index.termWaiting.Store(false)
+		if !g.index.whole(ctx) {
+			return nil, false
+		}
+		return seen, true
+	}
+	g.index.termWaiting.Store(true)
+	return nil, false
+}

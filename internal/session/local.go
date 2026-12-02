@@ -109,6 +109,12 @@ type Options struct {
 	// has it: the copied-output check's index of what the server captured
 	// (docs/plans/sync-seams.md, OS-1c). It must not block.
 	OnOutput func(sessionID string, chunk []byte)
+	// OnTermText, with Model, is the copied-output check's index the
+	// session feeds its terminal's history to (termfeed.go), as the live
+	// source term:<id>, and the check then reads the session's model
+	// (CaptureTerm). Every session a server registers with a check sets
+	// it; a host's and a side shell do not.
+	OnTermText TermIndex
 	// OnCaptured is OnOutput for a session in the protocol way
 	// (protocol.go): called (outside the session lock) with every byte its
 	// driver captured (the agent's words, a tool's input and output, a
@@ -710,6 +716,9 @@ type Local struct {
 	hasModel bool
 	vtMu     chan struct{}
 	vt       *xterm.Terminal
+	// feeder feeds the copied-output check the terminal's history
+	// (termfeed.go), under vtMu; nil for a session with no OnTermText.
+	feeder   *termFeeder
 	vtOwed   bool
 	vtOwe    [2]uint16
 	vtBroken atomic.Pointer[xterm.Terminal]
@@ -840,6 +849,12 @@ func NewLocal(info Info, proc Process, opts Options) *Local {
 		s.vtMu = make(chan struct{}, 1)
 		s.vt = s.newModel(info.Cols, info.Rows)
 		s.budgets = [2]*stateBudget{newStateBudget(sessionStateBudget), processStates}
+		if opts.OnTermText != nil {
+			s.feeder = &termFeeder{index: opts.OnTermText, name: "term:" + info.ID}
+			if s.vt != nil {
+				s.feeder.observe(s.vt.HistoryState())
+			}
+		}
 	}
 	if opts.WatchGit && info.Cwd != "" {
 		s.gitSeenStart()

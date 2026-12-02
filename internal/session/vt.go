@@ -121,7 +121,14 @@ func (s *Local) unlockVT() {
 	if s.vtOwed {
 		s.vtOwed = false
 		cols, rows := int(s.vtOwe[0]), int(s.vtOwe[1])
-		s.modelCall("resize", func(vt *xterm.Terminal) { vt.Resize(cols, rows) })
+		s.modelCall("resize", func(vt *xterm.Terminal) {
+			if c, r := vt.Size(); c != cols || r != rows {
+				// The copied-output check's copy of the history follows it
+				// (termfeed.go).
+				s.termResized()
+			}
+			vt.Resize(cols, rows)
+		})
 	}
 	<-s.vtMu
 }
@@ -189,12 +196,6 @@ func panicSite() string {
 	}
 }
 
-// feedTerm is the feeder's place in the pump (leg 4c of issue 1228: the
-// copied-output check's copy of the model's history): after the model has
-// taken a chunk and before the ring and the viewers have it, under vtMu.
-// It does nothing yet.
-func (s *Local) feedTerm([]byte) {}
-
 // renewModelLocked gives a terminal started again its new model (made off
 // the locks), and owes it the session's size where the two differ. The
 // caller holds vtMu and mu.
@@ -204,6 +205,9 @@ func (s *Local) renewModelLocked(vt *xterm.Terminal) {
 	}
 	s.vt = vt
 	s.vtBroken.Store(nil)
+	if s.feeder != nil {
+		s.feeder.renewed()
+	}
 	if vt != nil {
 		if cols, rows := vt.Size(); cols != int(s.info.Cols) || rows != int(s.info.Rows) {
 			s.owesSizeLocked(s.info.Cols, s.info.Rows)

@@ -1374,7 +1374,8 @@ decision, a ticket or a layout leaves the machine.
   its key is taken (Give this project another key).
 - **What never leaves.** Every free-text value is judged when it is written by the
   copied-output check (`internal/api/output_index.go`): text that quotes what this
-  server captured (a session's output, a check's log, a history record) stays on the
+  server captured (a session's output, the history and screens of its terminal that a
+  window opening late is shown, a check's log, a history record) stays on the
   machine, a Dispatch row withheld and a decision's part cut. Terminal output is the
   bytes Conductor captured, as the owner decided on 2026-11-20.
 - **Decisions handed out and answers handed in.** A decision reaches the store as

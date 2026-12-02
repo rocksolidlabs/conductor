@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
@@ -25,21 +26,37 @@ import (
 // person's is. agentTextIsOutput is that reading in one place.
 const agentTextIsOutput = false
 
-// outputGuard judges texts against the index. A nil guard, or one with no
-// index, answers pending: no verdict is clean that the check could not
-// make.
+// outputGuard judges texts against the index and the sessions' models. A
+// nil guard, or one with no index, answers pending: no verdict is clean
+// that the check could not make.
 type outputGuard struct {
 	index *outputIndex
 	// shared, when set, says another live server shares the data folder:
 	// its sessions' output is not in this index, so every text is output.
 	shared func() bool
+	// terms lists the sessions whose terminal's history is fed to the index
+	// (term:<id>): a check reads each one's model first (output_term.go).
+	terms func() []termModel
+	// rounds orders the waiting checks' rounds of captures and copies: one
+	// check's at a time, so a session's model has at most one waiting
+	// check waiting for it.
+	rounds sync.Mutex
+	// nowWait, a test's seam, is the context the check that never waits
+	// waits for the models within (judgeNowWait in all); afterCapture runs
+	// after each round's captures of a waiting check, with whether a copy
+	// was due, no lock held.
+	nowWait      func(ctx context.Context) (context.Context, context.CancelFunc)
+	afterCapture func(round int, due bool)
 }
 
 // alone says no other live server shares the data folder.
 func (g *outputGuard) alone() bool { return g == nil || g.shared == nil || !g.shared() }
 
 // Check is the verdict of one text: clean, output (it quotes captured
-// output by the rule), or pending (the index cannot answer now).
+// output by the rule), or pending (the check cannot answer now). It reads
+// the sessions' models first, then waits for the index to have taken what
+// was fed before that read, and looks the text up against both
+// (captured).
 func (g *outputGuard) Check(ctx context.Context, text string) string {
 	if !g.alone() && text != "" {
 		return verdictOutput
@@ -48,10 +65,14 @@ func (g *outputGuard) Check(ctx context.Context, text string) string {
 		// Below every threshold of the rule: nothing it holds can quote.
 		return verdictClean
 	}
-	if g == nil || g.index == nil || !g.index.whole(ctx) {
+	if g == nil || g.index == nil {
 		return verdictPending
 	}
-	q, err := g.index.quotes(text)
+	seen, ok := g.captured(ctx)
+	if !ok {
+		return verdictPending
+	}
+	q, err := g.index.quotes(text, seen...)
 	switch {
 	case err != nil:
 		return verdictPending
@@ -71,11 +92,14 @@ func (g *outputGuard) Judge(ctx context.Context, text string, agent bool) string
 }
 
 // JudgeNow is Judge in the form the ledger calls inside a transaction,
-// under its lock: it never waits and never reads a kept source. While the
-// index is behind, or a hit could only be confirmed by reading a kept
-// source (a check's log, which the ledger itself holds), the verdict is
-// pending, and the settle loop judges the part again outside the lock.
-func (g *outputGuard) JudgeNow(_ context.Context, text string, agent bool) string {
+// under its lock: it never waits for the index, never reads a kept source,
+// and waits for the sessions' models judgeNowWait in all, making no copy.
+// While a session's model cannot be read in that time or its copy of the
+// history is due, while the index is behind, or when a hit could only be
+// confirmed by reading a kept source (a check's log, which the ledger
+// itself holds), the verdict is pending, and the settle loop judges the
+// part again outside the lock.
+func (g *outputGuard) JudgeNow(ctx context.Context, text string, agent bool) string {
 	if !g.alone() && text != "" {
 		return verdictOutput
 	}
@@ -88,7 +112,15 @@ func (g *outputGuard) JudgeNow(_ context.Context, text string, agent bool) strin
 	if g == nil || g.index == nil || !g.index.wholeNow() {
 		return verdictPending
 	}
-	hit, deferred, err := g.index.quotesIf(text, false)
+	wait, cancel := g.waitNow(ctx)
+	seen, due, ok := g.capture(wait, false)
+	cancel()
+	// The index whole after the read: what the read did not hold was fed
+	// before it, and is taken.
+	if !ok || due || !g.index.wholeNow() {
+		return verdictPending
+	}
+	hit, deferred, err := g.index.quotesIf(text, false, seen)
 	switch {
 	case err != nil, !hit && deferred:
 		return verdictPending
