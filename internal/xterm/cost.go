@@ -256,8 +256,10 @@ func (t *Terminal) ScreenBound() int {
 		}
 	}
 	if t.active == t.alt {
-		for y := 0; y < t.alt.lines.length; y++ {
-			n += lineBound(t, t.alt.lines.get(y))
+		for y := 0; y < t.rows; y++ {
+			if l := t.alt.lines.get(t.alt.ybase + y); l != nil && l != staleLine {
+				n += lineBound(t, l)
+			}
 		}
 	}
 	return n
@@ -282,8 +284,22 @@ func (t *Terminal) SnapshotCost() int {
 	n := terminalBytes + lines*(lineHeaderBytes+8) + 8*(t.normal.lines.maxLength+t.alt.lines.maxLength)
 	n += len(t.normal.tabs) + len(t.alt.tabs) + 4*len(t.parser.oscData)
 	n += len(t.lt.byNum) * 64
-	n += t.screensBytes()
+	n += t.screensBytes() + t.pastEndBytes()
 	n += t.used
+	return n
+}
+
+// pastEndBytes is what a snapshot copies of the rows that show past a
+// list's end: a header and the line it keeps alive.
+func (t *Terminal) pastEndBytes() int {
+	n := 0
+	for _, b := range []*buffer{t.normal, t.alt} {
+		for y := b.lines.length; y < b.ybase+t.rows && y < b.lines.maxLength; y++ {
+			if l := b.lines.get(y); l != nil && l != staleLine {
+				n += lineHeaderBytes + cap(l.data)*4 + l.mapBytes
+			}
+		}
+	}
 	return n
 }
 
@@ -322,5 +338,5 @@ func (s *Snapshot) SnapshotCost() int { return s.t.SnapshotCost() }
 // keeps them alive while the terminal goes on).
 func (s *Snapshot) Held() int {
 	t := s.t
-	return terminalBytes + (t.normal.lines.length+t.alt.lines.length)*(lineHeaderBytes+8) + len(t.lt.byNum)*64 + t.screensBytes() + t.used
+	return terminalBytes + (t.normal.lines.length+t.alt.lines.length)*(lineHeaderBytes+8) + len(t.lt.byNum)*64 + t.screensBytes() + t.pastEndBytes() + t.used
 }

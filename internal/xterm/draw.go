@@ -370,21 +370,45 @@ func (w *writer) pastLast(k int) {
 
 // ---- The normal screen ----
 
+// shown is line i of buffer b as xterm's renderer reads it: the list's slot,
+// past the list's end too (a slot a growth into a full list left the screen
+// reading). A slot with no line, or one whose line the model let go (xterm
+// keeps it in the slot), is drawn as a blank row and named.
+func (w *writer) shown(b *buffer, i int) *line {
+	if l := b.lines.get(i); l != nil && l != staleLine {
+		return l
+	}
+	w.note(noteNoLine)
+	return &line{t: w.t, length: w.t.cols, tail: blankTail}
+}
+
+// listNotes says how buffer b's list stands against what shows: lines kept
+// below the screen or above the alternate one (which a later growth brings
+// into view), or a screen whose last rows read past the list's end.
+func (w *writer) listNotes(b *buffer, kept string) {
+	n, end := b.lines.length, b.ybase+w.t.rows
+	switch {
+	case n > end:
+		w.note(kept)
+	case n < end:
+		w.note(noteShortList)
+	}
+}
+
 func (w *writer) normalBuffer() {
 	t := w.t
 	b := t.normal
-	n := b.lines.length
 	rows := t.rows
-	if n != b.ybase+rows {
-		w.note("lines kept below the screen")
-	}
-	if n < rows {
-		return
-	}
+	// What shows is drawn: the lines up to the screen's last row. Lines kept
+	// below it are left out (a fresh terminal of the same size shows the
+	// same rows; only a growth would bring them into view).
+	n := b.ybase + rows
+	w.drawn = n
+	w.listNotes(b, noteBelow)
 	w.x, w.row, w.fill = 0, 0, 0
 	offset := 0 // the fresh terminal's index of line i is i+offset
 	from := 0
-	first := b.lines.get(0)
+	first := w.shown(b, 0)
 	if first.wrapped {
 		// The first line continues one the buffer let go: a line is drawn
 		// before it for it to continue, which CSI 3 J lets go once it is
@@ -399,14 +423,14 @@ func (w *writer) normalBuffer() {
 	}
 	savedLate := false
 	for i := 0; i < n && !w.full(); i++ {
-		l := b.lines.get(i)
+		l := w.shown(b, i)
 		if offset == 1 && i == rows-1 {
 			offset = 0
 			savedLate = b.savedY < i && !defaultSaved(b)
 		}
 		var next *line
 		if i+1 < n {
-			next = b.lines.get(i + 1)
+			next = w.shown(b, i+1)
 		}
 		wraps := next != nil && next.wrapped
 		w.drawRow(l, from, wraps)
@@ -624,7 +648,7 @@ func (w *writer) save(b *buffer) {
 func (w *writer) savedLate(b *buffer, _ int) {
 	back, row := w.x, w.row
 	w.cup(0, b.savedY)
-	w.saveCursor(b, b.lines.get(b.savedY))
+	w.saveCursor(b, w.shown(b, b.savedY))
 	// Past the last column the cursor came back to the last one: the way
 	// into the next line, or the final cursor, puts it where it goes.
 	w.cup(max(min(back, w.t.cols-1), 0), row)
@@ -662,7 +686,7 @@ func (w *writer) cursorTo(b *buffer, x, y int) bool {
 		w.cup(x, y)
 		return true
 	}
-	l := b.lines.get(b.ybase + y)
+	l := w.shown(b, b.ybase+y)
 	w.cup(0, y)
 	if !w.pendingWrap(l) {
 		w.note("the cursor past the last column over a cell emptied since")
@@ -677,23 +701,31 @@ func (w *writer) cursorTo(b *buffer, x, y int) bool {
 	return true
 }
 
-// altBuffer draws the alternate screen: entered without saving the cursor,
-// its rows drawn by moving to each, a wrapped row reached by autowrap.
+// altBuffer draws the alternate screen as it shows: row r is the list's line
+// at its own base and r, as xterm's renderer reads it, however long the list
+// is (a terminal once taller leaves the list room, and a full-screen program
+// that scrolls fills it with rows above what shows). The screen is entered
+// without saving the cursor, its rows drawn by moving to each, a wrapped row
+// reached by autowrap. A fresh terminal of the same size keeps no rows out of
+// view: what the list keeps there is named (noteAltKept), and only a later
+// growth can show it.
 func (w *writer) altBuffer() {
 	t := w.t
 	a := t.alt
 	rows := t.rows
-	if a.lines.length != rows || a.ybase != 0 {
-		w.note("an alternate screen of another height")
-		return
+	base := a.ybase
+	if base > 0 {
+		w.note(noteAltKept)
 	}
+	w.listNotes(a, noteAltKept)
+	row := func(r int) *line { return w.shown(a, base+r) }
 	// The alternate screen is made in the pen's bg.
 	w.setPen(w.plain(0))
 	w.csi("?47h")
 	w.inAlt = true
 	w.altFill = make([]uint32, rows)
 	for r := 0; r < rows; r++ {
-		l := a.lines.get(r)
+		l := row(r)
 		for c := t.cols; c < l.length; c++ {
 			if l.content(c) != blankContent || l.fg(c) != 0 || l.bg(c) != 0 {
 				w.note("cells the alternate screen keeps past its width")
@@ -701,10 +733,10 @@ func (w *writer) altBuffer() {
 			}
 		}
 	}
-	// shift: the first row continues one the screen let go. The rows but the
+	// shift: the first row continues one above what shows. The rows but the
 	// last are drawn a row lower, the first wrapped from a line drawn above
 	// it; then the screen scrolls up a row and the last row is drawn.
-	shift := a.lines.get(0).wrapped
+	shift := row(0).wrapped
 	if shift && rows < 2 {
 		w.note("a wrapped line on a terminal of one row")
 		shift = false
@@ -719,10 +751,10 @@ func (w *writer) altBuffer() {
 			w.b.WriteByte('x')
 		}
 		w.x = t.cols
-		from, arrived = w.wrapInto(nil, a.lines.get(0)), true
+		from, arrived = w.wrapInto(nil, row(0)), true
 	}
 	for r := 0; r < rows && !w.full(); r++ {
-		l := a.lines.get(r)
+		l := row(r)
 		if shift && r == rows-1 {
 			w.setPen(w.plain(0))
 			w.csi("S")
@@ -732,7 +764,7 @@ func (w *writer) altBuffer() {
 			if l.wrapped {
 				w.cup(0, rows-2)
 				w.x = -1
-				from, arrived = w.wrapInto(a.lines.get(r-1), l), true
+				from, arrived = w.wrapInto(row(r-1), l), true
 			}
 		}
 		if !arrived {
@@ -743,12 +775,12 @@ func (w *writer) altBuffer() {
 		wraps := false
 		var next *line
 		if r+1 < rows && !(shift && r+1 == rows-1) {
-			next = a.lines.get(r + 1)
+			next = row(r + 1)
 			wraps = next.wrapped
 		}
 		w.drawRow(l, from, wraps)
 		if lower == 0 {
-			w.touchMarks(r)
+			w.touchMarks(base + r)
 		}
 		from, arrived = 0, false
 		if wraps {
@@ -756,11 +788,15 @@ func (w *writer) altBuffer() {
 		}
 	}
 	w.regionAndTabs(a)
-	if a.savedY >= rows {
+	// The saved cursor is a line of the list (xterm restores it to that
+	// line's row, the top one for a line above what shows): saved on the row
+	// a restore puts it on.
+	savedRow := max(a.savedY-base, 0)
+	if savedRow >= rows {
 		w.note("a saved cursor below the last line")
 	} else if !defaultSaved(a) || w.altSavedDirty {
-		w.cup(0, a.savedY)
-		w.saveCursor(a, a.lines.get(a.savedY))
+		w.cup(0, savedRow)
+		w.saveCursor(a, row(savedRow))
 	}
 }
 
@@ -775,7 +811,10 @@ func (w *writer) altSavedInactive() {
 		return
 	}
 	if a.savedY >= t.rows {
-		w.note("a saved cursor below the last line")
+		// Saved while the screen's list held rows above what showed: xterm
+		// keeps the row as a line of that list, which leaving the screen
+		// cleared.
+		w.note(noteAltSavedPast)
 		return
 	}
 	w.setPen(w.plain(0))
@@ -825,7 +864,7 @@ func (w *writer) regionAndTabs(b *buffer) {
 	if b.tab(t.cols) {
 		// A stop at the pending wrap: set there, after a row's last
 		// character printed again.
-		l := b.lines.get(b.ybase)
+		l := w.shown(b, b.ybase)
 		w.cup(0, 0)
 		if w.pendingWrap(l) {
 			w.b.WriteString("\x1bH")

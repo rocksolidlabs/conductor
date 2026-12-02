@@ -64,6 +64,7 @@ type writer struct {
 	altSavedDirty bool     // the alternate screen's saved cursor was used
 	origin        bool     // origin mode is on: rows count from the region's top
 	late          bool     // both saved cursors are written: no restore may be used
+	drawn         int      // the normal screen's lines the writer drew (its history and its screen)
 
 	notes []string
 }
@@ -383,11 +384,53 @@ const (
 	noteTabsPast = "tab stops a wider size left past the last column"
 )
 
+// The notes after which what shows is exact (every row of both screens as
+// xterm's renderer reads it, the cursors, the regions, the saved cursors,
+// the tab stops, the active screen, the modes, the pen) and the lists hold
+// otherwise: rows kept out of view, which only a later growth can show.
+const (
+	noteAltKept   = "rows the alternate screen keeps out of view"
+	noteBelow     = "lines kept below the screen"
+	noteShortList = "a screen whose last rows read past its list's end"
+)
+
+// noteAltSavedPast is the alternate screen's saved cursor past its rows
+// while the screen is not up: read only by a restore after the screen is
+// entered again with no save between, not by what shows.
+const noteAltSavedPast = "the alternate screen's saved cursor past its rows, while it is not up"
+
+// noteNoLine is a row that shows a slot holding no line: drawn blank.
+const noteNoLine = "a row of the screen with no line in its slot"
+
 // exactNow says a written state with these notes is exact at the cut;
-// exactAfter, that it stays so whatever follows.
+// exactAfter, that it stays so whatever follows; exactShown, that what
+// shows is exact at the cut (and exactNow or what the lists keep out of
+// view).
 func exactNow(inexact []string) bool {
 	for _, s := range inexact {
 		if s != NoteLinkRuns && s != noteAltRoom && s != noteTabsPast && s != noteLinkMarks {
+			return false
+		}
+	}
+	return true
+}
+
+func exactShown(inexact []string) bool {
+	for _, s := range inexact {
+		if !exactNow([]string{s}) && s != noteAltKept && s != noteBelow && s != noteShortList && s != noteAltSavedPast {
+			return false
+		}
+	}
+	return true
+}
+
+// shownAfter says what shows stays exact through later bytes that resize
+// nothing: the lists' rows out of view come into view only by a growth. (An
+// alternate screen's room is not among them: a cursor saved before it
+// scrolls into the room is restored on another row.)
+func shownAfter(inexact []string) bool {
+	for _, s := range inexact {
+		if s != NoteLinkRuns && s != noteAltKept && s != noteBelow && s != noteShortList && s != noteAltSavedPast {
 			return false
 		}
 	}

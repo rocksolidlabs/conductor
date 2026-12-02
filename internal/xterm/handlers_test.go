@@ -226,6 +226,17 @@ func handlerCorpora() []corpusCase {
 		out = append(out, c)
 	}
 	{
+		// A terminal once taller, a full-screen program that filled the room it left by scrolling, a print with the cursor
+		// high, then a growth: xterm adds rows to the full list without moving its base, and the lines under the cursor move.
+		c := corpusCase{Name: "a growth that moves the lines under the cursor", Cols: 20, Rows: 8, Scrollback: 10}
+		c.Steps = append(c.Steps, resize(20, 4))
+		add(&c, "\x1b[?1049h\x1b[31mone\r\n\x1b[32mtwo\r\n\x1b[33mthree\r\n\x1b[34mfour\n\rfive\n\rsix\n\rseven\n\reight\x1b[2;1H\x1b[35mmark")
+		c.Steps = append(c.Steps, resize(20, 6))
+		cuts(&c, "a mark's character moved from under the cursor")
+		add(&c, "\u0301 after\x1b[?1049l")
+		out = append(out, c)
+	}
+	{
 		// FuzzHistory's finds: the alignment pattern reaching slots past the list's end that a narrowing let go; a repeat of
 		// a character a narrowing left before the cursor other than the one the join holds (a wide one; a lone mark).
 		c := corpusCase{Name: "an alignment pattern and repeats after a narrowing", Cols: 9, Rows: 4, Scrollback: 12}

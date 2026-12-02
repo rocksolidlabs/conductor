@@ -72,8 +72,8 @@ var limits = []limit{
 		shows: printedTwice,
 	},
 	{
-		words: "a character to join that the cursor has left: the mark lands as a late window's print puts it",
-		notes: []string{"a character to join that the cursor has left"},
+		words: "a character to join that the cursor has left, or whose cell has another pen than the pen: the mark lands as a late window's print puts it",
+		notes: []string{"a character to join that the cursor has left", "a character to join with another pen than the pen"},
 		parts: []string{"normal.x", "alt.x", "join"},
 	},
 	{
@@ -94,20 +94,9 @@ var limits = []limit{
 		shows: func(_, _ *Terminal, dw, dl dump) string { return sameCharacters(dw, dl) },
 	},
 	{
-		words: "lines kept below the screen, a wrapped line on a terminal of one row: as the program last drew them",
-		notes: []string{"lines kept below the screen", "a wrapped line on a terminal of one row"},
+		words: "a wrapped line on a terminal of one row: as the program last drew it",
+		notes: []string{"a wrapped line on a terminal of one row"},
 		parts: append([]string{"normal.ybase", "normal.saved"}, screens...),
-	},
-	{
-		words: "an alternate screen of another height: a late window shows the normal screen",
-		notes: []string{"an alternate screen of another height"},
-		parts: []string{"active", "normal.x", "normal.y", "normal.lines", "alt.length", "alt.ybase", "alt.x", "alt.y", "alt.region", "alt.saved", "alt.tabs", "alt.lines"},
-		shows: func(_, _ *Terminal, dw, dl dump) string {
-			if dw.Active != "alternate" || dl.Active != "normal" {
-				return fmt.Sprintf("watching on %s, late on %s", dw.Active, dl.Active)
-			}
-			return ""
-		},
 	},
 	{
 		words: "a write that threw in xterm: the watching window parses nothing more, a late one goes on",
@@ -129,6 +118,10 @@ var unreached = map[string]string{
 	// set: a character to join was printed through the set the terminal has,
 	// and the writer finds the key that gives it.
 	"a character to join under a character set that maps another onto it": "the character set cannot change while a character waits to be joined",
+	// A row past a list's end shows the slot the push that trimmed the full list wrote (xterm's own quirk), which holds a
+	// line. No case of the corpora, the generated ones or the fuzzers' seeds reaches one that holds none, or one whose
+	// line the model let go; one that does is named by a note no limit lists, and fails here until it is stated.
+	noteNoLine: "no case reaches a row of the screen whose slot holds no line",
 }
 
 func TestTheLimitsAsALateWindowShowsThem(t *testing.T) {
@@ -154,18 +147,24 @@ func TestTheLimitsAsALateWindowShowsThem(t *testing.T) {
 				continue // over a bound of the model's: bounds_test.go
 			}
 			res := serializeSafe(w)
-			if exactNow(res.Inexact) {
-				continue
+			if exactShown(res.Inexact) {
+				continue // judged by TestTheWriterOverEveryCase
 			}
 			cols, rows := w.Size()
 			l := New(Options{Cols: cols, Rows: rows, Scrollback: c.Scrollback})
 			l.Write(res.Bytes)
 			dw, dl := dumpTerminal(w), dumpTerminal(l)
+			for _, note := range res.Inexact {
+				if !exactNow([]string{note}) && exactShown([]string{note}) {
+					// A list keeps rows out of view: what shows is judged.
+					dw, dl = shownDump(w), shownDump(l)
+				}
+			}
 			where := c.Name + ", " + k.Why
 			allowed := map[string]bool{}
 			mine := map[int]bool{}
 			for _, note := range res.Inexact {
-				if exactNow([]string{note}) {
+				if exactShown([]string{note}) {
 					continue
 				}
 				i, ok := byNote[note]

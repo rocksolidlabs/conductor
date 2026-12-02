@@ -51,6 +51,14 @@ type cut struct {
 	// if any, only later bytes can show); JudgeEnd: and after the rest.
 	JudgeCut bool `json:"judgeCut"`
 	JudgeEnd bool `json:"judgeEnd"`
+	// JudgeShown: the writer says what shows is exact at the cut, the lists
+	// keeping rows out of view (judged on what shows where JudgeCut is not);
+	// JudgeShownEnd: and after the rest, which resizes nothing.
+	JudgeShown    bool `json:"judgeShown"`
+	JudgeShownEnd bool `json:"judgeShownEnd"`
+	// Redraw is the steps after the cut up to and through the program's next
+	// full redraw (0: none follows): what shows is judged there too.
+	Redraw int `json:"redraw,omitempty"`
 	// Selection is what xterm.js's selection of every line of the active
 	// screen gives, made from HistoryRows (history_test.go).
 	Selection string `json:"selection"`
@@ -181,7 +189,7 @@ func resizeMiddle(scrollback int) corpusCase {
 }
 
 func corpora() []corpusCase {
-	return []corpusCase{promptBox(), edgeWidths(), resizeMiddle(5000), resizeMiddle(200)}
+	return append([]corpusCase{promptBox(), edgeWidths(), resizeMiddle(5000), resizeMiddle(200)}, fullScreenCases()...)
 }
 
 func apply(t *Terminal, s step) {
@@ -223,6 +231,8 @@ func fill(c *corpusCase, withState bool) {
 			c.Cuts[k].Inexact = res.Inexact
 			c.Cuts[k].JudgeCut = exactNow(res.Inexact) && len(m.over) == 0
 			c.Cuts[k].JudgeEnd = exactAfter(res.Inexact) && len(m.over) == 0
+			c.Cuts[k].JudgeShown = exactShown(res.Inexact) && len(m.over) == 0
+			c.Cuts[k].JudgeShownEnd = c.Cuts[k].JudgeShown && shownAfter(res.Inexact) && !restResizes(c.Steps[c.Cuts[k].At:])
 		}
 		c.Cuts[k].Model = dumpTerminal(m)
 		c.Cuts[k].Selection = selectionOf(m)

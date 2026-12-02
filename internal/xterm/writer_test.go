@@ -21,6 +21,10 @@ type writerVerdict struct {
 	inexact []string
 	atCut   string
 	atEnd   string
+	// What shows of the two, at the cut and at the end; resized says the
+	// steps after the cut resize the terminal.
+	shownCut, shownEnd string
+	resized            bool
 }
 
 func judgeWriter(c corpusCase) []writerVerdict {
@@ -40,12 +44,15 @@ func judgeWriter(c corpusCase) []writerVerdict {
 		b := New(Options{Cols: cols, Rows: rows, Scrollback: c.Scrollback})
 		b.Write(res.Bytes)
 		v.atCut = dumpDiff(dumpTerminal(a), dumpTerminal(b))
+		v.shownCut = dumpDiff(shownDump(a), shownDump(b))
+		v.resized = restResizes(c.Steps[k.At:])
 		for _, s := range c.Steps[k.At:] {
 			apply(a, s)
 			apply(b, s)
 		}
 		if len(a.over) == 0 {
 			v.atEnd = dumpDiff(dumpTerminal(a), dumpTerminal(b))
+			v.shownEnd = dumpDiff(shownDump(a), shownDump(b))
 		}
 		out = append(out, v)
 	}
@@ -67,7 +74,9 @@ func allCases(gen int) []corpusCase {
 
 // TestTheWriterOverEveryCase: every cut of every case that the writer says it
 // writes exactly brings a fresh terminal to the model's state, and keeps it so
-// through the rest of the stream.
+// through the rest of the stream; every cut it says it writes exactly but for
+// rows a list keeps out of view brings it to what shows, and keeps that so
+// through the rest where nothing resizes the terminal.
 func TestTheWriterOverEveryCase(t *testing.T) {
 	n := 2000
 	if testing.Short() {
@@ -76,24 +85,39 @@ func TestTheWriterOverEveryCase(t *testing.T) {
 	if v := os.Getenv("XTERM_GEN"); v != "" {
 		fmt.Sscan(v, &n)
 	}
-	judged, inexact := 0, map[string]int{}
+	judged, shown, shownEnds := 0, 0, 0
+	inexact := map[string]int{}
 	var fails []string
 	for _, c := range allCases(n) {
 		for _, v := range judgeWriter(c) {
 			for _, s := range v.inexact {
 				inexact[s]++
 			}
-			if !exactNow(v.inexact) {
+			switch {
+			case exactNow(v.inexact):
+				judged++
+				if v.atCut != "" {
+					fails = append(fails, v.where+": at the cut: "+v.atCut)
+				} else if v.atEnd != "" && exactAfter(v.inexact) {
+					fails = append(fails, v.where+": at the end: "+v.atEnd)
+				}
+			case exactShown(v.inexact):
+				shown++
+				if v.shownCut != "" {
+					fails = append(fails, v.where+": what shows at the cut: "+v.shownCut)
+				}
+			default:
 				continue
 			}
-			judged++
-			if v.atCut != "" {
-				fails = append(fails, v.where+": at the cut: "+v.atCut)
-			} else if v.atEnd != "" && exactAfter(v.inexact) {
-				fails = append(fails, v.where+": at the end: "+v.atEnd)
+			if shownAfter(v.inexact) && !v.resized && !exactAfter(v.inexact) {
+				shownEnds++
+				if v.shownEnd != "" {
+					fails = append(fails, v.where+": what shows at the end: "+v.shownEnd)
+				}
 			}
 		}
 	}
+	t.Logf("judged on what shows: %d cuts, %d ends", shown, shownEnds)
 	var kinds []string
 	for k, n := range inexact {
 		kinds = append(kinds, fmt.Sprintf("%5d %s", n, k))

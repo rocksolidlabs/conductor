@@ -286,14 +286,19 @@ func (w *writer) joinCell(b *buffer, join uint32) {
 	t := w.t
 	wd := int(propWidth(join))
 	c := b.x - wd
-	l := b.lines.get(b.ybase + b.y)
+	l := w.shown(b, b.ybase+b.y)
 	if c < 0 || c >= t.cols || cellKind(l, c) != kContent || l.getWidth(c) != wd {
 		w.note("a character to join that the cursor has left")
 		w.position(b, min(b.x, t.cols-1), b.y)
 		return
 	}
 	if !sameLookLink(cellAttr(l, c), asCell(t.curAttr)) {
+		// Printed again it would take the pen (a growth into a full list
+		// moves the lines under the cursor, xterm's own): the cell is kept
+		// as it shows, and the join let go.
 		w.note("a character to join with another pen than the pen")
+		w.position(b, b.x, b.y)
+		return
 	}
 	s, _, ok := cellText(l, c)
 	if !ok {

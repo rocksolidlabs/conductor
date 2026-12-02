@@ -34,6 +34,11 @@ interface Cut {
   over?: string[]
   judgeCut: boolean
   judgeEnd: boolean
+  /** What shows is exact at the cut (the lists keeping rows out of view), and after the rest, which resizes nothing. */
+  judgeShown: boolean
+  judgeShownEnd: boolean
+  /** The steps after the cut through the program's next full redraw (0 or absent: none follows). */
+  redraw?: number
   selection: string
 }
 interface Case {
@@ -213,6 +218,34 @@ function pageHelpers(): void {
               .join(',')}|${p._collect >>> 0}`,
     }
   }
+  // What shows (dump_test.go's shownDump): each screen's rows as the renderer reads them, the slot at the list's base and the row
+  // (past the list's end too; '-' for a slot with no line), the list's length and base left out, the saved cursor by the row a
+  // restore puts it on (the alternate screen's left out while it is not up).
+  w.shownXterm = (term: Core) => {
+    const d = (w.dumpXterm as (t: Core) => Record<string, Record<string, unknown>>)(term)
+    const core = term._core
+    const bs = core._bufferService.buffers
+    const cols = core._bufferService.cols
+    const rows = core._bufferService.rows
+    for (const [name, b] of [
+      ['normal', bs.normal],
+      ['alt', bs.alt],
+    ] as const) {
+      const o = d[name]!
+      o.length = 0
+      o.ybase = 0
+      const lines: string[] = []
+      if (b.lines.length > 0)
+        for (let r = 0; r < rows; r++) {
+          const l = b.lines.get(b.ybase + r)
+          lines.push(l ? lineKey(core, l, cols) : '-')
+        }
+      o.lines = lines
+      const sa = b.savedCurAttrData
+      o.saved = b === bs.alt && bs.active !== bs.alt ? '' : `${Math.min(b.savedX, cols - 1)},${Math.max(b.savedY - b.ybase, 0)},${attrKey(core, sa.fg, sa.bg & ~HAS_EXT, undefined)},${charsetName(b.savedCharset)}`
+    }
+    return d
+  }
   const T = (w as unknown as { Terminal: new (o: object) => Core }).Terminal
   // Opened, as the app's are: the colours a program sets live only on an opened terminal (its theme service).
   w.makeTerm = (cols: number, rows: number, scrollback: number, unopened?: boolean) => {
@@ -308,6 +341,11 @@ interface Result {
   port: string
   writer: string
   promise: string
+  shown?: string
+  shownRedraw?: string | null
+  shownEnd?: string
+  judgeShown?: boolean
+  judgeShownEnd?: boolean
   inexact: string[]
   stateBytes: number
   writeMs: number
@@ -328,7 +366,7 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
   const results: Result[] = []
   const controls: { case: string; cut: string; diff: string }[] = []
   const goldens: { name: string; cuts: { why: string; dump: unknown }[]; end: unknown }[] = []
-  const judged = { port: 0, writer: 0, promise: 0, selection: 0, notJudged: [] as string[] }
+  const judged = { port: 0, writer: 0, promise: 0, selection: 0, shown: 0, shownRedraw: 0, shownEnd: 0, notJudged: [] as string[] }
   for (const c of cases) {
     // Each case raises the test's timeout by its own bound (AGENTS.md: a long walk's steps each bring their cap).
     testInfo.setTimeout(testInfo.timeout + CASE_MS)
@@ -355,9 +393,16 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
           await w.feed(b, (k.state ?? []).map((s: string) => ({ w: s })))
           const feedMs = performance.now() - t0
           const bAtCut = w.dumpXterm(b)
-          await w.feed(a, steps.slice(k.at))
-          await w.feed(b, steps.slice(k.at))
+          const shownCut = { a: w.shownXterm(a), b: w.shownXterm(b) }
+          // Through the program's next full redraw, then the rest.
+          const redraw = k.redraw ?? 0
+          await w.feed(a, steps.slice(k.at, k.at + redraw))
+          await w.feed(b, steps.slice(k.at, k.at + redraw))
+          const shownRedraw = redraw ? { a: w.shownXterm(a), b: w.shownXterm(b) } : null
+          await w.feed(a, steps.slice(k.at + redraw))
+          await w.feed(b, steps.slice(k.at + redraw))
           const end = { a: w.dumpXterm(a), b: w.dumpXterm(b) }
+          const shownEnd = { a: w.shownXterm(a), b: w.shownXterm(b) }
           let control: unknown = null
           if (k.raw) {
             const r = w.makeTerm(c.cols, c.rows, c.scrollback, c.unopened)
@@ -371,9 +416,9 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
           }
           w.disposeTerm(a)
           w.disposeTerm(b)
-          return { atCut, bAtCut, end, feedMs, control, selection }
+          return { atCut, bAtCut, end, feedMs, control, selection, shownCut, shownRedraw, shownEnd }
         },
-        { c: { cols: c.cols, rows: c.rows, scrollback: c.scrollback, unopened: c.unopened }, k: { at: k.at, state: k.state ?? [], raw: k === c.cuts[c.cuts.length - 2] ? rawReplay(c.steps, k.at) : '' } },
+        { c: { cols: c.cols, rows: c.rows, scrollback: c.scrollback, unopened: c.unopened }, k: { at: k.at, state: k.state ?? [], redraw: k.redraw ?? 0, raw: k === c.cuts[c.cuts.length - 2] ? rawReplay(c.steps, k.at) : '' } },
       )
       if (r.control) controls.push({ case: c.name, cut: k.why, diff: firstDiff(r.end.a, r.control) })
       if (r.selection !== null && !k.over?.length) {
@@ -388,6 +433,11 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
         port: firstDiff(k.model, r.atCut),
         writer: firstDiff(r.atCut, r.bAtCut),
         promise: firstDiff(r.end.a, r.end.b),
+        shown: firstDiff(r.shownCut.a, r.shownCut.b),
+        shownRedraw: r.shownRedraw ? firstDiff(r.shownRedraw.a, r.shownRedraw.b) : null,
+        shownEnd: firstDiff(r.shownEnd.a, r.shownEnd.b),
+        judgeShown: k.judgeShown,
+        judgeShownEnd: k.judgeShownEnd,
         inexact: k.inexact ?? [],
         stateBytes: k.bytes,
         writeMs: k.nanos / 1e6,
@@ -418,13 +468,27 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
     if (r.judgeCut) {
       judged.writer++
       expect.soft(r.writer, `${r.case}, ${r.cut}: the written state against xterm.js at the cut`).toBe('')
+    } else if (r.judgeShown) {
+      // A list keeps rows out of view (only a later growth can show them): what shows is judged.
+      judged.shown++
+      expect.soft(r.shown, `${r.case}, ${r.cut}: what shows of the written state against xterm.js at the cut`).toBe('')
     } else judged.notJudged.push(`${r.case}, ${r.cut}: ${r.inexact.join('; ')}`)
+    if (r.judgeShown && r.shownRedraw !== null && r.shownRedraw !== undefined) {
+      judged.shownRedraw++
+      expect.soft(r.shownRedraw, `${r.case}, ${r.cut}: what shows of a late window against a watching one after the program's next full redraw`).toBe('')
+    }
     if (r.judgeEnd) {
       judged.promise++
       expect.soft(r.promise, `${r.case}, ${r.cut}: a late window against a watching one at the end`).toBe('')
+    } else if (r.judgeShownEnd) {
+      judged.shownEnd++
+      expect.soft(r.shownEnd, `${r.case}, ${r.cut}: what shows of a late window against a watching one at the end`).toBe('')
     }
   }
   writeFileSync(testInfo.outputPath('results.json'), JSON.stringify({ judged, results, controls }, null, 2))
+  // The everyday full-screen sequences reach the cuts judged on what shows, and their program's redraws.
+  expect(judged.shown, 'cuts judged on what shows').toBeGreaterThan(0)
+  expect(judged.shownRedraw, 'redraws judged on what shows').toBeGreaterThan(0)
   if (goldenOut) writeFileSync(goldenOut, JSON.stringify({ cases: goldens }))
   for (const c of controls) expect.soft(c.diff, `${c.case}, ${c.cut}: today's raw replay differs from a watching window (the control)`).not.toBe('')
 })
@@ -542,11 +606,12 @@ test("the page's begin brings a used terminal to a fresh one's state for a writt
         // program did.
         // Synchronized output ends by itself after a second (the renderer's own bound): when is not the state.
         const strict = (d: string[]) => d.filter((p) => p !== 'modes.blinkOption' && p !== 'modes.sync')
-        if (k.judgeCut) {
+        // Both are late windows fed the same state: they are judged whole wherever the state is judged at all.
+        if (k.judgeCut || k.judgeShown) {
           judged++
           const d = strict(allDiffs(r.atCut.fresh, r.atCut.used))
           if (d.length) failures.push(`${where}: at the cut: ${d.join(', ')}`)
-          if (k.judgeEnd) {
+          if (k.judgeEnd || k.judgeShownEnd) {
             ends++
             const e = strict(allDiffs(r.atEnd.fresh, r.atEnd.used))
             if (e.length) failures.push(`${where}: at the end: ${e.join(', ')}`)

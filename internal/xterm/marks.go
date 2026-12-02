@@ -89,7 +89,7 @@ func (w *writer) checkMarks() {
 	if ix == nil {
 		ix = t.indexMarks()
 	}
-	n := t.normal.lines.length
+	n := w.drawn
 	for num, e := range t.lt.byNum {
 		if e.key == "" && w.opened[num] == 0 && w.marks[num] == nil && w.altMarks[num] == nil {
 			continue
@@ -114,11 +114,17 @@ func (w *writer) checkMarks() {
 			return
 		}
 		if t.active == t.alt {
+			// The model's marks by row of what shows: a mark on a row kept
+			// out of view is one the fresh terminal cannot make.
+			model = model[:0]
+			for _, y := range ix.alt[num] {
+				model = append(model, y-t.alt.ybase)
+			}
 			fresh = fresh[:0]
 			for r := range w.altMarks[num] {
 				fresh = append(fresh, r)
 			}
-			if !sameLines(ix.alt[num], fresh) {
+			if !sameLines(model, fresh) {
 				w.note(noteLinkMarks)
 				return
 			}

@@ -207,3 +207,55 @@ func dumpTerminal(t *Terminal) dump {
 	}
 	return d
 }
+
+// shownDump is what shows of a terminal: its dump with each screen's list
+// replaced by the rows xterm's renderer reads (row r is the slot at the
+// list's base and r, past the list's end too; "-" where the slot holds no
+// line), the list's length and base left out. The browser's spec makes the
+// same from xterm.js (shownXterm). A written state whose notes are only of
+// rows a list keeps out of view is judged on this.
+func shownDump(t *Terminal) dump {
+	d := dumpTerminal(t)
+	for _, s := range []struct {
+		b *buffer
+		d *bufDump
+	}{{t.normal, &d.Normal}, {t.alt, &d.Alt}} {
+		s.d.Length, s.d.Ybase = 0, 0
+		s.d.Lines = shownRows(t, s.b)
+		// The saved cursor by the row a restore puts it on; the alternate
+		// screen's while it is not up is read by no restore that what
+		// shows leads to (entering it saves the normal screen's cursor).
+		b := s.b
+		s.d.Saved = fmt.Sprintf("%d,%d,%s,%s", min(b.savedX, t.cols-1), max(b.savedY-b.ybase, 0), attrKey(b.savedAttr.fg, b.savedAttr.bg&^bgHasExtended, extAttrs{}, nil), charsetName(b.savedCharset))
+		if b == t.alt && t.active != t.alt {
+			s.d.Saved = ""
+		}
+	}
+	return d
+}
+
+func shownRows(t *Terminal, b *buffer) []string {
+	if b.lines.length == 0 {
+		// A screen not up holds no list (the alternate one): nothing shows.
+		return []string{}
+	}
+	rows := make([]string, 0, t.rows)
+	for r := 0; r < t.rows; r++ {
+		if l := b.lines.get(b.ybase + r); l != nil && l != staleLine {
+			rows = append(rows, lineKey(l, t.cols, t))
+		} else {
+			rows = append(rows, "-")
+		}
+	}
+	return rows
+}
+
+// restResizes says the steps after a cut resize the terminal.
+func restResizes(steps []step) bool {
+	for _, s := range steps {
+		if s.Resize != nil {
+			return true
+		}
+	}
+	return false
+}

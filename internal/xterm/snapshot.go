@@ -80,6 +80,17 @@ func (b *buffer) snapshot(t *Terminal) *buffer {
 		headers[i].t = t
 		nb.lines.arr[i] = &headers[i]
 	}
+	// The rows that show past the list's end (xterm's own, after a growth
+	// into a full list) read the slot the live list has there: the same line
+	// where the slot is one the list holds, and copied where it is not.
+	for i := n; i < b.ybase+t.rows && i < nb.lines.maxLength; i++ {
+		if l := b.lines.get(i); l != nil && l != staleLine {
+			l.shared = true
+			h := *l
+			h.t = t
+			nb.lines.arr[i] = &h
+		}
+	}
 	return &nb
 }
 
