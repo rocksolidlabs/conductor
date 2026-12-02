@@ -66,6 +66,7 @@ func (t *Terminal) chargeNoEvict(n int) bool {
 func (t *Terminal) recount() {
 	n := t.lt.bytes + t.lt.markers*markerBytes + len(t.title) + len(t.iconName)
 	for _, b := range []*buffer{t.normal, t.alt} {
+		t.spend(b.lines.length * costSlot)
 		for i := 0; i < b.lines.length; i++ {
 			if l := b.lines.get(i); l != nil {
 				n += l.mapBytes + l.acct

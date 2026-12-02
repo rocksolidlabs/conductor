@@ -34,8 +34,10 @@
 //     MaxStateBytes). Snapshot.Held is what one holds.
 //   - HistoryState, HistoryRows, Capture: the history's rows as xterm.js's
 //     selection gives their text (history.go), for the copied-output check.
-//   - Usable: false once the budget dropped something on the screen, until
-//     the terminal is made anew.
+//   - Usable: false once the budget dropped something on the screen, or one
+//     call passed WorkBound units of work (work.go), until the terminal is
+//     made anew; WhyUnusable says which. A model that gave up lets go of what
+//     it held, takes no more bytes and writes no state.
 //
 // A Terminal is not safe for concurrent use: one lock (the caller's) guards
 // every call on it; a Snapshot is written with no lock held. The model
@@ -131,5 +133,8 @@
 // each kind does at it); 32 code points a cell; 8 KiB a string an OSC
 // carries; 65,536 links, 4 MiB of their text, 262,144 markers; a repeat
 // whose copies xterm would make into one array of a gigabyte or more (it
-// throws or hangs the page).
+// throws or hangs the page). And one more that ends the model: the work of
+// one call (Write, Resize, Capture, HistoryRows) is counted where it is
+// done, and past WorkBound units (about 400 ms of work; the worst chunk and
+// resize the gates measure cost under half of it) the model gives up.
 package xterm

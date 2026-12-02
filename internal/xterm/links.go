@@ -144,9 +144,11 @@ func (t *Terminal) addLineToLink(num uint32, y int) {
 		last := e.markers[n-1].line()
 		marked = last == y
 		if last > y {
+			t.spend(n * costMarker)
 			marked = slices.ContainsFunc(e.markers, func(m *marker) bool { return m.line() == y })
 		}
 	} else {
+		t.spend(len(e.markers) * costMarker)
 		marked = slices.ContainsFunc(e.markers, func(m *marker) bool { return m.line() == y })
 	}
 	if marked {
@@ -178,6 +180,7 @@ func (b *buffer) addMarker(y int, e *linkEntry) {
 	}
 	m := &marker{pos: y + b.shift, buf: b, entry: e}
 	i := sort.Search(len(b.markers), func(i int) bool { return b.markers[i].pos > m.pos })
+	b.t.spend(costLine + (len(b.markers)-i)*costMarker)
 	b.markers = slices.Insert(b.markers, i, m)
 	if n := len(e.markers); n == 0 {
 		e.sorted = true
@@ -202,6 +205,7 @@ func (b *buffer) disposeRange(i, j int) {
 		return
 	}
 	lt := &b.t.lt
+	b.t.spend(len(b.markers) * costMarker)
 	var touched []*linkEntry
 	for _, m := range b.markers[i:j] {
 		m.buf = nil
@@ -217,6 +221,7 @@ func (b *buffer) disposeRange(i, j int) {
 	lt.epoch++
 	b.t.refund((j - i) * markerBytes)
 	for _, e := range touched {
+		b.t.spend(len(e.markers) * costMarker)
 		e.markers = slices.DeleteFunc(e.markers, func(m *marker) bool { return m.dead })
 		e.dead = 0
 		if len(e.markers) == 0 && e.hold == 0 {
@@ -256,6 +261,7 @@ func (b *buffer) inserted(index, amount int) {
 		return
 	}
 	b.t.lt.epoch++
+	b.t.spend(len(b.markers) * costMarker)
 	for _, m := range b.markers[b.firstAtOrAfter(index):] {
 		m.pos += amount
 	}
@@ -268,6 +274,7 @@ func (b *buffer) deleted(index, amount int) {
 	}
 	b.t.lt.epoch++
 	i, j := b.firstAtOrAfter(index), b.firstAtOrAfter(index+amount)
+	b.t.spend(len(b.markers) * costMarker)
 	b.disposeRange(i, j)
 	for _, m := range b.markers[i:] {
 		m.pos -= amount
@@ -289,6 +296,7 @@ func (b *buffer) clearAllMarkers() { b.disposeRange(0, len(b.markers)) }
 // buffer is dropped; its markers keep the lines they had and are never let
 // go, so their entries live on.
 func (b *buffer) orphanMarkers() {
+	b.t.spend(len(b.markers) * costMarker)
 	for _, m := range b.markers {
 		m.frozen = m.line()
 		m.buf = nil

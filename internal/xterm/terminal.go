@@ -139,6 +139,12 @@ type Terminal struct {
 	histTop     uint64
 	histChanged uint64
 	gaveUp      bool
+	why         string // why it gave up ("": the budget)
+	released    bool   // what it held is let go (work.go)
+
+	// The current call's work and its limit (work.go); workBound, when set,
+	// is a test's own bound in place of WorkBound.
+	work, workLimit, workBound int
 
 	used      int  // the budget spent
 	dirty     bool // lines were let go without their charge given back: count again
@@ -209,24 +215,33 @@ type fault struct{}
 
 func (t *Terminal) fault() { panic(fault{}) }
 
-// Write feeds the terminal what the program wrote.
+// Write feeds the terminal what the program wrote. A model that gave up
+// takes nothing.
 func (t *Terminal) Write(p []byte) {
-	if t.wedged {
+	if t.wedged || !t.begin() {
 		return
 	}
 	defer func() {
-		if r := recover(); r != nil {
-			if _, ok := r.(fault); !ok {
-				panic(r)
-			}
+		r := recover()
+		if _, ok := r.(fault); ok {
 			t.wedged = true
 			t.historyChanged()
+			r = nil
 		}
-		t.normal.settle()
+		if r == nil && !t.gaveUp {
+			t.workLimit = 0
+			t.normal.settle()
+			return
+		}
+		t.end(r, "a write")
+		if t.gaveUp {
+			t.giveUp("")
+		}
 	}()
 	for len(p) > 0 {
 		n := min(len(p), maxParseBuffer)
 		t.runes = t.decoder.decode(p[:n], t.runes[:0])
+		t.spend(len(t.runes) * costRune)
 		t.parse(t.runes)
 		p = p[n:]
 	}
@@ -240,9 +255,28 @@ func (t *Terminal) Resize(cols, rows int) {
 		return
 	}
 	cols, rows = max(cols, minCols), max(rows, minRows)
+	if t.gaveUp {
+		// An empty terminal of the new size: nothing to keep.
+		t.cols, t.rows = cols, rows
+		t.resetBuffers()
+		return
+	}
+	t.begin()
 	t.historyChanged()
 	t.holdEvict = true
-	defer func() { t.holdEvict = false; t.normal.settle() }()
+	defer func() {
+		t.holdEvict = false
+		r := recover()
+		if r == nil && !t.gaveUp {
+			t.workLimit = 0
+			t.normal.settle()
+			return
+		}
+		t.end(r, "a resize")
+		if t.gaveUp {
+			t.giveUp("")
+		}
+	}()
 	t.cols, t.rows = cols, rows
 	t.normal.resize(cols, rows)
 	t.alt.resize(cols, rows)

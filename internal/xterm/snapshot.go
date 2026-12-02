@@ -108,6 +108,9 @@ func (s *Snapshot) Serialize(maxBytes, maxLines int) SerializeResult {
 	}
 	maxLines = max(maxLines, 0)
 	t := s.t
+	if t.gaveUp {
+		return SerializeResult{Outcome: None, Inexact: []string{"the model gave up: " + t.WhyUnusable()}}
+	}
 	keep := min(t.normal.ybase, maxLines)
 	// The bounds plan it: the whole in one write where they say it fits.
 	// They are taken newest first, only as far as they are needed.

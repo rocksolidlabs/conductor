@@ -104,6 +104,7 @@ func (b *buffer) scroll(erase attr, wrapped bool) {
 			if top+1 < 0 || top+1 >= b.lines.length {
 				t.fault()
 			}
+			t.spend(height*costSlot + costLine)
 			for i := 0; i < height-1; i++ {
 				b.lines.arr[b.lines.idx(top+i)] = b.lines.arr[b.lines.idx(top+1+i)]
 			}
@@ -178,6 +179,7 @@ func (b *buffer) rotateDown(start, end, n int, fill attr) {
 		return
 	}
 	n = min(n, end-start)
+	b.t.spend((end - start + n) * costSlot)
 	dropped := make([]*line, n)
 	for i := 0; i < n; i++ {
 		dropped[i] = c.get(end - n + i)
@@ -204,6 +206,7 @@ func (b *buffer) rotateUp(start, last, n int, fill attr) {
 		return
 	}
 	n = min(n, last-start+1)
+	b.t.spend((last - start + 1 + n) * costSlot)
 	dropped := make([]*line, n)
 	for i := 0; i < n; i++ {
 		dropped[i] = c.get(start + i)
@@ -231,6 +234,7 @@ func (b *buffer) resize(newCols, newRows int) {
 	}
 	if b.lines.length > 0 {
 		if b.cols < newCols {
+			t.spend(b.lines.length * costLine)
 			for i := 0; i < b.lines.length; i++ {
 				b.lines.get(i).resize(newCols, null)
 			}
@@ -338,6 +342,7 @@ type insertion struct {
 }
 
 func (b *buffer) reflowSmaller(newCols, newRows int) {
+	b.t.spend(b.lines.length * costLine)
 	null := nullCellWith(attr{})
 	var toInsert []insertion
 	countToInsert := 0
@@ -494,6 +499,7 @@ func (b *buffer) setupTabStops(i int) {
 		b.tabs = b.tabs[:0]
 		i = 0
 	}
+	b.t.spend((1 + b.cols/tabStopWidth) * costTab)
 	for ; i < b.cols; i += tabStopWidth {
 		b.setTab(i, true)
 	}
@@ -502,6 +508,7 @@ func (b *buffer) setupTabStops(i int) {
 func (b *buffer) prevStop(x int) int {
 	for {
 		x--
+		b.t.spend(costTab)
 		if b.tab(x) || x <= 0 {
 			break
 		}
@@ -515,6 +522,7 @@ func (b *buffer) prevStop(x int) int {
 func (b *buffer) nextStop(x int) int {
 	for {
 		x++
+		b.t.spend(costTab)
 		if b.tab(x) || x >= b.cols {
 			break
 		}
@@ -528,6 +536,7 @@ func (b *buffer) nextStop(x int) int {
 // Ported from xterm.js 6.0.0 src/common/buffer/BufferReflow.ts.
 
 func reflowLargerGetLinesToRemove(lines *circular, oldCols, newCols, absY int, null cell) []int {
+	lines.b.t.spend(lines.length * costLine)
 	var toRemove []int
 	for y := 0; y < lines.length-1; y++ {
 		i := y + 1
@@ -620,6 +629,7 @@ func (b *buffer) reflowLargerCreateNewLayout(toRemove []int) ([]int, int) {
 }
 
 func reflowLargerApplyNewLayout(lines *circular, layout []int) {
+	lines.b.t.spend(len(layout) * costSlot)
 	nl := make([]*line, len(layout))
 	for i, k := range layout {
 		nl[i] = lines.get(k)

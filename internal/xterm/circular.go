@@ -27,6 +27,7 @@ func (c *circular) setMaxLength(n int) {
 	if c.maxLength == n {
 		return
 	}
+	c.b.t.spend((n + c.length) * costSlot)
 	arr := make([]*line, n)
 	for i := 0; i < min(n, c.length); i++ {
 		arr[i] = c.arr[c.idx(i)]
@@ -36,6 +37,7 @@ func (c *circular) setMaxLength(n int) {
 }
 
 func (c *circular) setLength(n int) {
+	c.b.t.spend((1 + max(n-c.length, c.length-n)) * costSlot)
 	if n > c.length {
 		for i := c.length; i < n; i++ {
 			c.arr[i%c.maxLength] = nil
@@ -71,6 +73,7 @@ func (c *circular) set(i int, l *line) {
 }
 
 func (c *circular) push(l *line) {
+	c.b.t.spend(costSlot)
 	c.arr[c.idx(c.length)] = l
 	if c.length == c.maxLength {
 		c.start = (c.start + 1) % c.maxLength
@@ -84,6 +87,7 @@ func (c *circular) push(l *line) {
 // recycle is CircularList.recycle: the oldest line, for the caller to make
 // the newest (its charge is the caller's to give back).
 func (c *circular) recycle() *line {
+	c.b.t.spend(costSlot)
 	c.start = (c.start + 1) % c.maxLength
 	c.b.trimmed(1)
 	return c.arr[c.idx(c.length-1)]
@@ -108,6 +112,7 @@ func (c *circular) pop() *line {
 }
 
 func (c *circular) splice(start, deleteCount int, items ...*line) {
+	c.b.t.spend((1 + max(c.length-start, 0) + len(items)) * costSlot)
 	c.b.t.dirty = true
 	if deleteCount != 0 {
 		for i := start; i < c.length-deleteCount; i++ {
@@ -139,6 +144,7 @@ func (c *circular) trimStart(n int) {
 	if n > c.length {
 		n = c.length
 	}
+	c.b.t.spend((1 + max(n, 0)) * costSlot)
 	for i := 0; i < n; i++ {
 		c.stale(i)
 	}
@@ -158,6 +164,7 @@ func (c *circular) shiftElements(start, count, offset int) {
 		c.b.t.fault()
 	}
 	c.b.t.dirty = true
+	c.b.t.spend((count + max(offset, -offset)) * costSlot)
 	if offset > 0 {
 		for i := count - 1; i >= 0; i-- {
 			c.set(start+i+offset, c.get(start+i))

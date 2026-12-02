@@ -32,6 +32,10 @@ func (t *Terminal) held() int {
 // HistoryRows calls fn for each held row in [from, to), with its text and
 // whether the next row (the screen's first after the last) continues it.
 func (t *Terminal) HistoryRows(from, to uint64, fn func(text string, continued bool)) {
+	if !t.begin() {
+		return
+	}
+	defer func() { t.end(recover(), "a read of the history") }()
 	b := t.normal
 	top, count := t.histTop, uint64(t.held())
 	from, to = max(from, top), min(to, top+count)
@@ -49,7 +53,21 @@ func (t *Terminal) HistoryRows(from, to uint64, fn func(text string, continued b
 // need walked for their ends alone (of a longer line, only the end needed),
 // then the normal screen, continuous with it; alt, the alternate screen while
 // it is up. Both as lines, a row that continues the one before joined to it.
+//
+// A model that gave up, or that gives up in the read (its bound of work),
+// answers nothing.
 func (t *Terminal) Capture(minEnds, minFolded int, folded func(string) int) (normal, alt []string) {
+	if !t.begin() {
+		return nil, nil
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			normal, alt = nil, nil
+			t.end(r, "a read of the history")
+			return
+		}
+		t.end(nil, "")
+	}()
 	b := t.normal
 	var sb strings.Builder
 	// The tail, walked back: rows of the line being collected, newest first.
@@ -57,6 +75,7 @@ func (t *Terminal) Capture(minEnds, minFolded int, folded func(string) int) (nor
 	var tail []string // lines, newest first
 	ends, bytes := 0, 0
 	for i := t.held() - 1; i >= 0; i-- {
+		t.spend(costSlot)
 		l := b.lines.get(i)
 		text := ""
 		if bytes < minFolded {
@@ -135,6 +154,7 @@ func rowText(l *line, sb *strings.Builder) string {
 
 func appendRowText(sb *strings.Builder, l *line) {
 	end := min(l.length, l.getTrimmedLength())
+	l.t.spend(costLine + end)
 	stored := min(len(l.data)/cellSize, end)
 	c := 0
 	for c < stored {
@@ -142,6 +162,7 @@ func appendRowText(sb *strings.Builder, l *line) {
 		switch {
 		case ct&contentIsCombined != 0:
 			s, ok := l.combined[c]
+			l.t.spend(len(s) * costRune)
 			if !ok {
 				// undefined, as JavaScript adds it to a string.
 				s = "undefined"

@@ -74,6 +74,7 @@ func (l *line) own() {
 		return
 	}
 	l.shared = false
+	l.t.spend(costLine + l.length/4 + (len(l.combined)+len(l.ext))*costEntry)
 	d := make([]uint32, len(l.data), l.length*cellSize)
 	copy(d, l.data)
 	l.data = d
@@ -185,6 +186,7 @@ func (l *line) setCombined(i int, s string) {
 
 // clearMaps empties the maps (a fill), giving their charge back.
 func (l *line) clearMaps() {
+	l.t.spend((len(l.combined) + len(l.ext)) * costEntry)
 	if l.shared {
 		l.combined, l.ext = nil, nil
 	} else {
@@ -242,6 +244,7 @@ func (l *line) grow(n int) {
 	if need <= old {
 		return
 	}
+	l.t.spend((need - old) / cellSize)
 	if cap(l.data) < need {
 		d := make([]uint32, old, l.length*cellSize)
 		copy(d, l.data)
@@ -256,6 +259,7 @@ func (l *line) grow(n int) {
 // stored is the number of cells up to the last one that is not the tail.
 func (l *line) stored() int {
 	n := len(l.data) / cellSize
+	l.t.spend(n / 2)
 	for n > 0 && l.data[(n-1)*cellSize] == l.tail[0] && l.data[(n-1)*cellSize+1] == l.tail[1] && l.data[(n-1)*cellSize+2] == l.tail[2] {
 		n--
 	}
@@ -275,6 +279,7 @@ func (l *line) compactInto(spare []uint32) []uint32 {
 		return spare[:0]
 	}
 	n := l.stored() * cellSize
+	l.t.spend(costLine + n/cellSize/4)
 	full := l.data
 	switch {
 	case n == 0:
@@ -355,6 +360,7 @@ func (l *line) setCellFromCodepoint(i int, cp uint32, width int, a attr) {
 func cellAttrOf(c cell) attr { return attr{fg: c.fg, bg: c.bg, ext: c.ext} }
 
 func (l *line) insertCells(pos, n int, fill cell) {
+	l.t.spend(costLine + l.length/4)
 	pos %= l.length
 	if pos != 0 && l.getWidth(pos-1) == 2 {
 		l.setCellFromCodepoint(pos-1, 0, 1, cellAttrOf(fill))
@@ -384,6 +390,7 @@ func (l *line) insertCells(pos, n int, fill cell) {
 }
 
 func (l *line) deleteCells(pos, n int, fill cell) {
+	l.t.spend(costLine + l.length/4)
 	pos %= l.length
 	if n < l.length-pos {
 		if l.plainRange(pos+n, l.length) {
@@ -417,6 +424,7 @@ func (l *line) plainRange(from, to int) bool {
 	if !l.flagged {
 		return true
 	}
+	l.t.spend(to - from)
 	for i := max(from, 0); i < to; i++ {
 		c, _, bg := l.words(i)
 		if c&contentIsCombined != 0 || bg&bgHasExtended != 0 {
@@ -436,6 +444,7 @@ func (l *line) fillFrom(from int, fill cell) {
 	if from >= l.length {
 		return
 	}
+	l.t.spend(costLine + max(len(l.data)/cellSize-from, 0))
 	if !plainFill(fill) {
 		for i := from; i < l.length; i++ {
 			l.setCell(i, fill)
@@ -464,6 +473,7 @@ func (l *line) fillFrom(from int, fill cell) {
 }
 
 func (l *line) replaceCells(start, end int, fill cell, respectProtect bool) {
+	l.t.spend(costLine + 2*max(min(end, l.length)-start, 0))
 	fa := cellAttrOf(fill)
 	if respectProtect {
 		if start != 0 && l.getWidth(start-1) == 2 && !l.isProtected(start-1) {
@@ -520,6 +530,7 @@ func (l *line) resize(cols int, fill cell) {
 	}
 	if len(l.combined) > 0 || len(l.ext) > 0 {
 		l.own()
+		l.t.spend((len(l.combined) + len(l.ext)) * costEntry)
 		freed := 0
 		for k, s := range l.combined {
 			if k >= cols {
@@ -545,6 +556,7 @@ func (l *line) fill(c cell, respectProtect bool) {
 		if l.selValid && l.selFill == words && plainFill(c) {
 			return
 		}
+		l.t.spend(costLine + 2*l.length)
 		for i := 0; i < l.length; i++ {
 			if !l.isProtected(i) {
 				l.setCell(i, c)
@@ -572,6 +584,7 @@ func (l *line) fillWith(c cell, _ bool) {
 // fills whole: what print would write over every cell). The line's own map
 // entries stay where o has none, as print leaves them.
 func (l *line) shareFrom(o *line) {
+	l.t.spend(costLine + (len(o.combined)+len(o.ext)+len(l.combined)+len(l.ext))*costEntry)
 	l.selValid = false
 	if l.length != o.length {
 		// A line longer than the screen (the alternate screen's, after a
@@ -628,6 +641,7 @@ func (l *line) getTrimmedLength() int {
 	if len(l.data)/cellSize < l.length && l.tail[0]&contentHasContent != 0 {
 		return l.length - 1 + int(l.tail[0]>>contentWidthShift)
 	}
+	l.t.spend(min(len(l.data)/cellSize, l.length) / 2)
 	for i := min(len(l.data)/cellSize, l.length) - 1; i >= 0; i-- {
 		if c := l.data[i*cellSize]; c&contentHasContent != 0 {
 			return i + int(c>>contentWidthShift)
@@ -637,6 +651,7 @@ func (l *line) getTrimmedLength() int {
 }
 
 func (l *line) copyCellsFrom(src *line, srcCol, destCol, length int, reverse bool) {
+	l.t.spend(costLine + 2*max(length, 0) + len(src.combined)*costEntry)
 	copyOne := func(c int) {
 		// A cell past the source's end reads as JS's undefined, which a
 		// typed array stores as 0 (a re-wrap can ask for one: a wide

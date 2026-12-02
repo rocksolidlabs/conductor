@@ -44,6 +44,7 @@ func (t *Terminal) eraseAttrData() attr {
 }
 
 func (t *Terminal) print(data []rune, start, end int) {
+	t.spend((end - start) * costRune)
 	b := t.active
 	cs := t.charset
 	cols := t.cols
@@ -451,6 +452,7 @@ func (t *Terminal) eachRegionLine(fn func(l *line)) {
 	if b.y > b.scrollBottom || b.y < b.scrollTop {
 		return
 	}
+	t.spend((b.scrollBottom - b.scrollTop + 1) * costSlot)
 	for y := b.scrollTop; y <= b.scrollBottom; y++ {
 		l := b.lines.get(b.ybase + y)
 		fn(l)
@@ -661,6 +663,7 @@ func (t *Terminal) repeatRows(tpl *line, k, perRow, rowRunes int) {
 		mark(b.ybase + b.y)
 		top, bottom := b.ybase+b.scrollTop, b.ybase+b.scrollBottom
 		s := min(k, bottom-top+1)
+		t.spend((bottom - top + 1 + s) * costSlot)
 		dropped := make([]*line, s)
 		for i := range dropped {
 			dropped[i] = b.lines.get(top + i)
@@ -700,6 +703,7 @@ func (t *Terminal) repeatIntoHistory(tpl *line, k, perRow int, mark func(int)) {
 	s := min(k, L+1)
 	pushes := min(s, L-c.length)
 	trims := s - pushes
+	t.spend((pushes + min(trims, L)) * costRow)
 	tplBytes := mapsBytes(tpl.combined, tpl.ext)
 	tpl.shared = true
 	slab := make([]line, pushes)
@@ -751,6 +755,7 @@ func (t *Terminal) markRange(first, last int, mark func(int)) {
 	}
 	b := t.active
 	first = max(first, 0)
+	t.spend((1 + max(last-first, 0)) * costMarker)
 	if last-first < 2 {
 		for i := first; i < last; i++ {
 			mark(i)
@@ -767,6 +772,7 @@ func (t *Terminal) markRange(first, last int, mark func(int)) {
 		}
 	}
 	t.markSeen = marked
+	t.spend(len(e.markers) * costMarker)
 	lines := t.markLines[:0]
 	for i := first; i < last; i++ {
 		if !marked[i-first] {
@@ -788,6 +794,8 @@ func (t *Terminal) markRange(first, last int, mark func(int)) {
 		slab[i] = marker{pos: y + b.shift, buf: b, entry: e}
 		add[i] = &slab[i]
 	}
+	// The merge, the clear of its scratch, and the entry's markers sorted.
+	t.spend((2*len(b.markers) + k + 2*(len(e.markers)+k)) * costMarker)
 	merged := t.markMerge[:0]
 	i, j := 0, 0
 	for i < len(b.markers) || j < k {
