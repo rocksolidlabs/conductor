@@ -9,6 +9,8 @@ export const MOVES_TO_CHAT = 'Moves to Chat when this turn ends.'
 export const MOVES_TO_TERMINAL = 'Moves to the terminal when this turn ends.'
 /** A move to Chat noted at the launch (the Launch agent dialog's Run as Chat, issue 1174), before the agent's first reply has ended. */
 export const AFTER_FIRST_REPLY = "Moves to Chat after the agent's first reply."
+/** A move to Chat noted on a terminal that shows no turn under way and no turn's end reported: made at the next reply's end. */
+export const AFTER_NEXT_REPLY = "Moves to Chat after the agent's next reply."
 /** The line while a move runs, whoever or whatever began it (a press, a launch as a chat, a move made at a turn's end). */
 export const MOVING_TO_CHAT = 'Moving to Chat…'
 export const MOVING_TO_TERMINAL = 'Moving to the terminal…'
@@ -80,10 +82,13 @@ export function movesWhenTurnEnds(to: SessionWay): string {
 
 /**
  * The words of a noted move to `to` that its `way` message gave no sentence for (a welcome carries `noted` alone): before the first
- * reply has ended, a move to Chat can only have been noted at the launch, and waits for that reply; else it waits for the turn's end.
+ * reply has ended, a move to Chat can only have been noted at the launch, and waits for that reply; a move to Chat while no turn
+ * shows waits for the next reply; else it waits for the turn's end.
  */
-export function notedWords(to: SessionWay, firstReply: boolean): string {
-  return to === 'protocol' && !firstReply ? AFTER_FIRST_REPLY : movesWhenTurnEnds(to)
+export function notedWords(to: SessionWay, firstReply: boolean, inTurn: boolean): string {
+  if (to === 'protocol' && !firstReply) return AFTER_FIRST_REPLY
+  if (to === 'protocol' && !inTurn) return AFTER_NEXT_REPLY
+  return movesWhenTurnEnds(to)
 }
 
 /** The switch's state from its facts. */
@@ -97,7 +102,7 @@ export function switchState(f: SwitchFacts): SwitchState {
   const other: SessionWay = f.way === 'terminal' ? 'protocol' : 'terminal'
   if (f.moving) s.line = (f.movingTo || other) === 'terminal' ? MOVING_TO_TERMINAL : MOVING_TO_CHAT
   else if (f.refused) s.line = f.refused
-  else if (f.noted) s.line = f.why || notedWords(f.noted, f.firstReply)
+  else if (f.noted) s.line = f.why || notedWords(f.noted, f.firstReply, f.inTurn)
   else if (f.why) s.line = f.why
   // Before the agent's first reply Chat cannot be taken: no line stands above the terminal; the dimmed Chat side says why (UX3 R15).
   else if (other === 'protocol' && !f.firstReply) s.held = FIRST_REPLY

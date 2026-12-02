@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
 )
 
@@ -536,6 +537,59 @@ func TestTheProgramsRestDoesNothingAfterAClearAStopAMoveOrANewTerminal(t *testin
 		fireOnce(t, clock)
 		if a := s.Info().Attention; !atRest(a) {
 			t.Fatalf("on the new terminal's idle: %+v", a)
+		}
+	})
+}
+
+// 8: a move noted while working shows, the working then put back to rest:
+// the line says the move waits for the agent's next reply, the move stays
+// noted, and goes back to the turn's sentence while the program works; a
+// press on a terminal at rest is noted with that sentence, nothing
+// stopped. A reported end makes either.
+func TestAMoveNotedOnATerminalAtRestWaitsForTheAgentsNextReply(t *testing.T) {
+	t.Run("noted during the turn", func(t *testing.T) {
+		s, p, clock, _ := codexAtRest(t, true)
+		sink := newChanSink(false)
+		sub, err := s.AttachWith(AttachOptions{Role: RoleControl, Name: "Ada", Cols: 80, Rows: 24}, sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Detach(sub) })
+		m, f, ts := gateStarts(t)
+		out(p, codexStatus(StatusWorking, ""))
+		waitAttention(t, s, statusWorks)
+		if st, err := s.SwapWay(WayProtocol, m); err != nil || st.Why != MovesToChatWords {
+			t.Fatalf("the press during the turn: %+v %v", st, err)
+		}
+		out(p, codexStatus(StatusIdle, ""))
+		fireOnce(t, clock)
+		wayMsg(t, sink, "the next reply's sentence", func(w proto.Way) bool { return w.Noted == proto.WayProtocol && w.Why == AfterNextReplyWords })
+		if to, why := s.Noted(); to != WayProtocol || why != AfterNextReplyWords {
+			t.Fatalf("noted %q %q", to, why)
+		}
+		untouched(t, s, p, f, ts)
+		out(p, codexStatus(StatusWorking, ""))
+		wayMsg(t, sink, "the turn's sentence again", func(w proto.Way) bool { return w.Noted == proto.WayProtocol && w.Why == MovesToChatWords })
+		s.SetAttention(AttentionDone, "the turn's end", SourceAPI)
+		settled(t, s)
+		if s.Way() != WayProtocol {
+			t.Fatalf("way %q", s.Way())
+		}
+	})
+	t.Run("pressed at rest", func(t *testing.T) {
+		s, p, clock, _ := codexAtRest(t, true)
+		m, f, ts := gateStarts(t)
+		out(p, codexStatus(StatusWorking, ""), codexStatus(StatusIdle, ""))
+		fireOnce(t, clock)
+		st, err := s.SwapWay(WayProtocol, m)
+		if err != nil || st.Noted != WayProtocol || st.Why != AfterNextReplyWords || st.Moving {
+			t.Fatalf("the press: %+v %v", st, err)
+		}
+		untouched(t, s, p, f, ts)
+		s.SetAttention(AttentionDone, "the turn's end", SourceAPI)
+		settled(t, s)
+		if s.Way() != WayProtocol {
+			t.Fatalf("way %q", s.Way())
 		}
 	})
 }

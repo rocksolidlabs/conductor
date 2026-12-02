@@ -1042,8 +1042,11 @@ not take stays in its terminal, the switch saying which.
 - **The switch.** The session's header has **Terminal | Chat** after its name
   (below `sm`, two items of More). Before the agent's first reply it says "Chat
   opens after the agent's first reply."; pressed during a turn, the move is made
-  at the turn's end, with a line saying so; at rest, the Chat side says what a
-  move ends. The first time a person presses Chat, one note in
+  at the turn's end, with a line saying so; pressed, or noted, on a terminal
+  that shows no turn and no turn's end reported (a Codex terminal back at rest
+  after its start or an interrupted turn), the line says "Moves to Chat after
+  the agent's next reply." and the move is made at that reply's end; at rest,
+  the Chat side says what a move ends. The first time a person presses Chat, one note in
   the chat, under the move's notice, says the agent's own terms decide how its
   non-interactive mode may be used and counted, with a link to the agent's
   site, and under it, for Claude Code, that in Chat the agent has

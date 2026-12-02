@@ -1589,6 +1589,7 @@ Every string is one short sentence.
 | a link's line that begins with `/` or names a file (row 12) | "Sent as plain text from a shared link." |
 | a move pressed during a turn | "Moves to Chat when this turn ends." / "Moves to the terminal when this turn ends." |
 | a move to Chat noted at the launch, before the first reply (#1174) | "Moves to Chat after the agent's first reply." |
+| a move to Chat noted, or pressed, on a terminal that shows no turn and no turn's end reported (#1240) | "Moves to Chat after the agent's next reply." |
 | a noted move that cannot be made (`move_refused`) | "A request is waiting for an answer." / "Background work is still running." / "A crew member's way is its run's." / "This agent cannot move its conversation yet." / "Sessions on another machine stay in their terminal." / "Sessions launched with an added folder stay in their terminal." / "This session's arguments hold <flag>; it stays in its terminal." |
 | a move under way, the switch's line (#1239) | "Moving to Chat…" / "Moving to the terminal…" |
 | the session moving (`moving`): a press, a message, keys refused during a move | "The session is moving; try again in a moment." |

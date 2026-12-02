@@ -42,6 +42,10 @@ const (
 	// while the agent's first reply has not ended: the plan has no sentence
 	// for a move noted before a turn (issue 1174).
 	AfterFirstReplyWords = "Moves to Chat after the agent's first reply."
+	// AfterNextReplyWords is a move to Chat noted on a terminal that shows
+	// no turn under way and no turn's end reported: it is made at the end
+	// of the agent's next reply.
+	AfterNextReplyWords = "Moves to Chat after the agent's next reply."
 
 	// The move's own words where the plan gives none.
 	OldNotGoneWords     = "The agent's earlier process did not end; the session ended."
@@ -269,9 +273,17 @@ func (s *Local) Noted() (to, why string) {
 // acknowledgement, no permission request open, no work the agent reported
 // still running. A terminal: the attention a done from a source that
 // reports turns, no question open, nothing typed held, no submission under
-// way.
+// way. A terminal that shows neither a turn under way nor such a done says
+// the move waits for the agent's next reply (AfterNextReplyWords).
 func (s *Local) atRestLocked() (string, bool) {
 	why, ok := s.restLocked()
+	if !ok && why == MovesToChatWords && s.way.Load() == nil {
+		// No turn shows under way, and no turn's end reported shows: the
+		// move waits for the end of the agent's next reply.
+		if att := s.info.Attention; att.State != AttentionWorking && !(att.State == AttentionDone && ReportsTurn(att.State, att.Source)) {
+			why = AfterNextReplyWords
+		}
+	}
 	if ok && s.adopting {
 		// A crew being formed around the session holds every move: a noted
 		// one waits for the hold to be let go (ReserveAdoption).

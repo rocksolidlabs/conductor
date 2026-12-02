@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING_TO_CHAT, MOVING_TO_TERMINAL, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, switchState, type Refusal, type SwitchFacts } from './switchState'
+import { AFTER_FIRST_REPLY, AFTER_NEXT_REPLY, ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING_TO_CHAT, MOVING_TO_TERMINAL, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, switchState, type Refusal, type SwitchFacts } from './switchState'
 
 const at = (f: Partial<SwitchFacts>): SwitchFacts => ({
   hasProtocol: true, way: 'terminal', noted: '', why: '', canMove: true, firstReply: true, qualified: true, inTurn: false, moving: false, ...f,
@@ -30,6 +30,12 @@ describe('switchState: which sentence the switch shows', () => {
   })
   it('noted: the way message sentence, else the move words', () => {
     expect(switchState(at({ inTurn: true, noted: 'protocol' }))).toMatchObject({ noted: 'protocol', line: MOVES_TO_CHAT })
+    // A move to Chat noted while no turn shows waits for the next reply; before the first reply, for that one.
+    expect(AFTER_NEXT_REPLY).toBe("Moves to Chat after the agent's next reply.")
+    expect(switchState(at({ noted: 'protocol' }))).toMatchObject({ noted: 'protocol', line: AFTER_NEXT_REPLY })
+    expect(switchState(at({ noted: 'protocol', firstReply: false })).line).toBe(AFTER_FIRST_REPLY)
+    expect(switchState(at({ noted: 'protocol', why: AFTER_NEXT_REPLY, inTurn: true })).line).toBe(AFTER_NEXT_REPLY)
+    expect(switchState(at({ way: 'protocol', noted: 'terminal' })).line).toBe(MOVES_TO_TERMINAL)
     expect(switchState(at({ way: 'protocol', noted: 'terminal', why: 'Background work is still running.' })).line).toBe('Background work is still running.')
   })
   it('refused: the route words, over the rest', () => {
