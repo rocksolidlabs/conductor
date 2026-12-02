@@ -390,7 +390,7 @@ func (s *Local) sendWayLocked(why string) {
 	// way, whose end says the way again (a chat being left keeps nothing
 	// for a page to show).
 	var commands []byte
-	if s.moveDone == nil {
+	if s.moveDone == nil && !s.info.Status.Ended() {
 		commands = s.commandsFrameLocked(p)
 	}
 	s.hub.Each(func(sub *Subscription) {
@@ -457,31 +457,14 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 		cancel()
 	}
 	s.mu.Unlock()
-	ended, why := false, cause
+	why := cause
 	// retry: the gate refused a noted move before the terminal's stop and
 	// its note was put back; it is tried again once the move has unwound,
 	// whatever the title said meanwhile.
 	retry := false
 	defer func() {
 		cancel()
-		s.mu.Lock()
-		done := s.moveDone
-		s.moveDone, s.moveCancel, s.moveNote = nil, nil, nil
-		if !ended && !s.info.Status.Ended() {
-			s.sendWayLocked(why)
-			s.lastMoveWhy = why
-		}
-		p := s.way.Load()
-		s.mu.Unlock()
-		if done != nil {
-			close(done)
-		}
-		if p != nil {
-			// What the chat refused while it moved is sent again by its
-			// senders; the sender looks once more.
-			p.wake()
-		}
-		s.notifyChange()
+		s.finishMove(why)
 		if retry {
 			s.tryNoted()
 		}
@@ -492,10 +475,7 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 		return s.stopRequested
 	}
 	// endStopped ends a move a Stop cut short: nothing more starts.
-	endStopped := func() {
-		s.markEnded(StatusStopped)
-		ended = true
-	}
+	endStopped := func() { s.markEnded(StatusStopped) }
 	if hook := s.beforeGateLook.Load(); hook != nil && from == WayTerminal {
 		(*hook)()
 	}
@@ -519,7 +499,6 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 	if s.isEnded() {
 		// The process ended by itself meanwhile, or the session was
 		// stopped: nothing starts.
-		ended = true
 		return
 	}
 	if stopped() {
@@ -529,7 +508,6 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 	if err != nil {
 		s.log.Warn("a move's old process was not proven gone", "err", err)
 		s.endMove(OldNotGoneWords, "")
-		ended = true
 		return
 	}
 	if m.AfterOldExit != nil {
@@ -566,7 +544,6 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 			return
 		}
 		s.endMove(first, OldNotGoneWords)
-		ended = true
 		return
 	}
 	if stopped() {
@@ -580,11 +557,42 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 			return
 		}
 		s.endMove(first, moveWords(m, from, err))
-		ended = true
 		return
 	}
 	why = first
 	s.moved(from, first)
+}
+
+// finishMove ends the move under way, on every path out of it, a move
+// that ended the session (a Stop, an old process not proven gone, both
+// starts failing) and a crew member's fresh move among them: the session
+// is marked moving no more and every viewer is told so once, by the way
+// message without moving (after the session's ended status when the move
+// ended it), before what waits for the move's end is let go. why is the
+// way message's sentence for a session still running (a move that went
+// back, the gate's refusal), kept for the member's move (lastMoveWhy).
+func (s *Local) finishMove(why string) {
+	s.mu.Lock()
+	done := s.moveDone
+	s.moveDone, s.moveCancel, s.moveNote = nil, nil, nil
+	if s.info.Status.Ended() {
+		// The session's end says why (its activity and transcript).
+		why = ""
+	} else {
+		s.lastMoveWhy = why
+	}
+	s.sendWayLocked(why)
+	p := s.way.Load()
+	s.mu.Unlock()
+	if done != nil {
+		close(done)
+	}
+	if p != nil {
+		// What the chat refused while it moved is sent again by its
+		// senders; the sender looks once more.
+		p.wake()
+	}
+	s.notifyChange()
 }
 
 // MoveEndWords is the words of a move neither way of which started, which

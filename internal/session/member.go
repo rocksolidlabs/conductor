@@ -162,41 +162,22 @@ func (s *Local) moveFresh(m MoveStarts) {
 		cancel()
 	}
 	s.mu.Unlock()
-	ended, why := false, ""
+	why := ""
 	defer func() {
 		cancel()
-		s.mu.Lock()
-		done := s.moveDone
-		s.moveDone, s.moveCancel = nil, nil
-		if !ended && !s.info.Status.Ended() {
-			s.sendWayLocked(why)
-			s.lastMoveWhy = why
-		}
-		p := s.way.Load()
-		s.mu.Unlock()
-		if done != nil {
-			close(done)
-		}
-		if p != nil {
-			p.wake()
-		}
-		s.notifyChange()
+		s.finishMove(why)
 	}()
 	stopped := func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return s.stopRequested
 	}
-	endStopped := func() {
-		s.markEnded(StatusStopped)
-		ended = true
-	}
+	endStopped := func() { s.markEnded(StatusStopped) }
 	group, err := s.stopForMove(ctx, WayTerminal)
 	if err == nil {
 		err = s.proveGone(ctx, m, group)
 	}
 	if s.isEnded() {
-		ended = true
 		return
 	}
 	if stopped() {
@@ -206,7 +187,6 @@ func (s *Local) moveFresh(m MoveStarts) {
 	if err != nil {
 		s.log.Warn("a member's terminal was not proven gone", "err", err)
 		s.endMove(OldNotGoneWords, "")
-		ended = true
 		return
 	}
 	if m.AfterOldExit != nil {
@@ -238,7 +218,6 @@ func (s *Local) moveFresh(m MoveStarts) {
 			return
 		}
 		s.endMove(first, OldNotGoneWords)
-		ended = true
 		return
 	}
 	if stopped() {
@@ -255,7 +234,6 @@ func (s *Local) moveFresh(m MoveStarts) {
 			return
 		}
 		s.endMove(first, moveWords(m, WayTerminal, err))
-		ended = true
 		return
 	}
 	why = first
