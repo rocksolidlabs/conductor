@@ -66,9 +66,24 @@ const (
 	checkRounds = 3
 )
 
-// foldedLen is the measure the model's capture walks its history back by:
-// a text's length as the index folds it.
+// foldedLen is a text's length as the index folds it.
 func foldedLen(s string) int { return len(foldText([]byte(s))) }
+
+// tailMeasure is the measure one model's capture walks its history back by
+// (a fresh one for each model): foldedLen, the first row walked (the
+// newest, which is never fed) counting nothing, so the tail holds
+// indexMatch bytes as folded before that row and a run across it and the
+// last row fed is read whole.
+func tailMeasure() func(string) int {
+	first := true
+	return func(s string) int {
+		if first {
+			first = false
+			return 0
+		}
+		return foldedLen(s)
+	}
+}
 
 // waitNow is the context the check that never waits reads the models
 // within: judgeNowWait in all (a test's, nowWait).
@@ -90,7 +105,7 @@ func (g *outputGuard) capture(ctx context.Context, resync bool) (seen [][]string
 		return nil, false, true
 	}
 	for _, m := range g.terms() {
-		c, got := m.CaptureTerm(ctx, resync, 2, indexMatch, foldedLen)
+		c, got := m.CaptureTerm(ctx, resync, 2, indexMatch, tailMeasure())
 		switch {
 		case !got:
 			return nil, false, false
