@@ -580,6 +580,8 @@ export interface Welcome {
   interrupt?: boolean
   /** The way a move pressed during a turn goes to at its end (see Moving between ways); absent while none is noted, and from an older owner. */
   noted?: SessionWay
+  /** A move between ways is under way as the connection is welcomed (the `way` message's `moving`); absent otherwise, and from an older owner. */
+  moving?: boolean
   /** The owner takes this connection's `permission_answer`: a chat's welcome to the operator's own connection alone, so only it is drawn a request's buttons. */
   permissionAnswer?: boolean
   /** The owner sends this connection's `submit` with `expand` for the agent to expand (I19): the operator's own chat connection alone, on a chat whose agent has an as-written mark. After a move, the `way` message says it again. */
@@ -2181,6 +2183,8 @@ export interface WayMessage {
   expand?: boolean
   /** The welcome's `noMessage`, said again to each connection whose lines cannot reach the chat: only on a `protocol` way, never with `expand`. */
   noMessage?: boolean
+  /** A move between ways is under way, whatever began it: sent as it begins and on every way message until its end. Never with `noted`. */
+  moving?: boolean
 }
 
 /** The way message's bounds, in bytes (proto.MaxWayProtocol, proto.MaxWayWhy); the move's body (the route's). */
@@ -2193,7 +2197,7 @@ export const ERR_MOVING = 'moving'
 export const ERR_MOVE_REFUSED = 'move_refused'
 
 /** Whether m is a way message within its bounds: what a client acts on. */
-export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; noted?: unknown; why?: unknown; expand?: unknown; noMessage?: unknown }): m is WayMessage {
+export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; noted?: unknown; why?: unknown; expand?: unknown; noMessage?: unknown; moving?: unknown }): m is WayMessage {
   const ways = ['terminal', 'protocol']
   const bytes = (v: unknown) => new TextEncoder().encode(String(v)).length
   return (
@@ -2205,7 +2209,10 @@ export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; no
     (m.expand === undefined || typeof m.expand === 'boolean') &&
     // A connection that cannot write is told so on a chat alone, and is never one whose line may be expanded.
     (m.noMessage === undefined || typeof m.noMessage === 'boolean') &&
-    !(m.noMessage === true && (m.way !== 'protocol' || m.expand === true))
+    !(m.noMessage === true && (m.way !== 'protocol' || m.expand === true)) &&
+    // A move under way is never one noted.
+    (m.moving === undefined || typeof m.moving === 'boolean') &&
+    !(m.moving === true && m.noted !== undefined)
   )
 }
 

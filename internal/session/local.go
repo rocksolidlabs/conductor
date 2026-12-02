@@ -3348,6 +3348,9 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 	// A move noted during a turn (move.go): another window or a reload
 	// shows it too.
 	welcome.Noted = s.noted
+	// A move under way: another window or a reload sends no size or keys
+	// until its end, as the window that pressed it does.
+	welcome.Moving = s.moveDone != nil
 	sub.send(proto.MustControl(welcome))
 	if !sub.quiet && chat == nil {
 		snap := s.ring.Snapshot()

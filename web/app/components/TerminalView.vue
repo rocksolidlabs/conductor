@@ -56,13 +56,8 @@ const props = withDefaults(
     agentName?: string
     draftKey?: string
     asked?: { id?: string; choices: boolean; reply: boolean } | null
-    /**
-     * A move of the session between its terminal and its chat that this page pressed is under way (its switch says "moving"): the
-     * session may already run its chat, and is sent no size until the move has ended.
-     */
-    moving?: boolean
   }>(),
-  { moving: false, readOnly: false, autoConnect: true, fontSize: 13, scrollback: 5000, compact: false, fit: 'fill', autoFocus: true, operator: false, verbatim: undefined, opensChanges: false, chatNote: null, agentName: undefined, draftKey: undefined, asked: null },
+  { readOnly: false, autoConnect: true, fontSize: 13, scrollback: 5000, compact: false, fit: 'fill', autoFocus: true, operator: false, verbatim: undefined, opensChanges: false, chatNote: null, agentName: undefined, draftKey: undefined, asked: null },
 )
 
 const emit = defineEmits<{
@@ -333,6 +328,14 @@ conn.onTranscript(() => transcriptFrames.value++)
  * (ChatView's tile form), never an empty terminal.
  */
 const chatShown = computed(() => conn.way.value === 'protocol')
+// A move that ended where it began (its chat did not start) leaves the terminal at the size it had: the fit skipped meanwhile is
+// asked again.
+watch(
+  () => conn.moving.value,
+  (now, was) => {
+    if (was && !now && !chatShown.value) scheduleResize()
+  },
+)
 const chatView = ref<{ showQuestion: () => void } | null>(null)
 conn.onClose((info, t) => {
   if (conn.transport.value !== t) return
@@ -465,8 +468,9 @@ function fitAndResize(retries: number) {
   fitPasses.value++
   const { cols, rows } = measure()
   // A chat has no terminal to size: the pane is fitted for the move back, and the session is asked nothing; nor is a session whose
-  // move is under way, which may run its chat already (the move's own line above the pane changes its size as the move begins).
-  if (cols && conn.transport.value && !chatShown.value && !props.moving) {
+  // move is under way, whoever began it (conn.moving: it may run its chat already, and the switch's line above the pane changes its
+  // size as the move begins).
+  if (cols && conn.transport.value && !chatShown.value && !conn.moving.value) {
     fitResizes.value++
     conn.resize(cols, rows)
   }
@@ -943,10 +947,10 @@ onMounted(() => {
   }
   // A chat takes no keys: what the hidden terminal would send (a key, a report it answers) is sent nothing.
   term.onData((data) => {
-    if (!chatShown.value) void conn.sendInput(encodeText(data))
+    if (!chatShown.value && !conn.moving.value) void conn.sendInput(encodeText(data))
   })
   term.onBinary((data) => {
-    if (chatShown.value) return
+    if (chatShown.value || conn.moving.value) return
     const bytes = new Uint8Array(data.length)
     for (let i = 0; i < data.length; i++) bytes[i] = data.charCodeAt(i) & 0xff
     conn.sendInput(bytes)

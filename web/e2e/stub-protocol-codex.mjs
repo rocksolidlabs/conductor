@@ -19,6 +19,8 @@
 //   STUB_PROTOCOL_INIT      "none": initialize is not answered; "bad": it is answered without a user agent
 //   STUB_PROTOCOL_SIGNED_OUT=1  the first turn fails unauthorized, as a signed-out Codex's does
 //   STUB_PROTOCOL_HOLD      a file: each turn's words wait until it exists (a test's gate on a turn)
+// While $HOME/.stub-sessions/initialize.hold exists, the initialize request waits for its answer (a test's gate on a start:
+// a move to the chat stays under way, the session already in its chat's way, until the file is gone).
 //
 // A turn is scripted by words in its message:
 //   "tool"        one command (`ls`) with its output, before the words
@@ -239,7 +241,10 @@ lines.on('line', (line) => {
   switch (m.method) {
     case 'initialize':
       if (process.env.STUB_PROTOCOL_INIT === 'none') return
-      send({ id: m.id, result: process.env.STUB_PROTOCOL_INIT === 'bad' ? { platformOs: 'linux' } : { userAgent: `conductor/${version} (stub)`, codexHome: '/codex-home', platformFamily: 'unix', platformOs: 'linux' } })
+      void (async () => {
+        while (existsSync(join(kept, 'initialize.hold'))) await sleep(20)
+        send({ id: m.id, result: process.env.STUB_PROTOCOL_INIT === 'bad' ? { platformOs: 'linux' } : { userAgent: `conductor/${version} (stub)`, codexHome: '/codex-home', platformFamily: 'unix', platformOs: 'linux' } })
+      })()
       return
     case 'initialized':
       return

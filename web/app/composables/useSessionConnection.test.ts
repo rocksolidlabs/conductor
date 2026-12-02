@@ -130,6 +130,32 @@ describe('useSessionConnection, the server\'s word on expand (UX3 R10)', () => {
   })
 })
 
+describe('useSessionConnection, a move under way', () => {
+  it('movingIsTheServersWord: the welcome says it, each way message says it or ends it, a new connection starts without it', async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    expect(conn.moving.value).toBe(false)
+    made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true, moving: true } as unknown as Welcome)
+    expect(conn.moving.value).toBe(true)
+    // The way message at the move's end does not say it.
+    made[0]!.owner.control({ t: 'way', way: 'protocol', protocol: 'codex-app-server' } as unknown as ControlMessage)
+    expect(conn.moving.value).toBe(false)
+    // A move another window pressed, or one the session made itself: told as it begins.
+    made[0]!.owner.control({ t: 'way', way: 'protocol', moving: true } as unknown as ControlMessage)
+    expect(conn.moving.value).toBe(true)
+    // A way message past its rule is not acted on.
+    made[0]!.owner.control({ t: 'way', way: 'terminal', noted: 'protocol', moving: true } as unknown as ControlMessage)
+    expect([conn.way.value, conn.moving.value]).toEqual(['protocol', true])
+    await conn.connect({ cols: 80, rows: 24 })
+    expect(conn.moving.value).toBe(false)
+  })
+})
+
 describe("useSessionConnection, the server's word that this connection cannot message the chat", () => {
   it("noMessageIsTheServersWordAlone: a chat's welcome says it, each way message says it again or withdraws it, a new connection starts without it", async () => {
     const made: ReturnType<typeof fakeTransport>[] = []

@@ -23,6 +23,11 @@ export interface SessionConnection {
   readonly noted: Ref<SessionWay | ''>
   readonly why: Ref<string>
   /**
+   * A move between ways is under way, whatever began it (a press in any window, a move noted until it could be made, a chat going
+   * back by itself): the welcome's `moving`, then each `way` message's. The window sends the session no size and no keys meanwhile.
+   */
+  readonly moving: Ref<boolean>
+  /**
    * Whether this connection may send a line for the agent to expand (I19, UX3 R10): the welcome's `expand`, then each `way`
    * message's (one without it withdraws it). The server's word alone: false at every new connection until its welcome says so.
    */
@@ -89,6 +94,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
   const way = ref<SessionWay>('terminal')
   const noted = ref<SessionWay | ''>('')
   const why = ref('')
+  const moving = ref(false)
   const expand = ref(false)
   const noMessage = ref(false)
   const commands = shallowRef<{ rev: number; list: AgentCommand[]; more: boolean } | null>(null)
@@ -112,6 +118,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       way.value = msg.way === 'protocol' ? 'protocol' : 'terminal'
       noted.value = msg.noted === 'terminal' || msg.noted === 'protocol' ? msg.noted : ''
       why.value = ''
+      moving.value = msg.moving === true && noted.value === ''
       expand.value = msg.expand === true
       // Only a chat's welcome says it, and never beside expand.
       noMessage.value = msg.way === 'protocol' && msg.noMessage === true && msg.expand !== true
@@ -124,6 +131,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       way.value = msg.way
       noted.value = msg.noted ?? ''
       why.value = msg.why ?? ''
+      moving.value = msg.moving === true
       expand.value = msg.expand === true
       noMessage.value = msg.noMessage === true
       // The owner sends no entry while the session runs in its terminal: what it added meanwhile (the move's notice) is read back as
@@ -159,6 +167,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
     welcome.value = undefined
     expand.value = false
     noMessage.value = false
+    moving.value = false
     commands.value = null
     t.onOutput((data, replay) => {
       if (transport.value !== t) return
@@ -194,6 +203,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
     way,
     noted,
     why,
+    moving,
     expand,
     noMessage,
     commands,

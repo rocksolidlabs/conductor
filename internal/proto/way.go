@@ -69,6 +69,12 @@ type Way struct {
 	// own chat connection's lines alone, to every connection but that one.
 	// Only on a protocol way, never beside Expands.
 	NoMessage bool `json:"noMessage,omitempty"`
+	// Moving says a move between ways is under way: sent to every viewer
+	// as the move begins, whoever or whatever began it (a press, a move
+	// noted until it could be made, a chat going back by itself), and on
+	// every way message until the one at its end, which does not say it.
+	// Never beside Noted.
+	Moving bool `json:"moving,omitempty"`
 }
 
 // ValidWay reports whether w is a way a session runs: "terminal" or
@@ -78,13 +84,16 @@ func ValidWay(w string) bool { return w == WayTerminal || w == WayProtocol }
 // Valid reports whether m is within its bounds: its way one of the two, its
 // noted move one of them or none, its protocol at most MaxWayProtocol bytes
 // and its words at most MaxWayWhy, each valid UTF-8 with no control
-// character, and NoMessage only on a protocol way and never beside
-// Expands.
+// character, NoMessage only on a protocol way and never beside Expands,
+// and Moving never beside Noted.
 func (m Way) Valid() bool {
 	if m.T != CtlWay || !ValidWay(m.Way) || (m.Noted != "" && !ValidWay(m.Noted)) {
 		return false
 	}
 	if m.NoMessage && (m.Way != WayProtocol || m.Expands) {
+		return false
+	}
+	if m.Moving && m.Noted != "" {
 		return false
 	}
 	if len(m.Protocol) > MaxWayProtocol || !printable(m.Protocol) {

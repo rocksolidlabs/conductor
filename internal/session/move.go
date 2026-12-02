@@ -295,14 +295,21 @@ func (s *Local) clearNotedLocked() {
 	s.hasNoted.Store(false)
 }
 
-// beginMoveLocked marks the session moving. The caller holds s.mu.
-func (s *Local) beginMoveLocked() { s.moveDone = make(chan struct{}) }
+// beginMoveLocked marks the session moving and tells every viewer so
+// (Way.Moving), whatever began the move: a press, a noted move made at
+// last, a crew member's move, a chat going back by itself. Until the way
+// message at the move's end, a window sends the session no size and no
+// keys. The caller holds s.mu.
+func (s *Local) beginMoveLocked() {
+	s.moveDone = make(chan struct{})
+	s.broadcastWayLocked()
+}
 
 // wayFrameLocked is the way message as the session stands, expands its
 // word to the operator's own chat connection (Way.Expands). The caller
 // holds s.mu.
 func (s *Local) wayFrameLocked(why string, expands, noMessage bool) []byte {
-	m := proto.Way{Way: s.wayLocked(), Noted: s.noted, Expands: expands, NoMessage: noMessage}
+	m := proto.Way{Way: s.wayLocked(), Noted: s.noted, Expands: expands, NoMessage: noMessage, Moving: s.moveDone != nil}
 	if p := s.way.Load(); p != nil {
 		m.Protocol = p.name
 	}
@@ -348,8 +355,13 @@ func (s *Local) sendWayLocked(why string) {
 		refused = s.wayFrameLocked(why, false, true)
 	}
 	// The agent's own commands follow the way to a chat, to the operator's
-	// own chat connection alone (commands.go).
-	commands := s.commandsFrameLocked(p)
+	// own chat connection alone (commands.go); not while a move is under
+	// way, whose end says the way again (a chat being left keeps nothing
+	// for a page to show).
+	var commands []byte
+	if s.moveDone == nil {
+		commands = s.commandsFrameLocked(p)
+	}
 	s.hub.Each(func(sub *Subscription) {
 		switch {
 		case s.operatorChatLocked(sub):

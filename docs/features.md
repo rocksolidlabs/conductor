@@ -1036,7 +1036,10 @@ not take stays in its terminal, the switch saying which.
   refused move says the server's words. A link's
   viewer sees the way as a label. A window sends a chat nothing a terminal
   takes (keys, a size), and what it was told for one way (a refusal of keys
-  sent to a chat) goes as the session moves to the other.
+  sent to a chat) goes as the session moves to the other. Every move, pressed
+  in any window or made by the session itself (a launch as a chat, a noted
+  move), is told to every window as it begins: the switch says the session is
+  moving, and the window sends it no size and no keys until the move ends.
 - **Run as, at launch.** The Launch agent dialog offers **Run as: Terminal |
   Chat** for an agent that can run as a chat: the choice alone, nothing of
   how it is carried out. With Chat, the session starts in its terminal, its

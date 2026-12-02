@@ -399,7 +399,8 @@ const agentInfo = computed(() => agents.value.find((a) => a.id === (current.valu
 // The exposed connection's refs, read whether or not the template ref unwrapped them.
 const conn = computed(() => terminal.value?.connection as unknown as SessionConnection | undefined)
 const way = computed<SessionWay>(() => unref(conn.value?.way) ?? (current.value?.way === 'protocol' ? 'protocol' : 'terminal'))
-const moving = ref(false)
+// A move under way, whoever began it (a press here or in another window, a move noted until it could be made): the session's word.
+const moving = computed(() => unref(conn.value?.moving) ?? false)
 /** The agent's first reply has ended: the session's firstTurn, the fact the route judges a move to Chat by, or a chat already. */
 const firstReply = computed(() => firstReplyOf(current.value, way.value))
 // The route's refusal of the last press, with what it was judged on: it goes once any of that changes (the first reply ended, the
@@ -438,19 +439,14 @@ onBeforeUnmount(() => clearTimeout(heldTimer))
 watch(id, () => (heldLine.value = ''))
 /** The switch's line above the terminal: what a press did or why it waits; the at-rest line is the Chat side's own tooltip. */
 const wayLine = computed(() => heldLine.value || (switched.value.shown && switched.value.line !== ENDS_TERMINAL_WORK ? switched.value.line : ''))
-// Every `way` message ends what a press began: the move made, noted, taken back, or gone back with its sentence (a start that failed
-// sends the way it was, unchanged, with why), so the switch never stays on "moving" after it.
-let wayMessages = 0
+// Every `way` message takes away the refusal of the last press: the session's way, its noted move and whether it moves are told anew.
 watch(
   conn,
   (c, _, onCleanup) => {
     if (!c) return
     onCleanup(
       c.onControl((m) => {
-        if (m.t !== 'way') return
-        wayMessages++
-        moving.value = false
-        refusal.value = null
+        if (m.t === 'way') refusal.value = null
       }),
     )
   },
@@ -482,20 +478,19 @@ watch(
   { flush: 'post' },
 )
 // A move to Chat noted at the launch (the Launch agent dialog's Run as Chat, issue 1174) and made by itself is a press of Chat made
-// in the dialog: the note on the vendor's terms is shown as for a press, once in this browser.
-watch([way, () => switchFacts.value.noted], ([w], [was, wasNoted]) => {
-  if (w === 'protocol' && was === 'terminal' && wasNoted === 'protocol') noteTerms()
+// in the dialog: the note on the vendor's terms is shown as for a press, once in this browser. The way message that begins the move
+// says it moving and takes the noted move away.
+watch([() => switchFacts.value.noted, moving], ([, now], [wasNoted]) => {
+  if (now && wasNoted === 'protocol' && way.value === 'terminal') noteTerms()
 })
 async function moveTo(to: SessionWay) {
   if (!current.value) return
   if (to === 'protocol') noteTerms()
   refusal.value = null
   const basis = refusalBasis.value
-  const before = wayMessages
   try {
-    const r = await api.moveWay(current.value.id, to)
-    // A move that was already made, or went back, before the route's answer came (its `way` message first) is not still moving.
-    moving.value = !!r.moving && wayMessages === before
+    // The move's way messages say it is under way and when it has ended (moving).
+    await api.moveWay(current.value.id, to)
   } catch (e) {
     // Judged on the facts as the press was made: one that changed while the route answered has already made it untrue.
     const r = { words: e instanceof ApiError ? e.message : (e as Error).message, basis }
@@ -1127,7 +1122,6 @@ palette.registerPage(() => {
               <TerminalView
                 ref="terminal"
                 :create-transport="createTransport"
-                :moving="moving"
                 operator
                 opens-changes
                 :chat-note="chatNote"

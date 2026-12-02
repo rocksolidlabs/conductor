@@ -535,6 +535,10 @@ type Welcome struct {
 	// end (way.go): "terminal" or "protocol", absent while none is noted
 	// and from an older owner.
 	Noted string `json:"noted,omitempty"`
+	// Moving says a move between ways is under way as the connection is
+	// welcomed (way.go, Way.Moving): absent otherwise, and from an older
+	// owner.
+	Moving bool `json:"moving,omitempty"`
 	// PermissionAnswer says the owner takes this connection's
 	// permission_answer: a chat's welcome to the operator's own connection
 	// alone (absent to every other, and from an older owner), so that only

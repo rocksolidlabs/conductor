@@ -656,6 +656,13 @@ describe("the operator's own typed line (I19, row 12)", () => {
     // The sentence drawn in the box's place: the refusal's own words without "Not sent: " (internal/session OperatorOnlyLine).
     expect(chat.OPERATOR_ONLY_LINE).toBe('Only the person who runs this server, signed in to it directly, can message a Codex chat.')
   })
+
+  it('reads a move under way on the way message, a boolean, never beside a noted move', () => {
+    expect(chat.validWay({ t: 'way', way: 'terminal', moving: true })).toBe(true)
+    expect(chat.validWay({ t: 'way', way: 'protocol', protocol: 'codex-app-server', moving: true })).toBe(true)
+    expect(chat.validWay({ t: 'way', way: 'terminal', moving: true, noted: 'protocol' })).toBe(false)
+    expect(chat.validWay({ t: 'way', way: 'terminal', moving: 'true' })).toBe(false)
+  })
 })
 
 describe("the agent's own commands (row 12)", () => {

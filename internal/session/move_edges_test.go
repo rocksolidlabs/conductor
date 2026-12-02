@@ -142,7 +142,7 @@ func TestSignedOutChatGoesBackToItsTerminal(t *testing.T) {
 	f := sessiontest.NewFakeProtocol()
 	toChat(t, s, f, ts)
 	f.Fail(notSignedIn{})
-	w := wayMsg(t, sink, "back", func(w proto.Way) bool { return w.Way == proto.WayTerminal })
+	w := wayMsg(t, sink, "back", func(w proto.Way) bool { return w.Way == proto.WayTerminal && !w.Moving })
 	settled(t, s)
 	if w.Why != (notSignedIn{}).Error() {
 		t.Fatalf("the way message: %+v", w)
