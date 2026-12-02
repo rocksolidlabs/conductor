@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
@@ -25,21 +27,42 @@ import (
 // person's is. agentTextIsOutput is that reading in one place.
 const agentTextIsOutput = false
 
-// outputGuard judges texts against the index. A nil guard, or one with no
-// index, answers pending: no verdict is clean that the check could not
-// make.
+// outputGuard judges texts against the index and the sessions' models. A
+// nil guard, or one with no index, answers pending: no verdict is clean
+// that the check could not make.
 type outputGuard struct {
 	index *outputIndex
 	// shared, when set, says another live server shares the data folder:
 	// its sessions' output is not in this index, so every text is output.
 	shared func() bool
+	// terms lists the sessions whose terminal's history is fed to the index
+	// (term:<id>): a check reads each one's model first (output_term.go).
+	terms func() []termModel
+	// turn orders the waiting checks' rounds of captures and copies, and a
+	// settle's making of the due copies: one at a time, so a session's model
+	// has at most one waiting caller. It is a slot taken with the caller's
+	// context (takeTurn): a wait for it ends when that context does.
+	turn     chan struct{}
+	turnOnce sync.Once
+	// nowWait, a test's seam, is the context the check that never waits
+	// waits for the models within (judgeNowWait in all); afterCapture runs
+	// after each round's captures of a waiting check, with whether a copy
+	// was due, no lock held.
+	nowWait      func(ctx context.Context) (context.Context, context.CancelFunc)
+	afterCapture func(round int, due bool)
+	// beforeNote, a test's seam, runs as a check is about to note a
+	// session for the status (noteTerm), no lock held.
+	beforeNote atomic.Pointer[func(name string, failed bool)]
 }
 
 // alone says no other live server shares the data folder.
 func (g *outputGuard) alone() bool { return g == nil || g.shared == nil || !g.shared() }
 
 // Check is the verdict of one text: clean, output (it quotes captured
-// output by the rule), or pending (the index cannot answer now).
+// output by the rule), or pending (the check cannot answer now). It reads
+// the sessions' models first, then waits for the index to have taken what
+// was fed before that read, and looks the text up against both
+// (captured).
 func (g *outputGuard) Check(ctx context.Context, text string) string {
 	if !g.alone() && text != "" {
 		return verdictOutput
@@ -48,10 +71,14 @@ func (g *outputGuard) Check(ctx context.Context, text string) string {
 		// Below every threshold of the rule: nothing it holds can quote.
 		return verdictClean
 	}
-	if g == nil || g.index == nil || !g.index.whole(ctx) {
+	if g == nil || g.index == nil {
 		return verdictPending
 	}
-	q, err := g.index.quotes(text)
+	seen, ok := g.captured(ctx)
+	if !ok {
+		return verdictPending
+	}
+	q, err := g.index.quotes(text, seen...)
 	switch {
 	case err != nil:
 		return verdictPending
@@ -71,11 +98,15 @@ func (g *outputGuard) Judge(ctx context.Context, text string, agent bool) string
 }
 
 // JudgeNow is Judge in the form the ledger calls inside a transaction,
-// under its lock: it never waits and never reads a kept source. While the
-// index is behind, or a hit could only be confirmed by reading a kept
-// source (a check's log, which the ledger itself holds), the verdict is
-// pending, and the settle loop judges the part again outside the lock.
-func (g *outputGuard) JudgeNow(_ context.Context, text string, agent bool) string {
+// under its lock: it never waits for the index, never reads a kept source,
+// and waits for the sessions' models judgeNowWait in all, making no copy
+// but where a source is holed (makeCopies).
+// While a session's model cannot be read in that time, has failed, or its
+// copy of the history is due, while the index is behind, or when a hit could only be
+// confirmed by reading a kept source (a check's log, which the ledger
+// itself holds), the verdict is pending, and the settle loop judges the
+// part again outside the lock.
+func (g *outputGuard) JudgeNow(ctx context.Context, text string, agent bool) string {
 	if !g.alone() && text != "" {
 		return verdictOutput
 	}
@@ -85,10 +116,29 @@ func (g *outputGuard) JudgeNow(_ context.Context, text string, agent bool) strin
 	if len(text) < indexLine {
 		return verdictClean
 	}
-	if g == nil || g.index == nil || !g.index.wholeNow() {
+	if g == nil || g.index == nil {
 		return verdictPending
 	}
-	hit, deferred, err := g.index.quotesIf(text, false)
+	if !g.index.wholeNow() {
+		if g.index.holed() {
+			// A hole of a terminal's history closes only with its copy: it is
+			// made here, within the models' judgeNowWait, so that a settle
+			// finds it taken.
+			wait, cancel := g.waitNow(ctx)
+			g.makeCopies(wait)
+			cancel()
+		}
+		return verdictPending
+	}
+	wait, cancel := g.waitNow(ctx)
+	seen, due, failed, ok := g.capture(wait, false)
+	cancel()
+	// The index whole after the read: what the read did not hold was fed
+	// before it, and is taken.
+	if !ok || len(due) > 0 || failed || !g.index.wholeNow() {
+		return verdictPending
+	}
+	hit, deferred, err := g.index.quotesIf(text, false, seen)
 	switch {
 	case err != nil, !hit && deferred:
 		return verdictPending
@@ -287,9 +337,16 @@ const settleEvery = 2 * time.Second
 // beside this one over the same folder or one that ended: what it may
 // have quoted lived in that process's memory), and when a source was
 // pruned after the row was written (what it quoted may be gone), else what
-// the check finds now. It answers how many rows it settled.
+// the check finds now. The sessions' due copies of their histories are made
+// first (settleCopies, bounded): a hole of a terminal's history closes only
+// with its copy, so a silent session's rows settle. It answers how many rows
+// it settled.
 func (s *Server) settlePending(ctx context.Context) int {
-	if s.dispatch == nil || s.copyCheck == nil || !s.outputs.whole(ctx) {
+	if s.dispatch == nil || s.copyCheck == nil {
+		return 0
+	}
+	s.copyCheck.settleCopies(ctx)
+	if !s.outputs.whole(ctx) {
 		return 0
 	}
 	rows, err := s.dispatch.PendingRows(ctx, dispatch.MaxPendingPage)

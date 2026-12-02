@@ -3,7 +3,7 @@ import { Terminal, type ILink, type ILinkProvider } from '@xterm/xterm'
 import { liveAttention } from '~/utils/attention'
 import { holdsBreak, PASTE_BREAKS, PASTE_HELD, PASTE_MOVED, PASTE_OFFLINE, pasteHeld, pasteKeys, startupShown } from '~/utils/terminalPaste'
 import { FitAddon } from '@xterm/addon-fit'
-import { scaledFont, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type SizerView } from '~/utils/terminalSizer'
+import { scaleFontCap, scaleStep, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type FontMeasures, type FontSearch, type SizerView } from '~/utils/terminalSizer'
 import { clipboardKey, forcesSelection, menuPress, pressClearsSelection, readRightClickPastes, rightClick, RightPress, withholdsMove, writeRightClickPastes } from '~/utils/terminalClipboard'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -11,12 +11,14 @@ import { findFileLocations } from '~/utils/links'
 import { openWebLink, terminalLinkHandler, type LinkTip } from '~/utils/terminalLinks'
 import { ALT_PASSTHROUGH_CODES, usePageAltCodes } from '~/composables/useShortcuts'
 import { NEWLINE_IN_PROMPT, newlineChord } from '~/utils/terminalKeys'
-import { closeReason, encodeText, FOLLOW_SIZE, type ActivityEntry, type Attention, type ChatHistory, type ChatMessage, type ChatPost, type ChatRoster, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimSwapChoice, type Role, type TranscriptEntry, type TransportKind, type ViewerInfo, type Welcome } from '~/utils/protocol'
+import { closeReason, encodeText, type ActivityEntry, type Attention, type ChatHistory, type ChatMessage, type ChatPost, type ChatRoster, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimSwapChoice, type Role, type TranscriptEntry, type TransportKind, type ViewerInfo, type Welcome } from '~/utils/protocol'
 import type { CloseInfo, TerminalTransport, TransportState } from '~/utils/transport/types'
 import type { LaneWire } from '~/utils/transport/decide'
 import type { QuestionReply, ReplyTaken } from '~/utils/reply'
 import { useSessionConnection } from '~/composables/useSessionConnection'
 import { FIT_DEBOUNCE_MS, helloSize, tileFit, tileScale } from '~/utils/tile'
+import { TerminalStream } from '~/utils/terminalStream'
+import { frameSeam } from '~/utils/transport/frameSeam'
 
 const props = withDefaults(
   defineProps<{
@@ -296,13 +298,20 @@ const linkTip = ref<LinkTip | null>(null)
 const sizedHere = computed(() => sizedElsewhere(sizerView()))
 // The line that says so sits under the grid: the scaled grid is placed in the pane above it (applyScale).
 const sizedLine = ref<HTMLElement>()
-/** The size the last hello carried: 0 × 0 when this view did not size the session as it connected. */
-let helloSent: { cols: number; rows: number } = { ...FOLLOW_SIZE }
 /** True once the process is gone: the cursor is hidden and stops blinking. */
 const ended = ref(false)
-let endedAtWelcome = false
 
 let term: Terminal | undefined
+/**
+ * What this view writes into its terminal beside the session's bytes, in xterm.js's own write queue (utils/terminalStream.ts): a
+ * welcome begins the terminal again at its size, `resize` and `ready` act once every byte before them is drawn, each fenced by its
+ * terminal, its connection and its welcome; the view's own fits wait while a welcome's replay is read.
+ */
+const stream = new TerminalStream({
+  giveUp: () => disconnect(true),
+  fit: (kind) => (kind === 'take' ? takeSize() : fitAndResize(2)),
+  ended: () => markEnded(),
+})
 let fit: FitAddon | undefined
 /**
  * The session's connection (useSessionConnection): the transport, its control messages and the requests over it. This view is a
@@ -451,6 +460,9 @@ function scheduleResize() {
  * new size (the bundled font settling in), and then the fit is done again, `retries` times at most.
  */
 function fitAndResize(retries: number) {
+  // While a welcome's replay is read the fit waits for its `ready` (the stream makes it then): sized now, the bytes before it would
+  // be drawn at a size they were not written for.
+  if (stream.owe('fit')) return
   fitPasses.value++
   const { cols, rows } = measure()
   // A chat has no terminal to size: the pane is fitted for the move back, and the session is asked nothing.
@@ -505,13 +517,23 @@ function scheduleTileScale() {
   })
 }
 
-// Scale mode: pick a font size that roughly fills the pane (a full view: up to
-// its own size, scaledFont), then apply the remaining factor, when it shrinks,
-// as a CSS transform so the whole screen stays visible. The font it settled on
-// is on the host as data-scaled-font, for a test to read once it has settled.
+// Scale mode: search for the largest font size whose grid fits the pane (a full
+// view: up to its own size; scaleStep), then apply the remaining factor, when it
+// shrinks, as a CSS transform so the whole screen stays visible: only where the
+// least size does not fit, since xterm.js places a pointer in a shrunk grid as if
+// it were not. The font it settled on is on the host as data-scaled-font, for a
+// test to read once it has settled.
 const scaledAt = ref<number>()
 let scaleFrame: number | undefined
-let fontAdjustments = 0
+/** The search for the font of the grid, pane and cells it is named by (scaleStep): begun again when any of them changes. */
+let fontSearch: FontSearch | undefined
+/** Each font's measured box for the grid and cells now (scaleStep): a pane that changes is answered from them, with no draw. */
+let fontMeasures: FontMeasures | undefined
+/** The font changes the scaled view has made, and how many of them drew a size never measured for its grid: for a test to read. */
+const scaleChanges = ref(0)
+const scaleTries = ref(0)
+/** How many times the bundled font has loaded: a font's cells are measured again then. */
+let fontsLoaded = 0
 
 function applyScale() {
   const el = term?.element
@@ -526,10 +548,21 @@ function applyScale() {
   if (!natW || !natH || !hw || hh <= 0) return
   const k = Math.min(hw / natW, hh / natH)
   const font = term.options.fontSize ?? props.fontSize
-  const want = scaledFont(font, k, props.fit, props.fontSize)
-  if (want !== font && fontAdjustments < 6) {
-    fontAdjustments++
-    term.options.fontSize = want // the element resizes; the observer calls applyScale again
+  const cap = scaleFontCap(props.fit, props.fontSize)
+  const at = { cols: term.cols, rows: term.rows, width: hw, height: hh, cap, dpr: window.devicePixelRatio, renderer: renderer.value, fonts: fontsLoaded }
+  const step = scaleStep(fontSearch, fontMeasures, at, font, { width: natW, height: natH })
+  fontSearch = step.search
+  fontMeasures = step.measures
+  if (step.font !== font) {
+    scaleChanges.value++
+    if (step.tried) scaleTries.value++
+    // A try: drawn at about the size the grid has now, so that a size that does not fit shows inside the pane until it is measured.
+    const t = Math.min((k * font) / step.font, 1)
+    el.style.transform = `translate(${Math.round((hw - (natW * step.font * t) / font) / 2)}px, ${Math.round((hh - (natH * step.font * t) / font) / 2)}px) scale(${t})`
+    term.options.fontSize = step.font
+    // Measured again on the next frame: xterm.js sizes the element as the font is set, and two sizes with cells as large resize
+    // nothing for the observer to see.
+    scheduleScale()
     return
   }
   scaledAt.value = font
@@ -552,7 +585,7 @@ function applyFitMode() {
   }
   scaledView.value = want
   if (want) {
-    fontAdjustments = 0
+    fontSearch = undefined
     if (el) observer?.observe(el)
     scheduleScale()
   } else {
@@ -571,6 +604,8 @@ function applyFitMode() {
  * collapsed under the editor, #432 review round 2) takes nothing: fitted there it would ask a row or none of every viewer.
  */
 function takeSize() {
+  // A press while a welcome's replay is read takes the size at its `ready`, over any fit of the view's own then owed.
+  if (stream.owe('take')) return
   const h = host.value
   if (!term || !fit || !conn.transport.value || !mayFit() || !h?.clientWidth || !h.clientHeight) return
   const el = term.element
@@ -584,10 +619,26 @@ function takeSize() {
 
 // The line under the grid shown or gone: the grid is placed again around it.
 watch(sizedHere, () => {
-  if (!scaledView.value) return
-  fontAdjustments = 0
-  scheduleScale()
+  if (scaledView.value) scheduleScale()
 }, { flush: 'post' })
+
+// Another renderer draws a font's cells otherwise: the search begins again (its name holds the renderer).
+watch(renderer, () => {
+  if (scaledView.value) scheduleScale()
+})
+
+// The device pixel ratio changed (a zoom, another screen): a font's cells may be other widths, and the search begins again (its name
+// holds the ratio), whether or not the grid's box changed with it.
+let dprQuery: MediaQueryList | undefined
+function onDprChange() {
+  watchDpr()
+  if (scaledView.value) scheduleScale()
+}
+function watchDpr() {
+  dprQuery?.removeEventListener('change', onDprChange)
+  dprQuery = window.matchMedia?.(`(resolution: ${window.devicePixelRatio}dppx)`)
+  dprQuery?.addEventListener('change', onDprChange)
+}
 
 function scheduleScale() {
   if (scaleFrame !== undefined) return
@@ -624,25 +675,26 @@ function handleControl(msg: ControlMessage) {
       sessionSize.value = { cols: msg.cols, rows: msg.rows }
       welcomed.value = true
       existsCache.clear()
-      // Sessions that already ended are marked once the scrollback has replayed.
-      endedAtWelcome = isEnded(msg.status)
-      // A view that does not size the session shows it at its size, and so
-      // does one whose pane was not laid out as it connected, until it fits.
-      if (msg.cols && msg.rows && (!sizes() || !helloSent.cols)) term?.resize(msg.cols, msg.rows)
+      // The terminal begins again at the welcome's size, after every byte before it, whatever follows: the state, the raw
+      // replay or nothing. A session that already ended is marked so at the replay's `ready`.
+      stream.welcome(msg, isEnded(msg.status))
       scheduleTileScale()
       applyFitMode()
       emit('welcome', msg)
       break
     case 'ready':
-      if (endedAtWelcome) markEnded()
+      stream.ready()
       break
     case 'resize':
       // Another viewer's resize is followed, never answered with one of this view's own. It also says who sizes the session now.
-      if (sizerKnown.value) sizedBy.value = msg.by ?? ''
-      if (msg.cols && msg.rows) sessionSize.value = { cols: msg.cols, rows: msg.rows }
-      if (msg.cols && msg.rows && (term?.cols !== msg.cols || term?.rows !== msg.rows)) term?.resize(msg.cols, msg.rows)
-      scheduleTileScale()
-      applyFitMode()
+      // Once every byte before it is drawn: the bytes were written at the size before it.
+      stream.barrier(() => {
+        if (sizerKnown.value) sizedBy.value = msg.by ?? ''
+        if (msg.cols && msg.rows) sessionSize.value = { cols: msg.cols, rows: msg.rows }
+        if (msg.cols && msg.rows && (term?.cols !== msg.cols || term?.rows !== msg.rows)) term?.resize(msg.cols, msg.rows)
+        scheduleTileScale()
+        applyFitMode()
+      })
       break
     case 'status':
       emit('status', msg.status, msg.exitCode)
@@ -672,14 +724,16 @@ function handleControl(msg: ControlMessage) {
       // process (its ring and screens are new on the owner too).
       if (msg.way !== drawnWay) {
         drawnWay = msg.way
-        term?.reset()
+        const way = msg.way
         // Back in the terminal: the new process starts at the size the session had before the chat, which refused every resize
         // meanwhile; this window's fit is asked again, as its connect asks it (the owner takes it from the window that sizes the
-        // session, or from one of the owner's own when none does).
-        if (msg.way === 'terminal' && mayFit()) {
+        // session, or from one of the owner's own when none does), once the terminal has begun again. The begin reads the
+        // session's size as it runs, after the resizes written before it have set it.
+        stream.way(() => sessionSize.value, () => {
+          if (way !== 'terminal' || !mayFit() || stream.owe('fit')) return
           const { cols, rows } = measure(true)
           if (cols) conn.resize(cols, rows)
-        }
+        })
       }
       break
     case 'chat_history':
@@ -709,11 +763,11 @@ async function connect() {
   overlay.value = null
   notice.value = ''
   connecting.value = true
-  // A fresh connection starts live again; reset() also re-shows the cursor.
+  // A fresh connection starts live again; its welcome begins the terminal again, which also re-shows the cursor.
   ended.value = false
-  endedAtWelcome = false
   term.options.cursorBlink = !props.compact
-  term.reset()
+  // The state of the terminal it keeps, unless a state was cut on its way before (the stream steps down).
+  const state = stream.connect(term.options.scrollback ?? props.scrollback)
   try {
     role.value = ''
     welcomed.value = false
@@ -727,13 +781,12 @@ async function connect() {
       }
       term.options.fontSize = props.fontSize
     }
-    helloSent = measure(true)
-    const connected = conn.connect(helloSent)
+    const connected = conn.connect({ ...measure(true), ...(state ? { state } : {}) })
     const t = conn.transport.value!
     stopWatch = watch([t.kind, t.state, t.rtt], ([kind, state, rtt]) => emit('transport', { kind, state, rtt }), { immediate: true })
     await connected
     t.ping()
-    if (sizes() && !chatShown.value) {
+    if (sizes() && !chatShown.value && !stream.owe('fit')) {
       const { cols, rows } = measure()
       if (cols) t.resize(cols, rows)
     }
@@ -748,6 +801,7 @@ async function connect() {
 }
 
 function disconnect(showOverlay = true) {
+  stream.disconnect()
   stopWatch?.()
   stopWatch = undefined
   conn.disconnect()
@@ -897,6 +951,8 @@ onMounted(() => {
     return !(e.type === 'keydown' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (ALT_PASSTHROUGH_CODES.has(e.code) || pageAltCodes.has(e.code)))
   })
   term.open(host.value!)
+  stream.term = term
+  frameSeam?.terminal?.(term)
   grid.value = { cols: term.cols, rows: term.rows }
   // Capture, so a right-click that copies or pastes never reaches the menu's trigger.
   window.addEventListener('mousedown', onAnyMouseDown, true)
@@ -909,6 +965,8 @@ onMounted(() => {
   // Re-measure once the bundled font has loaded so cell metrics are exact.
   document.fonts?.ready.then(() => {
     if (!term) return
+    // A font's cells are measured again: the search begins again (its name holds the count).
+    fontsLoaded++
     if (scaledView.value) scheduleScale()
     else scheduleResize()
   })
@@ -934,9 +992,8 @@ onMounted(() => {
     conn.sendInput(bytes)
   })
   if (sizes() && host.value?.clientWidth && host.value.clientHeight) fitPane()
-  observer = new ResizeObserver((entries) => {
+  observer = new ResizeObserver(() => {
     if (scaledView.value) {
-      if (entries.some((e) => e.target === host.value)) fontAdjustments = 0
       scheduleScale()
     } else {
       scheduleResize()
@@ -944,6 +1001,7 @@ onMounted(() => {
   })
   observer.observe(host.value!)
   if (scaledView.value && term.element) observer.observe(term.element)
+  watchDpr()
   // A tab brought back sizes its session again: the view the person looks at wins.
   document.addEventListener('visibilitychange', onVisibility)
   pingTimer = window.setInterval(() => conn.ping(), 10000)
@@ -958,6 +1016,7 @@ onBeforeUnmount(() => {
   screenEl?.removeEventListener('mousemove', onScreenMouseMove)
   screenEl = null
   observer?.disconnect()
+  dprQuery?.removeEventListener('change', onDprChange)
   document.removeEventListener('visibilitychange', onVisibility)
   stopTheme?.()
   if (scaleFrame !== undefined) window.cancelAnimationFrame(scaleFrame)
@@ -965,6 +1024,7 @@ onBeforeUnmount(() => {
   window.clearTimeout(resizeTimer)
   window.clearInterval(pingTimer)
   disconnect(false)
+  stream.term = null
   term?.dispose()
   term = undefined
 })
@@ -973,7 +1033,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="relative h-full w-full overflow-hidden" :class="compact ? '' : 'rounded-lg border border-default'" :data-session-way="conn.way.value" :data-way-noted="conn.noted.value || undefined" :data-welcomed="welcomed || undefined" :data-transcript-frames="transcriptFrames">
     <UContextMenu :items="terminalMenu" :disabled="compact">
-      <div ref="host" class="terminal-host" :class="{ 'terminal-compact': compact, 'terminal-scale': scaledView, 'terminal-tile': props.fit === 'tile', invisible: chatShown }" :data-ended="ended ? 'true' : undefined" :data-renderer="renderer" :data-cols="grid.cols || undefined" :data-rows="grid.rows || undefined" :data-scaled-font="scaledAt" :data-fit-passes="fitPasses" :data-fit-resizes="fitResizes" :aria-label="readOnly ? 'terminal (read-only)' : 'terminal'" role="region" />
+      <div ref="host" class="terminal-host" :class="{ 'terminal-compact': compact, 'terminal-scale': scaledView, 'terminal-tile': props.fit === 'tile', invisible: chatShown }" :data-ended="ended ? 'true' : undefined" :data-renderer="renderer" :data-cols="grid.cols || undefined" :data-rows="grid.rows || undefined" :data-scaled-font="scaledAt" :data-scale-changes="scaleChanges" :data-scale-tries="scaleTries" :data-fit-passes="fitPasses" :data-fit-resizes="fitResizes" :aria-label="readOnly ? 'terminal (read-only)' : 'terminal'" role="region" />
     </UContextMenu>
 
     <!-- A chat, over the terminal's pane: the whole view, or a tile's form (the end of the conversation, read-only). The page's `ask` (the card for a question) goes to the chat,

@@ -85,17 +85,28 @@ type fpRef struct {
 // session's ring as rendered, a screen's rows): its folded text from base
 // on, at most cap bytes, and the winnowing's state across the feeds.
 type liveSource struct {
-	text    []byte
-	base    int64
-	cap     int
-	plain   plainState
-	space   bool   // the last byte of text is a folded space
-	line    []byte // the line being read, plain and folded
-	lineOff int64  // where it begins in the folded text
-	wins    []winHash
-	picked  int64
-	pickedH uint64
-	refs    []fpHash // the fingerprints it holds, for its prune
+	text  []byte
+	base  int64
+	cap   int
+	plain plainState
+	space bool // the last byte of text is a folded space
+	// The line being read, its whole-line fingerprint made as its bytes
+	// come: lineOpen says one is begun, lineOff where it begins in the
+	// folded text, lineH the FNV-64a of its bytes up to its last that is not
+	// a space and lineN their number, lineSp the spaces read after them
+	// (left out of a line's fingerprint unless more follows). No byte of the
+	// line is held: its room is these five fields however long the line
+	// runs, so a line that never ends (rows a terminal wraps for ever) costs
+	// a source nothing beyond its text and that text's fingerprints.
+	lineOpen bool
+	lineOff  int64
+	lineH    uint64
+	lineN    int
+	lineSp   int
+	wins     []winHash
+	picked   int64
+	pickedH  uint64
+	refs     []fpHash // the fingerprints it holds, for its prune
 }
 
 type winHash struct {
@@ -142,8 +153,9 @@ type outputIndex struct {
 	// fed is the bytes fed to each live source; holes the live sources
 	// whose queued bytes were let go below what their rings still hold
 	// (cut by the bound across sources), each until fed reaches its mark,
-	// when the ring has turned over past the cut. While any source is
-	// holed no text is judged clean: the index is not whole.
+	// when the ring has turned over past the cut, and a terminal's history
+	// (term:) until a whole copy of it is indexed (feedWhole). While any
+	// source is holed no text is judged clean: the index is not whole.
 	fed     map[string]int64
 	holes   map[string]*hole
 	holeGen int
@@ -153,9 +165,22 @@ type outputIndex struct {
 	waited atomic.Int64
 	// readsCut counts the checks that met maxSourceReads (quotesIf).
 	readsCut atomic.Int64
-	done     uint64
-	progress chan struct{}
-	wake     chan struct{}
+	// termWaiting names the terminals' histories (term:<id>) whose copy a
+	// waiting check ended pending for, still due (outputGuard.captured);
+	// termFailed those whose model a check found failed
+	// (outputGuard.capture). Each is kept for its session and goes when its
+	// copy is taken (feedWhole), at a renewal of its terminal (termClear,
+	// from termText.Renewed) and at its session's removal (termClear): the
+	// state names each while any is held. termCopies counts, for each
+	// session, the copies taken and the renewals told (termRenewed): a note
+	// carries the count its cause was seen at and is let go where it has
+	// moved since (termNote).
+	termWaiting map[string]bool
+	termFailed  map[string]bool
+	termCopies  map[string]uint64
+	done        uint64
+	progress    chan struct{}
+	wake        chan struct{}
 	// screens gives every live screen's rows by source (screen:<session>),
 	// read whole at a check (watchScreens); shots the screens whose
 	// snapshot is queued and not yet taken, and lastShot each screen's
@@ -176,7 +201,28 @@ type outputIndex struct {
 	wg        sync.WaitGroup
 	// now is the clock of a prune's time.
 	now func() time.Time
+	// betweenPieces, a test's seam, runs between two pieces of a feed of a
+	// terminal's history (termPiece), with mu not held.
+	betweenPieces func(name string)
 }
+
+// liveFileSources is the condition, in the file's terms, of the sources a
+// process holds live and lets go with it: a session's ring, its screen's
+// snapshots and its terminal's history. Their rows in the file go at the
+// open, and a lookup reads them from memory alone.
+const liveFileSources = `source LIKE 'ring:%' OR source LIKE 'screen:%' OR source LIKE 'term:%'`
+
+// liveOnly says source is one liveFileSources names: its fingerprints are
+// read from memory, never from the file or its cache.
+func liveOnly(source string) bool {
+	return strings.HasPrefix(source, "ring:") || strings.HasPrefix(source, "screen:") || strings.HasPrefix(source, "term:")
+}
+
+// termPiece bounds the bytes of a terminal's history (term:<id>) one hold
+// of mu indexes: a feed is handed to addLive in pieces of at most this
+// many, mu let go between them, so no feed holds the index's lock long
+// (the feeder waits for that lock in the session's pump).
+const termPiece = 256 << 10
 
 // waitCount is the context key of a counter whole adds to each time it
 // waits for the feeds: a test counts the waits of one call (a write's)
@@ -201,7 +247,8 @@ CREATE INDEX IF NOT EXISTS prunes_at ON prunes (at);
 
 // openOutputIndex opens the index in dir (its file made when absent),
 // bounded at bound bytes (defaultIndexBound for 0). A live source of a
-// process before this one (a ring, a screen) went with that process, so
+// process before this one (a ring, a screen, a terminal's history) went
+// with that process, so
 // its fingerprints are let go at the open, each source's prune recorded
 // with the open's time.
 func openOutputIndex(dir string, bound int64) (*outputIndex, error) {
@@ -211,8 +258,8 @@ func openOutputIndex(dir string, bound int64) (*outputIndex, error) {
 	x := &outputIndex{path: filepath.Join(dir, indexFile), bound: bound, live: map[string]*liveSource{}, mem: map[uint64][]fpRef{},
 		cache: map[uint64][]fpRef{}, readers: map[string]func(string) ([]byte, bool){}, progress: make(chan struct{}),
 		shots: map[string]bool{}, lastShot: map[string]string{}, rings: map[string]*ringFeed{}, maxQueued: defaultMaxQueued,
-		fed: map[string]int64{}, holes: map[string]*hole{},
-		wake: make(chan struct{}, 1), now: time.Now}
+		fed: map[string]int64{}, holes: map[string]*hole{}, termWaiting: map[string]bool{}, termFailed: map[string]bool{},
+		termCopies: map[string]uint64{}, wake: make(chan struct{}, 1), now: time.Now}
 	if _, err := os.Stat(x.path); errors.Is(err, os.ErrNotExist) {
 		x.fresh = true
 	}
@@ -259,11 +306,11 @@ func (x *outputIndex) open() error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO prunes (source, upto, at) SELECT DISTINCT source, -1, ? FROM fp WHERE source LIKE 'ring:%' OR source LIKE 'screen:%'`, at); err != nil {
+	if _, err := tx.Exec(`INSERT INTO prunes (source, upto, at) SELECT DISTINCT source, -1, ? FROM fp WHERE `+liveFileSources, at); err != nil {
 		db.Close()
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM fp WHERE source LIKE 'ring:%' OR source LIKE 'screen:%'`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM fp WHERE ` + liveFileSources); err != nil {
 		db.Close()
 		return err
 	}
@@ -360,47 +407,48 @@ func (x *outputIndex) reader(kind string, f func(id string) ([]byte, bool)) {
 	x.readers[kind] = f
 }
 
-// ringFeed is a live source's bytes queued and not yet indexed, and
-// whether some were let go before the index took them.
+// ringFeed is a live source's bytes queued and not yet indexed, whether
+// some were let go before the index took them, and the allowance of the
+// latest feed joined to it, which the index takes the bytes with.
 type ringFeed struct {
 	buf  []byte
 	lost bool
+	keep int
 }
 
 // defaultMaxQueued bounds the bytes of live sources queued across them.
 const defaultMaxQueued = 64 << 20
 
 // feed takes captured bytes of the live source name (a session's ring,
-// `ring:<id>`), at most keep bytes of whose folded text it holds; never
-// waits on the file. A chunk arriving while the source's feed is queued
-// joins it; the queued bytes are held to keep and a quarter (what the
-// source itself holds before it cuts), and to maxQueued across sources:
-// what is let go is a prune of the source when the index takes the feed,
-// so a text written meanwhile that may have quoted it is output.
-func (x *outputIndex) feed(name string, p []byte, keep int) {
+// `ring:<id>`; its terminal's history, `term:<id>`), at most keep bytes of
+// whose folded text it holds: the allowance of every feed, a queued feed
+// carrying the latest (a ring's is one for its life); never waits on the
+// file. A chunk arriving while the source's feed is queued joins it; the
+// queued bytes are held to keep and a quarter (what the source itself
+// holds before it cuts), and to maxQueued across sources: what is let go
+// is a prune of the source when the index takes the feed, so a text
+// written meanwhile that may have quoted it is output. It answers whether
+// it let go of bytes the source still holds (the cut by maxQueued): the
+// source is holed. A ring's hole closes once the ring has turned over past
+// the cut; a terminal's history keeps its rows, so its hole closes only
+// with a whole copy of it (feedWhole), which its feeder owes from then on.
+func (x *outputIndex) feed(name string, p []byte, keep int) (dropped bool) {
 	x.mu.Lock()
 	if x.closed {
 		x.mu.Unlock()
-		return
+		return false
 	}
 	limit := keep + keep/4
 	if keep <= 0 {
 		limit = x.maxQueued
 	}
-	x.fed[name] += int64(len(p))
-	closing := 0
-	if h := x.holes[name]; h != nil && !h.closing && x.fed[name] >= h.mark {
-		// The ring has turned over past the cut: what it held then is gone
-		// from it, and every text written while it was holed is output. The
-		// hole stays until that prune's row is committed (closeHole).
-		h.closing, closing = true, h.gen
-	}
+	closing := x.closingLocked(name, len(p))
 	holeAt := func(cut bool) {
 		if !cut {
 			return
 		}
 		mark := int64(math.MaxInt64)
-		if keep > 0 {
+		if keep > 0 && !strings.HasPrefix(name, "term:") {
 			mark = x.fed[name] + int64(keep)
 		}
 		x.holeGen++
@@ -409,6 +457,7 @@ func (x *outputIndex) feed(name string, p []byte, keep int) {
 	if q := x.rings[name]; q != nil {
 		x.queued -= len(q.buf)
 		q.buf = append(q.buf, p...)
+		q.keep = keep
 		lost, cut := x.holdQueued(q, limit)
 		q.lost = lost || q.lost
 		holeAt(cut)
@@ -417,9 +466,9 @@ func (x *outputIndex) feed(name string, p []byte, keep int) {
 		if closing != 0 {
 			x.enqueue(func() { x.closeHole(name, closing) })
 		}
-		return
+		return cut
 	}
-	q := &ringFeed{buf: bytes.Clone(p)}
+	q := &ringFeed{buf: bytes.Clone(p), keep: keep}
 	lost, cut := x.holdQueued(q, limit)
 	q.lost = lost
 	holeAt(cut)
@@ -429,19 +478,114 @@ func (x *outputIndex) feed(name string, p []byte, keep int) {
 	if closing != 0 {
 		x.enqueue(func() { x.closeHole(name, closing) })
 	}
-	x.enqueue(func() {
-		x.mu.Lock()
-		if x.rings[name] == q {
-			delete(x.rings, name)
-		}
-		x.queued -= len(q.buf)
-		buf, lost := q.buf, q.lost
-		x.mu.Unlock()
-		if lost {
-			x.dropSource(name, -1)
-		}
+	x.enqueue(func() { x.takeQueued(name, q) })
+	return cut
+}
+
+// closingLocked counts p's bytes as fed to the live source name and says
+// which of its holes, if any, closes with them (0 for none): the ring has
+// turned over past the cut. The caller holds mu.
+func (x *outputIndex) closingLocked(name string, n int) int {
+	x.fed[name] += int64(n)
+	if h := x.holes[name]; h != nil && !h.closing && x.fed[name] >= h.mark {
+		// What it held then is gone from it, and every text written while it
+		// was holed is output. The hole stays until that prune's row is
+		// committed (closeHole).
+		h.closing = true
+		return h.gen
+	}
+	return 0
+}
+
+// takeQueued indexes the queued feed q of the live source name, with the
+// allowance of the latest feed joined to it. A terminal's history is
+// handed to addLive in pieces of at most termPiece bytes, the index's lock
+// let go between them; every other source whole.
+func (x *outputIndex) takeQueued(name string, q *ringFeed) {
+	x.mu.Lock()
+	if x.rings[name] == q {
+		delete(x.rings, name)
+	}
+	x.queued -= len(q.buf)
+	buf, lost, keep := q.buf, q.lost, q.keep
+	between := x.betweenPieces
+	x.mu.Unlock()
+	if lost {
+		x.dropSource(name, -1)
+	}
+	if !strings.HasPrefix(name, "term:") {
 		x.addLive(name, buf, keep)
-	})
+		return
+	}
+	for first := true; first || len(buf) > 0; first = false {
+		if !first && between != nil {
+			between(name)
+		}
+		n := min(len(buf), termPiece)
+		x.addLive(name, buf[:n], keep)
+		buf = buf[n:]
+	}
+}
+
+// room is what a feed of the live source name could take now: nothing
+// while a feed of it is queued, else the queue's free space across
+// sources. It only says whether a copy is worth building; feedWhole alone
+// applies the limits, with the allowance it is handed.
+func (x *outputIndex) room(name string) int {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.closed || x.rings[name] != nil {
+		return 0
+	}
+	return max(x.maxQueued-x.queued, 0)
+}
+
+// feedWhole takes all of p as the next bytes of the live source name, with
+// the allowance keep, or nothing: under one hold of mu it takes p only if
+// no feed of name is queued, p is within keep and a quarter, and p fits
+// the queue's free space across sources; otherwise it answers false and
+// nothing of p is counted. What it takes is queued as a feed is, so a
+// later feed joins it. A terminal's history holed by a feed let go (feed)
+// is whole again with the copy it takes: the hole closes once the copy is
+// indexed, its prune recorded.
+func (x *outputIndex) feedWhole(name string, p []byte, keep int) bool {
+	x.mu.Lock()
+	limit := keep + keep/4
+	if keep <= 0 {
+		limit = x.maxQueued
+	}
+	if x.closed || x.rings[name] != nil || len(p) > limit || len(p) > x.maxQueued-x.queued {
+		x.mu.Unlock()
+		return false
+	}
+	closing := x.closingLocked(name, len(p))
+	// The copy taken: what the status said of the source's session goes,
+	// and a note made before it is let go.
+	delete(x.termWaiting, name)
+	delete(x.termFailed, name)
+	x.termCopies[name]++
+	copied := 0
+	if h := x.holes[name]; h != nil && !h.closing && strings.HasPrefix(name, "term:") {
+		h.closing = true
+		copied = h.gen
+	}
+	var q *ringFeed
+	if len(p) > 0 {
+		q = &ringFeed{buf: bytes.Clone(p), keep: keep}
+		x.queued += len(q.buf)
+		x.rings[name] = q
+	}
+	x.mu.Unlock()
+	if closing != 0 {
+		x.enqueue(func() { x.closeHole(name, closing) })
+	}
+	if q != nil {
+		x.enqueue(func() { x.takeQueued(name, q) })
+	}
+	if copied != 0 {
+		x.enqueue(func() { x.closeHole(name, copied) })
+	}
+	return true
 }
 
 // holdQueued cuts q's bytes to their last limit, and further so the bytes
@@ -494,7 +638,60 @@ func (x *outputIndex) closeHole(name string, gen int) {
 	}
 }
 
-// holed says a live source is holed (holes): the caller holds mu.
+// termNote notes for the status that the session's terminal history name
+// waits for its copy (failed false) or that its model failed (failed true),
+// a cause a check saw when the session's count of copies and renewals was
+// at: where it has moved since, the copy or the renewal answered the cause
+// and the note is let go.
+func (x *outputIndex) termNote(name string, failed bool, at uint64) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.termCopies[name] != at {
+		return
+	}
+	if failed {
+		x.termFailed[name] = true
+	} else {
+		x.termWaiting[name] = true
+	}
+}
+
+// termClear lets go of what the status says of the session's terminal
+// history name, and of its count: its session removed.
+func (x *outputIndex) termClear(name string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	delete(x.termWaiting, name)
+	delete(x.termFailed, name)
+	delete(x.termCopies, name)
+}
+
+// termRenewed lets go of what the status says of the session's terminal
+// history name, its terminal started again, and counts the renewal: a note
+// made before it is let go.
+func (x *outputIndex) termRenewed(name string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	delete(x.termWaiting, name)
+	delete(x.termFailed, name)
+	x.termCopies[name]++
+}
+
+// termCopiesOf is the session's count of copies taken and renewals told.
+func (x *outputIndex) termCopiesOf(name string) uint64 {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.termCopies[name]
+}
+
+// holed says a live source is holed (holes).
+func (x *outputIndex) holed() bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.holedLocked()
+}
+
+// holedLocked says a live source is holed (holes): the caller holds mu.
 func (x *outputIndex) holedLocked() bool { return len(x.holes) > 0 }
 
 // keepText takes the whole text of a kept source (a check's log,
@@ -600,14 +797,16 @@ func (x *outputIndex) prunePrefix(prefix string) {
 	})
 }
 
-// addLive indexes p as the next bytes of the live source.
+// addLive indexes p as the next bytes of the live source, which holds at
+// most keep bytes of its folded text from now on (each call's allowance).
 func (x *outputIndex) addLive(name string, p []byte, keep int) {
 	x.mu.Lock()
 	s := x.live[name]
 	if s == nil {
-		s = &liveSource{cap: keep, picked: -1}
+		s = &liveSource{picked: -1}
 		x.live[name] = s
 	}
+	s.cap = keep
 	var out []fpHash
 	for _, c := range s.plain.next(p) {
 		out = s.add(c, out)
@@ -661,15 +860,31 @@ func (s *liveSource) add(c byte, out []fpHash) []fpHash {
 	} else {
 		s.space = false
 	}
-	if len(s.line) == 0 {
+	if !s.lineOpen {
 		if c == ' ' {
 			return s.push(c, out)
 		}
-		s.lineOff = s.base + int64(len(s.text))
+		s.lineOpen, s.lineOff, s.lineH, s.lineN, s.lineSp = true, s.base+int64(len(s.text)), fnvOffset, 0, 0
 	}
-	s.line = append(s.line, c)
+	if c == ' ' {
+		s.lineSp++
+	} else {
+		for ; s.lineSp > 0; s.lineSp-- {
+			s.lineH = (s.lineH ^ ' ') * fnvPrime
+			s.lineN++
+		}
+		s.lineH = (s.lineH ^ uint64(c)) * fnvPrime
+		s.lineN++
+	}
 	return s.push(c, out)
 }
+
+// FNV-64a's offset and prime (hash/fnv): a line's running digest is
+// hashBytes of its bytes.
+const (
+	fnvOffset = 14695981039346656037
+	fnvPrime  = 1099511628211
+)
 
 // push appends c to the folded text and winnows the window it ends.
 func (s *liveSource) push(c byte, out []fpHash) []fpHash {
@@ -720,13 +935,13 @@ func robustPick(wins []winHash, picked int64, pickedH uint64) (winHash, bool) {
 	return m, true
 }
 
-// endLine hashes the line read so far whole, when long enough.
+// endLine fingerprints the line read so far whole, its trailing spaces
+// left out, when long enough.
 func (s *liveSource) endLine(out []fpHash) []fpHash {
-	line := bytes.TrimRight(s.line, " ")
-	if len(line) >= indexLine {
-		out = append(out, fpHash{h: hashBytes(line) ^ lineSalt, ref: fpRef{off: s.lineOff, kind: fpLine, n: len(line)}})
+	if s.lineOpen && s.lineN >= indexLine {
+		out = append(out, fpHash{h: s.lineH ^ lineSalt, ref: fpRef{off: s.lineOff, kind: fpLine, n: s.lineN}})
 	}
-	s.line = s.line[:0]
+	s.lineOpen = false
 	return out
 }
 
@@ -938,6 +1153,15 @@ func (x *outputIndex) behind() bool {
 	return x.done < x.taken && x.db != nil && x.broken == "" && !x.saturated && !x.rebuilding
 }
 
+// termFailedWords is the sync status while a session's model has failed
+// (outputGuard.capture): every text is pending until that session's
+// terminal starts again (a new model, its copy taken) or it is removed.
+const termFailedWords = "A session's terminal could not be followed. Text written meanwhile waits until that session's terminal starts again or the session is removed."
+
+// termWaitingWords is the sync status while a session's copy of its
+// terminal's history waits for the index (outputGuard.captured).
+const termWaitingWords = "A session's terminal history is waiting to be indexed. Text written meanwhile is checked later."
+
 // state is the index's state in words, for the sync status: "" when whole.
 func (x *outputIndex) state() string {
 	x.mu.Lock()
@@ -951,6 +1175,10 @@ func (x *outputIndex) state() string {
 		return "the output check is reindexing: text written meanwhile waits"
 	case x.holedLocked():
 		return "a session printed past what the output check could take: text written meanwhile stays on this machine"
+	case len(x.termFailed) > 0:
+		return termFailedWords
+	case len(x.termWaiting) > 0:
+		return termWaitingWords
 	}
 	return ""
 }
@@ -1007,12 +1235,16 @@ func (x *outputIndex) lookup(hs []uint64) (map[uint64][]fpRef, error) {
 			x.cache = map[uint64][]fpRef{}
 		}
 		for _, h := range batch {
-			x.cache[h] = found[h]
+			// A live source's rows are read from memory alone: the file's and
+			// the cache's hold the kept sources'.
+			var kept []fpRef
 			for _, r := range found[h] {
-				if !strings.HasPrefix(r.source, "ring:") && !strings.HasPrefix(r.source, "screen:") {
-					out[h] = append(out[h], r)
+				if !liveOnly(r.source) {
+					kept = append(kept, r)
 				}
 			}
+			x.cache[h] = kept
+			out[h] = append(out[h], kept...)
 		}
 		x.mu.Unlock()
 	}
@@ -1075,18 +1307,21 @@ func foldText(raw []byte) []byte {
 }
 
 // quotes says whether the value (folded) quotes captured output by the
-// rule: a run of at least indexMatch bytes, or two whole lines of at
-// least indexLine bytes each, found in a source; each hit confirmed
-// against its source's text, one that cannot be confirmed counting.
-func (x *outputIndex) quotes(value string) (bool, error) {
-	hit, _, err := x.quotesIf(value, true)
+// rule: a run of at least indexMatch bytes found in a source, or two whole
+// lines of at least indexLine bytes each, found anywhere (the sources, the
+// live screens, and what a check read of the sessions' models, seen: each
+// a text's lines), the value's lines counted once each wherever found; each
+// hit in the index confirmed against its source's text, one that cannot be
+// confirmed counting.
+func (x *outputIndex) quotes(value string, seen ...[]string) (bool, error) {
+	hit, _, err := x.quotesIf(value, true, seen)
 	return hit, err
 }
 
 // quotesIf is quotes, a hit on a kept source confirmed through its reader
 // only when read says so: deferred, with no hit, when such a hit was left
 // unconfirmed (the caller holds a lock the reader takes: the ledger's).
-func (x *outputIndex) quotesIf(value string, read bool) (hit, deferred bool, err error) {
+func (x *outputIndex) quotesIf(value string, read bool, seen [][]string) (hit, deferred bool, err error) {
 	folded := foldText([]byte(value))
 	var hs []uint64
 	type at struct {
@@ -1142,7 +1377,8 @@ func (x *outputIndex) quotesIf(value string, read bool) (hit, deferred bool, err
 	if len(hs) == 0 {
 		return false, false, nil
 	}
-	if x.onScreen(folded, lines) {
+	run, linesHit := x.onScreen(folded, lines, seen)
+	if run {
 		return true, false, nil
 	}
 	found, err := x.lookup(hs)
@@ -1165,7 +1401,6 @@ func (x *outputIndex) quotesIf(value string, read bool) (hit, deferred bool, err
 		texts[src], bases[src], readable[src], unread[src] = t, b, ok, later
 		return t, b, ok, later
 	}
-	linesHit := map[int]bool{}
 	for h, refs := range found {
 		for _, r := range refs {
 			for _, p := range places[h] {
@@ -1207,17 +1442,23 @@ func (x *outputIndex) quotesIf(value string, read bool) (hit, deferred bool, err
 	return false, deferred, nil
 }
 
-// onScreen says whether the value (folded, and its long lines) quotes
-// what a live screen shows now, by the rule: the screens are read whole,
-// not through the index.
-func (x *outputIndex) onScreen(folded []byte, lines [][]byte) bool {
+// onScreen reads the value (folded, and its long lines) against what the
+// live screens show now and what a check read of the sessions' models
+// (seen), each read whole, not through the index: whether one holds a run
+// of the rule's, and which of the value's lines are found in any.
+func (x *outputIndex) onScreen(folded []byte, lines [][]byte, seen [][]string) (bool, map[int]bool) {
 	x.mu.Lock()
 	fn := x.screens
 	x.mu.Unlock()
-	if fn == nil {
-		return false
+	var texts [][]string
+	if fn != nil {
+		for _, rows := range fn() {
+			texts = append(texts, rows)
+		}
 	}
-	for _, rows := range fn() {
+	texts = append(texts, seen...)
+	hits := map[int]bool{}
+	for _, rows := range texts {
 		text := foldText([]byte(strings.Join(rows, "\n")))
 		if len(text) >= indexMatch && len(folded) >= indexMatch {
 			wins := map[uint64][]int{}
@@ -1228,25 +1469,24 @@ func (x *outputIndex) onScreen(folded []byte, lines [][]byte) bool {
 			for i := 0; i+indexWindow <= len(folded); i++ {
 				for _, j := range wins[hashBytes(folded[i:i+indexWindow])] {
 					if commonRun(folded, i, text, j) >= indexMatch {
-						return true
+						return true, nil
 					}
 				}
 			}
 		}
-		hit := 0
-		for _, l := range lines {
+		for n, l := range lines {
+			if hits[n] {
+				continue
+			}
 			for _, row := range rows {
 				if r := bytes.TrimRight(foldText([]byte(row)), " "); bytes.Equal(r, l) {
-					hit++
+					hits[n] = true
 					break
 				}
 			}
 		}
-		if hit >= 2 {
-			return true
-		}
 	}
-	return false
+	return false, hits
 }
 
 // commonRun is the length of the run common to a and b through a[i] and

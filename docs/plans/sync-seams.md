@@ -1167,11 +1167,69 @@ keeps, told after its commit (`ledger.OnLog`), read again through the
 ledger for a confirmation, and pruned with its run; every entry a
 session's history record keeps (its activity's and its chat's words),
 told as it is kept (`journal.Options.Kept`), `history:<session>/<seq>`,
-read again through the record and pruned with the record. The index is
-opened only with a sync store registered. A feed never waits on the
+read again through the record and pruned with the record; and its
+terminal's history, `term:<session>` (issue 1228: a window that opens
+late is written up to 5,000 lines of it, more than the ring holds), fed
+by the session in the hold of its model's lock in which the model takes
+the output (`session.Options.OnTermText`, `internal/session/termfeed.go`):
+each row that enters the history but the newest, as xterm.js's selection
+copies it, the source holding the rows the model holds and a quarter
+more, never less than 64 KiB beyond them, indexed in pieces of 256 KiB. A
+live source's whole-line fingerprint is made as the line's bytes come, no
+byte of the line held, so a line that never ends (rows a terminal wraps
+for ever) costs a source nothing beyond its text and its fingerprints.
+A change of the held history other than rows entering or leaving (a
+re-wrap, a resize, an erase of the history, a reset, a terminal started
+again), and rows that leave it before they were fed (one chunk scrolls
+more rows through it than it holds), make a copy of it due: the ordinary
+feeds stop, and the whole
+history is fed again at the next write or by a check, taken by the index
+all or nothing, only when its queue has room for it. A check reads every
+session's model first, one at a time (`Local.CaptureTerm`): the history's
+tail back to two ends of line and 64 bytes as folded before its newest row
+(which is never fed, so a run across it and the last row fed is read
+whole), the screen and the alternate screen, and, where the rows let go
+at the top took the start of the history's first held line, that line as
+the model now holds it, its end alone, while it is under 64 bytes as
+folded (the index holds it only inside the line it began as): the first
+line of a source is a line of it, which is the rule. Past the rule, the
+check reads the same at the top of every attached window that was sent a
+state, the row as many rows before the history's end as the lines it
+asked for (a state begins on a line's first row unless every row it
+keeps continues one line, and the window's top then moves only as its
+own terminal lets rows go: the session keeps one number for each
+distinct ask among such windows, at most one for each viewer, and the
+rows are walked once for all of them), and takes a line's end there as a
+whole line. That second read uses the server's rows, not the window's,
+and is not exact: a window whose terminal re-wrapped differently from
+the server's after a resize, a page left open after its connection
+closed, and a window that was sent the raw replay can each show at
+their first row a line's end that neither read takes as a whole line.
+Such an end is a fragment of a line the server holds, and the rule
+treats it as one: it makes a text output-like only by a run of at least
+64 bytes as folded, found as any run is while the server holds it. A
+waiting check makes a due copy (where there is
+room), waits for the index and reads again (at most three rounds, then
+`pending`; the waiting checks read in turn, one at a time, and a check
+whose context ends while it waits for its turn answers `pending` at
+once), waits for the index after the read
+its lookup uses, and looks the text up against the index and that read
+together; the check inside a write waits for the models 5 ms in all,
+makes no copy but where a source is holed (it then makes the due copies
+within those 5 ms and answers `pending`), and is `pending` while one is
+due or a model was not read. Two whole lines count wherever each is found (a source, a live
+screen, a model's read), a line found in two places once. A session
+whose model failed (dropped after a fault, or it gave up) keeps every
+check `pending`, the sync status saying so, until its terminal starts
+again (a new model, its copy taken) or the session is removed; a session
+that never had one (a side shell, a host's) is read by its ring and its
+screen alone. The index is opened only with a sync store registered. A feed never waits on the
 file; a live source has at most one feed queued, held to what it keeps
 and a quarter, and the bytes queued across sources to 64 MiB, what is let
-go recorded as a prune of the source. A check made outside a write waits
+go recorded as a prune of the source. A feed of a terminal's history that
+bound lets go makes a copy of the history due, as a resize does, and its
+source stays holed (every check `pending`) until that copy is indexed: a
+history keeps its rows, so the bytes fed after a cut never close it. A check made outside a write waits
 up to 2 s for the feeds queued before it, then answers `pending`; one
 made inside a write never waits and never reads a kept source. A hit
 is confirmed against its source's text; one that cannot be confirmed
@@ -1192,7 +1250,9 @@ gave the store the check (`dispatch.Store.SetOutputCheck`, at start with
 a sync store registered, after `WithholdPending` made every verdict a
 process before left `pending` `output`); a pending verdict is judged
 again when its write is told and every 2 s, once the index is whole
-(`settlePending`), `output` when a source was pruned after the row was
+(`settlePending`; the sessions' due copies of their histories are made
+first, at most 2 s of waiting for the models in all, so a hole that only
+a copy closes closes with the session silent), `output` when a source was pruned after the row was
 written or when another process wrote it. `DispatchChanges` judges a row from before the check
 at hand-out (an agent's `output` whatever the check finds, every actor but
 the operator's and the store's own taken as an agent's) and ends its page
@@ -1200,7 +1260,21 @@ before the first row still `pending`, its cursor the position before it.
 A pin's name is judged when the pin is kept (`nameVerdict`, the server's
 alone) and leaves only when clean. Not built here: the sync status's
 words for an index past its bound and for a hosted agent's row (OS-4's
-status); the state is in `outputIndex.state`.
+status); the state is in `outputIndex.state`, which also says when a
+session's copy of its history waits to be indexed and when a session's
+terminal could not be followed, each kept for its session (set by a
+check) until its copy is taken, its terminal starts again or it is
+removed, whether or not a check runs again; a check's note whose cause a
+copy or a renewal answered after the check read the model is not kept
+(each note carries the session's count of copies and renewals as the
+check read it). The edges of
+a session's history: a line that leaves the top of the history is still
+found until about 64 KiB more of it was indexed; history let go at once
+(an erase of it, a reset, a terminal started again) and the history
+before a copy are found until the next feed's cut, and a check begun
+before such a moment may be judged against the history after it; while
+other sessions keep the index's queue full a due copy waits, and texts
+checked meanwhile are `pending`.
 
 ### `internal/api`, `internal/crew`, `internal/crew/ledger`, `internal/agents`, `ext`, `ext/exttest` (OS-3): decisions handed out, answers handed in
 
@@ -1602,7 +1676,8 @@ sees the cut's words in place of the whole part. The ledger judges a
 decision's parts inside its transaction in a form that never waits for
 the index and never reads a kept source (`JudgeNow`); what it cannot
 judge then is `pending`, and the settle loop, running whenever a sync
-store is registered, judges it outside the ledger's lock. While any part
+store is registered, judges it outside the ledger's lock (the sessions'
+due copies of their histories made first, as for a Dispatch row). While any part
 of a request is pending the whole request is kept back, so a request has
 one form at a rev. The door keeps the request part's hash it admitted in
 the answer's authority (`requestSha256`), and the recheck shows the

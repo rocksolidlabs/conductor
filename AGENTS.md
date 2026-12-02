@@ -898,6 +898,37 @@ add its rule here.
   from before the end until its subscription is closed
   (`TestASideShellsEndHandsItsViewerTheStatusBeforeTheClose`), which drops
   the status every run in the old order.
+- A pointer is placed by the terminal's own arithmetic, not by the box the
+  browser drew. xterm.js 6.0.0 takes a pointer's cell from its offset in
+  the screen's box and the cell's untransformed width, so in a view drawn
+  with a CSS transform (a scaled view shrunk to fit) a drag ends a cell
+  short of where a spec measured it. A guest's Shift+drag copied
+  `select-me-4` for `select-me-42` in two of a pull request's three CI
+  runs, with nothing changing between the measure and the drag: the
+  scaled view's font search went back and forth between a size that fit
+  and the next one up and stopped on the larger, drawn shrunk
+  (`mouse.spec.ts`, 2026-12-02, #1228; both traces held the same boxes:
+  read the trace's numbers before blaming a wait). The product settles on
+  the largest font whose grid fits, drawn unshrunk (`nextScaledFont`), and
+  a spec that points at a cell first asserts the view has no transform.
+- A paste is not typed when the click that asks for it returns. The page
+  awaits the clipboard's text, and a key pressed next can reach the
+  program before the paste does: an Enter after a right-click's paste ran
+  an empty line and the pasted text joined the next one (`mouse.spec.ts`,
+  7 of 20 whole-file runs, 2026-12-02, #1228). Wait until the page has
+  typed the paste (a count of the page's clipboard reads, raised after
+  the read's own continuation, `pastesSeen`), then press; and hold the
+  read back in the test to see the old order fail every run.
+- A value a test calls impossible is built, never drawn and changed. A
+  refusal test took "an id no editor could have" from a random id put in
+  capitals: an id of sixteen hex digits is its own capitals when it drew
+  digits alone, about once in 1,850 runs, and the refusal that must name
+  no editor named one (`TestARefusedInputNamesItsEditorAndItsKeys`, CI,
+  2026-12-02; its line of 2026-11-06 in #281 had guessed load). Write the
+  impossible value so that it is impossible whatever was drawn (a
+  letter no id holds), and run the case on the unlucky draw too (an id of
+  digits alone), so the old code fails every run and not once in a
+  thousand.
 - Prove a flake fix the way it failed: `go test -race -count=30` (on the
   Mac too when it flaked there), `npx playwright test <spec> --repeat-each
   10`, and once more under load.

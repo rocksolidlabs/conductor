@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, test, type Api, type Session } from './fixtures'
@@ -109,8 +109,8 @@ async function reporting(page: Page, on: boolean) {
 }
 
 test('while the program holds the mouse, clicks are its own and Shift reaches the terminal', async ({ page, api, state }) => {
-  const cwd = join(state.root, 'mouse')
-  mkdirSync(cwd, { recursive: true })
+  // A folder of its own for each start: a repeat reads only the files its own program writes.
+  const cwd = mkdtempSync(join(state.root, 'mouse-'))
   writeFileSync(join(cwd, 'app.py'), APP)
   const got = () => (existsSync(join(cwd, 'got.txt')) ? readFileSync(join(cwd, 'got.txt'), 'latin1') : '')
   const s = await api.ok<Session>('POST', '/api/sessions', { agentId: 'shell', name: 'mouse', cwd })
@@ -216,7 +216,11 @@ test('while the program holds the mouse, clicks are its own and Shift reaches th
     await reporting(page, false)
     await setClip(page, 'echo pasted-again > again.txt')
     await screen.click()
+    // The paste reads the clipboard as a promise: Enter pressed before its text is typed runs an empty line, and the text waits
+    // on the next. Enter goes once the page has typed it.
+    const pasted = await pastesSeen(page)
     await page.mouse.click(mid.x, mid.y, { button: 'right' })
+    await expect.poll(pasted).toBe(1)
     await page.keyboard.press('Enter')
     await expect.poll(() => (existsSync(join(cwd, 'again.txt')) ? readFileSync(join(cwd, 'again.txt'), 'utf8') : ''), { timeout: 15_000 }).toBe('pasted-again\n')
 
@@ -247,13 +251,32 @@ test('while the program holds the mouse, clicks are its own and Shift reaches th
   }
 })
 
+/**
+ * Counts the page's clipboard reads from now on, each once what follows the read has run (the paste typed, by the page's code
+ * after its await), and returns the count's reader.
+ */
+async function pastesSeen(page: Page): Promise<() => Promise<number>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { pastesSeen?: number }
+    const c = navigator.clipboard
+    const read = c.readText.bind(c)
+    w.pastesSeen = 0
+    c.readText = async () => {
+      const text = await read()
+      // A task after the read's own continuation, which types the text.
+      setTimeout(() => (w.pastesSeen = (w.pastesSeen ?? 0) + 1))
+      return text
+    }
+  })
+  return () => page.evaluate(() => (window as unknown as { pastesSeen?: number }).pastesSeen ?? 0)
+}
+
 /** The toast a link opens with a plain click (or a Shift+click): its address, and what to do with it. */
 const linkToast = (page: Page, url: string) => page.locator('li').filter({ hasText: url })
 
 /** Starts the probe with args in a shell session, on the session's page, and waits until xterm has taken its request for the mouse. */
 async function probe(page: Page, api: Api, root: string, name: string, args: string) {
-  const cwd = join(root, name)
-  mkdirSync(cwd, { recursive: true })
+  const cwd = mkdtempSync(join(root, `${name}-`))
   writeFileSync(join(cwd, 'app.py'), APP)
   const got = () => (existsSync(join(cwd, 'got.txt')) ? readFileSync(join(cwd, 'got.txt'), 'latin1') : '')
   const s = await api.ok<Session>('POST', '/api/sessions', { agentId: 'shell', name, cwd })
@@ -380,6 +403,8 @@ test('a click clears the selection under the first encoding and on a view link',
     await expect.poll(() => got().slice(after)).toMatch(/\x1b\[MC[\s\S]{2}/)
 
     // A view link's terminal reports nothing: a Shift+drag selects there, and a click on a link opens it and clears the selection.
+    // Its grid is the session's, drawn at the largest size that fits the window (9 px here; 10 px does not fit), unshrunk: xterm.js
+    // places a pointer in a grid shrunk to fit as if it were not, and a drag over the word ended a cell early.
     const { token } = await api.ok<{ token: string }>('POST', `/api/sessions/${s.id}/links`, { role: 'view' })
     const guestCtx = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] })
     try {
@@ -391,6 +416,8 @@ test('a click clears the selection under the first encoding and on a view link',
       await expect(guest.locator('[data-transport-state]').first()).toHaveAttribute('data-transport-state', 'open', { timeout: 30_000 })
       await reporting(guest, true)
       const gmid = await cell(guest, 40, 10)
+      const shrunk = await guest.locator('.terminal-host .xterm-screen').first().evaluate((el) => el.getBoundingClientRect().width / (el as HTMLElement).offsetWidth)
+      expect(shrunk, 'the grid drawn unshrunk').toBe(1)
       await setClip(guest, 'nothing-copied')
       await shiftDragWord(guest, gmid)
       await guest.keyboard.press('Control+Shift+C')

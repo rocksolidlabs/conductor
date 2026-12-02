@@ -20,7 +20,7 @@
 | @uxuiprinciples/mcp-server (the design principles' MCP server, a tool a person may add to their own agent, with the pinned command in `docs/design/tools.md`; not checked in, not a module or package dependency, never shipped, so not in `THIRD_PARTY_NOTICES`; its own dependencies come by range) | 1.3.0 |
 | nuxt / @nuxt/ui / vue | 4.5.2 / 4.11.2 / 3.5.43 |
 | reka-ui (declared at the version @nuxt/ui ships: the editor's tab menu closes itself through `injectContextMenuRootContext`, so Escape inside it never reaches the page's shortcuts, #330) | 2.10.4 |
-| @xterm/xterm (+ fit, webgl, web-links) | 6.0.0 (0.11.0, 0.19.0, 0.12.0) |
+| @xterm/xterm (+ fit, webgl, web-links; the server's `internal/xterm` follows it, below) | 6.0.0 (0.11.0, 0.19.0, 0.12.0) |
 | shiki | 4.4.3 |
 | markdown-it (the editor's Markdown preview, #166: raw HTML parsed as text, scripted links refused) | 15.0.3 |
 | mermaid (the preview's diagrams, run only in a sandboxed frame under a no-fetch Content Security Policy, loaded at the first diagram; `securityLevel: strict`) | 12.2.0 |
@@ -44,3 +44,14 @@
 | CI's Android tools: actions/setup-java (Temurin 21) / gradle/actions/setup-gradle (Gradle's cache and the wrapper's validation) / reactivecircus/android-emulator-runner (the emulator, API 34, Google APIs, x86_64) | v4 / v4 / v2 |
 
 Upgrade deliberately and update this table.
+
+`@xterm/xterm` and the server's `internal/xterm` are upgraded together. `internal/xterm` is a Go port of the core of the
+xterm.js the page ships (6.0.0; each of its files names the xterm.js file it is ported from), kept so that a window that opens
+a session is given exactly what a window that watched from the start holds; the format of the state it writes, `xterm-6.0.0`
+(`proto.StateFormat`, `STATE_FORMAT` in `web/app/utils/protocol.ts`), names that version and changes with it. Its MIT licence's
+text ships in `THIRD_PARTY_NOTICES` with the web bundle's `@xterm/xterm`. What proves the two the same is the differential
+spec, `web/e2e/terminal-state.spec.ts`: after `make web-build build-go`, `npx playwright test terminal-state.spec.ts` in `web/`
+feeds its corpora and 2,000 generated cases (`XTERM_GEN` sets how many) to the page's xterm.js and to the port, and fails on any
+difference. The same run with `XTERM_GOLDEN` naming `internal/xterm/testdata/xterm-goldens.json` (an absolute path) writes the
+goldens again, xterm.js's own dumps at every cut of the corpora and of the first 300 generated cases, by which `go test ./internal/xterm -run TestTheGoldens` judges the port
+without a browser; they are committed with the upgrade.

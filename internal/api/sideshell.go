@@ -615,7 +615,9 @@ func (s *Server) serveShellViewer(ctx context.Context, c *websocket.Conn, raw ne
 	if x := &s.shells; x.viewerWrite != nil || x.viewerClosing != nil {
 		out = shellSeamSink{wsSink: sink, write: x.viewerWrite, closing: x.viewerClosing}
 	}
-	sub, err := local.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: hello.Name, Cols: hello.Cols, Rows: hello.Rows}, out)
+	// A side shell keeps no model of its terminal: a window that asks for
+	// its state is told the raw replay follows.
+	sub, err := local.AttachWith(session.AttachOptions{Role: session.RoleControl, Name: hello.Name, Cols: hello.Cols, Rows: hello.Rows, State: hello.State}, out)
 	if err != nil {
 		switch {
 		case errors.Is(err, session.ErrSessionEnded), errors.Is(err, errShuttingDown):

@@ -45,7 +45,8 @@ import {
 import { ANSWER_WAIT_SECONDS, answerMessage, NO_QUESTION, ReplyError, type QuestionReply } from '../reply'
 import { rttFromPong } from './rtt'
 import { LaneError, LaneLocal, type LaneAsk, type LaneDecide } from './decide'
-import type { CloseInfo, TerminalTransport, TransportState } from './types'
+import type { CloseInfo, HelloAsk, TerminalTransport, TransportState } from './types'
+import { frameSeam } from './frameSeam'
 
 const FILE_TIMEOUT_MS = 20000
 /** How long an nvim_open may take: Neovim loading the person's config. */
@@ -121,7 +122,7 @@ export abstract class BaseTransport implements TerminalTransport {
     this.chatOnly = !!opts.chatOnly
   }
 
-  abstract connect(hello: { cols: number; rows: number }): Promise<Welcome>
+  abstract connect(hello: HelloAsk): Promise<Welcome>
   protected abstract send(frame: Uint8Array<ArrayBuffer>): void
   abstract close(): void
 
@@ -346,7 +347,7 @@ export abstract class BaseTransport implements TerminalTransport {
     this.closeCbs.push(cb)
   }
 
-  protected helloFrame(hello: { cols: number; rows: number }): Uint8Array<ArrayBuffer> {
+  protected helloFrame(hello: HelloAsk): Uint8Array<ArrayBuffer> {
     return encodeControl({
       t: 'hello',
       proto: ProtoVersion,
@@ -356,6 +357,7 @@ export abstract class BaseTransport implements TerminalTransport {
       ...(this.name ? { name: this.name } : {}),
       ...(this.chatOnly ? { chatOnly: true } : {}),
       ...(this.transcriptMark > 0 ? { transcriptAfter: this.transcriptMark } : {}),
+      ...(hello.state ? { state: { format: hello.state.format, lines: hello.state.lines } } : {}),
     })
   }
 
@@ -451,6 +453,18 @@ export abstract class BaseTransport implements TerminalTransport {
     if (msg.t === 'entry') this.transcriptFrom(msg.entry.mark)
     else if (msg.t === 'page' && !msg.more) for (const e of msg.entries) this.transcriptFrom(e.mark)
     for (const cb of this.transcriptCbs) cb(msg)
+  }
+
+  /** A frame as it arrives from the connection: through the frame seam when a test put one in place (frameSeam.ts), else handled. */
+  protected incoming(data: ArrayBuffer): void {
+    const take = frameSeam?.take
+    if (take && take(new Uint8Array(data), this.handOver)) return
+    this.handleFrame(data)
+  }
+
+  /** What the frame seam hands frames to: this transport's own handling, in order, one function for the transport's life. */
+  private readonly handOver = (frames: Uint8Array[]): void => {
+    for (const f of frames) this.handleFrame(f)
   }
 
   /** Dispatches a terminal-stream frame. Returns false for unknown types. */
