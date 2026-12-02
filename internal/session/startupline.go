@@ -228,70 +228,14 @@ func (s *Local) lineAt(v Sight, tail string) lineVerdict {
 // meanwhile (feedMu). ok is false while the startup questions' watch does
 // not last (it has ended, or the session has no startup questions).
 func (s *Local) startupReading() (v Sight, tail string, ok bool) {
-	return s.readingOf(s.trust)
-}
-
-// readingOf is startupReading with w's output, while w watches.
-func (s *Local) readingOf(w *PatternWatcher) (v Sight, tail string, ok bool) {
-	if w == nil || !w.Watching() || s.asked == nil {
+	if s.trust == nil || !s.trust.Watching() || s.asked == nil {
 		return v, "", false
 	}
 	s.feedMu.Lock()
 	v = s.asked.Seen()
-	tail = w.Text()
+	tail = s.trust.Text()
 	s.feedMu.Unlock()
 	return v, tail, true
-}
-
-// questionAt is the one judgement, while the startup questions are watched
-// for again after a move back (again), of whether a startup question is
-// up: what refuses a line (startupLine), what holds a line's Enter and a
-// person's keys (startupMayShow), and what lets that watch ask it
-// (fireAgain). On v, a whole frame, one is up where questionUpOn finds one,
-// the frame read as it is or with every horizontal space a plain one. On v
-// not whole (a synchronized update under way, or a frame cut by a window
-// made smaller) what it shows is not known, and one is up where tail, that
-// watch's output, shows a startup question's pattern. A numbered row alone
-// is nothing to it: the terminal redraws the conversation's history, and
-// promptRead reads it as after the launch's watch, the lines the session
-// entered known.
-func (s *Local) questionAt(v Sight, tail string) bool {
-	if !v.Uncut {
-		return s.lastStartup(tail) != ""
-	}
-	return s.questionUpOn(v.Text) || s.questionUpOn(plainSpaces(v.Text))
-}
-
-// questionUpOn reports whether text, a whole frame, shows a startup
-// question up: a startup question's pattern matches it, and no valid
-// prompt is under the lowest match. A valid prompt under it is the agent's
-// prompt as promptRead reads it once the launch's watch is over
-// (promptShownPast), read on the rows from the one after the row that
-// match ends on to the frame's end: the prompt's shape (Options.PromptShape,
-// which runs to the frame's end) matched there, no numbered row in or
-// under the rows it takes, and no marked numbered row between the match
-// and it but a line the session entered. The words above such a prompt are
-// the conversation's history the terminal redrew, not a screen that waits.
-// An agent with no prompt shape has no prompt to tell: a startup
-// question's pattern anywhere on the frame is a question up.
-func (s *Local) questionUpOn(text string) bool {
-	end := -1
-	for i := range s.questions {
-		for _, m := range s.questions[i].Pattern.FindAllStringIndex(text, -1) {
-			end = max(end, m[1])
-		}
-	}
-	if end < 0 {
-		return false
-	}
-	if s.opts.PromptShape == nil {
-		return true
-	}
-	next := strings.IndexByte(text[end:], '\n')
-	if next < 0 {
-		return true
-	}
-	return !promptShownPast(text[end+next+1:], s.opts.PromptShape, s.enteredRow)
 }
 
 // startupLine is a line's refusal while the startup questions' watch
@@ -300,16 +244,7 @@ func (s *Local) questionUpOn(text string) bool {
 // and no startup question; ErrStartupNotAtPrompt where the screen is not
 // the agent's prompt. A line typed only at the prompt (onlyAtPrompt) gets
 // ErrNotAtPrompt for either of the last two, as atPrompt refuses it.
-// While the startup questions are watched for again after a move back
-// (again) it is ErrTrustQuestion where one is up (questionAt), and nil
-// anywhere else.
 func (s *Local) startupLine(onlyAtPrompt bool) error {
-	if v, tail, ok := s.readingOf(s.again); ok {
-		if s.questionAt(v, tail) {
-			return ErrTrustQuestion
-		}
-		return nil
-	}
 	v, tail, ok := s.startupReading()
 	if !ok {
 		return nil

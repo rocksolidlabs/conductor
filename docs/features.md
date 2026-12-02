@@ -1168,18 +1168,13 @@ not take stays in its terminal, the switch saying which.
   to its terminal reads the new terminal's screen by the same rule from
   its first frame: a line sent before the agent draws its prompt is
   refused, and the numbered lines the session entered before the move
-  are still read as its own in the history the agent draws again. The
-  new terminal's startup questions (Codex's update question, a folder's
-  trust question) are watched for again until its first line is entered,
-  as at a launch: one drawn is asked with its own choices and answered
-  by its choice, and a line sent while one is up is refused in its words,
-  nothing typed. One is up where its words show with no prompt of the
-  agent's under them, or, on a frame not drawn whole, where the output
-  drew them; the same words in the history above the agent's prompt ask
-  nothing and refuse no line, and the numbered rows of the history are
-  not read as a question's choices. A move pressed while the turn is
-  held, or while a line's Enter is under way, waits until the session is
-  at rest.
+  are still read as its own in the history the agent draws again. A
+  startup screen the agent shows as its terminal starts again (an update
+  screen, for example) is answered in the terminal: only a launch's
+  startup questions are raised with their choices, and the session does
+  not say that a terminal started again waits on one (#1235). A move
+  pressed while the turn is held, or while a line's Enter is under way,
+  waits until the session is at rest.
 - **Unchanged.** Keys a person types in the terminal; an answer to a
   question the session reads off the screen (its choices, a reply naming
   it); a session whose agent has no prompt shape. A hosted session follows

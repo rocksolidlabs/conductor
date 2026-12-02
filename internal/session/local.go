@@ -452,24 +452,12 @@ type Local struct {
 	// that has been fed, and none is put behind unseen. Taken before mu.
 	feedMu sync.Mutex
 
-	events  EventBucket // guarded by mu
-	dropped atomic.Uint64
-	scanner Scanner
-	pattern *PatternWatcher // nil without Options.Pattern
-	// trust is the launch's startup watch (and a terminal's started
-	// afresh, MoveFresh): the startup questions asked, and a line's rule
-	// while it lasts (startupLine's, promptRead's); nil without a startup
-	// question. again watches a terminal started again on its conversation
-	// after a chat (a move back, startWay) for the same questions, asked as
-	// at a launch, and refuses a line only where one is up (questionAt),
-	// nothing else of the launch's rule armed. Each lasts until the first
-	// line's Enter after its start (enteredLine) or the session's end.
-	// questionsBy is the one the startup questions are read from now
-	// (startupWatch): trust, or again once a move back has started one.
-	trust       *PatternWatcher
-	again       *PatternWatcher
-	questionsBy atomic.Pointer[PatternWatcher]
-	questions   []StartupQuestion // Options.TrustPattern's, then Options.Questions not marked Anytime
+	events    EventBucket // guarded by mu
+	dropped   atomic.Uint64
+	scanner   Scanner
+	pattern   *PatternWatcher   // nil without Options.Pattern
+	trust     *PatternWatcher   // nil without a startup question
+	questions []StartupQuestion // Options.TrustPattern's, then Options.Questions not marked Anytime
 	// asked watches the screen for the questions the agent asks during its
 	// work (Options.Questions marked Anytime, askedQuestions) until the
 	// session ends; nil without one. askedKeys are their answers' keys.
@@ -795,10 +783,6 @@ func NewLocal(info Info, proc Process, opts Options) *Local {
 		// One watcher for every question: its pattern is theirs together, and
 		// the fire tells which one shows.
 		s.trust = NewScreenWatcher(anyOf(s.questions), patternQuiet, s.fireTrust)
-		s.questionsBy.Store(s.trust)
-		// Watching from a move back on (startWay).
-		s.again = NewScreenWatcher(anyOf(s.questions), patternQuiet, s.fireAgain)
-		s.again.Stop()
 	}
 	if len(s.askedQuestions) > 0 || len(s.questions) > 0 {
 		// The screen the questions asked during the work are read from. It
@@ -883,9 +867,7 @@ func (s *Local) pump(proc Process, gen uint64, done chan struct{}) {
 			var left string
 			s.feedMu.Lock()
 			if s.trust != nil && !title {
-				// The one watching takes it; a stopped one takes nothing.
 				s.trust.Feed(chunk)
-				s.again.Feed(chunk)
 			}
 			if s.asked != nil && !title {
 				left = s.feedAsked(chunk)
@@ -953,7 +935,6 @@ func (s *Local) markEnded(status Status) {
 	}
 	if s.trust != nil {
 		s.trust.Stop()
-		s.again.Stop()
 	}
 	if s.asked != nil {
 		s.asked.Stop()
@@ -1469,7 +1450,7 @@ func (s *Local) fireTrust(text string) {
 			// is never asked.
 			return
 		}
-		s.setAttentionLooked(AttentionNeedsInput, words, SourceTrust, KindPrompt, CleanOptions(q.Answers), unlessWaiting|startupLook, anyTurn, s.startupWatch().LookedAt(), "")
+		s.setAttentionLooked(AttentionNeedsInput, words, SourceTrust, KindPrompt, CleanOptions(q.Answers), unlessWaiting|startupLook, anyTurn, s.trust.LookedAt(), "")
 		if len(q.Answers) == 0 {
 			if hook := s.afterAsked.Load(); hook != nil {
 				(*hook)()
@@ -1480,25 +1461,6 @@ func (s *Local) fireTrust(text string) {
 		// took the Escape) is cleared.
 		s.escGone()
 	}
-}
-
-// fireAgain is the fire of the watch after a move back (again): the look's
-// text is asked as fireTrust asks it where a startup question is up
-// (questionAt) on the screen as one reading now, or, that reading not a
-// whole frame, in the look's text; elsewhere (the words are history above
-// the agent's prompt) nothing is asked, and only a question held answered
-// that the screen shows gone is withdrawn (escGone), as fireTrust would.
-func (s *Local) fireAgain(text string) {
-	if s.asked != nil {
-		s.feedMu.Lock()
-		v := s.asked.Seen()
-		s.feedMu.Unlock()
-		if !s.questionAt(v, text) {
-			s.escGone()
-			return
-		}
-	}
-	s.fireTrust(text)
 }
 
 // fireAsked is the fire of the watcher for the questions the agent asks
@@ -1589,13 +1551,9 @@ func (s *Local) missAsked(text string) {
 // under way) or cut by a window made smaller (DrawnAt) while the output's
 // tail saw a startup question drawn, so that what it shows is not known and
 // the keys are taken to have reached that dialog rather than the text
-// (rawKeys keeps the hold); or, while the launch's watch lasts (trust),
-// shows a dialog's numbered choices with no heading (startupChoiceShown),
-// the heading scrolled off a short screen while its choices stay. While
-// the questions are watched for again after a move back (again), the
-// terminal redraws the conversation's history, its numbered rows and words
-// a startup question has among them, and keys reach a startup question
-// only where one is up (questionAt). A window grown, nothing lost,
+// (rawKeys keeps the hold); or shows a dialog's numbered
+// choices with no heading (startupChoiceShown), the heading scrolled off a
+// short screen while its choices stay. A window grown, nothing lost,
 // leaves the frame readable though not laid out for its size until erased
 // whole (Settled): what it shows is read. A dialog the program erased, row
 // by row or whole, leaves none of these, and the keys enter the text. The
@@ -1603,15 +1561,8 @@ func (s *Local) missAsked(text string) {
 // heading still on the screen (and may leave the tail unable to say which
 // question was drawn), and an erased dialog stays in it.
 func (s *Local) startupMayShow() bool {
-	if s.trust == nil || s.asked == nil {
+	if s.trust == nil || !s.trust.Watching() || s.asked == nil {
 		return false
-	}
-	launch := s.trust.Watching()
-	if !launch && !s.again.Watching() {
-		return false
-	}
-	if !launch {
-		return s.questionAt(s.asked.Seen(), s.again.Text())
 	}
 	whole, _, uncut, _, _ := s.asked.Frame()
 	if !uncut {
@@ -1622,18 +1573,13 @@ func (s *Local) startupMayShow() bool {
 		// first page attaching resizes it) by a program that prints lines
 		// and never erases whole stays cut, and a submission's Enter would
 		// otherwise never be written (the crews' first prompts, #263).
-		return s.lastStartup(s.startupWatch().Text()) != ""
+		return s.lastStartup(s.trust.Text()) != ""
 	}
 	if s.lastStartup(whole) != "" {
 		return true
 	}
 	return startupChoiceShown(whole)
 }
-
-// startupWatch is the watcher the startup questions are read from now
-// (questionsBy): the launch's (trust), or again from a move back on. The
-// caller has seen trust set.
-func (s *Local) startupWatch() *PatternWatcher { return s.questionsBy.Load() }
 
 // choiceRow is a dialog's numbered choice as a row of the screen shows it:
 // the number and the choice's words ("  2. Quit"), with the marker of the
@@ -3919,8 +3865,8 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// instead (shownDrawn false): a choice of the older one is no
 		// answer to it.
 		shownDrawn := true
-		if s.trust != nil && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && s.startupWatch().Watching() {
-			if _, drawn := s.startupShown(s.startupWatch().Text()); drawn != "" && !sameWords(drawn, shown.words()) {
+		if s.trust != nil && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && s.trust.Watching() {
+			if _, drawn := s.startupShown(s.trust.Text()); drawn != "" && !sameWords(drawn, shown.words()) {
 				shownDrawn = false
 			}
 		}
@@ -3988,8 +3934,8 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// after.
 		startupOnScreen, onScreenHeld := false, false
 		var startupWords string
-		if s.trust != nil && !quiet && !isTerminalReport(data) && s.startupWatch().Watching() {
-			text := s.startupWatch().Text()
+		if s.trust != nil && !quiet && !isTerminalReport(data) && s.trust.Watching() {
+			text := s.trust.Text()
 			if q, words := s.startupShown(text); q != nil && picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, maybe) {
 				startupWords = words
 				if picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, keys) {
@@ -4030,7 +3976,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// (shown) is the one they reach, consumed (a person's keys) or
 			// claimed (a reply's, by its guard).
 			s.mu.Lock()
-			s.startupAnswered, s.startupAnsweredAt = true, s.startupWatch().Fed()
+			s.startupAnswered, s.startupAnsweredAt = true, s.trust.Fed()
 			if s.asked != nil {
 				s.startupAnsweredFed = s.asked.Fed()
 			}
@@ -4044,7 +3990,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			if question == "" {
 				s.holdStartupAnswered(startupWords, who.id(), who.displayName())
 			}
-			s.startupWatch().Reset()
+			s.trust.Reset()
 		}
 		if typedEnter {
 			// The turn a done ended is behind as the Enter is written (an
@@ -5091,7 +5037,7 @@ func (s *Local) stillOnScreen(id string) error {
 	}
 	switch {
 	case att.Source == SourceTrust && s.trust != nil:
-		if _, words := s.startupShown(s.startupWatch().Text()); !sameWords(words, att.words()) {
+		if _, words := s.startupShown(s.trust.Text()); !sameWords(words, att.words()) {
 			return ErrQuestionAnswered
 		}
 		// The output the watcher keeps holds what came before a screen
@@ -5104,11 +5050,11 @@ func (s *Local) stillOnScreen(id string) error {
 				return ErrQuestionAnswered
 			}
 		}
-	case att.Source != SourceQuestion && s.trust != nil && s.startupWatch().Watching():
+	case att.Source != SourceQuestion && s.trust != nil && s.trust.Watching():
 		// A startup question drawn: the screen as it is now, a whole frame,
 		// or else the output the watcher keeps, shows one, other than the
 		// one last answered (still shown, the program slow to go on).
-		text := s.startupWatch().Text()
+		text := s.trust.Text()
 		if s.asked != nil {
 			if whole, settled, _, _ := s.asked.Whole(); settled {
 				text = whole
@@ -5549,7 +5495,7 @@ func picksStartup(answers []Option, items int, data []byte, keys [][]byte) bool 
 func (s *Local) startupPicks(att Attention, data []byte, keys [][]byte) bool {
 	items := 0
 	if s.trust != nil {
-		text := s.startupWatch().Text()
+		text := s.trust.Text()
 		if q, words := s.startupShown(text); q != nil && sameWords(words, att.words()) {
 			items = startupItems(q, text)
 		}
@@ -5883,7 +5829,7 @@ func (s *Local) escGone() {
 	}
 	s.startupGone(att.words())
 	s.mu.Unlock()
-	s.startupWatch().Reset()
+	s.trust.Reset()
 	s.feedMu.Unlock()
 	s.withdraw(att.ID)
 }
@@ -5933,7 +5879,7 @@ func (s *Local) heldGone(words string) bool {
 	}
 	s.startupGone(held.words)
 	s.mu.Unlock()
-	s.startupWatch().Reset()
+	s.trust.Reset()
 	return true
 }
 
@@ -5945,7 +5891,7 @@ func (s *Local) heldGone(words string) bool {
 // holds s.mu, and resets the watcher's text once it has let go.
 func (s *Local) startupGone(words string) {
 	s.heldAnswer = heldStartup{}
-	s.startupAnswered, s.startupAnsweredAt = true, s.startupWatch().Fed()
+	s.startupAnswered, s.startupAnsweredAt = true, s.trust.Fed()
 	s.startupAnsweredWords = words
 	if s.asked != nil {
 		s.startupAnsweredFed = s.asked.Fed()
