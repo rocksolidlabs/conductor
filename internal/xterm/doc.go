@@ -132,7 +132,10 @@
 // a different window. Left out, because none changes a buffer or a mode:
 // answers to queries (DA, DSR, DECRQM, DECRQSS, colour and window reports),
 // window operations (CSI t, DECCOLM: off in the app), the bell, focus and
-// mouse reports (the modes that ask for them are kept). What xterm ignores
+// mouse reports (the modes that ask for them are kept). A state whose focus
+// reports are on (DECSET 1004) makes a window that opens say its focus once
+// as it reads the state, as a terminal does when the mode is set: in
+// xterm.js, setting the mode asks for the report. What xterm ignores
 // is ignored the same way. A write whose handler throws in xterm (ED 1 at the
 // last column with no line below the screen; a list's own checks) leaves
 // xterm parsing nothing more; the model does the same (it is wedged).
