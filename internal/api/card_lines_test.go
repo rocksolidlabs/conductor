@@ -55,20 +55,21 @@ type cardCase struct {
 	Lines                                      []packed
 }
 
-// THE PROOF that what a permission's card draws is kept for the copied-output
-// check as drawn: for every generated input of the fixture the page's test
-// writes (each kind of request, taken and refused; every class of
+// What the session keeps of the lines a permission's card yields, for the
+// copied-output check: for every generated input of the fixture the page's
+// test writes (each kind of request, taken and refused; every class of
 // character; boxes to each of the card's bounds and past them; values that
 // grow when drawn, one past a part; literals; names with marks; summaries
 // cut inside their line), every line a copy of its card yields
 // (permissionCard.ts copiedLines) that is at least the index's shortest
-// whole line, folded as the index folds a value's line, is a whole line the
-// index holds of one of the pieces the session keeps for that entry, each
-// piece read as the index reads a source (its escapes, its folds, its
-// lines), or, for a line too long to be whole in one piece, every run of it
-// the index matches is in one. The session's pieces are the request's own
-// path's (sessiontest.RequestKept), and the entry the page drew from is the
-// session's (its plain words, summary, tool, folder and server).
+// whole line (16 bytes), folded as the index folds a value's line, is a
+// whole line the index holds of one of the pieces the session keeps for
+// that entry, each piece read as the index reads a source (its escapes, its
+// folds, its lines), or, for a line too long to be whole in one piece,
+// every run of it the index matches is in one. The session's pieces are the
+// request's own path's (sessiontest.RequestKept), and the entry the page
+// drew from is the session's (its plain words, summary, tool, folder and
+// server). It shows nothing of runs of shorter lines.
 func TestEveryLineACardCopiesIsKept(t *testing.T) {
 	raw, err := os.ReadFile("testdata/card-lines.json")
 	if err != nil {

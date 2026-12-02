@@ -1390,15 +1390,22 @@ decision, a ticket or a layout leaves the machine.
   server captured (a session's output, a check's log, a history record) stays on the
   machine, a Dispatch row withheld and a decision's part cut. Terminal output is the
   bytes Conductor captured, as the owner decided on 2026-11-20. A chat's permission
-  request keeps every line a copy of its card can yield (its tool, its folder, a
+  request keeps the text its card draws (its tool, its folder, a
   tool server's name with the head's words around it, the line read out of its
   summary before its input is read, a tool server's message, every string of its input at any depth, every
   number, true, false, null and empty box by the literal drawn on its line, the
   canonical line of the input and of each box drawn as one line) both as it is
-  and as the card draws it, a tab as `\t` and spaces at a line's end as `·`
-  (`internal/session` `shownKept`), so that lines copied off the card are known.
-  Nothing of it is left out for size: it is kept in parts of 256 KiB, 24 at most
-  for an input at its bound.
+  and as the card draws it, a tab as `\t`, a no-break space as `\u00A0` and
+  spaces at a line's end as `·` (`internal/session` `shownOf`); a tool step keeps
+  its summary as its row draws it too. A test shows that every line of sixteen
+  bytes or more that the card's own function yields, for some hundreds of
+  generated inputs, is kept; it shows nothing of runs of shorter lines. What a
+  request keeps so is built under 2 MiB, in parts of 256 KiB, each part after a
+  cut beginning where 64 bytes before the cut, as the index folds them, are in
+  it too; a request whose text would
+  pass it is not shown, refused as too large to show. A session keeps at most
+  32 MiB so: past it the oldest entries that keep it go whole, an open
+  request's never.
 - **Decisions handed out and answers handed in.** A decision reaches the store as
   its document, its request kept back while a part of it is pending or quotes
   output. An answer made on another machine is taken only for a decision under the

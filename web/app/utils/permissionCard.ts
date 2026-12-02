@@ -5,9 +5,10 @@ import type { TranscriptEntry } from './protocol'
 // What a chat's permission card draws of the session's text (docs/plans/chat-or-terminal.md, design 11), and what a copy of the
 // card yields of it, line by line. PermissionQuestion.vue draws its tool, its line, its folder, a tool server's name and the rows of
 // the whole input from cardText's pieces and nothing else, and copiedLines reads the same pieces as a copy takes them, so that the
-// two cannot part. The session keeps every such line for the copied-output check (internal/session shownKept), and a fixture of
-// generated inputs with the lines copiedLines yields (internal/api/testdata/card-lines.json, PermissionQuestion.test.ts) is read by a
-// Go test that shows each line is among what the session keeps for its entry.
+// two cannot part. The session keeps the strings the card draws, as they are and as drawn (internal/session shownOf), and a fixture of
+// generated inputs with the lines copiedLines yields (internal/api/testdata/card-lines.json, permissionCard.test.ts) is read by a Go
+// test that shows each line of sixteen bytes or more is among what the session keeps for its entry; it shows nothing of runs of
+// shorter lines.
 
 /** Text as the card marks it, and whether any character in it is one a person cannot see. */
 export interface Marked {

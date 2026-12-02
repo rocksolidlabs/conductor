@@ -18,12 +18,12 @@ import (
 // What a permission request's card draws as text, kept for the copied-output
 // check as a person copies it off the card (docs/plans/chat-or-terminal.md,
 // design 11). The card draws every character a person cannot see as a mark
-// of its own (a tab as `\t`, a zero-width space as `\u200B`) and, in a
-// value, a run of spaces at a line's end as one "·" a space; a line it
-// draws in one line has each line feed as "⏎ ". Copied off the card, such
-// text matches nothing the input's own bytes hold, so every string the card
-// draws is kept twice: as it is, and as drawn, each on lines of its own.
-// drawnText is the page's marking (web/app/utils/hiddenMarks.ts markWhole
+// of its own (a tab as `\t`, a zero-width space as `\u200B`, a no-break
+// space as `\u00A0`) and, in a value, a run of spaces at a line's end as
+// one "·" a space; a line it draws in one line has each line feed as "⏎ ".
+// So every string the card draws is kept twice: as it is, and as drawn,
+// each on lines of its own.
+// shownWriter.marked is the page's marking (web/app/utils/hiddenMarks.ts markWhole
 // and markHidden, as PermissionQuestion.vue, PermissionValue.vue and
 // MarkedText.vue draw them); one fixture of inputs and their drawn text
 // (web/app/utils/hiddenMarks.drawn.json) is read by the page's test and by
@@ -69,7 +69,8 @@ const shownFolded = 64
 
 // hiddenRune says r is a character the card does not show as typed: one
 // that is not in the table of the characters shown as typed (shownAsTyped,
-// written from the Go toolchain's Unicode tables, which the page reads too:
+// written from the Go toolchain's Unicode tables, the no-break space taken
+// out, which the page reads too:
 // web/app/utils/shownAsTyped.json). A character the table does not know, a
 // newer one too, is a mark on both sides. A line feed is one; the card
 // draws it as a line break.

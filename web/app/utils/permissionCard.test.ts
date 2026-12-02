@@ -4,11 +4,11 @@ import { describe, expect, it } from 'vitest'
 import { cardText, copied, copiedLines, SERVER_HEAD } from './permissionCard'
 import { canonical, MAX_SHOWN_DEPTH, MAX_SHOWN_MEMBERS, plainOfTool, shownInput, type JsonValue } from './permissionInput'
 
-// What a copy of a permission's card yields of the session's text (utils/permissionCard.ts), and THE PROOF that the session keeps
-// every such line: a fixture of generated inputs (a fixed seed) with the lines copiedLines yields for each, written to
-// internal/api/testdata/card-lines.json with CONDUCTOR_WRITE_FIXTURES=1 and checked current on every run, which internal/api's
-// TestEveryLineACardCopiesIsKept reads to show each line, at least as long as the copied-output index's shortest whole line, is among
-// what the session keeps for its entry. Made-up words only.
+// What a copy of a permission's card yields of the session's text (utils/permissionCard.ts), and the fixture the proof reads: generated
+// inputs (a fixed seed) with the lines copiedLines yields for each, written to internal/api/testdata/card-lines.json with
+// CONDUCTOR_WRITE_FIXTURES=1 and checked current on every run, which internal/api's TestEveryLineACardCopiesIsKept reads to show each
+// line, at least as long as the copied-output index's shortest whole line (16 bytes), is among what the session keeps for its entry.
+// It shows nothing of runs of shorter lines. Made-up words only.
 
 const enc = (s: string) => new TextEncoder().encode(s)
 const card = readFileSync(new URL('../components/PermissionQuestion.vue', import.meta.url), 'utf8')

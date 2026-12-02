@@ -3351,10 +3351,20 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   does not hold is a mark on both sides; the fixture
   `web/app/utils/hiddenMarks.drawn.json` is read by the page's test and the
   session's), under `<seq>/shown/1` and on: parts of `MaxTranscriptPart`, each
-  beginning 1 KiB before the last one's end so that every line shorter than
-  that is whole in one, never cut off (`maxShownParts`, 24, the most an input
-  at its bound needs). A tool server's request refused past the bound a card
-  reads keeps and draws none of its words. The card's head line ("Tool server
+  cut where it falls, the next beginning at least 1 KiB before the cut and far
+  enough back that the bytes up to it hold 64 as the index folds them
+  (`shownBack`), back to the part's start at most. The text is built through a
+  writer that stops at `MaxShownText` (2 MiB, eight parts, each overlap counted
+  again): a request whose text would pass it is not shown, refused before its
+  entry is published with the words of an input too large to show
+  (`TooLargeWords`, a tool server's `ServerNotShownWords`). A session keeps at
+  most `MaxShownKept` (32 MiB) so, every entry together: past it the oldest
+  entries that keep such text and are not held go whole, as any entry the
+  transcript drops (the eight open requests hold 16 MiB at most). A no-break
+  space is a mark on both sides (the table takes it out: an engine's copy turns
+  it into a space). A tool step keeps its summary as its row draws it
+  (`stepShown`). A tool server's request refused past the bound a card reads
+  keeps and draws none of its words. The card's head line ("Tool server
   <name> asks"), the line read out of the summary before the input is read
   (`summaryLine`, mirrored in Go), and the text of an input that is not strict
   JSON are kept too; an escape in a string kept as it is is ended after it, so
@@ -3368,9 +3378,10 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   summaries cut in their line) with those lines to
   `internal/api/testdata/card-lines.json` under `CONDUCTOR_WRITE_FIXTURES=1` and
   checks it current; `TestEveryLineACardCopiesIsKept` shows each line at least
-  the index's shortest whole line is a whole line the index holds of the
-  entry's pieces (or, past a part, every run it matches is), the pieces built by
-  the request's own path (`requestKept`, through `sessiontest.RequestKept`).
+  the index's shortest whole line (16 bytes) is a whole line the index holds of
+  the entry's pieces (or, past a part, every run it matches is), the pieces built
+  by the request's own path (`requestKept`, through `sessiontest.RequestKept`).
+  It shows nothing of runs of shorter lines.
 - **The note shown once** (the first press of Chat in a browser, kept in
   its storage) is a toast: the vendor's-terms sentence as its title, with
   the agent's site as its action where the catalog gives an `https`
