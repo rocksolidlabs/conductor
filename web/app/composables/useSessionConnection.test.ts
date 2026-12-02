@@ -154,6 +154,46 @@ describe('useSessionConnection, a move under way', () => {
     await conn.connect({ cols: 80, rows: 24 })
     expect(conn.moving.value).toBe(false)
   })
+  it('movingToIsTheWayTheMoveBeganFor: the other way than the session ran as the move began, kept while the way changes under it and across a connection made again, gone at its end', async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true } as unknown as Welcome)
+    expect(conn.movingTo.value).toBe('')
+    // A move to Chat begins in the terminal; a start that failed goes back on a terminal told moving: still the move to Chat.
+    made[0]!.owner.control({ t: 'way', way: 'terminal', moving: true } as unknown as ControlMessage)
+    expect(conn.movingTo.value).toBe('protocol')
+    made[0]!.owner.control({ t: 'way', way: 'terminal', why: 'Claude Code did not start a chat.', moving: true } as unknown as ControlMessage)
+    expect(conn.movingTo.value).toBe('protocol')
+    // A connection made again while the chat's child starts: its welcome says the chat's way, moving; the move is still to Chat.
+    await conn.connect({ cols: 80, rows: 24 })
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', moving: true } as unknown as Welcome)
+    expect([conn.way.value, conn.movingTo.value]).toEqual(['protocol', 'protocol'])
+    made[1]!.owner.control({ t: 'way', way: 'protocol', protocol: 'codex-app-server' } as unknown as ControlMessage)
+    expect(conn.movingTo.value).toBe('')
+    // The move back: begun in the chat, its terminal told moving before its first output: still the move to the terminal.
+    made[1]!.owner.control({ t: 'way', way: 'protocol', protocol: 'codex-app-server', moving: true } as unknown as ControlMessage)
+    expect(conn.movingTo.value).toBe('terminal')
+    made[1]!.owner.control({ t: 'way', way: 'terminal', moving: true } as unknown as ControlMessage)
+    expect(conn.movingTo.value).toBe('terminal')
+    made[1]!.owner.control({ t: 'way', way: 'terminal' } as unknown as ControlMessage)
+    expect(conn.movingTo.value).toBe('')
+    // A window welcomed during a move with nothing told before: the other way than its welcome's.
+    const fresh = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await fresh.connect({ cols: 80, rows: 24 })
+    made[2]!.owner.control({ t: 'welcome', role: 'control', fileView: true, moving: true } as unknown as Welcome)
+    expect(fresh.movingTo.value).toBe('protocol')
+    made[2]!.owner.control({ t: 'welcome', role: 'control', fileView: true } as unknown as Welcome)
+    expect(fresh.movingTo.value).toBe('')
+  })
 })
 
 describe('useSessionConnection, the one guard on a size and keys', () => {

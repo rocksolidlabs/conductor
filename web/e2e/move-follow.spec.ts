@@ -27,7 +27,8 @@ test.afterAll(async () => {
   await own.stop()
 })
 
-const MOVING = 'The session is moving; try again in a moment.'
+const MOVING = 'Moving to Chat…'
+const MOVING_BACK = 'Moving to the terminal…'
 
 /** Before any page loads: the frame seam hands the test each terminal view's terminal (utils/transport/frameSeam.ts), frames pass. */
 function seam(): void {
@@ -133,7 +134,7 @@ test('a window that follows the session size keeps its grid and its scaled view 
     expect(back.status).toBe(200)
     await expect.poll(async () => (await own.api.session(s.id)).way ?? 'terminal', { timeout: LONG_MS }).toBe('terminal')
     await expect(view).toHaveAttribute('data-session-way', 'terminal', { timeout: LONG_MS })
-    await expect(a.locator('[data-way-line]', { hasText: MOVING })).toHaveCount(0, { timeout: STEP_MS })
+    await expect(a.locator('[data-way-line]', { hasText: MOVING_BACK })).toHaveCount(0, { timeout: STEP_MS })
     // A's fit unchanged: its pane is as it was, and the session keeps A's size, read twice a second apart.
     seen = ''
     await expect

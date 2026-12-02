@@ -7,7 +7,7 @@ import { ownServer, type OwnServer } from './own-server'
 // A move the session makes itself is shown as a pressed one is (docs/plans/chat-or-terminal.md, design 9): a launch as a chat
 // starts in its terminal and moves at its first turn's end, and every window is told the move is under way as it begins. The
 // chat's start is held at the stub's gate ($HOME/.stub-sessions/initialize.hold), after the terminal's process has ended: the
-// switch's line says the session is moving, no badge stands over the pane, and the window sends the session no size, at a wide
+// switch's line says the session is moving to Chat, no badge stands over the pane, and the window sends the session no size, at a wide
 // short window, at 1440 and at a phone's width. A server of the spec's own offers both stubs with their chats declared.
 
 test.describe.configure({ mode: 'serial' })
@@ -30,7 +30,7 @@ test.afterAll(async () => {
   await own.stop()
 })
 
-const MOVING = 'The session is moving; try again in a moment.'
+const MOVING = 'Moving to Chat…'
 const SIZES = [
   { name: '2000', width: 2000, height: 810 },
   { name: '1440', width: 1440, height: 900 },
@@ -51,6 +51,8 @@ for (const agent of ['codex-proto', 'claude-proto']) {
         if (text.includes('"t":"error"') && (text.includes('"code":"not_terminal"') || text.includes('"code":"moving"'))) refused.push(text)
       }),
     )
+    // The pictures name the person Ada, whoever runs the suite.
+    await page.context().addInitScript(() => localStorage.setItem('conductor.displayName', 'Ada'))
     try {
       const view = await openSession(page, s.id)
       mkdirSync(join(own.home, '.stub-sessions'), { recursive: true })
@@ -68,11 +70,11 @@ for (const agent of ['codex-proto', 'claude-proto']) {
           await page.setViewportSize({ width: size.width, height: size.height })
           await expect.poll(async () => Number(await host.getAttribute('data-fit-passes')), { timeout: STEP_MS }).toBeGreaterThan(passes)
         }
-        // The switch's line says the session is moving, at every width.
+        // The switch's line says where the session is moving, at every width: nothing was refused.
         await expect(page.locator('[data-way-line]')).toHaveText(MOVING, { timeout: STEP_MS })
         await expect(page.locator('[data-terminal-notice]')).toHaveCount(0)
         expect(await host.getAttribute('data-fit-resizes')).toBe(resizes)
-        await page.screenshot({ path: test.info().outputPath(`r6-${agent}-${size.name}.png`) })
+        await page.screenshot({ path: test.info().outputPath(`r8-${agent}-${size.name}.png`) })
       }
       expect(refused).toEqual([])
       rmSync(hold, { force: true })

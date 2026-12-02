@@ -220,7 +220,7 @@ test('a move whose chat does not start goes back, and the switch says why rather
     // The start fails, the session goes back to its terminal on the same way, and the line says why; it never stays on "moving".
     const line = page.locator('[data-way-line]')
     await expect(line).toBeVisible({ timeout: LONG_MS })
-    await expect(line).not.toHaveText('The session is moving; try again in a moment.', { timeout: LONG_MS })
+    await expect(line).not.toHaveText('Moving to Chat…', { timeout: LONG_MS })
     await expect(line).toHaveText(/\S/)
     await expect(view).toHaveAttribute('data-session-way', 'terminal')
     await expect(page.locator('[data-way-side="protocol"]')).toBeEnabled()

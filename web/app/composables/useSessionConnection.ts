@@ -28,6 +28,12 @@ export interface SessionConnection {
    */
   readonly moving: Ref<boolean>
   /**
+   * The way the move under way goes to, '' while none is: the other way than the session ran when this window was told the move had
+   * begun (its way message, or its welcome), kept until a message says the move is over, across a connection made again meanwhile.
+   * The server's messages say the way the session runs, which a move changes before its end; the direction is the one it began with.
+   */
+  readonly movingTo: Ref<SessionWay | ''>
+  /**
    * Whether this connection may send a line for the agent to expand (I19, UX3 R10): the welcome's `expand`, then each `way`
    * message's (one without it withdraws it). The server's word alone: false at every new connection until its welcome says so.
    */
@@ -92,6 +98,8 @@ export interface SessionConnection {
   permissionAnswer(a: Omit<PermissionAnswer, 't' | 'reqId'>): Promise<boolean>
 }
 
+const otherWay = (w: SessionWay): SessionWay => (w === 'terminal' ? 'protocol' : 'terminal')
+
 /** The connection of one session's view: what TerminalView holds, split from its terminal. */
 export function useSessionConnection(createTransport: () => TerminalTransport): SessionConnection {
   const transport = shallowRef<TerminalTransport>()
@@ -102,6 +110,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
   const noted = ref<SessionWay | ''>('')
   const why = ref('')
   const moving = ref(false)
+  const movingTo = ref<SessionWay | ''>('')
   const expand = ref(false)
   const noMessage = ref(false)
   const commands = shallowRef<{ rev: number; list: AgentCommand[]; more: boolean } | null>(null)
@@ -126,6 +135,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       noted.value = msg.noted === 'terminal' || msg.noted === 'protocol' ? msg.noted : ''
       why.value = ''
       moving.value = msg.moving === true && noted.value === ''
+      movingTo.value = moving.value ? movingTo.value || otherWay(way.value) : ''
       expand.value = msg.expand === true
       // Only a chat's welcome says it, and never beside expand.
       noMessage.value = msg.way === 'protocol' && msg.noMessage === true && msg.expand !== true
@@ -139,6 +149,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       noted.value = msg.noted ?? ''
       why.value = msg.why ?? ''
       moving.value = msg.moving === true
+      movingTo.value = moving.value ? movingTo.value || otherWay(msg.way) : ''
       expand.value = msg.expand === true
       noMessage.value = msg.noMessage === true
       // The owner sends no entry while the session runs in its terminal: what it added meanwhile (the move's notice) is read back as
@@ -212,6 +223,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
     noted,
     why,
     moving,
+    movingTo,
     expand,
     noMessage,
     commands,

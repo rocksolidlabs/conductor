@@ -420,6 +420,7 @@ const switchFacts = computed<SwitchFacts>(() => ({
   qualified: true,
   inTurn: attention.value.state === 'working',
   moving: moving.value,
+  movingTo: unref(conn.value?.movingTo) ?? '',
   refused: refusal.value?.words || undefined,
   // A crew's member runs the way its crew runs it (UX3 R13): its other side is drawn dimmed, with why.
   member: !!current.value?.crew,

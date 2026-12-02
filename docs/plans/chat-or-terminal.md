@@ -1590,7 +1590,8 @@ Every string is one short sentence.
 | a move pressed during a turn | "Moves to Chat when this turn ends." / "Moves to the terminal when this turn ends." |
 | a move to Chat noted at the launch, before the first reply (#1174) | "Moves to Chat after the agent's first reply." |
 | a noted move that cannot be made (`move_refused`) | "A request is waiting for an answer." / "Background work is still running." / "A crew member's way is its run's." / "This agent cannot move its conversation yet." / "Sessions on another machine stay in their terminal." / "Sessions launched with an added folder stay in their terminal." / "This session's arguments hold <flag>; it stays in its terminal." |
-| the session moving (`moving`) | "The session is moving; try again in a moment." |
+| a move under way, the switch's line (#1239) | "Moving to Chat…" / "Moving to the terminal…" |
+| the session moving (`moving`): a press, a message, keys refused during a move | "The session is moving; try again in a moment." |
 | a permission answer from a non-answerer (`not_answerer`) | "Only the person who runs this server can answer." |
 | a permission answer that no longer matches (`stale_request`) | "This request changed or was answered." |
 | an `answer` or a line naming a permission request (`permission`) | "Answer this request with its own buttons." |

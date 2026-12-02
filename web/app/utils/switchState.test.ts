@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, switchState, type Refusal, type SwitchFacts } from './switchState'
+import { ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING_TO_CHAT, MOVING_TO_TERMINAL, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, switchState, type Refusal, type SwitchFacts } from './switchState'
 
 const at = (f: Partial<SwitchFacts>): SwitchFacts => ({
   hasProtocol: true, way: 'terminal', noted: '', why: '', canMove: true, firstReply: true, qualified: true, inTurn: false, moving: false, ...f,
@@ -38,8 +38,20 @@ describe('switchState: which sentence the switch shows', () => {
   it('back the way it came: the start failure sentence', () => {
     expect(switchState(at({ why: 'Claude Code did not start a chat.' })).line).toBe('Claude Code did not start a chat.')
   })
-  it('moving: nothing pressable, its sentence', () => {
-    expect(switchState(at({ moving: true }))).toMatchObject({ pressable: false, line: MOVING })
+  it('moving: nothing pressable, and the line says where the session goes, never that something was refused', () => {
+    expect(MOVING_TO_CHAT).toBe('Moving to Chat\u2026')
+    expect(MOVING_TO_TERMINAL).toBe('Moving to the terminal\u2026')
+    // The direction the move began with, whichever way the session runs meanwhile.
+    expect(switchState(at({ moving: true, movingTo: 'protocol' }))).toMatchObject({ pressable: false, line: MOVING_TO_CHAT })
+    expect(switchState(at({ moving: true, way: 'protocol', movingTo: 'protocol' })).line).toBe(MOVING_TO_CHAT)
+    expect(switchState(at({ way: 'protocol', moving: true, movingTo: 'terminal' }))).toMatchObject({ pressable: false, line: MOVING_TO_TERMINAL })
+    expect(switchState(at({ moving: true, movingTo: 'terminal' })).line).toBe(MOVING_TO_TERMINAL)
+    // None told: the other way than it runs.
+    expect(switchState(at({ moving: true })).line).toBe(MOVING_TO_CHAT)
+    expect(switchState(at({ way: 'protocol', moving: true, movingTo: '' })).line).toBe(MOVING_TO_TERMINAL)
+    // Over a refusal the page holds, and over a noted move's sentence.
+    expect(switchState(at({ moving: true, movingTo: 'protocol', refused: 'The session is moving; try again in a moment.' })).line).toBe(MOVING_TO_CHAT)
+    expect(switchState(at({ moving: true, movingTo: 'protocol', why: MOVES_TO_CHAT })).line).toBe(MOVING_TO_CHAT)
   })
   it("a link's viewer: a label of the way, no action, no line", () => {
     expect(switchState(at({ canMove: false, way: 'protocol', noted: 'terminal' }))).toMatchObject({ shown: true, selected: 'protocol', pressable: false, line: '', noted: '' })

@@ -28,7 +28,8 @@ test.afterAll(async () => {
   await own.stop()
 })
 
-const MOVING = 'The session is moving; try again in a moment.'
+const MOVING = 'Moving to Chat…'
+const REFUSED = 'The session is moving; try again in a moment.'
 
 test('a window sends a moving session no size and no keys, by any door, and sizes its terminal once the move is over', async ({ browser }) => {
   const { s } = await launch(own.api, sessions, 'e2e move guard', 'claude-bad')
@@ -83,6 +84,10 @@ test('a window sends a moving session no size and no keys, by any door, and size
     expect(r.status).toBe(200)
     // The window knows the move is under way: from here it sends nothing.
     await expect(page.locator('[data-way-line]')).toHaveText(MOVING, { timeout: STEP_MS })
+    // A second press while the move runs is refused in the words of a refusal; the line still says where the session goes.
+    const second = await own.api.call<{ error?: { code: string; message: string } }>('POST', `/api/sessions/${s.id}/way`, { to: 'protocol' })
+    expect([second.status, second.body.error]).toEqual([409, { code: 'moving', message: REFUSED }])
+    await expect(page.locator('[data-way-line]')).toHaveText(MOVING)
     step = 'hold'
     await expect.poll(async () => (await own.api.session(s.id)).way ?? 'terminal', { timeout: LONG_MS }).toBe('protocol')
 
@@ -98,7 +103,8 @@ test('a window sends a moving session no size and no keys, by any door, and size
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
     })
 
-    // The connection made again: its welcome says the move under way.
+    // The connection made again: its welcome says the move under way, and the line the way it goes, though the welcome says the chat's
+    // way already.
     const before = sockets
     await page.evaluate((id) => {
       const kept = (window as unknown as { __sockets: Array<{ url: string; close: () => void }> }).__sockets

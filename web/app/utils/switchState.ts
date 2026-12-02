@@ -9,7 +9,9 @@ export const MOVES_TO_CHAT = 'Moves to Chat when this turn ends.'
 export const MOVES_TO_TERMINAL = 'Moves to the terminal when this turn ends.'
 /** A move to Chat noted at the launch (the Launch agent dialog's Run as Chat, issue 1174), before the agent's first reply has ended. */
 export const AFTER_FIRST_REPLY = "Moves to Chat after the agent's first reply."
-export const MOVING = 'The session is moving; try again in a moment.'
+/** The line while a move runs, whoever or whatever began it (a press, a launch as a chat, a move made at a turn's end). */
+export const MOVING_TO_CHAT = 'Moving to Chat…'
+export const MOVING_TO_TERMINAL = 'Moving to the terminal…'
 /** A move to Chat at rest ends what the agent left running in its terminal (the move's notice says it was ended). */
 export const ENDS_TERMINAL_WORK = 'Moving to Chat stops what the agent left running in its terminal.'
 /** A move to the terminal at rest ends the chat's process and what the agent left running in it: the Terminal side's tooltip. */
@@ -42,6 +44,8 @@ export interface SwitchFacts {
   inTurn: boolean
   /** A move under way. */
   moving: boolean
+  /** The way the move under way goes to (the connection's `movingTo`); '' or absent: the other way than the session runs. */
+  movingTo?: SessionWay | ''
   /** The route's refusal of the last press (move_refused's words), while what it was judged on stands (`refusalStands`). */
   refused?: string
   /** The session is a crew's member: it runs the way its crew runs it, and its other side cannot be taken. */
@@ -91,7 +95,7 @@ export function switchState(f: SwitchFacts): SwitchState {
   // A crew's member: both sides drawn as on any agent, the other dimmed with why; no line stands, and no press is sent.
   if (f.member) return { ...s, pressable: false, noted: '', held: f.way !== 'terminal' ? MEMBER_CHAT : f.memberChat ? MEMBER_IN_TERMINAL : MEMBER_TERMINAL }
   const other: SessionWay = f.way === 'terminal' ? 'protocol' : 'terminal'
-  if (f.moving) s.line = MOVING
+  if (f.moving) s.line = (f.movingTo || other) === 'terminal' ? MOVING_TO_TERMINAL : MOVING_TO_CHAT
   else if (f.refused) s.line = f.refused
   else if (f.noted) s.line = f.why || notedWords(f.noted, f.firstReply)
   else if (f.why) s.line = f.why
