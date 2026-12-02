@@ -2,14 +2,17 @@ package session
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
@@ -971,5 +974,62 @@ func BenchmarkAnAskingAttachHoldsTheModel(b *testing.B) {
 			}
 			b.ReportMetric(float64(held.Microseconds())/float64(b.N), "us/attach")
 		})
+	}
+}
+
+// A replay that has ended holds nothing of the model it was taken from:
+// windows that asked are written the state and stay; the terminal is started
+// again after a chat (its model renewed); after a collection the model they
+// were written from is gone (a weak pointer to it reads nil).
+func TestAnEndedReplayHoldsNothingOfItsModel(t *testing.T) {
+	p := newFakeProc()
+	s := NewLocal(Info{ID: "sess", Kind: KindServer, Cwd: realDir(t, t.TempDir()), Cols: 80, Rows: 24,
+		AgentSession: &AgentSession{ID: "conv-1", Resumable: true}}, p, Options{ScrollbackBytes: 4096, Model: true})
+	t.Cleanup(func() {
+		_ = s.Stop(context.Background())
+		p.exit()
+	})
+	ownBudgets(s)
+	s.SetAttention(AttentionDone, "a turn of its own", SourceAPI)
+	w := newPumpedWriter(t, s, p)
+	printHistory(w, 100)
+	s.afterBroadcast.Store(nil)
+	for i := range 3 {
+		sink := newChanSink(false)
+		sub, err := s.AttachWith(AttachOptions{Role: RoleView, Name: fmt.Sprintf("Bo %d", i), State: askFor(5000)}, sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Detach(sub)
+		if !waitFor(10*time.Second, func() bool { return sub.drained() && sink.count() > 0 }) {
+			t.Fatal("the window was never handed its state")
+		}
+		if stateWelcome(t, framesOf(t, sink)[0]).Replay != proto.ReplayState {
+			t.Fatal("no state")
+		}
+	}
+	if !budgetsWhole(s) {
+		t.Fatal("the budgets were not given back")
+	}
+	s.lockVT()
+	old := weak.Make(s.vt)
+	s.unlockVT()
+	ts := &terminals{}
+	ts.cleanup(t)
+	toChat(t, s, sessiontest.NewFakeProtocol(), ts)
+	if _, err := s.SwapWay(WayTerminal, MoveStarts{Terminal: ts.start, Gone: GroupGone}); err != nil {
+		t.Fatal(err)
+	}
+	settled(t, s)
+	s.lockVT()
+	renewed := s.vt != nil && s.vt != old.Value()
+	s.unlockVT()
+	if !renewed {
+		t.Fatal("the model was not renewed")
+	}
+	runtime.GC()
+	runtime.GC()
+	if old.Value() != nil {
+		t.Fatal("the model the windows were written from is still held after a renewal and a collection")
 	}
 }
