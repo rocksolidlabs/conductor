@@ -157,14 +157,21 @@ func (s *Server) chatRefusal(ctx context.Context, l *chatLaunch, toChat bool) st
 	if err := s.chatArgsCheck(l); err != nil {
 		return chatArgsWords(err)
 	}
-	version := ""
-	if id, ok := s.cachedIdentity(l.agent); ok && id.Identified {
-		version = id.Version
-	} else if id := s.identityNow(ctx)(l.agent); id != nil && id.Identified {
-		version = id.Version
-	}
-	if !agentproto.Qualified(l.agent.Protocol.Name, version) {
+	if !agentproto.Qualified(l.agent.Protocol.Name, s.versionNow(ctx, l.agent)) {
 		return agentproto.StartWords(agentproto.NotQualifiedFor(l.agent.Protocol.Name))
+	}
+	return ""
+}
+
+// versionNow is the version of a's program as the server knows it now: its
+// probe's cached answer, else one probe within ctx (identityNow); "" for
+// none identified.
+func (s *Server) versionNow(ctx context.Context, a catalog.Agent) string {
+	if id, ok := s.cachedIdentity(a); ok && id.Identified {
+		return id.Version
+	}
+	if id := s.identityNow(ctx)(a); id != nil && id.Identified {
+		return id.Version
 	}
 	return ""
 }

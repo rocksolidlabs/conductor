@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/rocksolidlabs/conductor/ext"
+	"github.com/rocksolidlabs/conductor/internal/agentproto"
 	"github.com/rocksolidlabs/conductor/internal/agents"
 	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/crew"
@@ -324,6 +325,18 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	// trusts the launch's repository for this launch alone.
 	applied := yolo && !agent.Yolo.Empty()
 	extra, adapterEnv := agents.InjectFor(agent.Adapter, agents.HooksDir(s.cfg.DataDir), sig, applied)
+	// A Codex terminal whose chat may take its conversation up holds a move
+	// to Chat to the conversation its window title names
+	// (session.Options.ThreadGate). Its title names it only where the
+	// launch asks for it, and the launch asks only where the program's
+	// version is known now to be one the chat was qualified on (the cached
+	// answer, else one probe bounded as the move's own): decided once, for
+	// this terminal and the one a move back starts with the same words.
+	threadGate := !agent.Protocol.Off() && agent.Protocol.Name == agentproto.CodexAppServer
+	threadTitle := false
+	if threadGate && agentproto.Qualified(agent.Protocol.Name, s.versionNow(cmp.Or(req.ctx, context.Background()), agent)) {
+		extra, threadTitle = agents.ThreadTitleArgs(extra)
+	}
 	// The agent's own session: resumed by its recipe, or named at launch when
 	// the recipe lets Conductor choose; its arguments go right after the
 	// command, as Codex resumes with a subcommand.
@@ -594,6 +607,7 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	// the work, the working title, the prompt's report and its shape: as a
 	// hosted session of the agent sets them (hostagent).
 	watch.Apply(&opts)
+	opts.ThreadGate, opts.ThreadTitle = threadGate, threadTitle
 	s.recordHooks(rc, &opts)
 	if rc != nil {
 		s.recordSeam("beforeMade", id)

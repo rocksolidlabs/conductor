@@ -39,6 +39,9 @@ import (
 type chatEnvT struct {
 	*testEnv
 	rt *sessiontest.FakeRuntime
+	// titled is told each time a Codex terminal of the env has had the
+	// window title that names its thread read (newCodexChatEnvOf).
+	titled chan struct{}
 }
 
 // stubProtocol is the stub agent's path; a test that needs it skips where

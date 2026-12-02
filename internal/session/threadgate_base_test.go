@@ -32,6 +32,7 @@ func threadTitle(conv string) string { return "\x1b]0;Ready | " + conv[:29] + ".
 func codexTerminal(gated bool) Options {
 	o := quiet(Options{ScrollbackBytes: 4096})
 	o.WorkingTitle = regexp.MustCompile(catalog.CodexWorkingTitle)
+	o.ThreadGate, o.ThreadTitle = gated, gated
 	return o
 }
 

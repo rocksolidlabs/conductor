@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/ext"
 	"github.com/rocksolidlabs/conductor/ext/local"
@@ -65,8 +66,24 @@ func newCodexChatEnvOf(t *testing.T, mutate func(*config.Config), edit func(*cat
 	if err := os.Mkdir(filepath.Join(home, ".stub-sessions"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rt := &sessiontest.FakeRuntime{Base: local.Native(), Terminal: func(ext.TerminalSpec) (*sessiontest.FakeProc, error) {
-		return sessiontest.NewFakeProc(), nil
+	// A terminal whose launch asked for the shown thread's id in its title
+	// writes it as Codex 0.172.0 does, on codexThread: the gate of the move
+	// to Chat reads it (session.Options.ThreadGate). titled is told once the
+	// session has read it.
+	titled := make(chan struct{}, 16)
+	rt := &sessiontest.FakeRuntime{Base: local.Native(), Terminal: func(spec ext.TerminalSpec) (*sessiontest.FakeProc, error) {
+		p := sessiontest.NewFakeProc()
+		if slices.Contains(spec.Argv, codexThreadTitle) {
+			go func() {
+				if p.Print(codexTitleOf(codexThread)) == nil && p.Print("\x1b[m") == nil {
+					select {
+					case titled <- struct{}{}:
+					default:
+					}
+				}
+			}()
+		}
+		return p, nil
 	}}
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
@@ -77,7 +94,26 @@ func newCodexChatEnvOf(t *testing.T, mutate func(*config.Config), edit func(*cat
 	e.srv.probes.mu.Lock()
 	e.srv.probes.wait, e.srv.probes.timeout = hangWait, hangWait
 	e.srv.probes.mu.Unlock()
-	return &chatEnvT{testEnv: e, rt: rt}, filepath.Join(home, ".stub-sessions")
+	return &chatEnvT{testEnv: e, rt: rt, titled: titled}, filepath.Join(home, ".stub-sessions")
+}
+
+// codexThreadTitle is the window title a Codex launch asks for where its
+// chat may take its conversation up: the shown thread's id last.
+const codexThreadTitle = `tui.terminal_title=["activity","run-state","thread-id"]`
+
+// codexTitleOf is Codex 0.172.0's window title at rest on thread: its id
+// cut to 29 characters and "...".
+func codexTitleOf(thread string) string { return "\x1b]0;Ready | " + thread[:29] + "...\x07" }
+
+// waitTitled waits for a Codex terminal's title to have been read
+// (newCodexChatEnvOf); the bound only bounds a hang.
+func (c *chatEnvT) waitTitled(t *testing.T) {
+	t.Helper()
+	select {
+	case <-c.titled:
+	case <-time.After(hangWait):
+		t.Fatal("the terminal's title was never read")
+	}
 }
 
 // launchCodex starts a terminal session of the stub's Codex and reports its
@@ -90,6 +126,7 @@ func (c *chatEnvT) launchCodex(t *testing.T) *session.Local {
 		t.Fatal("no local session")
 	}
 	l.ReportAgentSession(codexThread, session.PolicyLatest, true)
+	c.waitTitled(t)
 	return l
 }
 
@@ -395,6 +432,7 @@ func (c *chatEnvT) launchCodexWith(t *testing.T, args []string, yolo bool) *sess
 		t.Fatal("no local session")
 	}
 	l.ReportAgentSession(codexThread, session.PolicyLatest, true)
+	c.waitTitled(t)
 	return l
 }
 

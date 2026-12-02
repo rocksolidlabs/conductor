@@ -34,6 +34,9 @@ type fakeProc struct {
 	// group is its process group as a Runtime would report it (Grouped);
 	// 0 for none.
 	group int
+	// tail, when set, appends a thread id's part to every window title the
+	// output holds (threadPartRun).
+	tail *titleTail
 }
 
 func (f *fakeProc) ProcessGroup() int { return f.group }
@@ -43,7 +46,12 @@ func newFakeProc() *fakeProc {
 	return &fakeProc{out: r, outW: w, input: make(chan []byte, 64), done: make(chan struct{}), resize: make(chan [2]uint16, 16)}
 }
 
-func (f *fakeProc) Read(b []byte) (int, error) { return f.out.Read(b) }
+func (f *fakeProc) Read(b []byte) (int, error) {
+	if f.tail != nil {
+		return f.tail.read(f.out, b)
+	}
+	return f.out.Read(b)
+}
 func (f *fakeProc) Write(b []byte) (int, error) {
 	if f.onWrite != nil {
 		f.onWrite()
@@ -136,6 +144,7 @@ func newLocal(t *testing.T, cwd string) (*Local, *fakeProc) {
 func newLocalWith(t *testing.T, opts Options) (*Local, *fakeProc) {
 	t.Helper()
 	p := newFakeProc()
+	threadPartRun(t, &opts, p)
 	s := NewLocal(Info{ID: "sess", Cwd: realDir(t, t.TempDir()), Cols: 80, Rows: 24}, p, opts)
 	t.Cleanup(func() { p.exit() })
 	return s, p

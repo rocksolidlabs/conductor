@@ -205,6 +205,13 @@ type Options struct {
 	// TitleSettle is how long a wait stands before a title that says the
 	// agent works takes its place; TitleSettle when zero.
 	TitleSettle time.Duration
+	// ThreadGate holds the terminal's moves to Chat to the conversation its
+	// window title names (Codex's, threadgate.go): a move to Chat begins
+	// only while the last title read names an id whose part begins the id
+	// the session keeps. ThreadTitle says the launch asked the program to
+	// put that id in its title: without it no title is read for one, and a
+	// gated move to Chat never begins.
+	ThreadGate, ThreadTitle bool
 	// SubmitPause is the pause between a submission's text and its Enter;
 	// SubmitPause when zero.
 	SubmitPause time.Duration
@@ -705,6 +712,21 @@ type Local struct {
 	notedWhy    string
 	notedStarts MoveStarts
 	hasNoted    atomic.Bool
+	// moveNote is the note of the move under way when a noted move began it
+	// (tryNoted), put back if the gate's look before the stop refuses it
+	// (threadgate.go); nil for any other move. Under mu.
+	moveNote *keptNote
+	// threadPrefix is the part of an id the last window title read names
+	// (nil for none), kept apart from mu: the pump sets it, the gate reads
+	// it (threadgate.go). threadScan is the pump's own scanner of the titles
+	// for it, ahead of the viewers.
+	threadPrefix atomic.Pointer[string]
+	threadScan   Scanner
+	// beforeGateLook, a test's hook, runs in a move to Chat before the
+	// gate's look before the terminal's stop; afterGateRefused once that
+	// look has refused, before the move unwinds.
+	beforeGateLook   atomic.Pointer[func()]
+	afterGateRefused atomic.Pointer[func()]
 }
 
 // NewLocal wraps a started process and begins pumping its output.
@@ -823,6 +845,8 @@ func NewLocal(info Info, proc Process, opts Options) *Local {
 // gives the terminal's ring and screens back empty first (renewTerminal).
 func (s *Local) startTerminal(proc Process) {
 	s.term.set(proc)
+	// A terminal that starts names no conversation until its title does.
+	s.threadPrefix.Store(nil)
 	gen := s.termGen.Add(1)
 	done := make(chan struct{})
 	s.pumpDone.Store(&done)
@@ -860,6 +884,7 @@ func (s *Local) pump(proc Process, gen uint64, done chan struct{}) {
 			if hook := s.beforeScan.Load(); hook != nil {
 				(*hook)(chunk)
 			}
+			s.readThread(chunk)
 			// Output that only sets the window title (a spinner in it) does
 			// not count as output for the quiet the run engine and the
 			// trust watcher wait for.
@@ -952,8 +977,10 @@ func (s *Local) markEnded(status Status) {
 		return
 	}
 	s.info.Status = status
-	// A move noted goes with the session (move.go).
+	// A move noted goes with the session (move.go), and the conversation
+	// its terminal's title named with its process.
 	s.clearNotedLocked()
+	s.threadPrefix.Store(nil)
 	// A protocol way's own end (protocol.go): what waits is told, the
 	// open requests are denied.
 	protocolEnded := s.endProtocolLocked()
@@ -1145,7 +1172,8 @@ func (s *Local) notifyChange() {
 // chunk's) and looked at once the next has begun: a done and an Enter that
 // come between the read and the look leave it the last turn's. A window
 // title is weighed only with Options.WorkingTitle (readTitle), with the
-// same turn. Only the pump calls it.
+// same turn, less the id's part a thread title ends with (workingPart).
+// Only the pump calls it.
 func (s *Local) scanOutput(chunk []byte, turn uint64) {
 	begun := s.scanBegun
 	events := s.scanner.Scan(chunk)
@@ -1164,7 +1192,7 @@ func (s *Local) scanOutput(chunk []byte, turn uint64) {
 		}
 		if ev.Source == SourceTitle {
 			if s.opts.WorkingTitle != nil {
-				s.readTitle(ev.Message, read)
+				s.readTitle(s.workingPart(ev.Message), read)
 			}
 			continue
 		}

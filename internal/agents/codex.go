@@ -2,6 +2,7 @@ package agents
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,7 +49,29 @@ const (
 	// state, and a person's setting may name any items. The workbench shows
 	// no program's title, so the override costs nothing seen.
 	codexTerminalTitle = `tui.terminal_title=["activity","run-state"]`
+	// codexThreadTitle is codexTerminalTitle with the id of the thread
+	// Codex shows last (0.172.0 writes it cut to 29 characters and "...",
+	// "Ready | 019a0000-0000-7000-8000-00000..."): what a launch asks for
+	// where the program's version is known, at the launch, to be one its
+	// chat was qualified on (ThreadTitleArgs). The session reads it to hold
+	// a move to Chat to the conversation on screen.
+	codexThreadTitle = `tui.terminal_title=["activity","run-state","thread-id"]`
 )
+
+// ThreadTitleArgs is a launch's argv from Codex's Inject with the window
+// title that names the thread shown in place of codexTerminalTitle, and
+// whether it held that title to replace: an argv without it (another
+// adapter's, a launch Inject gave nothing) is returned as it is.
+func ThreadTitleArgs(argv []string) ([]string, bool) {
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == "-c" && argv[i+1] == codexTerminalTitle {
+			out := slices.Clone(argv)
+			out[i+1] = codexThreadTitle
+			return out, true
+		}
+	}
+	return argv, false
+}
 
 var codexAssets = map[string]string{
 	"codex-hooks.json": jsonAsset(`{"hooks":{` + hookLists(`{"hooks":[{"type":"command","command":"{{BIN}} notify --codex-hook"}]}`,

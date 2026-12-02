@@ -167,6 +167,13 @@ func (s *Local) SwapWay(to string, m MoveStarts) (MoveState, error) {
 	case s.info.AgentSession == nil || s.info.AgentSession.ID == "" || !s.info.AgentSession.Resumable:
 		return st, moveRefused(CannotMoveWords)
 	}
+	if to == WayProtocol {
+		// A Codex terminal on another conversation than the kept one, or
+		// on one its title does not name (threadgate.go).
+		if words := s.threadRefusalLocked(); words != "" {
+			return st, moveRefused(words)
+		}
+	}
 	if why, ok := s.atRestLocked(); !ok {
 		// Noted (one at a time: a second press replaces it), made at the
 		// turn's end or once what holds it ends (tryNoted).
@@ -304,6 +311,11 @@ func (s *Local) restLocked() (string, bool) {
 	case as == nil || as.ID == "" || !as.Resumable:
 		return CannotMoveWords, false
 	}
+	// A Codex terminal waits while its title names another conversation
+	// than the kept one, or none (threadgate.go).
+	if words := s.threadRefusalLocked(); words != "" {
+		return words, false
+	}
 	return "", true
 }
 
@@ -320,6 +332,7 @@ func (s *Local) clearNotedLocked() {
 // keys. The caller holds s.mu.
 func (s *Local) beginMoveLocked() {
 	s.moveDone = make(chan struct{})
+	s.moveNote = nil
 	s.broadcastWayLocked()
 }
 
@@ -417,8 +430,12 @@ func (s *Local) tryNoted() {
 		return
 	}
 	from, to, m := s.wayLocked(), s.noted, s.notedStarts
+	note := &keptNote{to: to, why: s.notedWhy, m: m}
 	s.clearNotedLocked()
 	s.beginMoveLocked()
+	// Put back if the gate refuses the move before the terminal's stop
+	// (keepNoteLocked).
+	s.moveNote = note
 	s.mu.Unlock()
 	go s.move(from, to, m, "")
 }
@@ -441,11 +458,15 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 	}
 	s.mu.Unlock()
 	ended, why := false, cause
+	// retry: the gate refused a noted move before the terminal's stop and
+	// its note was put back; it is tried again once the move has unwound,
+	// whatever the title said meanwhile.
+	retry := false
 	defer func() {
 		cancel()
 		s.mu.Lock()
 		done := s.moveDone
-		s.moveDone, s.moveCancel = nil, nil
+		s.moveDone, s.moveCancel, s.moveNote = nil, nil, nil
 		if !ended && !s.info.Status.Ended() {
 			s.sendWayLocked(why)
 			s.lastMoveWhy = why
@@ -461,6 +482,9 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 			p.wake()
 		}
 		s.notifyChange()
+		if retry {
+			s.tryNoted()
+		}
 	}()
 	stopped := func() bool {
 		s.mu.Lock()
@@ -472,7 +496,23 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 		s.markEnded(StatusStopped)
 		ended = true
 	}
+	if hook := s.beforeGateLook.Load(); hook != nil && from == WayTerminal {
+		(*hook)()
+	}
 	group, err := s.stopForMove(ctx, from)
+	var gate *gateRefusal
+	if errors.As(err, &gate) {
+		// The gate's look before the stop refused it: the terminal is as it
+		// was, and a noted move keeps its note.
+		s.mu.Lock()
+		retry = s.keepNoteLocked(gate.words)
+		s.mu.Unlock()
+		why = gate.words
+		if hook := s.afterGateRefused.Load(); hook != nil {
+			(*hook)()
+		}
+		return
+	}
 	if err == nil {
 		err = s.proveGone(ctx, m, group)
 	}
@@ -600,6 +640,13 @@ func (s *Local) stopForMove(mctx context.Context, from string) (int, error) {
 		return s.leaveProtocol(ctx)
 	}
 	s.mu.Lock()
+	// The gate's second look (threadgate.go): a title read since the move
+	// began that names another conversation, or none, leaves the terminal
+	// untouched.
+	if words := s.threadRefusalLocked(); words != "" {
+		s.mu.Unlock()
+		return 0, &gateRefusal{words: words}
+	}
 	// The pump of the terminal stopped here finds a later terminal and
 	// does not end the session.
 	s.termGen.Add(1)
@@ -625,6 +672,8 @@ func (s *Local) stopForMove(mctx context.Context, from string) (int, error) {
 		}
 	}
 	_ = err
+	// The terminal's process has ended: its title names nothing now.
+	s.threadPrefix.Store(nil)
 	return groupOf(old), nil
 }
 
@@ -778,6 +827,7 @@ func (s *Local) renewTerminalLocked() {
 		}
 	}
 	s.scanner = Scanner{}
+	s.threadScan = Scanner{}
 	s.scanBegun = 0
 	s.paste.state.Store(0)
 	s.paste.tail = nil
