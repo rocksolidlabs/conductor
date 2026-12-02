@@ -184,15 +184,12 @@ func (l *line) setCombined(i int, s string) {
 	l.combined[i] = s
 }
 
-// clearMaps empties the maps (a fill), giving their charge back.
+// clearMaps empties the maps (a fill), giving their charge back: the maps
+// are let go with it (a map keeps its storage when emptied, which nothing
+// would count).
 func (l *line) clearMaps() {
 	l.t.spend((len(l.combined) + len(l.ext)) * costEntry)
-	if l.shared {
-		l.combined, l.ext = nil, nil
-	} else {
-		clear(l.combined)
-		clear(l.ext)
-	}
+	l.combined, l.ext = nil, nil
 	l.t.refund(l.mapBytes)
 	l.mapBytes = 0
 }
@@ -543,6 +540,12 @@ func (l *line) resize(cols int, fill cell) {
 				delete(l.ext, k)
 				freed += entryBytes
 			}
+		}
+		if freed > 0 {
+			// The maps keep the storage of what they let go: what stays is
+			// copied into maps of its size, and the rest given back.
+			l.t.spend((len(l.combined) + len(l.ext)) * costEntry)
+			l.combined, l.ext = maps0(l.combined), maps0(l.ext)
 		}
 		l.mapBytes -= freed
 		l.t.refund(freed)
