@@ -1,5 +1,6 @@
 import { FrameType, decodeFrame, encodeJSONFrame, parseJSON, type Welcome } from '../protocol'
 import { BaseTransport } from './base'
+import type { HelloAsk } from './types'
 
 const SIGNAL_TIMEOUT_MS = 10000
 
@@ -19,7 +20,7 @@ export class WebRTCTransport extends BaseTransport {
   private ws?: WebSocket
   private pc?: RTCPeerConnection
   private dc?: RTCDataChannel
-  private hello?: { cols: number; rows: number }
+  private hello?: HelloAsk
   private relayMode = false
   private relayRequested = false
   private remoteSet = false
@@ -36,7 +37,7 @@ export class WebRTCTransport extends BaseTransport {
     this.forceRelay = !!opts.forceRelay
   }
 
-  connect(hello: { cols: number; rows: number }): Promise<Welcome> {
+  connect(hello: HelloAsk): Promise<Welcome> {
     this.hello = hello
     this.state.value = 'connecting'
     return new Promise<Welcome>((resolve, reject) => {
@@ -81,7 +82,7 @@ export class WebRTCTransport extends BaseTransport {
           }
           return
         }
-        if (this.relayMode) this.handleFrame(ev.data)
+        if (this.relayMode) this.incoming(ev.data)
         else if (frame.type === FrameType.Control) {
           // Errors sent over the WebSocket while the data channel is active.
           const msg = parseJSON<{ t: string; code: string; message: string }>(frame.payload)
@@ -128,7 +129,7 @@ export class WebRTCTransport extends BaseTransport {
         dc.send(this.helloFrame(this.hello!))
       }
       dc.onmessage = (ev) => {
-        if (ev.data instanceof ArrayBuffer) this.handleFrame(ev.data)
+        if (ev.data instanceof ArrayBuffer) this.incoming(ev.data)
       }
       dc.onclose = () => {
         if (this.kind.value === 'webrtc' && this.state.value === 'open') this.emitClose(1006, 'data channel closed')

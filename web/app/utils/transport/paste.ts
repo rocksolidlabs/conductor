@@ -1,6 +1,7 @@
 import type { Welcome } from '../protocol'
 import { encodePasteBlob, decodePasteBlob } from '../paste'
 import { BaseTransport } from './base'
+import type { HelloAsk } from './types'
 
 const GATHER_MS = 5000
 const OPEN_TIMEOUT_MS = 30000
@@ -16,7 +17,7 @@ const OPEN_TIMEOUT_MS = 30000
 export class PasteTransport extends BaseTransport {
   private pc?: RTCPeerConnection
   private dc?: RTCDataChannel
-  private hello?: { cols: number; rows: number }
+  private hello?: HelloAsk
   private opened = false
   private openCbs: Array<() => void> = []
 
@@ -41,7 +42,7 @@ export class PasteTransport extends BaseTransport {
       for (const cb of this.openCbs.splice(0)) cb()
     }
     dc.onmessage = (ev) => {
-      if (ev.data instanceof ArrayBuffer) this.handleFrame(ev.data)
+      if (ev.data instanceof ArrayBuffer) this.incoming(ev.data)
     }
     dc.onclose = () => {
       if (this.state.value === 'open') this.emitClose(1006, 'data channel closed')
@@ -73,7 +74,7 @@ export class PasteTransport extends BaseTransport {
     await this.pc.setRemoteDescription({ type: 'answer', sdp })
   }
 
-  connect(hello: { cols: number; rows: number }): Promise<Welcome> {
+  connect(hello: HelloAsk): Promise<Welcome> {
     this.hello = hello
     this.state.value = this.opened ? 'signaling' : 'connecting'
     return new Promise<Welcome>((resolve, reject) => {

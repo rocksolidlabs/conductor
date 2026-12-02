@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CONTROL_TOO_LARGE, encodeControl, encodeFrame, encodeJSONFrame, FrameType, MAX_CONTROL, MAX_SUBMIT, MAX_TRANSCRIPT, MAX_TRANSCRIPT_PAGE, parseJSON, TOO_LONG, type FileHeader, type FileResponse, type TranscriptMessage, type Welcome } from '../protocol'
+import { CONTROL_TOO_LARGE, encodeControl, encodeFrame, encodeJSONFrame, FrameType, MAX_CONTROL, MAX_SUBMIT, MAX_TRANSCRIPT, MAX_TRANSCRIPT_PAGE, parseJSON, STATE_FORMAT, stateAsk, TOO_LONG, type FileHeader, type FileResponse, type TranscriptMessage, type Welcome } from '../protocol'
 import { ReplyError } from '../reply'
 import { ANSWER_TIMEOUT_MS, BaseTransport, DECIDE_TIMEOUT_MS, LANE_READ_TIMEOUT_MS } from './base'
 import { LaneError } from './decide'
+import type { HelloAsk } from './types'
 
 /** A transport whose wire is a list: what it sends is kept, and a test hands it frames from the other end. */
 class TestTransport extends BaseTransport {
@@ -626,5 +627,23 @@ describe('BaseTransport.submitAcked, a line for the agent to expand (UX3 R10)', 
     old.receive(encodeControl({ t: 'welcome', proto: 1, sessionId: 's', role: 'control', cols: 80, rows: 24, status: 'running', scrollbackBytes: 0, transport: 'ws', fileView: true }))
     track(old.submitAcked('/compact', { expand: true }))
     expect(parseJSON<Record<string, unknown>>(old.sent[0]!.subarray(1))).toEqual({ t: 'submit', text: '/compact' })
+  })
+})
+
+// The hello's ask for the terminal's state (issue 1228): carried as asked, its two fields alone; absent when not asked, so that the
+// hello is the one it always was.
+describe('the hello asks for a state', () => {
+  class HelloTransport extends TestTransport {
+    hello(h: HelloAsk): Record<string, unknown> {
+      return parseJSON<Record<string, unknown>>(this.helloFrame(h).subarray(1))!
+    }
+  }
+
+  it('carries the state asked, and nothing when none is', () => {
+    const t = new HelloTransport()
+    expect(t.hello({ cols: 80, rows: 24 })).toEqual({ t: 'hello', proto: 1, cols: 80, rows: 24, client: 'web/1' })
+    expect(t.hello({ cols: 0, rows: 0, state: stateAsk(5000) })).toEqual({ t: 'hello', proto: 1, cols: 0, rows: 0, client: 'web/1', state: { format: STATE_FORMAT, lines: 5000 } })
+    const extra = { ...stateAsk(1000), more: 'words' } as unknown as ReturnType<typeof stateAsk>
+    expect(t.hello({ cols: 90, rows: 30, state: extra }).state).toEqual({ format: STATE_FORMAT, lines: 1000 })
   })
 })

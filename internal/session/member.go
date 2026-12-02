@@ -196,7 +196,7 @@ func (s *Local) moveFresh(m MoveStarts) {
 		return
 	}
 	s.freshConversation()
-	left, err := s.startWay(ctx, WayProtocol, m, false)
+	left, err := s.startWay(ctx, WayProtocol, m, false, "")
 	if err == nil {
 		s.mu.Lock()
 		s.movedWith = m
@@ -226,7 +226,7 @@ func (s *Local) moveFresh(m MoveStarts) {
 	// No conversation exists to resume: a terminal started afresh on a new
 	// one, its startup watch watching again.
 	s.freshConversation()
-	if _, err := s.startWay(ctx, WayTerminal, m, true); err != nil {
+	if _, err := s.startWay(ctx, WayTerminal, m, true, first); err != nil {
 		s.log.Warn("a member's terminal did not start afresh either", "err", err)
 		if stopped() {
 			endStopped()

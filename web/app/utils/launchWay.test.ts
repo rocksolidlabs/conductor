@@ -93,7 +93,9 @@ describe('Run as', () => {
     expect(modal).toContain("const showsRunAs = computed(() => !cloning.value && state.runsOn === 'server' && offersRunAs(selected.value))")
     // On the face at the right end of the More options row, open or closed (UX3 R26).
     expect(modal).toMatch(/<MoreOptions [^>]*>\s*<template v-if="showsRunAs" #end><RunAsChoice v-model="runAs" [^>]*\/><\/template>/)
-    expect(modal.match(/<RunAsChoice /g)).toHaveLength(1)
+    // And where the fold holds nothing (Name is on the face, #1227) and is not drawn, at the right end of a row of its own.
+    expect(modal).toMatch(/<\/MoreOptions>\s*<div v-else-if="showsRunAs" class="flex min-w-0 justify-end">\s*<!--[^>]*-->\s*<RunAsChoice v-model="runAs" [^>]*\/>\s*<\/div>/)
+    expect(modal.match(/<RunAsChoice /g)).toHaveLength(2)
     expect(modal).toContain("if (v) runAs.value = agentId ? wayOf(agentId) : 'terminal'")
     // The server's record of each agent's way wins over this browser's, which outlasts no start of the desktop app.
     expect(modal).toContain('const wayOf = (agentId: string): SessionWay => keptWays.get(agentId) ?? readRunAs(browserStorage(), agentId)')

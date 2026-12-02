@@ -1,7 +1,14 @@
 import type { Ref } from 'vue'
-import type { ChatPost, ChatSend, ControlMessage, FileGetExtra, FileResponse, FileWriteOptions, NvimEvent, NvimSwapChoice, PermissionAnswer, TranscriptMessage, TranscriptReply, TranscriptRequest, TransportKind, Welcome } from '../protocol'
+import type { ChatPost, ChatSend, ControlMessage, FileGetExtra, FileResponse, FileWriteOptions, NvimEvent, NvimSwapChoice, PermissionAnswer, StateAsk, TranscriptMessage, TranscriptReply, TranscriptRequest, TransportKind, Welcome } from '../protocol'
 import type { QuestionReply } from '../reply'
 import type { LaneWire } from './decide'
+
+/** What a hello says: the size (0 × 0 follows the session's), and the ask for the terminal's state, when the view asks for one. */
+export interface HelloAsk {
+  cols: number
+  rows: number
+  state?: StateAsk
+}
 
 export type TransportState = 'idle' | 'connecting' | 'signaling' | 'open' | 'closed'
 
@@ -18,7 +25,7 @@ export interface TerminalTransport extends LaneWire {
   /** Last measured ping/pong round trip in ms; null until the first pong. */
   readonly rtt: Ref<number | null>
   /** `hello` 0 × 0 (FOLLOW_SIZE) follows the session's size; a controller's other size sets it. */
-  connect(hello: { cols: number; rows: number }): Promise<Welcome>
+  connect(hello: HelloAsk): Promise<Welcome>
   sendInput(data: Uint8Array): void
   /**
    * Submits a line as a reply box does: the owner types it (as a paste when the program asks for one) and presses

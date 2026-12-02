@@ -144,6 +144,8 @@ func (s *Server) serveLocalViewer(ctx context.Context, c *websocket.Conn, raw ne
 		Hold:       hold,
 		// A chat's resume point: the entries changed after it follow the ready.
 		TranscriptAfter: hello.TranscriptAfter,
+		// The window's ask for the terminal's state, as its hello said it.
+		State: hello.State,
 		// The server's own viewer socket: with the operator's own
 		// connection, a chat sends its typed line for the agent to expand
 		// (I19). Given here alone (expand_walk_test.go).

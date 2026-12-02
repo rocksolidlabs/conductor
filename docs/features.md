@@ -615,7 +615,10 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   under its title ("Start an agent in a folder.") and holds, in order: the
   agents as chips (one Tab stop, the arrows within the row, each chip's
   tooltip the agent's description; a chip pressed with the pointer hands the
-  cursor back to the task), Folder (its placeholder the folder a launch that
+  cursor back to the task), Name (used at most launches, so on the face for
+  every launch, #1227: optional on this server, its placeholder "Made from
+  the task", then the name the task gives; required for a clone and on this
+  computer), Folder (its placeholder the folder a launch that
   names none runs in; a leading `~/` typed is the server's home), the Account
   with its usage in one line under it (Details shows the full panel in
   place), and What should it do?, which has the cursor as the dialog opens.
@@ -623,9 +626,9 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   launches from any field. An agent that takes no task says it starts at its
   prompt and where to type its task, and the dialog opened on it has the
   focus on Launch. More options, folded, holds Where it runs (on a window
-  opened from another computer), Name, Model and Extra arguments; closed, its
-  line names what is set there (a name in quotes, the model, the arguments as
-  typed). Run as sits at the right end of its row, outside the fold. Yolo is
+  opened from another computer), Model and Extra arguments; closed, its
+  line names what is set there (the model, the arguments as typed); a fold
+  that would hold nothing is not drawn. Run as sits at the right end of its row, outside the fold. Yolo is
   beside Launch, one press, "Yolo skips permission prompts" on and off, never
   in a warning colour, starting as Settings' default says; for an agent that
   cannot skip its prompts it is off and disabled and says so. A folder the
@@ -638,9 +641,8 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   (`launch.test.ts`, `yolo.test.ts`, `dirInput.test.ts`;
   `launch-dialog.spec.ts`, `capacity.spec.ts`, `launch-first-message.spec.ts`,
   `launch-plain.spec.ts`, `main-action.spec.ts`).
-  More options holds, in order: Where it runs (when asked), Name and
-  Model on one row (Name's placeholder "Made from the task", then the
-  name the task gives; Model's "The agent's choice"), then Extra
+  More options holds, in order: Where it runs (when asked), Model in
+  the first half of its row (its placeholder "The agent's choice"), then Extra
   arguments where the agent takes them, with what the launch runs under
   it (the command, the arguments and Yolo's own, and the model in words).
   Each agent keeps its own model and arguments while the dialog is open;
@@ -1432,7 +1434,8 @@ decision, a ticket or a layout leaves the machine.
   its key is taken (Give this project another key).
 - **What never leaves.** Every free-text value is judged when it is written by the
   copied-output check (`internal/api/output_index.go`): text that quotes what this
-  server captured (a session's output, a check's log, a history record) stays on the
+  server captured (a session's output, the history and screens of its terminal that a
+  window opening late is shown, a check's log, a history record) stays on the
   machine, a Dispatch row withheld and a decision's part cut. Terminal output is the
   bytes Conductor captured, as the owner decided on 2026-11-20. A chat's permission
   request keeps the text its card draws (its tool, its folder, a
@@ -4441,7 +4444,20 @@ first, found measuring the echo over the switchyard (round 13, PR #81).
   `sizedBy`; a page talking to an older host (no `sizer`) keeps the old
   rule. In the browser a full view that does not hold the size shows the
   session's grid scaled to its pane (the run tiles' scale), a view-only
-  link included, and a controller's view says "Sized by Jane · 212 × 54"
+  link included: drawn at the largest font whose grid fits the pane, and
+  shrunk only where the least font does not fit, since xterm.js places a
+  pointer in a shrunk grid as if it were not (a drag selects the cells it
+  passes over). The font is a search, begun again whenever the grid, the
+  pane, the device pixel ratio, the renderer or the font's load changes,
+  that ends only once the next size up is seen not to fit. Each font's
+  measured box is kept while the grid and those metrics stand, so a pane
+  that changes is answered from it: the font changes only when the
+  largest size that fits does, and a size is drawn to be measured only
+  once (`terminalSizer.test.ts` runs it from every starting font, through
+  grids changed back and forth and a pane dragged; `sizing.spec.ts`
+  resizes the owner's window five times under a view link and drags the
+  guest's; `mouse.spec.ts` drags on one); a
+  controller's view says "Sized by Jane · 212 × 54"
   with **Fit to my window** in the terminal's corner; tiles keep their own
   fit. Tests: Go `session` (the owner's window, a second window and a
   control link joining without a resize, their passive resizes refused, a
@@ -6898,6 +6914,27 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   `TestTheScreenReadsAsATerminalShowsIt` and
   `TestTheScreenReadIsBoundedAtItsLargest`, each failing on main but the
   last, which holds a bound that was right.
+
+  **A terminal's own steps in the order of its bytes (#1228).** A
+  session's terminal on a page keeps what it does beside the session's
+  bytes in xterm.js's own write queue, so that each step lands where the
+  stream has it: a welcome begins the terminal again at the welcome's
+  size once every byte before it is drawn (the byte CAN, which ends a
+  sequence or a character left half written, then the terminal resized
+  and reset, the order the differential harness proves leaves a used
+  terminal as a fresh one at every cut it judges); a `resize` and a
+  `ready` act once the replay before them is drawn; the page's own fit,
+  and a press of Fit to my window, wait for the replay's `ready` and are
+  made then. A Reconnect pressed while the old connection's last bytes
+  were still being drawn no longer leaves them, or a title they began,
+  over the new replay. The hello asks for the session's terminal as its
+  state at the lines the terminal keeps (5,000 on a session's page, 1,000
+  on a tile), stepping down to 1,000 lines and then to none after a state
+  cut on its way before its `ready`. Tests: Playwright
+  `terminal-order.spec.ts` (a resize in a replay, a fit in a replay, a
+  reconnect with bytes pending inside a title and inside a character,
+  each against an xterm.js fed the same frames in order, each failing on
+  the order before), vitest `terminalStream.test.ts`.
 
   **BK3's observation: made (#659, 2026-11-06 and 2026-11-07).** The
   same way, with the role in the background, Claude Code 2.1.319 (haiku)

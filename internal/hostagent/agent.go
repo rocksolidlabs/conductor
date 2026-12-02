@@ -389,6 +389,9 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		OnChat:     a.onLocalChat,
 		Pattern:    opts.Pattern,
 		WatchGit:   true,
+		// A model of its terminal, as the server's own sessions keep one: a
+		// window that asks for the terminal's state is written it.
+		Model: true,
 	}
 	// The trust question and the startup ones held at start, the questions
 	// asked during the work with their choices, typed text held while one

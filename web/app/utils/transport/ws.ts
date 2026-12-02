@@ -1,5 +1,6 @@
 import type { Welcome } from '../protocol'
 import { BaseTransport } from './base'
+import type { HelloAsk } from './types'
 
 const HELLO_TIMEOUT_MS = 10000
 
@@ -15,7 +16,7 @@ export class WebSocketTransport extends BaseTransport {
     super('ws', opts)
   }
 
-  connect(hello: { cols: number; rows: number }): Promise<Welcome> {
+  connect(hello: HelloAsk): Promise<Welcome> {
     this.state.value = 'connecting'
     return new Promise<Welcome>((resolve, reject) => {
       this.welcomeResolve = resolve
@@ -38,7 +39,7 @@ export class WebSocketTransport extends BaseTransport {
       this.ws = ws
       ws.onopen = () => ws.send(this.helloFrame(hello))
       ws.onmessage = (ev) => {
-        if (ev.data instanceof ArrayBuffer) this.handleFrame(ev.data)
+        if (ev.data instanceof ArrayBuffer) this.incoming(ev.data)
       }
       ws.onclose = (ev) => {
         window.clearTimeout(timer)

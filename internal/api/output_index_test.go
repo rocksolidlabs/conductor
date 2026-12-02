@@ -468,7 +468,7 @@ func TestACommonPhraseReadsABoundedNumberOfSources(t *testing.T) {
 	if n := reads.Load(); n != 0 {
 		t.Fatalf("a text sharing no phrase read %d sources", n)
 	}
-	if hit, deferred, err := x.quotesIf(text, false); err != nil || hit || !deferred || reads.Load() != 0 {
+	if hit, deferred, err := x.quotesIf(text, false, nil); err != nil || hit || !deferred || reads.Load() != 0 {
 		t.Fatalf("the form a transaction calls: hit %v deferred %v err %v, %d reads", hit, deferred, err, reads.Load())
 	}
 	if !quotesOf(t, x, text) {

@@ -29,6 +29,8 @@ export interface AgentCopy {
    * and the stub's path).
    */
   oneWord?: boolean
+  /** Whether the copy takes extra arguments (the catalog's allowArgs), in place of the copied agent's. */
+  allowArgs?: boolean
 }
 
 export interface OwnServerOptions {
@@ -132,7 +134,7 @@ async function startOwn(o: OwnServerOptions, root: string, log: string, remove: 
       writeFileSync(wrap, `#!/bin/sh\nexec ${base.command.map((w) => `'${w.replaceAll("'", "'\\''")}'`).join(' ')} "$@"\n`, { mode: 0o755 })
       command = [wrap]
     }
-    cfg.catalog.agents.push({ ...JSON.parse(JSON.stringify(base)), id: a.id, name: a.name ?? `${base.name}, ${a.id}`, command, env: { ...base.env, ...a.env }, ...(a.promptShape ? { promptShape: a.promptShape } : {}), ...(a.protocol ? { protocol: a.protocol } : {}), ...(a.trustPrompt ? { trustPrompt: a.trustPrompt, trustAnswers: a.trustAnswers } : {}) })
+    cfg.catalog.agents.push({ ...JSON.parse(JSON.stringify(base)), id: a.id, name: a.name ?? `${base.name}, ${a.id}`, command, env: { ...base.env, ...a.env }, ...(a.promptShape ? { promptShape: a.promptShape } : {}), ...(a.protocol ? { protocol: a.protocol } : {}), ...(a.trustPrompt ? { trustPrompt: a.trustPrompt, trustAnswers: a.trustAnswers } : {}), ...(a.allowArgs !== undefined ? { allowArgs: a.allowArgs } : {}) })
   }
   if (o.keep) {
     const copies = new Set((o.agents ?? []).map((a) => a.id))

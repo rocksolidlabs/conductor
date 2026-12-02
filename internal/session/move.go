@@ -8,6 +8,7 @@ import (
 	"github.com/rocksolidlabs/conductor/ext"
 	"github.com/rocksolidlabs/conductor/internal/proc"
 	"github.com/rocksolidlabs/conductor/internal/proto"
+	"github.com/rocksolidlabs/conductor/internal/xterm"
 )
 
 // The move between ways (docs/plans/chat-or-terminal.md, design 9): a
@@ -527,7 +528,7 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 		endStopped()
 		return
 	}
-	left, err := s.startWay(ctx, to, m, false)
+	left, err := s.startWay(ctx, to, m, false, cause)
 	if err == nil {
 		if to == WayProtocol {
 			// Kept for the way back the chat may take by itself (a
@@ -560,7 +561,7 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 		endStopped()
 		return
 	}
-	if _, err := s.startWay(ctx, from, m, false); err != nil {
+	if _, err := s.startWay(ctx, from, m, false, first); err != nil {
 		s.log.Warn("the way back did not start either", "to", from, "err", err)
 		if stopped() {
 			endStopped()
@@ -578,7 +579,9 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 // starts failing) and a crew member's fresh move among them: the session
 // is marked moving no more and every viewer is told so once, by the way
 // message without moving (after the session's ended status when the move
-// ended it), before what waits for the move's end is let go. why is the
+// ended it), before what waits for the move's end is let go; a terminal
+// the move started told every viewer its way already, moving, before its
+// first output (startWay). why is the
 // way message's sentence for a session still running (a move that went
 // back, the gate's refusal), kept for the member's move (lastMoveWhy).
 // refused, when set, is the gate's words for a move it refused before the
@@ -770,8 +773,9 @@ func (s *Local) leaveProtocol(ctx context.Context) (int, error) {
 // the move's ctx (a Stop cancels it). A chat's start that failed answers its
 // child's group, to be proven gone before the way back. fresh, for a
 // terminal, starts its startup watch again (a crew member's terminal
-// started afresh: MoveFresh).
-func (s *Local) startWay(mctx context.Context, to string, m MoveStarts, fresh bool) (int, error) {
+// started afresh: MoveFresh). A terminal's start tells every viewer the way
+// with why (the way message's sentence) before the terminal's first output.
+func (s *Local) startWay(mctx context.Context, to string, m MoveStarts, fresh bool, why string) (int, error) {
 	s.mu.Lock()
 	conv := ""
 	if s.info.AgentSession != nil {
@@ -816,14 +820,23 @@ func (s *Local) startWay(mctx context.Context, to string, m MoveStarts, fresh bo
 	if err != nil {
 		return 0, err
 	}
+	// The new terminal's model, made off the locks (vt.go), takes the old
+	// one's place under both.
+	var vt *xterm.Terminal
+	if s.hasModel {
+		vt = s.newModel(cols, rows)
+	}
+	s.lockVT()
 	s.mu.Lock()
 	if s.info.Status.Ended() || s.stopRequested {
 		// Stopped while it started: the session never runs it.
 		s.mu.Unlock()
+		s.unlockVT()
 		_ = term.Stop(context.Background(), s.opts.StopGrace)
 		return groupOf(term), ErrSessionEnded
 	}
 	s.renewTerminalLocked()
+	s.renewModelLocked(vt)
 	if fresh {
 		// A terminal started afresh asks its startup questions again: the
 		// watch of them starts over, with no memory of what the terminal
@@ -836,8 +849,13 @@ func (s *Local) startWay(mctx context.Context, to string, m MoveStarts, fresh bo
 		s.heldAnswer = heldStartup{}
 	}
 	s.way.Store(nil)
+	// Every viewer is told the way before the new terminal's first output,
+	// in the hold that renews the model: a window draws that output on a
+	// terminal begun anew.
+	s.sendWayLocked(why)
 	s.startTerminal(term)
 	s.mu.Unlock()
+	s.unlockVT()
 	return 0, nil
 }
 

@@ -612,7 +612,7 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	if rc != nil {
 		s.recordSeam("beforeMade", id)
 	}
-	local := session.NewLocal(info, session.RuntimeProcess(term), opts)
+	local := session.NewLocal(info, session.RuntimeProcess(term), s.registeredOptions(opts))
 	s.made(rc, local)
 	local.TakeAgentToken(agentToken, entry.Hand())
 	if req.spawned != nil {
@@ -992,4 +992,20 @@ func (s *Server) installSkillInConfigDir(adapter, dir, hooksDir string) {
 	case changed:
 		s.log.Info("skill installed in the agent's configuration directory", "adapter", adapter)
 	}
+}
+
+// registeredOptions are the options of every session the server registers
+// (its registry lists it), given through this one place: such a session
+// keeps a model of its terminal (session.Options.Model), so that a window
+// that asks for the terminal's state is written it, and, where the server
+// keeps the copied-output check, feeds the check its terminal's history
+// (session.Options.OnTermText), which the check reads with its model. A
+// side shell, which the registry never lists, keeps neither
+// (sideshell.go).
+func (s *Server) registeredOptions(opts session.Options) session.Options {
+	opts.Model = true
+	if s.termText != nil {
+		opts.OnTermText = s.termText
+	}
+	return opts
 }

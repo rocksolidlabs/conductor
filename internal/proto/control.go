@@ -122,7 +122,50 @@ type Hello struct {
 	// changed after it. 0, or absent, holds none; an owner of a terminal
 	// session, or an older one, ignores it.
 	TranscriptAfter uint64 `json:"transcriptAfter,omitempty"`
+	// State asks for the session's terminal as its state (issue 1228): what a
+	// terminal that watched from the start holds, written as bytes for a
+	// fresh xterm.js, in place of the raw replay. Absent or null does not
+	// ask, and the owner sends what it always sent, its welcome without
+	// `replay`. An ask the owner cannot take (StateAsk.Valid false) is sent
+	// the raw replay, its welcome saying so. An older owner ignores it.
+	State *StateAsk `json:"state,omitempty"`
 }
+
+// StateAsk is a hello's ask for a terminal's state: Format the emulator
+// the client runs (StateFormat; at most MaxStateFormat bytes), Lines the
+// rows of history above the screen it keeps (0 to MaxStateLines; 0 is the
+// screen and the modes alone). Read as the hello is read: a key repeated
+// is the last one's, a `state` object repeated is merged field by field,
+// and names match in any case (encoding/json's rules).
+type StateAsk struct {
+	Format string `json:"format"`
+	Lines  *int   `json:"lines"`
+}
+
+// The bounds of a state ask, and the one emulator a state is written for:
+// the core of the xterm.js the app runs (internal/xterm).
+const (
+	StateFormat    = "xterm-6.0.0"
+	MaxStateFormat = 32
+	MaxStateLines  = 5000
+)
+
+// Valid reports whether a asks for a state the owner can write: the one
+// format known, and lines given within 0 to MaxStateLines. A nil ask does
+// not ask and is not valid.
+func (a *StateAsk) Valid() bool {
+	return a != nil && len(a.Format) <= MaxStateFormat && a.Format == StateFormat && a.Lines != nil && *a.Lines >= 0 && *a.Lines <= MaxStateLines
+}
+
+// What a welcome's Replay says follows it, to a hello that asked for a
+// state: the state, the raw replay (today's bytes: an ask the owner could
+// not take, a session whose terminal has no model, a model past its
+// budget), or nothing (a quiet connection, a chat).
+const (
+	ReplayState = "state"
+	ReplayRaw   = "raw"
+	ReplayNone  = "none"
+)
 
 // Resize is sent by controllers to change the PTY size and broadcast by the
 // owner to every attached client. One viewer sizes the PTY (round 14, an
@@ -558,6 +601,12 @@ type Welcome struct {
 	// page draws the box). Never beside Expands. After a move on an open
 	// connection the way message says it again (Way.NoMessage).
 	NoMessage bool `json:"noMessage,omitempty"`
+	// Replay says what the SCROLLBACK frames after this welcome hold, to a
+	// hello that asked for a state (Hello.State): ReplayState, ReplayRaw or
+	// ReplayNone. Absent to a hello that did not ask, so that its welcome
+	// is the one it always was, and from an older owner; a client reads
+	// its absence as the raw replay.
+	Replay string `json:"replay,omitempty"`
 }
 
 // ICEServer is the WebRTC ICE server description sent to clients.

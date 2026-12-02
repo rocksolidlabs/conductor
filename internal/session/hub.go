@@ -146,6 +146,14 @@ type Subscription struct {
 	aftersMu sync.Mutex
 	afters   map[*byte]func()
 	aftersN  atomic.Int32
+	// replay is the state the writer writes first (writeReplay), set
+	// before the writer starts; nil for a window sent the raw replay.
+	replay *replay
+	// retains is the lines of history the window asked for with the state
+	// it was sent, counted among the session's retentions until it leaves
+	// (retained says it still is); under the session's vtMu.
+	retains  int
+	retained bool
 }
 
 // sendThen enqueues frame as send does, and runs after once the sink has
@@ -203,9 +211,15 @@ func (s *Subscription) ownsSize() bool {
 }
 
 func newSubscription(id string, role Role, linkID string, sink Sink) *Subscription {
-	s := &Subscription{ID: id, Role: role, LinkID: linkID, Since: time.Now().UTC(), sink: sink, queue: make(chan []byte, queueSlots), done: make(chan struct{}), closed: make(chan struct{})}
+	s := newHeldSubscription(id, role, linkID, sink)
 	go s.run()
 	return s
+}
+
+// newHeldSubscription is newSubscription with its writer not started: its
+// caller starts it (go run) once its replay is set.
+func newHeldSubscription(id string, role Role, linkID string, sink Sink) *Subscription {
+	return &Subscription{ID: id, Role: role, LinkID: linkID, Since: time.Now().UTC(), sink: sink, queue: make(chan []byte, queueSlots), done: make(chan struct{}), closed: make(chan struct{})}
 }
 
 // Info describes the subscription for the viewers roster.
@@ -225,6 +239,9 @@ func (s *Subscription) Info() proto.ViewerInfo {
 func (s *Subscription) run() {
 	defer close(s.closed)
 	defer func() { s.sink.Close(s.reason) }()
+	if !s.writeReplay() {
+		return
+	}
 	for {
 		// The end comes before any frame still queued: select would pick
 		// at random between the two.

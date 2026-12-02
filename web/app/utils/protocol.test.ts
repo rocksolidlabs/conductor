@@ -32,6 +32,9 @@ import {
   MAX_RATIONALE,
   MAX_CONTROL,
   MAX_SUBMIT,
+  MAX_STATE_FORMAT,
+  MAX_STATE_LINES,
+  STATE_FORMAT,
   decideValid,
   decisionRequestValid,
   decodeDecision,
@@ -42,6 +45,8 @@ import {
   hostDeskLocalId,
   hostReportValid,
   parseJSON,
+  replayOf,
+  stateAsk,
   validCommit,
   type DecideMsg,
   type DecideOkMsg,
@@ -78,6 +83,43 @@ describe('the control bound', () => {
   it('takes a CONTROL frame of MAX_CONTROL bytes and no more', () => {
     expect(controlFits(new Uint8Array(1 + MAX_CONTROL))).toBe(true)
     expect(controlFits(new Uint8Array(2 + MAX_CONTROL))).toBe(false)
+  })
+})
+
+// The hello's state ask and the welcome's replay (issue 1228): the bounds are the owner's, read from its source, and a welcome
+// without `replay` is read as the raw replay it is followed by.
+describe('the state ask and the replay', () => {
+  it("holds the owner's bounds and format", () => {
+    const control = readFileSync(fileURLToPath(new URL('../../../internal/proto/control.go', import.meta.url)), 'utf8')
+    expect(/\bStateFormat\s*=\s*"([^"]+)"/.exec(control)?.[1]).toBe(STATE_FORMAT)
+    expect(Number(/\bMaxStateLines\s*=\s*(\d+)/.exec(control)?.[1])).toBe(MAX_STATE_LINES)
+    expect(Number(/\bMaxStateFormat\s*=\s*(\d+)/.exec(control)?.[1])).toBe(MAX_STATE_FORMAT)
+    expect(STATE_FORMAT.length).toBeLessThanOrEqual(MAX_STATE_FORMAT)
+    // The format is the xterm.js the page bundles.
+    const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../../node_modules/@xterm/xterm/package.json', import.meta.url)), 'utf8')) as { version: string }
+    expect(STATE_FORMAT).toBe(`xterm-${pkg.version}`)
+  })
+
+  it('asks for the lines a terminal keeps, within 0 to MAX_STATE_LINES', () => {
+    expect(stateAsk(5000)).toEqual({ format: STATE_FORMAT, lines: 5000 })
+    expect(stateAsk(1000)).toEqual({ format: STATE_FORMAT, lines: 1000 })
+    expect(stateAsk(0).lines).toBe(0)
+    expect(stateAsk(5001).lines).toBe(MAX_STATE_LINES)
+    expect(stateAsk(1e9).lines).toBe(MAX_STATE_LINES)
+    expect(stateAsk(-1).lines).toBe(0)
+    expect(stateAsk(12.7).lines).toBe(12)
+    expect(stateAsk(Number.NaN).lines).toBe(0)
+    expect(stateAsk(Number.POSITIVE_INFINITY).lines).toBe(0)
+  })
+
+  it('reads a welcome without replay, or with one it does not know, as the raw replay', () => {
+    expect(replayOf({})).toBe('raw')
+    expect(replayOf({ replay: undefined })).toBe('raw')
+    expect(replayOf({ replay: 'raw' })).toBe('raw')
+    expect(replayOf({ replay: 'state' })).toBe('state')
+    expect(replayOf({ replay: 'none' })).toBe('none')
+    expect(replayOf({ replay: 'pictures' as never })).toBe('raw')
+    expect(replayOf({ replay: 'STATE' as never })).toBe('raw')
   })
 })
 

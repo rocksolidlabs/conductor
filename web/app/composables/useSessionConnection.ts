@@ -1,6 +1,6 @@
 import { shallowRef, ref, type Ref, type ShallowRef } from 'vue'
 import { validWay, type AgentCommand, type ChatPost, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimEvent, type NvimSwapChoice, type PermissionAnswer, type Role, type SessionWay, type TranscriptMessage, type TranscriptReply, type TranscriptRequest, type Welcome } from '~/utils/protocol'
-import type { CloseInfo, TerminalTransport } from '~/utils/transport/types'
+import type { CloseInfo, HelloAsk, TerminalTransport } from '~/utils/transport/types'
 import type { LaneWire } from '~/utils/transport/decide'
 import { ReplyError, type QuestionReply } from '~/utils/reply'
 import { Transcript } from '~/utils/transcript'
@@ -52,7 +52,7 @@ export interface SessionConnection {
   readonly transcript: Transcript
   readonly transcriptVersion: Ref<number>
   /** Makes a fresh transport and connects it with hello (the transport's own connect), the one before closed. */
-  connect(hello: { cols: number; rows: number }): Promise<Welcome>
+  connect(hello: HelloAsk): Promise<Welcome>
   disconnect(): void
   /** Whether the connection is open. */
   open(): boolean
@@ -166,7 +166,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
     t?.close()
   }
 
-  async function connect(hello: { cols: number; rows: number }): Promise<Welcome> {
+  async function connect(hello: HelloAsk): Promise<Welcome> {
     disconnect()
     const t = createTransport()
     transport.value = t
