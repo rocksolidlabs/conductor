@@ -73,7 +73,7 @@ func (w *writer) printCell(l *line, c int, move bool) {
 			w.note("a cell whose characters print would not give its width")
 		}
 		if wd == 2 && c+1 >= w.t.cols {
-			w.note("cells the alternate screen keeps past its width")
+			w.note(noteWideLast)
 			w.blankCell(l, c)
 			return
 		}
@@ -97,7 +97,7 @@ func (w *writer) printCell(l *line, c int, move bool) {
 		w.note("a cell whose characters print would not give its width")
 	}
 	if wd == 2 && c+1 >= w.t.cols {
-		w.note("cells the alternate screen keeps past its width")
+		w.note(noteWideLast)
 		w.blankCell(l, c)
 		return
 	}
@@ -728,7 +728,7 @@ func (w *writer) altBuffer() {
 		l := row(r)
 		for c := t.cols; c < l.length; c++ {
 			if l.content(c) != blankContent || l.fg(c) != 0 || l.bg(c) != 0 {
-				w.note("cells the alternate screen keeps past its width")
+				w.note(noteHiddenCells)
 				break
 			}
 		}

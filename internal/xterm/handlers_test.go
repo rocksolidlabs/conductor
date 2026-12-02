@@ -237,6 +237,16 @@ func handlerCorpora() []corpusCase {
 		out = append(out, c)
 	}
 	{
+		// A print under insert mode, then a narrowing of the alternate screen through a wide character on its line: the
+		// join outlives the resize, and the delete and the insert of the cell would clear the wide character's half.
+		c := corpusCase{Name: "a print under insert mode, then a narrowing through a wide character", Cols: 10, Rows: 3, Scrollback: 10}
+		add(&c, "\x1b[?1049h\x1b[1;7H\u65e5\x1b[1;2H\x1b[4hx")
+		c.Steps = append(c.Steps, resize(8, 3))
+		cuts(&c, "a character to join under insert mode, a wide character in the last column")
+		add(&c, "\u0301y\x1b[4l\x1b[?1049l")
+		out = append(out, c)
+	}
+	{
 		// FuzzHistory's finds: the alignment pattern reaching slots past the list's end that a narrowing let go; a repeat of
 		// a character a narrowing left before the cursor other than the one the join holds (a wide one; a lone mark).
 		c := corpusCase{Name: "an alignment pattern and repeats after a narrowing", Cols: 9, Rows: 4, Scrollback: 12}

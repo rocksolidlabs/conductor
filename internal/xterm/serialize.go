@@ -399,6 +399,16 @@ const (
 // entered again with no save between, not by what shows.
 const noteAltSavedPast = "the alternate screen's saved cursor past its rows, while it is not up"
 
+// noteHiddenCells: the alternate screen's lines keep cells past a narrower
+// width (xterm sizes them only to grow), which do not show; a later widening
+// shows them in a watching window. noteWideLast: a wide character in the
+// last column, its second half past the width, which no print can put
+// there: drawn blank.
+const (
+	noteHiddenCells = "cells the alternate screen keeps past its width"
+	noteWideLast    = "a wide character the last column cannot hold"
+)
+
 // noteNoLine is a row that shows a slot holding no line: drawn blank.
 const noteNoLine = "a row of the screen with no line in its slot"
 
@@ -417,7 +427,7 @@ func exactNow(inexact []string) bool {
 
 func exactShown(inexact []string) bool {
 	for _, s := range inexact {
-		if !exactNow([]string{s}) && s != noteAltKept && s != noteBelow && s != noteShortList && s != noteAltSavedPast {
+		if !exactNow([]string{s}) && s != noteAltKept && s != noteBelow && s != noteShortList && s != noteAltSavedPast && s != noteHiddenCells {
 			return false
 		}
 	}

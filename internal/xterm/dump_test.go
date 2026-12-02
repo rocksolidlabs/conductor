@@ -242,7 +242,8 @@ func shownRows(t *Terminal, b *buffer) []string {
 	rows := make([]string, 0, t.rows)
 	for r := 0; r < t.rows; r++ {
 		if l := b.lines.get(b.ybase + r); l != nil && l != staleLine {
-			rows = append(rows, lineKey(l, t.cols, t))
+			// Cells past the width do not show.
+			rows = append(rows, strings.Replace(lineKey(l, t.cols, t), "+hidden", "", 1))
 		} else {
 			rows = append(rows, "-")
 		}

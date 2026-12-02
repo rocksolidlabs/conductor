@@ -238,7 +238,8 @@ function pageHelpers(): void {
       if (b.lines.length > 0)
         for (let r = 0; r < rows; r++) {
           const l = b.lines.get(b.ybase + r)
-          lines.push(l ? lineKey(core, l, cols) : '-')
+          // Cells past the width do not show.
+          lines.push(l ? lineKey(core, l, cols).replace('+hidden', '') : '-')
         }
       o.lines = lines
       const sa = b.savedCurAttrData

@@ -73,6 +73,9 @@
 //     list): a late window shows the same rows and keeps none out of view;
 //     a later growth brings those rows into a watching window where a late
 //     one adds blank rows, until the program draws them again;
+//   - cells the alternate screen keeps past a narrower width (xterm sizes
+//     its lines only to grow): they do not show; a later widening shows them
+//     in a watching window, until the program draws those cells again;
 //   - the alternate screen's saved cursor past its rows, saved while its
 //     list held rows above what showed: read only by a restore after the
 //     screen is entered again with no save between, where xterm puts the
@@ -81,18 +84,20 @@
 // Not written exactly at all (the state differs as written; limits_test.go
 // holds each to these words):
 //
-//   - cells the alternate screen keeps past a narrower width, a wide
-//     character without its second half, a wide character's second half
-//     alone where print cannot leave it, a row of empty cells with a pen to its end, a cell whose
+//   - a wide character in the last column (the alternate screen narrowed
+//     through one: no print puts one there), a wide character without its
+//     second half, a wide character's second half alone where print cannot
+//     leave it, a row of empty cells with a pen to its end, a cell whose
 //     characters print would not give: a late window shows them blank or as
 //     print makes them;
 //   - the cursor past the last column over a cell emptied since, or further
 //     past it than one: a late window has it in the last column or just past
 //     it; a saved cursor below the last line: a late window has one on the
 //     screen;
-//   - a character a mark after the cut joins, printed again under insert
-//     mode: a late window shows it twice, the rest of its line one place on;
-//     one the cursor has left since, or
+//   - a character a mark after the cut joins, under insert mode, where a
+//     wide character's half meets the cells a delete and an insert of it
+//     clear (a narrowing after the print): a late window shows it twice,
+//     the rest of its line one place on; one the cursor has left since, or
 //     whose cell has since another pen than the pen (a growth into a full
 //     list moves the lines under the cursor): the mark lands as a late
 //     window's print puts it;

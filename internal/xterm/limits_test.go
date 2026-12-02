@@ -33,7 +33,7 @@ var screens = []string{"normal.lines", "alt.lines"}
 var limits = []limit{
 	{
 		words: "cells a late window shows blank or as print makes them",
-		notes: []string{"cells the alternate screen keeps past its width", "a wide character without its second half", "a wide character whose second half has other attributes", "a wide character's second half alone", "a row of empty cells with a pen to its end", "cells with a pen beside a row's end", "a cell whose characters print would not give its width", "a cell print never leaves"},
+		notes: []string{"a wide character the last column cannot hold", "a wide character without its second half", "a wide character whose second half has other attributes", "a wide character's second half alone", "a row of empty cells with a pen to its end", "cells with a pen beside a row's end", "a cell whose characters print would not give its width", "a cell print never leaves"},
 		parts: screens,
 		shows: blankOrAsPrinted,
 	},

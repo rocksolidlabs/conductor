@@ -170,10 +170,6 @@ func (w *writer) finish() {
 	// The last thing was a print: a mark that comes next joins its
 	// character. That character printed again last, with the pen (nothing
 	// changed it since), gives the fresh terminal the same.
-	if t.insertMode {
-		w.note("a character to join printed again under insert mode")
-	}
-	w.insertMode()
 	w.joinCell(b, join)
 	w.pending()
 }
@@ -281,7 +277,8 @@ func (w *writer) restoreFinal(pen attr, consistent bool) {
 }
 
 // joinCell prints again the character the cursor follows, which a mark that
-// comes next joins, through the character sets as they are.
+// comes next joins, through the character sets as they are, and sets insert
+// mode where the terminal has it.
 func (w *writer) joinCell(b *buffer, join uint32) {
 	t := w.t
 	wd := int(propWidth(join))
@@ -289,6 +286,7 @@ func (w *writer) joinCell(b *buffer, join uint32) {
 	l := w.shown(b, b.ybase+b.y)
 	if c < 0 || c >= t.cols || cellKind(l, c) != kContent || l.getWidth(c) != wd {
 		w.note("a character to join that the cursor has left")
+		w.insertMode()
 		w.position(b, min(b.x, t.cols-1), b.y)
 		return
 	}
@@ -297,6 +295,7 @@ func (w *writer) joinCell(b *buffer, join uint32) {
 		// moves the lines under the cursor, xterm's own): the cell is kept
 		// as it shows, and the join let go.
 		w.note("a character to join with another pen than the pen")
+		w.insertMode()
 		w.position(b, b.x, b.y)
 		return
 	}
@@ -316,7 +315,33 @@ func (w *writer) joinCell(b *buffer, join uint32) {
 		w.note("a character to join whose print gives another join")
 	}
 	w.position(b, c, b.y)
+	if t.insertMode {
+		// Under insert mode the print inserts: the cell is deleted first (DCH
+		// of its width fills the line's end), so that the print puts it back
+		// and pushes that fill out of the line. Where a wide character's half
+		// meets the cells either step clears, it would not.
+		if insertRestores(l, c, wd, t.cols) {
+			w.csiN(wd, 'P')
+		} else {
+			w.note("a character to join printed again under insert mode")
+		}
+		w.insertMode()
+	}
 	w.print(src)
+}
+
+// insertRestores says deleting the wd cells at c and printing them again
+// under insert mode leaves line l as it is: no wide character's half where
+// DCH, ICH or the insert's print clears one (the cell before c, the cell
+// after the deleted ones, the line's last cell and the screen's).
+func insertRestores(l *line, c, wd, cols int) bool {
+	if c > 0 && l.getWidth(c-1) == 2 {
+		return false
+	}
+	if e := c + wd; e < l.length && l.getWidth(e) == 0 && !l.hasContent(e) {
+		return false
+	}
+	return l.getWidth(l.length-1) != 2 && l.getWidth(cols-1) != 2
 }
 
 // throughCharset is what to print for s to reach the cell under cs: a

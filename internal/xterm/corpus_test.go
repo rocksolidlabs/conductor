@@ -189,7 +189,8 @@ func resizeMiddle(scrollback int) corpusCase {
 }
 
 func corpora() []corpusCase {
-	return append([]corpusCase{promptBox(), edgeWidths(), resizeMiddle(5000), resizeMiddle(200)}, fullScreenCases()...)
+	cs := append([]corpusCase{promptBox(), edgeWidths(), resizeMiddle(5000), resizeMiddle(200)}, fullScreenCases()...)
+	return append(cs, everydayCases()...)
 }
 
 func apply(t *Terminal, s step) {
