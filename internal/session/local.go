@@ -721,6 +721,17 @@ type Local struct {
 	beforeModel atomic.Pointer[func(call string)]
 	pumpHoldsVT atomic.Pointer[func(chunk []byte)]
 	vtWaitAfter atomic.Pointer[func(d time.Duration) <-chan time.Time]
+	// attaching counts the attaches under way to a session that keeps a
+	// model, at most MaxViewers + attachesOverViewers (AttachWith).
+	attaching atomic.Int32
+	// budgets are the session's and the process's budgets of the states
+	// being written (replay.go).
+	budgets [2]*stateBudget
+	// beforeSerialize, a test's hook, runs as a window's writer begins to
+	// write its state, inside its containment; replayAfter is the timer of
+	// a state's deadline (time.AfterFunc's, answering its Stop).
+	beforeSerialize atomic.Pointer[func()]
+	replayAfter     atomic.Pointer[func(d time.Duration, f func()) (stop func() bool)]
 }
 
 // NewLocal wraps a started process and begins pumping its output.
@@ -828,6 +839,7 @@ func NewLocal(info Info, proc Process, opts Options) *Local {
 		s.hasModel = true
 		s.vtMu = make(chan struct{}, 1)
 		s.vt = s.newModel(info.Cols, info.Rows)
+		s.budgets = [2]*stateBudget{newStateBudget(sessionStateBudget), processStates}
 	}
 	if opts.WatchGit && info.Cwd != "" {
 		s.gitSeenStart()
@@ -3205,6 +3217,13 @@ type AttachOptions struct {
 	// for the agent to expand (operatorChatLocked, I19). A peer over the
 	// host link or a switchyard never gives it.
 	ViewerSocket bool
+	// State is the client's ask for the terminal's state (its hello's
+	// state), nil for none: a session that keeps a model and runs in its
+	// terminal writes a valid ask the state (replay.go), when it fits;
+	// otherwise the raw replay, or nothing for a quiet connection or a
+	// chat. The welcome's Replay says which, to a client that asked; one
+	// that did not is sent what it was before the model, byte for byte.
+	State *proto.StateAsk
 }
 
 // Attach registers a client without a display name. See AttachWith.
@@ -3235,6 +3254,19 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 	if id == "" {
 		id = NewID()
 	}
+	if s.hasModel {
+		// The first look, under mu alone, refuses what the attach would
+		// refuse for sure before it waits for the model's lock or takes a
+		// snapshot; the attaches under way are counted, and bounded.
+		if err := s.firstLook(o.Replaces); err != nil {
+			return nil, err
+		}
+		if s.attaching.Add(1) > int32(s.opts.MaxViewers+attachesOverViewers) {
+			s.attaching.Add(-1)
+			return nil, ErrTooManyViewers
+		}
+		defer s.attaching.Add(-1)
+	}
 	// Every attach to a session that keeps a model takes the model's lock
 	// before mu, asking for a state or not: it may size the terminal
 	// (sized). Its wait is bounded (attachVTWait), and past it the attach is
@@ -3242,8 +3274,19 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 	if !s.lockVTWithin(attachVTWait) {
 		return nil, ErrTooManyViewers
 	}
+	// A window that asks is snapshotted here and joins the viewers in this
+	// same hold of the model's lock: the pump writes no chunk between. The
+	// state is given back on a refusal; once the window's writer owns it,
+	// the writer gives it back (writeReplay).
+	var state *replay
+	if a := o.State; a.Valid() && !o.ChatOnly && s.way.Load() == nil {
+		state = s.takeStateVT(*a.Lines)
+	}
 	vtHeld := true
 	defer func() {
+		if state != nil {
+			state.release()
+		}
 		if vtHeld {
 			s.unlockVT()
 		}
@@ -3337,7 +3380,22 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 	if named, ok := sink.(interface{ Transport() string }); ok {
 		transport = named.Transport()
 	}
-	sub := newSubscription(id, role, o.LinkID, sink)
+	// A chat (the protocol way) has no terminal to replay: no SCROLLBACK,
+	// its transcript after the ready instead.
+	chat := s.way.Load()
+	if state != nil && chat != nil {
+		// A chat began while the attach waited for the model's lock.
+		state.release()
+		state = nil
+	}
+	var sub *Subscription
+	if state != nil {
+		// Its writer starts as the section's last act, the state its first
+		// phase.
+		sub = newHeldSubscription(id, role, o.LinkID, sink)
+	} else {
+		sub = newSubscription(id, role, o.LinkID, sink)
+	}
 	sub.Name = CleanName(o.Name)
 	sub.LinkLabel = o.LinkLabel
 	if o.AnswerName != "" {
@@ -3354,9 +3412,6 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 	}
 	room := s.opts.RunChat
 	offerNvim := nvimAvailable() && !s.nvimOwnerOnly(sub)
-	// A chat (the protocol way) has no terminal to replay: no SCROLLBACK,
-	// its transcript after the ready instead.
-	chat := s.way.Load()
 	welcome := proto.Welcome{
 		T:               proto.CtlWelcome,
 		Proto:           proto.ProtoVersion,
@@ -3396,13 +3451,38 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 	// A move noted during a turn (move.go): another window or a reload
 	// shows it too.
 	welcome.Noted = s.noted
-	sub.send(proto.MustControl(welcome))
-	if !sub.quiet && chat == nil {
-		snap := s.ring.Snapshot()
-		for len(snap) > 0 {
-			n := min(len(snap), proto.MaxOutput)
-			sub.send(proto.Encode(proto.TypeScrollback, snap[:n]))
-			snap = snap[n:]
+	if o.State != nil {
+		// What follows the welcome, said only to a client that asked.
+		switch {
+		case sub.quiet || chat != nil:
+			welcome.Replay = proto.ReplayNone
+		case state != nil:
+			welcome.Replay = proto.ReplayState
+		default:
+			welcome.Replay = proto.ReplayRaw
+		}
+	}
+	if state != nil {
+		// The state at the snapshot's size, written by the window's own
+		// writer before anything queued here; a size the session took
+		// since (this attach sized it, or a hand-over did) follows it.
+		c, r := state.snap.Size()
+		welcome.Cols, welcome.Rows = uint16(c), uint16(r)
+		state.welcome = proto.MustControl(welcome)
+		s.armReplay(sub, state)
+		state = nil
+		if welcome.Cols != s.info.Cols || welcome.Rows != s.info.Rows {
+			sub.send(proto.MustControl(proto.Resize{T: proto.CtlResize, Cols: s.info.Cols, Rows: s.info.Rows, By: s.sizer}))
+		}
+	} else {
+		sub.send(proto.MustControl(welcome))
+		if !sub.quiet && chat == nil {
+			snap := s.ring.Snapshot()
+			for len(snap) > 0 {
+				n := min(len(snap), proto.MaxOutput)
+				sub.send(proto.Encode(proto.TypeScrollback, snap[:n]))
+				snap = snap[n:]
+			}
 		}
 	}
 	// On the roster before its ready, which says the server holds what its
@@ -3469,6 +3549,11 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 		joined, told = s.chatSystem(sub, "join")
 	}
 	sessionID := s.info.ID
+	if sub.replay != nil {
+		// The section's last act: a window closed meanwhile has its writer
+		// started all the same, which gives its state back.
+		go sub.run()
+	}
 	s.mu.Unlock()
 	vtHeld = false
 	s.unlockVT()
