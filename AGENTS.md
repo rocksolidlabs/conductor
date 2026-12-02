@@ -898,6 +898,16 @@ add its rule here.
   from before the end until its subscription is closed
   (`TestASideShellsEndHandsItsViewerTheStatusBeforeTheClose`), which drops
   the status every run in the old order.
+- A value a test calls impossible is built, never drawn and changed. A
+  refusal test took "an id no editor could have" from a random id put in
+  capitals: an id of sixteen hex digits is its own capitals when it drew
+  digits alone, about once in 1,850 runs, and the refusal that must name
+  no editor named one (`TestARefusedInputNamesItsEditorAndItsKeys`, CI,
+  2026-12-02; its line of 2026-11-06 in #281 had guessed load). Write the
+  impossible value so that it is impossible whatever was drawn (a
+  letter no id holds), and run the case on the unlucky draw too (an id of
+  digits alone), so the old code fails every run and not once in a
+  thousand.
 - Prove a flake fix the way it failed: `go test -race -count=30` (on the
   Mac too when it flaked there), `npx playwright test <spec> --repeat-each
   10`, and once more under load.

@@ -1195,17 +1195,21 @@ func TestARefusedInputNamesItsEditorAndItsKeys(t *testing.T) {
 		t.Fatalf("the partial refusal: %+v", ev)
 	}
 	// An id no editor could have is not said back: the refusal names none, and stays within a control frame's bound whatever the
-	// request carried, the end of its keys at their longest besides.
-	for _, other := range []string{"e1", strings.ToUpper(id), id + "0", strings.Repeat("a", proto.MaxControl)} {
-		rest := strings.Repeat("\x01", proto.MaxNvimKeys)
-		f, err := proto.Decode(NvimInputRefused(other, 9, &RefusedKeys{Rest: rest}))
-		if err != nil {
-			t.Fatalf("an id of %d bytes: %v", len(other), err)
-		}
-		ev = proto.NvimEvent{}
-		_ = json.Unmarshal(f.Payload, &ev)
-		if ev.ID != "" || ev.Ack != 9 || ev.Text != rest {
-			t.Fatalf("an id of %d bytes: %+v", len(other), ev)
+	// request carried, the end of its keys at their longest besides. Each such id is built so that it cannot be one, whatever
+	// was drawn: an id put in capitals is the id itself when sixteen digits were drawn, so the second id here is one of digits
+	// alone, and the id of the wrong letters has a letter no id holds.
+	for _, drawn := range []string{id, "2191045079192519"} {
+		for _, other := range []string{"e1", "G" + drawn[1:], drawn + "0", strings.Repeat("a", proto.MaxControl)} {
+			rest := strings.Repeat("\x01", proto.MaxNvimKeys)
+			f, err := proto.Decode(NvimInputRefused(other, 9, &RefusedKeys{Rest: rest}))
+			if err != nil {
+				t.Fatalf("an id of %d bytes: %v", len(other), err)
+			}
+			ev = proto.NvimEvent{}
+			_ = json.Unmarshal(f.Payload, &ev)
+			if ev.ID != "" || ev.Ack != 9 || ev.Text != rest {
+				t.Fatalf("an id of %d bytes (%q): %+v", len(other), other[:min(len(other), 20)], ev)
+			}
 		}
 	}
 	// Keys for such an id reach no editor.
