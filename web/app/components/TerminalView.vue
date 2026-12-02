@@ -329,6 +329,30 @@ let fit: FitAddon | undefined
 const conn = useSessionConnection(() => props.createTransport())
 /** The way the terminal last drew: a move back to the terminal starts it again empty, with the new process. */
 let drawnWay = 'terminal'
+/**
+ * A move back to the terminal asks this window's fit (askOwedFit): owed once the terminal has begun again, asked once the move is
+ * over too, whichever of the two comes last, since the way message that begins it is sent while the move is still under way.
+ */
+let owedFit = false
+function askOwedFit() {
+  if (!owedFit || !conn.takesTerminal()) return
+  owedFit = false
+  if (!mayFit() || stream.owe('fit')) return
+  // Asked as the connect asks it: at the font this window would use, not the scaled one.
+  leaveScaled()
+  const { cols, rows } = measure(true)
+  if (cols) conn.resize(cols, rows)
+}
+/** A full view leaves its scaled view for the font it would size the session at; an answer that leaves the size elsewhere scales it again. */
+function leaveScaled() {
+  if (props.fit !== 'fill' || !scaledView.value || !term) return
+  scaledView.value = false
+  if (term.element) {
+    observer?.unobserve(term.element)
+    term.element.style.transform = ''
+  }
+  term.options.fontSize = props.fontSize
+}
 /** The TRANSCRIPT frames this connection has received, on the host as data-transcript-frames (a chat's, row 7 draws them). */
 const transcriptFrames = ref(0)
 conn.onOutput((data) => term?.write(data))
@@ -347,6 +371,7 @@ watch(
   (now, was) => {
     if (!was || now) return
     notice.value = noticeAfterMove(notice.value)
+    askOwedFit()
     if (!chatShown.value) scheduleResize()
   },
 )
@@ -748,12 +773,11 @@ function handleControl(msg: ControlMessage) {
         const way = msg.way
         // Back in the terminal: the new process starts at the size the session had before the chat, which refused every resize
         // meanwhile; this window's fit is asked again, as its connect asks it (the owner takes it from the window that sizes the
-        // session, or from one of the owner's own when none does), once the terminal has begun again. The begin reads the
-        // session's size as it runs, after the resizes written before it have set it.
+        // session, or from one of the owner's own when none does), once the terminal has begun again and the move is over
+        // (askOwedFit). The begin reads the session's size as it runs, after the resizes written before it have set it.
         stream.way(() => sessionSize.value, () => {
-          if (way !== 'terminal' || !mayFit() || stream.owe('fit')) return
-          const { cols, rows } = measure(true)
-          if (cols) conn.resize(cols, rows)
+          owedFit = way === 'terminal'
+          askOwedFit()
         })
       }
       break
@@ -784,8 +808,10 @@ async function connect() {
   overlay.value = null
   notice.value = null
   connecting.value = true
-  // A fresh connection starts live again; its welcome begins the terminal again, which also re-shows the cursor.
+  // A fresh connection starts live again; its welcome begins the terminal again, which also re-shows the cursor. Its own size is
+  // sent as it connects, over a fit a move back owed.
   ended.value = false
+  owedFit = false
   term.options.cursorBlink = !props.compact
   // The state of the terminal it keeps, unless a state was cut on its way before (the stream steps down).
   const state = stream.connect(term.options.scrollback ?? props.scrollback)
@@ -794,14 +820,7 @@ async function connect() {
     welcomed.value = false
     sizerKnown.value = false
     // The hello says the size this window would give the session, at the font it would use: not the scaled one.
-    if (props.fit === 'fill' && scaledView.value) {
-      scaledView.value = false
-      if (term.element) {
-        observer?.unobserve(term.element)
-        term.element.style.transform = ''
-      }
-      term.options.fontSize = props.fontSize
-    }
+    leaveScaled()
     const connected = conn.connect({ ...measure(true), ...(state ? { state } : {}) })
     const t = conn.transport.value!
     stopWatch = watch([t.kind, t.state, t.rtt], ([kind, state, rtt]) => emit('transport', { kind, state, rtt }), { immediate: true })
