@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
-import { expect, test, type Api, type Session } from './fixtures'
+import { expect, test, type Session } from './fixtures'
+import { cell, cellAtRest } from './terminal-cell'
 
 // Copy and paste as Windows Terminal has them (round 15): Ctrl+Shift+C
 // copies the selection, Ctrl+C on a selection copies and clears it without
@@ -17,13 +18,6 @@ test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
 
 const clip = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
 const setClip = (page: Page, text: string) => page.evaluate((t) => navigator.clipboard.writeText(t), text)
-
-/** The middle of a cell of the page's terminal: the screen's box over the session's size. */
-async function cell(page: Page, api: Api, id: string, col: number, row: number) {
-  const { cols, rows } = (await api.session(id)) as Session & { cols: number; rows: number }
-  const box = (await page.locator('.terminal-host .xterm-screen').first().boundingBox())!
-  return { x: box.x + ((col + 0.5) * box.width) / cols, y: box.y + ((row + 0.5) * box.height) / rows }
-}
 
 /** A file the shell wrote, once it is there. */
 const wrote = (dir: string, name: string) => () => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '')
@@ -41,11 +35,14 @@ test('copy and paste in the terminal: the keys, right-click, its menu, and a vie
     await screen.click()
     await page.keyboard.type('clear; echo copyme-123; echo shown > shown.txt\n')
     await expect.poll(wrote(cwd, 'shown.txt'), { timeout: 15_000 }).toBe('shown\n')
-    const word = await cell(page, api, s.id, 3, 0)
 
-    // Ctrl+Shift+C copies the selection (a double-click selects the word; tried again until the output has reached the screen).
+    // Ctrl+Shift+C copies the selection (a double-click selects the word; tried again until the output has reached the
+    // screen). The word's cell is measured in each try, at rest: a point measured once, while the page still settles its
+    // layout, is another row's by the time it is pressed, for every try after it.
     await expect
       .poll(async () => {
+        const word = await cellAtRest(page, 3, 0)
+        if (!word) return 'the terminal is still moving'
         await page.mouse.dblclick(word.x, word.y)
         await page.keyboard.press('Control+Shift+C')
         return clip(page)
@@ -53,6 +50,8 @@ test('copy and paste in the terminal: the keys, right-click, its menu, and a vie
       .toBe('copyme-123')
 
     // Ctrl+C on a selection copies and clears it, and interrupts nothing: the command running finishes and writes its file.
+    // The word's cell is measured before the command is typed: the two seconds it runs are the Ctrl+C's, not a measure's.
+    let word = await cell(page, 3, 0)
     await setClip(page, 'before')
     await page.keyboard.type('sleep 2; echo slept > slept.txt\n')
     await page.mouse.dblclick(word.x, word.y)
@@ -74,6 +73,7 @@ test('copy and paste in the terminal: the keys, right-click, its menu, and a vie
     await page.keyboard.press('Enter')
     await expect.poll(wrote(cwd, 'right.txt'), { timeout: 15_000 }).toBe('right-789\n')
     await setClip(page, 'before')
+    word = await cell(page, 3, 0)
     await page.mouse.dblclick(word.x, word.y)
     await page.mouse.click(word.x, word.y, { button: 'right' })
     await expect.poll(() => clip(page)).toBe('copyme-123')
@@ -102,9 +102,12 @@ test('copy and paste in the terminal: the keys, right-click, its menu, and a vie
       const gscreen = guest.locator('.terminal-host .xterm-screen').first()
       await expect(gscreen).toBeVisible({ timeout: 30_000 })
       await expect(guest.locator('[data-transport-state]').first()).toHaveAttribute('data-transport-state', 'open', { timeout: 30_000 })
-      const gword = await cell(guest, api, s.id, 3, 0)
+      // The guest's view shows the session's grid and searches for the font that fits its own pane, drawing each font it
+      // tries: its screen's box changes for a moment after its transport has opened. Measured in each try, at rest.
       await expect
         .poll(async () => {
+          const gword = await cellAtRest(guest, 3, 0)
+          if (!gword) return 'the terminal is still moving'
           await guest.mouse.dblclick(gword.x, gword.y)
           await guest.keyboard.press('Control+Shift+C')
           return clip(guest)

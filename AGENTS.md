@@ -776,6 +776,22 @@ add its rule here.
   the page's animations slowly while it does (`Animation.setPlaybackRate`
   over a CDP session), so that a measure taken too soon fails every run
   and not only on a quick machine.
+- A point measured once is pressed by every try after it. A view that shows
+  another window's grid moves more than once as it opens: it tries fonts
+  for the grid, drawing each (`TerminalView`'s scale mode), so its screen's
+  box changes over several frames after its transport has opened. A spec
+  read a guest's screen box once, at the view's first font change, and
+  double-clicked that point for the fifteen seconds of its poll: a row low
+  in the settled view for every try, and what it copied was the shell's
+  prompt (`clipboard.spec.ts`, CI, 2026-12-02, #281). Only a read at the
+  first change fails; one at a later change lies outside the settled screen
+  and is taken for its first row, which is why a quick machine never showed
+  it. A try measures what it presses, at rest, and lets the page say
+  whether it drew meanwhile (`cellAtRest` in `web/e2e/terminal-cell.ts`:
+  the box the same on two reads, and the page's counts of its font changes
+  and its fits the same before and after). Prove it with the old measure's
+  one read taken in the page at the first change (a MutationObserver on
+  `data-scale-changes`): it fails every run with CI's own message.
 - A click on a thing that moves is retried with the thing scrolled to an
   edge. Playwright's click waits for its target to stand still, and its
   first retry scrolls the target to the bottom of its scroller
