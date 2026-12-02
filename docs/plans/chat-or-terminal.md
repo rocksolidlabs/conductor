@@ -3334,8 +3334,10 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   canonical bytes'; the marks for characters not shown as typed, and the
   read from the first row to the end, cover every string drawn. Every string
   the card draws as text (the tool, the folder, a tool server's name, tool and
-  message, every string of the input at any depth, names too, the words of an
-  array joined as the line draws them, and the canonical line of the input and
+  message, every string of the input at any depth, names too, every other leaf
+  drawn on a line of its own by its literal (a number as written, true, false,
+  null, `{}`, `[]`; an array's places, "1 of 2", are the page's own words), the
+  words of an array joined as the line draws them, and the canonical line of the input and
   of every box the card draws as one line) is kept for the copied-output check
   twice, as it is and as drawn (`internal/session/shown.go`: `drawnText`
   mirrors `markWhole` and `markHidden`; the fixture

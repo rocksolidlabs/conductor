@@ -951,6 +951,36 @@ func TestAValueDrawnLargeLeavesNoLineAfterItUnkept(t *testing.T) {
 	quotedOutput(t, e, run, "g1", copied)
 }
 
+// Every leaf a card draws on a line of its own is kept as that line: two
+// numbers of sixteen digits, each drawn as its literal on a line of its own,
+// copied off the card as two lines (33 bytes, each matched whole), are
+// judged output.
+func TestNumbersDrawnOnLinesOfTheirOwnAreOutput(t *testing.T) {
+	f := newFakeSync()
+	e := syncEnv(t, syncDataDir(t), f)
+	ctx := context.Background()
+	id := e.createSession("cat")
+	l, _ := e.srv.lookupLocal(id)
+	p := sessiontest.NewFakeProtocol()
+	if err := sessiontest.EnterProtocol(l, p.Start()); err != nil {
+		t.Fatal(err)
+	}
+	const copied = "1234567890123456\n2234567890123456"
+	shortLines(t, copied)
+	req := serverAsk(t, "srv-numbers", "Look these up?", map[string]any{"values": []any{json.Number("1234567890123456"), json.Number("2234567890123456")}})
+	p.TurnStarted("")
+	p.Permission(req)
+	entriesWhen(t, l, "the request open", func(es []session.TranscriptEntry) bool {
+		return hasEntry(es, func(e session.TranscriptEntry) bool {
+			return e.Kind == session.EntryPermission && e.State == session.PermissionOpen && e.Ref == "srv-numbers"
+		})
+	})
+	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(ctx) })
+	const run = "team-00000001"
+	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
+	quotedOutput(t, e, run, "g1", copied)
+}
+
 // The catalog route shows an agent's protocol, read-only: its name and its
 // arguments; a save that sends none keeps the one it replaces, {} turns it
 // off, a name Conductor does not speak is refused, and a clone carries the

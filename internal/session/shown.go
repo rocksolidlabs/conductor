@@ -204,16 +204,30 @@ const (
 
 // keptValue appends v, at depth (the input itself at 0, a row's value at
 // 1), as the card may draw it: every string of it, a member's name too, as
-// keptAsShown keeps it, at any depth; the words of an array of strings
+// keptAsShown keeps it, at any depth; every other leaf the card draws on a
+// line of its own (a number, true, false, null, an empty object and an
+// empty array) by the literal it draws; the words of an array of strings
 // joined (a command's line); and the canonical line of the input itself
 // and of each box the card draws as a line (boxed: its parent drawn member
 // by member), never of a box inside one so drawn (each byte of the input is
-// in at most two such lines).
+// in at most two such lines). The places the card draws over an array's
+// items ("1 of 2") are the page's own words, not what was captured: none is
+// kept.
 func keptValue(b []byte, v any, depth int, boxed bool) []byte {
 	switch x := v.(type) {
 	case string:
-		return keptAsShown(b, x)
+		b = keptAsShown(b, x)
+		if depth == 0 {
+			// A string as the whole input is drawn as its JSON.
+			b = keptAsShown(b, canonicalLine(x))
+		}
+	case json.Number, bool, nil:
+		// Drawn on a line of its own as its literal, a number as written.
+		b = keptAsShown(b, canonicalLine(x))
 	case []any:
+		if len(x) == 0 {
+			return append(b, "\n[]\n"...)
+		}
 		line := boxed && (depth == 0 || depth > shownDepth || len(x) > shownMembers)
 		all := len(x) > 0
 		words := make([]string, 0, len(x))
@@ -234,6 +248,9 @@ func keptValue(b []byte, v any, depth int, boxed bool) []byte {
 			b = keptAsShown(b, canonicalLine(x))
 		}
 	case map[string]any:
+		if len(x) == 0 {
+			return append(b, "\n{}\n"...)
+		}
 		line := boxed && (depth == 0 || depth > shownDepth || len(x) > shownMembers)
 		// In the canonical order, so that a part is cut in the same place
 		// every time.

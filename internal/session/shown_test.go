@@ -72,6 +72,18 @@ func TestAnEntryKeepsEveryStringItsCardDraws(t *testing.T) {
 			t.Errorf("no line %q in %q", want, p[0].b)
 		}
 	}
+	// Every other leaf the card draws on a line of its own, by its literal.
+	lit := shownKept(11, TranscriptEntry{}, []byte(`{"n":[1234567890123456,-2.50e+3,true,false,null,{},[]],"s":"x"}`))
+	litLines := strings.Split(string(lit[0].b), "\n")
+	for _, want := range []string{"1234567890123456", "-2.50e+3", "true", "false", "null", "{}", "[]"} {
+		if !slices.Contains(litLines, want) {
+			t.Errorf("no line %q in %q", want, lit[0].b)
+		}
+	}
+	// A string or a number as the whole input is drawn as its JSON.
+	if top := shownKept(12, TranscriptEntry{}, []byte(`"Crate amber 4417"`)); !slices.Contains(strings.Split(string(top[0].b), "\n"), `"Crate amber 4417"`) {
+		t.Errorf("a string as the whole input: %q", top[0].b)
+	}
 	// A box inside one the card draws as its line is not drawn: its line is
 	// not kept.
 	if slices.Contains(lines, `{"c":{"note":"Crate birch 9921"}}`) {
