@@ -1592,6 +1592,7 @@ Every string is one short sentence.
 | a move to Chat noted, or pressed, on a terminal that shows no turn and no turn's end reported (#1240) | "Moves to Chat after the agent's next reply." |
 | a noted move that cannot be made (`move_refused`) | "A request is waiting for an answer." / "Background work is still running." / "A crew member's way is its run's." / "This agent cannot move its conversation yet." / "Sessions on another machine stay in their terminal." / "Sessions launched with an added folder stay in their terminal." / "This session's arguments hold <flag>; it stays in its terminal." |
 | a move under way, the switch's line (#1239) | "Moving to Chat…" / "Moving to the terminal…" |
+| a move under way, in a window opened during it, told no direction | "Moving…" |
 | the session moving (`moving`): a press, a message, keys refused during a move | "The session is moving; try again in a moment." |
 | a permission answer from a non-answerer (`not_answerer`) | "Only the person who runs this server can answer." |
 | a permission answer that no longer matches (`stale_request`) | "This request changed or was answered." |

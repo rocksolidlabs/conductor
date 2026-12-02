@@ -14,6 +14,8 @@ export const AFTER_NEXT_REPLY = "Moves to Chat after the agent's next reply."
 /** The line while a move runs, whoever or whatever began it (a press, a launch as a chat, a move made at a turn's end). */
 export const MOVING_TO_CHAT = 'Moving to Chat…'
 export const MOVING_TO_TERMINAL = 'Moving to the terminal…'
+/** The line of a window welcomed while a move runs, told no direction (`movingTo` empty). */
+export const MOVING = 'Moving…'
 /** A move to Chat at rest ends what the agent left running in its terminal (the move's notice says it was ended). */
 export const ENDS_TERMINAL_WORK = 'Moving to Chat stops what the agent left running in its terminal.'
 /** A move to the terminal at rest ends the chat's process and what the agent left running in it: the Terminal side's tooltip. */
@@ -46,7 +48,7 @@ export interface SwitchFacts {
   inTurn: boolean
   /** A move under way. */
   moving: boolean
-  /** The way the move under way goes to (the connection's `movingTo`); '' or absent: the other way than the session runs. */
+  /** The way the move under way goes to (the connection's `movingTo`); '' or absent: not told (a window welcomed during the move). */
   movingTo?: SessionWay | ''
   /** The route's refusal of the last press (move_refused's words), while what it was judged on stands (`refusalStands`). */
   refused?: string
@@ -100,7 +102,7 @@ export function switchState(f: SwitchFacts): SwitchState {
   // A crew's member: both sides drawn as on any agent, the other dimmed with why; no line stands, and no press is sent.
   if (f.member) return { ...s, pressable: false, noted: '', held: f.way !== 'terminal' ? MEMBER_CHAT : f.memberChat ? MEMBER_IN_TERMINAL : MEMBER_TERMINAL }
   const other: SessionWay = f.way === 'terminal' ? 'protocol' : 'terminal'
-  if (f.moving) s.line = (f.movingTo || other) === 'terminal' ? MOVING_TO_TERMINAL : MOVING_TO_CHAT
+  if (f.moving) s.line = f.movingTo === 'terminal' ? MOVING_TO_TERMINAL : f.movingTo === 'protocol' ? MOVING_TO_CHAT : MOVING
   else if (f.refused) s.line = f.refused
   else if (f.noted) s.line = f.why || notedWords(f.noted, f.firstReply, f.inTurn)
   else if (f.why) s.line = f.why

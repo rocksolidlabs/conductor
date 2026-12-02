@@ -1059,7 +1059,9 @@ not take stays in its terminal, the switch saying which.
   sent to a chat) goes as the session moves to the other. Every move, pressed
   in any window or made by the session itself (a launch as a chat, a noted
   move), is told to every window as it begins: the switch's line says
-  "Moving to Chat…" or "Moving to the terminal…", and the window sends it no
+  "Moving to Chat…" or "Moving to the terminal…" ("Moving…" in a window
+  opened while the move runs, which was not told where it goes), and the
+  window sends it no
   size and no keys until the move ends; a second press, or a message sent
   meanwhile, is refused in "The session is moving; try again in a moment."
   A move back to the terminal begins the window's terminal again before the

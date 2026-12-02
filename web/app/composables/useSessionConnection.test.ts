@@ -182,14 +182,21 @@ describe('useSessionConnection, a move under way', () => {
     expect(conn.movingTo.value).toBe('terminal')
     made[1]!.owner.control({ t: 'way', way: 'terminal' } as unknown as ControlMessage)
     expect(conn.movingTo.value).toBe('')
-    // A window welcomed during a move with nothing told before: the other way than its welcome's.
+    // A window welcomed during a move with nothing told before: no direction, through the way messages of that move, whatever way
+    // they say; the next move's begin tells it.
     const fresh = useSessionConnection(() => {
       const f = fakeTransport()
       made.push(f)
       return f.transport
     })
     await fresh.connect({ cols: 80, rows: 24 })
-    made[2]!.owner.control({ t: 'welcome', role: 'control', fileView: true, moving: true } as unknown as Welcome)
+    made[2]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', moving: true } as unknown as Welcome)
+    expect(fresh.movingTo.value).toBe('')
+    made[2]!.owner.control({ t: 'way', way: 'terminal', moving: true } as unknown as ControlMessage)
+    expect(fresh.movingTo.value).toBe('')
+    made[2]!.owner.control({ t: 'way', way: 'terminal' } as unknown as ControlMessage)
+    expect(fresh.movingTo.value).toBe('')
+    made[2]!.owner.control({ t: 'way', way: 'terminal', moving: true } as unknown as ControlMessage)
     expect(fresh.movingTo.value).toBe('protocol')
     made[2]!.owner.control({ t: 'welcome', role: 'control', fileView: true } as unknown as Welcome)
     expect(fresh.movingTo.value).toBe('')

@@ -29,8 +29,9 @@ export interface SessionConnection {
   readonly moving: Ref<boolean>
   /**
    * The way the move under way goes to, '' while none is: the other way than the session ran when this window was told the move had
-   * begun (its way message, or its welcome), kept until a message says the move is over, across a connection made again meanwhile.
-   * The server's messages say the way the session runs, which a move changes before its end; the direction is the one it began with.
+   * begun (its way message), kept until a message says the move is over, across a connection made again meanwhile. The server's
+   * messages say the way the session runs, which a move changes before its end; the direction is the one it began with. A window
+   * welcomed while a move runs, told no direction before, is told none: '' until the move's end.
    */
   readonly movingTo: Ref<SessionWay | ''>
   /**
@@ -111,6 +112,8 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
   const why = ref('')
   const moving = ref(false)
   const movingTo = ref<SessionWay | ''>('')
+  // A move this connection was welcomed into, told no direction: its way messages until the move's end say none either.
+  let movingUntold = false
   const expand = ref(false)
   const noMessage = ref(false)
   const commands = shallowRef<{ rev: number; list: AgentCommand[]; more: boolean } | null>(null)
@@ -135,7 +138,9 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       noted.value = msg.noted === 'terminal' || msg.noted === 'protocol' ? msg.noted : ''
       why.value = ''
       moving.value = msg.moving === true && noted.value === ''
-      movingTo.value = moving.value ? movingTo.value || otherWay(way.value) : ''
+      // A connection made again keeps the direction it was told; one welcomed into a move is told none.
+      movingUntold = moving.value && !movingTo.value
+      if (!moving.value) movingTo.value = ''
       expand.value = msg.expand === true
       // Only a chat's welcome says it, and never beside expand.
       noMessage.value = msg.way === 'protocol' && msg.noMessage === true && msg.expand !== true
@@ -149,7 +154,8 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       noted.value = msg.noted ?? ''
       why.value = msg.why ?? ''
       moving.value = msg.moving === true
-      movingTo.value = moving.value ? movingTo.value || otherWay(msg.way) : ''
+      if (!moving.value) movingUntold = false
+      movingTo.value = moving.value ? movingTo.value || (movingUntold ? '' : otherWay(msg.way)) : ''
       expand.value = msg.expand === true
       noMessage.value = msg.noMessage === true
       // The owner sends no entry while the session runs in its terminal: what it added meanwhile (the move's notice) is read back as

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AFTER_FIRST_REPLY, AFTER_NEXT_REPLY, ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING_TO_CHAT, MOVING_TO_TERMINAL, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, switchState, type Refusal, type SwitchFacts } from './switchState'
+import { AFTER_FIRST_REPLY, AFTER_NEXT_REPLY, ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING, MOVING_TO_CHAT, MOVING_TO_TERMINAL, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, switchState, type Refusal, type SwitchFacts } from './switchState'
 
 const at = (f: Partial<SwitchFacts>): SwitchFacts => ({
   hasProtocol: true, way: 'terminal', noted: '', why: '', canMove: true, firstReply: true, qualified: true, inTurn: false, moving: false, ...f,
@@ -52,9 +52,10 @@ describe('switchState: which sentence the switch shows', () => {
     expect(switchState(at({ moving: true, way: 'protocol', movingTo: 'protocol' })).line).toBe(MOVING_TO_CHAT)
     expect(switchState(at({ way: 'protocol', moving: true, movingTo: 'terminal' }))).toMatchObject({ pressable: false, line: MOVING_TO_TERMINAL })
     expect(switchState(at({ moving: true, movingTo: 'terminal' })).line).toBe(MOVING_TO_TERMINAL)
-    // None told: the other way than it runs.
-    expect(switchState(at({ moving: true })).line).toBe(MOVING_TO_CHAT)
-    expect(switchState(at({ way: 'protocol', moving: true, movingTo: '' })).line).toBe(MOVING_TO_TERMINAL)
+    // None told (a window welcomed during the move): no direction said.
+    expect(MOVING).toBe('Moving\u2026')
+    expect(switchState(at({ moving: true })).line).toBe(MOVING)
+    expect(switchState(at({ way: 'protocol', moving: true, movingTo: '' })).line).toBe(MOVING)
     // Over a refusal the page holds, and over a noted move's sentence.
     expect(switchState(at({ moving: true, movingTo: 'protocol', refused: 'The session is moving; try again in a moment.' })).line).toBe(MOVING_TO_CHAT)
     expect(switchState(at({ moving: true, movingTo: 'protocol', why: MOVES_TO_CHAT })).line).toBe(MOVING_TO_CHAT)
