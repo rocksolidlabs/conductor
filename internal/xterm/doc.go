@@ -24,8 +24,12 @@
 //     xterm.js of its size, or one the page has just reset (its begin: CAN,
 //     reset(), resize()), in at most maxBytes (MaxStateBytes, 4 MiB, at most)
 //     with at most maxLines lines of history, and what it is: Whole or
-//     WholeLessHistory (the oldest lines left out to fit: Omitted); None
-//     only where ScreenBound was past maxBytes. Inexact names what the bytes
+//     WholeLessHistory (the oldest lines left out to fit, or to begin on a
+//     line's first row: Omitted); None only where ScreenBound was past
+//     maxBytes. Where the history is cut (by maxLines or by maxBytes), the
+//     first row written begins a line: a state holds at most one wrapped
+//     line's rows less one fewer than it could, and none fewer where no
+//     row kept begins a line. Inexact names what the bytes
 //     do not bring a fresh xterm.js to exactly (the limits, below).
 //   - FrameEnd(b, max): where the first frame of written bytes b ends when
 //     they are sent in frames of at most max bytes: on a whole character

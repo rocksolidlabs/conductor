@@ -44,6 +44,9 @@ interface Cut {
    * watching one but for endBut (what the string does in a watching window and not in a late one). */
   stringCut?: boolean
   endBut?: string[]
+  /** The state for a window that asked for fewer lines than the history holds (the server's cut): the rows written, the first a
+   * line's first row but where no row kept begins a line (inside). */
+  fewer?: { lines: number; held: number; inside: boolean; state: string[]; judgeCut: boolean }
 }
 interface Case {
   name: string
@@ -312,6 +315,19 @@ function pageHelpers(): void {
   }
 }
 
+/** A dump's buffer as the spec reads it. */
+interface Dump {
+  normal: { length: number; ybase: number; saved: string; lines: string[] }
+}
+
+/** A dump with the normal screen's oldest `drop` lines left out, as a fresh terminal written the newest rows holds it: the saved
+ * cursor's line counted from the first kept. */
+function trimDump(d: Dump, drop: number): Dump {
+  const n = d.normal
+  const [x, y, ...rest] = n.saved.split(',')
+  return { ...d, normal: { ...n, lines: n.lines.slice(drop), length: n.length - drop, ybase: n.ybase - drop, saved: [x, String(Math.max(Number(y) - drop, 0)), ...rest].join(',') } }
+}
+
 /** The first place two dumps differ, as a path and the two values; '' when they are the same. */
 function firstDiff(a: unknown, b: unknown, path = ''): string {
   if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) {
@@ -384,7 +400,7 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
   const results: Result[] = []
   const controls: { case: string; cut: string; diff: string }[] = []
   const goldens: { name: string; cuts: { why: string; dump: unknown }[]; end: unknown }[] = []
-  const judged = { port: 0, writer: 0, promise: 0, selection: 0, shown: 0, shownRedraw: 0, shownEnd: 0, quiet: 0, focusReports: 0, answers: 0, stringCuts: 0, notJudged: [] as string[] }
+  const judged = { port: 0, writer: 0, promise: 0, selection: 0, shown: 0, shownRedraw: 0, shownEnd: 0, quiet: 0, focusReports: 0, answers: 0, stringCuts: 0, fewer: 0, fewerShort: 0, notJudged: [] as string[] }
   for (const c of cases) {
     // Each case raises the test's timeout by its own bound (AGENTS.md: a long walk's steps each bring their cap).
     testInfo.setTimeout(testInfo.timeout + CASE_MS)
@@ -415,6 +431,14 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
           const stateSaid = bSaid.s
           bSaid.s = ''
           const bAtCut = w.dumpXterm(b)
+          // A window that asked for fewer lines, of the size at the cut, fed the state written for it.
+          let fewer: unknown = null
+          if (k.fewer) {
+            const f = w.makeTerm(a.cols, a.rows, k.fewer.lines, c.unopened)
+            await w.feed(f, k.fewer.state.map((s: string) => ({ w: s })))
+            fewer = w.dumpXterm(f)
+            w.disposeTerm(f)
+          }
           const shownCut = { a: w.shownXterm(a), b: w.shownXterm(b) }
           // Through the program's next full redraw, then the rest.
           const redraw = k.redraw ?? 0
@@ -439,11 +463,30 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
           }
           w.disposeTerm(a)
           w.disposeTerm(b)
-          return { atCut, bAtCut, end, feedMs, control, selection, shownCut, shownRedraw, shownEnd, said }
+          return { atCut, bAtCut, end, feedMs, control, selection, shownCut, shownRedraw, shownEnd, said, fewer }
         },
-        { c: { cols: c.cols, rows: c.rows, scrollback: c.scrollback, unopened: c.unopened }, k: { at: k.at, state: k.state ?? [], redraw: k.redraw ?? 0, raw: k === c.cuts[c.cuts.length - 2] ? rawReplay(c.steps, k.at) : '' } },
+        {
+          c: { cols: c.cols, rows: c.rows, scrollback: c.scrollback, unopened: c.unopened },
+          k: {
+            at: k.at,
+            state: k.state ?? [],
+            redraw: k.redraw ?? 0,
+            raw: k === c.cuts[c.cuts.length - 2] ? rawReplay(c.steps, k.at) : '',
+            fewer: k.fewer?.judgeCut && !k.over?.length ? { lines: k.fewer.lines, state: k.fewer.state } : null,
+          },
+        },
       )
       if (r.control) controls.push({ case: c.name, cut: k.why, diff: firstDiff(r.end.a, r.control) })
+      // Fewer lines asked: the late window holds the watching one's newest rows, the first a line's first row (but where no row
+      // kept begins a line), and as many as asked but at most one wrapped line's rows less one.
+      if (r.fewer && k.fewer) {
+        const f = r.fewer as Dump
+        judged.fewer++
+        if (k.fewer.held < k.fewer.lines) judged.fewerShort++
+        const atCut = r.atCut as Dump
+        expect.soft(firstDiff(trimDump(atCut, atCut.normal.ybase - k.fewer.held), f), `${c.name}, ${k.why}: ${k.fewer.lines} lines asked, ${k.fewer.held} written, against xterm.js's newest rows`).toBe('')
+        if (k.fewer.held > 0) expect.soft(f.normal.lines[0]!.startsWith('W'), `${c.name}, ${k.why}: the first row of ${k.fewer.lines} lines asked continues a row left out`).toBe(k.fewer.inside)
+      }
       if (r.selection !== null && !k.over?.length) {
         judged.selection++
         expect.soft(k.selection, `${c.name}, ${k.why}: the model's rows against xterm.js's selection of them`).toBe(r.selection)
@@ -541,6 +584,7 @@ test('the model of a session terminal holds what xterm.js holds, and a window fe
   expect(judged.shown, 'cuts judged on what shows').toBeGreaterThan(0)
   expect(judged.shownRedraw, 'redraws judged on what shows').toBeGreaterThan(0)
   expect(judged.stringCuts, 'cuts inside a string judged').toBeGreaterThan(0)
+  expect(judged.fewerShort, 'states with fewer lines cut to a line\'s first row').toBeGreaterThan(0)
   if (goldenOut) writeFileSync(goldenOut, JSON.stringify({ cases: goldens }))
   for (const c of controls) expect.soft(c.diff, `${c.case}, ${c.cut}: today's raw replay differs from a watching window (the control)`).not.toBe('')
 })

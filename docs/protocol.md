@@ -81,7 +81,9 @@ without `state` they hold the session's last raw output (`scrollbackBytes`
 of it), as they always did. To a `hello` that asked for a `state` whose
 `welcome` says `replay: "state"`, they hold the session's terminal as a
 window that watched from the start holds it (the lines that scrolled away,
-up to the `lines` asked, with their colours and styles; the screen; the
+up to the `lines` asked, with their colours and styles, the first a line's
+first row where the owner cut them: at most one wrapped line's rows less
+one fewer than asked, or fewer to fit 4 MiB; the screen; the
 cursor; every mode that changes how later bytes are drawn), written as
 bytes for a fresh xterm.js of the welcome's `cols` × `rows`, each frame
 ending on a whole character (a client writes each frame to its terminal as

@@ -70,6 +70,60 @@ type cut struct {
 	// what the string does in a watching window and not in a late one.
 	StringCut bool     `json:"stringCut,omitempty"`
 	EndBut    []string `json:"endBut,omitempty"`
+	// Fewer is the state written for a window that asked for fewer lines
+	// than the history holds (the server's cut), where it holds two rows
+	// or more.
+	Fewer *fewerCut `json:"fewer,omitempty"`
+}
+
+// fewerCut is a state written with fewer lines than the history holds:
+// the lines asked, the rows written (a line's first row the first, at most
+// one wrapped line's rows less one fewer), whether no row kept begins a
+// line (the cut then stays inside the line), the state's frames, and
+// whether the writer says it is exact at the cut.
+type fewerCut struct {
+	Lines    int      `json:"lines"`
+	Held     int      `json:"held"`
+	Inside   bool     `json:"inside"`
+	State    []string `json:"state"`
+	JudgeCut bool     `json:"judgeCut"`
+}
+
+// fewerLines is the lines a window asks for at a cut of m's history: where
+// a row of the history continues the one before, the cut there nearest the
+// middle (so the writer's cut meets a wrapped line), else the newest half;
+// 0 for a history under two rows.
+func fewerLines(m *Terminal) int {
+	b := m.normal
+	if b.ybase < 2 {
+		return 0
+	}
+	mid := b.ybase / 2
+	for d := 0; d < b.ybase; d++ {
+		for _, r := range []int{mid - d, mid + d} {
+			if r >= 1 && r < b.ybase {
+				if l := b.lines.get(r); l != nil && l.wrapped {
+					return b.ybase - r
+				}
+			}
+		}
+	}
+	return b.ybase - mid
+}
+
+// writeFewer is m's state for a window that asks for lines of history.
+func writeFewer(m *Terminal, lines int) *fewerCut {
+	res := serializeSafeLines(m, lines)
+	held := lines - res.Omitted
+	// Inside: every row from the cut on continues the one before, the
+	// screen's first row too.
+	b := m.normal
+	inside := true
+	for r := b.ybase - lines; r <= b.ybase && inside; r++ {
+		l := b.lines.get(r)
+		inside = l != nil && l.wrapped
+	}
+	return &fewerCut{Lines: lines, Held: held, Inside: inside, State: frames(res.Bytes), JudgeCut: res.Outcome != None && exactNow(res.Inexact) && len(m.over) == 0}
 }
 
 func w(s string) step { return step{W: []byte(s)} }
@@ -243,6 +297,9 @@ func fill(c *corpusCase, withState bool) {
 			c.Cuts[k].JudgeEnd = exactAfter(res.Inexact) && len(m.over) == 0
 			c.Cuts[k].JudgeShown = exactShown(res.Inexact) && len(m.over) == 0
 			c.Cuts[k].JudgeShownEnd = c.Cuts[k].JudgeShown && shownAfter(res.Inexact) && !restResizes(c.Steps[c.Cuts[k].At:])
+			if lines := fewerLines(m); lines > 0 {
+				c.Cuts[k].Fewer = writeFewer(m, lines)
+			}
 		}
 		c.Cuts[k].Model = dumpTerminal(m)
 		c.Cuts[k].Selection = selectionOf(m)
@@ -259,12 +316,17 @@ func fill(c *corpusCase, withState bool) {
 // serializeSafe is Serialize, with a panic of the writer (leg 3's) said as
 // an inexactness rather than ending the run.
 func serializeSafe(m *Terminal) (res SerializeResult) {
+	return serializeSafeLines(m, m.scrollback)
+}
+
+// serializeSafeLines is serializeSafe with lines of history asked.
+func serializeSafeLines(m *Terminal, lines int) (res SerializeResult) {
 	defer func() {
 		if r := recover(); r != nil {
-			res = SerializeResult{Inexact: []string{fmt.Sprintf("the writer panicked: %v", r)}}
+			res = SerializeResult{Outcome: None, Inexact: []string{fmt.Sprintf("the writer panicked: %v", r)}}
 		}
 	}()
-	return m.Snapshot().Serialize(MaxStateBytes, m.scrollback)
+	return m.Snapshot().Serialize(MaxStateBytes, lines)
 }
 
 // generatedSeed fixes the generated cases.

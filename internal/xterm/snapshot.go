@@ -21,7 +21,8 @@ const (
 	// Whole: everything, with as much history as the view keeps.
 	Whole Outcome = iota
 	// WholeLessHistory: everything but the oldest lines of history (Omitted
-	// of them), left out to fit the bytes allowed.
+	// of them), left out to fit the bytes allowed or to begin on a line's
+	// first row (lineStart).
 	WholeLessHistory
 	// None: not even the screen and what restores the modes fit. No bytes.
 	None
@@ -31,8 +32,9 @@ const (
 type SerializeResult struct {
 	Outcome Outcome
 	Bytes   []byte
-	// Omitted is the lines of history left out to fit the bytes allowed
-	// (those past the view's lines are not counted: the view keeps none).
+	// Omitted is the lines of history left out of those asked, to fit the
+	// bytes allowed or to begin on a line's first row (those past the
+	// view's lines are not counted: the view keeps none).
 	Omitted int
 	// Inexact names what the bytes do not bring a fresh xterm.js to exactly.
 	Inexact []string
@@ -128,7 +130,8 @@ func (s *Snapshot) Size() (cols, rows int) { return s.t.cols, s.t.rows }
 // Serialize writes the snapshot for a fresh xterm.js of its size (or one
 // the page has just reset), in at most maxBytes (MaxStateBytes when 0 or
 // more), with at most maxLines lines of history (rows above the screen at
-// the snapshot's size; the view keeps no more; negative: none). It needs no
+// the snapshot's size; the view keeps no more; negative: none), the first
+// written beginning a line where the history is cut (lineStart). It needs no
 // lock: nothing changes a snapshot.
 func (s *Snapshot) Serialize(maxBytes, maxLines int) SerializeResult {
 	if maxBytes <= 0 || maxBytes > MaxStateBytes {
@@ -156,7 +159,12 @@ func (s *Snapshot) Serialize(maxBytes, maxLines int) SerializeResult {
 		fits = total <= maxBytes
 	}
 	if fits {
-		if res, ok := s.withHistory(keep, maxBytes); ok {
+		if n := t.lineStart(keep); n == keep {
+			if res, ok := s.withHistory(keep, maxBytes); ok {
+				return res
+			}
+		} else if res, ok := s.withHistory(n, maxBytes); ok {
+			res.Outcome, res.Omitted = WholeLessHistory, keep-n
 			return res
 		}
 	}
@@ -173,10 +181,11 @@ func (s *Snapshot) Serialize(maxBytes, maxLines int) SerializeResult {
 		room -= bound(n)
 		n++
 	}
+	n = t.lineStart(n)
 	res, ok := s.withHistory(n, maxBytes)
 	for !ok && n > 0 {
 		// Not reached while the bounds hold (a test says they do).
-		n /= 2
+		n = t.lineStart(n / 2)
 		res, ok = s.withHistory(n, maxBytes)
 	}
 	if !ok {
@@ -187,6 +196,31 @@ func (s *Snapshot) Serialize(maxBytes, maxLines int) SerializeResult {
 		res.Omitted = keep - n
 	}
 	return res
+}
+
+// lineStart is n, the newest lines of history a state is to hold, made the
+// most that begins on a line's first row: where the server cuts the history
+// (n of more), the first row it keeps is never one that continues a row it
+// leaves out, so a window that opens begins on a whole line. It leaves out
+// at most one wrapped line's rows less one. The history's own first row
+// (n all of it) is the model's, as xterm.js holds it. Where every row kept
+// continues the one before and the screen's first row does too (one line
+// longer than the rows kept), no row begins a line: n is kept, the cut
+// inside that line.
+func (t *Terminal) lineStart(n int) int {
+	b := t.normal
+	if n <= 0 || n >= b.ybase {
+		return n
+	}
+	for m := n; m > 0; m-- {
+		if l := b.lines.get(b.ybase - m); l == nil || !l.wrapped {
+			return m
+		}
+	}
+	if l := b.lines.get(b.ybase); l != nil && l.wrapped {
+		return n
+	}
+	return 0
 }
 
 // withHistory writes the state with the newest n lines of history, giving
