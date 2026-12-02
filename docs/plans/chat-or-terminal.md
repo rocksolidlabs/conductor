@@ -3959,6 +3959,35 @@ of them):
   can message it. It forms no crew: its agent's form_crew is refused
   (`409 chat_no_crew`, "A Codex chat cannot join a crew. Move it to its
   terminal first.") before anything of the crew is made.
+- **The move to Chat follows the terminal's title** (`internal/session/threadgate.go`).
+  A Codex launch asks for `tui.terminal_title=["activity","run-state","thread-id"]`
+  where the version is known at the launch to be at least `CodexMinVersion`
+  (the cached probe, else one probe bounded as the move's own); the decision
+  is made once for the terminal, and the terminal a move back starts keeps
+  the launch's words. Codex ends each title with " | " and the shown
+  thread's id cut to 29 characters and "...". The session reads that part
+  from every title before any window has the output, also after the program
+  has reported its status; a title without it leaves none, and the working
+  state reads each title with it taken off. A move to Chat begins only while
+  the last title read names a part that begins the kept id: looked at where
+  a press, a noted move and a launch as a chat begin, and again before the
+  terminal's process is stopped. A press is refused, and a noted move waits,
+  in "Chat is off while this terminal is on another conversation." or
+  "Conductor cannot tell which conversation this terminal is on, so it stays
+  in its terminal."; before the first reply, and for an older program, the
+  words are those of before. A noted move refused at the second look keeps
+  its note and is tried again once that move has unwound and whenever the
+  title's part changes. The part goes with the terminal's process, and a
+  terminal that starts names none until its title is read. The gate writes
+  nothing and selects nothing: the kept id, every report's handling and the
+  id a move resumes, read after the stop, are as before.
+- **The stated limit.** After a new conversation is begun in the terminal
+  (`/clear`, `/new`, `/fork`, a `/resume` of a newer one), the session stays
+  in its terminal while the terminal is on it: the kept id stays the lowest
+  reported, and a move takes up only the conversation the session keeps. A
+  title is not an authority: a picker over a thread leaves its title, another
+  program may write one, and two ids may share 29 characters; where the gate
+  passes wrongly, the move is the one made before it.
 
 **Row 10's live look, before the declaration** (one session of the real
 Codex at `CodexMinVersion` or later, in a throwaway repository): the

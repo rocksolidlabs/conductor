@@ -1022,6 +1022,20 @@ not take stays in its terminal, the switch saying which.
   form one is refused with "A Codex chat cannot join a crew. Move it to its
   terminal first.", and nothing of the crew is made.
 
+- **When Chat is off for a Codex session.** A Codex terminal's window title
+  names the conversation it shows (Conductor asks Codex for it at the
+  launch, where it knows the version is 0.172.0 or later). Chat takes up the
+  conversation the session keeps, so after the agent's first reply it moves
+  only while the title names that one. After `/clear`, `/new`, `/fork` or a
+  `/resume` of a newer conversation the Chat side says "Chat is off while
+  this terminal is on another conversation." while the terminal is on it;
+  where the title names none (another program wrote it, the launch could not
+  ask for it, or a `/title` took the id away) it says "Conductor cannot tell
+  which conversation this terminal is on, so it stays in its terminal."
+  A press is refused and nothing is stopped; a move noted before (pressed
+  during a turn, or a launch as a chat) waits, and is made once the title
+  names the kept conversation again.
+
 - **The switch.** The session's header has **Terminal | Chat** after its name
   (below `sm`, two items of More). Before the agent's first reply it says "Chat
   opens after the agent's first reply."; pressed during a turn, the move is made
