@@ -1388,8 +1388,9 @@ decision, a ticket or a layout leaves the machine.
   server captured (a session's output, a check's log, a history record) stays on the
   machine, a Dispatch row withheld and a decision's part cut. Terminal output is the
   bytes Conductor captured, as the owner decided on 2026-11-20. A chat's permission
-  request keeps every string its card can draw as text (its tool, its folder, a
-  tool server's name and message, every string of its input at any depth, every
+  request keeps every line a copy of its card can yield (its tool, its folder, a
+  tool server's name with the head's words around it, the line read out of its
+  summary before its input is read, a tool server's message, every string of its input at any depth, every
   number, true, false, null and empty box by the literal drawn on its line, the
   canonical line of the input and of each box drawn as one line) both as it is
   and as the card draws it, a tab as `\t` and spaces at a line's end as `·`

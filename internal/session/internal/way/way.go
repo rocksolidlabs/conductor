@@ -289,3 +289,19 @@ type Start func(ctx context.Context, conversation string) (Child, Protocol, erro
 // *session.Local) in the protocol way with start: the tests' way in, until
 // a move between ways does it (sessiontest.EnterProtocol).
 var Enter func(local any, start Start) error
+
+// Kept, set by package session as it loads, is what the session keeps for
+// the copied-output check of the permission request r, taken or refused
+// (for a reason that shows it), built as the request's own path builds it:
+// the entry's tool, plain words, summary, folder and server, and every
+// piece under its key. The tests' way in (sessiontest.RequestKept).
+var Kept func(r PermissionRequest, taken bool) KeptEntry
+
+// KeptEntry is what Kept answers.
+type KeptEntry struct {
+	Tool, Plain, Summary, Cwd, Server string
+	// Keys and Pieces are each piece's key ("" for none) and bytes, in the
+	// order kept.
+	Keys   []string
+	Pieces [][]byte
+}

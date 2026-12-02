@@ -59,10 +59,8 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 	if clean {
 		digest = digestOf(r.Tool, canon)
 	}
-	entry := s.permissionEntryLocked(p, "", r.Tool, r.Input, digest, "")
-	entry.Ref = cutAt(r.Ref, MaxEntryRef)
-	entry.Plain = plainServer
-	entry.PermissionKind = PermissionKindServer
+	entry := serverEntry(r, digest)
+	entry.Turn = p.turns
 	servers := 0
 	for _, o := range p.perms {
 		if o.kind == PermissionServer {
@@ -85,33 +83,54 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 		why = TooManyRequestsWords
 	}
 	if why != "" {
-		entry.State, entry.Why = PermissionDenied, why
-		if why == ServerNotShownWords || why == NotACallWords || len(r.Input) > MaxTranscriptPart || len(r.Server)+len(r.Message) > MaxTranscriptPart {
-			// Nothing of it shown: its server and message are not drawn, nor
-			// kept (a request past the bound a card reads is not shown).
-			entry.Tool = ""
-		} else {
-			entry.Server, entry.Message = r.Server, r.Message
-		}
+		entry = serverRefused(entry, r, why)
 		seq := s.addEntryLocked(entry, &out)
 		// What the entry keeps is output as a refused call's is: its input
-		// to the copied-output check, its summary under the entry's words.
-		out.captured = append(out.captured, capturedPiece{key: "", b: r.Input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(entry.Summary), again: true})
-		// Its card's words, as they are and as drawn (no input is kept).
-		out.captured = append(out.captured, shownKept(seq, entry, nil)...)
+		// to the copied-output check, its summary under the entry's words,
+		// its card's words as they are and as drawn.
+		out.captured = append(out.captured, requestKept(seq, entry, r.Input, false)...)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
 		s.mu.Unlock()
 		s.sendApplied(out)
 		return
 	}
-	entry.Server, entry.Message = r.Server, r.Message
-	entry.DenyNoMessage = r.DenyNoMessage
-	// The tool as the request claims it, whole: the page's digest is of it.
-	entry.Tool = r.Tool
+	entry = serverTaken(entry, r)
 	taken := s.takeLocked(p, entry, "", r.Ref, canon, nil, &out)
 	taken.kind, taken.server = PermissionServer, r.Server
 	s.mu.Unlock()
 	s.sendApplied(out)
+}
+
+// serverEntry is the entry of a request a tool server passes on before it
+// is judged: a request's, with the server's plain words and kind.
+func serverEntry(r PermissionRequest, digest string) TranscriptEntry {
+	e := requestEntry("", r.Tool, r.Input, digest, "")
+	e.Ref = cutAt(r.Ref, MaxEntryRef)
+	e.Plain = plainServer
+	e.PermissionKind = PermissionKindServer
+	return e
+}
+
+// serverRefused is e refused with why: its server and message kept, or,
+// where it is not shown (its input not one the card reads, or past the
+// bound a card reads), neither, nor its tool.
+func serverRefused(e TranscriptEntry, r PermissionRequest, why string) TranscriptEntry {
+	e.State, e.Why = PermissionDenied, why
+	if why == ServerNotShownWords || why == NotACallWords || len(r.Input) > MaxTranscriptPart || len(r.Server)+len(r.Message) > MaxTranscriptPart {
+		e.Tool = ""
+	} else {
+		e.Server, e.Message = r.Server, r.Message
+	}
+	return e
+}
+
+// serverTaken is e taken: its server and message, and the tool as the
+// request claims it, whole (the page's digest is of it).
+func serverTaken(e TranscriptEntry, r PermissionRequest) TranscriptEntry {
+	e.Server, e.Message = r.Server, r.Message
+	e.DenyNoMessage = r.DenyNoMessage
+	e.Tool = r.Tool
+	return e
 }
 
 // serverObject says canon (an input's canonical JSON) is the one object a

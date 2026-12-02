@@ -89,8 +89,13 @@ func TestAnEntryKeepsEveryStringItsCardDraws(t *testing.T) {
 	if slices.Contains(lines, `{"c":{"note":"Crate birch 9921"}}`) {
 		t.Error("kept the line of a box the card never draws")
 	}
-	if shownKept(9, TranscriptEntry{}, []byte("not json")) != nil {
-		t.Fatal("an input that is not JSON, no tool or folder, kept something")
+	// An input that is not strict JSON is drawn as its text: kept so; one
+	// that is not UTF-8 is drawn as nothing.
+	if p := shownKept(9, TranscriptEntry{}, []byte("{\"a\":1,\"a\":\"Crate\tamber 4417\"}")); len(p) != 1 || !bytes.Contains(p[0].b, []byte("\n"+`{"a":1,"a":"Crate\tamber 4417"}`+"\n")) {
+		t.Fatalf("an input that is not strict JSON kept %d parts", len(p))
+	}
+	if shownKept(9, TranscriptEntry{}, []byte("not\xffjson")) != nil {
+		t.Fatal("an input that is not UTF-8, no tool or folder, kept something")
 	}
 }
 
@@ -185,6 +190,36 @@ func TestTheMostAnEntryKeepsFitsItsParts(t *testing.T) {
 			t.Errorf("%s: %d parts, past maxShownParts (%d)", name, n, maxShownParts)
 		} else {
 			t.Logf("%s: %d parts", name, n)
+		}
+	}
+}
+
+// The line a card reads out of a summary before its input is read is the
+// page's (permissionInput.ts summaryLine): its member's string decoded as
+// JSON.parse decodes it, a lone surrogate kept (drawn as its mark), the cut
+// mark after a cut, tried shorter where the cut fell inside an escape.
+func TestTheSummarysLineIsThePages(t *testing.T) {
+	for _, c := range []struct {
+		plain, summary, want string
+		ok                   bool
+	}{
+		{"command", `{"command":"git log","description":"x"}`, "git log", true},
+		// A tab escaped is drawn as its mark; one as itself is refused by
+		// JSON.parse, and the line is tried shorter.
+		{"command", `{"cmd":"a\tb"}`, `a\tb`, true},
+		{"command", "{\"cmd\":\"a\tb\"}", "a" + SummaryCutMark, true},
+		{"command", `{"cmd":"a\\tb"}`, `a\tb`, true},
+		{"file", `{"a":"x","path":"/home/ada/code/shop-api/a.md"}`, "/home/ada/code/shop-api/a.md", true},
+		{"command", `{"command":"Shelf label amb` + SummaryCutMark, "Shelf label amb" + SummaryCutMark, true},
+		{"command", `{"command":"Shelf\u00` + SummaryCutMark, "Shelf" + SummaryCutMark, true},
+		{"command", `{"command":"Shelf\` + SummaryCutMark, "Shelf" + SummaryCutMark, true},
+		{"command", `{"command":"😀 \ud800"}`, "\U0001F600 \\uD800", true},
+		{"tool", `{"command":"git log"}`, "", false},
+		{"server", `{"message":"x"}`, "", false},
+	} {
+		rs, ok := summaryLine(c.plain, c.summary)
+		if got := markedRunes(rs, false, false); ok != c.ok || ok && got != c.want {
+			t.Errorf("%s %q: %q %v, want %q %v", c.plain, c.summary, got, ok, c.want, c.ok)
 		}
 	}
 }

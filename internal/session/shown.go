@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
+
+	"github.com/rocksolidlabs/conductor/internal/session/internal/way"
 )
 
 // What a permission request's card draws as text, kept for the copied-output
@@ -84,9 +89,12 @@ func hiddenMark(r rune) string {
 // a line's end drawn "·" a space (a line's end mark cannot be selected, so
 // it adds nothing), else as markHidden draws it (a name, a tool, a line);
 // its line feeds kept (breaks) or each drawn "⏎ " (one line).
-func drawnText(s string, whole, breaks bool) string {
+func drawnText(s string, whole, breaks bool) string { return markedRunes([]rune(s), whole, breaks) }
+
+// markedRunes is drawnText of code points.
+func markedRunes(rs []rune, whole, breaks bool) string {
 	var b strings.Builder
-	for i, line := range strings.Split(s, "\n") {
+	for i, line := range slices.Collect(splitRunes(rs, '\n')) {
 		if i > 0 {
 			if breaks {
 				b.WriteByte('\n')
@@ -96,7 +104,9 @@ func drawnText(s string, whole, breaks bool) string {
 		}
 		trail := 0
 		if whole {
-			trail = len(line) - len(strings.TrimRight(line, " "))
+			for trail < len(line) && line[len(line)-1-trail] == ' ' {
+				trail++
+			}
 			line = line[:len(line)-trail]
 		}
 		for _, r := range line {
@@ -111,6 +121,22 @@ func drawnText(s string, whole, breaks bool) string {
 	return b.String()
 }
 
+// splitRunes yields rs's pieces between each sep, as strings.Split does.
+func splitRunes(rs []rune, sep rune) iter.Seq[[]rune] {
+	return func(yield func([]rune) bool) {
+		start := 0
+		for i, r := range rs {
+			if r == sep {
+				if !yield(rs[start:i]) {
+					return
+				}
+				start = i + 1
+			}
+		}
+		yield(rs[start:])
+	}
+}
+
 // keptAsShown appends s to b as the copied-output check keeps a string a
 // card draws as text: as it is, then each way the card draws it that
 // differs, each on lines of its own, the line before ended and its last
@@ -119,33 +145,110 @@ func keptAsShown(b []byte, s string) []byte {
 	if s == "" {
 		return b
 	}
-	forms := []string{s}
-	for _, f := range []string{drawnText(s, true, true), drawnText(s, false, true), drawnText(s, false, false)} {
+	return keptRunes(b, []rune(s))
+}
+
+// keptRunes is keptAsShown of code points (a lone surrogate among them, as
+// the page holds one). Where the text as it is holds an escape (ESC), the
+// copied-output index's reading of escape sequences is ended after it
+// (escEnd), so that no sequence it begins swallows the lines after it.
+func keptRunes(b []byte, rs []rune) []byte {
+	if len(rs) == 0 {
+		return b
+	}
+	raw := string(rs)
+	forms := []string{raw}
+	for _, f := range []string{markedRunes(rs, true, true), markedRunes(rs, false, true), markedRunes(rs, false, false)} {
 		if !slices.Contains(forms, f) {
 			forms = append(forms, f)
 		}
 	}
 	for _, f := range forms {
-		b = append(append(append(b, '\n'), f...), '\n')
+		b = shownLine(b, f)
 	}
 	return b
 }
 
+// shownLine appends f on lines of its own, the line before ended and its
+// last line ended, the index's reading of an escape it holds ended after it.
+func shownLine(b []byte, f string) []byte {
+	b = append(append(b, '\n'), f...)
+	if strings.IndexByte(f, 0x1b) >= 0 {
+		b = append(b, escEnd...)
+	}
+	return append(b, '\n')
+}
+
+// escEnd ends whatever escape sequence the copied-output index is reading
+// (internal/api plainState: after an ESC, in a CSI, in an OSC or a string,
+// or after an ESC in one) and adds nothing to its text: a BEL ends an OSC,
+// and ESC and a backslash end the rest.
+const escEnd = "\x07\x1b\\"
+
+// requestKept is what the entry at seq of a permission request keeps for
+// the copied-output check, as every request's path keeps it: its input (the
+// transcript's part when taken, else captured under no key), its summary
+// under the entry's words, and what its card draws under PartShown
+// (shownKept): of the input too for a call's request, taken or refused, and
+// for a tool server's taken (a server's refused keeps its words alone).
+func requestKept(seq uint64, e TranscriptEntry, input []byte, taken bool) []capturedPiece {
+	key := ""
+	if taken {
+		key = pieceKey(seq, PartInput)
+	}
+	out := []capturedPiece{{key: key, b: input}, {key: pieceKey(seq, "text"), b: []byte(e.Summary), again: true}}
+	walk := input
+	if !taken && e.PermissionKind == PermissionKindServer {
+		walk = nil
+	}
+	return append(out, shownKept(seq, e, walk)...)
+}
+
+// keptOf is what requestKept keeps of r, taken or refused (with too many
+// requests: a reason that shows it), its entry built as its path builds it
+// (way.Kept, for the tests).
+func keptOf(r PermissionRequest, taken bool) way.KeptEntry {
+	canon, clean := strictCanonical(r.Input)
+	digest := inputDigest(r.Tool, r.Input)
+	if clean {
+		digest = digestOf(r.Tool, canon)
+	}
+	input := r.Input
+	var e TranscriptEntry
+	switch {
+	case r.Kind == PermissionServer && taken:
+		e, input = serverTaken(serverEntry(r, digest), r), canon
+	case r.Kind == PermissionServer:
+		e = serverRefused(serverEntry(r, digest), r, TooManyRequestsWords)
+	default:
+		e = requestEntry(r.Call, r.Tool, r.Input, digest, r.Cwd)
+	}
+	k := way.KeptEntry{Tool: e.Tool, Plain: e.Plain, Summary: e.Summary, Cwd: e.Cwd, Server: e.Server}
+	for _, p := range requestKept(1, e, input, taken) {
+		k.Keys, k.Pieces = append(k.Keys, p.key), append(k.Pieces, p.b)
+	}
+	return k
+}
+
 // shownKept is what the entry at seq of a permission request keeps under
-// PartShown: its tool, its folder and, for a request a tool server passed
-// on, the server's name and message, then, when the input is within the
-// bound a card reads (MaxTranscriptPart), every string of it at any depth (a
-// member's name too) and, for an array of strings, its items joined by a
-// space (a command's line), then the canonical line of every object and
-// array inside it (what the card draws a value past its bounds as), each as
-// it is and as drawn (keptAsShown). The session does not guess which of
-// them the card's bounds fall back on: it keeps them all. An input that is
-// not JSON keeps the entry's words alone. Nothing of it is left out for
-// size: it is cut into parts (shownParts).
+// PartShown: its tool, its folder, a tool server's name in the card's head
+// (the page's words around it, on its line), the line the card reads out of
+// its summary before its input is read, and, for a request refused unread,
+// the server's name and message; then, when the input is within the bound a
+// card reads (MaxTranscriptPart), what the card draws of it (keptValue), or,
+// for one that is not strict JSON, its text as the card draws it whole. Each
+// as it is and as drawn (keptAsShown). Nothing of it is left out for size:
+// it is cut into parts (shownParts).
 func shownKept(seq uint64, e TranscriptEntry, input []byte) []capturedPiece {
 	var b []byte
 	for _, s := range []string{e.Tool, e.Cwd} {
 		b = keptAsShown(b, s)
+	}
+	if e.Server != "" {
+		b = keptAsShown(b, serverHeadBefore+e.Server+serverHeadAfter)
+	}
+	if l, ok := summaryLine(e.Plain, e.Summary); ok {
+		b = keptRunes(b, l)
 	}
 	if input == nil {
 		// A request refused unread: its server's words as the entry keeps
@@ -158,11 +261,129 @@ func shownKept(seq uint64, e TranscriptEntry, input []byte) []capturedPiece {
 		dec := json.NewDecoder(bytes.NewReader(input))
 		dec.UseNumber()
 		var v any
-		if dec.Decode(&v) == nil {
+		if _, clean := strictCanonical(input); clean && dec.Decode(&v) == nil {
 			b = keptValue(b, v, 0, true)
+		} else if len(input) > 0 && utf8.Valid(input) {
+			// Not an input the session could have taken: the card draws its
+			// text whole, as one row and as its line.
+			b = keptAsShown(b, string(input))
 		}
 	}
 	return shownParts(seq, b)
+}
+
+// The page's own words around a tool server's name in its card's head
+// (web/app/utils/permissionCard.ts SERVER_HEAD): a copy of the head takes
+// them and the name in one line.
+const (
+	serverHeadBefore = "Tool server "
+	serverHeadAfter  = " asks"
+)
+
+// lineKeys are the members the card reads its one line from, by the
+// entry's plain words (web/app/utils/permissionInput.ts LINE_KEYS).
+var lineKeys = map[string][]string{
+	"command": {"command", "cmd"},
+	"file":    {"file_path", "notebook_path", "path"},
+	"read":    {"file_path", "notebook_path", "path", "pattern"},
+	"skill":   {"skill"},
+}
+
+// summaryLine is the line the card reads out of an entry's summary before
+// its input is read (web/app/utils/permissionInput.ts summaryLine): the
+// first of its line's members found as a string, decoded as the page's
+// JSON.parse decodes it (a lone surrogate kept), a summary's cut mark
+// after a cut, tried shorter by up to six bytes where it was cut inside an
+// escape; ok false for none.
+func summaryLine(plain, summary string) ([]rune, bool) {
+	s, _ := strings.CutSuffix(summary, SummaryCutMark)
+	for _, k := range lineKeys[plain] {
+		m := summaryLineRe(k).FindStringSubmatch(s)
+		if m == nil {
+			continue
+		}
+		for drop := 0; drop <= 6 && drop <= len(m[1]); drop++ {
+			if text, ok := decodeJSString(m[1][:len(m[1])-drop]); ok {
+				if m[2] == `"` && drop == 0 {
+					return text, true
+				}
+				return append(text, []rune(SummaryCutMark)...), true
+			}
+		}
+	}
+	return nil, false
+}
+
+var summaryLineRes sync.Map
+
+// summaryLineRe is the page's pattern of a member k's string in a summary:
+// its text, then its closing quote or the summary's end (after a cut, an
+// escape's backslash before it).
+func summaryLineRe(k string) *regexp.Regexp {
+	if re, ok := summaryLineRes.Load(k); ok {
+		return re.(*regexp.Regexp)
+	}
+	re := regexp.MustCompile(`"` + regexp.QuoteMeta(k) + `":"((?:[^"\\]|\\.)*)("|\\?$)`)
+	summaryLineRes.Store(k, re)
+	return re
+}
+
+// decodeJSString decodes the inside of a JSON string literal as JSON.parse
+// does, into code points: an escaped lone surrogate stays one (the card
+// draws it as its mark); false where JSON.parse refuses it.
+func decodeJSString(lit string) ([]rune, bool) {
+	var out []rune
+	for i := 0; i < len(lit); {
+		c := lit[i]
+		if c < 0x20 || c == '"' {
+			return nil, false
+		}
+		if c != '\\' {
+			r, n := utf8.DecodeRuneInString(lit[i:])
+			out = append(out, r)
+			i += n
+			continue
+		}
+		if i+1 >= len(lit) {
+			return nil, false
+		}
+		e := lit[i+1]
+		i += 2
+		switch e {
+		case '"', '\\', '/':
+			out = append(out, rune(e))
+		case 'b':
+			out = append(out, '\b')
+		case 'f':
+			out = append(out, '\f')
+		case 'n':
+			out = append(out, '\n')
+		case 'r':
+			out = append(out, '\r')
+		case 't':
+			out = append(out, '\t')
+		case 'u':
+			if i+4 > len(lit) {
+				return nil, false
+			}
+			u, err := strconv.ParseUint(lit[i:i+4], 16, 16)
+			if err != nil {
+				return nil, false
+			}
+			i += 4
+			r := rune(u)
+			if r >= 0xd800 && r < 0xdc00 && i+6 <= len(lit) && lit[i] == '\\' && lit[i+1] == 'u' {
+				if lo, err := strconv.ParseUint(lit[i+2:i+6], 16, 16); err == nil && lo >= 0xdc00 && lo < 0xe000 {
+					r = 0x10000 + (r-0xd800)<<10 + rune(lo) - 0xdc00
+					i += 6
+				}
+			}
+			out = append(out, r)
+		default:
+			return nil, false
+		}
+	}
+	return out, true
 }
 
 // shownParts cuts b, lines each ended, into the parts an entry keeps under
@@ -240,8 +461,7 @@ func keptValue(b []byte, v any, depth int, boxed bool) []byte {
 		if all {
 			// The card's line of a command given as words.
 			j := strings.Join(words, " ")
-			b = append(append(append(b, '\n'), j...), '\n')
-			b = append(append(append(b, '\n'), drawnText(j, false, false)...), '\n')
+			b = shownLine(shownLine(b, j), drawnText(j, false, false))
 		}
 		if line {
 			b = keptAsShown(b, canonicalLine(x))

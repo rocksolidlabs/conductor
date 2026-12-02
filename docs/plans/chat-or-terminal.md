@@ -3352,7 +3352,23 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   beginning 1 KiB before the last one's end so that every line shorter than
   that is whole in one, never cut off (`maxShownParts`, 24, the most an input
   at its bound needs). A tool server's request refused past the bound a card
-  reads keeps and draws none of its words.
+  reads keeps and draws none of its words. The card's head line ("Tool server
+  <name> asks"), the line read out of the summary before the input is read
+  (`summaryLine`, mirrored in Go), and the text of an input that is not strict
+  JSON are kept too; an escape in a string kept as it is is ended after it, so
+  that no sequence it begins hides the lines after it from the index. **The
+  proof**: the card draws its tool, line, server's name, folder and rows from
+  `cardText`'s pieces (`web/app/utils/permissionCard.ts`) and nothing else, and
+  `copiedLines` reads the same pieces as a copy takes them (the page's own words
+  left out); a vitest writes a fixture of generated inputs (seed 1175, 363
+  cases: every kind of request taken and refused, every class of character, the
+  bounds and past them, values that grow when drawn, literals, names with marks,
+  summaries cut in their line) with those lines to
+  `internal/api/testdata/card-lines.json` under `CONDUCTOR_WRITE_FIXTURES=1` and
+  checks it current; `TestEveryLineACardCopiesIsKept` shows each line at least
+  the index's shortest whole line is a whole line the index holds of the
+  entry's pieces (or, past a part, every run it matches is), the pieces built by
+  the request's own path (`requestKept`, through `sessiontest.RequestKept`).
 - **The note shown once** (the first press of Chat in a browser, kept in
   its storage) is a toast: the vendor's-terms sentence as its title, with
   the agent's site as its action where the catalog gives an `https`

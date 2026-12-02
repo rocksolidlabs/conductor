@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { markHidden, markWhole } from '~/utils/hiddenMarks'
-import { markValue, messageBytes, plainWords, SERVER_ROWS, SESSION_GRANT, shownInput, SKILL_GRANT, summaryLine, type ShownInput } from '~/utils/permissionInput'
+import { cardText, SERVER_HEAD } from '~/utils/permissionCard'
+import { messageBytes, plainWords, SESSION_GRANT, shownInput, SKILL_GRANT, type ShownInput } from '~/utils/permissionInput'
 import type { PermissionAnswer, TranscriptEntry } from '~/utils/protocol'
 import { ReplyError } from '~/utils/reply'
 import { MAX_PERMISSION_MESSAGE } from '~/utils/protocol'
@@ -114,29 +114,19 @@ async function toggleClaims() {
   opened.value = !opened.value
 }
 
-/** The tool, the line and the rows, marked: the opened rows with each line's end and its trailing spaces marked too. */
-const tool = computed(() => markHidden(props.entry.tool ?? ''))
-// Before its input is read (an answered question, a link's view), the line is read out of the entry's summary, in the same form;
-// never the summary's raw JSON.
-const line = computed(() => markHidden(input.value ? input.value.line : summaryLine(props.entry)))
+/**
+ * The session's text the card draws (utils/permissionCard.ts cardText): the tool, the line, the server's name, the folder and the rows,
+ * every piece marked; the template draws these pieces and nothing else of it, and copiedLines reads the same pieces.
+ */
+const card = computed(() => cardText(props.entry, input.value))
+const tool = computed(() => card.value.tool)
+const line = computed(() => card.value.line)
 /** A path is never cut: it wraps whole. A command stays one line until opened. */
 const pathLine = computed(() => props.entry.plain === 'file' || props.entry.plain === 'read')
-const rows = computed(() => {
-  const all = input.value?.rows ?? []
-  // A server's request: its claims in the card's order, the server's name drawn in the heading instead.
-  const shown = serverKind.value ? SERVER_ROWS.flatMap((k) => all.filter((r) => r.key === k)) : all
-  // An object or an array is drawn member by member (PermissionValue), every string in it marked; any other value as its text.
-  return shown.map((r) => {
-    const tree = r.value.kind === 'object' || r.value.kind === 'array' ? markValue(r.value) : null
-    return { key: markHidden(r.key), value: tree ? { pieces: [], hidden: tree.hidden } : markWhole(r.text), tree: tree?.value ?? null }
-  })
-})
-/** The server's name as its request's input holds it (the entry's before the input is read), every hidden character marked. */
-const serverName = computed(() => markHidden(input.value?.rows.find((r) => r.key === 'server')?.text ?? props.entry.server ?? ''))
-/** The folder the request names, drawn as a row of its own unless its input's own `cwd` holds exactly it (the folder said once). */
-const cwdSaid = computed(() => !!props.entry.cwd && (input.value?.rows ?? []).some((r) => r.key === 'cwd' && r.text === props.entry.cwd))
-const cwd = computed(() => (props.entry.cwd && !cwdSaid.value ? markWhole(props.entry.cwd) : null))
-const hidden = computed(() => tool.value.hidden || line.value.hidden || rows.value.some((r) => r.key.hidden || r.value.hidden) || !!cwd.value?.hidden || serverName.value.hidden)
+const rows = computed(() => card.value.rows)
+const serverName = computed(() => card.value.server)
+const cwd = computed(() => card.value.cwd)
+const hidden = computed(() => card.value.hidden)
 /** A short input is drawn whole, open, as it arrives (SHORT_INPUT_ROWS): no line to open. A server's request is always drawn whole. */
 const short = computed(() => !!input.value && (input.value.whole || serverKind.value))
 /** The input is drawn: short, or opened by the person; an answered server's request only once its claims are opened. */
@@ -252,7 +242,7 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
       <span v-if="open" class="size-2 flex-none rounded-full bg-warning" aria-hidden="true" />
       <UIcon v-if="foldHead" :name="opened ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" class="-mx-0.5 size-3.5 flex-none text-muted" aria-hidden="true" />
       <!-- A server's request: who the program registered, as fact. Its tool is the server's claim, drawn below with its words. -->
-      <h3 v-if="serverKind && serverName.pieces.length" class="min-w-0 text-sm font-semibold text-highlighted" data-permission-words data-permission-server>Tool server <code class="break-all [overflow-wrap:anywhere] font-mono font-medium"><MarkedText :pieces="serverName.pieces" /></code> asks</h3>
+      <h3 v-if="serverKind && serverName.pieces.length" class="min-w-0 text-sm font-semibold text-highlighted" data-permission-words data-permission-server>{{ SERVER_HEAD.before }}<code class="break-all [overflow-wrap:anywhere] font-mono font-medium"><MarkedText :pieces="serverName.pieces" /></code>{{ SERVER_HEAD.after }}</h3>
       <h3 v-else-if="serverKind" class="text-sm font-semibold text-highlighted" data-permission-words data-permission-server>A tool server asks</h3>
       <h3 v-else class="text-sm font-semibold text-highlighted" data-permission-words>{{ plainWords(entry.plain) }}</h3>
       <!-- The tool that runs it, always: the digest binds it, so it is read before Allow once. -->

@@ -300,9 +300,7 @@ func (s *Local) RequestPermission(ctx context.Context, a PermissionAsk, reply fu
 		// Conductor's own files: denied before any question.
 		entry.State, entry.Why = PermissionDenied, FloorWords
 		seq := s.addEntryLocked(entry, &out)
-		out.captured = append(out.captured, capturedPiece{key: "", b: a.Input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(entry.Summary), again: true})
-		// Its card's line, read out of its summary, as it is and as drawn.
-		out.captured = append(out.captured, shownKept(seq, entry, a.Input)...)
+		out.captured = append(out.captured, requestKept(seq, entry, a.Input, false)...)
 		s.mu.Unlock()
 		s.sendApplied(out)
 		deny(FloorWords)
@@ -416,8 +414,16 @@ func (s *Local) bindLocked(p *protocolWay, call, tool, digest string) (ref, word
 // permissionEntryLocked is a request's entry, open, as the transcript
 // keeps it. The caller holds s.mu.
 func (s *Local) permissionEntryLocked(p *protocolWay, call, tool string, input []byte, digest, cwd string) TranscriptEntry {
+	e := requestEntry(call, tool, input, digest, cwd)
+	e.Turn = p.turns
+	return e
+}
+
+// requestEntry is a request's entry, open, as the transcript keeps it, but
+// its turn.
+func requestEntry(call, tool string, input []byte, digest, cwd string) TranscriptEntry {
 	return TranscriptEntry{
-		Kind: EntryPermission, Turn: p.turns, Call: cutAt(call, MaxEntryRef),
+		Kind: EntryPermission, Call: cutAt(call, MaxEntryRef),
 		Tool: cutAt(CleanMessage(tool), MaxEventTool), Plain: plainOf(tool),
 		Summary:    requestSummary(input),
 		Cwd:        cutAt(strings.Map(dropControl, cwd), MaxEventPath),
@@ -437,9 +443,8 @@ func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref stri
 	seq := s.addEntryLocked(entry, out)
 	s.transcript.putPart(seq, PartInput, input, false, true)
 	s.transcript.pin(seq, true)
-	out.captured = append(out.captured, capturedPiece{key: pieceKey(seq, PartInput), b: input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(entry.Summary), again: true})
-	// Every string its card draws as text, as it is and as drawn.
-	out.captured = append(out.captured, shownKept(seq, entry, input)...)
+	// Its input, its summary and every string its card draws as text.
+	out.captured = append(out.captured, requestKept(seq, entry, input, true)...)
 	r := &openPermission{seq: seq, ref: ref, call: entry.Call, question: entry.Question, digest: entry.InputSha256, plain: entry.Plain, held: held}
 	p.perms = append(p.perms, r)
 	gen := p.gen

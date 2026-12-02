@@ -123,6 +123,16 @@ func EnterProtocol(local any, start way.Start) error {
 	return way.Enter(local, start)
 }
 
+// RequestKept is what the session keeps for the copied-output check of the
+// permission request r, taken or refused, as the request's own path keeps
+// it (its entry's words and every piece under its key).
+func RequestKept(r way.PermissionRequest, taken bool) way.KeptEntry {
+	if way.Kept == nil {
+		panic("sessiontest: package session is not loaded")
+	}
+	return way.Kept(r, taken)
+}
+
 // note records a call and wakes whoever waits for one.
 func (f *FakeProtocol) note(call string) {
 	f.mu.Lock()

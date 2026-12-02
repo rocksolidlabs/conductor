@@ -71,6 +71,7 @@ const (
 )
 
 func init() {
+	way.Kept = keptOf
 	way.Enter = func(local any, start way.Start) error {
 		s, ok := local.(*Local)
 		if !ok || s == nil {
@@ -1962,9 +1963,7 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	if why != "" {
 		entry.State, entry.Why = PermissionDenied, why
 		seq := s.addEntryLocked(entry, &out)
-		out.captured = append(out.captured, capturedPiece{key: "", b: r.Input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(entry.Summary), again: true})
-		// Its card's line, read out of its summary, as it is and as drawn.
-		out.captured = append(out.captured, shownKept(seq, entry, r.Input)...)
+		out.captured = append(out.captured, requestKept(seq, entry, r.Input, false)...)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
 		s.mu.Unlock()
 		s.sendApplied(out)
