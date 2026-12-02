@@ -834,6 +834,7 @@ func New(cfg *config.Config, cat catalog.Catalog, log *slog.Logger, web http.Han
 					log.Warn("the server cannot tell whether it is alone in its data folder: every text is kept as output", "why", unseen)
 				}
 				s.copyCheck.shared = s.presence.shared
+				s.copyCheck.terms = s.termModels
 				s.readLogs(x)
 				s.readHistory(x)
 				x.watchScreens(s.liveScreens)

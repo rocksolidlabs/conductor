@@ -153,9 +153,13 @@ type outputIndex struct {
 	waited atomic.Int64
 	// readsCut counts the checks that met maxSourceReads (quotesIf).
 	readsCut atomic.Int64
-	done     uint64
-	progress chan struct{}
-	wake     chan struct{}
+	// termWaiting says the last waiting check ended pending because a
+	// session's copy of its terminal's history stayed due through its
+	// rounds (outputGuard.captured): the state names it.
+	termWaiting atomic.Bool
+	done        uint64
+	progress    chan struct{}
+	wake        chan struct{}
 	// screens gives every live screen's rows by source (screen:<session>),
 	// read whole at a check (watchScreens); shots the screens whose
 	// snapshot is queued and not yet taken, and lastShot each screen's
@@ -1054,6 +1058,8 @@ func (x *outputIndex) state() string {
 		return "the output check is reindexing: text written meanwhile waits"
 	case x.holedLocked():
 		return "a session printed past what the output check could take: text written meanwhile stays on this machine"
+	case x.termWaiting.Load():
+		return "a session's terminal history waits for room in the output check: text written meanwhile waits"
 	}
 	return ""
 }
@@ -1182,18 +1188,21 @@ func foldText(raw []byte) []byte {
 }
 
 // quotes says whether the value (folded) quotes captured output by the
-// rule: a run of at least indexMatch bytes, or two whole lines of at
-// least indexLine bytes each, found in a source; each hit confirmed
-// against its source's text, one that cannot be confirmed counting.
-func (x *outputIndex) quotes(value string) (bool, error) {
-	hit, _, err := x.quotesIf(value, true)
+// rule: a run of at least indexMatch bytes found in a source, or two whole
+// lines of at least indexLine bytes each, found anywhere (the sources, the
+// live screens, and what a check read of the sessions' models, seen: each
+// a text's lines), the value's lines counted once each wherever found; each
+// hit in the index confirmed against its source's text, one that cannot be
+// confirmed counting.
+func (x *outputIndex) quotes(value string, seen ...[]string) (bool, error) {
+	hit, _, err := x.quotesIf(value, true, seen)
 	return hit, err
 }
 
 // quotesIf is quotes, a hit on a kept source confirmed through its reader
 // only when read says so: deferred, with no hit, when such a hit was left
 // unconfirmed (the caller holds a lock the reader takes: the ledger's).
-func (x *outputIndex) quotesIf(value string, read bool) (hit, deferred bool, err error) {
+func (x *outputIndex) quotesIf(value string, read bool, seen [][]string) (hit, deferred bool, err error) {
 	folded := foldText([]byte(value))
 	var hs []uint64
 	type at struct {
@@ -1249,7 +1258,8 @@ func (x *outputIndex) quotesIf(value string, read bool) (hit, deferred bool, err
 	if len(hs) == 0 {
 		return false, false, nil
 	}
-	if x.onScreen(folded, lines) {
+	run, linesHit := x.onScreen(folded, lines, seen)
+	if run {
 		return true, false, nil
 	}
 	found, err := x.lookup(hs)
@@ -1272,7 +1282,6 @@ func (x *outputIndex) quotesIf(value string, read bool) (hit, deferred bool, err
 		texts[src], bases[src], readable[src], unread[src] = t, b, ok, later
 		return t, b, ok, later
 	}
-	linesHit := map[int]bool{}
 	for h, refs := range found {
 		for _, r := range refs {
 			for _, p := range places[h] {
@@ -1314,17 +1323,23 @@ func (x *outputIndex) quotesIf(value string, read bool) (hit, deferred bool, err
 	return false, deferred, nil
 }
 
-// onScreen says whether the value (folded, and its long lines) quotes
-// what a live screen shows now, by the rule: the screens are read whole,
-// not through the index.
-func (x *outputIndex) onScreen(folded []byte, lines [][]byte) bool {
+// onScreen reads the value (folded, and its long lines) against what the
+// live screens show now and what a check read of the sessions' models
+// (seen), each read whole, not through the index: whether one holds a run
+// of the rule's, and which of the value's lines are found in any.
+func (x *outputIndex) onScreen(folded []byte, lines [][]byte, seen [][]string) (bool, map[int]bool) {
 	x.mu.Lock()
 	fn := x.screens
 	x.mu.Unlock()
-	if fn == nil {
-		return false
+	var texts [][]string
+	if fn != nil {
+		for _, rows := range fn() {
+			texts = append(texts, rows)
+		}
 	}
-	for _, rows := range fn() {
+	texts = append(texts, seen...)
+	hits := map[int]bool{}
+	for _, rows := range texts {
 		text := foldText([]byte(strings.Join(rows, "\n")))
 		if len(text) >= indexMatch && len(folded) >= indexMatch {
 			wins := map[uint64][]int{}
@@ -1335,25 +1350,24 @@ func (x *outputIndex) onScreen(folded []byte, lines [][]byte) bool {
 			for i := 0; i+indexWindow <= len(folded); i++ {
 				for _, j := range wins[hashBytes(folded[i:i+indexWindow])] {
 					if commonRun(folded, i, text, j) >= indexMatch {
-						return true
+						return true, nil
 					}
 				}
 			}
 		}
-		hit := 0
-		for _, l := range lines {
+		for n, l := range lines {
+			if hits[n] {
+				continue
+			}
 			for _, row := range rows {
 				if r := bytes.TrimRight(foldText([]byte(row)), " "); bytes.Equal(r, l) {
-					hit++
+					hits[n] = true
 					break
 				}
 			}
 		}
-		if hit >= 2 {
-			return true
-		}
 	}
-	return false
+	return false, hits
 }
 
 // commonRun is the length of the run common to a and b through a[i] and

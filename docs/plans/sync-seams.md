@@ -1167,8 +1167,30 @@ keeps, told after its commit (`ledger.OnLog`), read again through the
 ledger for a confirmation, and pruned with its run; every entry a
 session's history record keeps (its activity's and its chat's words),
 told as it is kept (`journal.Options.Kept`), `history:<session>/<seq>`,
-read again through the record and pruned with the record. The index is
-opened only with a sync store registered. A feed never waits on the
+read again through the record and pruned with the record; and its
+terminal's history, `term:<session>` (issue 1228: a window that opens
+late is written up to 5,000 lines of it, more than the ring holds), fed
+by the session in the hold of its model's lock in which the model takes
+the output (`session.Options.OnTermText`, `internal/session/termfeed.go`):
+each row that enters the history but the newest, as xterm.js's selection
+copies it, the source holding the rows the model holds and a quarter
+more, never less than 64 KiB beyond them, indexed in pieces of 256 KiB.
+A change of the held history other than rows entering or leaving (a
+re-wrap, a resize, an erase of the history, a reset, a terminal started
+again) makes a copy of it due: the ordinary feeds stop, and the whole
+history is fed again at the next write or by a check, taken by the index
+all or nothing, only when its queue has room for it. A check reads every
+session's model first, one at a time (`Local.CaptureTerm`): the history's
+tail back to two ends of line and 64 bytes as folded, the screen and the
+alternate screen; a waiting check makes a due copy and reads again (at
+most three rounds, then `pending`), waits for the index after the read
+its lookup uses, and looks the text up against the index and that read
+together; the check inside a write waits for the models 5 ms in all,
+makes no copy, and is `pending` while one is due or a model was not
+read. Two whole lines count wherever each is found (a source, a live
+screen, a model's read), a line found in two places once. A session
+whose model was dropped or gave up is read by its ring and its screen
+alone. The index is opened only with a sync store registered. A feed never waits on the
 file; a live source has at most one feed queued, held to what it keeps
 and a quarter, and the bytes queued across sources to 64 MiB, what is let
 go recorded as a prune of the source. A check made outside a write waits
@@ -1200,7 +1222,15 @@ before the first row still `pending`, its cursor the position before it.
 A pin's name is judged when the pin is kept (`nameVerdict`, the server's
 alone) and leaves only when clean. Not built here: the sync status's
 words for an index past its bound and for a hosted agent's row (OS-4's
-status); the state is in `outputIndex.state`.
+status); the state is in `outputIndex.state`, which also says when a
+session's copy of its history waits for room in the index. The edges of
+a session's history: a line that leaves the top of the history is still
+found until about 64 KiB more of it was indexed; history let go at once
+(an erase of it, a reset, a terminal started again) and the history
+before a copy are found until the next feed's cut, and a check begun
+before such a moment may be judged against the history after it; while
+other sessions keep the index's queue full a due copy waits, and texts
+checked meanwhile are `pending`.
 
 ### `internal/api`, `internal/crew`, `internal/crew/ledger`, `internal/agents`, `ext`, `ext/exttest` (OS-3): decisions handed out, answers handed in
 
