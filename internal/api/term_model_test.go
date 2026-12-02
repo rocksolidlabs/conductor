@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/session"
 )
 
@@ -115,5 +118,99 @@ func TestARegisteredSessionKeepsAModelAndItsSideShellNone(t *testing.T) {
 	}
 	if sh.local.HasModel() {
 		t.Fatal("the side shell keeps a model")
+	}
+}
+
+// helloAsking is a hello that asks for the terminal's state with lines of
+// history.
+func helloAsking(lines int) []byte {
+	return proto.MustControl(proto.Hello{T: proto.CtlHello, Proto: 1, Cols: 80, Rows: 24, Client: "test", State: &proto.StateAsk{Format: proto.StateFormat, Lines: &lines}})
+}
+
+// replayAfterHello reads w's welcome and what follows it up to its ready:
+// the welcome's replay ("" when it says none) and the SCROLLBACK's bytes.
+func replayAfterHello(t *testing.T, w *wsClient) (string, []byte, bool) {
+	t.Helper()
+	var welcome map[string]any
+	var scroll []byte
+	for {
+		f, err := w.read()
+		if err != nil {
+			t.Fatalf("reading the replay: %v", err)
+		}
+		if f.Type == proto.TypeScrollback {
+			scroll = append(scroll, f.Payload...)
+			continue
+		}
+		if f.Type != proto.TypeControl {
+			continue
+		}
+		var m map[string]any
+		_ = json.Unmarshal(f.Payload, &m)
+		switch m["t"] {
+		case proto.CtlWelcome:
+			welcome = m
+		case proto.CtlReady:
+			r, said := welcome["replay"].(string)
+			return r, scroll, said
+		}
+	}
+}
+
+// A window's hello that asks for the state reaches the session from the
+// server's viewer socket: it is written the state; a window that does not
+// ask is told nothing of a replay and sent the raw one.
+func TestAHelloThatAsksIsAnsweredWithTheReplayState(t *testing.T) {
+	e := newTestEnv(t, nil)
+	resp, out := e.do("POST", "/api/sessions", adminToken, map[string]any{"agentId": "cat"})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("launch: %d %v", resp.StatusCode, out)
+	}
+	id := out["id"].(string)
+	t.Cleanup(func() {
+		if d, ok := e.srv.registry.Get(id); ok {
+			_ = d.Stop(context.Background())
+		}
+	})
+	typist := dialViewer(t, e, id, adminToken)
+	typist.hello(80, 24)
+	typist.expectControl(proto.CtlReady)
+	typist.send(proto.Encode(proto.TypeInput, []byte("zebra words\r")))
+	typist.expectOutput("zebra words")
+
+	asker := dialViewer(t, e, id, adminToken)
+	asker.send(helloAsking(5000))
+	replay, state, said := replayAfterHello(t, asker)
+	if !said || replay != proto.ReplayState || !bytes.Contains(state, []byte("zebra words")) {
+		t.Fatalf("the asking window: replay %q (said %v), state %q", replay, said, state)
+	}
+	plain := dialViewer(t, e, id, adminToken)
+	plain.hello(80, 24)
+	replay, raw, said := replayAfterHello(t, plain)
+	if said || !bytes.Contains(raw, []byte("zebra words")) {
+		t.Fatalf("the window that did not ask: replay %q (said %v), raw %q", replay, said, raw)
+	}
+}
+
+// A side shell keeps no model of its terminal: a window that asks for its
+// state is told the raw replay follows.
+func TestASideShellAskedAnswersTheReplayRaw(t *testing.T) {
+	e := newTestEnv(t, nil)
+	shellStub(t, e)
+	resp, out := e.do("POST", "/api/sessions", adminToken, map[string]any{"agentId": "cat"})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("launch: %d %v", resp.StatusCode, out)
+	}
+	id := out["id"].(string)
+	t.Cleanup(func() {
+		if d, ok := e.srv.registry.Get(id); ok {
+			_ = d.Stop(context.Background())
+		}
+	})
+	e.startShell(t, id)
+	w := dialShell(t, e, id, adminToken)
+	w.send(helloAsking(5000))
+	if replay, _, said := replayAfterHello(t, w); !said || replay != proto.ReplayRaw {
+		t.Fatalf("the side shell's window: replay %q (said %v)", replay, said)
 	}
 }

@@ -977,6 +977,9 @@ func (p *peer) attach(hello proto.Hello, via *dcSink) {
 		Authorize: func() (session.Grant, error) { return p.authorizeAs(&ended) },
 		// A chat's resume point, as the server's own viewers give it.
 		TranscriptAfter: hello.TranscriptAfter,
+		// The viewer's ask for the terminal's state, over the data channel
+		// or the relay alike.
+		State: hello.State,
 	}, sink)
 	if err != nil {
 		code, msg := "attach_failed", err.Error()
