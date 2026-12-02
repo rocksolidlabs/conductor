@@ -304,6 +304,10 @@ def go_entries() -> list[Entry]:
     std = file_notices(sorted(sources.get("std", ())), goroot / "src", licence)
     entries.insert(0, Entry("Go (the standard library and runtime)", base_env["GOTOOLCHAIN"], "BSD-3-Clause",
                             [("LICENSE", licence)] + std))
+    # Source ported into the binary: no module of its own, so no row of go list.
+    entries.append(Entry("xterm.js (its core, ported to Go as internal/xterm)", "6.0.0", "MIT",
+                         [("LICENSE", (EXTRA / "xterm-6.0.0.LICENSE").read_text())],
+                         note="ported source, compiled into the binary; upgraded with @xterm/xterm"))
     return entries
 
 
