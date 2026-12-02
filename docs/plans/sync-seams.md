@@ -1191,7 +1191,9 @@ at the top took the start of the history's first held line, that line as
 a window shows it while it is under 64 bytes as folded (the index holds
 it only inside the line it began as); a waiting check makes a due copy (where there is
 room), waits for the index and reads again (at most three rounds, then
-`pending`), waits for the index after the read
+`pending`; the waiting checks read in turn, one at a time, and a check
+whose context ends while it waits for its turn answers `pending` at
+once), waits for the index after the read
 its lookup uses, and looks the text up against the index and that read
 together; the check inside a write waits for the models 5 ms in all,
 makes no copy but where a source is holed (it then makes the due copies

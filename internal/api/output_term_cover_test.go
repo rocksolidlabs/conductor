@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -514,4 +515,62 @@ func TestACopyAHoleWaitsForIsMadeWithNoFurtherOutput(t *testing.T) {
 			t.Fatal("the check that never waits left the copy due")
 		}
 	})
+}
+
+// turnHeld says a waiting check holds the guard's turn.
+func turnHeld(g *outputGuard) bool { return len(g.turnSlot()) == 1 }
+
+// A waiting check whose context ends while another holds the turn returns
+// at once, pending: the first, its capture waiting for a model whose pump
+// is held at the feeder's seam, keeps the turn meanwhile.
+func TestACheckWaitingForItsTurnReturnsWhenItsContextEnds(t *testing.T) {
+	e := termEnv(t, 4096)
+	s := newFedTermSession(t, e, "held", 80, 24)
+	s.lines([]string{"a line of the session's own"}, 30)
+	x := e.srv.outputs
+	indexDrained(x)
+	gate := make(chan struct{})
+	var open sync.Once
+	t.Cleanup(func() { open.Do(func() { close(gate) }) })
+	entered := make(chan struct{}, 1)
+	hold := func(string) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-gate
+	}
+	e.srv.termText.beforeFeed.Store(&hold)
+	if err := s.proc.Print("held here\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	g := e.srv.copyCheck
+	text := "words of a person's own, long enough to be judged"
+	first := make(chan string, 1)
+	go func() { first <- g.Check(context.Background(), text) }()
+	waitUntil(t, "the first check holding the turn", func() bool { return turnHeld(g) })
+	ctx, cancel := context.WithCancel(context.Background())
+	second := make(chan string, 1)
+	go func() { second <- g.Check(ctx, text) }()
+	cancel()
+	select {
+	case v := <-second:
+		if v != verdictPending {
+			t.Fatalf("the second check, its context ended: %s", v)
+		}
+	case <-time.After(testWait):
+		t.Fatal("the second check did not return while the first held the turn")
+	}
+	select {
+	case v := <-first:
+		t.Fatalf("the first check returned with the model held: %s", v)
+	default:
+	}
+	if err := g.takeTurn(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the turn taken with the second's context: %v", err)
+	}
+	e.srv.termText.beforeFeed.Store(nil)
+	open.Do(func() { close(gate) })
+	<-first
 }

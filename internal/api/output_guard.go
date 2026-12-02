@@ -37,10 +37,12 @@ type outputGuard struct {
 	// terms lists the sessions whose terminal's history is fed to the index
 	// (term:<id>): a check reads each one's model first (output_term.go).
 	terms func() []termModel
-	// rounds orders the waiting checks' rounds of captures and copies, and
-	// a settle's making of the due copies: one at a time, so a session's
-	// model has at most one waiting caller.
-	rounds sync.Mutex
+	// turn orders the waiting checks' rounds of captures and copies, and a
+	// settle's making of the due copies: one at a time, so a session's model
+	// has at most one waiting caller. It is a slot taken with the caller's
+	// context (takeTurn): a wait for it ends when that context does.
+	turn     chan struct{}
+	turnOnce sync.Once
 	// nowWait, a test's seam, is the context the check that never waits
 	// waits for the models within (judgeNowWait in all); afterCapture runs
 	// after each round's captures of a waiting check, with whether a copy

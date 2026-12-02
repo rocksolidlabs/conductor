@@ -171,13 +171,53 @@ func (g *outputGuard) settleCopies(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, copiesWait)
 	defer cancel()
-	g.rounds.Lock()
-	defer g.rounds.Unlock()
+	if g.takeTurn(ctx) != nil {
+		return
+	}
+	defer g.giveTurn()
 	g.makeCopies(ctx)
 }
 
+// turnSlot is the guard's turn (turn), made at its first use.
+func (g *outputGuard) turnSlot() chan struct{} {
+	g.turnOnce.Do(func() { g.turn = make(chan struct{}, 1) })
+	return g.turn
+}
+
+// takeTurn takes the guard's turn, waiting for it until ctx ends (its
+// error then; a turn free is taken whatever ctx says). Each turn taken is
+// given back (giveTurn).
+func (g *outputGuard) takeTurn(ctx context.Context) error {
+	slot := g.turnSlot()
+	select {
+	case slot <- struct{}{}:
+		return nil
+	default:
+	}
+	select {
+	case slot <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// giveTurn gives back the turn takeTurn took.
+func (g *outputGuard) giveTurn() { <-g.turnSlot() }
+
+// captureInTurn is one round's capture of a waiting check, in the guard's
+// turn (capture with resync); not taken before ctx ends, it is not read.
+func (g *outputGuard) captureInTurn(ctx context.Context) (seen [][]string, due, failed, ok bool) {
+	if g.takeTurn(ctx) != nil {
+		return nil, false, false, false
+	}
+	defer g.giveTurn()
+	return g.capture(ctx, true)
+}
+
 // captured is a waiting check's read of the models, in rounds: each round
-// captures every model (one waiting check's rounds at a time); where a copy
+// captures every model (one waiting check's round at a time, in the
+// guard's turn, a wait for which ends with ctx); where a copy
 // was due it is made where there is room, the index is waited for, and a
 // new round begins; where none was, the index is waited for (whole) and
 // that round's capture is the one the lookup uses, so a capture never
@@ -186,9 +226,7 @@ func (g *outputGuard) settleCopies(ctx context.Context) {
 // be whole, it answers false.
 func (g *outputGuard) captured(ctx context.Context) ([][]string, bool) {
 	for round := range checkRounds {
-		g.rounds.Lock()
-		seen, due, failed, ok := g.capture(ctx, true)
-		g.rounds.Unlock()
+		seen, due, failed, ok := g.captureInTurn(ctx)
 		if g.afterCapture != nil {
 			g.afterCapture(round, due)
 		}
