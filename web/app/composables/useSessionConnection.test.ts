@@ -20,7 +20,7 @@ function fakeTransport() {
     sendInput: (d: Uint8Array) => void sent.push(`input ${new TextDecoder().decode(d)}`),
     submit: (text: string) => (sent.push(`submit ${text}`), true),
     ping: () => {},
-    resize: () => {},
+    resize: (cols: number, rows: number, take?: boolean) => void sent.push(`resize ${cols}x${rows}${take ? ' take' : ''}`),
     close: () => close({ code: 1000, reason: '' }),
     onOutput: (cb: typeof output) => void (output = cb),
     onControl: (cb: typeof control) => void (control = cb),
@@ -127,6 +127,149 @@ describe('useSessionConnection, the server\'s word on expand (UX3 R10)', () => {
     // A frame of the connection before is not this one's word.
     made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', expand: true } as unknown as Welcome)
     expect(conn.expand.value).toBe(false)
+  })
+})
+
+describe('useSessionConnection, a move under way', () => {
+  it('movingIsTheServersWord: the welcome says it, each way message says it or ends it, a new connection starts without it', async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    expect(conn.moving.value).toBe(false)
+    made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true, moving: true } as unknown as Welcome)
+    expect(conn.moving.value).toBe(true)
+    // The way message at the move's end does not say it.
+    made[0]!.owner.control({ t: 'way', way: 'protocol', protocol: 'codex-app-server' } as unknown as ControlMessage)
+    expect(conn.moving.value).toBe(false)
+    // A move another window pressed, or one the session made itself: told as it begins.
+    made[0]!.owner.control({ t: 'way', way: 'protocol', moving: true } as unknown as ControlMessage)
+    expect(conn.moving.value).toBe(true)
+    // A way message past its rule is not acted on.
+    made[0]!.owner.control({ t: 'way', way: 'terminal', noted: 'protocol', moving: true } as unknown as ControlMessage)
+    expect([conn.way.value, conn.moving.value]).toEqual(['protocol', true])
+    await conn.connect({ cols: 80, rows: 24 })
+    expect(conn.moving.value).toBe(false)
+  })
+  it('movingToIsTheWayTheMoveBeganFor: the other way than the session ran as the move began, kept while the way changes under it and across a connection made again, gone at its end', async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true } as unknown as Welcome)
+    expect(conn.movingTo.value).toBe('')
+    // A move to Chat begins in the terminal; a start that failed goes back on a terminal told moving: still the move to Chat.
+    made[0]!.owner.control({ t: 'way', way: 'terminal', moving: true } as unknown as ControlMessage)
+    expect(conn.movingTo.value).toBe('protocol')
+    made[0]!.owner.control({ t: 'way', way: 'terminal', why: 'Claude Code did not start a chat.', moving: true } as unknown as ControlMessage)
+    expect(conn.movingTo.value).toBe('protocol')
+    // A connection made again while the chat's child starts: its welcome says the chat's way, moving; the move is still to Chat.
+    await conn.connect({ cols: 80, rows: 24 })
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', moving: true } as unknown as Welcome)
+    expect([conn.way.value, conn.movingTo.value]).toEqual(['protocol', 'protocol'])
+    made[1]!.owner.control({ t: 'way', way: 'protocol', protocol: 'codex-app-server' } as unknown as ControlMessage)
+    expect(conn.movingTo.value).toBe('')
+    // The move back: begun in the chat, its terminal told moving before its first output: still the move to the terminal.
+    made[1]!.owner.control({ t: 'way', way: 'protocol', protocol: 'codex-app-server', moving: true } as unknown as ControlMessage)
+    expect(conn.movingTo.value).toBe('terminal')
+    made[1]!.owner.control({ t: 'way', way: 'terminal', moving: true } as unknown as ControlMessage)
+    expect(conn.movingTo.value).toBe('terminal')
+    made[1]!.owner.control({ t: 'way', way: 'terminal' } as unknown as ControlMessage)
+    expect(conn.movingTo.value).toBe('')
+    // A window welcomed during a move with nothing told before: no direction, through the way messages of that move, whatever way
+    // they say; the next move's begin tells it.
+    const fresh = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await fresh.connect({ cols: 80, rows: 24 })
+    made[2]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', moving: true } as unknown as Welcome)
+    expect(fresh.movingTo.value).toBe('')
+    made[2]!.owner.control({ t: 'way', way: 'terminal', moving: true } as unknown as ControlMessage)
+    expect(fresh.movingTo.value).toBe('')
+    made[2]!.owner.control({ t: 'way', way: 'terminal' } as unknown as ControlMessage)
+    expect(fresh.movingTo.value).toBe('')
+    made[2]!.owner.control({ t: 'way', way: 'terminal', moving: true } as unknown as ControlMessage)
+    expect(fresh.movingTo.value).toBe('protocol')
+    made[2]!.owner.control({ t: 'welcome', role: 'control', fileView: true } as unknown as Welcome)
+    expect(fresh.movingTo.value).toBe('')
+  })
+})
+
+describe('useSessionConnection, the one guard on a size and keys', () => {
+  it('takesTerminal: no size and no keys go while a move is under way, whoever learnt of it how, nor to a chat; both go again at its end', async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    const key = (s: string) => conn.sendInput(new TextEncoder().encode(s))
+    // Every door: keys, a size, a size taken.
+    const doors = () => [key('k'), conn.resize(100, 30), conn.resize(120, 40, true)]
+    await conn.connect({ cols: 80, rows: 24 })
+    made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true } as unknown as Welcome)
+    expect([conn.takesTerminal(), ...doors()]).toEqual([true, true, true, true])
+    expect(made[0]!.sent).toEqual(['input k', 'resize 100x30', 'resize 120x40 take'])
+    made[0]!.sent.length = 0
+    // Told as the move begins, on the session's way message.
+    made[0]!.owner.control({ t: 'way', way: 'terminal', moving: true } as unknown as ControlMessage)
+    expect([conn.takesTerminal(), ...doors()]).toEqual([false, false, false, false])
+    // A connection made again during the move: told by its welcome.
+    await conn.connect({ cols: 80, rows: 24 })
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, moving: true } as unknown as Welcome)
+    expect([conn.takesTerminal(), ...doors()]).toEqual([false, false, false, false])
+    // A move that ended where it began: both go again.
+    made[1]!.owner.control({ t: 'way', way: 'terminal', why: 'Claude Code did not start a chat.' } as unknown as ControlMessage)
+    expect([conn.takesTerminal(), ...doors()]).toEqual([true, true, true, true])
+    // A chat takes neither.
+    made[1]!.owner.control({ t: 'way', way: 'protocol', protocol: 'claude-stream-json' } as unknown as ControlMessage)
+    expect([conn.takesTerminal(), ...doors()]).toEqual([false, false, false, false])
+    expect(made[0]!.sent).toEqual([])
+    expect(made[1]!.sent).toEqual(['input k', 'resize 100x30', 'resize 120x40 take'])
+  })
+})
+
+describe("useSessionConnection, the server's word that this connection cannot message the chat", () => {
+  it("noMessageIsTheServersWordAlone: a chat's welcome says it, each way message says it again or withdraws it, a new connection starts without it", async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    expect(conn.noMessage.value).toBe(false)
+    made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', noMessage: true } as unknown as Welcome)
+    expect(conn.noMessage.value).toBe(true)
+    // A move to the terminal withdraws it; one back to the chat says it again.
+    made[0]!.owner.control({ t: 'way', way: 'terminal' } as unknown as ControlMessage)
+    expect(conn.noMessage.value).toBe(false)
+    made[0]!.owner.control({ t: 'way', way: 'protocol', noMessage: true } as unknown as ControlMessage)
+    expect(conn.noMessage.value).toBe(true)
+    // A way message where it does not belong is not acted on.
+    made[0]!.owner.control({ t: 'way', way: 'terminal', noMessage: true } as unknown as ControlMessage)
+    expect([conn.way.value, conn.noMessage.value]).toEqual(['protocol', true])
+    made[0]!.owner.control({ t: 'way', way: 'protocol' } as unknown as ControlMessage)
+    expect(conn.noMessage.value).toBe(false)
+    // A connection made again remembers nothing; a welcome of a session in its terminal, or with expand, does not say it.
+    made[0]!.owner.control({ t: 'way', way: 'protocol', noMessage: true } as unknown as ControlMessage)
+    await conn.connect({ cols: 80, rows: 24 })
+    expect(conn.noMessage.value).toBe(false)
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, noMessage: true } as unknown as Welcome)
+    expect(conn.noMessage.value).toBe(false)
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', expand: true, noMessage: true } as unknown as Welcome)
+    expect(conn.noMessage.value).toBe(false)
+    // A frame of the connection before is not this one's word.
+    made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', noMessage: true } as unknown as Welcome)
+    expect(conn.noMessage.value).toBe(false)
   })
 })
 

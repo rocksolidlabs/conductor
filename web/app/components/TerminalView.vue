@@ -3,7 +3,7 @@ import { Terminal, type ILink, type ILinkProvider } from '@xterm/xterm'
 import { liveAttention } from '~/utils/attention'
 import { holdsBreak, PASTE_BREAKS, PASTE_HELD, PASTE_MOVED, PASTE_OFFLINE, pasteHeld, pasteKeys, startupShown } from '~/utils/terminalPaste'
 import { FitAddon } from '@xterm/addon-fit'
-import { scaleFontCap, scaleStep, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type FontMeasures, type FontSearch, type SizerView } from '~/utils/terminalSizer'
+import { askOwedFit, scaleFontCap, scaleStep, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type FontMeasures, type FontSearch, type SizerView } from '~/utils/terminalSizer'
 import { clipboardKey, forcesSelection, menuPress, pressClearsSelection, readRightClickPastes, rightClick, RightPress, withholdsMove, writeRightClickPastes } from '~/utils/terminalClipboard'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -17,6 +17,7 @@ import type { LaneWire } from '~/utils/transport/decide'
 import type { QuestionReply, ReplyTaken } from '~/utils/reply'
 import { useSessionConnection } from '~/composables/useSessionConnection'
 import { FIT_DEBOUNCE_MS, helloSize, tileFit, tileScale } from '~/utils/tile'
+import { noticeAfterMove, noticeAfterWay, type WayNotice } from '~/utils/wayNotice'
 import { TerminalStream } from '~/utils/terminalStream'
 import { frameSeam } from '~/utils/transport/frameSeam'
 
@@ -52,7 +53,7 @@ const props = withDefaults(
     /** A chat's file change opens the editor's diff tab (`openChange`): only where the page has the editor and listens. */
     opensChanges?: boolean
     /** The note shown once, the first time a person presses Chat (ChatView's `note`); `dismissNote` when it is closed. */
-    chatNote?: { site?: string } | null
+    chatNote?: { site?: string; ownServers?: boolean } | null
     /** A chat's box (ChatView's): the agent's name, the session whose line the app keeps, and the question the page shows. */
     agentName?: string
     draftKey?: string
@@ -96,7 +97,15 @@ const renderer = ref<'webgl' | 'dom' | ''>('')
 const overlay = ref<{ title: string; detail?: string } | null>(null)
 const connecting = ref(false)
 const fileView = ref(false)
-const notice = ref('')
+/**
+ * The badge over the pane, with the way it was told for (noticeAfterWay): a move takes away what was told for the way left, and its
+ * end what its own refusal told (noticeAfterMove).
+ */
+const notice = ref<WayNotice | null>(null)
+/** Shows text as the badge, told for the way the session runs now; move, a refusal the move under way made. */
+function tell(text: string, move = false) {
+  notice.value = move ? { text, way: conn.way.value, move } : { text, way: conn.way.value }
+}
 /** The role the server gave this connection: a view-only one never sizes the session, whatever the page asked for. */
 const role = ref<Role | ''>('')
 // Who sizes the session (round 14). An owner whose welcome says `sizer` sizes it by one viewer: this view fills its pane and sizes the
@@ -168,7 +177,7 @@ async function pasteClipboard(): Promise<void> {
     if (text) term.paste(text)
     term.focus()
   } catch {
-    notice.value = 'This page cannot read the clipboard: paste with Ctrl+Shift+V'
+    tell('This page cannot read the clipboard: paste with Ctrl+Shift+V')
   }
 }
 /**
@@ -320,6 +329,54 @@ let fit: FitAddon | undefined
 const conn = useSessionConnection(() => props.createTransport())
 /** The way the terminal last drew: a move back to the terminal starts it again empty, with the new process. */
 let drawnWay = 'terminal'
+/**
+ * A move back to the terminal owes this window's fit (askOwed): owed once the terminal has begun again, asked once the move is
+ * over too, whichever of the two comes last, since the way message that begins it is sent while the move is still under way. Asked
+ * by who holds the size (owedFitAsk): a window that holds it fits; one while nobody does measures without changing its terminal; one
+ * that follows another's size asks nothing, its terminal kept at the session's grid, scaled.
+ */
+let owedFit = false
+function askOwed() {
+  if (!owedFit || !conn.takesTerminal()) return
+  owedFit = false
+  if (stream.owe('fit')) return
+  askOwedFit(sizerView(), { fit: () => measure(true), measure: measureOwn, send: (cols, rows) => conn.resize(cols, rows) })
+}
+/**
+ * The cell this full view last measured at its own font (fitPane), with what a cell's size depends on: the renderer, the device pixel
+ * ratio and the fonts loaded. measureOwn reads it only while all three are as they were.
+ */
+let ownCell: { width: number; height: number; renderer: string; dpr: number; fonts: number } | undefined
+/**
+ * The size this full view would ask for, at its own font, read off its pane as the fit addon reads it (the pane less the terminal's
+ * padding and the addon's 14 px kept for a scrollbar, over the cell), its terminal left as it is: 0 × 0 when no cell is known.
+ */
+function measureOwn(): { cols: number; rows: number } {
+  const el = term?.element
+  const pane = el?.parentElement
+  const cell = ownCell
+  if (!term || !el || !pane || !cell || cell.renderer !== renderer.value || cell.dpr !== window.devicePixelRatio || cell.fonts !== fontsLoaded) return helloSize(false, 0, 0)
+  const ps = getComputedStyle(pane)
+  const es = getComputedStyle(el)
+  const px = (v: string) => Number.parseInt(v) || 0
+  const gutter = term.options.scrollback === 0 ? 0 : 14
+  const size = tileFit(
+    { width: px(ps.width), height: px(ps.height) },
+    { width: px(es.paddingLeft) + px(es.paddingRight) + gutter, height: px(es.paddingTop) + px(es.paddingBottom) },
+    cell,
+  )
+  return size ? helloSize(true, size.cols, size.rows) : helloSize(false, 0, 0)
+}
+/** A full view leaves its scaled view for the font it would size the session at; an answer that leaves the size elsewhere scales it again. */
+function leaveScaled() {
+  if (props.fit !== 'fill' || !scaledView.value || !term) return
+  scaledView.value = false
+  if (term.element) {
+    observer?.unobserve(term.element)
+    term.element.style.transform = ''
+  }
+  term.options.fontSize = props.fontSize
+}
 /** The TRANSCRIPT frames this connection has received, on the host as data-transcript-frames (a chat's, row 7 draws them). */
 const transcriptFrames = ref(0)
 conn.onOutput((data) => term?.write(data))
@@ -331,6 +388,17 @@ conn.onTranscript(() => transcriptFrames.value++)
  * (ChatView's tile form), never an empty terminal.
  */
 const chatShown = computed(() => conn.way.value === 'protocol')
+// A move that ended where it began (its chat did not start) leaves the terminal at the size it had: the fit skipped meanwhile is
+// asked again. What the move's own refusal told goes with the move.
+watch(
+  () => conn.moving.value,
+  (now, was) => {
+    if (!was || now) return
+    notice.value = noticeAfterMove(notice.value)
+    askOwed()
+    if (!chatShown.value) scheduleResize()
+  },
+)
 const chatView = ref<{ showQuestion: () => void } | null>(null)
 conn.onClose((info, t) => {
   if (conn.transport.value !== t) return
@@ -413,7 +481,15 @@ type RenderService = { dimensions: { css: { cell: { width: number; height: numbe
  */
 function fitPane() {
   if (!term || !fit) return
-  if (props.fit !== 'tile') return fit.fit()
+  if (props.fit !== 'tile') {
+    fit.fit()
+    // At its own font, the cell a later measure without a fit reads (measureOwn).
+    const cell = (term as unknown as { _core?: { _renderService?: RenderService } })._core?._renderService?.dimensions?.css?.cell
+    if (props.fit === 'fill' && term.options.fontSize === props.fontSize && cell?.width && cell.height) {
+      ownCell = { width: cell.width, height: cell.height, renderer: renderer.value, dpr: window.devicePixelRatio, fonts: fontsLoaded }
+    }
+    return
+  }
   const el = term.element
   const pane = el?.parentElement
   const render = (term as unknown as { _core?: { _renderService?: RenderService } })._core?._renderService
@@ -465,11 +541,10 @@ function fitAndResize(retries: number) {
   if (stream.owe('fit')) return
   fitPasses.value++
   const { cols, rows } = measure()
-  // A chat has no terminal to size: the pane is fitted for the move back, and the session is asked nothing.
-  if (cols && conn.transport.value && !chatShown.value) {
-    fitResizes.value++
-    conn.resize(cols, rows)
-  }
+  // A chat has no terminal to size: the pane is fitted for the move back, and the session is asked nothing; nor is a session whose
+  // move is under way, whoever began it (it may run its chat already, and the switch's line above the pane changes its size as the
+  // move begins): conn.resize sends nothing then (takesTerminal).
+  if (cols && conn.resize(cols, rows)) fitResizes.value++
   window.requestAnimationFrame(() => {
     if (retries > 0 && cols && overflows()) fitAndResize(retries - 1)
     else scheduleTileScale()
@@ -607,7 +682,8 @@ function takeSize() {
   // A press while a welcome's replay is read takes the size at its `ready`, over any fit of the view's own then owed.
   if (stream.owe('take')) return
   const h = host.value
-  if (!term || !fit || !conn.transport.value || !mayFit() || !h?.clientWidth || !h.clientHeight) return
+  // Nothing is taken from a chat or a session whose move is under way (takesTerminal), whatever asks: the menu's Fit to my window too.
+  if (!term || !fit || !conn.takesTerminal() || !mayFit() || !h?.clientWidth || !h.clientHeight) return
   const el = term.element
   if (el) el.style.transform = ''
   term.options.fontSize = props.fontSize
@@ -724,15 +800,16 @@ function handleControl(msg: ControlMessage) {
       // process (its ring and screens are new on the owner too).
       if (msg.way !== drawnWay) {
         drawnWay = msg.way
+        // What was told for the way left goes with it (a refusal of a size sent as the move began).
+        notice.value = noticeAfterWay(notice.value, msg.way)
         const way = msg.way
         // Back in the terminal: the new process starts at the size the session had before the chat, which refused every resize
         // meanwhile; this window's fit is asked again, as its connect asks it (the owner takes it from the window that sizes the
-        // session, or from one of the owner's own when none does), once the terminal has begun again. The begin reads the
-        // session's size as it runs, after the resizes written before it have set it.
+        // session, or from one of the owner's own when none does), once the terminal has begun again and the move is over
+        // (askOwedFit). The begin reads the session's size as it runs, after the resizes written before it have set it.
         stream.way(() => sessionSize.value, () => {
-          if (way !== 'terminal' || !mayFit() || stream.owe('fit')) return
-          const { cols, rows } = measure(true)
-          if (cols) conn.resize(cols, rows)
+          owedFit = way === 'terminal'
+          askOwed()
         })
       }
       break
@@ -751,8 +828,8 @@ function handleControl(msg: ControlMessage) {
         emit('requestError', { code: msg.code, message: msg.message, requestId: msg.requestId })
         break
       }
-      if (msg.code === 'read_only') notice.value = 'This link is view-only'
-      else if (msg.code !== 'bad_frame' && !(msg.code === 'not_terminal' && chatShown.value)) notice.value = msg.message
+      if (msg.code === 'read_only') tell('This link is view-only')
+      else if (msg.code !== 'bad_frame' && !(msg.code === 'not_terminal' && chatShown.value)) tell(msg.message, conn.moving.value || msg.code === 'moving')
       break
   }
 }
@@ -761,10 +838,12 @@ async function connect() {
   if (!term || connecting.value) return
   disconnect(false)
   overlay.value = null
-  notice.value = ''
+  notice.value = null
   connecting.value = true
-  // A fresh connection starts live again; its welcome begins the terminal again, which also re-shows the cursor.
+  // A fresh connection starts live again; its welcome begins the terminal again, which also re-shows the cursor. Its own size is
+  // sent as it connects, over a fit a move back owed.
   ended.value = false
+  owedFit = false
   term.options.cursorBlink = !props.compact
   // The state of the terminal it keeps, unless a state was cut on its way before (the stream steps down).
   const state = stream.connect(term.options.scrollback ?? props.scrollback)
@@ -773,22 +852,17 @@ async function connect() {
     welcomed.value = false
     sizerKnown.value = false
     // The hello says the size this window would give the session, at the font it would use: not the scaled one.
-    if (props.fit === 'fill' && scaledView.value) {
-      scaledView.value = false
-      if (term.element) {
-        observer?.unobserve(term.element)
-        term.element.style.transform = ''
-      }
-      term.options.fontSize = props.fontSize
-    }
+    leaveScaled()
     const connected = conn.connect({ ...measure(true), ...(state ? { state } : {}) })
     const t = conn.transport.value!
     stopWatch = watch([t.kind, t.state, t.rtt], ([kind, state, rtt]) => emit('transport', { kind, state, rtt }), { immediate: true })
     await connected
     t.ping()
-    if (sizes() && !chatShown.value && !stream.owe('fit')) {
+    // Through the connection's guard: a welcome that says a chat or a move under way is sent no size (takesTerminal); nor is one
+    // whose replay is read, which makes the fit at its `ready`.
+    if (sizes() && conn.transport.value === t && conn.takesTerminal() && !stream.owe('fit')) {
       const { cols, rows } = measure()
-      if (cols) t.resize(cols, rows)
+      if (cols) conn.resize(cols, rows)
     }
     // The terminal takes the focus only when nothing else has it: a person who moved to the filter, the chat or a field while it
     // connected keeps their place (the connect used to take it back, and a shortcut pressed meanwhile lost its target).
@@ -833,7 +907,7 @@ function requestFile(path: string, stat = false, extra: FileGetExtra = {}): Prom
   return conn.requestFile(path, stat, extra)
 }
 
-/** Sends text to the PTY as if typed; false when the transport is not open. */
+/** Sends text to the PTY as if typed; false when not sent: not open, a chat, a move under way (the connection's takesTerminal). */
 function sendInput(text: string): boolean {
   // A read-only view (a thumbnail, a view link's) types nothing, whatever asks: a chord's newline or a page's call.
   if (props.readOnly) return false
@@ -985,8 +1059,13 @@ onMounted(() => {
   } catch {
     /* canvas renderer fallback */
   }
-  term.onData((data) => void conn.sendInput(encodeText(data)))
+  // A chat takes no keys, nor a session whose move is under way: what the hidden terminal would send (a key, a paste, a report it
+  // answers) is sent nothing (the connection's takesTerminal).
+  term.onData((data) => {
+    void conn.sendInput(encodeText(data))
+  })
   term.onBinary((data) => {
+    if (!conn.takesTerminal()) return
     const bytes = new Uint8Array(data.length)
     for (let i = 0; i < data.length; i++) bytes[i] = data.charCodeAt(i) & 0xff
     conn.sendInput(bytes)
@@ -1079,7 +1158,7 @@ onBeforeUnmount(() => {
     </template>
 
     <div v-if="notice && !compact" class="absolute top-2 right-2 z-10">
-      <UBadge :label="notice" color="warning" variant="solid" size="sm" class="cursor-pointer" @click="notice = ''" />
+      <UBadge :label="notice.text" color="warning" variant="solid" size="sm" class="cursor-pointer" data-terminal-notice @click="notice = null" />
     </div>
 
     <div v-if="compact && overlay" class="absolute inset-0 z-20 flex items-center justify-center bg-black/60 text-[10px] text-white">{{ overlay.title }}</div>

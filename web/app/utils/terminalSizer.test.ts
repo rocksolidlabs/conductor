@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { holdsSize, SCALE_CHANGES, SCALE_FONT, scaledFont, scaleStep, showsScaled, sizedElsewhere, sizerChip, sizesSession, type Box, type FontMeasures, type FontSearch, type SizerView } from './terminalSizer'
+import { askOwedFit, holdsSize, owedFitAsk, SCALE_CHANGES, SCALE_FONT, scaledFont, scaleStep, showsScaled, sizedElsewhere, sizerChip, sizesSession, type Box, type FontMeasures, type FontSearch, type SizerView } from './terminalSizer'
 
 const base: SizerView = { fit: 'fill', mayFit: true, welcomed: true, sizer: true, sizedBy: 'me', me: 'me', compact: false, ended: false, roster: [{ id: 'me', name: 'Nate' }, { id: 'j', name: 'Jane' }], cols: 212, rows: 54 }
 
@@ -352,5 +352,55 @@ describe('a view that cannot take the size says another window sets it', () => {
     expect(sizedElsewhere({ ...viewOnly, compact: true })).toBe(false)
     expect(sizedElsewhere({ ...viewOnly, welcomed: false })).toBe(false)
     expect(sizedElsewhere({ ...viewOnly, ended: true })).toBe(false)
+  })
+})
+
+describe('the fit a move back to the terminal owes', () => {
+  /** The ways asking takes, each call noted: `fit` is the one that changes the view's terminal. */
+  function ways() {
+    const calls: string[] = []
+    return {
+      calls,
+      fit: () => (calls.push('fit'), { cols: 200, rows: 50 }),
+      measure: () => (calls.push('measure'), { cols: 120, rows: 40 }),
+      send: (cols: number, rows: number) => void calls.push(`send ${cols}x${rows}`),
+    }
+  }
+
+  it('is asked with a fit by the view that holds the size, and by every view of an older owner', () => {
+    expect(owedFitAsk(base)).toBe('fit')
+    const w = ways()
+    askOwedFit(base, w)
+    expect(w.calls).toEqual(['fit', 'send 200x50'])
+    expect(owedFitAsk({ ...base, sizer: false, sizedBy: 'j' })).toBe('fit')
+  })
+
+  it('asks nothing of a view that follows another window, and changes nothing in it', () => {
+    const follower = { ...base, sizedBy: 'j' }
+    expect(owedFitAsk(follower)).toBe(null)
+    const w = ways()
+    askOwedFit(follower, w)
+    expect(w.calls).toEqual([])
+    // Nor of a view that may not size the session (a scale view, a read-only one, a view link), whoever holds it.
+    for (const v of [{ ...base, mayFit: false }, { ...base, mayFit: false, sizedBy: '' }]) {
+      const n = ways()
+      askOwedFit(v, n)
+      expect(n.calls).toEqual([])
+    }
+  })
+
+  it('is measured, never fitted, while nobody holds the size: an owner that does not give it answers nothing', () => {
+    const none = { ...base, sizedBy: '' }
+    expect(owedFitAsk(none)).toBe('measure')
+    const w = ways()
+    askOwedFit(none, w)
+    expect(w.calls).toEqual(['measure', 'send 120x40'])
+  })
+
+  it('sends nothing for a size not measured (a pane not laid out, no cell known)', () => {
+    const w = { ...ways(), measure: () => ({ cols: 0, rows: 0 }) }
+    const calls: string[] = []
+    askOwedFit({ ...base, sizedBy: '' }, { ...w, send: (c, r) => void calls.push(`send ${c}x${r}`) })
+    expect(calls).toEqual([])
   })
 })

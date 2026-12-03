@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, test, type Api, type Session } from './fixtures'
+import { cell, settledBox } from './terminal-cell'
 
 // The mouse while the program asks for it (round 15): Codex's TUI turns on
 // mouse reporting, and then clicks, drags, the wheel and a right-click are
@@ -50,53 +51,6 @@ open("done.txt", "w").write("done")
 
 const clip = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
 const setClip = (page: Page, text: string) => page.evaluate((t) => navigator.clipboard.writeText(t), text)
-
-/** The middle of a cell of the page's terminal: the screen's box over the session's size. */
-async function cell(page: Page, col: number, row: number) {
-  // The grid is the one the page draws (the host's data-cols and data-rows, xterm's own), read with the box and both read
-  // again after: the session's size from the API can lag a fit the page just made, and a box of one grid with the size of
-  // another misplaces the cell.
-  for (let i = 0; i < 10; i++) {
-    const box = await settledBox(page, '.terminal-host .xterm-screen')
-    const grid = await drawnGrid(page)
-    const again = await page.locator('.terminal-host .xterm-screen').first().boundingBox()
-    const gridAgain = await drawnGrid(page)
-    if (again && sameBox(box, again) && grid.cols === gridAgain.cols && grid.rows === gridAgain.rows && grid.cols > 0 && grid.rows > 0) {
-      return { x: box.x + ((col + 0.5) * box.width) / grid.cols, y: box.y + ((row + 0.5) * box.height) / grid.rows }
-    }
-  }
-  throw new Error('the terminal kept moving while its cell was measured')
-}
-
-/** drawnGrid is the terminal's columns and rows as the page draws them (TerminalView's data-cols and data-rows). */
-async function drawnGrid(page: Page) {
-  const host = page.locator('.terminal-host').first()
-  const [cols, rows] = await Promise.all([host.getAttribute('data-cols'), host.getAttribute('data-rows')])
-  return { cols: Number(cols ?? 0), rows: Number(rows ?? 0) }
-}
-
-type Box = { x: number; y: number; width: number; height: number }
-
-function sameBox(a: Box, b: Box) {
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
-}
-
-/**
- * settledBox is the first match's bounding box once the layout has stopped moving: two reads 150 ms apart that agree,
- * within 10 s. The join page's roster and chat mount a moment after the terminal's transport opens and push the terminal
- * down, so a box measured before that put a Shift+drag above the text and selected nothing (#243).
- */
-async function settledBox(page: Page, selector: string): Promise<Box> {
-  const el = page.locator(selector).first()
-  let last = await el.boundingBox()
-  for (let i = 0; i < 66; i++) {
-    await page.waitForTimeout(150)
-    const next = await el.boundingBox()
-    if (next && last && sameBox(next, last)) return next
-    last = next
-  }
-  throw new Error(`${selector} never settled`)
-}
 
 /**
  * Waits until xterm has taken the program's request for mouse reports (on) or its letting go (off): xterm marks its element

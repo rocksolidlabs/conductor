@@ -31,12 +31,21 @@ type chatLaunch struct {
 	env    []string
 	folder *session.Folder
 	ref    ext.ProcessRef
+	// mcp is Conductor's MCP server exactly as the launch appended it
+	// (agents.MCPFor), none where it appended none: a Codex chat's child
+	// is handed it as it was.
+	mcp []string
 	// What a move back to the terminal starts it again with
 	// (terminalStart): the launch's arguments after the command and the
 	// conversation's (the user's, the model's, yolo's, the hooks', the MCP
 	// server's), the terminal's own environment, and its size at launch
-	// (the session's own size is the one a move starts it at).
+	// (the session's own size is the one a move starts it at). termOwn are
+	// Conductor's own words of a Codex launch (the terminal way's overrides
+	// and its MCP server), which a Codex terminal is taken up again with
+	// (agentproto.CodexTerminalArgv) after its every other source is made
+	// bare.
 	termTail   []string
+	termOwn    []string
 	termEnv    []string
 	cols, rows uint16
 	// gate holds that the agent's probed version qualified for a chat once:
@@ -189,7 +198,9 @@ func (s *Server) chatStartWith(local *session.Local, argvFor func(l *chatLaunch,
 			return nil, nil, fmt.Errorf("%w (its Runtime did not start it)", agentproto.NotStartedFor(name))
 		}
 		if name == agentproto.CodexAppServer {
-			return session.PipesChild(pipes), agentproto.NewCodex(pipes.Stdin(), pipes.Stdout(), agentproto.CodexOptions{Resume: resume, InitWait: initWait}), nil
+			// The resume's answer must name the session's folder, and a
+			// conversation that never asks is taken by a yolo launch alone.
+			return session.PipesChild(pipes), agentproto.NewCodex(pipes.Stdin(), pipes.Stdout(), agentproto.CodexOptions{Resume: resume, Folder: l.folder.Path(), Yolo: l.yolo, InitWait: initWait}), nil
 		}
 		if name == agentproto.ACPv1 {
 			// The terminal's session taken up through the protocol, in the
@@ -212,10 +223,6 @@ func (s *Server) chatStartWith(local *session.Local, argvFor func(l *chatLaunch,
 // with the hooks directory and whether the server's MCP is on, and, for
 // Codex, what its thread is resumed with.
 func chatArgv(l *chatLaunch, conversation, hooks string, mcp bool) ([]string, agentproto.CodexResume, error) {
-	var yoloArgs []string
-	if l.yolo && l.agent.Yolo != nil {
-		yoloArgs = slices.Clone(l.agent.Yolo.Args)
-	}
 	if l.agent.Protocol.Name == agentproto.ACPv1 {
 		// The agent's own start of its ACP server, nothing of the
 		// terminal's: its session is taken up through the protocol.
@@ -225,16 +232,18 @@ func chatArgv(l *chatLaunch, conversation, hooks string, mcp bool) ([]string, ag
 		return argv, agentproto.CodexResume{}, err
 	}
 	if l.agent.Protocol.Name == agentproto.CodexAppServer {
-		// Conductor's MCP server as the terminal's launch gave it (its
-		// configuration overrides, the variables it is handed among them);
-		// none with the server's MCP off.
-		var server []string
-		if mcp {
-			server = agents.MCPFor(l.agent.Adapter, hooks, true)
+		// Every source of the terminal's arguments through the one
+		// validator, the session recipe's among them; Conductor's MCP
+		// server exactly as the terminal's launch appended it, none where
+		// it appended none.
+		var start, resume []string
+		if l.agent.Session != nil {
+			start, resume = l.agent.Session.StartArgs, l.agent.Session.ResumeArgs
 		}
 		return agentproto.CodexArgs(agentproto.CodexLaunch{
 			Command: l.agent.Command, Protocol: l.agent.Protocol.Args, Conversation: conversation,
-			Model: l.model, Yolo: l.yolo, YoloArgs: yoloArgs, LaunchArgs: l.args, MCP: server, Dir: l.folder.Path(),
+			Model: l.model, Yolo: l.yolo, YoloArgs: recipeYolo(l.agent), LaunchArgs: l.args, StartArgs: start, ResumeArgs: resume,
+			MCP: slices.Clone(l.mcp), Dir: l.folder.Path(),
 		})
 	}
 	argv, err := agentproto.ClaudeArgs(agentproto.ClaudeLaunch{

@@ -102,11 +102,23 @@ func (s *Server) moveStarts(ctx context.Context, local *session.Local, to string
 	if words := s.chatRefusal(ctx, l, to == session.WayProtocol); words != "" {
 		return session.MoveStarts{}, words
 	}
-	chat, err := s.chatStart(local)
+	m, err := s.startsOf(local, l)
 	if err != nil {
 		return session.MoveStarts{}, session.CannotMoveWords
 	}
-	id := info.ID
+	return m, ""
+}
+
+// startsOf is what a move of local, launched as l, starts each way with:
+// its chat's child (chatStart), its terminal again on the conversation
+// (terminalStart), the proof that the old process's group is gone, and its
+// driver's words for a start that failed.
+func (s *Server) startsOf(local *session.Local, l *chatLaunch) (session.MoveStarts, error) {
+	chat, err := s.chatStart(local)
+	if err != nil {
+		return session.MoveStarts{}, err
+	}
+	id := local.Info().ID
 	m := session.MoveStarts{
 		Protocol: chat,
 		Terminal: s.terminalStart(l),
@@ -116,7 +128,7 @@ func (s *Server) moveStarts(ctx context.Context, local *session.Local, to string
 	if seam := s.moveSeam; seam != nil {
 		m.AfterOldExit = func() { seam(id) }
 	}
-	return m, ""
+	return m, nil
 }
 
 // chatRefusal is the plan's sentence for why the session launched as l
@@ -145,14 +157,21 @@ func (s *Server) chatRefusal(ctx context.Context, l *chatLaunch, toChat bool) st
 	if err := s.chatArgsCheck(l); err != nil {
 		return chatArgsWords(err)
 	}
-	version := ""
-	if id, ok := s.cachedIdentity(l.agent); ok && id.Identified {
-		version = id.Version
-	} else if id := s.identityNow(ctx)(l.agent); id != nil && id.Identified {
-		version = id.Version
-	}
-	if !agentproto.Qualified(l.agent.Protocol.Name, version) {
+	if !agentproto.Qualified(l.agent.Protocol.Name, s.versionNow(ctx, l.agent)) {
 		return agentproto.StartWords(agentproto.NotQualifiedFor(l.agent.Protocol.Name))
+	}
+	return ""
+}
+
+// versionNow is the version of a's program as the server knows it now: its
+// probe's cached answer, else one probe within ctx (identityNow); "" for
+// none identified.
+func (s *Server) versionNow(ctx context.Context, a catalog.Agent) string {
+	if id, ok := s.cachedIdentity(a); ok && id.Identified {
+		return id.Version
+	}
+	if id := s.identityNow(ctx)(a); id != nil && id.Identified {
+		return id.Version
 	}
 	return ""
 }
@@ -188,7 +207,9 @@ func (s *Server) moves(a catalog.Agent) bool { return agentproto.MovesFor(a.Prot
 // the conversation, and the rest of the launch's arguments, on the same
 // Runtime, in the same folder, with the same environment (the same login
 // binding and agent token), at the session's size (the launch's when it
-// has none).
+// has none). A Codex terminal's whole argv is built by
+// agentproto.CodexTerminalArgv, which states nothing of asking, the
+// sandbox, yolo or trust from any source: its saved settings stand.
 func (s *Server) terminalStart(l *chatLaunch) func(context.Context, string, uint16, uint16) (session.Process, error) {
 	return func(ctx context.Context, conversation string, cols, rows uint16) (session.Process, error) {
 		if conversation == "" {
@@ -198,9 +219,21 @@ func (s *Server) terminalStart(l *chatLaunch) func(context.Context, string, uint
 		if !ok {
 			return nil, errNoPipes
 		}
-		argv := slices.Clone(l.agent.Command)
-		argv = append(argv, catalog.Expand(l.agent.Session.ResumeArgs, conversation)...)
-		argv = append(argv, l.termTail...)
+		var argv []string
+		if l.agent.Protocol.Name == agentproto.CodexAppServer {
+			var err error
+			argv, err = agentproto.CodexTerminalArgv(agentproto.CodexTerminal{
+				Command: l.agent.Command, ResumeArgs: l.agent.Session.ResumeArgs, Conversation: conversation,
+				LaunchArgs: l.args, Model: l.model, Own: l.termOwn,
+			})
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			argv = slices.Clone(l.agent.Command)
+			argv = append(argv, catalog.Expand(l.agent.Session.ResumeArgs, conversation)...)
+			argv = append(argv, l.termTail...)
+		}
 		dirFile, err := l.folder.Dir()
 		if err != nil {
 			return nil, err

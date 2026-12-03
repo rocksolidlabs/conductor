@@ -30,9 +30,10 @@ const props = withDefaults(
     opensChanges?: boolean
     /**
      * The note shown once, the first time a person presses Chat in this browser (design 11): drawn in the chat under the move's
-     * notice, where it covers nothing, until dismissed (`dismissNote`). `site` is the agent's site from its catalog entry.
+     * notice, where it covers nothing, until dismissed (`dismissNote`). `site` is the agent's site from its catalog entry;
+     * `ownServers` says the person's own tool servers load in this chat (useChatTerms), so the note does not say they stay out.
      */
-    note?: { site?: string } | null
+    note?: { site?: string; ownServers?: boolean } | null
     /** The agent's name, for the box's placeholder and Stop's tooltip; `draftKey` the session whose line the app keeps (useBoxDrafts). */
     agentName?: string
     draftKey?: string
@@ -283,11 +284,11 @@ watch(
   >
     <div ref="scroller" class="min-h-0 flex-1 overflow-x-hidden" @scroll.passive="measureAway" :class="tile ? 'overflow-y-hidden px-2.5 py-2 text-xs' : 'overflow-y-auto px-4 py-4'" data-chat-scroll>
       <div class="mx-auto flex flex-col" :class="tile ? 'gap-2' : 'max-w-3xl gap-4'">
-        <ChatNote v-if="note && !noteAfter" :site="note.site" :host="siteHost" @dismiss="emit('dismissNote')" />
+        <ChatNote v-if="note && !noteAfter" :site="note.site" :host="siteHost" :own-servers="note.ownServers" @dismiss="emit('dismissNote')" />
         <template v-for="b in blocks" :key="b.key">
           <template v-if="b.kind === 'notice'">
             <p class="text-center text-xs text-muted" data-chat-notice :data-notice-code="b.entry.code">{{ b.entry.words }}</p>
-            <ChatNote v-if="note && b.key === noteAfter" :site="note.site" :host="siteHost" @dismiss="emit('dismissNote')" />
+            <ChatNote v-if="note && b.key === noteAfter" :site="note.site" :host="siteHost" :own-servers="note.ownServers" @dismiss="emit('dismissNote')" />
           </template>
           <section v-else class="flex flex-col gap-2.5" data-chat-turn :data-turn="b.turn" :data-turn-outcome="b.outcome || undefined">
             <!-- What was written for the turn, then its steps folded into one line until opened ("Working." while the turn runs), then
@@ -353,7 +354,7 @@ watch(
         ref="composer"
         :files="canExpand && conn.fileView.value ? files : undefined"
         :commands="canExpand && conn.commands.value ? conn.commands.value : null"
-        :agent="{ verbatim, running, canStop: controls && (chatWelcome ? !!conn.welcome.value?.interrupt : true), said, name: agentName, draftKey, asked, expand: canExpand, folder: conn.welcome.value?.cwd }"
+        :agent="{ verbatim, running, canStop: controls && (chatWelcome ? !!conn.welcome.value?.interrupt : true), said, name: agentName, draftKey, asked, expand: canExpand, folder: conn.welcome.value?.cwd, noMessage: conn.noMessage.value }"
         data-chat-box
         @send="(text, _to, how) => send(text, how)"
         @stop="stop"

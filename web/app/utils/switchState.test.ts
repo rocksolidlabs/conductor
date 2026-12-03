@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, switchState, type Refusal, type SwitchFacts } from './switchState'
+import { AFTER_FIRST_REPLY, AFTER_NEXT_REPLY, ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING, MOVING_TO_CHAT, MOVING_TO_TERMINAL, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, switchState, type Refusal, type SwitchFacts } from './switchState'
 
 const at = (f: Partial<SwitchFacts>): SwitchFacts => ({
   hasProtocol: true, way: 'terminal', noted: '', why: '', canMove: true, firstReply: true, qualified: true, inTurn: false, moving: false, ...f,
@@ -30,6 +30,12 @@ describe('switchState: which sentence the switch shows', () => {
   })
   it('noted: the way message sentence, else the move words', () => {
     expect(switchState(at({ inTurn: true, noted: 'protocol' }))).toMatchObject({ noted: 'protocol', line: MOVES_TO_CHAT })
+    // A move to Chat noted while no turn shows waits for the next reply; before the first reply, for that one.
+    expect(AFTER_NEXT_REPLY).toBe("Moves to Chat after the agent's next reply.")
+    expect(switchState(at({ noted: 'protocol' }))).toMatchObject({ noted: 'protocol', line: AFTER_NEXT_REPLY })
+    expect(switchState(at({ noted: 'protocol', firstReply: false })).line).toBe(AFTER_FIRST_REPLY)
+    expect(switchState(at({ noted: 'protocol', why: AFTER_NEXT_REPLY, inTurn: true })).line).toBe(AFTER_NEXT_REPLY)
+    expect(switchState(at({ way: 'protocol', noted: 'terminal' })).line).toBe(MOVES_TO_TERMINAL)
     expect(switchState(at({ way: 'protocol', noted: 'terminal', why: 'Background work is still running.' })).line).toBe('Background work is still running.')
   })
   it('refused: the route words, over the rest', () => {
@@ -38,8 +44,21 @@ describe('switchState: which sentence the switch shows', () => {
   it('back the way it came: the start failure sentence', () => {
     expect(switchState(at({ why: 'Claude Code did not start a chat.' })).line).toBe('Claude Code did not start a chat.')
   })
-  it('moving: nothing pressable, its sentence', () => {
-    expect(switchState(at({ moving: true }))).toMatchObject({ pressable: false, line: MOVING })
+  it('moving: nothing pressable, and the line says where the session goes, never that something was refused', () => {
+    expect(MOVING_TO_CHAT).toBe('Moving to Chat\u2026')
+    expect(MOVING_TO_TERMINAL).toBe('Moving to the terminal\u2026')
+    // The direction the move began with, whichever way the session runs meanwhile.
+    expect(switchState(at({ moving: true, movingTo: 'protocol' }))).toMatchObject({ pressable: false, line: MOVING_TO_CHAT })
+    expect(switchState(at({ moving: true, way: 'protocol', movingTo: 'protocol' })).line).toBe(MOVING_TO_CHAT)
+    expect(switchState(at({ way: 'protocol', moving: true, movingTo: 'terminal' }))).toMatchObject({ pressable: false, line: MOVING_TO_TERMINAL })
+    expect(switchState(at({ moving: true, movingTo: 'terminal' })).line).toBe(MOVING_TO_TERMINAL)
+    // None told (a window welcomed during the move): no direction said.
+    expect(MOVING).toBe('Moving\u2026')
+    expect(switchState(at({ moving: true })).line).toBe(MOVING)
+    expect(switchState(at({ way: 'protocol', moving: true, movingTo: '' })).line).toBe(MOVING)
+    // Over a refusal the page holds, and over a noted move's sentence.
+    expect(switchState(at({ moving: true, movingTo: 'protocol', refused: 'The session is moving; try again in a moment.' })).line).toBe(MOVING_TO_CHAT)
+    expect(switchState(at({ moving: true, movingTo: 'protocol', why: MOVES_TO_CHAT })).line).toBe(MOVING_TO_CHAT)
   })
   it("a link's viewer: a label of the way, no action, no line", () => {
     expect(switchState(at({ canMove: false, way: 'protocol', noted: 'terminal' }))).toMatchObject({ shown: true, selected: 'protocol', pressable: false, line: '', noted: '' })
@@ -83,6 +102,13 @@ describe('switchState: which sentence the switch shows', () => {
   it('at rest after a turn, to Chat: pressable, and the line says what the move ends', () => {
     expect(switchState(at({}))).toMatchObject({ pressable: true, line: ENDS_TERMINAL_WORK })
     expect(switchState(at({ way: 'protocol' }))).toMatchObject({ pressable: true, line: '' })
+  })
+  it('a chat at rest: what a move to the terminal ends is the Terminal side\'s tooltip alone, never a line; none during a turn', () => {
+    expect(ENDS_CHAT_WORK).toBe('Moving to the terminal stops what the agent left running in Chat.')
+    expect(switchState(at({ way: 'protocol' }))).toMatchObject({ line: '', restTip: ENDS_CHAT_WORK })
+    expect(switchState(at({ way: 'protocol', inTurn: true })).restTip).toBe('')
+    expect(switchState(at({ way: 'protocol', moving: true })).restTip).toBe('')
+    expect(switchState(at({}))).toMatchObject({ line: ENDS_TERMINAL_WORK, restTip: '' })
   })
 })
 

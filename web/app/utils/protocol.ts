@@ -610,16 +610,27 @@ export interface Welcome {
   interrupt?: boolean
   /** The way a move pressed during a turn goes to at its end (see Moving between ways); absent while none is noted, and from an older owner. */
   noted?: SessionWay
+  /** A move between ways is under way as the connection is welcomed (the `way` message's `moving`); absent otherwise, and from an older owner. */
+  moving?: boolean
   /** The owner takes this connection's `permission_answer`: a chat's welcome to the operator's own connection alone, so only it is drawn a request's buttons. */
   permissionAnswer?: boolean
   /** The owner sends this connection's `submit` with `expand` for the agent to expand (I19): the operator's own chat connection alone, on a chat whose agent has an as-written mark. After a move, the `way` message says it again. */
   expand?: boolean
+  /**
+   * This connection's lines cannot reach this chat (a Codex chat takes the operator's own chat connection's alone): its box is not
+   * drawn, OPERATOR_ONLY_LINE in its place. Only with `way: "protocol"`, never with `expand`; absent means it may write, as from an
+   * older owner. After a move, the `way` message says it again.
+   */
+  noMessage?: boolean
   /**
    * What the SCROLLBACK frames before `ready` hold, to a hello that asked for a `state` alone (see The replay): absent to one that
    * did not and from an older owner, read as `raw` (replayOf).
    */
   replay?: Replay
 }
+
+/** Where a connection's lines cannot reach a chat (the welcome's and the `way` message's `noMessage`), in place of its box. */
+export const OPERATOR_ONLY_LINE = "Only the person who runs this server, signed in to it directly, can message a Codex chat."
 
 export type ControlMessage =
   | Welcome
@@ -2205,6 +2216,10 @@ export interface WayMessage {
   why?: string
   /** The welcome's `expand`, said again to the operator's own chat connection alone while the session is a chat (I19). */
   expand?: boolean
+  /** The welcome's `noMessage`, said again to each connection whose lines cannot reach the chat: only on a `protocol` way, never with `expand`. */
+  noMessage?: boolean
+  /** A move between ways is under way, whatever began it: sent as it begins and on every way message until its end. Never with `noted`. */
+  moving?: boolean
 }
 
 /** The way message's bounds, in bytes (proto.MaxWayProtocol, proto.MaxWayWhy); the move's body (the route's). */
@@ -2217,7 +2232,7 @@ export const ERR_MOVING = 'moving'
 export const ERR_MOVE_REFUSED = 'move_refused'
 
 /** Whether m is a way message within its bounds: what a client acts on. */
-export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; noted?: unknown; why?: unknown; expand?: unknown }): m is WayMessage {
+export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; noted?: unknown; why?: unknown; expand?: unknown; noMessage?: unknown; moving?: unknown }): m is WayMessage {
   const ways = ['terminal', 'protocol']
   const bytes = (v: unknown) => new TextEncoder().encode(String(v)).length
   return (
@@ -2226,7 +2241,13 @@ export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; no
     (m.noted === undefined || ways.includes(m.noted as string)) &&
     (m.protocol === undefined || (typeof m.protocol === 'string' && bytes(m.protocol) <= MAX_WAY_PROTOCOL)) &&
     (m.why === undefined || (typeof m.why === 'string' && bytes(m.why) <= MAX_WAY_WHY)) &&
-    (m.expand === undefined || typeof m.expand === 'boolean')
+    (m.expand === undefined || typeof m.expand === 'boolean') &&
+    // A connection that cannot write is told so on a chat alone, and is never one whose line may be expanded.
+    (m.noMessage === undefined || typeof m.noMessage === 'boolean') &&
+    !(m.noMessage === true && (m.way !== 'protocol' || m.expand === true)) &&
+    // A move under way is never one noted.
+    (m.moving === undefined || typeof m.moving === 'boolean') &&
+    !(m.moving === true && m.noted !== undefined)
   )
 }
 
@@ -2277,6 +2298,21 @@ export interface TranscriptEntry {
   cwd?: string
   choices?: string[]
   why?: string
+  /**
+   * A permission request's sort: absent for a request about a call; `server` for one the agent's program passes on from a tool server,
+   * which names no call (`call` empty): `server` is that server's name as the program registered it (at most MAX_REQUEST_SERVER bytes)
+   * and `message` its message (at most MAX_REQUEST_MESSAGE), both as its input holds them; its `tool` and its input's `arguments` are the
+   * server's claims. `offersSession` says the request offers an answer for the rest of the agent's child's session (`choices` then hold
+   * `allow_session`); its state is `allowedSession` once that answer was written. `denyStopsTurn` says a deny of it also stops the
+   * agent's turn (its Deny reads "Deny and stop turn"); `denyNoMessage` that a deny reaches the agent with no message, so the card asks
+   * for none. Each absent: a deny that goes on, carrying its message, as before.
+   */
+  permissionKind?: 'server'
+  server?: string
+  message?: string
+  offersSession?: boolean
+  denyStopsTurn?: boolean
+  denyNoMessage?: boolean
   /** A turn. */
   phase?: 'start' | 'end'
   outcome?: string
@@ -2411,8 +2447,8 @@ export function partBytes(data: string): Uint8Array {
 // entry and the session's question (kind `permission`, source `protocol`), answered by the operator alone with `permission_answer`,
 // bound to the request by its call and its input's digest. Every other answer path is refused `permission`.
 
-/** The choices of a permission answer: no "always" in the first cut. */
-export type PermissionChoice = 'allow_once' | 'deny'
+/** The choices of a permission answer: no "always". `allow_session` only for a request whose entry says `offersSession`. */
+export type PermissionChoice = 'allow_once' | 'allow_session' | 'deny'
 
 /**
  * The operator's answer to an open permission request (client -> owner): `question` the entry's question id, `call` and `sha256`
@@ -2435,6 +2471,9 @@ export const MAX_PERMISSION_QUESTION = 32
 export const MAX_PERMISSION_CALL = 128
 export const PERMISSION_SHA256_LEN = 64
 export const MAX_PERMISSION_MESSAGE = 500
+/** A request a tool server passes on: its server's name and its message, in bytes (session.MaxRequestServer, MaxRequestMessage). */
+export const MAX_REQUEST_SERVER = 128
+export const MAX_REQUEST_MESSAGE = 2000
 
 /** The permission request's error codes: an answer that no longer matches its request; an answer from anyone but the operator. */
 export const ERR_STALE_REQUEST = 'stale_request'
@@ -2448,7 +2487,7 @@ export function permissionAnswerValid(a: Omit<PermissionAnswer, 't' | 'reqId'>):
     typeof a.question === 'string' && n(a.question) >= 1 && n(a.question) <= MAX_PERMISSION_QUESTION &&
     typeof a.call === 'string' && n(a.call) <= MAX_PERMISSION_CALL &&
     typeof a.sha256 === 'string' && a.sha256.length === PERMISSION_SHA256_LEN && /^[0-9a-f]+$/.test(a.sha256) &&
-    (a.choice === 'allow_once' || a.choice === 'deny') &&
+    (a.choice === 'allow_once' || a.choice === 'allow_session' || a.choice === 'deny') &&
     (a.message === undefined || (typeof a.message === 'string' && n(a.message) <= MAX_PERMISSION_MESSAGE))
   )
 }

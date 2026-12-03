@@ -141,6 +141,20 @@
 # holds no text. .line and .mouse are appended a record a line, the last
 # whole one what is now; .spin is written whole (a new file renamed over
 # it): a reader never sees one half written.
+# Launched with -c tui.terminal_title=["activity","run-state","thread-id"]
+# (Conductor's launch of a Codex whose chat was qualified), every title ends
+# with " | " and the shown thread's id cut to 29 characters and "...", as
+# Codex 0.172.0 writes it; the shown thread is the session's own until a
+# line `stub clear` begins another (a thread id above the session's, whose
+# turns are reported with its id, as after Codex's /clear), and `stub back`
+# shows the session's own again; `stub title <text>` writes the title
+# <text> as another program in the terminal would. `stub start` is a
+# conversation's start as Codex 0.172.0 writes it (its tool servers
+# starting): the title "Starting" and the status working, then, once the
+# spec writes $HOME/.stub-sessions/<id>.start (a gate, waited for at most
+# 120 s), the title "Ready" and the status idle. `stub esc` is a turn begun
+# and interrupted: the title Working and the status working, then, once
+# <id>.esc is written, "Ready" and idle. Neither reports a turn's end.
 # Launched with -c tui.terminal_title=["activity","run-state"] (Conductor's
 # Codex launch), the stub writes its window title as Codex 0.161 does
 # (ESC ] 0 ; title BEL, seen on 2026-10-14): "Ready" at rest, a braille
@@ -454,7 +468,7 @@ mcp_next=
 # title and the notifications Codex is launched with; --stub-paste-off, a
 # test's own, has the sign-in screen leave bracketed paste off. Anything
 # else is taken and ignored, as a flag of the real agent would be.
-session_id= resume_id= trusted= yolo= titles= still=${STUB_TITLE_STILL:-} async_bell= paste_off=
+session_id= resume_id= trusted= yolo= titles= thread_part= still=${STUB_TITLE_STILL:-} async_bell= paste_off=
 [[ $still == 1 ]] || still=
 args=("$@")
 i=0
@@ -482,6 +496,7 @@ while ((i < ${#args[@]})); do
 		case ${args[i + 1]:-} in
 		projects=*) trusted=1 ;;
 		'tui.terminal_title=["activity","run-state"]') titles=1 ;;
+		'tui.terminal_title=["activity","run-state","thread-id"]') titles=1 thread_part=1 ;;
 		tui.animations=false) still=1 ;;
 		tui.notifications=*'"async-question"'*) async_bell=1 ;;
 		esac
@@ -513,6 +528,17 @@ id=${resume_id:-${session_id:-$(newid)}}
 # A thread id above the session's for Codex's title thread (lowest wins).
 title_id="ffffffff-${id:9}"
 [[ $title_id =~ $id_re ]] || title_id=ffffffff-ffff-ffff-ffff-ffffffffffff
+# shown is the thread the terminal shows (`stub clear`, `stub back`), and
+# title_tail what its titles end with: its id's part with thread_part.
+shown= title_tail=
+show() {
+	shown=$1
+	title_tail=
+	if [[ -n $thread_part ]]; then
+		title_tail=" | ${shown:0:29}..."
+	fi
+}
+show "$id"
 
 transcripts=${HOME:-/tmp}/.stub-sessions
 mkdir -p "$transcripts"
@@ -852,12 +878,12 @@ title_loop() {
 		IFS= read -r st <"$transcripts/$id.title" || true
 		[[ $st == "$2" ]] || return 0
 		if [[ $1 == working ]]; then
-			printf '\e]0;%s Working\a' "${frames[i % 10]}"
+			printf '\e]0;%s Working%s\a' "${frames[i % 10]}" "$title_tail"
 		elif ((i % 10 == 0)); then
 			if ((i % 20 == 0)); then
-				printf '\e]0;[ ! ] Action Required\a'
+				printf '\e]0;[ ! ] Action Required%s\a' "$title_tail"
 			else
-				printf '\e]0;[ . ] Action Required\a'
+				printf '\e]0;[ . ] Action Required%s\a' "$title_tail"
 			fi
 		fi
 		i=$((i + 1))
@@ -889,7 +915,7 @@ title_working() {
 	[[ -n $titles ]] || return 0
 	title_stop
 	if [[ -n $still ]]; then
-		printf '\e]0;Working\a'
+		printf '\e]0;Working%s\a' "$title_tail"
 		return 0
 	fi
 	title_start working
@@ -901,7 +927,7 @@ title_action() {
 	[[ -n $titles ]] || return 0
 	title_stop
 	if [[ -n $still ]]; then
-		printf '\e]0;[ ! ] Action Required\a'
+		printf '\e]0;[ ! ] Action Required%s\a' "$title_tail"
 		return 0
 	fi
 	title_start action
@@ -912,7 +938,7 @@ title_ready() {
 	status_set "${1:-idle}"
 	[[ -n $titles ]] || return 0
 	title_stop
-	printf '\e]0;Ready\a'
+	printf '\e]0;Ready%s\a' "$title_tail"
 }
 
 # The program status, as Codex writes it (OSC 7501, ST-terminated, #197):
@@ -1021,7 +1047,7 @@ report_done() {
 		if [[ ${STUB_CODEX_TITLE:-} == 1 ]]; then
 			codex_notify "$title_id" "Fix the todo app" "Generate a concise, single-line task title for the following conversation: $2"
 		fi
-		codex_notify "$id" "$1" "$2"
+		codex_notify "$shown" "$1" "$2"
 		;;
 	*) report --state done --message "$1" ;;
 	esac
@@ -2317,6 +2343,39 @@ handle_line() {
 		title_working
 		spin "${BASH_REMATCH[1]}"
 		title_ready
+	elif [[ $line == 'stub clear' || $line == 'stub back' ]]; then
+		# Another conversation begun in the terminal (Codex's /clear), or
+		# the session's own shown again.
+		if [[ $line == 'stub clear' ]]; then
+			show "$title_id"
+		else
+			show "$id"
+		fi
+		printf '%s\n' "$line" >>"$transcript"
+		title_ready
+	elif [[ $line == 'stub start' || $line == 'stub esc' ]]; then
+		# A conversation's start, or a turn interrupted: working until the
+		# spec's gate, then at rest, and no report of a turn's end.
+		local gate=$transcripts/$id.${line#stub } k
+		printf '%s\n' "$line" >>"$transcript"
+		rm -f "$gate"
+		if [[ $line == 'stub start' ]]; then
+			status_set working
+			if [[ -n $titles ]]; then
+				title_stop
+				printf '\e]0;Starting%s\a' "$title_tail"
+			fi
+		else
+			title_working
+		fi
+		for ((k = 0; k < 1200; k++)); do
+			[[ -e $gate ]] && break
+			sleep 0.1
+		done
+		title_ready
+	elif [[ $line =~ ^stub\ title\ ([A-Za-z0-9\ ._-]{1,80})$ ]]; then
+		# Another program's window title.
+		printf '\e]0;%s\a' "${BASH_REMATCH[1]}"
 	elif [[ $line =~ ^stub\ status\ (0\.164|0\.163|none)$ ]]; then
 		# The program status's shape for this session (status_set).
 		put "$transcripts/$id.status" "${BASH_REMATCH[1]}"$'\n'

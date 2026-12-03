@@ -23,10 +23,28 @@ export interface SessionConnection {
   readonly noted: Ref<SessionWay | ''>
   readonly why: Ref<string>
   /**
+   * A move between ways is under way, whatever began it (a press in any window, a move noted until it could be made, a chat going
+   * back by itself): the welcome's `moving`, then each `way` message's. The window sends the session no size and no keys meanwhile.
+   */
+  readonly moving: Ref<boolean>
+  /**
+   * The way the move under way goes to, '' while none is: the other way than the session ran when this window was told the move had
+   * begun (its way message), kept until a message says the move is over, across a connection made again meanwhile. The server's
+   * messages say the way the session runs, which a move changes before its end; the direction is the one it began with. A window
+   * welcomed while a move runs, told no direction before, is told none: '' until the move's end.
+   */
+  readonly movingTo: Ref<SessionWay | ''>
+  /**
    * Whether this connection may send a line for the agent to expand (I19, UX3 R10): the welcome's `expand`, then each `way`
    * message's (one without it withdraws it). The server's word alone: false at every new connection until its welcome says so.
    */
   readonly expand: Ref<boolean>
+  /**
+   * This connection's lines cannot reach the chat (a Codex chat's, from any connection but the operator's own chat connection): the
+   * welcome's `noMessage` on a chat, then each `way` message's. The server's word alone: false at every new connection until its
+   * welcome says so.
+   */
+  readonly noMessage: Ref<boolean>
   /**
    * The agent's own commands as the owner sent them to this connection (UX3 R11: the TRANSCRIPT message `commands`, the operator's
    * own chat connection alone): the whole list, a higher `rev` replacing it, an empty one meaning none. Null until one comes, and
@@ -56,7 +74,13 @@ export interface SessionConnection {
   nvimInput(id: string, keys: string, seq?: number): void
   nvimSwap(id: string, choice: NvimSwapChoice): void
   nvimClose(id: string, discard?: boolean): void
-  /** Keys to the terminal; false when not open. */
+  /**
+   * Whether the session takes a size or keys from this window now (`takesTerminal`): the connection open, the session in its terminal
+   * and no move under way (the welcome's and each `way` message's `moving`: "a window sends the session no size and no keys
+   * meanwhile"). Every size and every key a view sends goes through it, in sendInput and resize.
+   */
+  takesTerminal(): boolean
+  /** Keys to the terminal; false when not sent (not open, a chat, a move under way: takesTerminal). */
   sendInput(data: Uint8Array): boolean
   submit(text: string): boolean
   /** A message with the owner's word on it (a chat's: `submit_ok` once the agent took it, or the owner's refusal in its words). */
@@ -66,13 +90,16 @@ export interface SessionConnection {
   chatSend(send: ChatSend): boolean
   /** The lane of a decision link's connection, null otherwise. */
   lane(): LaneWire | null
-  resize(cols: number, rows: number, take?: boolean): void
+  /** The size this window gives the session, `take` to take it (Fit to my window); false when not sent (takesTerminal). */
+  resize(cols: number, rows: number, take?: boolean): boolean
   ping(): void
   transcriptGet(req: TranscriptRequest): Promise<TranscriptReply>
   interrupt(): Promise<boolean>
   /** The operator's answer to a chat's permission request (the welcome's `permissionAnswer` says this connection may). */
   permissionAnswer(a: Omit<PermissionAnswer, 't' | 'reqId'>): Promise<boolean>
 }
+
+const otherWay = (w: SessionWay): SessionWay => (w === 'terminal' ? 'protocol' : 'terminal')
 
 /** The connection of one session's view: what TerminalView holds, split from its terminal. */
 export function useSessionConnection(createTransport: () => TerminalTransport): SessionConnection {
@@ -83,7 +110,12 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
   const way = ref<SessionWay>('terminal')
   const noted = ref<SessionWay | ''>('')
   const why = ref('')
+  const moving = ref(false)
+  const movingTo = ref<SessionWay | ''>('')
+  // A move this connection was welcomed into, told no direction: its way messages until the move's end say none either.
+  let movingUntold = false
   const expand = ref(false)
+  const noMessage = ref(false)
   const commands = shallowRef<{ rev: number; list: AgentCommand[]; more: boolean } | null>(null)
   const transcript = new Transcript()
   const transcriptVersion = ref(0)
@@ -105,7 +137,13 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       way.value = msg.way === 'protocol' ? 'protocol' : 'terminal'
       noted.value = msg.noted === 'terminal' || msg.noted === 'protocol' ? msg.noted : ''
       why.value = ''
+      moving.value = msg.moving === true && noted.value === ''
+      // A connection made again keeps the direction it was told; one welcomed into a move is told none.
+      movingUntold = moving.value && !movingTo.value
+      if (!moving.value) movingTo.value = ''
       expand.value = msg.expand === true
+      // Only a chat's welcome says it, and never beside expand.
+      noMessage.value = msg.way === 'protocol' && msg.noMessage === true && msg.expand !== true
       commands.value = null
       transcript.welcome(msg)
       transcriptVersion.value = transcript.version
@@ -115,7 +153,11 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       way.value = msg.way
       noted.value = msg.noted ?? ''
       why.value = msg.why ?? ''
+      moving.value = msg.moving === true
+      if (!moving.value) movingUntold = false
+      movingTo.value = moving.value ? movingTo.value || (movingUntold ? '' : otherWay(msg.way)) : ''
       expand.value = msg.expand === true
+      noMessage.value = msg.noMessage === true
       // The owner sends no entry while the session runs in its terminal: what it added meanwhile (the move's notice) is read back as
       // it comes back to the chat on this connection.
       if (msg.way === 'terminal') {
@@ -148,6 +190,8 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
     role.value = ''
     welcome.value = undefined
     expand.value = false
+    noMessage.value = false
+    moving.value = false
     commands.value = null
     t.onOutput((data, replay) => {
       if (transport.value !== t) return
@@ -174,6 +218,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
   }
 
   const open = () => transport.value?.state.value === 'open'
+  const takesTerminal = () => open() && way.value === 'terminal' && !moving.value
   const notConnected = () => Promise.reject(new Error('not connected'))
   return {
     transport,
@@ -183,13 +228,17 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
     way,
     noted,
     why,
+    moving,
+    movingTo,
     expand,
+    noMessage,
     commands,
     transcript,
     transcriptVersion,
     connect,
     disconnect,
     open,
+    takesTerminal,
     onOutput: (cb) => listen(outputs, cb),
     onControl: (cb) => listen(controls, cb),
     onTranscript: (cb) => listen(transcripts, cb),
@@ -201,7 +250,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
     nvimSwap: (id, choice) => transport.value?.nvimSwap(id, choice),
     nvimClose: (id, discard) => transport.value?.nvimClose(id, discard),
     sendInput(data) {
-      if (!open()) return false
+      if (!takesTerminal()) return false
       transport.value!.sendInput(data)
       return true
     },
@@ -222,7 +271,11 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       return true
     },
     lane: () => (transport.value?.decisions ? transport.value : null),
-    resize: (cols, rows, take) => transport.value?.resize(cols, rows, take),
+    resize(cols, rows, take) {
+      if (!takesTerminal()) return false
+      transport.value!.resize(cols, rows, take)
+      return true
+    },
     ping: () => transport.value?.ping(),
     transcriptGet: (req) => transport.value?.transcriptGet(req) ?? Promise.reject(new ReplyError('not_connected', 'not connected')),
     interrupt: () => transport.value?.interrupt() ?? Promise.reject(new ReplyError('not_connected', 'not connected')),

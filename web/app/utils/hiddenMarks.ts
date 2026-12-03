@@ -1,19 +1,51 @@
+import table from './shownAsTyped.json'
+
 // The characters a person cannot see (docs/plans/chat-or-terminal.md, design 11): what the task file's quoting judges draws nothing
-// (internal/quoted). A character that is not graphic (a control, a format character such as a bidirectional one or a zero-width
-// space, a line or paragraph separator, a private-use or an unassigned one), a default-ignorable one, or a variation selector. The
-// run page's origin line (runOrigin.ts) and a chat's permission question draw each as a mark of its own, never applied.
+// (internal/quoted). Every character the table of the characters shown as typed (shownAsTyped.json) does not hold: a control, a format
+// character such as a bidirectional one or a zero-width space, a line or paragraph separator, a private-use, a surrogate or an
+// unassigned one, a default-ignorable one, a variation selector, or a no-break space (an engine's copy turns it into a space). The table is written from the Go toolchain's Unicode tables and
+// read by the session too (internal/session shownAsTyped), never from this engine's own classes, so that a character one side knows
+// and the other does not is a mark on both. The run page's origin line (runOrigin.ts) and a chat's permission question draw each as a
+// mark of its own, never applied.
 
-/** The set, as a pattern's source: one character of it. */
-export const HIDDEN_SOURCE = String.raw`[^\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}]|[\p{Default_Ignorable_Code_Point}\p{Variation_Selector}]`
+// The table is read at its first use, never as the module loads: this module is in the chunk every page starts with (the shell's
+// Open a server among them, which uses none of it).
+let shown: Uint32Array | undefined
 
-// The patterns are built at their first use, never as the module loads: this module is in the chunk every page starts with (the
-// shell's Open a server among them, which uses neither), and a pattern of Unicode properties is not cheap to build.
-let hidden: RegExp | undefined
-let one: RegExp | undefined
+/** The table's ranges, first and last of each in order: its string holds, for each, the gap after the last one's end and its length less one, in base 36. */
+function ranges(): Uint32Array {
+  if (shown) return shown
+  const nums = table.ranges.split(',').map((n) => parseInt(n, 36))
+  const out = new Uint32Array(nums.length)
+  let next = 0
+  for (let i = 0; i < nums.length; i += 2) {
+    out[i] = next + nums[i]!
+    out[i + 1] = out[i]! + nums[i + 1]!
+    next = out[i + 1]! + 1
+  }
+  return (shown = out)
+}
 
-/** The set as a global pattern, for a replace over a whole string (a replace starts it afresh: no call is left at another's place). */
-export function hiddenPattern(): RegExp {
-  return (hidden ??= new RegExp(HIDDEN_SOURCE, 'gu'))
+/** Whether the code point is one the table holds as shown as typed. */
+function shownAsTyped(code: number): boolean {
+  if (code >= 0x20 && code <= 0x7e) return true
+  const r = ranges()
+  let lo = 0
+  let hi = r.length / 2 - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (code < r[2 * mid]!) hi = mid - 1
+    else if (code > r[2 * mid + 1]!) lo = mid + 1
+    else return true
+  }
+  return false
+}
+
+/** s with every character a person cannot see replaced by `by` (a line feed too). */
+export function replaceHidden(s: string, by: string): string {
+  let out = ''
+  for (const c of s) out += shownAsTyped(c.codePointAt(0)!) ? c : by
+  return out
 }
 
 /** A piece of text as a question draws it: words as typed, a hidden character's mark, or a line break (a line feed). */
@@ -21,7 +53,7 @@ export type MarkedPiece = { text: string } | { mark: string; code: number } | { 
 
 /** Whether the character c (one code point) is one a person cannot see. A line feed is one: a question draws it as a line break. */
 export function isHidden(c: string): boolean {
-  return (one ??= new RegExp(`^(?:${HIDDEN_SOURCE})$`, 'u')).test(c)
+  return [...c].length !== 1 || !shownAsTyped(c.codePointAt(0)!)
 }
 
 /** The mark a hidden character is drawn as: a carriage return as `\r`, a tab as `\t`, any other as its `\u` escape. */

@@ -841,6 +841,7 @@ func lineRefused(err error) bool {
 		session.ErrTooManyQueued,    // a chat's queue is full
 		session.ErrTextTooLong,      // past MaxSubmitText (the route bounds it below)
 		session.ErrNoExpand,         // a terminal's expand (never asked by the bar)
+		session.ErrOperatorOnly,     // a chat that takes the operator's own lines alone
 		session.ErrReadOnly,         // a view role's line (never the bar's)
 		session.ErrRevoked,          // its sender's link gone (never the bar's)
 		session.ErrExpired,          // likewise

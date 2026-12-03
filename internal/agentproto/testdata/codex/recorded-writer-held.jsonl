@@ -1,0 +1,2 @@
+{"id":1,"result":{"userAgent":"conductor/0.172.0 (linux; x86_64) unknown (conductor; 1.0.0)","codexHome":"/codex-home","platformFamily":"unix","platformOs":"linux"}}
+{"error":{"code":-32600,"message":"thread 019a0000-0000-7000-8000-000000000001 already has an active writer"},"id":2}

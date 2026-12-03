@@ -1,0 +1,134 @@
+[
+ {
+  "in": "",
+  "whole": "",
+  "hidden": "",
+  "line": ""
+ },
+ {
+  "in": "Plain words, no marks",
+  "whole": "Plain words, no marks",
+  "hidden": "Plain words, no marks",
+  "line": "Plain words, no marks"
+ },
+ {
+  "in": "Shelf\tlabel amber 4417\nShelf\tlabel birch 9921",
+  "whole": "Shelf\\tlabel amber 4417\nShelf\\tlabel birch 9921",
+  "hidden": "Shelf\\tlabel amber 4417\nShelf\\tlabel birch 9921",
+  "line": "Shelf\\tlabel amber 4417\u23ce Shelf\\tlabel birch 9921"
+ },
+ {
+  "in": "\nA line break at each end\n",
+  "whole": "\nA line break at each end\n",
+  "hidden": "\nA line break at each end\n",
+  "line": "\u23ce A line break at each end\u23ce "
+ },
+ {
+  "in": "\n\n",
+  "whole": "\n\n",
+  "hidden": "\n\n",
+  "line": "\u23ce \u23ce "
+ },
+ {
+  "in": "A trailing space ",
+  "whole": "A trailing space\u00b7",
+  "hidden": "A trailing space ",
+  "line": "A trailing space "
+ },
+ {
+  "in": "Two lines   \nnext  ",
+  "whole": "Two lines\u00b7\u00b7\u00b7\nnext\u00b7\u00b7",
+  "hidden": "Two lines   \nnext  ",
+  "line": "Two lines   \u23ce next  "
+ },
+ {
+  "in": "   ",
+  "whole": "\u00b7\u00b7\u00b7",
+  "hidden": "   ",
+  "line": "   "
+ },
+ {
+  "in": "a\u200b  ",
+  "whole": "a\\u200B\u00b7\u00b7",
+  "hidden": "a\\u200B  ",
+  "line": "a\\u200B  "
+ },
+ {
+  "in": "cr\r\nlf",
+  "whole": "cr\\r\nlf",
+  "hidden": "cr\\r\nlf",
+  "line": "cr\\r\u23ce lf"
+ },
+ {
+  "in": "bell\u0007 del\u007f nel\u0085 nul\u0000",
+  "whole": "bell\\u0007 del\\u007F nel\\u0085 nul\\u0000",
+  "hidden": "bell\\u0007 del\\u007F nel\\u0085 nul\\u0000",
+  "line": "bell\\u0007 del\\u007F nel\\u0085 nul\\u0000"
+ },
+ {
+  "in": "soft\u00adhyphen zero\u200bwidth bom\ufeff",
+  "whole": "soft\\u00ADhyphen zero\\u200Bwidth bom\\uFEFF",
+  "hidden": "soft\\u00ADhyphen zero\\u200Bwidth bom\\uFEFF",
+  "line": "soft\\u00ADhyphen zero\\u200Bwidth bom\\uFEFF"
+ },
+ {
+  "in": "bidi \u202eoverride\u202c \u2066isolate\u2069",
+  "whole": "bidi \\u202Eoverride\\u202C \\u2066isolate\\u2069",
+  "hidden": "bidi \\u202Eoverride\\u202C \\u2066isolate\\u2069",
+  "line": "bidi \\u202Eoverride\\u202C \\u2066isolate\\u2069"
+ },
+ {
+  "in": "line\u2028sep para\u2029sep",
+  "whole": "line\\u2028sep para\\u2029sep",
+  "hidden": "line\\u2028sep para\\u2029sep",
+  "line": "line\\u2028sep para\\u2029sep"
+ },
+ {
+  "in": "private \ue000 use and unassigned \u0378",
+  "whole": "private \\uE000 use and unassigned \\u0378",
+  "hidden": "private \\uE000 use and unassigned \\u0378",
+  "line": "private \\uE000 use and unassigned \\u0378"
+ },
+ {
+  "in": "joiner\u034f fillers\u3164 \u115f",
+  "whole": "joiner\\u034F fillers\\u3164 \\u115F",
+  "hidden": "joiner\\u034F fillers\\u3164 \\u115F",
+  "line": "joiner\\u034F fillers\\u3164 \\u115F"
+ },
+ {
+  "in": "vs\ufe0f smile \ud83d\ude00 vs-sup\udb40\udd00 tag\udb40\udc01",
+  "whole": "vs\\uFE0F smile \ud83d\ude00 vs-sup\\u{E0100} tag\\u{E0001}",
+  "hidden": "vs\\uFE0F smile \ud83d\ude00 vs-sup\\u{E0100} tag\\u{E0001}",
+  "line": "vs\\uFE0F smile \ud83d\ude00 vs-sup\\u{E0100} tag\\u{E0001}"
+ },
+ {
+  "in": "nbsp\u00a0 ideographic\u3000 space",
+  "whole": "nbsp\\u00A0 ideographic\u3000 space",
+  "hidden": "nbsp\\u00A0 ideographic\u3000 space",
+  "line": "nbsp\\u00A0 ideographic\u3000 space"
+ },
+ {
+  "in": "astral \ud835\udc00 letter, cafe\u0301 combined",
+  "whole": "astral \ud835\udc00 letter, cafe\u0301 combined",
+  "hidden": "astral \ud835\udc00 letter, cafe\u0301 combined",
+  "line": "astral \ud835\udc00 letter, cafe\u0301 combined"
+ },
+ {
+  "in": "{\"k\":\"v\\tw\"}",
+  "whole": "{\"k\":\"v\\tw\"}",
+  "hidden": "{\"k\":\"v\\tw\"}",
+  "line": "{\"k\":\"v\\tw\"}"
+ },
+ {
+  "in": "@@ -1 +1,2 @@\n context\n+added line  \n-removed\t\n",
+  "whole": "@@ -1 +1,2 @@\n context\n+added line\u00b7\u00b7\n-removed\\t\n",
+  "hidden": "@@ -1 +1,2 @@\n context\n+added line  \n-removed\\t\n",
+  "line": "@@ -1 +1,2 @@\u23ce  context\u23ce +added line  \u23ce -removed\\t\u23ce "
+ },
+ {
+  "in": "Shelf\t\u1c89 amber 4417\nShelf\t\u1c89 birch 9921",
+  "whole": "Shelf\\t\\u1C89 amber 4417\nShelf\\t\\u1C89 birch 9921",
+  "hidden": "Shelf\\t\\u1C89 amber 4417\nShelf\\t\\u1C89 birch 9921",
+  "line": "Shelf\\t\\u1C89 amber 4417\u23ce Shelf\\t\\u1C89 birch 9921"
+ }
+]

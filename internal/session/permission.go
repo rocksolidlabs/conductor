@@ -56,6 +56,11 @@ const (
 	NotExactWords           = "Conductor cannot show this call exactly."
 	WithdrawnElsewhereWords = "Withdrawn: answered elsewhere."
 	TooLargeWords           = "This call's input is too large for Conductor to show it whole."
+	// ShownFullWords are a request's refusal where the chat's budget of
+	// what its cards keep as drawn has no room for its text (MaxShownKept):
+	// the agent is told them, and a notice of them stands in the request's
+	// place, nothing of it kept.
+	ShownFullWords = "This chat holds too many large requests to show another; Conductor declined it."
 	// TooMuchToCheckWords is the refusal of a call past the bounds of the
 	// floor's walk of its strings.
 	TooMuchToCheckWords = "This call holds too much for Conductor to check; ask the agent for smaller steps."
@@ -296,18 +301,42 @@ func (s *Local) RequestPermission(ctx context.Context, a PermissionAsk, reply fu
 		return
 	}
 	entry := s.permissionEntryLocked(p, ref, a.Tool, a.Input, digest, "")
+	// What its card draws, kept as drawn, built under its bound before the
+	// entry is published: past it the request is not shown, refused as an
+	// in-stream one whose input passes the bound a card reads.
+	shown, fits := shownOf(entry, a.Input)
+	if !fits {
+		entry.State, entry.Why = PermissionDenied, TooLargeWords
+		shown, _ = shownOf(entry, nil)
+	}
+	// The budget's door, before anything of it is kept, taken or refused.
+	if !s.shownFitsLocked(shown) {
+		s.notShownLocked(p, &out)
+		s.mu.Unlock()
+		s.sendApplied(out)
+		deny(ShownFullWords)
+		return
+	}
+	if !fits {
+		seq := s.addEntryLocked(entry, &out)
+		s.keepRequestLocked(seq, entry, a.Input, false, shown, &out)
+		s.mu.Unlock()
+		s.sendApplied(out)
+		deny(TooLargeWords)
+		return
+	}
 	if s.flooredLocked(a.Tool, a.Input) {
 		// Conductor's own files: denied before any question.
 		entry.State, entry.Why = PermissionDenied, FloorWords
 		seq := s.addEntryLocked(entry, &out)
-		out.captured = append(out.captured, capturedPiece{key: "", b: a.Input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(entry.Summary), again: true})
+		s.keepRequestLocked(seq, entry, a.Input, false, shown, &out)
 		s.mu.Unlock()
 		s.sendApplied(out)
 		deny(FloorWords)
 		return
 	}
 	held := &heldRequest{verdict: make(chan heldVerdict, 1), done: make(chan struct{})}
-	r := s.takeLocked(p, entry, ref, "", a.Input, held, &out)
+	r := s.takeLocked(p, entry, ref, "", a.Input, shown, held, &out)
 	s.mu.Unlock()
 	s.sendApplied(out)
 
@@ -414,8 +443,16 @@ func (s *Local) bindLocked(p *protocolWay, call, tool, digest string) (ref, word
 // permissionEntryLocked is a request's entry, open, as the transcript
 // keeps it. The caller holds s.mu.
 func (s *Local) permissionEntryLocked(p *protocolWay, call, tool string, input []byte, digest, cwd string) TranscriptEntry {
+	e := requestEntry(call, tool, input, digest, cwd)
+	e.Turn = p.turns
+	return e
+}
+
+// requestEntry is a request's entry, open, as the transcript keeps it, but
+// its turn.
+func requestEntry(call, tool string, input []byte, digest, cwd string) TranscriptEntry {
 	return TranscriptEntry{
-		Kind: EntryPermission, Turn: p.turns, Call: cutAt(call, MaxEntryRef),
+		Kind: EntryPermission, Call: cutAt(call, MaxEntryRef),
 		Tool: cutAt(CleanMessage(tool), MaxEventTool), Plain: plainOf(tool),
 		Summary:    requestSummary(input),
 		Cwd:        cutAt(strings.Map(dropControl, cwd), MaxEventPath),
@@ -425,23 +462,64 @@ func (s *Local) permissionEntryLocked(p *protocolWay, call, tool string, input [
 }
 
 // takeLocked takes a request: its entry open with its question's id, held
-// with its input while open, put in the list (the oldest shown as the
-// session's question), and PermissionWait armed. ref is an in-stream
-// request's own id ("" for a held one), held a held request's. The caller
-// holds s.mu.
-func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref string, input []byte, held *heldRequest, out *applied) *openPermission {
+// with its input and what its card draws (shown, shownOf's) while open, put
+// in the list (the oldest shown as the session's question), and
+// PermissionWait armed. ref is an in-stream request's own id ("" for a held
+// one), held a held request's. The caller holds s.mu.
+func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref string, input []byte, shown [][]byte, held *heldRequest, out *applied) *openPermission {
 	entry.Question = NewID()
 	entry.Ref = cutAt(ref, MaxEntryRef)
 	seq := s.addEntryLocked(entry, out)
 	s.transcript.putPart(seq, PartInput, input, false, true)
 	s.transcript.pin(seq, true)
-	out.captured = append(out.captured, capturedPiece{key: pieceKey(seq, PartInput), b: input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(entry.Summary), again: true})
-	r := &openPermission{seq: seq, ref: ref, call: entry.Call, question: entry.Question, digest: entry.InputSha256, plain: entry.Plain, held: held}
+	// Its input, its summary and every string its card draws as text.
+	s.keepRequestLocked(seq, entry, input, true, shown, out)
+	r := &openPermission{seq: seq, ref: ref, call: entry.Call, question: entry.Question, digest: entry.InputSha256, stepDigest: entry.InputSha256, plain: entry.Plain, held: held}
 	p.perms = append(p.perms, r)
 	gen := p.gen
 	r.stop = s.afterFunc(s.permissionWait(), func() { s.permissionTimedOut(p, gen, r) })
 	s.showPermissionsLocked(p, out)
 	return r
+}
+
+// keepRequestLocked keeps for the copied-output check what the entry at
+// seq of a permission request keeps (requestKept): handed on with out, what
+// it keeps as drawn counted toward the session's budget (keepShownLocked).
+// Every path calls it only for a request whose text the door let in
+// (shownFitsLocked), in the same hold of s.mu: the check and the charge
+// are one step. The caller holds s.mu.
+func (s *Local) keepRequestLocked(seq uint64, e TranscriptEntry, input []byte, taken bool, shown [][]byte, out *applied) {
+	out.captured = append(out.captured, requestKept(seq, e, input, taken, shown)...)
+	s.keepShownLocked(seq, shownSize(shown))
+}
+
+// keepShownLocked counts n bytes the entry seq keeps as drawn toward what
+// the session keeps so; the count goes with the entry, and nothing is
+// dropped for it. The caller holds s.mu.
+func (s *Local) keepShownLocked(seq uint64, n int) {
+	s.transcript.keepShown(seq, n)
+}
+
+// shownFitsLocked is the budget's door (Options.MaxShownKept, else
+// MaxShownKept), asked before every path that keeps a request's text, its
+// refusals among them: whether shown, what its entry would keep as drawn,
+// has room. Where it has none, nothing of the request is kept or drawn,
+// and its notice stands in its place (notShownLocked). The caller holds
+// s.mu, and keeps it until the request's text is kept.
+func (s *Local) shownFitsLocked(shown [][]byte) bool {
+	budget := s.opts.MaxShownKept
+	if budget <= 0 {
+		budget = MaxShownKept
+	}
+	return s.transcript.shownRoom(shownSize(shown), budget)
+}
+
+// notShownLocked is the notice that stands in the place of a request the
+// budget had no room for: fixed words, nothing of the request in it, and
+// nothing kept as drawn. It moves the transcript's own bounds on, so that
+// room comes back as old entries leave. The caller holds s.mu.
+func (s *Local) notShownLocked(p *protocolWay, out *applied) {
+	s.noticeLocked(p, noticeNotShown, ShownFullWords, out)
 }
 
 // permissionTimedOut is PermissionWait passed with r unanswered: denied.
@@ -713,6 +791,9 @@ var permissionQuestions = map[string]string{
 	"file":    "Change a file?",
 	"read":    "Read a file?",
 	"":        "Use a tool?",
+	// A request a tool server passes on: never words read off the tool
+	// it claims.
+	plainServer: ServerAsksWords,
 }
 
 // permissionWords is the question's plain words, by its tool's.
@@ -864,6 +945,22 @@ func strictCanonical(input []byte) ([]byte, bool) {
 // StrictCanonical is strictCanonical, for a driver that judges a line or a
 // value as the session does: false for what does not decode cleanly.
 func StrictCanonical(input []byte) ([]byte, bool) { return strictCanonical(input) }
+
+// holdsMembers says the canonical object whole holds every member of the
+// canonical object part, each with the same value: a step input held in
+// the input shown. False where either is no object.
+func holdsMembers(whole, part []byte) bool {
+	var w, p map[string]json.RawMessage
+	if json.Unmarshal(whole, &w) != nil || json.Unmarshal(part, &p) != nil || w == nil || p == nil {
+		return false
+	}
+	for k, v := range p {
+		if got, ok := w[k]; !ok || !bytes.Equal(got, v) {
+			return false
+		}
+	}
+	return true
+}
 
 // KeysOnce says input, one JSON value, gives no object a key twice, its
 // nesting within maxInputDepth.

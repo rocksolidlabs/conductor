@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -82,7 +83,13 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 	if !a.Valid() {
 		return ErrBadAnswer
 	}
-	allow := a.Choice == proto.PermissionAllowOnce
+	// Each choice and the verdict it hands, written out whole: allow once
+	// hands Allow; allow for the session hands Allow with ForSession, and
+	// only to a request that offers it; deny hands a refusal that is the
+	// person's (ByPerson) with their message or OperatorDeniedWords. Every
+	// close the session makes itself hands a refusal that is no person's.
+	allowSession := a.Choice == proto.PermissionAllowSession
+	allow := a.Choice == proto.PermissionAllowOnce || allowSession
 	name := by.answerer()
 
 	s.mu.Lock()
@@ -92,6 +99,11 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 		s.mu.Unlock()
 		s.sendApplied(out)
 		return err
+	}
+	if allowSession && !r.offersSession {
+		// Not offered: nothing claimed, the request left open.
+		s.mu.Unlock()
+		return ErrBadAnswer
 	}
 	if r.claim != 0 {
 		s.mu.Unlock()
@@ -118,6 +130,10 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 			r.claim = 0
 			return err
 		}
+		if allowSession && !r.offersSession {
+			r.claim = 0
+			return ErrBadAnswer
+		}
 		return nil
 	}(); err != nil {
 		closed := s.closeNotAsShownLocked(p, r, err)
@@ -134,14 +150,21 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 	d := p.driver
 	s.mu.Unlock()
 	s.sendApplied(out)
-	how := "Denied"
-	if allow {
-		how = "Allowed once"
+	// A call's answer is recorded as it is handed, as before; a server's
+	// request's and an answer for the session only once it was written
+	// (deliveredWords): nothing says what was not delivered.
+	later := r.kind == PermissionServer || allowSession
+	if !later {
+		how := "Denied"
+		if allow {
+			how = "Allowed once"
+		}
+		s.RecordServer(ActivityEntry{Type: ActivityInput, By: by.ID, ByName: name, Message: how + ": " + permissionWords(r.plain)})
 	}
-	s.RecordServer(ActivityEntry{Type: ActivityInput, By: by.ID, ByName: name, Message: how + ": " + permissionWords(r.plain)})
 
-	v := Verdict{Allow: allow}
+	v := Verdict{Allow: allow, ForSession: allowSession}
 	if !allow {
+		v.ByPerson = true
 		v.Message = CleanMessage(a.Message)
 		if v.Message == "" {
 			v.Message = OperatorDeniedWords
@@ -168,16 +191,24 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 	out = applied{event: "permission_delivered"}
 	s.mu.Lock()
 	state := PermissionDenied
-	if allow {
+	switch {
+	case allowSession:
+		state = PermissionAllowedSession
+	case allow:
 		state = PermissionAllowed
 	}
+	why := ""
 	if err != nil {
 		state = PermissionWithdrawn
+		why = undeliveredWords(err)
+		// Sent whichever way the session runs by now: an end of the chat
+		// that cut the answer short may have moved it to its terminal.
+		out.anyWay = true
 	}
 	s.reviseLocked(r.seq, func(e *TranscriptEntry) {
 		e.State = state
 		if err != nil {
-			e.Why = RequestLostWords
+			e.Why = why
 		}
 	}, &out)
 	s.unpinLocked(r)
@@ -187,7 +218,37 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 		s.RecordServer(ActivityEntry{Type: ActivityStatus, Message: NotDeliveredWords})
 		return ErrQuestionAnswered
 	}
+	if later {
+		s.RecordServer(ActivityEntry{Type: ActivityInput, By: by.ID, ByName: name, Message: deliveredWords(r, allow, allowSession)})
+	}
 	return nil
+}
+
+// undeliveredWords is what the card of an answer its driver did not write
+// says: the driver's own sentence when the chat ended instead (an error
+// that sends the session back to its terminal), else RequestLostWords.
+func undeliveredWords(err error) string {
+	var back backToTerminal
+	if errors.As(err, &back) && back.BackToTerminal() {
+		if w := cutAt(CleanMessage(err.Error()), MaxNoticeWords); w != "" {
+			return w
+		}
+	}
+	return RequestLostWords
+}
+
+// deliveredWords is the activity line of an answer written to a server's
+// request or for the session: what was chosen, recorded once written.
+func deliveredWords(r *openPermission, allow, allowSession bool) string {
+	switch {
+	case r.kind == PermissionServer && allow:
+		return "Allowed a request from tool server " + r.server + "."
+	case r.kind == PermissionServer:
+		return "Denied a request from tool server " + r.server + "."
+	case allowSession:
+		return "Allowed for this chat: " + permissionWords(r.plain)
+	}
+	return "Denied: " + permissionWords(r.plain)
 }
 
 // errNotAsShown is ErrStaleRequest for a request whose call the session no
@@ -208,8 +269,10 @@ func (s *Local) closeNotAsShownLocked(p *protocolWay, r *openPermission, err err
 
 // matchLocked is the open request a answers, checked as the hand-over
 // checks it: ErrQuestionAnswered when none is open by its question,
-// ErrStaleRequest when its call or digest differ or its call has a
-// result. The caller holds s.mu.
+// ErrStaleRequest when its call or digest (the input shown's) differ or its
+// call has a result; errNotAsShown when the session no longer holds the
+// call announced as it was bound (its step's digest). The caller holds
+// s.mu.
 func (s *Local) matchLocked(p *protocolWay, a proto.PermissionAnswer) (*openPermission, error) {
 	for _, r := range p.perms {
 		if r.question != a.Question {
@@ -224,7 +287,7 @@ func (s *Local) matchLocked(p *protocolWay, a proto.PermissionAnswer) (*openPerm
 		// The call as it was shown: a call the session no longer holds, or
 		// holds announced again with another input, is not the one asked
 		// about.
-		if t := p.tools[r.call]; r.call != "" && (t == nil || t.digest != r.digest) {
+		if t := p.tools[r.call]; r.call != "" && (t == nil || t.digest != r.stepDigest) {
 			return r, errNotAsShown
 		}
 		return r, nil

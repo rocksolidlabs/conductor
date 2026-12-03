@@ -126,7 +126,13 @@ func TestStubCodexSpeaksTheDriver(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Wait() })
-	c := NewCodex(stdin, stdout, CodexOptions{Resume: CodexResume{Thread: fixtureThread}})
+	// The stub answers its resume with its own folder, as the system names
+	// it (a temporary folder's path may run through a link).
+	folder, err := filepath.EvalSymlinks(cmd.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewCodex(stdin, stdout, CodexOptions{Resume: CodexResume{Thread: fixtureThread}, Folder: folder})
 	rec := &recorder{}
 	ended := make(chan event, 4)
 	texts := make(chan struct{}, 64)

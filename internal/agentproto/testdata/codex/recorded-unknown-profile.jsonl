@@ -1,0 +1,2 @@
+{"id":1,"result":{"userAgent":"conductor/0.172.0 (linux; x86_64) unknown (conductor; 1.0.0)","codexHome":"/codex-home","platformFamily":"unix","platformOs":"linux"}}
+{"error":{"code":-32600,"message":"failed to load configuration: Could not load saved permission profile `c1floor`: default_permissions requires a `[permissions]` table. Select a permission profile explicitly to continue."},"id":2}

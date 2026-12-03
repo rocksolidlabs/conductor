@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/rocksolidlabs/conductor/ext"
+	"github.com/rocksolidlabs/conductor/internal/agentproto"
 	"github.com/rocksolidlabs/conductor/internal/agents"
 	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/crew"
@@ -324,6 +325,18 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	// trusts the launch's repository for this launch alone.
 	applied := yolo && !agent.Yolo.Empty()
 	extra, adapterEnv := agents.InjectFor(agent.Adapter, agents.HooksDir(s.cfg.DataDir), sig, applied)
+	// A Codex terminal whose chat may take its conversation up holds a move
+	// to Chat to the conversation its window title names
+	// (session.Options.ThreadGate). Its title names it only where the
+	// launch asks for it, and the launch asks only where the program's
+	// version is known now to be one the chat was qualified on (the cached
+	// answer, else one probe bounded as the move's own): decided once, for
+	// this terminal and the one a move back starts with the same words.
+	threadGate := !agent.Protocol.Off() && agent.Protocol.Name == agentproto.CodexAppServer
+	threadTitle := false
+	if threadGate && agentproto.Qualified(agent.Protocol.Name, s.versionNow(cmp.Or(req.ctx, context.Background()), agent)) {
+		extra, threadTitle = agents.ThreadTitleArgs(extra)
+	}
 	// The agent's own session: resumed by its recipe, or named at launch when
 	// the recipe lets Conductor choose; its arguments go right after the
 	// command, as Codex resumes with a subcommand.
@@ -381,10 +394,12 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	}
 	argv = append(argv, extra...)
 	// Conductor's MCP server, for the agents that take one at launch.
+	var mcpArgs []string
 	if s.cfg.MCP() {
 		// Conductor's own reporting tools allowed with it, but for a
 		// Brakeman turn, whose switch decides them (turnArgs).
-		argv = append(argv, agents.MCPFor(agent.Adapter, agents.HooksDir(s.cfg.DataDir), !req.conductorArgs)...)
+		mcpArgs = agents.MCPFor(agent.Adapter, agents.HooksDir(s.cfg.DataDir), !req.conductorArgs)
+		argv = append(argv, mcpArgs...)
 	}
 	// The environment and the login (launchEnv: the entry's, the server's
 	// and this launch's part, then the login decided over them).
@@ -592,6 +607,7 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	// the work, the working title, the prompt's report and its shape: as a
 	// hosted session of the agent sets them (hostagent).
 	watch.Apply(&opts)
+	opts.ThreadGate, opts.ThreadTitle = threadGate, threadTitle
 	s.recordHooks(rc, &opts)
 	if rc != nil {
 		s.recordSeam("beforeMade", id)
@@ -622,8 +638,9 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	// protocol way): in memory, while the session is listed.
 	s.keepChatLaunch(id, chatLaunch{
 		where: where, agent: agent.Copy(), yolo: applied, model: slices.Clone(modelArgs), args: slices.Clone(req.Args),
-		env: chatEnv(procEnv), folder: folder, ref: processRefOf(id, crewRef),
-		termTail: slices.Clone(argv[tailAt:]), termEnv: slices.Clone(procEnv), cols: cols, rows: rows,
+		env: chatEnv(procEnv), folder: folder, ref: processRefOf(id, crewRef), mcp: slices.Clone(mcpArgs),
+		termTail: slices.Clone(argv[tailAt:]), termOwn: slices.Concat(extra, mcpArgs),
+		termEnv: slices.Clone(procEnv), cols: cols, rows: rows,
 	}, req.memberWay == crew.WayProtocol)
 	// Its registration complete, its record reconciled once: an exit
 	// before the registry held it is read now.

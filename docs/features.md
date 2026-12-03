@@ -997,27 +997,79 @@ The design system's rules (`docs/design/system.md`) say what holds, and
 
 ## Chat or terminal: a session run as a chat, and its permission question (#1088, row 7 #1110; 2026-11-25)
 
-A Claude Code session can run as a chat (`docs/plans/chat-or-terminal.md`,
-designs 11 and 12). Every session still starts in its terminal. In Chat the
-agent has Conductor's own tools. The person's own tool servers and a folder's
+A Claude Code or Codex session can run as a chat
+(`docs/plans/chat-or-terminal.md`, designs 11 and 12, rows 5 and 10). Every
+session still starts in its terminal. In Claude Code's chat the agent has
+Conductor's own tools. The person's own tool servers and a folder's
 stay with the session's terminal, and a session launched with its own
 `--mcp-config`, or another flag that would change the chat's tool servers,
 settings or permissions, stays in its terminal. An agent of Claude Code's
 protocol is refused as it is saved when its protocol's arguments hold such
 a flag, or its session's start holds one beside its one `--session-id`.
+Codex's chat (Codex 0.172.0 or later) loads what its terminal loads for the
+folder: its `AGENTS.md`, and the folder's own Codex configuration and tool
+servers where Codex trusts the folder; the person's own tool servers start
+in it as in the terminal, and it runs under the approval policy and sandbox
+its conversation holds. A Codex session launched with a flag its chat does
+not take stays in its terminal, the switch saying which.
+
+- **What a Codex chat does not do.** A command has no lasting answer: each
+  one asks, and its Deny stops the turn ("Deny and stop turn"). A file
+  change's **Allow for this chat** holds for later changes of that file in
+  the chat, and is asked again after a move to the terminal and back. A
+  tool server's request (Conductor's own tools among them) is a card of its
+  own, "Tool server <name> asks", with **Allow** and **Deny**, each time.
+  Only the person who runs the server, signed in to it directly, can
+  message a Codex chat. A Codex chat forms no crew: its agent's request to
+  form one is refused with "A Codex chat cannot join a crew. Move it to its
+  terminal first.", and nothing of the crew is made.
+
+- **When Chat is off for a Codex session.** A Codex terminal's window title
+  names the conversation it shows (Conductor asks Codex for it at the
+  launch, where it knows the version is 0.172.0 or later). Chat takes up the
+  conversation the session keeps, so after the agent's first reply it moves
+  only while the title names that one. After `/clear`, `/new`, `/fork` or a
+  `/resume` of a newer conversation the Chat side says "Chat is off while
+  this terminal is on another conversation." while the terminal is on it;
+  where the title names none (another program wrote it, the launch could not
+  ask for it, or a `/title` took the id away) it says "Conductor cannot tell
+  which conversation this terminal is on, so it stays in its terminal."
+  A press is refused and nothing is stopped; a move noted before (pressed
+  during a turn, or a launch as a chat) waits, and is made once the title
+  names the kept conversation again. Once it does, the line goes by itself,
+  with nothing pressed, in every window.
 
 - **The switch.** The session's header has **Terminal | Chat** after its name
   (below `sm`, two items of More). Before the agent's first reply it says "Chat
   opens after the agent's first reply."; pressed during a turn, the move is made
-  at the turn's end, with a line saying so; at rest, the Chat side says what a
-  move ends. The first time a person presses Chat, one note in
+  at the turn's end, with a line saying so; pressed, or noted, on a terminal
+  that shows no turn and no turn's end reported (a Codex terminal back at rest
+  after its start or an interrupted turn), the line says "Moves to Chat after
+  the agent's next reply." and the move is made at that reply's end; at rest,
+  the Chat side says what a move ends. The first time a person presses Chat, one note in
   the chat, under the move's notice, says the agent's own terms decide how its
   non-interactive mode may be used and counted, with a link to the agent's
-  site, and under it that in Chat the agent has Conductor's tools only; once
+  site, and under it, for Claude Code, that in Chat the agent has
+  Conductor's tools only; once
   drawn it is not drawn again, on any device, after a restart too (the server
   keeps the mark, `POST /api/launch/chat-noted`; `chat-terms.spec.ts`). A
   refused move says the server's words. A link's
-  viewer sees the way as a label.
+  viewer sees the way as a label. A window sends a chat nothing a terminal
+  takes (keys, a size), and what it was told for one way (a refusal of keys
+  sent to a chat) goes as the session moves to the other. Every move, pressed
+  in any window or made by the session itself (a launch as a chat, a noted
+  move), is told to every window as it begins: the switch's line says
+  "Moving to Chat…" or "Moving to the terminal…" ("Moving…" in a window
+  opened while the move runs, which was not told where it goes), and the
+  window sends it no
+  size and no keys until the move ends; a second press, or a message sent
+  meanwhile, is refused in "The session is moving; try again in a moment."
+  A move back to the terminal begins the window's terminal again before the
+  new process's first output, and the window's size is asked once that
+  terminal has begun and the move has ended: by a window that holds the
+  session's size, or, while no window holds it, measured without changing
+  the window's terminal; a window that follows another's size asks
+  nothing and keeps the session's grid, scaled.
 - **Run as, at launch.** The Launch agent dialog offers **Run as: Terminal |
   Chat** for an agent that can run as a chat: the choice alone, nothing of
   how it is carried out. With Chat, the session starts in its terminal, its
@@ -1043,17 +1095,33 @@ a flag, or its session's start holds one beside its one `--session-id`.
   call (eight rows at most) drawn whole as it arrives, a longer one as the exact
   command or a path never cut, in one line that opens to the whole input; under it
   **Allow once** and **Deny** (with an optional message to the agent, at most
-  500 bytes). Every character a person cannot see is drawn as a mark of its
-  own, with one line saying the call holds some; each line's end and the spaces
+  500 bytes). An object or an array inside the input is drawn member by
+  member: an object's members as rows in a box of their own (those on one line
+  first, then the boxes, then the text of several lines: a file's path and kind
+  above its diff), an array's items
+  in order, each in a box under its place ("1 of 2"), each string as text with
+  its line breaks in a block of its own (a file change's files one by one, each
+  with its path, its kind and its diff). Past three levels, past 100 members,
+  or for a nested string past 256 KiB, that value alone is its one line of JSON.
+  Every character a person cannot see is drawn as a mark of its
+  own (any character not in one table of the characters shown as typed, written
+  from the server's Go toolchain's Unicode tables and read by the page and the
+  server alike, so a character newer than the table is a mark on both), with one
+  line saying the call holds some; each line's end and the spaces
   left at it are marked too. Allow once is offered only once the whole input is
   drawn and its first row and its end have been in view (until then it looks
   like nothing to press, and one line says why), and only when the digest the page
   computes of what it drew is the request's: the answer carries it. Only the
   operator gets the buttons; anyone else reads "Only the person who runs this
-  server can answer." No reply bar repeats the question beside the chat, and
+  server can answer." A Codex command's reason (the program gives one with
+  every command it asks about, at most 4,096 bytes) is a row of the card
+  under the command and its folder, read to its end before Allow once. No reply bar repeats the question beside the chat, and
   the sidebar's row says "Answer it in the chat."
 - **Links.** A view link and a control link see the chat on the join page; a
-  control link may write and press Stop; no link answers a permission question
+  control link may write and press Stop (on a Codex chat it is told, in the
+  box's place, that only the person who runs the server, signed in to it
+  directly, can message it, and People offers it no To agent; a message for
+  the agent from such a window is refused in those words); no link answers a permission question
   or moves a session. The Share dialog says, for a chat: "People with this link
   can read the whole chat, including what its tools read and printed."
 - **People.** The people's chat and who is here are one rail item, **People**
@@ -1135,7 +1203,11 @@ a flag, or its session's start holds one beside its one `--session-id`.
   to its terminal reads the new terminal's screen by the same rule from
   its first frame: a line sent before the agent draws its prompt is
   refused, and the numbered lines the session entered before the move
-  are still read as its own in the history the agent draws again. A move
+  are still read as its own in the history the agent draws again. A
+  startup screen the agent shows as its terminal starts again (an update
+  screen, for example) is answered in the terminal: only a launch's
+  startup questions are raised with their choices, and the session does
+  not say that a terminal started again waits on one (#1235). A move
   pressed while the turn is held, or while a line's Enter is under way,
   waits until the session is at rest.
 - **Unchanged.** Keys a person types in the terminal; an answer to a
@@ -1379,7 +1451,29 @@ decision, a ticket or a layout leaves the machine.
   server captured (a session's output, the history and screens of its terminal that a
   window opening late is shown, a check's log, a history record) stays on the
   machine, a Dispatch row withheld and a decision's part cut. Terminal output is the
-  bytes Conductor captured, as the owner decided on 2026-11-20.
+  bytes Conductor captured, as the owner decided on 2026-11-20. A chat's permission
+  request keeps the text its card draws (its tool, its folder, a
+  tool server's name with the head's words around it, the line read out of its
+  summary before its input is read, a tool server's message, every string of its input at any depth, every
+  number, true, false, null and empty box by the literal drawn on its line, the
+  canonical line of the input and of each box drawn as one line) both as it is
+  and as the card draws it, a tab as `\t`, a no-break space as `\u00A0` and
+  spaces at a line's end as `·` (`internal/session` `shownOf`); a tool step keeps
+  its summary as its row draws it too. A test shows that every line of sixteen
+  bytes or more that the card's own function yields, for some hundreds of
+  generated inputs, is kept; it shows nothing of runs of shorter lines. What a
+  request keeps so is built under 2 MiB, in parts of 256 KiB, each part after a
+  cut beginning where 64 bytes before the cut, as the index folds them, are in
+  it too; a request whose text would
+  pass it is not shown, refused as too large to show. A chat's requests keep
+  at most 32 MiB so, held at the door: a request whose text has no room left
+  in it, taken or refused, keeps nothing and is not drawn, the notice "This
+  chat holds too many large requests to show another; Conductor declined
+  it." in its place, and the agent is told the same words. Nothing is
+  dropped for that budget: what an entry keeps goes with the entry when the
+  chat's history lets it go, and the notices move the history on, so room
+  comes back. A tool step's summary as its row draws it is counted and never
+  refused (under 3 MiB in all): 35 MiB at most.
 - **Decisions handed out and answers handed in.** A decision reaches the store as
   its document, its request kept back while a part of it is pending or quotes
   output. An answer made on another machine is taken only for a decision under the
@@ -4195,7 +4289,15 @@ request each from main.
   the done of a turn just reported, is recorded once per failed turn, and
   stays through `idle`, `clear` and the screen moving on: working again, a
   later turn's done, an Enter in the terminal or the session's end take it
-  away (#991, seen live with Codex 0.169.0 on 2026-11-17).
+  away (#991, seen live with Codex 0.169.0 on 2026-11-17). Codex writes
+  `working` as it starts a conversation (its launch, `/clear`, a resume) and
+  `idle` once the start is over, and `idle` when a turn is interrupted, with
+  no report of a turn's end: its `idle` or `done` puts the working shown back
+  to rest a second after the last thing said (#1240). The row reads at rest;
+  nothing is recorded, no turn ends and no first reply is counted, and a
+  turn's end reported later shows done as ever. A question kept aside, a
+  reply under way, a held turn, a line being typed or a crew's line waiting
+  on the box keeps the working shown.
 - **A question answered in its terminal is offered nowhere** (#284, issue
   #258). A dialog answered by a key typed in its terminal stays a question
   while the program's dialog is on the screen, by design, and now carries

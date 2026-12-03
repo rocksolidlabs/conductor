@@ -70,6 +70,9 @@ describe('chat lines', () => {
     expect(canSendToAgent('control', false)).toBe(true)
     expect(canSendToAgent('view', false)).toBe(false)
     expect(canSendToAgent('control', true)).toBe(false)
+    // A window whose lines cannot reach the chat (the server's noMessage) is offered nothing for the agent, as its box is not drawn.
+    expect(canSendToAgent('control', false, true)).toBe(false)
+    expect(canSendToAgent('control', false, false)).toBe(true)
     expect(chatNonce(1)).toMatch(/^c[0-9a-z]+1$/)
     expect(chatNonce(1)).not.toBe(chatNonce(2))
   })

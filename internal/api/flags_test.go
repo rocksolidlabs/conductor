@@ -405,15 +405,18 @@ func TestFlagsRouteMarksWhatKeepsATerminal(t *testing.T) {
 			t.Errorf("an entry with no chat: %s marked", fl.Name)
 		}
 	}
-	// Codex's chat takes only the flags its app server has a counterpart of; nothing is marked while its sessions do not move
-	// (agentproto.Moves), as today.
+	// Codex's chat takes only the flags its app server has a counterpart of: the others are marked, its built-in naming its
+	// protocol and its sessions moving (agentproto.Moves).
 	codex, _ := catalog.Default().Get("codex")
-	codex.ID, codex.Name, codex.Command, codex.Protocol = "codex-chat", "Stub codex-chat", []string{flagsProgram(t)}, &catalog.ProtocolRecipe{Name: agentproto.CodexAppServer}
+	if codex.Protocol == nil || codex.Protocol.Name != agentproto.CodexAppServer || !agentproto.Moves(agentproto.CodexAppServer) {
+		t.Fatalf("the built-in Codex: protocol %+v, moves %v", codex.Protocol, agentproto.Moves(agentproto.CodexAppServer))
+	}
+	codex.ID, codex.Name, codex.Command = "codex-chat", "Stub codex-chat", []string{flagsProgram(t)}
 	cx := newFlagsEnv(t, []catalog.Agent{codex})
 	cx.version.Store(agentproto.CodexMinVersion)
 	cflags := byFlagName(cx.askUntil(t, "codex-chat", flagsRead))
 	for name, want := range map[string]bool{"--add-dir": true, "--verbose": true, "--effort": true, "--model": false} {
-		if want = want && agentproto.Moves(agentproto.CodexAppServer); cflags[name].KeepsTerminal != want {
+		if cflags[name].KeepsTerminal != want {
 			t.Errorf("codex %s: keepsTerminal %v", name, cflags[name].KeepsTerminal)
 		}
 	}

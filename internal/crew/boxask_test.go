@@ -454,14 +454,22 @@ func TestTheBoxAskSaysTheRunLogsLine(t *testing.T) {
 // readiness rule exactly as with no ask, on the wait's own clock and its
 // ticks: output just drawn is not quiet; bracketed paste turned on and
 // then off is between two screens. Nothing is typed until the rule holds;
-// then the line is typed once, inside the paste the agent has on.
+// then the line is typed once, inside the paste the agent has on. Each
+// frame is waited for as the session holds it (readFrame), and the last
+// step hands the wait look after look until the line is typed
+// (typedAtLooks); in the third case the frame that turns paste on again is
+// read only once the wait has looked at the screen without it, the order a
+// loaded machine gives.
 func TestABoxAskLeavesTheMembersReadinessAsItWas(t *testing.T) {
-	for _, pasteOff := range []bool{false, true} {
-		name := "fresh output"
-		if pasteOff {
-			name = "paste seen then off"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, c := range []struct {
+		name           string
+		pasteOff, late bool
+	}{
+		{"fresh output", false, false},
+		{"paste seen then off", true, false},
+		{"paste seen then off, on again read after a look", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			e, fl := newEngine(t)
 			fl.shape = claudeShape(t)
 			e.boxNow = func() time.Time { return time.Now().Add(time.Hour) }
@@ -484,9 +492,9 @@ func TestABoxAskLeavesTheMembersReadinessAsItWas(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				_ = p.Print("\x1b[?2004h")
+				readFrame(t, p, l, "\x1b[?2004h", "", true)
 				keys(t, l, sub, "pear")
-				drawn(t, p, l, claudeBox("pear", 7, true), "pear")
+				readFrame(t, p, l, claudeBox("pear", 7, true), "pear", true)
 				// Quiet long since: the first try is ready, and refused at the box.
 				clock.Store(l.LastOutputAt().Add(2 * time.Second).UnixNano())
 				subs <- sub
@@ -518,14 +526,14 @@ func TestABoxAskLeavesTheMembersReadinessAsItWas(t *testing.T) {
 				t.Fatalf("the person's Ctrl-U: %q", got)
 			}
 			frame := claudeBox(placeholder, 3, true)
-			if pasteOff {
+			if c.pasteOff {
 				frame += "\x1b[?2004l"
 			}
-			drawn(t, p, l, frame, "Try")
+			readFrame(t, p, l, frame, "Try", !c.pasteOff)
 			clock.Store(l.LastOutputAt().UnixNano())
 			tick()
 			tick()
-			if pasteOff {
+			if c.pasteOff {
 				// Quiet now, but between two screens: still not ready.
 				clock.Store(l.LastOutputAt().Add(2 * time.Second).UnixNano())
 				tick()
@@ -534,15 +542,82 @@ func TestABoxAskLeavesTheMembersReadinessAsItWas(t *testing.T) {
 			if got := typed(p); len(got) != 0 {
 				t.Fatalf("typed before the terminal was ready: %q", got)
 			}
-			if pasteOff {
-				drawn(t, p, l, "\x1b[?2004h"+claudeBox(placeholder, 3, true), "Try")
+			var looked func(n int)
+			if c.pasteOff {
+				on := "\x1b[?2004h" + claudeBox(placeholder, 3, true)
+				if c.late {
+					// Printed once the wait has taken two ticks: the look
+					// between them met the screen without it. Read whole
+					// before the next look.
+					looked = func(n int) {
+						if n == 2 {
+							readFrame(t, p, l, on, "Try", true)
+						}
+					}
+				} else {
+					readFrame(t, p, l, on, "Try", true)
+				}
 			}
-			clock.Store(l.LastOutputAt().Add(2 * time.Second).UnixNano())
-			tick()
-			if got := waitTyped(t, p, 10*time.Second); got != "\x1b[200~Plan it.\x1b[201~\r" {
+			if got := typedAtLooks(t, ticks, p, l, &clock, looked); got != "\x1b[200~Plan it.\x1b[201~\r" {
 				t.Fatalf("typed %q", got)
 			}
 			waitTrue(t, "the ask gone", func() bool { return !boxAsking(l) })
 		})
 	}
+}
+
+// readFrame is drawn for a frame the session must have read whole before
+// the test goes on: it prints frame and waits for the screen to show want
+// and for what the readiness wait decides by to be the frame's, which the
+// session takes after the screen: its output's time moved past the one
+// before it, and bracketed paste on as pasteOn says.
+func readFrame(t *testing.T, p *sessiontest.FakeProc, l *session.Local, frame, want string, pasteOn bool) {
+	t.Helper()
+	before := l.LastOutputAt()
+	drawn(t, p, l, frame, want)
+	read := func() bool {
+		seen, on := l.BracketedPaste()
+		return l.LastOutputAt().After(before) && seen && on == pasteOn
+	}
+	if !boxUntil(10*time.Second, read) {
+		seen, on := l.BracketedPaste()
+		t.Errorf("the frame was not read: output at %v (before %v), paste seen %v on %v", l.LastOutputAt(), before, seen, on)
+	}
+}
+
+// typedAtLooks hands the readiness wait look after look until the member's
+// line is typed into p, and returns what p was written up to and including
+// its Enter. Before each look the wait's clock is set quiet, 2 s past the
+// output the session last read, and each tick is taken only once the look
+// before it has ended unready (the wait takes its ticks between looks), so
+// that a look which met the screen before the test's last frame is followed
+// by another, never by a wait on the clock. looked, when set, is called with
+// the number of ticks taken so far, before the clock of the next look is
+// set. A tick's wait is bounded by the readiness wait's own cap, the looks
+// by maxTypingTries.
+func typedAtLooks(t *testing.T, ticks chan<- time.Time, p *sessiontest.FakeProc, l *session.Local, clock *atomic.Int64, looked func(n int)) string {
+	t.Helper()
+	var got string
+	for n := 1; n <= maxTypingTries; n++ {
+		clock.Store(l.LastOutputAt().Add(2 * time.Second).UnixNano())
+		deadline := time.After(readyCap + 10*time.Second)
+		for taken := false; !taken; {
+			select {
+			case ticks <- time.Now():
+				taken = true
+			case b := <-p.Input:
+				got += string(b)
+				if i := strings.Index(got, "\r"); i >= 0 {
+					return got[:i+1]
+				}
+			case <-deadline:
+				t.Fatalf("look %d: the wait took no tick and nothing was typed (written %q)", n, got)
+			}
+		}
+		if looked != nil {
+			looked(n)
+		}
+	}
+	t.Fatalf("not typed in %d looks (written %q)", maxTypingTries, got)
+	return ""
 }

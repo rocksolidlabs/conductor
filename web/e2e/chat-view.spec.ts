@@ -1,4 +1,5 @@
-import { rmSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { dayPage, expect, test } from './fixtures'
 import { budget, chatServer, firstTurn, launch, LONG_MS, openSession, readStub, release, say, STEP_MS, stubFile, turnWith } from './chat-fixtures'
 import type { OwnServer } from './own-server'
@@ -159,6 +160,54 @@ test('Stop ends a turn held at the gate as interrupted, and a message sent durin
   }
 })
 
+test('a window sends a session moving to its chat no size, and no refusal of one stands over the chat or over the terminal after', async ({ browser }) => {
+  const api = own.api
+  const { s } = await launch(api, sessions, 'e2e chat no size')
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  const hold = join(own.home, '.stub-sessions', 'initialize.hold')
+  // Every refusal the session sends this window, in the order the connection carries them.
+  const refused: string[] = []
+  page.on('websocket', (ws) =>
+    ws.on('framereceived', (f) => {
+      const text = typeof f.payload === 'string' ? f.payload : Buffer.from(f.payload).toString('latin1')
+      if (text.includes('"t":"error"') && text.includes('"code":"not_terminal"')) refused.push(text)
+    }),
+  )
+  try {
+    const view = await openSession(page, s.id)
+    await firstTurn(page, api, s.id)
+    budget(8 * STEP_MS + 4 * LONG_MS)
+    // The chat's start held at the stub's gate: the move stays under way, the session already in its chat's way, its switch's line
+    // above the pane.
+    mkdirSync(join(own.home, '.stub-sessions'), { recursive: true })
+    writeFileSync(hold, '')
+    const host = page.locator('.terminal-host').first()
+    await page.locator('[data-way-side="protocol"]').click()
+    await expect(page.locator('[data-way-line]')).toBeVisible({ timeout: LONG_MS })
+    await expect.poll(async () => (await api.session(s.id)).way ?? 'terminal', { timeout: LONG_MS }).toBe('protocol')
+    // The window changes size meanwhile: the pane is fitted again, and the session is sent no size.
+    const passes = Number(await host.getAttribute('data-fit-passes'))
+    const resizes = await host.getAttribute('data-fit-resizes')
+    await page.setViewportSize({ width: 1440, height: 820 })
+    await expect.poll(async () => Number(await host.getAttribute('data-fit-passes')), { timeout: STEP_MS }).toBeGreaterThan(passes)
+    expect(await host.getAttribute('data-fit-resizes')).toBe(resizes)
+    rmSync(hold, { force: true })
+    await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
+    // The way message comes after the answer to anything the window sent during the move: none was a refusal.
+    expect(refused).toEqual([])
+    await expect(page.locator('[data-chat-view] [data-chat-notice]').first()).toContainText('Moved to Chat.')
+    await expect(page.locator('[data-terminal-notice]')).toHaveCount(0)
+    // Back in the terminal: no word of the chat's stands over it.
+    await page.locator('[data-way-side="terminal"]').click()
+    await expect(view).toHaveAttribute('data-session-way', 'terminal', { timeout: LONG_MS })
+    await expect(page.locator('[data-terminal-notice]')).toHaveCount(0)
+    expect(refused).toEqual([])
+  } finally {
+    rmSync(hold, { force: true })
+    await page.context().close()
+  }
+})
+
 test('a move whose chat does not start goes back, and the switch says why rather than "moving"', async ({ browser }) => {
   const api = own.api
   const { s } = await launch(api, sessions, 'e2e chat goes back', 'claude-bad')
@@ -171,7 +220,7 @@ test('a move whose chat does not start goes back, and the switch says why rather
     // The start fails, the session goes back to its terminal on the same way, and the line says why; it never stays on "moving".
     const line = page.locator('[data-way-line]')
     await expect(line).toBeVisible({ timeout: LONG_MS })
-    await expect(line).not.toHaveText('The session is moving; try again in a moment.', { timeout: LONG_MS })
+    await expect(line).not.toHaveText('Moving to Chat…', { timeout: LONG_MS })
     await expect(line).toHaveText(/\S/)
     await expect(view).toHaveAttribute('data-session-way', 'terminal')
     await expect(page.locator('[data-way-side="protocol"]')).toBeEnabled()

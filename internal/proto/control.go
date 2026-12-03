@@ -578,6 +578,10 @@ type Welcome struct {
 	// end (way.go): "terminal" or "protocol", absent while none is noted
 	// and from an older owner.
 	Noted string `json:"noted,omitempty"`
+	// Moving says a move between ways is under way as the connection is
+	// welcomed (way.go, Way.Moving): absent otherwise, and from an older
+	// owner.
+	Moving bool `json:"moving,omitempty"`
 	// PermissionAnswer says the owner takes this connection's
 	// permission_answer: a chat's welcome to the operator's own connection
 	// alone (absent to every other, and from an older owner), so that only
@@ -589,6 +593,14 @@ type Welcome struct {
 	// to every other, and from an older owner). After a move on an open
 	// connection the way message says it again (Way.Expands).
 	Expands bool `json:"expand,omitempty"`
+	// NoMessage says this connection's lines cannot reach the chat: a
+	// chat's welcome, on a chat whose driver takes the operator's own chat
+	// connection's lines alone (a Codex chat's), to every connection but
+	// that one, so that its page draws no box to type into (absent to that
+	// connection, on every other chat, and from an older owner, whose
+	// page draws the box). Never beside Expands. After a move on an open
+	// connection the way message says it again (Way.NoMessage).
+	NoMessage bool `json:"noMessage,omitempty"`
 	// Replay says what the SCROLLBACK frames after this welcome hold, to a
 	// hello that asked for a state (Hello.State): ReplayState, ReplayRaw or
 	// ReplayNone. Absent to a hello that did not ask, so that its welcome

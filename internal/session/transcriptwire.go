@@ -296,6 +296,8 @@ func chatCode(err error) (code, words string) {
 		return proto.ErrCodePermission, PermissionCardWords
 	case errors.Is(err, ErrNoExpand):
 		return proto.ErrCodeNotSent, NoExpandWords
+	case errors.Is(err, ErrOperatorOnly):
+		return proto.ErrCodeNotSent, OperatorOnlyWords
 	case errors.Is(err, ErrNotAnswerer):
 		return proto.ErrCodeNotAnswerer, NotAnswererWords
 	case errors.Is(err, ErrStaleRequest):

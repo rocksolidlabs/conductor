@@ -24,12 +24,18 @@ type FakeProtocol struct {
 	// IsVerbatim what Verbatim does.
 	ProtocolName string
 	IsVerbatim   bool
+	// IsOperatorOnly is what OperatorOnly answers: a driver that takes the
+	// operator's own chat connection's lines alone, as Codex's does.
+	IsOperatorOnly bool
 	// BeginErr is what Begin answers, InterruptErr what Interrupt does
 	// (session.ErrNoInterrupt: an agent that offers none), SendErr what
 	// Send does (the message recorded all the same).
 	BeginErr     error
 	InterruptErr error
 	SendErr      error
+	// ReplyErr is what Reply answers (the verdict recorded all the same):
+	// a verdict the driver could not deliver.
+	ReplyErr error
 	// BeforeSend, when set, runs in Send with the message before it is
 	// recorded: a test's gate on a write.
 	BeforeSend func(way.Message)
@@ -117,6 +123,16 @@ func EnterProtocol(local any, start way.Start) error {
 	return way.Enter(local, start)
 }
 
+// RequestKept is what the session keeps for the copied-output check of the
+// permission request r, taken or refused, as the request's own path keeps
+// it (its entry's words and every piece under its key).
+func RequestKept(r way.PermissionRequest, taken bool) way.KeptEntry {
+	if way.Kept == nil {
+		panic("sessiontest: package session is not loaded")
+	}
+	return way.Kept(r, taken)
+}
+
 // note records a call and wakes whoever waits for one.
 func (f *FakeProtocol) note(call string) {
 	f.mu.Lock()
@@ -188,6 +204,9 @@ func (f *FakeProtocol) Name() string {
 // Verbatim is IsVerbatim.
 func (f *FakeProtocol) Verbatim() bool { return f.IsVerbatim }
 
+// OperatorOnly is IsOperatorOnly.
+func (f *FakeProtocol) OperatorOnly() bool { return f.IsOperatorOnly }
+
 // Begin answers BeginErr.
 func (f *FakeProtocol) Begin(ctx context.Context) error {
 	if f.BeforeBegin != nil {
@@ -227,9 +246,10 @@ func (f *FakeProtocol) Interrupt(context.Context) error {
 func (f *FakeProtocol) Reply(_ context.Context, ref string, v way.Verdict) error {
 	f.mu.Lock()
 	f.replies = append(f.replies, FakeReply{Ref: ref, Verdict: v})
+	err := f.ReplyErr
 	f.mu.Unlock()
 	f.note("reply")
-	return nil
+	return err
 }
 
 // CloseInput records the call.

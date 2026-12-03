@@ -1,14 +1,15 @@
 import { dayPage, expect, test, type Session } from './fixtures'
-import { budget, firstTurn, LONG_MS, openSession, readStub, say, STEP_MS, turnWith } from './chat-fixtures'
+import { budget, firstTurn, joined, LONG_MS, openSession, readStub, say, STEP_MS, turnWith } from './chat-fixtures'
 import { ownServer, type OwnServer } from './own-server'
 
 // A Codex session as a chat (docs/plans/chat-or-terminal.md, row 10), on a server of the spec's own: a copy of the Codex stub with its
 // chat declared (codex-proto: web/e2e/stub-agent.sh in its terminal, the protocol stub's Codex mode, web/e2e/stub-protocol-codex.mjs,
 // as its chat's child, run by this suite's node, one transcript under the server's $HOME/.stub-sessions by thread), which no other
-// spec's server offers. Codex moves between ways only once a thread handed from its terminal to its app server and back has been
-// observed by hand: until Codex's declaration sets codexMoves (internal/agentproto/codex.go) and CODEX_MOVES with it, a Codex session
-// stays in its terminal, and the chat's walk waits (fixme). Each step raises the test's timeout by its own waits' caps (budget).
-const CODEX_MOVES = false
+// spec's server offers. Codex moves between ways since its declaration, made on the by-hand observation of a thread handed from its
+// terminal to its app server and back: codexMoves (internal/agentproto/codex.go) and CODEX_MOVES with it are true, the chat's walks
+// run, and the walk of a Codex session kept in its terminal is skipped. Each step raises the test's timeout by its own waits' caps
+// (budget).
+const CODEX_MOVES = true
 
 test.describe.configure({ mode: 'serial' })
 
@@ -18,7 +19,8 @@ const sessions: string[] = []
 test.beforeAll(async () => {
   test.setTimeout(120_000)
   own = await ownServer('chat-codex', {
-    agents: [{ id: 'codex-proto', from: 'codex', env: { STUB_CODEX_VERSION: '0.167.2', STUB_NODE: process.execPath }, protocol: { name: 'codex-app-server' } }],
+    // One program as its command, as a person's install has it: a chat takes no word of its own in a command.
+    agents: [{ id: 'codex-proto', from: 'codex', env: { STUB_CODEX_VERSION: '0.172.0', STUB_NODE: process.execPath }, protocol: { name: 'codex-app-server' }, oneWord: true }],
   })
 })
 
@@ -72,15 +74,37 @@ test('a Codex session runs as a chat: its box says what a / may do, a message is
     await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
     const chat = page.locator('[data-chat-view]')
 
-    // Codex claims no as-written mark: the box says a message starting with / may run as the agent's commands.
-    await expect(chat.locator('[data-chat-help="commands"]')).toBeVisible({ timeout: LONG_MS })
+    // Codex claims no as-written mark: while a message that starts with / is typed, the box says it may run as the agent's commands.
+    const box = chat.locator('[data-chat-box] textarea').first()
+    await expect(box).toBeVisible({ timeout: LONG_MS })
+    await box.fill('/')
+    await expect(chat.locator('[data-chat-help="commands"]')).toBeVisible()
     await expect(chat.locator('[data-chat-help="verbatim"]')).toHaveCount(0)
+    await box.fill('')
 
     // A message: answered in the app server's words, delivered once.
     await say(page, 'hello codex')
     budget(2 * LONG_MS)
     await expect(turnWith(page, 'stub chat: hello codex')).toHaveAttribute('data-turn-outcome', 'done', { timeout: LONG_MS })
     expect(readStub(own, thread, 'txt').split('\n').filter((l) => l === 'chat: hello codex')).toHaveLength(1)
+
+    // A control link's viewer is told before it types that only the operator can message this chat: no box and no Send, the
+    // sentence in their place, the transcript as it is. The operator's own window keeps its box.
+    budget(2 * LONG_MS)
+    const { ctx, g } = await joined(browser, own, s.id, 'control')
+    try {
+      const guest = g.locator('[data-chat-view]')
+      await expect(guest.locator('[data-chat-no-message]')).toHaveText('Only the person who runs this server, signed in to it directly, can message a Codex chat.', { timeout: LONG_MS })
+      await expect(guest.locator('[data-chat-box] textarea')).toHaveCount(0)
+      await expect(guest.locator('[data-chat-send]')).toHaveCount(0)
+      await expect(turnWith(g, 'stub chat: hello codex')).toBeVisible()
+      // The people's chat beside it offers nothing for the agent either: its line could not reach the chat.
+      await expect(g.locator('[data-chat][data-chat-scope="session"] textarea').first()).toBeVisible()
+      await expect(g.locator('[data-chat-to-agent]')).toHaveCount(0)
+    } finally {
+      await ctx.close()
+    }
+    await expect(box).toBeVisible()
 
     // An approval: the session's question, in plain words with Codex's tool; Allow once reaches the app server as accept.
     await say(page, 'ask command')
@@ -89,6 +113,11 @@ test('a Codex session runs as a chat: its box says what a / may do, a message is
     await expect(q).toBeVisible({ timeout: LONG_MS })
     await expect(q.locator('[data-permission-words]')).toHaveText('Run a command?')
     await expect(q.locator('[data-permission-tool]')).toHaveText('commandExecution')
+    // Every command the program asks about carries its reason: a row of the card, as the command and its folder are.
+    await expect(q.locator('[data-permission-whole]')).toContainText('Ada asked for this, and the sandbox keeps the project read-only.')
+    // Its refusal is the program's cancel, which stops the turn, and carries no message: the button says so, and no field is drawn.
+    await expect(q.locator('[data-permission-deny]')).toHaveText('Deny and stop turn')
+    await expect(q.locator('[data-permission-message]')).toHaveCount(0)
     await q.locator('[data-permission-allow]').click()
     await expect.poll(() => readStub(own, thread, 'allowed'), { timeout: LONG_MS }).not.toBe('')
     await expect(chat.locator('[data-permission-question]').first()).toHaveAttribute('data-permission-state', 'allowed', { timeout: LONG_MS })
@@ -101,6 +130,77 @@ test('a Codex session runs as a chat: its box says what a / may do, a message is
     await expect(chat).toHaveAttribute('data-turn-running', 'true', { timeout: LONG_MS })
     await chat.locator('[data-chat-stop]').click()
     await expect(turnWith(page, 'hold here')).toHaveAttribute('data-turn-outcome', 'interrupted', { timeout: LONG_MS })
+  } finally {
+    await page.context().close()
+  }
+})
+
+test("a Codex chat's request a tool server passes on is the operator's to allow or refuse, and a file change can be allowed for the chat", async ({ browser }) => {
+  test.fixme(!CODEX_MOVES, "Codex's move between ways waits for its by-hand observation (row 10)")
+  const s = await launch('e2e codex server request')
+  const page = await dayPage(browser, { server: own.started })
+  try {
+    const view = await openSession(page, s.id)
+    await firstTurn(page, own.api, s.id)
+    const thread = await threadOf(s.id)
+    budget(STEP_MS + LONG_MS)
+    await page.locator('[data-way-side="protocol"]').click()
+    await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
+    const chat = page.locator('[data-chat-view]')
+    const open = chat.locator('[data-permission-question][data-permission-state="open"]')
+
+    // A tool server's request: who the program registered, its claims under "It says:", Allow and Deny, no message to the agent.
+    for (const [choice, file, line] of [['allow', 'allowed', ' accept'], ['deny', 'denied', ' cancel user']] as const) {
+      await say(page, 'ask server')
+      budget(4 * STEP_MS + 3 * LONG_MS)
+      await expect(open).toBeVisible({ timeout: LONG_MS })
+      await expect(open.locator('[data-permission-server]')).toHaveText('Tool server stub-tools asks')
+      await expect(open.locator('[data-permission-claims]')).toHaveText('It says:')
+      await expect(open.locator('[data-permission-whole]')).toContainText('lookup')
+      // The arguments, an object, drawn member by member in a box of their own.
+      await expect(open.locator('[data-permission-whole] [data-permission-object] [data-permission-text]')).toHaveText('kelp')
+      await expect(open.locator('[data-permission-message]')).toHaveCount(0)
+      await expect(open.locator('[data-permission-allow-session]')).toHaveCount(0)
+      await open.locator(choice === 'allow' ? '[data-permission-allow]' : '[data-permission-deny]').click()
+      await expect.poll(() => readStub(own, thread, file).trim().endsWith(line), { timeout: LONG_MS }).toBe(true)
+      const closed = chat.locator('[data-permission-question]').last()
+      await expect(closed.locator('[data-permission-end]')).toHaveText(choice === 'allow' ? /^Allowed by / : /^Denied by /, { timeout: LONG_MS })
+    }
+
+    // Answered, then the page loaded again: the request's own "It says:" opens what was shown, read from the kept input.
+    budget(3 * STEP_MS + 2 * LONG_MS)
+    await page.reload()
+    const answered = chat.locator('[data-permission-question][data-permission-state="allowed"]').first()
+    await expect(answered).toBeVisible({ timeout: LONG_MS })
+    await expect(answered.locator('[data-permission-whole]')).toHaveCount(0)
+    await expect(answered.locator('[data-permission-claims]')).toHaveCount(0)
+    await answered.locator('[data-permission-claims-opens]').click()
+    await expect(answered.locator('[data-permission-claims]')).toHaveText('It says:')
+    await expect(answered.locator('[data-permission-whole]')).toContainText('lookup', { timeout: LONG_MS })
+    await expect(answered.locator('[data-permission-whole]')).toContainText('kelp')
+
+    // A file change: Allow for this chat, held to Allow once's checks, reaches the program as acceptForSession.
+    await say(page, 'ask edit')
+    budget(3 * STEP_MS + 2 * LONG_MS)
+    await expect(open).toBeVisible({ timeout: LONG_MS })
+    await expect(open.locator('[data-permission-session-grant]')).toBeVisible()
+    // The change drawn file by file: its place, its path, its kind and its diff each in a block of its own.
+    if (await open.locator('[data-permission-line-opens]').count()) await open.locator('[data-permission-line-opens]').click()
+    await expect(open.locator('[data-permission-item]')).toHaveCount(1)
+    await expect(open.locator('[data-permission-place]')).toHaveText('1 of 1')
+    await expect(open.locator('[data-permission-item] [data-permission-text="text"]').filter({ hasText: /notes\.txt$/ })).toHaveCount(1)
+    // Allow once and Deny where they stand on every card; the third answer on a row of its own after them; no message field.
+    await expect(open.locator('[data-permission-buttons] button')).toHaveText(['Allow once', 'Deny'])
+    await expect(open.locator('[data-permission-session-row] [data-permission-allow-session]')).toHaveText('Allow for this chat')
+    await expect(open.locator('[data-permission-message]')).toHaveCount(0)
+    // Read from its first row to its end, as a person does where the chat was not at its end as the card came (the answered card
+    // above was opened): then Allow for this chat is offered.
+    await open.locator('[data-permission-input-start]').scrollIntoViewIfNeeded()
+    await open.locator('[data-permission-input-end]').scrollIntoViewIfNeeded()
+    await expect(open.locator('[data-permission-allow-session]')).toBeEnabled({ timeout: STEP_MS })
+    await open.locator('[data-permission-allow-session]').click()
+    await expect.poll(() => readStub(own, thread, 'allowed').trim().endsWith(' acceptForSession'), { timeout: LONG_MS }).toBe(true)
+    await expect(chat.locator('[data-permission-question]').last()).toHaveAttribute('data-permission-state', 'allowedSession', { timeout: LONG_MS })
   } finally {
     await page.context().close()
   }

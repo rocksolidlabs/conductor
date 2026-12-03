@@ -1,0 +1,12 @@
+accepted m1
+turn_started
+tool_started exec-019a0000-0000-7000-8000-000000000202 parent="" commandExecution summary="/bin/sh -lc 'touch fern-notes.txt'" input={"command":"/bin/sh -lc 'touch fern-notes.txt'","cwd":"/work"}
+permission codex-req-1 call=exec-019a0000-0000-7000-8000-000000000202 commandExecution cwd="/work" denyStopsTurn denyNoMessage step={"command":"/bin/sh -lc 'touch fern-notes.txt'","cwd":"/work"} input={"command":"/bin/sh -lc 'touch fern-notes.txt'","cwd":"/work","reason":"Ada asked for fern-notes.txt in the project, and the sandbox keeps it read-only: may I create it?"}
+tool_ended exec-019a0000-0000-7000-8000-000000000202 ok exit=0 cut=false output=""
+tool_started exec-019a0000-0000-7000-8000-000000000203 parent="" commandExecution summary="/bin/sh -lc 'curl -s https://shop-api.example.com/health'" input={"command":"/bin/sh -lc 'curl -s https://shop-api.example.com/health'","cwd":"/work"}
+notice declined "Codex asked for something a chat cannot show here; Conductor declined it."
+tool_ended exec-019a0000-0000-7000-8000-000000000203 denied exit=none cut=false output=""
+turn_ended interrupted in=0 out=0 cost=0.00000000
+--- written
+{"id":1,"result":{"decision":"accept"}}
+{"id":2,"result":{"decision":"cancel"}}

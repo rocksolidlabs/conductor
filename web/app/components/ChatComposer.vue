@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ScopeItem } from '~/utils/chat'
 import { chatBytes, chatCounter, chatTooLong, cleanChatText } from '~/utils/chat'
-import { MAX_SUBMIT } from '~/utils/protocol'
+import { MAX_SUBMIT, OPERATOR_ONLY_LINE } from '~/utils/protocol'
 import { giveFocusBack, type ReplyTaken } from '~/utils/reply'
 import { OwnLines, RowDrafts } from '~/utils/rowDrafts'
 import { afterPick, expandsLine, freeHeld, listsOpen, markInput } from '~/utils/boxLine'
@@ -41,8 +41,11 @@ const props = withDefaults(
      * files then; `folder` is the session's folder, for the line about a file outside it. A line goes for expand only when the person
      * typed or pasted it, or picked from the list, themselves (OwnLines); `send`'s third argument says so, and hands back a refused
      * line (`back`).
+     *
+     * `noMessage` is the server's word that this connection's lines cannot reach the chat: no field and no Send, OPERATOR_ONLY_LINE in
+     * their place; Stop turn and the owner's words stay. A line kept for this session stays kept, for a box drawn again.
      */
-    agent?: { verbatim?: boolean; running: boolean; canStop: boolean; said?: string; name?: string; draftKey?: string; asked?: { id?: string; choices: boolean; reply: boolean } | null; expand?: boolean; folder?: string }
+    agent?: { verbatim?: boolean; running: boolean; canStop: boolean; said?: string; name?: string; draftKey?: string; asked?: { id?: string; choices: boolean; reply: boolean } | null; expand?: boolean; folder?: string; noMessage?: boolean }
     /**
      * The agent's box's files for `@` (UX3 R6): the words typed after it ('' for the files the agent touched) to the paths from the
      * folder, and whether more match than came; rejected when the read was refused. None where this connection may not read files:
@@ -174,7 +177,8 @@ function keepCursor() {
 }
 
 function send(to: string) {
-  if (props.disabled || empty.value || tooLong.value) return
+  // A box whose lines cannot reach the chat is not drawn: nothing goes from it.
+  if (props.disabled || props.agent?.noMessage || empty.value || tooLong.value) return
   if (answering.value) return answer()
   const key = lineKey.value
   const mine = expandsLine(true, own, key, draft.value)
@@ -389,7 +393,10 @@ function keepTyping(e: Event) {
   <form v-if="agent" ref="form" class="relative flex flex-col gap-1.5 px-3 py-2.5" data-chat-composer @submit.prevent="(e: Event) => e.isTrusted && send('')">
     <ChatBoxMenu v-if="menuOpen" :id="menuId" :kind="menuKind" :rows="menuRows" :active="active" :foot="menuFoot" @pick="(i, trusted) => pick(i, trusted)" @hover="(i) => (active = i)" />
     <div class="flex items-end gap-2">
+      <!-- A connection whose lines cannot reach this chat is told so before it types: no field and no Send. -->
+      <p v-if="agent.noMessage" class="min-w-0 flex-1 self-center text-sm text-muted" data-chat-no-message>{{ OPERATOR_ONLY_LINE }}</p>
       <UTextarea
+        v-else
         ref="input"
         v-model="draft"
         :placeholder="boxPlaceholder"
@@ -417,18 +424,20 @@ function keepTyping(e: Event) {
       <UTooltip v-if="agent.running && agent.canStop" :text="`Stops what ${who} is doing now. The conversation stays.`">
         <UButton label="Stop turn" icon="i-lucide-square" color="neutral" variant="outline" class="flex-none" data-chat-stop @click="emit('stop')" />
       </UTooltip>
-      <UTooltip text="Enter sends · Shift+Enter for a new line" :disabled="phone">
+      <UTooltip v-if="!agent.noMessage" text="Enter sends · Shift+Enter for a new line" :disabled="phone">
         <UButton type="submit" :label="answering ? 'Answer' : 'Send'" icon="i-lucide-send" class="flex-none" :disabled="disabled || empty || tooLong" :data-chat-answering="answering || undefined" data-chat-send />
       </UTooltip>
     </div>
-    <p v-if="slash && agent.verbatim === true" class="text-[11px] text-muted" data-chat-help="verbatim">Sent as plain text. To run a command, switch to Terminal.</p>
-    <p v-else-if="slash && agent.verbatim === false" class="text-[11px] text-muted" data-chat-help="commands">Messages starting with <code class="font-mono">/</code> may run as the agent's commands.</p>
-    <p v-else-if="plainSlash" class="text-[11px] text-muted" data-chat-help="plain">Sent as plain text. Type it yourself to run it as a command.</p>
-    <p v-if="outside" class="text-[11px] text-warning" role="status" data-chat-outside><span class="font-mono" data-mono="path">{{ outside }}</span> is outside {{ folderName }}. The agent attaches it without asking.</p>
-    <p v-if="note || stale" class="text-[11px] text-warning" role="status" data-chat-box-note>{{ note || 'Its question was answered. Empty the box to write a message instead.' }}</p>
+    <template v-if="!agent.noMessage">
+      <p v-if="slash && agent.verbatim === true" class="text-[11px] text-muted" data-chat-help="verbatim">Sent as plain text. To run a command, switch to Terminal.</p>
+      <p v-else-if="slash && agent.verbatim === false" class="text-[11px] text-muted" data-chat-help="commands">Messages starting with <code class="font-mono">/</code> may run as the agent's commands.</p>
+      <p v-else-if="plainSlash" class="text-[11px] text-muted" data-chat-help="plain">Sent as plain text. Type it yourself to run it as a command.</p>
+      <p v-if="outside" class="text-[11px] text-warning" role="status" data-chat-outside><span class="font-mono" data-mono="path">{{ outside }}</span> is outside {{ folderName }}. The agent attaches it without asking.</p>
+      <p v-if="note || stale" class="text-[11px] text-warning" role="status" data-chat-box-note>{{ note || 'Its question was answered. Empty the box to write a message instead.' }}</p>
+    </template>
     <p v-if="agent.said" class="text-[11px] text-warning" role="status" data-chat-said>{{ agent.said }}</p>
-    <p v-if="waitingBack" class="text-[11px] text-warning" role="status" data-chat-waiting>{{ waitingBack === 1 ? 'A message was not sent: it comes back here once you send or clear this one.' : `${waitingBack} messages were not sent: each comes back here once you send or clear the one before.` }}</p>
-    <span v-if="counter" class="self-end font-mono text-[11px] text-muted" :class="tooLong && 'text-error'" data-mono="measure" data-chat-counter>{{ counter }}</span>
+    <p v-if="waitingBack && !agent.noMessage" class="text-[11px] text-warning" role="status" data-chat-waiting>{{ waitingBack === 1 ? 'A message was not sent: it comes back here once you send or clear this one.' : `${waitingBack} messages were not sent: each comes back here once you send or clear the one before.` }}</p>
+    <span v-if="counter && !agent.noMessage" class="self-end font-mono text-[11px] text-muted" :class="tooLong && 'text-error'" data-mono="measure" data-chat-counter>{{ counter }}</span>
   </form>
   <form v-else class="flex flex-col gap-1.5 border-t border-default px-3 py-2.5" data-chat-composer @submit.prevent="send(scope)">
     <p v-if="offline" class="text-[11px] text-warning" data-chat-offline>Messages send once you are back online</p>

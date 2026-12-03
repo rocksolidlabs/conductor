@@ -23,6 +23,12 @@ export interface AgentCopy {
   /** The copy's trust question and its answers (the catalog's trustPrompt and trustAnswers), in place of the copied agent's. */
   trustPrompt?: string
   trustAnswers?: Array<{ label: string; input: string }>
+  /**
+   * The copy's command one program, as a person's install has it: a wrapper under the server's root (`bin/<id>/<from>`) that runs the
+   * copied agent's command with the arguments it is given. A chat takes no word of its own in a command (the e2e catalog's are a shell
+   * and the stub's path).
+   */
+  oneWord?: boolean
   /** Whether the copy takes extra arguments (the catalog's allowArgs), in place of the copied agent's. */
   allowArgs?: boolean
 }
@@ -116,11 +122,19 @@ async function startOwn(o: OwnServerOptions, root: string, log: string, remove: 
   scratchRepo(repo)
   const config = join(root, 'conductor.json')
   renderConfig(join(here, 'conductor.e2e.json'), config)
-  const cfg = JSON.parse(readFileSync(config, 'utf8')) as { catalog: { agents: Array<{ id: string; name: string; env?: Record<string, string> }> } }
+  const cfg = JSON.parse(readFileSync(config, 'utf8')) as { catalog: { agents: Array<{ id: string; name: string; command: string[]; env?: Record<string, string> }> } }
   for (const a of o.agents ?? []) {
     const base = cfg.catalog.agents.find((x) => x.id === a.from)
     if (!base) throw new Error(`the e2e catalog has no agent ${a.from} to copy as ${a.id}`)
-    cfg.catalog.agents.push({ ...JSON.parse(JSON.stringify(base)), id: a.id, name: a.name ?? `${base.name}, ${a.id}`, env: { ...base.env, ...a.env }, ...(a.promptShape ? { promptShape: a.promptShape } : {}), ...(a.protocol ? { protocol: a.protocol } : {}), ...(a.trustPrompt ? { trustPrompt: a.trustPrompt, trustAnswers: a.trustAnswers } : {}), ...(a.allowArgs !== undefined ? { allowArgs: a.allowArgs } : {}) })
+    let command = base.command
+    if (a.oneWord) {
+      const dir = join(root, 'bin', a.id)
+      mkdirSync(dir, { recursive: true })
+      const wrap = join(dir, a.from)
+      writeFileSync(wrap, `#!/bin/sh\nexec ${base.command.map((w) => `'${w.replaceAll("'", "'\\''")}'`).join(' ')} "$@"\n`, { mode: 0o755 })
+      command = [wrap]
+    }
+    cfg.catalog.agents.push({ ...JSON.parse(JSON.stringify(base)), id: a.id, name: a.name ?? `${base.name}, ${a.id}`, command, env: { ...base.env, ...a.env }, ...(a.promptShape ? { promptShape: a.promptShape } : {}), ...(a.protocol ? { protocol: a.protocol } : {}), ...(a.trustPrompt ? { trustPrompt: a.trustPrompt, trustAnswers: a.trustAnswers } : {}), ...(a.allowArgs !== undefined ? { allowArgs: a.allowArgs } : {}) })
   }
   if (o.keep) {
     const copies = new Set((o.agents ?? []).map((a) => a.id))

@@ -644,8 +644,8 @@ exec --json` rejects every approval request (its source,
 | types are "specific to the Codex version you ran" (`codex app-server generate-json-schema`) | app-server.md | documented | the row records the schema of `MinVersion` and decodes leniently |
 | a TUI resumes an app-server thread by its id (`codex resume <UUID>`); one writer per thread across processes ("already has an active writer") | Codex's source (`codex-rs/tui/src/lib.rs`, `codex-rs/rollout/src/writer_lock.rs`) | undocumented | the move is offered only after its own observation (design 9) |
 | several clients of one app server: the first answer to an approval settles it | Codex's source (`outgoing_message.rs`) | undocumented | Conductor never attaches a second client: no `--remote` terminal on a protocol thread |
-| whether a message's text is taken as written | not found | not stated | row 10 reads and states it before Codex is declared; `Verbatim` is set from it |
-| whether the app server loads the same folder settings the TUI loaded for the session | to be read by row 10 | open | row 10 answers it before Codex is declared |
+| whether a message's text is taken as written | not found | not stated; row 10's looks saw it reach the program as written (Codex 0.172.0) | `Verbatim` stays false: no documented mark (row 10, The declaration) |
+| whether the app server loads the same folder settings the TUI loaded for the session | row 10's looks (Codex 0.172.0) | seen: the same, the folder's own configuration and tool servers only where Codex trusts it | stated in row 10, The declaration |
 
 #### The Agent Client Protocol (one client, third)
 
@@ -1057,8 +1057,11 @@ is `PermissionWithdrawn`.
    folder's own settings can switch off (`disableAllHooks`); a mod the
    person installed can still approve some calls a deny rule refuses
    (permissions.md); and the folder's own hooks and helpers run as the
-   person's account, as they do in the terminal (of tool servers a chat
-   loads Conductor's alone: design 4). With row 12, what the operator's
+   person's account, as they do in the terminal (of tool servers a Claude
+   Code chat loads Conductor's alone: design 4). For Codex, Conductor's deny
+   list judges a command's request and a file change's and nothing else; a
+   request a tool server passes on is shown and answered, never judged;
+   what Codex runs without asking, in its terminal or its chat, it runs. With row 12, what the operator's
    own typed `/command` changes (the conversation, the model, the agent's
    own settings) is the agent's, as it is in its terminal; row 12's
    by-hand checks state what `/clear`, `/model`, `/mcp` and a settings
@@ -1586,13 +1589,16 @@ Every string is one short sentence.
 | a link's line that begins with `/` or names a file (row 12) | "Sent as plain text from a shared link." |
 | a move pressed during a turn | "Moves to Chat when this turn ends." / "Moves to the terminal when this turn ends." |
 | a move to Chat noted at the launch, before the first reply (#1174) | "Moves to Chat after the agent's first reply." |
+| a move to Chat noted, or pressed, on a terminal that shows no turn and no turn's end reported (#1240) | "Moves to Chat after the agent's next reply." |
 | a noted move that cannot be made (`move_refused`) | "A request is waiting for an answer." / "Background work is still running." / "A crew member's way is its run's." / "This agent cannot move its conversation yet." / "Sessions on another machine stay in their terminal." / "Sessions launched with an added folder stay in their terminal." / "This session's arguments hold <flag>; it stays in its terminal." |
-| the session moving (`moving`) | "The session is moving; try again in a moment." |
+| a move under way, the switch's line (#1239) | "Moving to Chat…" / "Moving to the terminal…" |
+| a move under way, in a window opened during it, told no direction | "Moving…" |
+| the session moving (`moving`): a press, a message, keys refused during a move | "The session is moving; try again in a moment." |
 | a permission answer from a non-answerer (`not_answerer`) | "Only the person who runs this server can answer." |
 | a permission answer that no longer matches (`stale_request`) | "This request changed or was answered." |
 | an `answer` or a line naming a permission request (`permission`) | "Answer this request with its own buttons." |
 | a request's entry, ended | "Answered by the agent's own rules." / "The request was lost." / "The turn was stopped." |
-| what the agent is told when Conductor denies | "Conductor keeps agents out of its own files." / "Too many requests are waiting; this one was denied." / "Nobody answered in time." / "The session ended before anyone answered." / "Not a call this session is making." / "Already asked." / "Conductor cannot show this call exactly." / "This call's input is too large for Conductor to show it whole." / "Conductor lost this request." / "Withdrawn: answered elsewhere." |
+| what the agent is told when Conductor denies | "Conductor keeps agents out of its own files." / "Too many requests are waiting; this one was denied." / "Nobody answered in time." / "The session ended before anyone answered." / "Not a call this session is making." / "Already asked." / "Conductor cannot show this call exactly." / "This call's input is too large for Conductor to show it whole." / "This chat holds too many large requests to show another; Conductor declined it." / "Conductor lost this request." / "Withdrawn: answered elsewhere." |
 | `transcript_gone` | "That part of the chat is no longer kept." |
 | an older switchyard | "Chats are not published: the switchyard is older than this server." |
 | another Claude Code session holds the conversation | "Another Claude Code session holds this conversation." |
@@ -3314,7 +3320,83 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   that short with no field to show apart. A Bash call with a
   `description` is opened before Allow once: the description is part of
   what is approved. The opened input is every field's name and its value
-  as text; a tab is drawn `\t`, as a carriage return is `\r`.
+  as text; a tab is drawn `\t`, as a carriage return is `\r`. A value that
+  is an object or an array is drawn member by member
+  (`permissionInput.ts` `shownValue`, `PermissionValue.vue`): an object's
+  members as rows in a bordered box, those drawn on one line first, then its
+  boxes, then its text of several lines, each in the order the input holds
+  them (a file's path and kind above its diff); an
+  array's items in order, each in a bordered box under its place, which the
+  page draws ("1 of 2"); a string as text with its line breaks in an inset
+  block of its own; a number, true, false, null, `{}` and `[]` as their
+  JSON. A name and a place are never inside a block that holds text, so no
+  text passes for a row or a second item. Every member is drawn, one the
+  page does not know too. A box deeper than three levels (a row's value is
+  the first: `MAX_SHOWN_DEPTH`), one of more than 100 members or items
+  (`MAX_SHOWN_MEMBERS`), and a nested string past 256 KiB (`MAX_SHOWN_STRING`,
+  the most of an input the page reads, so that a nested string is drawn as a
+  row's own is) is that value's canonical line alone. The digest stays the
+  canonical bytes'; the marks for characters not shown as typed, and the
+  read from the first row to the end, cover every string drawn. Every string
+  the card draws as text (the tool, the folder, a tool server's name, tool and
+  message, every string of the input at any depth, names too, every other leaf
+  drawn on a line of its own by its literal (a number as written, true, false,
+  null, `{}`, `[]`; an array's places, "1 of 2", are the page's own words), the
+  words of an array joined as the line draws them, and the canonical line of the input and
+  of every box the card draws as one line) is kept for the copied-output check
+  twice, as it is and as drawn (`internal/session/shown.go`: `drawnText`
+  mirrors `markWhole` and `markHidden`; which characters are marks is one
+  table, `internal/session/shown_table.go` and
+  `web/app/utils/shownAsTyped.json`, written from the Go toolchain's Unicode
+  tables by `TestTheShownTableIsTheToolchains` with
+  `CONDUCTOR_WRITE_FIXTURES=1`, which fails when the toolchain's tables
+  differ; the page never asks its engine's classes, and a character the table
+  does not hold is a mark on both sides; the fixture
+  `web/app/utils/hiddenMarks.drawn.json` is read by the page's test and the
+  session's), under `<seq>/shown/1` and on: parts of `MaxTranscriptPart`, each
+  cut where it falls, the next beginning at least 1 KiB before the cut and far
+  enough back that the bytes up to it hold 64 as the index folds them
+  (`shownBack`), back to the part's start at most. The text is built through a
+  writer that stops at `MaxShownText` (2 MiB, eight parts, each overlap counted
+  again): a request whose text would pass it is not shown, refused before its
+  entry is published with the words of an input too large to show
+  (`TooLargeWords`, a tool server's `ServerNotShownWords`). A session's
+  requests keep at most `MaxShownKept` (32 MiB) so, every entry's text as
+  drawn counted, held at the door (`shownFitsLocked`, asked under the
+  session's lock before every path that keeps a request's text, its
+  refusals among them, in the same hold as the charge): a request whose text
+  has no room keeps nothing and is not drawn, a `not_shown` notice of fixed
+  words in its place (`ShownFullWords`, which the agent is told too), costing
+  the budget nothing and moving the transcript's own bounds on. The budget
+  adds no eviction beyond what the transcript already did: the count and
+  the kept text leave with their entry when the transcript's bounds let it
+  go, or with the transcript itself, and at no other moment (not at an
+  answer, a withdrawal, a child started again, or a session stopped while
+  its transcript is kept; an input part let go alone gives nothing back).
+  A tool step's summary as drawn is counted and never refused, under 3 MiB
+  for the transcript's thousand entries: 35 MiB at most, of that text
+  alone. A no-break
+  space is a mark on both sides (the table takes it out: an engine's copy turns
+  it into a space). A tool step keeps its summary as its row draws it
+  (`stepShown`). A tool server's request refused past the bound a card reads
+  keeps and draws none of its words. The card's head line ("Tool server
+  <name> asks"), the line read out of the summary before the input is read
+  (`summaryLine`, mirrored in Go), and the text of an input that is not strict
+  JSON are kept too; an escape in a string kept as it is is ended after it, so
+  that no sequence it begins hides the lines after it from the index. **The
+  proof**: the card draws its tool, line, server's name, folder and rows from
+  `cardText`'s pieces (`web/app/utils/permissionCard.ts`) and nothing else, and
+  `copiedLines` reads the same pieces as a copy takes them (the page's own words
+  left out); a vitest writes a fixture of generated inputs (seed 1175, 363
+  cases: every kind of request taken and refused, every class of character, the
+  bounds and past them, values that grow when drawn, literals, names with marks,
+  summaries cut in their line) with those lines to
+  `internal/api/testdata/card-lines.json` under `CONDUCTOR_WRITE_FIXTURES=1` and
+  checks it current; `TestEveryLineACardCopiesIsKept` shows each line at least
+  the index's shortest whole line (16 bytes) is a whole line the index holds of
+  the entry's pieces (or, past a part, every run it matches is), the pieces built
+  by the request's own path (`requestKept`, through `sessiontest.RequestKept`).
+  It shows nothing of runs of shorter lines.
 - **The note shown once** (the first press of Chat in a browser, kept in
   its storage) is a toast: the vendor's-terms sentence as its title, with
   the agent's site as its action where the catalog gives an `https`
@@ -3590,76 +3672,213 @@ session's question and its reply carries the verdict for its id alone,
 "Sent as written" line is drawn only if it holds), and a second mode of
 the stub with its Playwright run. **18 h.**
 
-**As built, row 10, before the live look** (#1175; `internal/agentproto/codex.go`,
+**As built, row 10** (#1175; `internal/agentproto/codex.go`,
 `codex_argv.go`, its fixtures in `testdata/codex`, `internal/api/chat_start.go`,
 `move.go`, `internal/session/permission.go`, `web/e2e/stub-protocol-codex.mjs`).
-Codex's catalog declaration is not made: `codexMoves` and `codexVerbatim` are
-false and no built-in names `codex-app-server` until the look below.
+Codex's catalog declaration is made, on the looks with Codex 0.172.0 (the
+facts they settled are under "The declaration" below): the built-in Codex
+names `codex-app-server`, `codexMoves` is true, and `codexVerbatim` stays
+false.
 
-- `CodexMinVersion` is 0.167.2, the version whose schema
+- `CodexMinVersion` is 0.172.0, the version whose schema
   (`codex app-server generate-json-schema`, with and without
   `--experimental`, under an empty `CODEX_HOME`) the driver was written to;
-  `testdata/codex/surface-0.167.2.json` keeps the extract
-  `TestCodexStableSurfaceOnly` holds every written line to. No real run was
-  recorded: the fixtures are hand-built from the schema and the app-server
-  page's order of messages, and say so.
-- `initialize` sends `clientInfo` (`conductor`) and no `capabilities` at all.
+  `testdata/codex/surface-0.172.0.json` keeps the extract
+  `TestCodexStableSurfaceOnly` holds every written line to. There is no
+  maximum: a later version that asks less asks less in its terminal too,
+  and one that sends what the closed shapes do not know has that request
+  declined or its resume refused. The fixtures are recorded from a real run
+  of 0.172.0, every private field rewritten (`testdata/codex/README.md`);
+  hand-built ones stay for what no recording holds.
+- `initialize` sends `clientInfo` (`conductor`) and the capabilities
+  `{"experimentalApi": true}`, no other (the Scope above said no
+  `experimentalApi`: the capability is named so that the app server takes
+  nothing out of a command's approval, and a request that carries added
+  permissions arrives with them and is refused, rather than arriving
+  without them and being read as an ordinary one); nothing of the experimental surface
+  is ever sent (no experimental method, no experimental field of a request):
+  the driver's requests are the stable surface's. For a connection without
+  that capability the app server's outgoing filter removes the field
+  `additionalPermissions` from a command's approval (the only field it
+  removes) and holds back the 25 notifications marked experimental; with
+  it, a request that carries added permissions arrives with them and is not
+  read (below). The driver reads an approval's parameters through its
+  closed table, refuses a request method it does not know (`-32601`), and
+  ignores a notification method it does not know, those the capability
+  lets through among them. What the capability changes was read from the
+  source of 0.172.0, `CodexMinVersion`: a later version's source is read
+  again for it before the oldest qualified version is moved.
   Its answer's shape check needs a `userAgent`; the version after its first
-  slash (`codex_cli_rs/0.163.0 (...)`, the usage reader's recorded form) is
+  slash (`conductor/0.172.0 (...)`, the form the program gives a client named
+`conductor`) is
   held to `CodexMinVersion` where it names one, and one that names none
   passes, the probed version having been checked at the start. `Begin` also
-  resumes the thread (`thread/resume` with `excludeTurns`, the session's
-  folder as `cwd`): a thread not resumed stays in the terminal.
+  resumes the thread stating nothing but its id (`thread/resume` with
+  `threadId` and `excludeTurns` alone: what a resume states is saved in the
+  conversation, so the chat runs under what the conversation holds, as its
+  terminal does). The resume's answer is checked on the reader before
+  anything of it reaches the session (`checkResume`): the thread asked for,
+  the session's folder (each path resolved, every symbolic link followed,
+  before they are compared), the reviewer `user`, an approval policy of
+  `untrusted`, `on-request` or `never` (a granular one is not read), a
+  sandbox of its closed shape, a permission profile absent, null or of its
+  shape, and, for a session not launched with yolo, a policy other than
+  `never`; nothing is ranked. A failed check closes the child's input and
+  the session stays in its terminal: "Codex did not start a chat.", or, for
+  an automatic reviewer and for a conversation that never asks, words of
+  their own (proposed, for the design review). Until the check has passed,
+  no message of the thread is read.
 - A message is `turn/start` with one text input, the text as written; the
   answer to it is `Accepted`, and its refusal a notice. `turn/interrupt`
   names the turn; asked before the turn's id is known, it is written as the
   id arrives.
-- What the plan does not say, built to the lenient side: the argv is the
-  command, `app-server --listen stdio://`, the protocol's arguments, the
-  terminal's `-c`, `--config`, `--enable`, `--disable` and
-  `--strict-config`, and Conductor's MCP server as the terminal's launch gave
-  it (`agents.MCPFor`); the model, `-a` and `-s` (a yolo launch: `never` and
-  `danger-full-access`) go to `thread/resume`, the app server taking no such
-  flags; `--no-alt-screen` and `--no-daemon` are dropped; any other argument,
-  a prompt among them, refuses the move with the terminal still running
-  ("This session's arguments hold …, which a chat cannot take; it stays in
-  its terminal."), `--add-dir` in the added folder's words.
-- Approvals: a command's and a file change's, of the session's thread, are
-  handed to the session with the item's id as the call, the tool name the
-  item was announced under (`commandExecution`, `fileChange`) and an input
-  built as the item's was (`{command, cwd}`, the request's own command and
-  folder where it names them; a file change's `changes`, with its
-  `grantRoot` beside them), the request's `cwd` shown. The session takes an
-  in-stream request only for a call the stream announced (design 7, rule 1,
-  shared with the prompt tool's requests: `bindLocked`), judged at once: a
-  call of the current turn, with that id, the same name and canonical
-  input's digest, no result yet; one request per call ("Already asked.").
-  So a command's approval that names a line or a folder other than its
-  item's, a file change's that asks for a root to write under, and one for
-  an item never announced are denied "Not a call this session is making.",
-  and Codex is told `decline`. Allow answers `accept`; a deny and every withdrawal
-  the session makes answer `decline`, never `cancel`, which also interrupts
-  the turn (design 7's "the protocol's own cancel" is row 10's "accept or
-  decline only"). A file change never announced, another thread's request,
-  an MCP server's form, `item/permissions/requestApproval` and
-  `item/tool/requestUserInput` are declined at once (the last three with a
-  notice), and every other request of the server's refused `-32601`.
-- What the driver does not read is declined, never passed on without it:
-  an approval about an item holding a field beyond the ones it reads (in
-  the item, a change, or a change's kind; a kind of change other than add,
-  delete and update); a command approval asking for more than its command
-  (a network context, added permissions, a sub-approval's `approvalId`, a
-  `reason`, an `environmentId`, a kind other than `command`, a field it
-  does not read); a file change's with a `reason`; one naming no item; and
-  a file change's whose item announced no changes. A change that moves a
-  file carries its destination (`kind.move_path`) into the step's and the
-  request's input, the floor and the record (an edit at the destination,
-  the file it left deleted). A request named by an open one's id closes the
-  open one's card. A verdict on a request the driver no longer holds
-  (answered, resolved, replaced) is `ErrNoRequest`, and the session records
-  the request withdrawn, never as given.
+- The argv is the program, the app server on stdio, what one validator
+  passes of every source of the terminal's arguments (the command's own
+  words, the protocol recipe, the model flag, the yolo recipe, the
+  launch's arguments, and the session recipe's start and resume arguments
+  less the words that name the conversation), and Conductor's MCP server
+  exactly as the terminal's launch appended it, none where it appended
+  none. The validator is an allowlist: `-c` and `--config` of the model's
+  own keys (`model`, `model_reasoning_effort`, `model_reasoning_summary`,
+  `model_verbosity`, `hide_agent_reasoning`, `show_raw_agent_reasoning`)
+  and of any key under `tui`, and `--strict-config`, are passed; `-m`,
+  `--no-alt-screen` and `--no-daemon` are read; `-a`, `-s` and the bypass
+  flag are read and state nothing (the looks settled that `-a` and `-s`
+  stay: a resumed conversation keeps the approval policy and the sandbox
+  it holds, and overrides given to a process do not reach it, a terminal's
+  resume as a chat's). Any other flag, key or word refuses the move with the
+  terminal still running ("This session's arguments hold …, which a chat
+  cannot take; it stays in its terminal."), `--add-dir` in the added
+  folder's words. The terminal takes its conversation up again, after its
+  chat and after a chat that did not start, stating nothing of asking, the
+  sandbox, yolo or trust: its whole command line is built by one function
+  (`CodexTerminalArgv`), which takes `-a`, `-s` and the bypass flag out of
+  every source (the catalog's command after the program, the resume
+  recipe's options, the launch's own words, its model flag), keeps the
+  resume subcommand and the conversation's id where the recipe puts them,
+  and adds the terminal way's own overrides and Conductor's MCP server,
+  never the yolo recipe or the trust override; the conversation's saved
+  settings stand.
+- A Codex chat takes the lines of the operator's own chat connection
+  alone (`From` nil and `operatorChatLocked(By)`, under the session's
+  lock): every other line (a link's viewer's, a controller's who is not the
+  owner, the owner's through a host or a switchyard, a quiet connection's,
+  one on a crew member's chat, one relayed for its author, a run's and
+  every line Conductor writes, the API's input route's among them) is
+  refused `not_sent` before anything is queued.
+- Two requests, and no other, reach the session: a command's approval
+  (`kind` `command`) and a file change's. Each is handed over only when its
+  params are of their closed shape (every key known, a null one too; each
+  required key present; each enum value known; nested objects closed; no
+  key twice in the line), it names the chat's thread and the open turn
+  (set by `turn/started`, ended only by a `turn/completed` naming it;
+  `rootTurnId` is not read), and the item it names was announced in that
+  turn, of its kind, of its closed shape, in progress with no result, and
+  unfinished; a command's line and folder are its item's exactly; and it
+  lists `accept` and a refusal. A command's `reason` is absent, null, or a
+  string whose decoded text is at most 4,096 bytes (`MaxCodexReason`,
+  whatever its JSON spelling), kept untrimmed, the empty string too; longer
+  or of another type, the request is not read. Its `additionalPermissions`
+  absent or null is read; any other value, an empty object too, means the
+  request is not read. A file change's request with a reason is not read.
+  It goes with the item's id as the call, the name the item was announced
+  under (`commandExecution`, `fileChange`) and the item's input, so the
+  session's own binding (design 7, rule 1) judges it again; a command's
+  request that carries a reason goes with an input of the command, the
+  folder and the reason (`reason`, a row of the card as `command` and
+  `cwd` are, drawn with its marks, inside the digest the answer names and
+  what "read to its end" covers, kept as drawn for the copied-output check)
+  and the step's own input beside it (`PermissionRequest.StepInput`, the
+  command and the folder): the session binds the request to the announced
+  step by the step input's digest, at its opening and at the hand-over,
+  requires every member of the step input in the input shown with the same
+  value, and shows, answers and checks the answer against the whole input's
+  digest. The step is never announced again, and no digest leaves the
+  reason out. Allow answers `accept`; a deny and every withdrawal the session
+  makes answer the refusal the request lists, `decline` before `cancel` (the
+  recorded lists hold `accept`, an amendment and `cancel`: there a deny also
+  stops the turn, as the program's own terminal does); a file change's
+  request carries no list, and its schema's `accept` and `decline` are its
+  own. Any other such request is refused at once by the refusal it lists,
+  with a notice; where it lists none (no list, an empty one, or none
+  without accept), no refusal is invented: the open turn is stopped
+  (`turn/interrupt`), with a notice. Request ids are read by their value (a
+  string by the string it decodes to, a number by its whole value); a
+  request whose id names nothing sends the chat back to its terminal. The
+  answer and every clear of its request are one serialized step: `Reply`
+  holds the writer, then checks under the driver's lock that the request is
+  open, of the open turn, its item unfinished, and only then writes; the
+  turn's end, `serverRequest/resolved`, the item's completion and a request
+  that takes its id clear it, and a verdict on a cleared request writes
+  nothing (`ErrNoRequest`), the session recording it withdrawn.
+- A request the program passes on from a tool server (`mcpServer/elicitation/request`
+  in the form mode, its schema asking for nothing, its `_meta` marked
+  `mcp_tool_call`, every key of it read by the driver's table: the
+  program's own keys with their shapes, and Conductor's limits, a server's
+  name of 1 to 128 printable bytes, a message of at most 2000, a claimed
+  tool of 1 to 256, claimed arguments an object; display rows
+  (`tool_params_display`) that add nothing the card lacks, each naming an
+  argument once with that argument's value, as canonical JSON, or none; a
+  field read and never shown has no limit of its own; an environment named
+  is a scoped registration, declined), naming the chat's thread and the
+  open turn, is
+  handed to the session as a request of its own sort, which names no call
+  (`PermissionServer`, made by this driver alone): the server's name as the
+  program registered it, and its message, claimed tool and claimed
+  arguments in one canonical object, which the session keeps, the page
+  draws and both hash. It is bound to no call, the deny list and the skill
+  rule judge nothing of it, its words rest on none of its claims ("Allow a
+  tool server's request?"; the card "Tool server <server> asks", the name
+  in the code font, its claims under "It says:",
+  which, once the request is answered, opens what was shown from the kept
+  input, after a reload too),
+  at most 4 are open at once, and the driver holds at most 64 (those whose
+  refusal waits to be written among them), so that a command's or a file
+  change's approval always finds a place: one past them is cancelled at
+  once by the reader itself, which waits for the writer while it is held
+  and reads nothing more meanwhile. A reply that waits for the writer
+  holds its request's one place among at most 256 such replies, and gives
+  its wait up at once, writing nothing, when its request is cleared or
+  replaced; while they are at that bound the reader answers a request
+  itself in the same way, and a reply that finds no place ends the chat as
+  a request it cannot answer does: the session goes back to its terminal
+  (or ends where it cannot), the answer's card and every open request's
+  closed with that end's sentence, nothing left waiting for the writer.
+  An answer whose request is cleared or replaced while it waits, or whose
+  child's input is closed, says "The request was lost." on its card. The
+  operator alone answers it: Allow
+  writes `accept`; the operator's Deny `cancel` with the reason `user`, the
+  terminal's own line; every refusal the session makes `cancel` with none.
+  `persist` is read and never offered or written: no answer for the
+  session, no "always". One that carries the mark (its `_meta`'s
+  `codex_approval_kind` exactly `"mcp_tool_call"`, the line's keys each
+  once) and is not shown (it fails the table, names another thread or
+  turn, or comes past a bound) is cancelled with no reason
+  (`{"action":"cancel","content":null,"_meta":null}`), as the session
+  refuses one it was handed; every elicitation without the mark is
+  declined (`{"action":"decline","content":null,"_meta":null}`); each with
+  a notice: a Codex chat never accepts a tool's own question (a form with a
+  field, a link to open, one without the mark). A file change's request offers an
+  answer for the rest of the chat's child's session (`offersSession`,
+  `allow_session`, the card's Allow for this chat, the program's
+  `acceptForSession`): checked against the request as the answer is matched
+  and as it is handed, written `acceptForSession`, and recorded
+  `allowedSession` only once written; a command's does not offer it. The program's own question to a person
+  (`item/tool/requestUserInput`) and its request for more permissions
+  (`item/permissions/requestApproval`) take no refusal a chat could give:
+  the open turn is stopped and the chat says to continue in the terminal.
+  Every other request is refused `-32601`. A line past the protocol's bound
+  is never read from its cut start, and an answer that names a key twice is
+  no answer: the chat goes back to its terminal and says to continue there,
+  or, where it cannot go back, the session ends saying so and how to
+  continue in its terminal. A numeric request id is read exactly from its
+  digits (never through a float); a request named by the id of one the
+  driver holds clears that one and closes its card before it is judged. A
+  change that moves a file carries its destination (`kind.move_path`) into
+  the step's and the request's input, the floor and the record (an edit at
+  the destination, the file it left deleted).
 - The floor reads a Codex step's paths: a file change's `changes[].path`,
-  each change's `kind.move_path` and `grantRoot`, a command's `cwd`, and the
+  each change's `kind.move_path`, a command's `cwd`, and the
   command line's relative words from that folder as well as from the
   session's. An in-stream request that names no call is denied, as is one
   read while a stop is under way, and an answer that arrives during a stop
@@ -3668,7 +3887,9 @@ false and no built-in names `codex-app-server` until the look below.
   it lists no permission tool to Codex's model (Codex asks in its own
   stream); Codex's notify and hooks have the variable from Codex's own
   environment, which the live look confirms.
-- Items: `commandExecution` (its exit, its output, `declined` as denied),
+- Items, of the open turn alone: `commandExecution` (its exit, its output;
+  `declined` is denied only where the driver refused its own request, else
+  an error),
   `fileChange` (each change a `file` entry, counted from its diff),
   `mcpToolCall` (as `mcp__<server>__<tool>`), `dynamicToolCall`, `webSearch`;
   `agentMessage` streamed by its deltas; reasoning, plans and the rest are
@@ -3676,38 +3897,107 @@ false and no built-in names `codex-app-server` until the look below.
   use is the thread's total less the total at its start; a failed turn's
   `usageLimitExceeded`, `contextWindowExceeded` or `sessionBudgetExceeded` is
   `limit`; `unauthorized` before a first answer goes back to the terminal
-  ("Codex is not signed in; sign in from its terminal."). Codex's stable
-  surface reports no background work after a turn: `Background` is never
-  told.
+  ("Codex is not signed in; sign in from its terminal."). The driver tells
+  the session nothing of work after a turn: the chat shows what the
+  program reports and claims nothing more.
 - The words of a failed start are each driver's own (`StartWords`,
   `NotQualifiedFor`, `NotStartedFor`).
 - The stub's second mode (`stub-protocol-codex.mjs`, reached from
   `stub-protocol.mjs` by `app-server` or `STUB_PROTOCOL_AGENT=codex`, and
   from the terminal stub by `app-server` with `CONDUCTOR_PROTOCOL=1`);
   `TestStubCodexSpeaksTheDriver` holds it to the driver, and
-  `chat-codex.spec.ts` walks a Codex chat (its `fixme` lifted with
-  `CODEX_MOVES` by the declaration).
+  `chat-codex.spec.ts` walks a Codex chat (`CODEX_MOVES` true since the
+  declaration).
 
 **Read and stated before Codex is declared, beside the look below:**
 
-- What the floor covers for Codex. Claude Code keeps Conductor's deny rules
-  in every mode; for Codex the floor sees only the steps Codex asks about,
-  and a command its own policy runs unasked (a read inside its sandbox, a
-  safe command, everything under `never`) reaches no floor. Before the
-  declaration, one of two: the chat's child gets a floor it keeps itself
-  (its own configuration puts the deny list's places out of its sandbox's
-  reach, and a launch whose policy asks about nothing is not moved to
-  Chat), or this limit is stated under design 7's "What the floor does not
-  promise". The live look decides which is possible.
-- The fixtures. The live look records a file change's announcement before
-  its approval and replaces the hand-built fixtures; until a recording
-  shows a change set is whole when it is announced, a file change's
-  approval whose announced item has no changes is declined (as built).
+- What the floor covers for Codex: stated under design 7's "What the floor
+  does not promise". Claude Code keeps Conductor's deny rules in every
+  mode; for Codex the floor sees only the steps Codex asks about, and a
+  command its own policy runs unasked (a read inside its sandbox, a safe
+  command, everything under `never`) reaches no floor.
+- The fixtures: recorded (above); a file change's announcement carries
+  the whole change set before its approval, and an approval whose
+  announced item has no changes is declined.
 - Whether Codex has a tool by which the model runs a folder's command or a
   skill (a skill tool). As built it has none: its skills are files it
   reads, its reads and commands asked as any other. The look reads its own
   tool list; one that has such a tool adds its name to
   `session.SkillTools` before the declaration.
+
+**The declaration.** Made in one commit on the looks with Codex 0.172.0
+(the looks are below; what they settled is stated here and nothing else
+of them):
+
+- **The move.** A conversation begun in Codex's terminal is taken up by
+  the chat and back, each side seeing the other's turns. The terminal's
+  process ends before the chat's child starts, and the chat's before the
+  terminal starts again: never a second client on a thread.
+- **What the chat runs under.** A resumed conversation keeps the approval
+  policy and the sandbox it holds, and overrides given to a process do not
+  reach it. So the chat's resume states nothing, and `-a`, `-s` and the
+  bypass flag are read and state nothing.
+- **Folder settings.** The app server loads what the terminal loads for
+  the folder: its `AGENTS.md` either way, and the folder's own Codex
+  configuration and tool servers only where Codex trusts the folder. The
+  person's own tool servers start in a chat as they do in the terminal.
+- **A message that starts with `/` or holds `@path`** reaches the program
+  as written: its text unchanged, nothing attached by the app server.
+  `Verbatim` stays false all the same, since the app server's pages state
+  no as-written mark; the chat's box says nothing that suggests otherwise.
+- **A command that asks** carries a reason and lists `accept`, an
+  amendment and `cancel`. Its card shows the command, its folder and the
+  reason; Allow once runs it; the refusal is `cancel`, which ends the turn,
+  so the button says "Deny and stop turn".
+- **A file change** lists a refusal that lets the turn go on ("Deny").
+  "Allow for this chat" holds for later changes of the same file in that
+  chat, and is asked again after a move back to the terminal and into the
+  chat again.
+- **A tool server's request**, Conductor's own tools among them, comes as
+  `mcpServer/elicitation/request` and is put to the operator on a card of
+  its own ("Tool server <server> asks"), each time: no answer is kept for
+  the session.
+- **What a Codex chat does not do.** A command has no lasting answer: each
+  one asks. Only the person who runs the server, signed in to it directly,
+  can message it. It forms no crew: its agent's form_crew is refused
+  (`409 chat_no_crew`, "A Codex chat cannot join a crew. Move it to its
+  terminal first.") before anything of the crew is made.
+- **The move to Chat follows the terminal's title** (`internal/session/threadgate.go`).
+  A Codex launch asks for `tui.terminal_title=["activity","run-state","thread-id"]`
+  where the version is known at the launch to be at least `CodexMinVersion`
+  (the cached probe, else one probe bounded as the move's own); the decision
+  is made once for the terminal, and the terminal a move back starts keeps
+  the launch's words. Codex ends each title with " | " and the shown
+  thread's id cut to 29 characters and "...". The session reads that part
+  from every title before any window has the output, also after the program
+  has reported its status; a title without it leaves none, and the working
+  state reads each title with it taken off. A move to Chat begins only while
+  the last title read names a part that begins the kept id: looked at where
+  a press, a noted move and a launch as a chat begin, and again before the
+  terminal's process is stopped. A press is refused, and a noted move waits,
+  in "Chat is off while this terminal is on another conversation." or
+  "Conductor cannot tell which conversation this terminal is on, so it stays
+  in its terminal."; before the first reply, and for an older program, the
+  words are those of before. A noted move refused at the second look keeps
+  its note and is tried again once that move has unwound and whenever the
+  title's part changes. The gate's words a window was given (a press's
+  refusal, a refused move's way message) are taken down by a way message to
+  every viewer once a title read names the kept conversation again, and at
+  once where a title read did so between the gate's judgement and the words'
+  being given (the gate is looked at once more as they are noted; the press
+  or the move stays refused); a title read never puts them up, and other
+  words are left. The part goes with the
+  terminal's process, and a terminal that starts names none until its title
+  is read. The gate writes
+  nothing and selects nothing: the kept id, every report's handling and the
+  id a move resumes, read after the stop, are as before.
+- **The stated limit.** After a new conversation is begun in the terminal
+  (`/clear`, `/new`, `/fork`, a `/resume` of a newer one), the session stays
+  in its terminal while the terminal is on it: the kept id stays the lowest
+  reported, and a move takes up only the conversation the session keeps. A
+  title is not an authority: a picker over a thread leaves its title, another
+  program may write one, and two ids may share 29 characters; where the gate
+  passes wrongly, the move is the one made before it.
 
 **Row 10's live look, before the declaration** (one session of the real
 Codex at `CodexMinVersion` or later, in a throwaway repository): the

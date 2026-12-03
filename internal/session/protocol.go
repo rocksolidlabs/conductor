@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -64,7 +65,14 @@ const (
 	ChangeDelete    = way.FileDelete
 )
 
+// The sorts of an in-stream request (PermissionRequest.Kind).
+const (
+	PermissionCall   = way.PermissionCall
+	PermissionServer = way.PermissionServer
+)
+
 func init() {
+	way.Kept = keptOf
 	way.Enter = func(local any, start way.Start) error {
 		s, ok := local.(*Local)
 		if !ok || s == nil {
@@ -115,6 +123,17 @@ const (
 	TooManyQueuedWords  = "Too many messages are waiting."
 	PermissionCardWords = "Answer this request with its own buttons."
 	NoExpandWords       = "Not sent: here a message goes to the agent as plain text. Send it again, or use Terminal for a command."
+	// OperatorOnlyWords refuse a line on a chat whose driver takes the
+	// operator's own lines alone (OperatorOnlyLine without "Not sent: ").
+	OperatorOnlyWords = "Not sent: " + OperatorOnlyLine
+	// OperatorOnlyLine says who can message such a chat.
+	OperatorOnlyLine = "only the person who runs this server, signed in to it directly, can message a Codex chat."
+	// ChatNoCrewWords refuse a crew asked around a chat whose driver takes
+	// the operator's own lines alone (TakesOperatorOnly): a crew member's
+	// chat takes no one's lines (operatorChatLocked) and a crew member does
+	// not move back to its terminal (CrewStaysWords). The agent that asked
+	// is told the same words.
+	ChatNoCrewWords = "A Codex chat cannot join a crew. Move it to its terminal first."
 
 	// What a permission request's entry says once it is no longer open,
 	// and what the agent is told with a deny.
@@ -130,6 +149,9 @@ const (
 	noticeRestarted   = "restarted"
 	noticeRestartFail = "restart_failed"
 	noticeUnreadable  = "unreadable"
+	// noticeNotShown stands in the place of a request the budget of what
+	// cards keep as drawn had no room for (ShownFullWords).
+	noticeNotShown = "not_shown"
 )
 
 var (
@@ -147,6 +169,10 @@ var (
 	// relay, on a driver with no mark, on a session in its terminal.
 	// Nothing is written: the line is never sent otherwise than asked.
 	ErrNoExpand error = &wayWords{NoExpandWords}
+	// ErrOperatorOnly refuses, on a chat whose driver takes the operator's
+	// own lines alone (OperatorOnly), every line that is not the operator's
+	// own chat connection's typed line: nothing is queued or written.
+	ErrOperatorOnly error = &wayWords{OperatorOnlyWords}
 	// ErrTooManyQueued refuses a message while MaxQueuedMessages wait.
 	ErrTooManyQueued error = &wayWords{TooManyQueuedWords}
 	// ErrUnconfirmed is a message's word when the agent did not
@@ -170,6 +196,9 @@ type protocolWay struct {
 	start    ProtocolStart
 	name     string
 	verbatim bool
+	// operatorOnly says the driver takes the operator's own chat
+	// connection's lines alone (its OperatorOnly).
+	operatorOnly bool
 	// gen counts the children the way started: an event from a child
 	// before the current one is dropped.
 	gen    uint64
@@ -312,17 +341,25 @@ type openPermission struct {
 	ref      string
 	call     string
 	question string
-	// digest is the input's (inputSha256), plain the question's plain
+	// digest is the input's (inputSha256), stepDigest the announced call's
+	// it was bound to (the input's own, unless the request named a step
+	// input: PermissionRequest.StepInput), plain the question's plain
 	// words' kind; held the POST that holds a request put to the prompt
 	// tool (nil for an in-stream one); claim the operator's answer's while
 	// it is checked, handed once its verdict is on its way; stop ends its
-	// PermissionWait.
-	digest string
-	plain  string
-	held   *heldRequest
-	claim  uint64
-	handed bool
-	stop   func() bool
+	// PermissionWait. kind is the request's sort (PermissionServer for one
+	// a tool server passes on), server that server's name, offersSession
+	// that it offers an answer for the rest of the child's session.
+	digest        string
+	stepDigest    string
+	plain         string
+	kind          string
+	server        string
+	offersSession bool
+	held          *heldRequest
+	claim         uint64
+	handed        bool
+	stop          func() bool
 }
 
 // busyLocked says a message's turn is under way or a turn runs: the next
@@ -337,6 +374,16 @@ func (s *Local) Way() string {
 		return WayProtocol
 	}
 	return WayTerminal
+}
+
+// TakesOperatorOnly says the session runs a chat whose driver takes the
+// operator's own chat connection's lines alone (takesOperatorOnly): such a
+// chat is not adopted into a crew (ChatNoCrewWords).
+func (s *Local) TakesOperatorOnly() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.way.Load()
+	return p != nil && p.operatorOnly
 }
 
 // Ready is closed once a protocol session's first child answered its
@@ -400,7 +447,7 @@ func (s *Local) enterProtocolGroup(ctx context.Context, start ProtocolStart) (in
 	}
 	wctx, cancel := context.WithCancel(context.Background())
 	p := &protocolWay{
-		start: start, name: cutAt(driver.Name(), 32), verbatim: driver.Verbatim(),
+		start: start, name: cutAt(driver.Name(), 32), verbatim: driver.Verbatim(), operatorOnly: takesOperatorOnly(driver),
 		gen: 1, child: child, driver: driver, readDone: make(chan struct{}),
 		ctx: wctx, cancel: cancel, ready: make(chan struct{}), kick: make(chan struct{}, 1),
 		tools: map[string]*openTool{}, texts: map[string]*openText{},
@@ -491,16 +538,23 @@ func (s *Local) readProtocol(p *protocolWay, gen uint64, d Protocol, child Child
 		// terminal on the same conversation, with the driver's sentence,
 		// when it came into the chat by a move and nothing else is under
 		// way. Otherwise it ends, as below.
+		var out applied
 		s.mu.Lock()
-		m := s.movedWith
-		can := m.Terminal != nil && s.moveDone == nil && p.gen == gen && !p.stopping && !p.restarting && !s.info.Status.Ended()
-		if can {
-			s.clearNotedLocked()
-			s.beginMoveLocked()
+		back := chatBack{p: p, gen: gen, m: s.movedWith, why: cutAt(CleanMessage(err.Error()), MaxNoticeWords)}
+		held := s.adopting && s.canGoBackLocked(back)
+		if held {
+			// A crew being formed around the session holds every move: the
+			// way back is made as the hold is let go (releaseAdoption).
+			s.backAfter = &back
 		}
+		can := !held && s.goBackLocked(back, &out)
 		s.mu.Unlock()
+		if held {
+			return
+		}
 		if can {
-			go s.move(WayProtocol, WayTerminal, m, cutAt(CleanMessage(err.Error()), MaxNoticeWords))
+			s.sendApplied(out)
+			go s.move(WayProtocol, WayTerminal, back.m, back.why)
 			return
 		}
 	}
@@ -767,6 +821,122 @@ func ProtocolLine(text string) string {
 	}, text))
 }
 
+// refusesAsNotOwnLocked says the chat p refuses a line as not the
+// operator's own (ErrOperatorOnly): on a driver that takes the operator's
+// own chat connection's lines alone, a line relayed for someone (relayed)
+// and every line of a connection that is not the operator's own chat
+// connection (operatorChatLocked). Submit refuses by it, and a viewer is
+// told by it that its lines cannot reach the chat (Welcome.NoMessage,
+// Way.NoMessage): one rule for both. The caller holds s.mu.
+func (s *Local) refusesAsNotOwnLocked(p *protocolWay, by *Subscription, relayed bool) bool {
+	return p.operatorOnly && (relayed || !s.operatorChatLocked(by))
+}
+
+// chatBack is a chat's own way back to its terminal (a signed-out agent):
+// the way and child it came from, what the move to the chat moved with,
+// and the driver's sentence.
+type chatBack struct {
+	p   *protocolWay
+	gen uint64
+	m   MoveStarts
+	why string
+}
+
+// canGoBackLocked says the chat b names can go back to its terminal now:
+// it came into the chat by a move, nothing else is under way, and its
+// child is still the current one. The caller holds s.mu.
+func (s *Local) canGoBackLocked(b chatBack) bool {
+	return b.m.Terminal != nil && s.moveDone == nil && s.way.Load() == b.p && b.p.gen == b.gen && !b.p.stopping && !b.p.restarting && !s.info.Status.Ended()
+}
+
+// goBackLocked begins b's way back when it can be made: every open request
+// closed with the driver's sentence (nothing is written for it: its child
+// is ending) and the move begun; the caller starts it (move) after
+// sending out. The caller holds s.mu.
+func (s *Local) goBackLocked(b chatBack, out *applied) bool {
+	if !s.canGoBackLocked(b) {
+		return false
+	}
+	if len(b.p.perms) > 0 {
+		out.event = "permission_withdrawn"
+	}
+	for len(b.p.perms) > 0 {
+		s.closePermissionLocked(b.p, b.p.perms[0], PermissionWithdrawn, b.why, nil, out)
+	}
+	out.replies = nil
+	s.beginMoveLocked()
+	return true
+}
+
+// ErrChatNoCrew refuses a crew formed around a chat that takes the
+// operator's own lines alone (ChatNoCrewWords); ErrAdopting a second crew
+// asked while one is being formed around the session.
+var (
+	ErrChatNoCrew error = &wayWords{ChatNoCrewWords}
+	ErrAdopting   error = &wayWords{AdoptingWords}
+)
+
+// AdoptingWords refuse a crew asked while one is being formed around the
+// session.
+const AdoptingWords = "A crew is already being formed around this session."
+
+// ReserveAdoption holds the session for a crew formed around it, until
+// the returned release is called (once, whatever came of the adoption):
+// refused ErrSessionEnded, ErrAdopting while another adoption holds it,
+// ErrMoving where a move has begun, and ErrChatNoCrew on a chat that takes
+// the operator's own lines alone, each judged together with taking it.
+// While it holds, no move begins: a pressed one is refused ErrMoving, a
+// noted one waits, a crew member's move is refused, and a chat's own way
+// back to its terminal is made as it is let go.
+func (s *Local) ReserveAdoption() (release func(), err error) {
+	s.mu.Lock()
+	p := s.way.Load()
+	switch {
+	case s.info.Status.Ended():
+		err = ErrSessionEnded
+	case s.adopting:
+		err = ErrAdopting
+	case s.moveDone != nil:
+		err = ErrMoving
+	case p != nil && p.operatorOnly:
+		err = ErrChatNoCrew
+	default:
+		s.adopting = true
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return func() {}, err
+	}
+	var once sync.Once
+	return func() { once.Do(s.releaseAdoption) }, nil
+}
+
+// releaseAdoption lets the hold go: a chat's way back that waited for it
+// is made now, where it still can be, and a noted move is judged again.
+func (s *Local) releaseAdoption() {
+	var out applied
+	s.mu.Lock()
+	s.adopting = false
+	b := s.backAfter
+	s.backAfter = nil
+	began := b != nil && s.goBackLocked(*b, &out)
+	s.mu.Unlock()
+	if began {
+		s.sendApplied(out)
+		go s.move(WayProtocol, WayTerminal, b.m, b.why)
+		return
+	}
+	s.tryNoted()
+}
+
+// takesOperatorOnly says the driver d takes the operator's own chat
+// connection's lines alone: its word, where it says one (Codex's); every
+// other driver takes lines as before.
+func takesOperatorOnly(d Protocol) bool {
+	o, ok := d.(interface{ OperatorOnly() bool })
+	return ok && o.OperatorOnly()
+}
+
 // submitProtocol is Submit on a session that runs in the protocol way: the
 // guards that are not the terminal's (role, which Submit has looked at,
 // length, the sender withdrawn, the session ended, the question and
@@ -796,6 +966,14 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 		// the lock the move begins under, never queued on a way that ends.
 		s.mu.Unlock()
 		return res, ErrMoving
+	}
+	if s.refusesAsNotOwnLocked(p, sub.By, sub.From != nil) {
+		// A driver that takes the operator's own lines alone: a link's
+		// viewer's, a relayed one, a run's, a quiet connection's, a peer's
+		// over the host link and every line Conductor writes itself are
+		// refused before anything is queued.
+		s.mu.Unlock()
+		return res, ErrOperatorOnly
 	}
 	if sub.Question != "" && s.permissionQuestionLocked(sub.Question) {
 		s.mu.Unlock()
@@ -1335,6 +1513,23 @@ func (s *Local) reviseLocked(seq uint64, change func(*TranscriptEntry), out *app
 	return s.transcript.revise(seq, change)
 }
 
+// stepSummary is a tool step's summary as its entry keeps it and a page is
+// sent it, cleaned once, before either: its control characters but tab and
+// line feed dropped and a byte that is not UTF-8 read as U+FFFD (as
+// CleanMessage reads them), cut to MaxAttentionMessage bytes on a
+// character's boundary, every run of white space one space, within
+// MaxEntrySummary. The wire's cleaning (wireText) leaves it as it is, so
+// what its row draws is what stepShown keeps of it.
+func stepSummary(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+	return cutAt(strings.Join(strings.Fields(cutAt(s, MaxAttentionMessage)), " "), MaxEntrySummary)
+}
+
 // noticeLocked adds a notice of the session's own. The caller holds s.mu.
 func (s *Local) noticeLocked(p *protocolWay, code, words string, out *applied) {
 	s.addEntryLocked(TranscriptEntry{Kind: EntryNotice, Turn: p.turns, Code: cutAt(code, MaxNoticeCode), Words: cutAt(CleanMessage(words), MaxNoticeWords)}, out)
@@ -1400,7 +1595,12 @@ func (s *Local) endTurnLocked(p *protocolWay, outcome string, u Usage, out *appl
 		why = TurnStoppedWords
 	}
 	for len(p.perms) > 0 {
-		s.closePermissionLocked(p, p.perms[0], PermissionWithdrawn, why, &Verdict{Cancel: true, Message: why}, out)
+		w := why
+		if p.perms[0].kind == PermissionServer && outcome != "interrupted" {
+			// What was seen, never the agent's rules: no call was asked about.
+			w = ServerTurnEndedWords
+		}
+		s.closePermissionLocked(p, p.perms[0], PermissionWithdrawn, w, &Verdict{Cancel: true, Message: w}, out)
 	}
 	// A request waiting for its call is denied: the turn it named ended.
 	p.turnEnds++
@@ -1664,13 +1864,18 @@ func (e protocolEvents) ToolStarted(t ToolStep) {
 	if summary == "" {
 		summary = compactJSON(t.Input)
 	}
-	summary = cutAt(strings.Join(strings.Fields(CleanMessage(summary)), " "), MaxEntrySummary)
+	summary = stepSummary(summary)
 	seq := s.addEntryLocked(TranscriptEntry{
 		Kind: EntryTool, Turn: p.turns, Ref: ref, Parent: cutAt(t.Parent, MaxEntryRef), Tool: name, Summary: summary,
 		InputBytes: len(t.Input), InputSha256: inputDigest(t.Name, t.Input), Status: "running",
 	}, &out)
 	s.transcript.putPart(seq, PartInput, t.Input, false, false)
 	out.captured = append(out.captured, capturedPiece{key: pieceKey(seq, PartInput), b: t.Input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(summary), again: true})
+	// Its summary as its row draws it, counted in the session's budget.
+	if shown := stepShown(summary); shown != nil {
+		out.captured = append(out.captured, shownPieces(seq, shown)...)
+		s.keepShownLocked(seq, shownSize(shown))
+	}
 	if ref != "" {
 		if _, open := p.tools[ref]; open {
 			s.forgetToolLocked(p, ref)
@@ -1826,6 +2031,13 @@ func (s *Local) toolNameLocked(p *protocolWay, ref string) string {
 }
 
 func (e protocolEvents) Permission(r PermissionRequest) {
+	if r.Kind != PermissionCall || r.Server != "" || r.Message != "" {
+		// A request a tool server passes on names no call and is never
+		// judged as one; any other sort, or a call's request carrying a
+		// server's fields, is refused.
+		e.serverRequest(r)
+		return
+	}
 	// The walk of a call's strings is for calls that come in an agent's
 	// stream, and is made here, on the driver's goroutine, before the
 	// session's lock is taken: it reads the session's folder and the deny
@@ -1851,26 +2063,43 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	if clean {
 		digest = digestOf(r.Tool, canon)
 	}
+	// The announced call's digest, which the binding compares: the step
+	// input's where the request names one, and it is canonical and held
+	// whole in the input shown (a member shown can stand in for none of the
+	// step's); else the input's own.
+	stepDigest, stepHeld := digest, true
+	if r.StepInput != nil {
+		stepCanon, stepClean := strictCanonical(r.StepInput)
+		stepHeld = stepClean && clean && holdsMembers(canon, stepCanon)
+		stepDigest = digestOf(r.Tool, stepCanon)
+	}
 	entry := s.permissionEntryLocked(p, r.Call, r.Tool, r.Input, digest, r.Cwd)
 	entry.Ref = cutAt(r.Ref, MaxEntryRef)
 	why := ""
 	var call string
+	// What its card draws, kept as drawn, built under its bound before the
+	// entry is published.
+	shown, fits := shownOf(entry, r.Input)
 	switch {
 	case s.skillRefusedLocked(p, r.Tool):
 		// Before any other check: refused with no entry, whatever else it
 		// is.
 		why = SkillOwnLineWords
-	case len(r.Input) > MaxTranscriptPart:
+	case len(r.Input) > MaxTranscriptPart || !fits:
 		// Kept whole or not shown: a part past its bound would be cut
-		// under a digest of the whole.
+		// under a digest of the whole, and a card whose text as drawn
+		// passes MaxShownText is not shown.
 		why = TooLargeWords
+		shown, _ = shownOf(entry, nil)
 	case !clean:
 		why = NotExactWords
+	case !stepHeld:
+		why = NotACallWords
 	case p.requests+p.inStreamLocked() >= MaxPendingPermissions:
 		// Past the bound: denied, never left waiting.
 		why = TooManyRequestsWords
 	default:
-		call, why = s.bindInStreamLocked(p, r.Call, r.Tool, digest)
+		call, why = s.bindInStreamLocked(p, r.Call, r.Tool, stepDigest)
 		if why == "" && walked != "" {
 			why = walked
 		}
@@ -1885,10 +2114,18 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 		s.sendApplied(out)
 		return
 	}
+	// The budget's door, before anything of it is kept, taken or refused.
+	if !s.shownFitsLocked(shown) {
+		s.notShownLocked(p, &out)
+		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: ShownFullWords}})
+		s.mu.Unlock()
+		s.sendApplied(out)
+		return
+	}
 	if why != "" {
 		entry.State, entry.Why = PermissionDenied, why
 		seq := s.addEntryLocked(entry, &out)
-		out.captured = append(out.captured, capturedPiece{key: "", b: r.Input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(entry.Summary), again: true})
+		s.keepRequestLocked(seq, entry, r.Input, false, shown, &out)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
 		s.mu.Unlock()
 		s.sendApplied(out)
@@ -1897,7 +2134,13 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	// One request per call: a second for it is "Already asked."
 	p.asked[call] = true
 	entry.Call = cutAt(call, MaxEntryRef)
-	s.takeLocked(p, entry, call, r.Ref, r.Input, nil, &out)
+	if r.OffersSession {
+		entry.OffersSession = true
+		entry.Choices = permissionChoicesOf(true)
+	}
+	entry.DenyStopsTurn, entry.DenyNoMessage = r.DenyStopsTurn, r.DenyNoMessage
+	taken := s.takeLocked(p, entry, call, r.Ref, r.Input, shown, nil, &out)
+	taken.offersSession, taken.stepDigest = r.OffersSession, stepDigest
 	s.mu.Unlock()
 	s.sendApplied(out)
 }
@@ -1938,7 +2181,12 @@ func (e protocolEvents) PermissionWithdrawn(ref string) {
 	out := applied{event: "permission_withdrawn"}
 	for _, r := range p.perms {
 		if r.ref == ref {
-			s.closePermissionLocked(p, r, PermissionWithdrawn, AnsweredByAgentWords, nil, &out)
+			why := AnsweredByAgentWords
+			if r.kind == PermissionServer {
+				// What was seen: the program took it back.
+				why = ServerWithdrawnWords
+			}
+			s.closePermissionLocked(p, r, PermissionWithdrawn, why, nil, &out)
 			// The agent took it back itself: nothing to answer.
 			out.replies = nil
 			break

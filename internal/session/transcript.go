@@ -51,6 +51,31 @@ const (
 	PermissionAllowed   = "allowed"
 	PermissionDenied    = "denied"
 	PermissionWithdrawn = "withdrawn"
+	// PermissionAllowedSession is a request allowed for the rest of the
+	// child's session, the answer written (a file change's that offered it).
+	PermissionAllowedSession = "allowedSession"
+)
+
+// The sorts of a permission request's entry (TranscriptEntry.PermissionKind):
+// absent for a request about a call, "server" for one the agent's program
+// passes on from a tool server.
+const (
+	PermissionKindCall   = PermissionCall
+	PermissionKindServer = PermissionServer
+)
+
+// The bounds of a request a tool server passes on, in bytes: past one the
+// request is refused, never cut.
+const (
+	// MaxRequestServer bounds the server's name.
+	MaxRequestServer = 128
+	// MaxRequestMessage bounds the request's message.
+	MaxRequestMessage = 2000
+	// MaxRequestTool bounds the tool the server claims.
+	MaxRequestTool = 256
+	// MaxServerRequests bounds the open requests tool servers pass on, below
+	// MaxPendingPermissions, so that calls' requests keep places.
+	MaxServerRequests = MaxPendingPermissions / 2
 )
 
 // Bounds of the transcript.
@@ -165,6 +190,21 @@ type TranscriptEntry struct {
 	Cwd      string   `json:"cwd,omitempty"`
 	Choices  []string `json:"choices,omitempty"`
 	Why      string   `json:"why,omitempty"`
+	// PermissionKind is the request's sort: absent for a request about a
+	// call, "server" for one the agent's program passes on from a tool
+	// server, which names no call; Server (at most MaxRequestServer bytes)
+	// is the server's name as the program registered it and Message (at
+	// most MaxRequestMessage) the request's message, both as its input
+	// holds them. OffersSession says the request offers an answer for the
+	// rest of the child's session: its choices then hold allow_session.
+	// DenyStopsTurn says a deny of it also stops the turn; DenyNoMessage
+	// that a deny reaches the agent with no message (the page asks none).
+	PermissionKind string `json:"permissionKind,omitempty"`
+	Server         string `json:"server,omitempty"`
+	Message        string `json:"message,omitempty"`
+	OffersSession  bool   `json:"offersSession,omitempty"`
+	DenyStopsTurn  bool   `json:"denyStopsTurn,omitempty"`
+	DenyNoMessage  bool   `json:"denyNoMessage,omitempty"`
 
 	// A turn: its phase and, at its end, how it ended and what it cost.
 	Phase   string     `json:"phase,omitempty"`
@@ -183,11 +223,13 @@ type TurnUsage struct {
 	CostUSD      float64 `json:"costUsd,omitempty"`
 }
 
-// ringEntry is an entry as the ring keeps it: its encoded size, and
-// whether it is held (an open request's).
+// ringEntry is an entry as the ring keeps it: its encoded size, the bytes
+// it keeps as drawn for the copied-output check (shown, under PartShown:
+// keepShown), and whether it is held (an open request's).
 type ringEntry struct {
 	e      TranscriptEntry
 	size   int
+	shown  int
 	pinned bool
 }
 
@@ -223,6 +265,10 @@ type transcriptRing struct {
 	parts     map[partKey]*ringPart
 	partOrder []partKey
 	partBytes int
+	// shownBytes is what every entry keeps as drawn, together
+	// (MaxShownKept): a request's text is taken only within its room
+	// (shownRoom), and the count goes down only as an entry goes.
+	shownBytes int
 	// dropped is the keys of what the bounds let go since the last
 	// takeDropped: "<seq>" for an entry (and its parts), "<seq>/<part>" for
 	// a part alone. Bounded by what the ring held.
@@ -310,15 +356,45 @@ func (r *transcriptRing) trim() {
 		if i == len(r.entries) {
 			return
 		}
-		re := r.entries[i]
-		r.entries = append(r.entries[:i], r.entries[i+1:]...)
-		r.bytes -= re.size
-		r.droppedMark = max(r.droppedMark, re.e.Mark)
-		r.dropped = append(r.dropped, strconv.FormatUint(re.e.Seq, 10))
-		for _, name := range []string{PartInput, PartOutput, PartDiff} {
-			r.dropPart(partKey{re.e.Seq, name})
-		}
+		r.dropEntry(i)
 	}
+}
+
+// dropEntry lets the i-th entry go, whole: its parts, what it keeps as
+// drawn, and its key named for the hooks ("<seq>": every piece under it
+// goes from the copied-output index) and its mark for the pages.
+func (r *transcriptRing) dropEntry(i int) {
+	re := r.entries[i]
+	r.entries = append(r.entries[:i], r.entries[i+1:]...)
+	r.bytes -= re.size
+	r.shownBytes -= re.shown
+	r.droppedMark = max(r.droppedMark, re.e.Mark)
+	r.dropped = append(r.dropped, strconv.FormatUint(re.e.Seq, 10))
+	for _, name := range []string{PartInput, PartOutput, PartDiff} {
+		r.dropPart(partKey{re.e.Seq, name})
+	}
+}
+
+// keepShown counts n bytes the entry seq keeps as drawn (its pieces under
+// PartShown, as the copied-output index is handed them) toward what the
+// session keeps so (shownBytes). The count leaves with the entry
+// (dropEntry), when the ring's own bounds let it go, and at no other
+// moment; nothing is dropped for it: a request's text is held to the
+// budget before it is kept (shownRoom).
+func (r *transcriptRing) keepShown(seq uint64, n int) {
+	re := r.find(seq)
+	if re == nil {
+		return
+	}
+	r.shownBytes += n - re.shown
+	re.shown = n
+}
+
+// shownRoom says the session's budget, budget bytes (MaxShownKept), has
+// room for n bytes more kept as drawn: none are needed, or what the ring
+// counts and n together are within it.
+func (r *transcriptRing) shownRoom(n, budget int) bool {
+	return n == 0 || r.shownBytes+n <= budget
 }
 
 // putPart keeps data as the part name of the entry seq: cut to

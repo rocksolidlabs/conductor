@@ -79,6 +79,9 @@ type fakeLauncher struct {
 	// titleSettle its Options.TitleSettle.
 	workingTitle *regexp.Regexp
 	titleSettle  time.Duration
+	// afterFunc, when set, is every session's timer (Options.AfterFunc): a
+	// test's fake clock.
+	afterFunc func(d time.Duration, f func()) (stop func() bool)
 	// pause is every session's pause before an Enter; 5 ms when zero.
 	// pauses is a session's own, by its name, in its place.
 	pause  time.Duration
@@ -209,7 +212,8 @@ func (f *fakeLauncher) Launch(ctx context.Context, spec LaunchSpec) (*session.Lo
 	info := session.Info{ID: session.NewID(), Name: name, AgentID: spec.AgentID, Cwd: spec.Cwd, Crew: &ref, Cols: 80, Rows: 24, Command: command}
 	opts := session.Options{Log: quietLog, OnActivity: f.activity, OnChange: f.change,
 		SubmitPause: pause, TrustPattern: f.trust, TrustAnswers: f.trustAnswers, Questions: f.questions, InputWait: f.inputWait, EchoWait: f.echoWait, PromptShape: f.shape,
-		WorkingTitle: f.workingTitle, TitleSettle: f.titleSettle, ConfirmSubmit: f.confirm, ConfirmWait: f.confirmWait, AcceptWait: f.acceptWait}
+		WorkingTitle: f.workingTitle, TitleSettle: f.titleSettle, ConfirmSubmit: f.confirm, ConfirmWait: f.confirmWait, AcceptWait: f.acceptWait,
+		AfterFunc: f.afterFunc}
 	onLaunch := f.onLaunch
 	if spec.Way == WayProtocol {
 		// A member launched to run as a chat: a server session of Claude

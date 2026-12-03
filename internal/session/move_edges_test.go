@@ -142,7 +142,7 @@ func TestSignedOutChatGoesBackToItsTerminal(t *testing.T) {
 	f := sessiontest.NewFakeProtocol()
 	toChat(t, s, f, ts)
 	f.Fail(notSignedIn{})
-	w := wayMsg(t, sink, "back", func(w proto.Way) bool { return w.Way == proto.WayTerminal })
+	w := wayMsg(t, sink, "back", func(w proto.Way) bool { return w.Way == proto.WayTerminal && !w.Moving })
 	settled(t, s)
 	if w.Why != (notSignedIn{}).Error() {
 		t.Fatalf("the way message: %+v", w)
@@ -232,7 +232,8 @@ func TestMoveBackProvesTheFailedChildGone(t *testing.T) {
 }
 
 // A move noted while a question waits says the request's sentence; once the
-// question is answered through Conductor it says the turn's.
+// question is answered through Conductor, no turn shown under way, it says
+// the move waits for the agent's next reply.
 func TestAnsweredQuestionRetriesTheNotedMove(t *testing.T) {
 	s, _ := movable(t, 0)
 	sink := newChanSink(false)
@@ -253,8 +254,8 @@ func TestAnsweredQuestionRetriesTheNotedMove(t *testing.T) {
 	if err := s.AnswerInput(context.Background(), sub, id, []byte("1")); err != nil {
 		t.Fatal(err)
 	}
-	wayMsg(t, sink, "the turn's sentence", func(w proto.Way) bool { return w.Noted == proto.WayProtocol && w.Why == MovesToChatWords })
-	if to, why := s.Noted(); to != WayProtocol || why != MovesToChatWords {
+	wayMsg(t, sink, "the next reply's sentence", func(w proto.Way) bool { return w.Noted == proto.WayProtocol && w.Why == AfterNextReplyWords })
+	if to, why := s.Noted(); to != WayProtocol || why != AfterNextReplyWords {
 		t.Fatalf("noted %q %q", to, why)
 	}
 }

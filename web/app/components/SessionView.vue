@@ -21,6 +21,7 @@ import type { FileHeader, SessionWay, TranscriptEntry } from '~/utils/protocol'
 import type { SessionConnection } from '~/composables/useSessionConnection'
 import { ENDS_TERMINAL_WORK, firstReplyOf, refusalStands, switchState, type Refusal, type RefusalBasis, type SwitchFacts } from '~/utils/switchState'
 import { joinTop } from '~/utils/changes'
+import { canSendToAgent } from '~/utils/chat'
 import { ApiError } from '~/composables/useApi'
 import { READ_SAID, stripRunOf } from '~/utils/memberStrip'
 import type { TabsState } from '~/utils/editorTabs'
@@ -147,6 +148,8 @@ function showChat() {
 }
 const viaChat = (post: ChatPost) => terminal.value?.chat(post) ?? false
 const viaChatSend = (send: ChatSend) => terminal.value?.chatSend(send) ?? false
+/** The server's word that this connection's lines cannot reach the session's chat: People offers nothing for the agent then. */
+const chatNoMessage = computed(() => unref(terminal.value?.connection?.noMessage) === true)
 // A member's connection carries its run's chat too (scope run): it feeds the run's thread, so its count is right everywhere.
 const runKey = computed(() => (current.value?.crew?.runId ? `run:${current.value.crew.runId}` : ''))
 const runChat = useChat(runKey)
@@ -396,7 +399,8 @@ const agentInfo = computed(() => agents.value.find((a) => a.id === (current.valu
 // The exposed connection's refs, read whether or not the template ref unwrapped them.
 const conn = computed(() => terminal.value?.connection as unknown as SessionConnection | undefined)
 const way = computed<SessionWay>(() => unref(conn.value?.way) ?? (current.value?.way === 'protocol' ? 'protocol' : 'terminal'))
-const moving = ref(false)
+// A move under way, whoever began it (a press here or in another window, a move noted until it could be made): the session's word.
+const moving = computed(() => unref(conn.value?.moving) ?? false)
 /** The agent's first reply has ended: the session's firstTurn, the fact the route judges a move to Chat by, or a chat already. */
 const firstReply = computed(() => firstReplyOf(current.value, way.value))
 // The route's refusal of the last press, with what it was judged on: it goes once any of that changes (the first reply ended, the
@@ -416,6 +420,7 @@ const switchFacts = computed<SwitchFacts>(() => ({
   qualified: true,
   inTurn: attention.value.state === 'working',
   moving: moving.value,
+  movingTo: unref(conn.value?.movingTo) ?? '',
   refused: refusal.value?.words || undefined,
   // A crew's member runs the way its crew runs it (UX3 R13): its other side is drawn dimmed, with why.
   member: !!current.value?.crew,
@@ -435,19 +440,14 @@ onBeforeUnmount(() => clearTimeout(heldTimer))
 watch(id, () => (heldLine.value = ''))
 /** The switch's line above the terminal: what a press did or why it waits; the at-rest line is the Chat side's own tooltip. */
 const wayLine = computed(() => heldLine.value || (switched.value.shown && switched.value.line !== ENDS_TERMINAL_WORK ? switched.value.line : ''))
-// Every `way` message ends what a press began: the move made, noted, taken back, or gone back with its sentence (a start that failed
-// sends the way it was, unchanged, with why), so the switch never stays on "moving" after it.
-let wayMessages = 0
+// Every `way` message takes away the refusal of the last press: the session's way, its noted move and whether it moves are told anew.
 watch(
   conn,
   (c, _, onCleanup) => {
     if (!c) return
     onCleanup(
       c.onControl((m) => {
-        if (m.t !== 'way') return
-        wayMessages++
-        moving.value = false
-        refusal.value = null
+        if (m.t === 'way') refusal.value = null
       }),
     )
   },
@@ -462,7 +462,7 @@ watch(
  */
 const terms = useChatTerms()
 const chatNote = terms.note
-const noteTerms = () => terms.ask(agentInfo.value?.site)
+const noteTerms = () => terms.ask(agentInfo.value?.site, agentInfo.value?.protocol?.name)
 watch(
   [way, chatNote],
   ([w, n]) => {
@@ -479,20 +479,19 @@ watch(
   { flush: 'post' },
 )
 // A move to Chat noted at the launch (the Launch agent dialog's Run as Chat, issue 1174) and made by itself is a press of Chat made
-// in the dialog: the note on the vendor's terms is shown as for a press, once in this browser.
-watch([way, () => switchFacts.value.noted], ([w], [was, wasNoted]) => {
-  if (w === 'protocol' && was === 'terminal' && wasNoted === 'protocol') noteTerms()
+// in the dialog: the note on the vendor's terms is shown as for a press, once in this browser. The way message that begins the move
+// says it moving and takes the noted move away.
+watch([() => switchFacts.value.noted, moving], ([, now], [wasNoted]) => {
+  if (now && wasNoted === 'protocol' && way.value === 'terminal') noteTerms()
 })
 async function moveTo(to: SessionWay) {
   if (!current.value) return
   if (to === 'protocol') noteTerms()
   refusal.value = null
   const basis = refusalBasis.value
-  const before = wayMessages
   try {
-    const r = await api.moveWay(current.value.id, to)
-    // A move that was already made, or went back, before the route's answer came (its `way` message first) is not still moving.
-    moving.value = !!r.moving && wayMessages === before
+    // The move's way messages say it is under way and when it has ended (moving).
+    await api.moveWay(current.value.id, to)
   } catch (e) {
     // Judged on the facts as the press was made: one that changed while the route answered has already made it untrue.
     const r = { words: e instanceof ApiError ? e.message : (e as Error).message, basis }
@@ -1106,7 +1105,7 @@ palette.registerPage(() => {
       />
       <UAlert v-else-if="error" color="error" variant="subtle" icon="i-lucide-triangle-alert" :title="error" class="m-4" />
       <div v-else-if="ready && session" class="flex flex-1 min-h-0">
-        <EditorColumn ref="columnRef" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" commenting :can-ask="!ended" :cwd="current?.cwd" :raw-url="rawUrl" :host-away="hostAway" :bar-text="attention.message || agentLabel" :shell-folder="current?.cwd" class="p-3" @comment="onComment" @shell-shown="showShell">
+        <EditorColumn ref="columnRef" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" commenting :can-ask="canSendToAgent('control', ended, chatNoMessage)" :cwd="current?.cwd" :raw-url="rawUrl" :host-away="hostAway" :bar-text="attention.message || agentLabel" :shell-folder="current?.cwd" class="p-3" @comment="onComment" @shell-shown="showShell">
           <template v-if="shellOffered" #shell>
             <ShellPane ref="shellPane" :key="id" :session-id="id" @unavailable="shellRefused = id" />
           </template>
@@ -1185,6 +1184,7 @@ palette.registerPage(() => {
             :chat="chat.thread.value"
             :chat-unread="chatUnread"
             :chat-offline="chatOffline"
+            :chat-no-message="chatNoMessage"
             :ended="ended"
             @new-link="share = true"
             @revoke="revoke"
@@ -1219,5 +1219,5 @@ palette.registerPage(() => {
       />
     </template>
   </USlideover>
-  <ChatSheet v-model:open="chatSheet" title="People" :thread="chat.thread.value" role="control" :ended="ended" :offline="chatOffline" :viewers="viewers" @send="chatSend" @send-to-agent="chatSendToAgent" @retry="chatRetry" @answer="chatAnswer" />
+  <ChatSheet v-model:open="chatSheet" title="People" :thread="chat.thread.value" role="control" :ended="ended" :no-message="chatNoMessage" :offline="chatOffline" :viewers="viewers" @send="chatSend" @send-to-agent="chatSendToAgent" @retry="chatRetry" @answer="chatAnswer" />
 </template>

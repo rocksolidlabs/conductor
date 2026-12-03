@@ -495,10 +495,15 @@ export function fileLine(e: Pick<TranscriptEntry, 'path' | 'op' | 'outside' | 'a
 export const INLINE_DIFF_LINES = 40
 
 /** What a permission question says once it is no longer open: who answered, or why it ended (the entry's fixed words). */
-export function permissionEnd(e: Pick<TranscriptEntry, 'state' | 'byName' | 'why'>): string {
+export function permissionEnd(e: Pick<TranscriptEntry, 'state' | 'byName' | 'why'> & Partial<Pick<TranscriptEntry, 'permissionKind'>>): string {
+  // A request a tool server passed on names no call: it was allowed, never "allowed once".
+  const server = e.permissionKind === 'server'
   switch (e.state) {
     case 'allowed':
+      if (server) return e.byName ? `Allowed by ${e.byName}.` : 'Allowed.'
       return e.byName ? `Allowed once by ${e.byName}.` : 'Allowed once.'
+    case 'allowedSession':
+      return e.byName ? `Allowed for this chat by ${e.byName}.` : 'Allowed for this chat.'
     case 'denied':
       return e.why || (e.byName ? `Denied by ${e.byName}.` : 'Denied.')
     case 'withdrawn':

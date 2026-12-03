@@ -60,7 +60,7 @@ test('the note is marked shown once drawn, not when a move that goes back was pr
     await page.locator('[data-way-side="protocol"]').click()
     const line = page.locator('[data-way-line]')
     await expect(line).toBeVisible({ timeout: LONG_MS })
-    await expect(line).not.toHaveText('The session is moving; try again in a moment.', { timeout: LONG_MS })
+    await expect(line).not.toHaveText('Moving to Chat…', { timeout: LONG_MS })
     await expect(view).toHaveAttribute('data-session-way', 'terminal')
     await expect(page.locator('[data-chat-terms]')).toHaveCount(0)
     // Judged once the move has gone back, long after the press: a mark sent at the press would have been counted as it was sent.

@@ -21,7 +21,7 @@ describe("the agent's box", () => {
     // The old standing lines are gone, the keys line among them: it is Send's tooltip now.
     expect(src).not.toContain('are not expanded here')
     expect(agentForm).not.toContain('Enter sends · Shift+Enter new line')
-    expect(agentForm).toContain('<UTooltip text="Enter sends · Shift+Enter for a new line" :disabled="phone">')
+    expect(agentForm).toContain('<UTooltip v-if="!agent.noMessage" text="Enter sends · Shift+Enter for a new line" :disabled="phone">')
     // The people's chat keeps its own keys line.
     expect(src.slice(src.indexOf('<form v-else'))).toContain('<span v-if="!phone">Enter sends · Shift+Enter new line</span>')
     // The chat gives the box the session's verbatim: its own welcome's, else the page's word from the listing.
@@ -43,13 +43,28 @@ describe("the agent's box", () => {
     expect(view).not.toContain('Write to the agent')
   })
 
+  it("saysWhoCanMessageBeforeTheyType: where the server says this connection's lines cannot reach the chat, no field and no Send, the sentence in their place; Stop turn and the owner's words stay", () => {
+    const row = agentForm.slice(agentForm.indexOf('<div class="flex items-end gap-2">'), agentForm.indexOf('</div>'))
+    expect(row).toMatch(/<p v-if="agent\.noMessage" class="[^"]*" data-chat-no-message>\{\{ OPERATOR_ONLY_LINE \}\}<\/p>\s*<UTextarea\s+v-else\s/)
+    expect(row).toMatch(/<UTooltip v-if="!agent\.noMessage" text="Enter sends · Shift\+Enter for a new line" :disabled="phone">\s*<UButton type="submit"[^>]*data-chat-send \/>/)
+    // Stop turn is drawn as it is for every viewer that may stop the turn.
+    expect(row).toContain('<UTooltip v-if="agent.running && agent.canStop"')
+    // What speaks of the line in the box goes with the box; the owner's words stay.
+    expect(agentForm).toMatch(/<template v-if="!agent\.noMessage">\s*<p v-if="slash && agent\.verbatim === true"[\s\S]*data-chat-box-note>[^\n]*\n\s*<\/template>\s*<p v-if="agent\.said"/)
+    expect(agentForm).toContain('<p v-if="waitingBack && !agent.noMessage"')
+    expect(agentForm).toContain('<span v-if="counter && !agent.noMessage"')
+    // Nothing goes from a box that is not drawn; the chat hands the box the connection's word.
+    expect(src).toContain('if (props.disabled || props.agent?.noMessage || empty.value || tooLong.value) return')
+    expect(view).toContain('noMessage: conn.noMessage.value }"')
+  })
+
   it('Escape leaves the field, so that the page\'s keys work again', () => {
     expect(src).toMatch(/\} else if \(e\.key === 'Escape' && props\.agent\) \{[^}]*?;\(e\.target as HTMLElement \| null\)\?\.blur\(\)/)
   })
 
   it('keeps its line by session in the app\'s store, and takes the cursor only when nothing else holds it', () => {
     expect(src).toContain('const lines: RowDrafts = props.agent?.draftKey ? useBoxDrafts() : (reactive(new RowDrafts()) as RowDrafts)')
-    expect(view).toContain('name: agentName, draftKey, asked, expand: canExpand, folder: conn.welcome.value?.cwd }"')
+    expect(view).toContain('name: agentName, draftKey, asked, expand: canExpand, folder: conn.welcome.value?.cwd, noMessage: conn.noMessage.value }"')
     expect(view).toMatch(/function takeCursor\(\) \{\s*if \(!controls\.value \|\| keysAnswer\.value/)
     expect(view).toContain('const keysAnswer = computed(() => !!props.asked && (props.asked.choices || !props.asked.reply))')
     expect(view).toContain('if (!el || el === document.body) composer.value?.focus()')
@@ -173,5 +188,30 @@ describe("the agent's box", () => {
     expect(src).toContain("'A message was not sent: it comes back here once you send or clear this one.'")
     expect(src).toContain('messages were not sent: each comes back here once you send or clear the one before.')
     expect(src).not.toContain('use the Terminal')
+  })
+})
+
+describe('To agent', () => {
+  // The People panel's To agent, a message's own send to the agent and the editor's Ask the agent follow the fact the chat's box
+  // follows (the server's noMessage): a window whose lines cannot reach the chat is offered none of them.
+  it("follows the server's word that this window's lines cannot reach the chat", () => {
+    const panel = readFileSync(new URL('./ChatPanel.vue', import.meta.url), 'utf8')
+    const sheet = readFileSync(new URL('./ChatSheet.vue', import.meta.url), 'utf8')
+    const inspector = readFileSync(new URL('./SessionInspector.vue', import.meta.url), 'utf8')
+    const session = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+    const join = readFileSync(new URL('../pages/join/[token].vue', import.meta.url), 'utf8')
+    expect(panel).toContain('const agentOk = computed(() => canSendToAgent(props.role, props.ended, props.noMessage))')
+    expect(panel).toContain(':can-send-to-agent="agentOk"')
+    expect(panel).toContain('<ChatComposer :can-send-to-agent="agentOk"')
+    expect(sheet.match(/:no-message="noMessage"/g)).toHaveLength(2)
+    expect(inspector).toContain(':no-message="chatNoMessage"')
+    expect(session).toContain('const chatNoMessage = computed(() => unref(terminal.value?.connection?.noMessage) === true)')
+    expect(session).toContain(':chat-no-message="chatNoMessage"')
+    expect(session).toMatch(/<ChatSheet [^>]*:no-message="chatNoMessage"/)
+    expect(session).toContain(`:can-ask="canSendToAgent('control', ended, chatNoMessage)"`)
+    expect(join).toContain('const chatNoMessage = computed(() => unref(terminal.value?.connection?.noMessage) === true)')
+    expect(join).toMatch(/<ChatPanel [^>]*:no-message="chatNoMessage"/)
+    expect(join).toMatch(/<ChatSheet [^>]*:no-message="chatNoMessage"/)
+    expect(join).toContain(':can-ask="canSendToAgent(info.role, ended, chatNoMessage)"')
   })
 })

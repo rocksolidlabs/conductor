@@ -3,7 +3,10 @@ package agentproto
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+
+	"github.com/rocksolidlabs/conductor/internal/catalog"
 )
 
 // codexAppServerArgs start Codex's app server on stdio: JSON-RPC 2.0 with
@@ -29,23 +32,22 @@ type CodexLaunch struct {
 	YoloArgs []string
 	// LaunchArgs are the terminal's launch arguments (the person's own).
 	LaunchArgs []string
-	// MCP is Conductor's MCP server as configuration overrides
-	// (agents.MCPFor), none when the server's MCP is off.
+	// StartArgs and ResumeArgs are the session recipe's (catalog.IDArg in
+	// them as the recipe writes it): judged, never passed.
+	StartArgs, ResumeArgs []string
+	// MCP is Conductor's MCP server exactly as the terminal's launch
+	// appended it (agents.MCPFor), none where it appended none.
 	MCP []string
 	// Dir is the session's folder, the thread's working directory.
 	Dir string
 }
 
-// CodexResume is what the thread is resumed with (thread/resume's stable
-// parameters): the terminal's model, approval policy and sandbox where its
-// arguments chose them, and the session's folder. "" leaves one to the
-// thread and the person's configuration, as the terminal left it.
+// CodexResume is what the thread is resumed with: its id alone. The resume
+// states no model, approval policy, sandbox, reviewer or folder: what a
+// resume states is saved in the conversation, so the chat runs under what
+// the conversation holds, as its terminal does.
 type CodexResume struct {
-	Thread         string
-	Model          string
-	ApprovalPolicy string
-	Sandbox        string
-	Cwd            string
+	Thread string
 }
 
 // CodexArgWords is what a person reads when a session whose arguments hold
@@ -62,24 +64,27 @@ func (e *CodexArgError) Error() string {
 	return fmt.Sprintf("agentproto: %s is not an argument a chat of Codex can take", e.Flag)
 }
 
-// The values thread/resume takes (its schema's AskForApproval and
-// SandboxMode, as strings).
+// The values -a and -s take (the terminal's AskForApproval and SandboxMode,
+// as strings).
 var (
 	codexApprovals = []string{"untrusted", "on-request", "never"}
 	codexSandboxes = []string{"read-only", "workspace-write", "danger-full-access"}
 )
 
 // CodexArgs is the argv of a chat's child of Codex and what its thread is
-// resumed with, never a shell string: the catalog's command, the app server
-// on stdio, the protocol's arguments, the configuration overrides of the
-// terminal's arguments (-c and --config, --enable, --disable,
-// --strict-config) and Conductor's MCP server. The model, the approval
-// policy and the sandbox the terminal's arguments chose (a yolo launch's
-// --dangerously-bypass-approvals-and-sandbox: never asking, no sandbox) go
-// to thread/resume, the app server taking no such flags. A flag that only
-// draws the terminal (--no-alt-screen, --no-daemon) is left out. Any other
-// argument is refused (CodexArgError), an added folder as ErrAddedFolder:
-// the move asks this before it stops anything. The terminal way's notify,
+// resumed with, never a shell string: the program, the app server on
+// stdio, what the one validator (codexParse) passes of every source of the
+// terminal's arguments, and Conductor's MCP server as the terminal's launch
+// gave it (MCP), none where it gave none. Every source passes the validator:
+// the command's own words after the program, the protocol recipe, the
+// model flag, the yolo recipe, the launch's arguments, and the session
+// recipe's start and resume arguments less the words that name the
+// conversation. An argument the validator refuses (CodexArgError), an
+// added folder (ErrAddedFolder), refuses the chat: the move asks this
+// before it stops anything. The model, the approval policy, the sandbox and
+// yolo are read and passed nowhere: the resume states the thread alone. The
+// recipe's start and resume arguments are judged and not passed (the chat
+// names its conversation by thread/resume), and the terminal way's notify,
 // title and trust overrides are not passed.
 func CodexArgs(l CodexLaunch) ([]string, CodexResume, error) {
 	var res CodexResume
@@ -89,90 +94,196 @@ func CodexArgs(l CodexLaunch) ([]string, CodexResume, error) {
 	if !conversationShape(l.Conversation) {
 		return nil, res, fmt.Errorf("agentproto: a chat's child resumes a thread, and %q is none", cutWords(l.Conversation))
 	}
-	res.Thread, res.Cwd = l.Conversation, l.Dir
-	for _, set := range [][]string{l.Command[1:], l.Protocol, l.Model, l.YoloArgs, l.LaunchArgs} {
+	res.Thread = l.Conversation
+	sources := [][]string{l.Command[1:], l.Protocol, l.Model, l.YoloArgs, l.LaunchArgs, codexRecipeWords(l.StartArgs, false), codexRecipeWords(l.ResumeArgs, true)}
+	for _, set := range sources {
 		if addedFolder(set) {
 			return nil, res, ErrAddedFolder
 		}
 	}
-	var overrides []string
-	sets := [][]string{l.Model, l.LaunchArgs}
-	if l.Yolo {
-		sets = append(sets, l.YoloArgs)
-	}
-	for _, set := range sets {
-		o, err := codexTake(set, &res)
+	passed := make([][]string, len(sources))
+	for i, set := range sources {
+		p, err := codexPassed(set)
 		if err != nil {
 			return nil, res, err
 		}
-		overrides = append(overrides, o...)
+		passed[i] = p
 	}
-	if f := codexOwnArg(l.Protocol); f != "" {
-		return nil, res, &CodexArgError{Flag: f}
-	}
-	var argv []string
-	argv = append(argv, l.Command...)
+	argv := []string{l.Command[0]}
+	argv = append(argv, passed[0]...)
 	argv = append(argv, codexAppServerArgs...)
-	argv = append(argv, l.Protocol...)
-	argv = append(argv, overrides...)
+	argv = append(argv, passed[1]...)
+	argv = append(argv, passed[2]...)
+	if l.Yolo {
+		argv = append(argv, passed[3]...)
+	}
+	argv = append(argv, passed[4]...)
 	argv = append(argv, l.MCP...)
 	return argv, res, nil
 }
 
-// codexOwnArg is the first of args (the catalog's protocol recipe) that
-// would choose the app server's transport or start something else: the
-// driver's own.
-func codexOwnArg(args []string) string {
-	for _, a := range args {
-		name, _, _ := strings.Cut(a, "=")
-		switch name {
-		case "--listen", "--stdio", "app-server", "proxy", "daemon":
-			return name
-		}
-	}
-	return ""
+// CodexTerminal is what a Codex terminal takes its conversation up again
+// with, after its chat or after a chat that did not start.
+type CodexTerminal struct {
+	// Command is the catalog's command (its program first).
+	Command []string
+	// ResumeArgs are the session recipe's resume arguments, catalog.IDArg
+	// in them as the recipe writes it.
+	ResumeArgs []string
+	// Conversation is the conversation taken up.
+	Conversation string
+	// LaunchArgs are the launch's own arguments (the person's), Model its
+	// model flag.
+	LaunchArgs, Model []string
+	// Own are Conductor's own words as the launch appended them: the
+	// terminal way's overrides and Conductor's MCP server.
+	Own []string
 }
 
-// codexTakes are the flags codexTake carries over to a chat (each case of
-// its switch): any other flag keeps a session in its terminal
-// (StaysInTerminal).
-var codexTakes = []string{"-c", "--config", "--enable", "--disable", "--strict-config", "-m", "--model", "-s", "--sandbox", "-a", "--ask-for-approval", "--dangerously-bypass-approvals-and-sandbox", "--yolo", "--no-alt-screen", "--no-daemon"}
-
-// codexDriverKeys are the configuration keys a chat's asking, its sandbox
-// and Conductor's own tool server depend on: what thread/resume sets
-// (CodexResume's approval policy and sandbox), the profile that can set
-// them, the asking of a tool server's tools (AllowTools'
-// default_tools_approval_mode) and Conductor's server itself
-// (agents.MCPFor's mcp_servers.conductor), each with the keys under it.
-var codexDriverKeys = []string{"approval_policy", "sandbox_mode", "sandbox_workspace_write", "profile", "profiles", "mcp_servers.conductor"}
-
-// codexDriverKey says the override kv (key=value) sets one of the
-// driver's keys, or a table above one (mcp_servers whole), or the asking of
-// any tool server's tools.
-func codexDriverKey(kv string) bool {
-	k, _, _ := strings.Cut(kv, "=")
-	k = strings.ReplaceAll(strings.Trim(strings.TrimSpace(k), `"'`), `"`, "")
-	_, v, _ := strings.Cut(kv, "=")
-	// The servers' table, a server's table set whole (its asking among
-	// what it holds), a table given inline under it, or any server's
-	// asking.
-	if k == "mcp_servers" || strings.HasPrefix(k, "mcp_servers.") && (strings.Count(k, ".") == 1 || strings.HasPrefix(strings.TrimSpace(v), "{") || strings.HasSuffix(k, ".default_tools_approval_mode")) {
-		return true
+// CodexTerminalArgv is the whole argv of a Codex terminal that takes its
+// conversation up again, never a shell string: the program; then every
+// source of words through the one validator (codexParse), each with the
+// words that state asking, the sandbox or yolo (-a, -s, the bypass flag)
+// left out: the command's own words after the program, the resume recipe's
+// options, the launch's arguments and its model flag; the recipe's
+// structure where the recipe puts it (its resume subcommand and the
+// conversation's id); and Conductor's own words. Nothing of the yolo recipe
+// and no trust override: the conversation's own saved settings stand. A
+// word the validator refuses, in any source, refuses the terminal here too:
+// a session launched with it never leaves its terminal (the move asks
+// CodexArgs, which refuses the same words, before it stops anything).
+func CodexTerminalArgv(t CodexTerminal) ([]string, error) {
+	if len(t.Command) == 0 || strings.TrimSpace(t.Command[0]) == "" {
+		return nil, errors.New("agentproto: a terminal needs the agent's command")
 	}
-	for _, d := range codexDriverKeys {
-		if k == d || strings.HasPrefix(k, d+".") || strings.HasPrefix(d, k+".") {
-			return true
+	if t.Conversation == "" {
+		return nil, errors.New("agentproto: a terminal takes up a conversation, and none is named")
+	}
+	var structure, options []string
+	for i, a := range t.ResumeArgs {
+		switch {
+		case a == catalog.IDArg:
+			structure = append(structure, t.Conversation)
+		case i == 0 && a == "resume":
+			structure = append(structure, a)
+		default:
+			options = append(options, a)
 		}
 	}
-	return false
+	sources := [][]string{t.Command[1:], options, t.LaunchArgs, t.Model}
+	bare := make([][]string, len(sources))
+	for i, set := range sources {
+		b, err := codexBare(set)
+		if err != nil {
+			return nil, err
+		}
+		bare[i] = b
+	}
+	return slices.Concat([]string{t.Command[0]}, bare[0], structure, bare[1], bare[2], bare[3], t.Own), nil
 }
 
-// codexTake reads a terminal's arguments: the configuration overrides it
-// returns, to go on the app server's argv; the model, the approval policy
-// and the sandbox into res. Refused: any other flag, and a word that is no
-// flag's value (a prompt, a subcommand).
-func codexTake(args []string, res *CodexResume) ([]string, error) {
+// codexBare is args as a terminal takes them up again: every word the
+// validator reads, as written, but those that state asking, the sandbox or
+// yolo. Refused as the validator refuses, an added folder too.
+func codexBare(args []string) ([]string, error) {
+	if addedFolder(args) {
+		return nil, ErrAddedFolder
+	}
+	parsed, err := codexParse(args)
+	if err != nil {
+		return nil, err
+	}
 	var out []string
+	for _, a := range parsed {
+		if a.kind != codexArgStates {
+			out = append(out, a.words...)
+		}
+	}
+	return out, nil
+}
+
+// codexRecipeWords are a session recipe's arguments less the words by which
+// the terminal names its conversation: the id's placeholder, and, for a
+// resume, the subcommand that comes first.
+func codexRecipeWords(args []string, resume bool) []string {
+	var out []string
+	for i, a := range args {
+		if a == catalog.IDArg || resume && i == 0 && a == "resume" {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// codexTakes are the flags the validator reads (each case of codexParse's
+// switch): any other flag keeps a session in its terminal
+// (StaysInTerminal). -c and --config are read by their key.
+var codexTakes = []string{"-c", "--config", "--strict-config", "-m", "--model", "-s", "--sandbox", "-a", "--ask-for-approval", "--dangerously-bypass-approvals-and-sandbox", "--yolo", "--no-alt-screen", "--no-daemon"}
+
+// codexPassedKeys are the configuration keys a chat's child is handed as
+// the terminal's launch gave them, besides every key under tui (how the
+// terminal draws): the model's own settings. None of them chooses asking,
+// the sandbox, trust, the reviewer, or which tools, apps, plugins, hooks,
+// agents or skills load. Any other key keeps the session in its terminal.
+var codexPassedKeys = []string{"model", "model_reasoning_effort", "model_reasoning_summary", "model_verbosity", "hide_agent_reasoning", "show_raw_agent_reasoning"}
+
+// codexPassedKey says the override kv (key=value) sets a key of
+// codexPassedKeys, or tui or a key under it, read as Codex reads it: the
+// key is what comes before the first "=", its spaces at the ends taken
+// off, and its path is split at every "." with nothing unquoted.
+func codexPassedKey(kv string) bool {
+	k, _, ok := strings.Cut(kv, "=")
+	if !ok {
+		return false
+	}
+	k = strings.TrimSpace(k)
+	return contains(codexPassedKeys, k) || k == "tui" || strings.HasPrefix(k, "tui.")
+}
+
+// How the validator reads an argument.
+const (
+	// codexArgPass is handed to the chat's child as written.
+	codexArgPass = iota
+	// codexArgRead is read and handed nowhere: how the terminal draws, which
+	// server it talks to, the model it starts with.
+	codexArgRead
+	// codexArgStates states asking, the sandbox or yolo: read and handed
+	// nowhere, and left out when the terminal takes the conversation up
+	// again (CodexTerminalArgv).
+	codexArgStates
+)
+
+// codexArg is one argument as the validator read it, with its value.
+type codexArg struct {
+	words []string
+	kind  int
+}
+
+// codexPassed is what codexParse hands to a chat's child of args.
+func codexPassed(args []string) ([]string, error) {
+	parsed, err := codexParse(args)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, a := range parsed {
+		if a.kind == codexArgPass {
+			out = append(out, a.words...)
+		}
+	}
+	return out, nil
+}
+
+// codexParse is the one validator of a Codex launch's arguments, an
+// allowlist: -c and --config of a key codexPassedKey takes, and
+// --strict-config, are passed; -m and --model, --no-alt-screen and
+// --no-daemon are read; -a, -s and the bypass flag (--yolo too) state.
+// Refused (CodexArgError): every other flag, a key not on the list, a
+// value missing, one that starts with a dash or one -a or -s does not
+// take, and a word that is no flag's value (a prompt, a subcommand).
+func codexParse(args []string) ([]codexArg, error) {
+	var out []codexArg
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		name, value, attached := strings.Cut(a, "=")
@@ -183,66 +294,59 @@ func codexTake(args []string, res *CodexResume) ([]string, error) {
 		}
 		next := func() (string, bool) {
 			if attached {
-				return value, true
+				return value, value != "" && !strings.HasPrefix(value, "-")
 			}
 			if i+1 < len(args) {
 				i++
-				return args[i], true
+				return args[i], args[i] != "" && !strings.HasPrefix(args[i], "-")
 			}
 			return "", false
 		}
+		start := i
+		words := func() []string { return slices.Clone(args[start : i+1]) }
 		switch name {
-		case "-c", "--config", "--enable", "--disable":
-			// A value is a setting or a feature's name, never a word that
-			// starts with a dash: one would be read as the next option, or
-			// as the end of them ("--"), by the app server's parser, and what
-			// the driver adds after the overrides with it.
+		case "-c", "--config":
 			v, ok := next()
-			if !ok || v == "" || strings.HasPrefix(v, "-") {
+			if !ok {
 				return nil, &CodexArgError{Flag: name}
 			}
-			// A setting the chat's asking, its sandbox or Conductor's own
-			// tool server depends on is the driver's: a terminal that set
-			// one keeps to its terminal.
-			if (name == "-c" || name == "--config") && codexDriverKey(v) {
+			if !codexPassedKey(v) {
 				k, _, _ := strings.Cut(v, "=")
 				return nil, &CodexArgError{Flag: name + " " + cutWords(strings.TrimSpace(k))}
 			}
-			out = append(out, name, v)
+			out = append(out, codexArg{words: words(), kind: codexArgPass})
 		case "--strict-config":
 			if attached {
 				return nil, &CodexArgError{Flag: name}
 			}
-			out = append(out, name)
+			out = append(out, codexArg{words: words(), kind: codexArgPass})
 		case "-m", "--model":
-			v, ok := next()
-			if !ok || v == "" {
+			if _, ok := next(); !ok {
 				return nil, &CodexArgError{Flag: name}
 			}
-			res.Model = v
+			out = append(out, codexArg{words: words(), kind: codexArgRead})
 		case "-s", "--sandbox":
-			v, ok := next()
-			if !ok || !contains(codexSandboxes, v) {
+			if v, ok := next(); !ok || !contains(codexSandboxes, v) {
 				return nil, &CodexArgError{Flag: name}
 			}
-			res.Sandbox = v
+			out = append(out, codexArg{words: words(), kind: codexArgStates})
 		case "-a", "--ask-for-approval":
-			v, ok := next()
-			if !ok || !contains(codexApprovals, v) {
+			if v, ok := next(); !ok || !contains(codexApprovals, v) {
 				return nil, &CodexArgError{Flag: name}
 			}
-			res.ApprovalPolicy = v
+			out = append(out, codexArg{words: words(), kind: codexArgStates})
 		case "--dangerously-bypass-approvals-and-sandbox", "--yolo":
 			if attached {
 				return nil, &CodexArgError{Flag: name}
 			}
-			res.ApprovalPolicy, res.Sandbox = "never", "danger-full-access"
+			out = append(out, codexArg{words: words(), kind: codexArgStates})
 		case "--no-alt-screen", "--no-daemon":
 			// How the terminal draws, or which server it talks to: nothing
 			// of a chat's.
 			if attached {
 				return nil, &CodexArgError{Flag: name}
 			}
+			out = append(out, codexArg{words: words(), kind: codexArgRead})
 		default:
 			if strings.HasPrefix(a, "-") {
 				return nil, &CodexArgError{Flag: name}

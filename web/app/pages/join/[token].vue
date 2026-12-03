@@ -9,7 +9,7 @@ import type { CloseInfo, TransportState } from '~/utils/transport/types'
 import { emptyTabs } from '~/utils/editorTabs'
 import { joinServer } from '~/utils/invite'
 import { filesRoot, joinedFromInfo } from '~/utils/joined'
-import { chatThreadKey, scopeItems } from '~/utils/chat'
+import { canSendToAgent, chatThreadKey, scopeItems } from '~/utils/chat'
 import { skipWords, type MemberStatus } from '~/utils/crews'
 import { choiceReply, repliedQuestions, ReplyError, replyFailure, type QuestionReply, type ReplyOutcome, type ReplyTaken, replyOutcomeOf } from '~/utils/reply'
 import { DecisionLane, type LaneWire } from '~/utils/transport/decide'
@@ -153,6 +153,8 @@ watch(chatKey, (_, old) => old && unread.closeThread(old))
 onBeforeUnmount(() => unread.closeThread(chatKey.value))
 const viaChat = (post: ChatPost) => terminal.value?.chat(post) ?? false
 const viaChatSend = (send: ChatSend) => terminal.value?.chatSend(send) ?? false
+/** The server's word that this connection's lines cannot reach the session's chat: the chat offers nothing for the agent then. */
+const chatNoMessage = computed(() => unref(terminal.value?.connection?.noMessage) === true)
 // The editor (design round 12, F6 and F8): a guest with control saves and gets Neovim as the owner does; a view link gets neither.
 const editor = useEditorBridge(terminal as unknown as Ref<EditorTerminal | null>, () => current.value?.hostName || 'the host')
 // The session's activity, for the Files pane's Touched section (design 4e).
@@ -593,7 +595,7 @@ function requestFile(path: string, stat?: boolean, extra?: FileGetExtra) {
         <JoinDecide :state="sessionDecide" @open-session="tab = 'terminal'" />
       </section>
       <EditorColumn
-        v-show="!sessionDecides || tab === 'terminal'" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" :cwd="current.cwd" :host-away="status === 'host_disconnected' ? current.hostName || 'The host' : undefined" :bar-text="attention.message || agentLabel" :read-only-badge="info.role !== 'control'" commenting :can-ask="info.role === 'control' && !ended" @comment="onComment">
+        v-show="!sessionDecides || tab === 'terminal'" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" :cwd="current.cwd" :host-away="status === 'host_disconnected' ? current.hostName || 'The host' : undefined" :bar-text="attention.message || agentLabel" :read-only-badge="info.role !== 'control'" commenting :can-ask="canSendToAgent(info.role, ended, chatNoMessage)" @comment="onComment">
         <TerminalView
           :key="current.id"
           ref="terminal"
@@ -627,11 +629,11 @@ function requestFile(path: string, stat?: boolean, extra?: FileGetExtra) {
         <FilesPane :request="requestFile" :cwd="current.cwd" :activity="activity" class="flex-1 min-h-0" @open="openFile" @open-diff="openDiff" @open-commit-diff="openCommitDiff" />
       </aside>
       <aside v-if="chatPanel && chat.thread.value.capable" v-show="!sessionDecides || tab === 'terminal'" class="hidden md:flex w-[332px] flex-none" data-chat-aside>
-        <ChatPanel class="w-full overflow-hidden rounded-lg border border-default" :thread="chat.thread.value" :role="info.role" :ended="ended" :offline="chatOffline" :viewers="viewerList" :note="chatNote" @send="chatSend" @send-to-agent="chatSendToAgent" @retry="chatRetry" @answer="chatAnswer" />
+        <ChatPanel class="w-full overflow-hidden rounded-lg border border-default" :thread="chat.thread.value" :role="info.role" :ended="ended" :no-message="chatNoMessage" :offline="chatOffline" :viewers="viewerList" :note="chatNote" @send="chatSend" @send-to-agent="chatSendToAgent" @retry="chatRetry" @answer="chatAnswer" />
       </aside>
     </main>
 
-    <ChatSheet v-model:open="chatSheet" title="People" :thread="chat.thread.value" :role="info.role" :ended="ended" :offline="chatOffline" :viewers="viewerList" :note="chatNote" @send="chatSend" @send-to-agent="chatSendToAgent" @retry="chatRetry" @answer="chatAnswer" />
+    <ChatSheet v-model:open="chatSheet" title="People" :thread="chat.thread.value" :role="info.role" :ended="ended" :no-message="chatNoMessage" :offline="chatOffline" :viewers="viewerList" :note="chatNote" @send="chatSend" @send-to-agent="chatSendToAgent" @retry="chatRetry" @answer="chatAnswer" />
     <ChatSheet
       v-if="run"
       v-model:open="runChatOpen"

@@ -24,6 +24,8 @@ withDefaults(
     offline?: boolean
     viewers?: ViewerInfo[]
     note?: string
+    /** ChatPanel's `noMessage`. */
+    noMessage?: boolean
     scope?: 'session' | 'run'
     title?: string
     description?: string
@@ -37,6 +39,7 @@ withDefaults(
     offline: false,
     viewers: () => [],
     note: '',
+    noMessage: false,
     scope: 'session',
     title: 'Chat',
     description: '',
@@ -73,6 +76,7 @@ const BODY_HEIGHT = 'calc(100% - var(--snap-point-height, 0px) - 1.375rem)'
           :offline="offline"
           :viewers="viewers"
           :note="note"
+          :no-message="noMessage"
           :scope="scope"
           :scope-items="scopeItems"
           :send-targets="sendTargets"
@@ -104,6 +108,7 @@ const BODY_HEIGHT = 'calc(100% - var(--snap-point-height, 0px) - 1.375rem)'
           :offline="offline"
           :viewers="viewers"
           :note="note"
+          :no-message="noMessage"
           :scope="scope"
           :scope-items="scopeItems"
           :send-targets="sendTargets"

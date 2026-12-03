@@ -42,6 +42,10 @@ const (
 	// while the agent's first reply has not ended: the plan has no sentence
 	// for a move noted before a turn (issue 1174).
 	AfterFirstReplyWords = "Moves to Chat after the agent's first reply."
+	// AfterNextReplyWords is a move to Chat noted on a terminal that shows
+	// no turn under way and no turn's end reported: it is made at the end
+	// of the agent's next reply.
+	AfterNextReplyWords = "Moves to Chat after the agent's next reply."
 
 	// The move's own words where the plan gives none.
 	OldNotGoneWords     = "The agent's earlier process did not end; the session ended."
@@ -138,6 +142,9 @@ func (s *Local) SwapWay(to string, m MoveStarts) (MoveState, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The answer replaces the line the pressing window showed: the gate's
+	// words stand only where they are this answer (threadgate.go).
+	s.gateNoted.Store(false)
 	from := s.wayLocked()
 	st := MoveState{Way: from, Noted: s.noted, Why: s.notedWhy}
 	switch {
@@ -153,6 +160,10 @@ func (s *Local) SwapWay(to string, m MoveStarts) (MoveState, error) {
 			s.broadcastWayLocked()
 		}
 		return MoveState{Way: from}, nil
+	case s.adopting:
+		// A crew is being formed around the session (ReserveAdoption): a
+		// press gets what a press during a move gets.
+		return st, ErrMoving
 	case s.info.Crew != nil:
 		return st, moveRefused(CrewStaysWords)
 	case s.info.Kind != KindServer:
@@ -164,6 +175,19 @@ func (s *Local) SwapWay(to string, m MoveStarts) (MoveState, error) {
 	case s.info.AgentSession == nil || s.info.AgentSession.ID == "" || !s.info.AgentSession.Resumable:
 		return st, moveRefused(CannotMoveWords)
 	}
+	if to == WayProtocol {
+		// A Codex terminal on another conversation than the kept one, or
+		// on one its title does not name (threadgate.go).
+		if words := s.threadRefusalLocked(); words != "" {
+			if hook := s.afterGateJudged.Load(); hook != nil {
+				(*hook)()
+			}
+			// Taken down once the title names the kept conversation again
+			// (noteGateWordsLocked).
+			s.noteGateWordsLocked()
+			return st, moveRefused(words)
+		}
+	}
 	if why, ok := s.atRestLocked(); !ok {
 		// Noted (one at a time: a second press replaces it), made at the
 		// turn's end or once what holds it ends (tryNoted).
@@ -172,7 +196,6 @@ func (s *Local) SwapWay(to string, m MoveStarts) (MoveState, error) {
 		s.broadcastWayLocked()
 		return MoveState{Way: from, Noted: to, Why: why}, nil
 	}
-	s.clearNotedLocked()
 	s.beginMoveLocked()
 	go s.move(from, to, m, "")
 	return MoveState{Way: from, Moving: true}, nil
@@ -253,8 +276,30 @@ func (s *Local) Noted() (to, why string) {
 // acknowledgement, no permission request open, no work the agent reported
 // still running. A terminal: the attention a done from a source that
 // reports turns, no question open, nothing typed held, no submission under
-// way.
+// way. A terminal that shows neither a turn under way nor such a done says
+// the move waits for the agent's next reply (AfterNextReplyWords).
 func (s *Local) atRestLocked() (string, bool) {
+	why, ok := s.restLocked()
+	if !ok && why == MovesToChatWords && s.way.Load() == nil {
+		// No turn shows under way, and no turn's end reported shows: the
+		// move waits for the end of the agent's next reply.
+		if att := s.info.Attention; att.State != AttentionWorking && !(att.State == AttentionDone && ReportsTurn(att.State, att.Source)) {
+			why = AfterNextReplyWords
+		}
+	}
+	if ok && s.adopting {
+		// A crew being formed around the session holds every move: a noted
+		// one waits for the hold to be let go (ReserveAdoption).
+		if s.way.Load() != nil {
+			return MovesToTerminalWords, false
+		}
+		return MovesToChatWords, false
+	}
+	return why, ok
+}
+
+// restLocked is atRestLocked but for a crew's hold. The caller holds s.mu.
+func (s *Local) restLocked() (string, bool) {
 	if p := s.way.Load(); p != nil {
 		switch {
 		case len(p.perms) > 0 || p.requests > 0:
@@ -287,6 +332,11 @@ func (s *Local) atRestLocked() (string, bool) {
 	case as == nil || as.ID == "" || !as.Resumable:
 		return CannotMoveWords, false
 	}
+	// A Codex terminal waits while its title names another conversation
+	// than the kept one, or none (threadgate.go).
+	if words := s.threadRefusalLocked(); words != "" {
+		return words, false
+	}
 	return "", true
 }
 
@@ -296,18 +346,46 @@ func (s *Local) clearNotedLocked() {
 	s.hasNoted.Store(false)
 }
 
-// beginMoveLocked marks the session moving. The caller holds s.mu.
-func (s *Local) beginMoveLocked() { s.moveDone = make(chan struct{}) }
+// beginMoveLocked marks the session moving and tells every viewer so
+// (Way.Moving), whatever began the move: a press, a noted move made at
+// last, a crew member's move, a chat going back by itself. The noted move
+// goes as the move begins: a noted move is never beside one under way, and
+// only the move's end puts a note back (finishMove). Until the way message
+// at the move's end, a window sends the session no size and no keys. The
+// caller holds s.mu.
+func (s *Local) beginMoveLocked() {
+	s.clearNotedLocked()
+	s.dropRestLocked()
+	s.moveDone = make(chan struct{})
+	s.moveNote = nil
+	s.broadcastWayLocked()
+}
+
+// moveStandingLocked is what the welcome and every way message say of the
+// moves: the noted move and whether one is under way, never both
+// (docs/protocol.md). No path makes both hold (beginMoveLocked clears the
+// note, finishMove puts one back as it marks the move over); were both
+// ever to, the move under way is said alone, and the fault logged. The
+// caller holds s.mu.
+func (s *Local) moveStandingLocked() (noted string, moving bool) {
+	noted, moving = s.noted, s.moveDone != nil
+	if moving && noted != "" {
+		s.log.Error("a noted move beside a move under way; the move under way is told", "noted", noted)
+		noted = ""
+	}
+	return noted, moving
+}
 
 // wayFrameLocked is the way message as the session stands, expands its
 // word to the operator's own chat connection (Way.Expands). The caller
 // holds s.mu.
-func (s *Local) wayFrameLocked(why string, expands bool) []byte {
-	m := proto.Way{Way: s.wayLocked(), Noted: s.noted, Expands: expands}
+func (s *Local) wayFrameLocked(why string, expands, noMessage bool) []byte {
+	noted, moving := s.moveStandingLocked()
+	m := proto.Way{Way: s.wayLocked(), Noted: noted, Expands: expands, NoMessage: noMessage, Moving: moving}
 	if p := s.way.Load(); p != nil {
 		m.Protocol = p.name
 	}
-	if s.noted != "" {
+	if noted != "" {
 		why = s.notedWhy
 	}
 	m.Why = cutAt(CleanMessage(why), proto.MaxWayWhy)
@@ -333,25 +411,42 @@ func (s *Local) standingChangedLocked() { s.sendWayLocked("") }
 // alone that its typed line goes for the agent to expand (Way.Expands,
 // I19): said again after a move, so its page never stands in with a word
 // of its own; on a chat, that connection is sent the agent's commands
-// after it. The caller holds s.mu.
+// after it. On a chat whose driver takes the operator's own lines alone,
+// every other connection is told its lines cannot reach it (Way.NoMessage,
+// by refusesAsNotOwnLocked). The caller holds s.mu.
 func (s *Local) sendWayLocked(why string) {
-	plain := s.wayFrameLocked(why, false)
+	// A way message replaces the line every window shows: the gate's words
+	// stand no longer, unless this one says them (finishMove).
+	s.gateNoted.Store(false)
+	plain := s.wayFrameLocked(why, false, false)
 	p := s.way.Load()
 	if p == nil {
 		s.hub.Broadcast(plain)
 		return
 	}
-	own := s.wayFrameLocked(why, p.verbatim)
+	own := s.wayFrameLocked(why, p.verbatim, false)
+	var refused []byte
+	if p.operatorOnly {
+		refused = s.wayFrameLocked(why, false, true)
+	}
 	// The agent's own commands follow the way to a chat, to the operator's
-	// own chat connection alone (commands.go).
-	commands := s.commandsFrameLocked(p)
+	// own chat connection alone (commands.go); not while a move is under
+	// way, whose end says the way again (a chat being left keeps nothing
+	// for a page to show).
+	var commands []byte
+	if s.moveDone == nil && !s.info.Status.Ended() {
+		commands = s.commandsFrameLocked(p)
+	}
 	s.hub.Each(func(sub *Subscription) {
-		if s.operatorChatLocked(sub) {
+		switch {
+		case s.operatorChatLocked(sub):
 			sub.send(own)
 			if commands != nil {
 				sub.send(commands)
 			}
-		} else {
+		case s.refusesAsNotOwnLocked(p, sub, false):
+			sub.send(refused)
+		default:
 			sub.send(plain)
 		}
 	})
@@ -379,8 +474,11 @@ func (s *Local) tryNoted() {
 		return
 	}
 	from, to, m := s.wayLocked(), s.noted, s.notedStarts
-	s.clearNotedLocked()
+	note := &keptNote{to: to, why: s.notedWhy, m: m}
 	s.beginMoveLocked()
+	// Put back if the gate refuses the move before the terminal's stop
+	// (keepNoteLocked).
+	s.moveNote = note
 	s.mu.Unlock()
 	go s.move(from, to, m, "")
 }
@@ -402,32 +500,13 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 		cancel()
 	}
 	s.mu.Unlock()
-	ended, why := false, cause
-	// told says a terminal's start told every viewer the way already
-	// (startWay), before its first output.
-	told := false
+	why := cause
+	// refused: the gate's words when it refused the move before the
+	// terminal's stop; a noted move's note is put back as the move ends.
+	refused := ""
 	defer func() {
 		cancel()
-		s.mu.Lock()
-		done := s.moveDone
-		s.moveDone, s.moveCancel = nil, nil
-		if !ended && !s.info.Status.Ended() {
-			if !told {
-				s.sendWayLocked(why)
-			}
-			s.lastMoveWhy = why
-		}
-		p := s.way.Load()
-		s.mu.Unlock()
-		if done != nil {
-			close(done)
-		}
-		if p != nil {
-			// What the chat refused while it moved is sent again by its
-			// senders; the sender looks once more.
-			p.wake()
-		}
-		s.notifyChange()
+		s.finishMove(why, refused)
 	}()
 	stopped := func() bool {
 		s.mu.Lock()
@@ -435,18 +514,27 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 		return s.stopRequested
 	}
 	// endStopped ends a move a Stop cut short: nothing more starts.
-	endStopped := func() {
-		s.markEnded(StatusStopped)
-		ended = true
+	endStopped := func() { s.markEnded(StatusStopped) }
+	if hook := s.beforeGateLook.Load(); hook != nil && from == WayTerminal {
+		(*hook)()
 	}
 	group, err := s.stopForMove(ctx, from)
+	var gate *gateRefusal
+	if errors.As(err, &gate) {
+		// The gate's look before the stop refused it: the terminal is as it
+		// was, and a noted move keeps its note (finishMove).
+		why, refused = gate.words, gate.words
+		if hook := s.afterGateRefused.Load(); hook != nil {
+			(*hook)()
+		}
+		return
+	}
 	if err == nil {
 		err = s.proveGone(ctx, m, group)
 	}
 	if s.isEnded() {
 		// The process ended by itself meanwhile, or the session was
 		// stopped: nothing starts.
-		ended = true
 		return
 	}
 	if stopped() {
@@ -456,7 +544,6 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 	if err != nil {
 		s.log.Warn("a move's old process was not proven gone", "err", err)
 		s.endMove(OldNotGoneWords, "")
-		ended = true
 		return
 	}
 	if m.AfterOldExit != nil {
@@ -468,7 +555,6 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 	}
 	left, err := s.startWay(ctx, to, m, false, cause)
 	if err == nil {
-		told = to == WayTerminal
 		if to == WayProtocol {
 			// Kept for the way back the chat may take by itself (a
 			// signed-out agent, readProtocol).
@@ -494,7 +580,6 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 			return
 		}
 		s.endMove(first, OldNotGoneWords)
-		ended = true
 		return
 	}
 	if stopped() {
@@ -508,11 +593,60 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 			return
 		}
 		s.endMove(first, moveWords(m, from, err))
-		ended = true
 		return
 	}
-	why, told = first, from == WayTerminal
+	why = first
 	s.moved(from, first)
+}
+
+// finishMove ends the move under way, on every path out of it, a move
+// that ended the session (a Stop, an old process not proven gone, both
+// starts failing) and a crew member's fresh move among them: the session
+// is marked moving no more and every viewer is told so once, by the way
+// message without moving (after the session's ended status when the move
+// ended it), before what waits for the move's end is let go; a terminal
+// the move started told every viewer its way already, moving, before its
+// first output (startWay). why is the
+// way message's sentence for a session still running (a move that went
+// back, the gate's refusal), kept for the member's move (lastMoveWhy).
+// refused, when set, is the gate's words for a move it refused before the
+// terminal's stop: a noted move's note is put back in the same hold that
+// marks the move over (keepNoteLocked), so that no welcome and no way
+// message says it beside moving, and the move is tried again once it has
+// unwound, whatever the title said meanwhile.
+func (s *Local) finishMove(why, refused string) {
+	s.mu.Lock()
+	done := s.moveDone
+	retry := refused != "" && s.keepNoteLocked(refused)
+	s.moveDone, s.moveCancel, s.moveNote = nil, nil, nil
+	if s.info.Status.Ended() {
+		// The session's end says why (its activity and transcript).
+		why = ""
+	} else {
+		s.lastMoveWhy = why
+	}
+	s.sendWayLocked(why)
+	if refused != "" && !retry && !s.info.Status.Ended() {
+		// A pressed move the gate refused says its words as the way
+		// message's why: taken down once the title names the kept
+		// conversation again, also where it did before this hold
+		// (noteGateWordsLocked).
+		s.noteGateWordsLocked()
+	}
+	p := s.way.Load()
+	s.mu.Unlock()
+	if done != nil {
+		close(done)
+	}
+	if p != nil {
+		// What the chat refused while it moved is sent again by its
+		// senders; the sender looks once more.
+		p.wake()
+	}
+	s.notifyChange()
+	if retry {
+		s.tryNoted()
+	}
 }
 
 // MoveEndWords is the words of a move neither way of which started, which
@@ -568,6 +702,13 @@ func (s *Local) stopForMove(mctx context.Context, from string) (int, error) {
 		return s.leaveProtocol(ctx)
 	}
 	s.mu.Lock()
+	// The gate's second look (threadgate.go): a title read since the move
+	// began that names another conversation, or none, leaves the terminal
+	// untouched.
+	if words := s.threadRefusalLocked(); words != "" {
+		s.mu.Unlock()
+		return 0, &gateRefusal{words: words}
+	}
 	// The pump of the terminal stopped here finds a later terminal and
 	// does not end the session.
 	s.termGen.Add(1)
@@ -593,6 +734,8 @@ func (s *Local) stopForMove(mctx context.Context, from string) (int, error) {
 		}
 	}
 	_ = err
+	// The terminal's process has ended: its title names nothing now.
+	s.threadPrefix.Store(nil)
 	return groupOf(old), nil
 }
 
@@ -754,6 +897,8 @@ func (s *Local) startWay(mctx context.Context, to string, m MoveStarts, fresh bo
 // terminal's pump has returned.
 func (s *Local) renewTerminalLocked() {
 	s.ring.Reset()
+	// The program's word back to rest was the old terminal's.
+	s.dropRestLocked()
 	cols, rows := int(s.info.Cols), int(s.info.Rows)
 	for _, w := range []*PatternWatcher{s.pattern, s.asked, s.shot} {
 		if w != nil {
@@ -761,6 +906,7 @@ func (s *Local) renewTerminalLocked() {
 		}
 	}
 	s.scanner = Scanner{}
+	s.threadScan = Scanner{}
 	s.scanBegun = 0
 	s.paste.state.Store(0)
 	s.paste.tail = nil

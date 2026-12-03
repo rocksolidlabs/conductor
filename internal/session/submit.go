@@ -915,9 +915,13 @@ func (s *Local) Submit(ctx context.Context, sub Submission) (SubmitResult, error
 // giveTurn gives the session's turn back, and makes a move noted while
 // the turn was taken (move.go) once the session is at rest: a turn held
 // for a person, or a line's Enter under way, gives it back after the
-// attention change that would have made it.
+// attention change that would have made it. The turn given back is an
+// event of the watch of the program's word back to rest (watchRestLocked).
 func (s *Local) giveTurn() {
 	<-s.submitting
+	s.mu.Lock()
+	s.watchRestLocked()
+	s.mu.Unlock()
 	s.tryNoted()
 }
 

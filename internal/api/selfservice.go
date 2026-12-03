@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew"
+	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/session"
 )
 
@@ -110,8 +112,9 @@ func (s *Server) selfSession(w http.ResponseWriter, r *http.Request) (*session.L
 // the crew is saved under the session's working directory and yolo choice,
 // the member named self is the session itself, the others start as at
 // launch. 201 {run, crew, member, url}. A session of a comparison's run
-// (its own crew reference carries a lane) is answered 409 lane, whichever
-// token asks, before anything is read or made.
+// (its own crew reference carries a lane) is answered 409 lane, and a chat
+// that takes the operator's own lines alone (a Codex chat) 409 chat_no_crew,
+// whichever token asks, before anything is read or made.
 func (s *Server) handleSelfCrew(w http.ResponseWriter, r *http.Request) {
 	local, ok := s.selfSession(w, r)
 	if !ok || brakemanCannot(w, local) {
@@ -121,10 +124,20 @@ func (s *Server) handleSelfCrew(w http.ResponseWriter, r *http.Request) {
 		writeLaneClosed(w)
 		return
 	}
+	if local.TakesOperatorOnly() {
+		// Adopted, it would take no one's lines and could not move back.
+		writeError(w, http.StatusConflict, "chat_no_crew", session.ChatNoCrewWords)
+		return
+	}
 	if s.crews == nil {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "no data directory is configured")
 		return
 	}
+	if seam := s.selfCrewBodySeam; seam != nil {
+		seam(local.Info().ID)
+	}
+	// The body is read before the session is held (below): a body that
+	// never finishes holds nothing.
 	var body json.RawMessage
 	if err := decodeJSONLimit(w, r, &body, maxCrewBody); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -134,6 +147,29 @@ func (s *Server) handleSelfCrew(w http.ResponseWriter, r *http.Request) {
 	if aerr := decodeAgentMembers(body, &in); aerr != nil {
 		writeAPIError(w, aerr)
 		return
+	}
+	// The session is held for the crew from here until the adoption has
+	// ended, whichever way: no move begins meanwhile, none had begun, and
+	// no other crew is formed around it; the chat check is made again with
+	// taking it.
+	release, herr := local.ReserveAdoption()
+	defer release()
+	switch {
+	case errors.Is(herr, session.ErrChatNoCrew):
+		writeError(w, http.StatusConflict, "chat_no_crew", session.ChatNoCrewWords)
+		return
+	case errors.Is(herr, session.ErrMoving):
+		writeError(w, http.StatusConflict, proto.ErrCodeMoving, session.MovingWords)
+		return
+	case errors.Is(herr, session.ErrAdopting):
+		writeError(w, http.StatusConflict, "adopting", session.AdoptingWords)
+		return
+	case herr != nil:
+		writeError(w, http.StatusConflict, "session_ended", "the session has ended")
+		return
+	}
+	if seam := s.adoptSeam; seam != nil {
+		seam(local.Info().ID)
 	}
 	info := local.Info()
 	if info.Status.Ended() {

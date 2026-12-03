@@ -35,6 +35,8 @@ const props = defineProps<{
   chatUnread?: number
   chatOffline?: boolean
   ended?: boolean
+  /** ChatPanel's `noMessage`. */
+  chatNoMessage?: boolean
 }>()
 const emit = defineEmits<{ newLink: []; revoke: [link: ShareLink]; chatSend: [text: string, to: string]; chatSendToAgent: [ref: string]; chatRetry: [nonce: string]; chatAnswer: [m: ChatMessage, index: number]; openFile: [target: FileTarget]; openDiff: [change: ChangeRow, against: { top: string; branch?: string; base?: string; baseId?: string }]; openCommitDiff: [change: CommitChangeRow, commit: { sha: string; short: string; parent: string }] }>()
 
@@ -234,7 +236,7 @@ const items = computed(() =>
             </div>
           </section>
         </div>
-        <ChatPanel v-if="chat?.capable" class="min-h-0 flex-1" bare :thread="chat" :role="role" :ended="ended" :offline="chatOffline" :viewers="viewers" @send="(text, to) => emit('chatSend', text, to)" @send-to-agent="emit('chatSendToAgent', $event)" @retry="emit('chatRetry', $event)" @answer="(m, i) => emit('chatAnswer', m, i)" />
+        <ChatPanel v-if="chat?.capable" class="min-h-0 flex-1" bare :thread="chat" :role="role" :ended="ended" :offline="chatOffline" :no-message="chatNoMessage" :viewers="viewers" @send="(text, to) => emit('chatSend', text, to)" @send-to-agent="emit('chatSendToAgent', $event)" @retry="emit('chatRetry', $event)" @answer="(m, i) => emit('chatAnswer', m, i)" />
       </template>
 
       <div v-else-if="view === 'explorer' || view === 'changes' || view === 'commits'" class="flex-1 min-h-0 flex flex-col">

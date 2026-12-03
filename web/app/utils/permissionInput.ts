@@ -1,3 +1,4 @@
+import { markHidden, markWhole, type MarkedPiece } from './hiddenMarks'
 import type { TranscriptEntry } from './protocol'
 
 // A chat's permission question (docs/plans/chat-or-terminal.md, designs 7 and 11): what the call is in plain words, the exact
@@ -15,9 +16,18 @@ export function plainWords(plain: string | undefined): string {
       return 'Read a file?'
     case 'skill':
       return 'Run a skill?'
+    case 'server':
+      // A request a tool server passed on: never words read off the tool it claims.
+      return "Allow a tool server's request?"
   }
   return 'Use a tool?'
 }
+
+/** The line beside Allow for this chat: how far a file change's answer for the rest of the chat reaches. */
+export const SESSION_GRANT = 'Allows any later change to these files, in this chat only.'
+
+/** The rows of a request a tool server passed on, in the order the card draws them: the claimed tool, the message, the arguments. */
+export const SERVER_ROWS = ['tool', 'message', 'arguments'] as const
 
 /** What an Allow of a skill grants, said once on its question. */
 export const SKILL_GRANT = 'A skill can run the tools its own file allows without asking again.'
@@ -318,10 +328,91 @@ export function inputDigest(tool: string, canon: string): string {
   return sha256Sync(new TextEncoder().encode(`${tool}\n${canon}`))
 }
 
-/** One row of the whole input as the question draws it: a field's name and its value as text (a string as it is, else JSON). */
+/**
+ * One row of the whole input as the question draws it: a field's name, its value as text (a string as it is, else its canonical JSON:
+ * what the row is compared by), and its value as drawn (`value`): a string as it is, an object or an array member by member.
+ */
 export interface InputRow {
   key: string
   text: string
+  value: ShownValue
+}
+
+/**
+ * A value inside an input as the question draws it (docs/plans/chat-or-terminal.md, design 11): a string as text with its line breaks
+ * (`text`), a number, true, false, null or an empty object or array as its JSON (`json`), an object as its members' rows (those drawn
+ * on one line first, then its boxes, then its text of several lines, each in the order the input holds them), an array as its items
+ * in order. A value past a bound is its canonical line (`line`): what the whole value was
+ * drawn as before. Every member is drawn, with its whole value: none is left out, merged or summarized, and none moved but by its kind.
+ */
+export type ShownValue =
+  | { kind: 'text' | 'json' | 'line'; text: string }
+  | { kind: 'object'; members: Array<{ key: string; value: ShownValue }> }
+  | { kind: 'array'; items: ShownValue[] }
+
+/** The deepest an object or an array inside an input is drawn member by member: a row's value is at 1, its members at 2. */
+export const MAX_SHOWN_DEPTH = 3
+/** The most members (or items) one object (or array) is drawn with member by member. */
+export const MAX_SHOWN_MEMBERS = 100
+/**
+ * The longest string inside an object or an array drawn as text, in UTF-8 bytes: the most of an input the page reads (MAX_PART_READ,
+ * the bound a row's string has already), so that a nested string is drawn as a row's is.
+ */
+export const MAX_SHOWN_STRING = 256 * 1024
+
+/** v, the value of a row (at 1) or a member of one (deeper), as the question draws it. */
+export function shownValue(v: JsonValue, depth = 1): ShownValue {
+  if (typeof v === 'string') {
+    // A row's own string is drawn whole as it always was; a nested one past the bound as its line.
+    if (depth > 1 && new TextEncoder().encode(v).length > MAX_SHOWN_STRING) return { kind: 'line', text: canonical(v) }
+    return { kind: 'text', text: v }
+  }
+  if (v === null || typeof v === 'boolean' || (!Array.isArray(v) && 'num' in v)) return { kind: 'json', text: canonical(v) }
+  const n = Array.isArray(v) ? v.length : v.obj.length
+  if (n === 0) return { kind: 'json', text: canonical(v) }
+  if (depth > MAX_SHOWN_DEPTH || n > MAX_SHOWN_MEMBERS) return { kind: 'line', text: canonical(v) }
+  if (Array.isArray(v)) return { kind: 'array', items: v.map((x) => shownValue(x, depth + 1)) }
+  const members = v.obj.map(([key, x]) => ({ key, value: shownValue(x, depth + 1) }))
+  // In a box, what is short comes first: the members drawn on one line, then the boxes, then the text of several lines, each kind in
+  // the input's order (a file's path and kind above its diff). Every name stays with its whole value; an array keeps its order.
+  return { kind: 'object', members: [0, 1, 2].flatMap((k) => members.filter((m) => drawnKind(m.value) === k)) }
+}
+
+/** How a value is drawn in a box: on one line (0), as a box of its own (1), or as text of several lines (2). */
+function drawnKind(v: ShownValue): 0 | 1 | 2 {
+  if (v.kind === 'object' || v.kind === 'array') return 1
+  return v.kind === 'text' && v.text.includes('\n') ? 2 : 0
+}
+
+/** A value as the question draws it, every string marked (markWhole): a name's hidden characters, a text's line ends and all. */
+export type MarkedValue =
+  | { kind: 'text' | 'json' | 'line'; pieces: MarkedPiece[] }
+  | { kind: 'object'; members: Array<{ key: MarkedPiece[]; value: MarkedValue }> }
+  | { kind: 'array'; items: MarkedValue[] }
+
+/** v marked as drawn, and whether any string in it (a name too) holds a character a person cannot see. */
+export function markValue(v: ShownValue): { value: MarkedValue; hidden: boolean } {
+  if (v.kind === 'object') {
+    let hidden = false
+    const members = v.members.map((m) => {
+      const k = markHidden(m.key)
+      const x = markValue(m.value)
+      hidden ||= k.hidden || x.hidden
+      return { key: k.pieces, value: x.value }
+    })
+    return { value: { kind: 'object', members }, hidden }
+  }
+  if (v.kind === 'array') {
+    let hidden = false
+    const items = v.items.map((i) => {
+      const x = markValue(i)
+      hidden ||= x.hidden
+      return x.value
+    })
+    return { value: { kind: 'array', items }, hidden }
+  }
+  const { pieces, hidden } = markWhole(v.text)
+  return { value: { kind: v.kind, pieces }, hidden }
 }
 
 /**
@@ -368,13 +459,13 @@ export function shownInput(entry: Pick<TranscriptEntry, 'tool' | 'plain' | 'inpu
     return { line: '', rows: [], whole: false, digest: '', exact: false }
   }
   const v = parseStrict(text)
-  if (v === undefined) return { line: text, rows: [{ key: '', text }], whole: false, digest: '', exact: false }
+  if (v === undefined) return { line: text, rows: [{ key: '', text, value: { kind: 'line', text } }], whole: false, digest: '', exact: false }
   const canon = canonical(v)
   const digest = inputDigest(entry.tool ?? '', canon)
   const exact = digest === entry.inputSha256
   const fields = v !== null && typeof v === 'object' && !Array.isArray(v) && 'obj' in v ? v.obj : null
   const asText = (x: JsonValue) => (typeof x === 'string' ? x : canonical(x))
-  const rows: InputRow[] = fields ? fields.map(([k, x]) => ({ key: k, text: asText(x) })) : [{ key: '', text: canon }]
+  const rows: InputRow[] = fields ? fields.map(([k, x]) => ({ key: k, text: asText(x), value: shownValue(x) })) : [{ key: '', text: canon, value: { kind: 'line', text: canon } }]
   let line = ''
   let lineKey: string | undefined
   for (const k of LINE_KEYS[entry.plain ?? ''] ?? []) {
@@ -387,8 +478,10 @@ export function shownInput(entry: Pick<TranscriptEntry, 'tool' | 'plain' | 'inpu
     break
   }
   if (lineKey === undefined) line = canon
-  // Short: every row of it, a folder the request names among them, within the bound.
-  const count = rows.reduce((n, r) => n + (r.key ? 1 : 0) + rowsOf(r.text), 0) + (entry.cwd ? 1 + rowsOf(entry.cwd) : 0)
+  // Short: every row of it, a folder the request names among them (unless its own `cwd` holds exactly it), within the bound.
+  const cwdSaid = !!entry.cwd && !!fields?.some(([k, x]) => k === 'cwd' && x === entry.cwd)
+  // Counted by each row's text (a nested value's canonical line), as before it was drawn member by member: no press more for it.
+  const count = rows.reduce((n, r) => n + (r.key ? 1 : 0) + rowsOf(r.text), 0) + (entry.cwd && !cwdSaid ? 1 + rowsOf(entry.cwd) : 0)
   const whole = count <= SHORT_INPUT_ROWS
   return { line, rows, whole, digest, exact }
 }

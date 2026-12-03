@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { markHidden, markWhole } from '~/utils/hiddenMarks'
-import { messageBytes, plainWords, shownInput, SKILL_GRANT, summaryLine, type ShownInput } from '~/utils/permissionInput'
+import { cardText, SERVER_HEAD } from '~/utils/permissionCard'
+import { messageBytes, plainWords, SESSION_GRANT, shownInput, SKILL_GRANT, type ShownInput } from '~/utils/permissionInput'
 import type { PermissionAnswer, TranscriptEntry } from '~/utils/protocol'
 import { ReplyError } from '~/utils/reply'
 import { MAX_PERMISSION_MESSAGE } from '~/utils/protocol'
@@ -12,11 +12,21 @@ import { permissionEnd, type ReadPart } from '~/utils/transcript'
  * exact command or path in one line of the code font that opens to the whole input (a path never cut); and, below the whole input,
  * Allow once and Deny. The input is read whole (its `input` part) and drawn as text, never applied: every character a person cannot
  * see is a mark of its own (utils/hiddenMarks.ts), a line feed a line break, each line's end and the spaces left at it marked too, and
- * a line says so when a hidden one is there. The input has no scroll of its own: it lies in the chat's. Allow once is offered only
+ * a line says so when a hidden one is there. An object or an array inside it is drawn member by member (PermissionValue.vue), every
+ * string in it marked as a row's is. The input has no scroll of its own: it lies in the chat's. Allow once is offered only
  * once the whole input is drawn, its first row and its end have been in view, and the digest of the bytes drawn is the request's: the
  * answer carries that digest and the call, so it binds to exactly what was shown. While it waits it looks like nothing to press, and
  * one line says what it waits for. Anyone but the operator sees the question and who answers it, never a button. An answered
  * question reads its input only when its line is opened; until then its line is read out of its summary, never drawn as raw JSON.
+ * A request a tool server passed on (`permissionKind` `server`) names no call: its card says who the program registered (`Tool server
+ * <server> asks`, the name in the code font; `A tool server asks` where the entry keeps none)
+ * and, under a line that marks them as the server's own words, the tool it claims, its message and its arguments, drawn whole from its
+ * one input object as soon as it is read; Allow once and Deny, no message to the agent. Where the request offers an answer for the
+ * session (`offersSession`), Allow for this chat is held to exactly what Allow once is held to, the same digest computed here.
+ * Once answered, its head opens what was shown, read from the kept input: the tool, the message and the arguments whole, under
+ * "It says:", whatever its summary holds; "It says:" is drawn only above the rows it marks. One refused unshown (no name kept) has
+ * no fold. Allow once and Deny stand where they stand on every card; Allow for this chat is on a row of its own with its line. A
+ * command's folder is drawn once: no folder row where its input's own `cwd` holds the same bytes.
  */
 const props = withDefaults(
   defineProps<{
@@ -38,6 +48,17 @@ const props = withDefaults(
 )
 
 const open = computed(() => props.entry.state === 'open')
+/** A request a tool server passed on: no call, the server's claims. */
+const serverKind = computed(() => props.entry.permissionKind === 'server')
+/** What the card says of an input it cannot show exactly, and of one holding characters not shown as typed: a server's is no call. */
+const inexactWords = computed(() => (serverKind.value ? 'Conductor cannot show this request exactly.' : 'Conductor cannot show this call exactly.'))
+const hiddenWords = computed(() => (serverKind.value ? 'This request holds characters that are not shown as typed.' : 'This call holds characters that are not shown as typed.'))
+/** A deny of this request also stops the turn (the driver's own refusal is the one that does): its button says so. */
+const denyStops = computed(() => !serverKind.value && props.entry.denyStopsTurn === true)
+/** A deny reaches the agent with a message: only then is one asked for. What a person types never goes nowhere. */
+const asksMessage = computed(() => !serverKind.value && props.entry.denyNoMessage !== true)
+/** The request offers an answer for the rest of the chat's session, and lists it among its choices. */
+const offersSession = computed(() => !!props.entry.offersSession && (props.entry.choices ?? []).includes('allow_session'))
 const input = ref<ShownInput | null>(null)
 const readError = ref('')
 const opened = ref(false)
@@ -56,7 +77,7 @@ function load(): Promise<void> {
       const shown = shownInput(props.entry, part.bytes)
       input.value = part.cut || part.total !== props.entry.inputBytes ? { ...shown, exact: false } : shown
     } catch (e) {
-      readError.value = e instanceof ReplyError && e.code === 'transcript_gone' ? 'That part of the chat is no longer kept.' : 'Conductor cannot show this call exactly.'
+      readError.value = e instanceof ReplyError && e.code === 'transcript_gone' ? 'That part of the chat is no longer kept.' : inexactWords.value
     } finally {
       reading = null
     }
@@ -86,20 +107,32 @@ async function toggle() {
   if (shown && !shown.whole) opened.value = !opened.value
 }
 
-/** The tool, the line and the rows, marked: the opened rows with each line's end and its trailing spaces marked too. */
-const tool = computed(() => markHidden(props.entry.tool ?? ''))
-// Before its input is read (an answered question, a link's view), the line is read out of the entry's summary, in the same form;
-// never the summary's raw JSON.
-const line = computed(() => markHidden(input.value ? input.value.line : summaryLine(props.entry)))
+/** A server's request once answered: its claims open from its head, not from a summary it has no line of. */
+const closedServer = computed(() => serverKind.value && !open.value)
+async function toggleClaims() {
+  if (!input.value) await load()
+  opened.value = !opened.value
+}
+
+/**
+ * The session's text the card draws (utils/permissionCard.ts cardText): the tool, the line, the server's name, the folder and the rows,
+ * every piece marked; the template draws these pieces and nothing else of it, and copiedLines reads the same pieces.
+ */
+const card = computed(() => cardText(props.entry, input.value))
+const tool = computed(() => card.value.tool)
+const line = computed(() => card.value.line)
 /** A path is never cut: it wraps whole. A command stays one line until opened. */
 const pathLine = computed(() => props.entry.plain === 'file' || props.entry.plain === 'read')
-const rows = computed(() => (input.value?.rows ?? []).map((r) => ({ key: markHidden(r.key), value: markWhole(r.text) })))
-const cwd = computed(() => (props.entry.cwd ? markWhole(props.entry.cwd) : null))
-const hidden = computed(() => tool.value.hidden || line.value.hidden || rows.value.some((r) => r.key.hidden || r.value.hidden) || !!cwd.value?.hidden)
-/** A short input is drawn whole, open, as it arrives (SHORT_INPUT_ROWS): no line to open. */
-const short = computed(() => !!input.value?.whole)
-/** The input is drawn: short, or opened by the person. */
-const drawn = computed(() => !!input.value && (short.value || opened.value))
+const rows = computed(() => card.value.rows)
+const serverName = computed(() => card.value.server)
+const cwd = computed(() => card.value.cwd)
+const hidden = computed(() => card.value.hidden)
+/** A short input is drawn whole, open, as it arrives (SHORT_INPUT_ROWS): no line to open. A server's request is always drawn whole. */
+const short = computed(() => !!input.value && (input.value.whole || serverKind.value))
+/** The input is drawn: short, or opened by the person; an answered server's request only once its claims are opened. */
+const drawn = computed(() => !!input.value && (closedServer.value ? opened.value : short.value || opened.value))
+/** An answered server's request whose name is kept: its head is the fold that opens what was shown. */
+const foldHead = computed(() => closedServer.value && serverName.value.pieces.length > 0)
 /** The line can open: an input not read yet (a closed question's), or a long one; and it has words to open. */
 const opens = computed(() => !short.value && (!!input.value || line.value.pieces.length > 0))
 
@@ -144,7 +177,7 @@ const end = computed(() => permissionEnd(props.entry))
 const waiting = computed(() => {
   if (!open.value || !props.canAnswer || !input.value?.exact || allowable.value || sending.value) return ''
   if (!drawn.value) return 'Open the call above and read it whole to allow it.'
-  if (!startSeen.value || !endSeen.value) return 'Read the call from its start to its end to allow it.'
+  if (!startSeen.value || !endSeen.value) return serverKind.value ? 'Read the request from its start to its end to allow it.' : 'Read the call from its start to its end to allow it.'
   return ''
 })
 /** A deny's message is bounded in bytes on the wire (500), whatever its script. */
@@ -161,19 +194,22 @@ const FAILED: Record<string, string> = {
   no_word: 'The session did not say whether it took the answer. Look at the question before answering again.',
 }
 
-async function send(choice: 'allow_once' | 'deny') {
+async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
   if (!open.value || !props.canAnswer || sending.value) return
-  if (choice === 'allow_once' && (!allowable.value || !input.value)) return
-  if (choice === 'deny' && tooLong.value) return
+  // Both granting answers are held to the same checks: the whole input read, drawn and seen, its digest the request's.
+  const grants = choice !== 'deny'
+  if (grants && (!allowable.value || !input.value)) return
+  if (choice === 'allow_session' && !offersSession.value) return
+  if (choice === 'deny' && asksMessage.value && tooLong.value) return
   sending.value = true
   said.value = ''
-  const words = message.value.trim()
+  const words = asksMessage.value ? message.value.trim() : ''
   try {
     await props.answer({
       question: props.entry.question ?? '',
       call: props.entry.call ?? '',
       // An allow carries the digest of the bytes drawn (equal to the request's, or it is not offered); a deny the request's own.
-      sha256: choice === 'allow_once' ? input.value!.digest : (props.entry.inputSha256 ?? ''),
+      sha256: grants ? input.value!.digest : (props.entry.inputSha256 ?? ''),
       choice,
       ...(choice === 'deny' && words ? { message: words } : {}),
     })
@@ -194,12 +230,24 @@ async function send(choice: 'allow_once' | 'deny') {
     :data-question="entry.question"
     :data-input-end-seen="endSeen || undefined"
   >
-    <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+    <component
+      :is="foldHead ? 'button' : 'div'"
+      :type="foldHead ? 'button' : undefined"
+      class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
+      :class="foldHead && 'self-start text-left'"
+      :aria-expanded="foldHead ? opened : undefined"
+      :data-permission-claims-opens="foldHead || undefined"
+      @click="foldHead && toggleClaims()"
+    >
       <span v-if="open" class="size-2 flex-none rounded-full bg-warning" aria-hidden="true" />
-      <h3 class="text-sm font-semibold text-highlighted" data-permission-words>{{ plainWords(entry.plain) }}</h3>
+      <UIcon v-if="foldHead" :name="opened ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" class="-mx-0.5 size-3.5 flex-none text-muted" aria-hidden="true" />
+      <!-- A server's request: who the program registered, as fact. Its tool is the server's claim, drawn below with its words. -->
+      <h3 v-if="serverKind && serverName.pieces.length" class="min-w-0 text-sm font-semibold text-highlighted" data-permission-words data-permission-server>{{ SERVER_HEAD.before }}<code class="break-all [overflow-wrap:anywhere] font-mono font-medium"><MarkedText :pieces="serverName.pieces" /></code>{{ SERVER_HEAD.after }}</h3>
+      <h3 v-else-if="serverKind" class="text-sm font-semibold text-highlighted" data-permission-words data-permission-server>A tool server asks</h3>
+      <h3 v-else class="text-sm font-semibold text-highlighted" data-permission-words>{{ plainWords(entry.plain) }}</h3>
       <!-- The tool that runs it, always: the digest binds it, so it is read before Allow once. -->
-      <code class="min-w-0 break-all [overflow-wrap:anywhere] font-mono text-xs text-muted" data-permission-tool><MarkedText :pieces="tool.pieces" /></code>
-    </div>
+      <code v-if="!serverKind" class="min-w-0 break-all [overflow-wrap:anywhere] font-mono text-xs text-muted" data-permission-tool><MarkedText :pieces="tool.pieces" /></code>
+    </component>
 
     <!-- The one line of a long input (or of one not read yet): the exact command or path, opening to the whole input. A path wraps
          whole; a command is one line until opened. Drawn as text: a hidden character is a mark. A short input has none: it is drawn
@@ -222,6 +270,8 @@ async function send(choice: 'allow_once' | 'deny') {
     <!-- The whole input, short (at once) or opened, in the chat's own scroll (no scroll of its own): each field's name and its value
          as text, line feeds as breaks, each line's end and the spaces left at it marked, every hidden character marked; a mark before
          its first row and one after its last, which Allow once waits to have seen. -->
+    <!-- The mark over the server's own words, drawn only above the rows it marks. -->
+    <p v-if="serverKind && drawn" class="text-xs text-muted" data-permission-claims>It says:</p>
     <span ref="inputStart" class="-mb-2.5 block h-px" aria-hidden="true" data-permission-input-start />
     <dl v-if="drawn && input" data-mono="command" class="flex flex-col gap-1.5 rounded-md bg-default px-2.5 py-2 font-mono text-xs ring-1 ring-default" data-permission-whole :data-permission-short="short || undefined">
       <div v-if="cwd" class="flex flex-col gap-0.5" data-permission-cwd>
@@ -230,25 +280,32 @@ async function send(choice: 'allow_once' | 'deny') {
       </div>
       <div v-for="(r, n) in rows" :key="n" class="flex flex-col gap-0.5" data-permission-row>
         <dt v-if="r.key.pieces.length" class="break-all whitespace-break-spaces [overflow-wrap:anywhere] text-muted"><MarkedText :pieces="r.key.pieces" /></dt>
-        <dd class="break-all whitespace-break-spaces [overflow-wrap:anywhere]"><MarkedText :pieces="r.value.pieces" /></dd>
+        <dd v-if="r.tree" class="min-w-0" data-permission-nested><PermissionValue :value="r.tree" /></dd>
+        <dd v-else class="break-all whitespace-break-spaces [overflow-wrap:anywhere]"><MarkedText :pieces="r.value.pieces" /></dd>
       </div>
     </dl>
     <!-- The input's end: Allow once waits until this, and the mark before its first row, have been in view. -->
     <span ref="inputEnd" class="-mt-2.5 block h-px" aria-hidden="true" data-permission-input-end />
 
     <p v-if="entry.plain === 'skill' && open" class="text-xs text-default" data-permission-skill-grant>{{ SKILL_GRANT }}</p>
-    <p v-if="hidden" class="text-xs font-medium text-default" data-permission-hidden>This call holds characters that are not shown as typed.</p>
+    <p v-if="hidden" class="text-xs font-medium text-default" data-permission-hidden>{{ hiddenWords }}</p>
     <p v-if="readError && (open || opened)" class="text-xs text-muted" data-permission-unread>{{ readError }}</p>
-    <p v-else-if="input && !input.exact && open" class="text-xs text-muted" data-permission-inexact>Conductor cannot show this call exactly.</p>
+    <p v-else-if="input && !input.exact && open" class="text-xs text-muted" data-permission-inexact>{{ inexactWords }}</p>
 
     <template v-if="open">
       <template v-if="canAnswer">
-        <UInput v-model="message" size="sm" placeholder="Why you deny, for the agent (optional)" aria-label="What the agent is told with a deny" class="w-full" data-permission-message />
-        <p v-if="tooLong" class="text-xs text-muted" data-permission-message-long>The message to the agent is too long: it takes at most 500 bytes.</p>
+        <UInput v-if="asksMessage" v-model="message" size="sm" placeholder="Why you deny, for the agent (optional)" aria-label="What the agent is told with a deny" class="w-full" data-permission-message />
+        <p v-if="asksMessage && tooLong" class="text-xs text-muted" data-permission-message-long>The message to the agent is too long: it takes at most 500 bytes.</p>
         <div class="flex flex-wrap items-center gap-2" data-permission-buttons>
           <!-- Waiting, Allow once has the neutral look of a control that cannot be pressed, never the action's colour dimmed. -->
-          <UButton label="Allow once" size="sm" :color="allowable ? 'warning' : 'neutral'" :variant="allowable ? 'solid' : 'outline'" :disabled="!allowable" :loading="sending" :data-permission-waiting="!allowable || undefined" data-permission-allow @click="send('allow_once')" />
-          <UButton label="Deny" size="sm" color="neutral" variant="outline" :disabled="sending || tooLong" data-permission-deny @click="send('deny')" />
+          <UButton :label="serverKind ? 'Allow' : 'Allow once'" size="sm" :color="allowable ? 'warning' : 'neutral'" :variant="allowable ? 'solid' : 'outline'" :disabled="!allowable" :loading="sending" :data-permission-waiting="!allowable || undefined" data-permission-allow @click="send('allow_once')" />
+          <UButton :label="denyStops ? 'Deny and stop turn' : 'Deny'" size="sm" color="neutral" variant="outline" :disabled="sending || (asksMessage && tooLong)" data-permission-deny @click="send('deny')" />
+        </div>
+        <!-- The third answer on a row of its own, its line beside it (below it where the row is narrow): Deny stays second. Held to
+             exactly what Allow once is held to. -->
+        <div v-if="offersSession" class="flex flex-wrap items-center gap-x-2 gap-y-1" data-permission-session-row>
+          <UButton label="Allow for this chat" size="sm" color="neutral" variant="outline" :disabled="!allowable" :data-permission-waiting="!allowable || undefined" data-permission-allow-session @click="send('allow_session')" />
+          <p class="min-w-0 flex-1 basis-60 text-xs text-muted" data-permission-session-grant>{{ SESSION_GRANT }}</p>
         </div>
         <p v-if="waiting" class="text-xs text-muted" data-permission-waiting-line>{{ waiting }}</p>
       </template>
