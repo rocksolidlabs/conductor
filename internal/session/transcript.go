@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -328,6 +329,22 @@ func (r *transcriptRing) find(seq uint64) *ringEntry {
 		return r.entries[i]
 	}
 	return nil
+}
+
+// keeps says the ring keeps what the piece key ("<seq>/<part>",
+// pieceKey's) belongs to: its entry and, for a part the ring keeps apart
+// (input, output, diff), that part.
+func (r *transcriptRing) keeps(key string) bool {
+	n, part, _ := strings.Cut(key, "/")
+	seq, err := strconv.ParseUint(n, 10, 64)
+	if err != nil || r.find(seq) == nil {
+		return false
+	}
+	switch part {
+	case PartInput, PartOutput, PartDiff:
+		return r.parts[partKey{seq, part}] != nil
+	}
+	return true
 }
 
 // revise changes the entry of seq with change, a new mark and the next

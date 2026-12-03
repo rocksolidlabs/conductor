@@ -7,10 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
@@ -523,5 +525,98 @@ func TestARefusalWithNoCardIsSentWithItsHead(t *testing.T) {
 	}
 	if fed, ok := k.source(pieceKey(e.Seq, PartHead)); !ok || string(fed) != got.Head.Text+"\n" {
 		t.Fatalf("the check holds %q for a head drawn %q", fed, got.Head.Text)
+	}
+}
+
+// under is every source the check holds under the entry seq.
+func (k *feedLog) under(seq uint64) []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var keys []string
+	for key := range k.live {
+		if strings.HasPrefix(key, pieceKey(seq, "")) {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// at is where op first stands in the order of the calls, -1 when nowhere.
+func (k *feedLog) at(op string) int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return slices.Index(k.ops, op)
+}
+
+// A request's pieces reach the copied-output check only while the
+// transcript keeps its entry, and handing them on never interleaves with
+// letting keys go. A request to the prompt tool is held after its entry
+// is published and before its pieces are handed on (beforePieces): its
+// entry closed, let go and its key handed on by the events after, its
+// pieces are not handed on once it goes on. Its entry closed and still
+// kept when it goes on, they are handed on, and go with the entry after.
+func TestARequestsPiecesReachTheCheckOnlyWhileItsEntryIsKept(t *testing.T) {
+	for _, letGo := range []bool{true, false} {
+		t.Run(map[bool]string{true: "its entry let go while it is held", false: "its entry kept while it is held"}[letGo], func(t *testing.T) {
+			var k feedLog
+			s, f, _ := permissionSession(t, k.options(Options{}))
+			arrived, release := make(chan struct{}), make(chan struct{})
+			var held, released sync.Once
+			hold := func(event string) {
+				if event == "permission" {
+					held.Do(func() { close(arrived); <-release })
+				}
+			}
+			s.beforePieces.Store(&hold)
+			let := func() { released.Do(func() { close(release) }) }
+			t.Cleanup(let)
+			// A string drawn with a mark: kept in the request's strings too.
+			input := `{"command":"ls","description":"two\tparts"}`
+			announce(f, "c-1", "Bash", input)
+			a := ask(s, "c-1", "Bash", input)
+			select {
+			case <-arrived:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the request never reached the hand-over of its pieces")
+			}
+			e := openRequest(t, s, "c-1")
+			seq := strconv.FormatUint(e.Seq, 10)
+			// The call's result closes the request.
+			f.ToolEnded("c-1", ToolResult{Status: ToolOK})
+			evict := func() {
+				for i := range MaxTranscriptEntries {
+					f.Text("x-"+strconv.Itoa(i), "x", true)
+				}
+				if k.at("dropped "+seq) < 0 {
+					t.Fatalf("the entry's key was not handed on: %v", k.under(e.Seq))
+				}
+			}
+			if letGo {
+				evict()
+			}
+			let()
+			if v := a.returned(t); v.Allow {
+				t.Fatalf("told %+v", v)
+			}
+			if letGo {
+				if got := k.under(e.Seq); len(got) != 0 {
+					t.Fatalf("the check holds %v of an entry let go", got)
+				}
+				return
+			}
+			for _, part := range []string{PartHead, PartCard, PartStrings} {
+				if _, ok := k.source(pieceKey(e.Seq, part)); !ok {
+					t.Fatalf("no %s handed on: %v", part, k.under(e.Seq))
+				}
+			}
+			evict()
+			if got := k.under(e.Seq); len(got) != 0 {
+				t.Fatalf("the check holds %v of an entry let go", got)
+			}
+			if fed, gone := k.at("fed "+pieceKey(e.Seq, PartHead)), k.at("dropped "+seq); fed < 0 || fed > gone {
+				t.Fatalf("handed on at %d, let go at %d", fed, gone)
+			}
+		})
 	}
 }

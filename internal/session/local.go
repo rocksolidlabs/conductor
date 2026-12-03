@@ -126,8 +126,11 @@ type Options struct {
 	// "diff"), cut as the transcript keeps them. OnTranscriptDropped names
 	// what the transcript's bounds let go, after the event that let it go:
 	// "<seq>" for an entry, every key under it with it, "<seq>/<part>" for
-	// a part alone. The copied-output check keeps a chat's text exactly as
-	// long as the transcript does. Neither may block.
+	// a part alone. A piece is handed on only while the transcript keeps
+	// what it belongs to, and the two are called one event at a time
+	// (handPieces), so the copied-output check keeps a chat's text exactly
+	// as long as the transcript does. Neither may block or call back into
+	// the session.
 	OnTranscriptPiece   func(sessionID, key string, data []byte)
 	OnTranscriptDropped func(sessionID string, keys []string)
 	// MaxShownKept is the session's budget of what its entries keep as
@@ -686,6 +689,17 @@ type Local struct {
 	way atomic.Pointer[protocolWay]
 	// transcript is the protocol way's transcript (transcript.go). Under mu.
 	transcript transcriptRing
+	// piecesMu is held while an applied event hands the copied-output check
+	// its transcript pieces and the keys the transcript let go
+	// (handPieces), so that handing on and letting go never interleave.
+	// Taken before mu, never while holding it; what it is held around
+	// (Options.OnCaptured, OnTranscriptPiece, OnTranscriptDropped) never
+	// calls back into the session.
+	piecesMu sync.Mutex
+	// beforePieces, a test's hook, runs with an event's name once the
+	// protocol way has applied it and let go of mu, before its pieces are
+	// handed on.
+	beforePieces atomic.Pointer[func(event string)]
 	// afterApply, a test's hook, runs with an event's name once the
 	// protocol way has applied it, before anything of it goes to a viewer.
 	afterApply atomic.Pointer[func(event string)]

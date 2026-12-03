@@ -1412,39 +1412,10 @@ func (out *applied) finish(q *queuedMessage, res SubmitResult, err error) {
 
 // sendApplied does what an applied event left to do (applied).
 func (s *Local) sendApplied(out applied) {
-	var dropped []string
-	if s.opts.OnTranscriptDropped != nil {
-		s.mu.Lock()
-		dropped = s.transcript.takeDropped()
-		s.mu.Unlock()
+	if hook := s.beforePieces.Load(); hook != nil && out.event != "" {
+		(*hook)(out.event)
 	}
-	if out.id == "" && (len(out.captured) > 0 || len(dropped) > 0) {
-		s.mu.Lock()
-		out.id = s.info.ID
-		s.mu.Unlock()
-	}
-	for _, c := range out.captured {
-		if len(c.b) == 0 {
-			continue
-		}
-		if s.opts.OnCaptured != nil && !c.again {
-			s.opts.OnCaptured(out.id, c.b)
-		}
-		if s.opts.OnTranscriptPiece != nil && c.key != "" {
-			// What the transcript keeps of it: a part past its bound is
-			// kept cut, and nothing past the cut is ever shown; a card's
-			// text and a request's strings are kept whole, to their own
-			// bounds (PieceKeep).
-			b := c.b
-			if keep := PieceKeep(c.key); len(b) > keep {
-				b = b[:keep]
-			}
-			s.opts.OnTranscriptPiece(out.id, c.key, b)
-		}
-	}
-	if len(dropped) > 0 {
-		s.opts.OnTranscriptDropped(out.id, dropped)
-	}
+	s.handPieces(&out)
 	if hook := s.afterApply.Load(); hook != nil && out.event != "" {
 		(*hook)(out.event)
 	}
@@ -1498,6 +1469,60 @@ func (s *Local) sendApplied(out applied) {
 	// A move noted during the turn, made once the session is at rest
 	// (move.go): the event may have ended what held it.
 	s.tryNoted()
+}
+
+// handPieces hands the copied-output check what out captured and the keys
+// the transcript let go since the last hand-over, under piecesMu, so that
+// no other event's hand-over runs between: a piece is handed on only while
+// the transcript still keeps what it belongs to (keeps, read with the keys
+// let go in one hold of mu), and one handed on is let go after it, by the
+// hand-over that takes its key. A piece whose entry or part went before
+// its hand-over is not handed on. OnCaptured, which names no key, has
+// every byte captured.
+func (s *Local) handPieces(out *applied) {
+	s.piecesMu.Lock()
+	defer s.piecesMu.Unlock()
+	var dropped []string
+	var kept []bool
+	pieces := s.opts.OnTranscriptPiece != nil && len(out.captured) > 0
+	if s.opts.OnTranscriptDropped != nil || pieces || out.id == "" && len(out.captured) > 0 {
+		s.mu.Lock()
+		if s.opts.OnTranscriptDropped != nil {
+			dropped = s.transcript.takeDropped()
+		}
+		if out.id == "" && (len(out.captured) > 0 || len(dropped) > 0) {
+			out.id = s.info.ID
+		}
+		if pieces {
+			kept = make([]bool, len(out.captured))
+			for i, c := range out.captured {
+				kept[i] = c.key != "" && s.transcript.keeps(c.key)
+			}
+		}
+		s.mu.Unlock()
+	}
+	for i, c := range out.captured {
+		if len(c.b) == 0 {
+			continue
+		}
+		if s.opts.OnCaptured != nil && !c.again {
+			s.opts.OnCaptured(out.id, c.b)
+		}
+		if pieces && kept[i] {
+			// What the transcript keeps of it: a part past its bound is
+			// kept cut, and nothing past the cut is ever shown; a card's
+			// text and a request's strings are kept whole, to their own
+			// bounds (PieceKeep).
+			b := c.b
+			if keep := PieceKeep(c.key); len(b) > keep {
+				b = b[:keep]
+			}
+			s.opts.OnTranscriptPiece(out.id, c.key, b)
+		}
+	}
+	if len(dropped) > 0 {
+		s.opts.OnTranscriptDropped(out.id, dropped)
+	}
 }
 
 // addEntryLocked adds e to the transcript at the session's clock. The
