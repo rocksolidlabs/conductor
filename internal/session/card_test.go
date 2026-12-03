@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -310,13 +311,21 @@ func TestAHeadFitsItsBoundOrIsNotMade(t *testing.T) {
 // A card is written under MaxCardBytes, each piece and byte counted before
 // it is appended: an input whose card would pass it (a command of 120,000
 // tabs, each a mark of its own) is stopped inside its leaf and makes no
-// card.
+// card. Emission stops at the bound: past it, the writer is handed, for
+// each node of the card's tree (ask, tool, line, whole, member, name,
+// text), at most its opening, a line feed, one piece and its close, each
+// refused, and never the rest of a leaf's text (the 120,000 marks again,
+// over a megabyte, for a card built whole and then refused).
 func TestACardPastItsBoundIsStoppedInsideItsLeaf(t *testing.T) {
 	input := mustJSON(t, map[string]string{"command": strings.Repeat("\t", 120000)})
 	if len(input) > MaxTranscriptPart {
 		t.Fatalf("an input of %d bytes", len(input))
 	}
-	r := cardRequest{tool: "Bash", input: input}
+	var room, handed, kept int
+	over := false
+	r := cardRequest{tool: "Bash", input: input, written: func(w *cardWriter) {
+		room, handed, kept, over = w.room, w.handed, len(w.hdr)+len(w.txt), w.over
+	}}
 	e := cardEntry("Bash", input, "")
 	h, in, err := makeHead(r, e)
 	if err != nil {
@@ -324,6 +333,11 @@ func TestACardPastItsBoundIsStoppedInsideItsLeaf(t *testing.T) {
 	}
 	if _, err := makeCard(r, e, h, in); !errors.Is(err, errCardBound) {
 		t.Fatalf("made: %v", err)
+	}
+	nodes := 7
+	piece := len(`,["member"`) + len("\n") + len(`\t`) + len(`,["mark",`+strconv.Itoa(MaxCardBytes)+`]`) + len("]")
+	if !over || kept > room || handed > room+nodes*piece {
+		t.Fatalf("handed %d bytes, kept %d, for a room of %d", handed, kept, room)
 	}
 }
 

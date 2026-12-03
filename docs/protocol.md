@@ -9896,9 +9896,12 @@ connection, another status, an answer it cannot read, no session),
 
 **A request's head and card** (issue 1248). The session makes, once per
 request, the text of every state its card can be drawn in; the page draws
-that text as it is. Every permission entry the session publishes carries
-its `head` (`{tree, text, hidden}`, at most 1 KiB as the entry encodes
-it): `tree` its leaves in drawn order, each `[kind, [style, bytes]...]`
+that text as it is. A permission entry carries its `head` (`{tree, text,
+hidden}`, at most 1 KiB as the entry encodes it), save one denied with
+fixed words alone (below), which has none; a frame past its bound lets
+the head go first only where the entry carries a `cardSha256`, whose
+card's header holds it. In the head, `tree` its leaves in drawn order,
+each `[kind, [style, bytes]...]`
 (`ask`, the question's words, and `tool`; or, for a tool server's request,
 `server`, `Tool server <name> asks` or `A tool server asks`; then `line`,
 the one line, read from the input's own top-level member of the plain

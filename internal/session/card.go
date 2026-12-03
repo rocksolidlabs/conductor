@@ -120,6 +120,9 @@ type cardRequest struct {
 	tool  string
 	cwd   string
 	input []byte
+	// written, a test's seam, is handed the card's writer once the walk
+	// of its tree has ended.
+	written func(w *cardWriter)
 }
 
 // The makers' failures: a card or its strings past its bound, a head that
@@ -497,11 +500,14 @@ type cardWriter struct {
 	plain  bool
 	// held is every string a leaf holds whole as one plain piece.
 	held map[string]bool
+	// handed counts every byte the writer was handed, written or not.
+	handed int
 }
 
 // grow says n more bytes fit in b, b's capacity grown to hold them, never
 // past the bound.
 func (w *cardWriter) grow(b *[]byte, n int) bool {
+	w.handed += n
 	if w.over || len(w.hdr)+len(w.txt)+n > w.room {
 		w.over = true
 		return false
@@ -857,6 +863,9 @@ func makeCard(r cardRequest, e TranscriptEntry, h *CardHead, in *cardInput) (car
 		w.close()
 	}
 	w.close()
+	if r.written != nil {
+		r.written(&w)
+	}
 	if w.over {
 		return cardMade{}, errCardBound
 	}
