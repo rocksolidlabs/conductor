@@ -61,9 +61,10 @@ func (s *Local) operatorChatLocked(by *Subscription) bool {
 // workbench's, or an identity provider's principal holding admin), every
 // other answerer refused ErrNotAnswerer. It claims the request; then, at
 // the hand-over, under the session's lock, checks that it is still open,
-// that this claim holds it, that the call and digest are the request's and
-// that the call has no result (ErrStaleRequest otherwise, the request left
-// open); records who answered (the question's kept result, the entry's
+// that this claim holds it, that the call and digest are the request's, that
+// a grant names the request's card digest (a deny may name none, or names
+// it) and that the call has no result (ErrStaleRequest otherwise, the
+// request left open); records who answered (the question's kept result, the entry's
 // byName, an activity entry) before it hands the verdict over; and
 // returns nil once the verdict was delivered (the POST's reply written, or
 // the driver's Reply returned), the entry then allowed or denied. A
@@ -270,8 +271,8 @@ func (s *Local) closeNotAsShownLocked(p *protocolWay, r *openPermission, err err
 // matchLocked is the open request a answers, checked as the hand-over
 // checks it: ErrQuestionAnswered when none is open by its question,
 // ErrStaleRequest when its call or digest (the input shown's) differ, when
-// it names a card digest that is not the request's card's, or its call has
-// a result; errNotAsShown when the session no longer holds the
+// it names a card digest that is not the request's card's, when it grants
+// and names no card digest, or its call has a result; errNotAsShown when the session no longer holds the
 // call announced as it was bound (its step's digest). The caller holds
 // s.mu.
 func (s *Local) matchLocked(p *protocolWay, a proto.PermissionAnswer) (*openPermission, error) {
@@ -282,9 +283,9 @@ func (s *Local) matchLocked(p *protocolWay, a proto.PermissionAnswer) (*openPerm
 		if a.Call != r.call || a.Sha256 != r.digest {
 			return nil, ErrStaleRequest
 		}
-		// The card the page drew, where the answer names one: the one the
-		// session made for this request.
-		if a.CardSha256 != "" && a.CardSha256 != r.cardDigest {
+		// The card the page drew: the one the session made for this
+		// request. A grant names it; a deny may name none.
+		if a.CardSha256 == "" && a.Choice != proto.PermissionDeny || a.CardSha256 != "" && a.CardSha256 != r.cardDigest {
 			return nil, ErrStaleRequest
 		}
 		if r.call != "" && p.resulted[r.call] {

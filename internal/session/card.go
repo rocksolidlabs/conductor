@@ -60,8 +60,10 @@ const (
 	// MaxCardBytes bounds the card part whole: its header line and its text.
 	// A request whose card would pass it is not taken: refused as one whose
 	// input passes the bound a card reads (TooLargeWords; a tool server's
-	// ServerNotShownWords).
-	MaxCardBytes = 1 << 20
+	// ServerNotShownWords). An ordinary diff at the input's bound, its tabs
+	// and line ends marked, makes a card of about 1 MiB: the bound is twice
+	// that.
+	MaxCardBytes = 2 << 20
 	// MaxCardHead bounds a head as the entry encodes it (its JSON). The line
 	// is shortened, with its cut mark, until the head fits; a head that
 	// passes it with no line is not made.

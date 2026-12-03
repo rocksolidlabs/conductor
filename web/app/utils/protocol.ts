@@ -2189,7 +2189,7 @@ export const MAX_TRANSCRIPT_REQ_ID = 32
 /** A connection's reads whose replies are not yet written to it (proto.MaxTranscriptInFlight): one more is refused `too_many_requests`. */
 export const MAX_TRANSCRIPT_IN_FLIGHT = 4
 /** A permission request's card part whole, in bytes (session.MaxCardBytes); its head as its entry encodes it (session.MaxCardHead). */
-export const MAX_CARD_BYTES = 1024 * 1024
+export const MAX_CARD_BYTES = 2 * 1024 * 1024
 export const MAX_CARD_HEAD = 1024
 
 /** The chat's error codes. */
@@ -2421,7 +2421,7 @@ export function transcriptRequestValid(r: TranscriptRequest): boolean {
   const n = (v: number | undefined) => v === undefined || (Number.isInteger(v) && v >= 0)
   if (!n(r.after) || !n(r.before) || !n(r.limit) || (r.limit ?? 0) > MAX_TRANSCRIPT_PAGE) return false
   if (r.part) {
-    return ['input', 'output', 'diff'].includes(r.part.name) && Number.isInteger(r.part.seq) && r.part.seq > 0 && n(r.part.offset) && r.after === undefined && r.before === undefined && r.limit === undefined
+    return ['input', 'output', 'diff', 'card'].includes(r.part.name) && Number.isInteger(r.part.seq) && r.part.seq > 0 && n(r.part.offset) && r.after === undefined && r.before === undefined && r.limit === undefined
   }
   return true
 }
@@ -2511,6 +2511,7 @@ export function permissionAnswerValid(a: Omit<PermissionAnswer, 't' | 'reqId'>):
     typeof a.question === 'string' && n(a.question) >= 1 && n(a.question) <= MAX_PERMISSION_QUESTION &&
     typeof a.call === 'string' && n(a.call) <= MAX_PERMISSION_CALL &&
     typeof a.sha256 === 'string' && a.sha256.length === PERMISSION_SHA256_LEN && /^[0-9a-f]+$/.test(a.sha256) &&
+    (a.cardSha256 === undefined || (typeof a.cardSha256 === 'string' && a.cardSha256.length === PERMISSION_SHA256_LEN && /^[0-9a-f]+$/.test(a.cardSha256))) &&
     (a.choice === 'allow_once' || a.choice === 'allow_session' || a.choice === 'deny') &&
     (a.message === undefined || (typeof a.message === 'string' && n(a.message) <= MAX_PERMISSION_MESSAGE))
   )

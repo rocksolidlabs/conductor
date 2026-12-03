@@ -13,6 +13,8 @@ export const MAX_ENTRY_TEXT = 4 * 1024
 export const MAX_ENTRY_REF = 128
 export const MAX_ENTRY_SUMMARY = 1024
 export const MAX_ENTRY_TOOL = 100
+/** A tool server's permission request's tool, as the request claims it, whole (session.MaxRequestTool). */
+export const MAX_SERVER_TOOL = 256
 export const MAX_ENTRY_PATH = 1024
 export const MAX_ENTRY_WORDS = 500
 export const MAX_ENTRY_BY_NAME = 40
@@ -36,10 +38,12 @@ export function entryValid(e: unknown): e is TranscriptEntry {
   if (!uint(x.seq) || x.seq < 1 || !uint(x.mark) || !uint(x.rev, 0xffffffff) || !uint(x.turn, 0xffffffff)) return false
   if (!KINDS.has(x.kind) || typeof x.at !== 'string') return false
   if (!within(x.text, MAX_ENTRY_TEXT) || !within(x.ref, MAX_ENTRY_REF) || !within(x.parent, MAX_ENTRY_REF) || !within(x.call, MAX_ENTRY_REF)) return false
-  if (!within(x.summary, MAX_ENTRY_SUMMARY) || !within(x.tool, MAX_ENTRY_TOOL) || !within(x.path, MAX_ENTRY_PATH) || !within(x.cwd, MAX_ENTRY_PATH)) return false
+  const toolBound = x.kind === 'permission' && x.permissionKind === 'server' ? MAX_SERVER_TOOL : MAX_ENTRY_TOOL
+  if (!within(x.summary, MAX_ENTRY_SUMMARY) || !within(x.tool, toolBound) || !within(x.path, MAX_ENTRY_PATH) || !within(x.cwd, MAX_ENTRY_PATH)) return false
   if (!within(x.words, MAX_ENTRY_WORDS) || !within(x.why, MAX_ENTRY_WORDS) || !within(x.question, MAX_ENTRY_QUESTION)) return false
   if (x.byName !== undefined && (typeof x.byName !== 'string' || Array.from(x.byName).length > MAX_ENTRY_BY_NAME)) return false
   if (x.inputSha256 !== undefined && !/^[0-9a-f]{64}$/.test(x.inputSha256)) return false
+  if (x.cardSha256 !== undefined && !/^[0-9a-f]{64}$/.test(x.cardSha256)) return false
   if (x.byPerson !== undefined && typeof x.byPerson !== 'boolean') return false
   return bytes(JSON.stringify(x)) <= MAX_TRANSCRIPT_ENTRY
 }

@@ -28,7 +28,7 @@ func operator(t *testing.T, s *Local) *Subscription {
 }
 
 func answerOf(e TranscriptEntry, choice string) proto.PermissionAnswer {
-	return proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "r1", Question: e.Question, Call: e.Call, Sha256: e.InputSha256, Choice: choice}
+	return proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "r1", Question: e.Question, Call: e.Call, Sha256: e.InputSha256, CardSha256: e.CardSha256, Choice: choice}
 }
 
 // I18: open requests hold the attention: the oldest shows, no other

@@ -178,7 +178,7 @@ func TestCodexAReasonsQuestionIsBoundToItsStepAndAnsweredByWhatItShows(t *testin
 	turn := "turn-test-1"
 	owner := operatorChat(t, s)
 	answer := func(r session.TranscriptEntry, digest, choice string) error {
-		return s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a" + r.Ref, Question: r.Question, Call: r.Call, Sha256: digest, Choice: choice})
+		return s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a" + r.Ref, Question: r.Question, Call: r.Call, Sha256: digest, CardSha256: r.CardSha256, Choice: choice})
 	}
 	const reason = `,"reason":"Ada asked for a file the sandbox keeps read-only."`
 	ask := func(id, item, command string) {

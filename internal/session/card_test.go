@@ -378,3 +378,53 @@ func TestTheCanonicalLineIsTheSessionsCanonicalForm(t *testing.T) {
 		}
 	}
 }
+
+// The ordinary inputs at the bound a card reads make their cards, each
+// under MaxCardBytes: a file's text of code (tabs, lines ending in spaces,
+// line feeds), a command of words, a file change's diff of that code, and
+// a diff with twice its tabs.
+func TestTheOrdinaryInputsAtTheBoundMakeTheirCards(t *testing.T) {
+	var code strings.Builder
+	for i := 0; code.Len() < MaxTranscriptPart; i++ {
+		code.WriteString("\tif crate.Shelf(")
+		code.WriteString(strings.Repeat("amber", i%4))
+		code.WriteString(") {  \n\t\treturn nil\n\t}\n")
+	}
+	// fill is the input wrap makes of s, s shortened until it fits the
+	// bound and no more than 64 bytes short of it.
+	fill := func(wrap func(string) any, s string) []byte {
+		for len(s) > 0 {
+			b := mustJSON(t, wrap(s))
+			if len(b) <= MaxTranscriptPart {
+				if len(b) < MaxTranscriptPart-64 {
+					t.Fatalf("an input of %d bytes", len(b))
+				}
+				return b
+			}
+			s = s[:len(s)-max(1, (len(b)-MaxTranscriptPart)/2)]
+		}
+		t.Fatal("nothing fits")
+		return nil
+	}
+	change := func(s string) any {
+		return map[string]any{"changes": []any{map[string]any{"path": "/home/ada/code/shop-api/shelf.go", "kind": map[string]any{"type": "update"}, "diff": s}}}
+	}
+	diff := strings.ReplaceAll(code.String(), "\n", "\n+")
+	for _, c := range []struct {
+		name, tool, cwd string
+		input           []byte
+	}{
+		{"a file's code", "Write", "/home/ada/code/shop-api", fill(func(s string) any {
+			return map[string]any{"file_path": "/home/ada/code/shop-api/shelf.go", "content": s}
+		}, code.String())},
+		{"a command", "Bash", "", fill(func(s string) any { return map[string]any{"command": s} }, strings.Repeat("git log --oneline shop-api ", MaxTranscriptPart/20))},
+		{"a diff", "fileChange", "", fill(change, diff)},
+		{"a diff with twice its tabs", "fileChange", "", fill(change, strings.ReplaceAll(diff, "\t", "\t\t"))},
+	} {
+		_, made := madeCard(t, c.tool, string(c.input), c.cwd)
+		if len(made.part) > MaxCardBytes {
+			t.Fatalf("%s: a card of %d bytes", c.name, len(made.part))
+		}
+		t.Logf("%s: an input of %d bytes makes a card of %d bytes", c.name, len(c.input), len(made.part))
+	}
+}

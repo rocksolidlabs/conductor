@@ -234,7 +234,7 @@ func TestCodexChatAsksThroughThePermissionPath(t *testing.T) {
 		if att := l.Info().Attention; att.Kind != session.KindPermission || att.ID != r.Question {
 			t.Fatalf("the attention %+v", att)
 		}
-		if err := l.AnswerPermission(context.Background(), sub, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a" + string(rune('1'+i)), Question: r.Question, Call: r.Call, Sha256: r.InputSha256, Choice: choice}); err != nil {
+		if err := l.AnswerPermission(context.Background(), sub, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a" + string(rune('1'+i)), Question: r.Question, Call: r.Call, Sha256: r.InputSha256, CardSha256: r.CardSha256, Choice: choice}); err != nil {
 			t.Fatal(err)
 		}
 		file := "allowed"
@@ -655,7 +655,7 @@ func TestCodexChatPassesOnAToolServersRequest(t *testing.T) {
 		} else if !r.OffersSession || r.Tool != "fileChange" {
 			t.Fatalf("the change's entry %+v", r)
 		}
-		if err := l.AnswerPermission(context.Background(), sub, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: r.Question, Call: r.Call, Sha256: r.InputSha256, Choice: c.choice}); err != nil {
+		if err := l.AnswerPermission(context.Background(), sub, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: r.Question, Call: r.Call, Sha256: r.InputSha256, CardSha256: r.CardSha256, Choice: c.choice}); err != nil {
 			t.Fatal(err)
 		}
 		stub(c.file, c.want)

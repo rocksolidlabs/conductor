@@ -5,6 +5,7 @@ import type { Locator } from '@playwright/test'
 import { dayPage, expect, test } from './fixtures'
 import { budget, chatServer, firstTurn, launch, lineButton, LONG_MS, openSession, say, STEP_MS, toChat } from './chat-fixtures'
 import type { OwnServer } from './own-server'
+import { cardLeaves, cardWire, drawnCard } from './card-text'
 
 // The structure of a chat's permission card for the card's structural fixtures (the stub's STRUCTURE_INPUTS, "ask json <name>"):
 // what contains what, read off the drawn card and compared with the baseline kept in card-structure.json. A node is an element
@@ -80,6 +81,7 @@ test("a card's structure for each structural fixture is the baseline's: its boxe
   const { s } = await launch(api, sessions, 'e2e chat card structure', 'asker-proto')
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
   const shapes: Record<string, { state: string; shape: Shape[] }> = {}
+  const wire = cardWire(page, s.id)
   try {
     const view = await openSession(page, s.id)
     await firstTurn(page, api, s.id)
@@ -99,6 +101,15 @@ test("a card's structure for each structural fixture is the baseline's: its boxe
         await expect(q.locator('[data-permission-whole]')).toBeVisible({ timeout: LONG_MS })
       }
       shapes[name] = { state, shape: await shapeOf(q) }
+      // Every text node of its stretch lies in a piece, and its text is the card's whole (a refused one's, its head's).
+      await expect.poll(() => [...wire.entries.values()].filter((e) => e.state !== undefined).length, { timeout: LONG_MS }).toBeGreaterThan(i)
+      const entry = [...wire.entries.values()].sort((a, b) => a.seq - b.seq)[i]!
+      const drawn = await drawnCard(q)
+      expect(drawn.strays, name).toEqual([])
+      if (state === 'open') {
+        await expect.poll(() => wire.cards.has(entry.seq), { timeout: LONG_MS }).toBe(true)
+        expect(drawn.leaves, name).toEqual(cardLeaves(wire.cards.get(entry.seq)!).texts)
+      } else expect(drawn.leaves.join('\n'), name).toBe(entry.head?.text ?? '')
       if (state === 'open') {
         await q.locator('[data-permission-deny]').click()
         await expect(q).toHaveAttribute('data-permission-state', 'denied', { timeout: LONG_MS })

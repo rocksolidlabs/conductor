@@ -103,7 +103,8 @@ func TestARequestTakenCarriesItsHeadAndItsCard(t *testing.T) {
 // An answer that names a card digest is checked against the request's
 // card: another card's is refused stale, the request left open; one that
 // names the right one is taken, and so is a deny that names none, held to
-// the operator's connection and the request's question as any answer is.
+// the operator's connection, the request's question and its input's digest
+// as any answer is.
 func TestAnAnswerNamingAnotherCardIsRefused(t *testing.T) {
 	s, f, _ := permissionSession(t, Options{})
 	op := operator(t, s)
@@ -133,16 +134,52 @@ func TestAnAnswerNamingAnotherCardIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Detach(viewer) })
-	if err := s.AnswerPermission(context.Background(), viewer, answerOf(e, proto.PermissionDeny)); !errors.Is(err, ErrNotAnswerer) {
+	deny := answerOf(e, proto.PermissionDeny)
+	deny.CardSha256 = ""
+	if err := s.AnswerPermission(context.Background(), viewer, deny); !errors.Is(err, ErrNotAnswerer) {
 		t.Fatalf("another connection's deny: %v", err)
 	}
-	other := answerOf(e, proto.PermissionDeny)
+	other := deny
 	other.Question = "q-another"
 	if err := s.AnswerPermission(context.Background(), op, other); !errors.Is(err, ErrQuestionAnswered) {
 		t.Fatalf("another question's deny: %v", err)
 	}
-	if err := s.AnswerPermission(context.Background(), op, answerOf(e, proto.PermissionDeny)); err != nil {
+	stale := deny
+	stale.Sha256 = strings.Repeat("0", 64)
+	if err := s.AnswerPermission(context.Background(), op, stale); !errors.Is(err, ErrStaleRequest) {
+		t.Fatalf("another input's deny: %v", err)
+	}
+	if err := s.AnswerPermission(context.Background(), op, deny); err != nil {
 		t.Fatalf("no card's digest: %v", err)
+	}
+}
+
+// A grant names the card the page drew: Allow once and Allow for this chat
+// that name no card digest are refused stale, the request left open and
+// nothing told the agent; the same grant naming the card is taken.
+func TestAGrantThatNamesNoCardIsRefused(t *testing.T) {
+	s, f, _ := permissionSession(t, Options{})
+	op := operator(t, s)
+	inStream(f, "r-1", "c-1", "Bash", bash("ls"))
+	e := openRequest(t, s, "c-1")
+	for _, choice := range []string{proto.PermissionAllowOnce, proto.PermissionAllowSession} {
+		a := answerOf(e, choice)
+		a.CardSha256 = ""
+		if err := s.AnswerPermission(context.Background(), op, a); !errors.Is(err, ErrStaleRequest) {
+			t.Fatalf("%s naming no card: %v", choice, err)
+		}
+	}
+	if e := openRequest(t, s, "c-1"); e.State != PermissionOpen || e.ByName != "" {
+		t.Fatalf("the request: %+v", e)
+	}
+	if n := len(f.Replies()); n != 0 {
+		t.Fatalf("the agent was told %d answers", n)
+	}
+	if err := s.AnswerPermission(context.Background(), op, answerOf(e, proto.PermissionAllowOnce)); err != nil {
+		t.Fatalf("the grant naming its card: %v", err)
+	}
+	if v := replyTo(t, f, "r-1"); !v.Allow {
+		t.Fatalf("told %+v", v)
 	}
 }
 

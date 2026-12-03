@@ -50,7 +50,8 @@
 //                cannot see), padded (a command whose end lies 40 empty lines down, a description beside it), nbsp (a command
 //                of 800 figure spaces, a no-break space drawn as typed, before its last word), described (a short command with its description, as every real
 //                Bash call has), reason (a short command with a reason of 36 lines beside it, a zero-width space in its first,
-//                as Codex's command request carries one), seven (a command of six lines), edit or bigedit (an Edit of a deep path, its change small or
+//                as Codex's command request carries one), seven (a command of six lines), marks (a command of ten lines, a tab and
+//                spaces at a line's end in its first, spaces at the end of its last), edit or bigedit (an Edit of a deep path, its change small or
 //                twenty lines long), skill (a call of the Skill tool for the folder's command hello, as the model makes one),
 //                json <name> (a Bash call whose whole input is one of the card's structural fixtures, STRUCTURE_INPUTS) or
 //                withdraw (short, its request given up once <conversation>.withdraw exists, as a cancelled call ends its POST; the
@@ -176,6 +177,7 @@ function askInput(kind) {
     return { command: 'echo allowed', reason: lines.join('\n') }
   }
   if (kind === 'seven') return { command: Array.from({ length: 6 }, (_, i) => `echo line ${i + 1}`).join('\n') }
+  if (kind === 'marks') return { command: ["printf 'col\tval'   ", ...Array.from({ length: 8 }, (_, i) => `echo step ${i + 1}`), 'echo done  '].join('\n') }
   if (kind === 'hidden') return { command: 'echo safe\u202e; rm -rf ~\u2066\u2067\u2068\u2069\u200b\ufeff\r\u2028\nnext line' }
   return { command: 'echo allowed' }
 }
@@ -280,7 +282,7 @@ async function steps(text) {
     const lines = [...old.map((l) => ` ${l}`), '+gamma']
     toolResult(call, 'The file was edited.', false, { type: 'update', filePath: path, structuredPatch: [{ oldStart: 1, oldLines: old.length, newStart: 1, newLines: old.length + 1, lines }] })
   }
-  const m = /\bask (short|long|hidden|withdraw|padded|nbsp|described|reason|seven|edit|bigedit|skill|json (?:nest|beside|deep|wide|names|list|word|mixed))\b/.exec(text)
+  const m = /\bask (short|long|hidden|withdraw|padded|nbsp|described|reason|seven|edit|bigedit|skill|marks|json (?:nest|beside|deep|wide|names|list|word|mixed))\b/.exec(text)
   if (m) await ask(m[1])
   if (/\bhold\b/.test(text) && existsSync(kept)) {
     writeFileSync(keptFile('held'), 'held\n')

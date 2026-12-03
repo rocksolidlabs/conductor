@@ -301,7 +301,7 @@ func TestARelayedViewerAnswersNoPermissionRequest(t *testing.T) {
 	y.guest(viewer, session.RoleView, "link-1", ^uint64(0))
 	y.guest(ctl, session.RoleControl, "link-2", ^uint64(0))
 	for _, who := range []string{viewer, ctl} {
-		y.relay(who, proto.MustControl(proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "p1", Question: r.Question, Call: r.Call, Sha256: r.InputSha256, Choice: proto.PermissionAllowOnce}))
+		y.relay(who, proto.MustControl(proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "p1", Question: r.Question, Call: r.Call, Sha256: r.InputSha256, CardSha256: r.CardSha256, Choice: proto.PermissionAllowOnce}))
 		if m := y.wait("the permission_answer's word", func(m yardMsg) bool { return names(m, who, "p1") }); relayedJSON(m)["code"] != proto.ErrCodeNotAnswerer {
 			t.Fatalf("%s's permission_answer %v", who, relayedJSON(m))
 		}

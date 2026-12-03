@@ -11,8 +11,6 @@ import { canonical, MAX_SHOWN_DEPTH, MAX_SHOWN_MEMBERS, plainOfTool, shownInput,
 // It shows nothing of runs of shorter lines. Made-up words only.
 
 const enc = (s: string) => new TextEncoder().encode(s)
-const card = readFileSync(new URL('../components/PermissionQuestion.vue', import.meta.url), 'utf8')
-const value = readFileSync(new URL('../components/PermissionValue.vue', import.meta.url), 'utf8')
 
 describe('what a copy of a card yields', () => {
   it('copiesAsDrawn: marks as their text, a line end mark as nothing, trailing spaces a "·" each, a break a line or "⏎ " in one line; the page\'s own words left out', () => {
@@ -38,26 +36,7 @@ describe('what a copy of a card yields', () => {
     expect(copied(text.rows[1]!.value.pieces, false)).toBe('Shelf\\tlabel··⏎ next')
   })
 
-  it('drawsWhatItCopies: the card draws its tool, line, server\'s name, folder and rows from cardText\'s pieces, an item\'s place and the folder\'s name as its own words', () => {
-    expect(card).toContain('const card = computed(() => cardText(props.entry, input.value))')
-    expect(card).toContain('{{ SERVER_HEAD.before }}<code class="break-all [overflow-wrap:anywhere] font-mono font-medium"><MarkedText :pieces="serverName.pieces" /></code>{{ SERVER_HEAD.after }}</h3>')
-    expect(card).toContain('<code v-if="!serverKind" class="min-w-0 break-all [overflow-wrap:anywhere] font-mono text-xs text-muted" data-permission-tool><MarkedText :pieces="tool.pieces" /></code>')
-    expect(card).toContain('<MarkedText :pieces="line.pieces" :breaks="false" />')
-    expect(card).toContain('<dd class="break-all whitespace-break-spaces [overflow-wrap:anywhere]"><MarkedText :pieces="cwd.pieces" /></dd>')
-    expect(card).toContain('<MarkedText :pieces="r.key.pieces" />')
-    expect(card).toContain('<PermissionValue :value="r.tree" />')
-    expect(card).toContain('<MarkedText :pieces="r.value.pieces" />')
-    // Every MarkedText of the card draws one of those pieces, and nothing else draws the session's text.
-    expect(card.match(/<MarkedText [^>]*\/>/g)).toEqual([
-      '<MarkedText :pieces="serverName.pieces" />',
-      '<MarkedText :pieces="tool.pieces" />',
-      '<MarkedText :pieces="line.pieces" :breaks="false" />',
-      '<MarkedText :pieces="cwd.pieces" />',
-      '<MarkedText :pieces="r.key.pieces" />',
-      '<MarkedText :pieces="r.value.pieces" />',
-    ])
-    expect(value.match(/<MarkedText [^>]*\/>/g)).toEqual(['<MarkedText :pieces="m.key" />', '<MarkedText :pieces="value.pieces" />', '<MarkedText :pieces="value.pieces" />'])
-    expect(value).toContain('data-permission-place>{{ i + 1 }} of {{ value.items.length }}</span>')
+  it('saysTheServersHead: a tool server\'s name between the words of its head', () => {
     expect(SERVER_HEAD).toEqual({ before: 'Tool server ', after: ' asks' })
   })
 })

@@ -167,7 +167,7 @@ func (rc *routeChat) settled(t *testing.T, ref string) session.TranscriptEntry {
 
 // answer is the operator's answer to e.
 func (rc *routeChat) answer(e session.TranscriptEntry, choice, message string) error {
-	return rc.l.AnswerPermission(context.Background(), rc.op, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "r1", Question: e.Question, Call: e.Call, Sha256: e.InputSha256, Choice: choice, Message: message})
+	return rc.l.AnswerPermission(context.Background(), rc.op, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "r1", Question: e.Question, Call: e.Call, Sha256: e.InputSha256, CardSha256: e.CardSha256, Choice: choice, Message: message})
 }
 
 // noOpen waits until no request is open or waiting.

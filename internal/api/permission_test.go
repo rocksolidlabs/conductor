@@ -35,7 +35,7 @@ func entryState(t *testing.T, l *session.Local, seq uint64) session.TranscriptEn
 }
 
 func permissionAnswer(e session.TranscriptEntry, reqID, choice, message string) []byte {
-	return proto.MustControl(proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: reqID, Question: e.Question, Call: e.Call, Sha256: e.InputSha256, Choice: choice, Message: message})
+	return proto.MustControl(proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: reqID, Question: e.Question, Call: e.Call, Sha256: e.InputSha256, CardSha256: e.CardSha256, Choice: choice, Message: message})
 }
 
 // chatAsking is a chat in a turn whose agent's call c-1 is announced and
@@ -231,7 +231,7 @@ func TestPermissionOnlyTheOperator(t *testing.T) {
 			}
 		}
 		stillOpen(who)
-		if err := l.AnswerPermission(context.Background(), sub, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "x", Question: r.Question, Call: r.Call, Sha256: r.InputSha256, Choice: proto.PermissionAllowOnce}); err == nil {
+		if err := l.AnswerPermission(context.Background(), sub, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "x", Question: r.Question, Call: r.Call, Sha256: r.InputSha256, CardSha256: r.CardSha256, Choice: proto.PermissionAllowOnce}); err == nil {
 			t.Fatalf("%s answered the request", who)
 		}
 		l.Detach(sub)

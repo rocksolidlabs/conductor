@@ -205,3 +205,35 @@ test("a Codex chat's request a tool server passes on is the operator's to allow 
     await page.context().close()
   }
 })
+
+test("a tool server's request whose printable tool is 101 bytes long is taken, drawn and allowed, and a replay that holds it is taken", async ({ browser }) => {
+  test.fixme(!CODEX_MOVES, "Codex's move between ways waits for its by-hand observation (row 10)")
+  const s = await launch('e2e codex wide tool')
+  const page = await dayPage(browser, { server: own.started })
+  const tool = `lookup_${'w'.repeat(94)}`
+  expect(new TextEncoder().encode(tool).length).toBe(101)
+  try {
+    const view = await openSession(page, s.id)
+    await firstTurn(page, own.api, s.id)
+    const thread = await threadOf(s.id)
+    budget(6 * STEP_MS + 5 * LONG_MS)
+    await page.locator('[data-way-side="protocol"]').click()
+    await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
+    const chat = page.locator('[data-chat-view]')
+    await say(page, 'ask server wide')
+    const open = chat.locator('[data-permission-question][data-permission-state="open"]')
+    await expect(open.locator('[data-permission-whole]')).toContainText(tool, { timeout: LONG_MS })
+    await open.locator('[data-permission-allow]').click()
+    await expect.poll(() => readStub(own, thread, 'allowed').trim().endsWith(' accept'), { timeout: LONG_MS }).toBe(true)
+    const done = chat.locator('[data-permission-question]').last()
+    await expect(done.locator('[data-permission-end]')).toHaveText(/^Allowed by /, { timeout: LONG_MS })
+    // Loaded again: the replay holds it, and its head opens what was shown.
+    await page.reload()
+    const replayed = chat.locator('[data-permission-question][data-permission-state="allowed"]').last()
+    await expect(replayed).toBeVisible({ timeout: LONG_MS })
+    await replayed.locator('[data-permission-claims-opens]').click()
+    await expect(replayed.locator('[data-permission-whole]')).toContainText(tool, { timeout: LONG_MS })
+  } finally {
+    await page.context().close()
+  }
+})

@@ -936,7 +936,7 @@ func TestAnInStreamRequestDuringAStopIsDenied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: open.Question, Call: open.Call, Sha256: open.InputSha256, Choice: proto.PermissionAllowOnce})
+	err = s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: open.Question, Call: open.Call, Sha256: open.InputSha256, CardSha256: open.CardSha256, Choice: proto.PermissionAllowOnce})
 	if !errors.Is(err, ErrQuestionAnswered) {
 		t.Fatalf("an answer during the stop: %v", err)
 	}
@@ -1216,7 +1216,7 @@ func TestAnAnswerForACallNotHeldAsShownIsRefused(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: e.Question, Call: e.Call, Sha256: e.InputSha256, Choice: proto.PermissionAllowOnce})
+			err = s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: e.Question, Call: e.Call, Sha256: e.InputSha256, CardSha256: e.CardSha256, Choice: proto.PermissionAllowOnce})
 			if !errors.Is(err, ErrStaleRequest) {
 				t.Fatalf("the answer: %v", err)
 			}
