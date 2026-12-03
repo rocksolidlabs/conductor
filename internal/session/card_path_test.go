@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
@@ -356,18 +357,7 @@ func TestACardLeavesWithItsEntryAlone(t *testing.T) {
 // go before its words and its message last.
 func TestAPermissionEntryKeepsWhatItsPageAnswersBy(t *testing.T) {
 	digest := strings.Repeat("a", 64)
-	var worst *CardHead
-	for n := 1; ; n++ {
-		// One-byte pieces: a letter and a zero-width space by turns.
-		h, b := headWith(TranscriptEntry{Kind: EntryPermission, Plain: "command", Tool: "Bash"}, strings.Repeat("a\u200b", n), true)
-		if h == nil || len(b) > MaxCardHead {
-			break
-		}
-		worst = h
-	}
-	if b, _ := proto.MarshalRaw(worst); len(b) < MaxCardHead-64 {
-		t.Fatalf("the worst head is %d bytes", len(b))
-	}
+	worst := worstHead(t)
 	call := TranscriptEntry{Seq: 1, Mark: 1, Kind: EntryPermission, Turn: 1, Ref: strings.Repeat("r", MaxEntryRef), Call: strings.Repeat("c", MaxEntryRef),
 		Tool: strings.Repeat("t", MaxEventTool), Plain: "command", Summary: strings.Repeat(`"`, MaxEntrySummary), Cwd: strings.Repeat(`"`, MaxEventPath),
 		InputBytes: MaxTranscriptPart, InputSha256: digest, CardSha256: digest, Question: NewID(), Choices: permissionChoicesOf(true),
@@ -398,5 +388,140 @@ func TestAPermissionEntryKeepsWhatItsPageAnswersBy(t *testing.T) {
 			got.Tool != server.Tool || got.PermissionKind != PermissionKindServer || len(got.Choices) != 2 {
 			t.Fatalf("a message of %d: sent %s", n, raw)
 		}
+	}
+}
+
+// worstHead is the largest head the session makes as the entry encodes it:
+// 1 KiB of one-byte pieces, a letter and a zero-width space by turns.
+func worstHead(t *testing.T) *CardHead {
+	t.Helper()
+	var worst *CardHead
+	for n := 1; ; n++ {
+		h, b := headWith(TranscriptEntry{Kind: EntryPermission, Plain: "command", Tool: "Bash"}, strings.Repeat("a\u200b", n), true)
+		if h == nil || len(b) > MaxCardHead {
+			break
+		}
+		worst = h
+	}
+	if b, _ := proto.MarshalRaw(worst); len(b) < MaxCardHead-64 {
+		t.Fatalf("the worst head is %d bytes", len(b))
+	}
+	return worst
+}
+
+// An entry that names no card keeps its head on the wire, the only place
+// its words are drawn: a call's and a tool server's refusal, their place,
+// state, question, tool, server and head at their largest and a message
+// of every length to its bound, have their words cut and the message let
+// go, and what is left fits with the head whole.
+func TestAnEntryWithNoCardKeepsItsHead(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	worst := worstHead(t)
+	want, _ := proto.MarshalRaw(worst)
+	refused := TranscriptEntry{Seq: 1, Mark: 1, Rev: 3, Kind: EntryPermission, Turn: 1, Ref: strings.Repeat(`"`, MaxEntryRef), Call: strings.Repeat(`"`, MaxEntryRef),
+		Tool: strings.Repeat(`"`, MaxRequestTool), Plain: "command", Summary: strings.Repeat(`"`, MaxEntrySummary), Cwd: strings.Repeat(`"`, MaxEventPath),
+		Why: strings.Repeat(`"`, MaxEntrySummary), InputBytes: MaxTranscriptPart, InputSha256: digest, Question: NewID(), Choices: permissionChoicesOf(true),
+		State: PermissionDenied, Head: worst}
+	server := refused
+	server.Call, server.Plain, server.PermissionKind, server.Server = "", plainServer, PermissionKindServer, strings.Repeat(`"`, MaxRequestServer)
+	for _, e := range []TranscriptEntry{refused, server} {
+		for n := 0; n <= MaxRequestMessage; n += 10 {
+			if e.PermissionKind == PermissionKindServer {
+				e.Message = strings.Repeat("\x01", n)
+			}
+			raw := entryJSON(e)
+			if len(raw) > proto.MaxTranscriptEntry-entryEnvelope {
+				t.Fatalf("a message of %d: an entry of %d bytes", n, len(raw))
+			}
+			var got TranscriptEntry
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+			b, _ := proto.MarshalRaw(got.Head)
+			if !bytes.Equal(b, want) || got.State != e.State || got.Question != e.Question || got.Tool != e.Tool || got.Server != e.Server ||
+				got.InputSha256 != digest || got.CardSha256 != "" || len(got.Choices) != len(e.Choices) {
+				t.Fatalf("a %q request, a message of %d: sent %s", e.PermissionKind, n, raw)
+			}
+		}
+	}
+}
+
+// feedLog is the copied-output check as the session's callbacks make it,
+// in the order they are called: each piece appended to its source, and a
+// key let go taking every source under it, as internal/api's
+// transcriptDropped does.
+type feedLog struct {
+	mu   sync.Mutex
+	live map[string][]byte
+	ops  []string
+}
+
+func (k *feedLog) options(o Options) Options {
+	k.live = map[string][]byte{}
+	o.OnTranscriptPiece = func(_, key string, b []byte) {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		k.live[key] = append(k.live[key], b...)
+		k.ops = append(k.ops, "fed "+key)
+	}
+	o.OnTranscriptDropped = func(_ string, keys []string) {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		for _, d := range keys {
+			for key := range k.live {
+				if key == d || strings.HasPrefix(key, d+"/") {
+					delete(k.live, key)
+				}
+			}
+			k.ops = append(k.ops, "dropped "+d)
+		}
+	}
+	return o
+}
+
+// source is what the check holds under key.
+func (k *feedLog) source(key string) ([]byte, bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	b, ok := k.live[key]
+	return bytes.Clone(b), ok
+}
+
+// A tool server's request refused with its head and no card (four held
+// open, the quota full), with the longest name, a tool of 100 bytes and a
+// message of 2,000 control characters, an entry past the wire's bound as
+// it is, is sent with its head; what the copied-output check holds for the
+// head is the head's text the page draws.
+func TestARefusalWithNoCardIsSentWithItsHead(t *testing.T) {
+	var k feedLog
+	s, f, _ := permissionSession(t, k.options(Options{}))
+	for i := range MaxServerRequests {
+		f.Permission(serverAsk("srv-"+strconv.Itoa(i), "notes", "May I?", "search", `{"q":1}`))
+	}
+	if o, _ := s.OpenPermissions(); o != MaxServerRequests {
+		t.Fatalf("%d open", o)
+	}
+	f.Permission(serverAsk("srv-x", strings.Repeat("s", MaxRequestServer), strings.Repeat("\x01", MaxRequestMessage), strings.Repeat("t", MaxEventTool), ""))
+	if v := replyTo(t, f, "srv-x"); v.Allow || v.Message != TooManyRequestsWords {
+		t.Fatalf("told %+v", v)
+	}
+	e := lastEntry(t, s)
+	if e.State != PermissionDenied || e.Head == nil || e.CardSha256 != "" {
+		t.Fatalf("the entry: %+v", e)
+	}
+	if whole, _ := proto.MarshalRaw(wireEntry(e)); len(whole) <= proto.MaxTranscriptEntry-entryEnvelope {
+		t.Fatalf("an entry of %d bytes fits the wire as it is", len(whole))
+	}
+	var got TranscriptEntry
+	if err := json.Unmarshal(entryJSON(e), &got); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := proto.MarshalRaw(e.Head)
+	b, _ := proto.MarshalRaw(got.Head)
+	if got.Head == nil || !bytes.Equal(a, b) || got.State != PermissionDenied || got.Question != e.Question {
+		t.Fatalf("sent %s", entryJSON(e))
+	}
+	if fed, ok := k.source(pieceKey(e.Seq, PartHead)); !ok || string(fed) != got.Head.Text+"\n" {
+		t.Fatalf("the check holds %q for a head drawn %q", fed, got.Head.Text)
 	}
 }
