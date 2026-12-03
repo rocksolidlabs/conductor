@@ -868,3 +868,113 @@ func TestTheGatesWordsGoWhenTheTitleNamesTheKeptConversationAgain(t *testing.T) 
 		}
 	})
 }
+
+// lastWay is the last way message sink holds, once the viewer sub has been
+// handed every frame the session queued for it.
+func lastWay(t *testing.T, sub *Subscription, sink *chanSink) proto.Way {
+	t.Helper()
+	drainedSub(t, sub)
+	var last proto.Way
+	seen := false
+	for i := 0; i < sink.count(); i++ {
+		f, err := proto.Decode(sink.frame(i))
+		if err != nil || f.Type != proto.TypeControl {
+			continue
+		}
+		var w proto.Way
+		if json.Unmarshal(f.Payload, &w) == nil && w.T == proto.CtlWay {
+			last, seen = w, true
+		}
+	}
+	if !seen {
+		t.Fatal("no way message")
+	}
+	return last
+}
+
+// The gate's words are taken down also where the title named the kept
+// conversation again before they were noted: between the gate's judgement
+// and the note, a title read finds nothing noted and takes nothing down, so
+// the note looks at the gate once more and, the words no longer true, a way
+// message replaces them at once, with no further output. The judgement
+// stands: the press, or the move, stays refused, and nothing is stopped.
+func TestTheGatesWordsGoWhereTheTitleCameBackBeforeTheyWereNoted(t *testing.T) {
+	attach := func(t *testing.T, s *Local) (*Subscription, *chanSink) {
+		t.Helper()
+		sink := newChanSink(false)
+		sub, err := s.Attach("", RoleView, "", 80, 24, sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sub, sink
+	}
+	withdrawn := func(t *testing.T, s *Local, sub *Subscription, sink *chanSink) {
+		t.Helper()
+		if w := lastWay(t, sub, sink); w.Way != WayTerminal || w.Moving || w.Noted != "" || w.Why != "" {
+			t.Fatalf("the last way message %+v, want the gate's words withdrawn", w)
+		}
+		if s.gateNoted.Load() {
+			t.Fatal("the gate's words still noted as standing")
+		}
+	}
+	t.Run("a pressed move refused before the stop, the title back before the move unwound", func(t *testing.T) {
+		s, p := gatedMovable(t)
+		m, f, ts := gateStarts(t)
+		out(p, threadTitle(convA))
+		sub, sink := attach(t, s)
+		look := func() { out(p, threadTitle(convH)) }
+		s.beforeGateLook.Store(&look)
+		// The title read here, by the pump, before finishMove: no move has
+		// unwound yet and nothing is noted.
+		back := func() {
+			out(p, threadTitle(convA))
+			if prefix(s) != convA[:threadPartLen] || s.gateNoted.Load() || !s.Moving() {
+				t.Error("at the seam: the title not read, the words noted, or the move over")
+			}
+		}
+		s.afterGateRefused.Store(&back)
+		if st, err := s.SwapWay(WayProtocol, m); err != nil || !st.Moving {
+			t.Fatalf("SwapWay = %+v, %v", st, err)
+		}
+		settled(t, s)
+		s.beforeGateLook.Store(nil)
+		s.afterGateRefused.Store(nil)
+		wayMsg(t, sink, "the move's end in the gate's words", func(w proto.Way) bool { return !w.Moving && w.Why == OtherConversationWords })
+		withdrawn(t, s, sub, sink)
+		untouched(t, s, p, f, ts)
+		// The next press is the base's move.
+		if st, err := s.SwapWay(WayProtocol, m); err != nil || !st.Moving {
+			t.Fatalf("SwapWay = %+v, %v", st, err)
+		}
+		settled(t, s)
+		if s.Way() != WayProtocol || f.StartedOn() != convA {
+			t.Fatalf("way %q, chat on %q", s.Way(), f.StartedOn())
+		}
+	})
+	t.Run("a press refused, the title back before its words were noted", func(t *testing.T) {
+		s, p := gatedMovable(t)
+		m, f, ts := gateStarts(t)
+		out(p, threadTitle(convH))
+		sub, sink := attach(t, s)
+		// The seam runs under the session's lock, where the pump's read
+		// cannot finish: the part is set as a title read sets it, one that
+		// looked for a note before the note was made.
+		back := func() {
+			part := convA[:threadPartLen]
+			s.threadPrefix.Store(&part)
+		}
+		s.afterGateJudged.Store(&back)
+		_, err := s.SwapWay(WayProtocol, m)
+		s.afterGateJudged.Store(nil)
+		refusedWith(t, err, OtherConversationWords)
+		withdrawn(t, s, sub, sink)
+		untouched(t, s, p, f, ts)
+		if st, err := s.SwapWay(WayProtocol, m); err != nil || !st.Moving {
+			t.Fatalf("SwapWay = %+v, %v", st, err)
+		}
+		settled(t, s)
+		if s.Way() != WayProtocol || f.StartedOn() != convA {
+			t.Fatalf("way %q, chat on %q", s.Way(), f.StartedOn())
+		}
+	})
+}

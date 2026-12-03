@@ -179,9 +179,12 @@ func (s *Local) SwapWay(to string, m MoveStarts) (MoveState, error) {
 		// A Codex terminal on another conversation than the kept one, or
 		// on one its title does not name (threadgate.go).
 		if words := s.threadRefusalLocked(); words != "" {
+			if hook := s.afterGateJudged.Load(); hook != nil {
+				(*hook)()
+			}
 			// Taken down once the title names the kept conversation again
-			// (withdrawGateNote).
-			s.gateNoted.Store(true)
+			// (noteGateWordsLocked).
+			s.noteGateWordsLocked()
 			return st, moveRefused(words)
 		}
 	}
@@ -626,8 +629,9 @@ func (s *Local) finishMove(why, refused string) {
 	if refused != "" && !retry && !s.info.Status.Ended() {
 		// A pressed move the gate refused says its words as the way
 		// message's why: taken down once the title names the kept
-		// conversation again (withdrawGateNote).
-		s.gateNoted.Store(true)
+		// conversation again, also where it did before this hold
+		// (noteGateWordsLocked).
+		s.noteGateWordsLocked()
 	}
 	p := s.way.Load()
 	s.mu.Unlock()

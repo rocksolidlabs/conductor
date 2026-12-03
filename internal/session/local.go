@@ -752,9 +752,11 @@ type Local struct {
 	gateNoted atomic.Bool
 	// beforeGateLook, a test's hook, runs in a move to Chat before the
 	// gate's look before the terminal's stop; afterGateRefused once that
-	// look has refused, before the move unwinds.
+	// look has refused, before the move unwinds. afterGateJudged runs, under
+	// mu, once the gate has refused a press, before its words are noted.
 	beforeGateLook   atomic.Pointer[func()]
 	afterGateRefused atomic.Pointer[func()]
+	afterGateJudged  atomic.Pointer[func()]
 
 	// The model of the terminal (vt.go), when the session keeps one
 	// (hasModel, Options.Model, fixed as it is made). vtMu is its lock,

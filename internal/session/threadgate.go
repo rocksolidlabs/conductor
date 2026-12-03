@@ -137,6 +137,21 @@ func (s *Local) withdrawGateNote() {
 	s.broadcastWayLocked()
 }
 
+// noteGateWordsLocked notes that the gate's words are the last a window
+// was given (gateNoted), then looks at the gate once more: a title read
+// between the gate's judgement and this note found nothing noted and took
+// nothing down, so words that are no longer true go at once, by the way
+// message a title read sends (withdrawGateNote). The judgement stands: the
+// press, or the move, stays refused. The note is made before the look, and
+// a title read swaps the part before it looks at the note, so one of the
+// two sees the other. The caller holds s.mu.
+func (s *Local) noteGateWordsLocked() {
+	s.gateNoted.Store(true)
+	if s.threadRefusalLocked() == "" {
+		s.broadcastWayLocked()
+	}
+}
+
 func partOf(p *string) string {
 	if p == nil {
 		return ""

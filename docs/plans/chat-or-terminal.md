@@ -3982,8 +3982,11 @@ of them):
   its note and is tried again once that move has unwound and whenever the
   title's part changes. The gate's words a window was given (a press's
   refusal, a refused move's way message) are taken down by a way message to
-  every viewer once a title read names the kept conversation again; a title
-  read never puts them up, and other words are left. The part goes with the
+  every viewer once a title read names the kept conversation again, and at
+  once where a title read did so between the gate's judgement and the words'
+  being given (the gate is looked at once more as they are noted; the press
+  or the move stays refused); a title read never puts them up, and other
+  words are left. The part goes with the
   terminal's process, and a terminal that starts names none until its title
   is read. The gate writes
   nothing and selects nothing: the kept id, every report's handling and the
