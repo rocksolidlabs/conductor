@@ -2,6 +2,8 @@ package session
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -1014,4 +1016,132 @@ func stringsKept(r cardRequest, root *jnode, held map[string]bool) ([]byte, bool
 	}
 	walk(root)
 	return l.b, !l.over
+}
+
+// headSafely is makeHead under a caught panic: a panic is a failure
+// (errCardFailed), and the maker is not run again for the request. seam, a
+// test's, runs inside it.
+func headSafely(r cardRequest, e TranscriptEntry, seam *func(string)) (h *CardHead, in *cardInput, err error) {
+	defer func() {
+		if recover() != nil {
+			h, in, err = nil, nil, errCardFailed
+		}
+	}()
+	if seam != nil {
+		(*seam)(PartHead)
+	}
+	return makeHead(r, e)
+}
+
+// cardSafely is makeCard under a caught panic, as headSafely is makeHead.
+func cardSafely(r cardRequest, e TranscriptEntry, h *CardHead, in *cardInput, seam *func(string)) (c *cardMade, err error) {
+	defer func() {
+		if recover() != nil {
+			c, err = nil, errCardFailed
+		}
+	}()
+	if seam != nil {
+		(*seam)(PartCard)
+	}
+	made, err := makeCard(r, e, h, in)
+	if err != nil {
+		return nil, err
+	}
+	return &made, nil
+}
+
+// cardRefusal is the words a request whose card was not made is refused
+// with: past a bound TooLargeWords, else NotExactWords; a tool server's
+// ServerNotShownWords.
+func cardRefusal(err error, server bool) string {
+	switch {
+	case server:
+		return ServerNotShownWords
+	case errors.Is(err, errCardBound):
+		return TooLargeWords
+	}
+	return NotExactWords
+}
+
+// headRefusal is the words a request whose head was not made is refused
+// with: why, where it is refused anyway, else NotExactWords (a tool
+// server's ServerNotShownWords).
+func headRefusal(why string, server bool) string {
+	switch {
+	case why != "":
+		return why
+	case server:
+		return ServerNotShownWords
+	}
+	return NotExactWords
+}
+
+// unshownEntry is the entry of a request whose head was not made, refused
+// with why: its place, its sort and its digests, and nothing of what it
+// asks (no tool, summary, folder, server or message). Nothing of it is kept
+// for the copied-output check, and nothing is counted at the door.
+func unshownEntry(e TranscriptEntry, why string) TranscriptEntry {
+	return TranscriptEntry{Kind: e.Kind, Turn: e.Turn, Ref: e.Ref, Call: e.Call, Plain: e.Plain, PermissionKind: e.PermissionKind,
+		InputBytes: e.InputBytes, InputSha256: e.InputSha256, Choices: e.Choices, State: PermissionDenied, Why: why}
+}
+
+// cardTexts is what a request's path made of its texts: its head, and, for
+// a request taken, its card.
+type cardTexts struct {
+	head *CardHead
+	card *cardMade
+}
+
+// digest is the card part's SHA-256, lowercase hex ("" for none).
+func (t cardTexts) digest() string {
+	if t.card == nil {
+		return ""
+	}
+	sum := sha256.Sum256(t.card.part)
+	return hex.EncodeToString(sum[:])
+}
+
+// pieces is what the copied-output check keeps of t under the keys of the
+// entry seq, each source ending in a line feed: the head's text, the card's
+// text and the strings as received.
+func (t cardTexts) pieces(seq uint64) []capturedPiece {
+	var out []capturedPiece
+	if t.head != nil {
+		out = append(out, capturedPiece{key: pieceKey(seq, PartHead), b: []byte(t.head.Text + "\n"), again: true})
+	}
+	if c := t.card; c != nil {
+		text := make([]byte, 0, len(c.text)+1)
+		out = append(out, capturedPiece{key: pieceKey(seq, PartCard), b: append(append(text, c.text...), '\n'), again: true})
+		if len(c.strings) > 0 {
+			out = append(out, capturedPiece{key: pieceKey(seq, PartStrings), b: c.strings, again: true})
+		}
+	}
+	return out
+}
+
+// size is what t's pieces count at the door (MaxShownKept): their bytes,
+// as the copied-output index is handed them.
+func (t cardTexts) size() int {
+	n := 0
+	if t.head != nil {
+		n += len(t.head.Text) + 1
+	}
+	if c := t.card; c != nil {
+		n += len(c.text) + 1 + len(c.strings)
+	}
+	return n
+}
+
+// PieceKeep is how many bytes of the transcript's piece under key the
+// session hands on and the copied-output index holds: a card's text
+// MaxCardBytes and a request's strings MaxStringsBytes, each whole; any
+// other MaxTranscriptPart.
+func PieceKeep(key string) int {
+	switch {
+	case strings.HasSuffix(key, "/"+PartCard):
+		return MaxCardBytes
+	case strings.HasSuffix(key, "/"+PartStrings):
+		return MaxStringsBytes
+	}
+	return MaxTranscriptPart
 }

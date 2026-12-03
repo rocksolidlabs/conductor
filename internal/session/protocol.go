@@ -350,8 +350,11 @@ type openPermission struct {
 	// PermissionWait. kind is the request's sort (PermissionServer for one
 	// a tool server passes on), server that server's name, offersSession
 	// that it offers an answer for the rest of the child's session.
+	// cardDigest is its card's (cardSha256), which an answer naming a card
+	// must name.
 	digest        string
 	stepDigest    string
+	cardDigest    string
 	plain         string
 	kind          string
 	server        string
@@ -1429,10 +1432,12 @@ func (s *Local) sendApplied(out applied) {
 		}
 		if s.opts.OnTranscriptPiece != nil && c.key != "" {
 			// What the transcript keeps of it: a part past its bound is
-			// kept cut, and nothing past the cut is ever shown.
+			// kept cut, and nothing past the cut is ever shown; a card's
+			// text and a request's strings are kept whole, to their own
+			// bounds (PieceKeep).
 			b := c.b
-			if len(b) > MaxTranscriptPart {
-				b = b[:MaxTranscriptPart]
+			if keep := PieceKeep(c.key); len(b) > keep {
+				b = b[:keep]
 			}
 			s.opts.OnTranscriptPiece(out.id, c.key, b)
 		}
@@ -2080,6 +2085,7 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	// What its card draws, kept as drawn, built under its bound before the
 	// entry is published.
 	shown, fits := shownOf(entry, r.Input)
+	req := cardRequest{tool: r.Tool, cwd: r.Cwd, input: r.Input}
 	switch {
 	case s.skillRefusedLocked(p, r.Tool):
 		// Before any other check: refused with no entry, whatever else it
@@ -2114,8 +2120,28 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 		s.sendApplied(out)
 		return
 	}
+	// Its head, then, for a request to be taken, its card: a request whose
+	// head is not made is refused with fixed words alone, one whose card is
+	// not made with its head.
+	head, in, err := headSafely(req, entry, s.cardMaker.Load())
+	if err != nil {
+		why = headRefusal(why, false)
+		s.addEntryLocked(unshownEntry(entry, why), &out)
+		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
+		s.mu.Unlock()
+		s.sendApplied(out)
+		return
+	}
+	entry.Head = head
+	texts := cardTexts{head: head}
+	if why == "" {
+		if texts.card, err = cardSafely(req, entry, head, in, s.cardMaker.Load()); err != nil {
+			why = cardRefusal(err, false)
+			shown, _ = shownOf(entry, nil)
+		}
+	}
 	// The budget's door, before anything of it is kept, taken or refused.
-	if !s.shownFitsLocked(shown) {
+	if !s.shownFitsLocked(shown, texts) {
 		s.notShownLocked(p, &out)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: ShownFullWords}})
 		s.mu.Unlock()
@@ -2125,7 +2151,7 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	if why != "" {
 		entry.State, entry.Why = PermissionDenied, why
 		seq := s.addEntryLocked(entry, &out)
-		s.keepRequestLocked(seq, entry, r.Input, false, shown, &out)
+		s.keepRequestLocked(seq, entry, r.Input, false, shown, texts, &out)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
 		s.mu.Unlock()
 		s.sendApplied(out)
@@ -2139,7 +2165,7 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 		entry.Choices = permissionChoicesOf(true)
 	}
 	entry.DenyStopsTurn, entry.DenyNoMessage = r.DenyStopsTurn, r.DenyNoMessage
-	taken := s.takeLocked(p, entry, call, r.Ref, r.Input, shown, nil, &out)
+	taken := s.takeLocked(p, entry, call, r.Ref, r.Input, shown, texts, nil, &out)
 	taken.offersSession, taken.stepDigest = r.OffersSession, stepDigest
 	s.mu.Unlock()
 	s.sendApplied(out)

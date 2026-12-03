@@ -11,6 +11,21 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
 )
 
+// doorCost is what the door counts of the request r, taken or refused, as
+// its path keeps it: its text as drawn and its head's, card's and strings'
+// texts.
+func doorCost(r session.PermissionRequest, taken bool) int {
+	k := sessiontest.RequestKept(r, taken)
+	n := 0
+	for i, key := range k.Keys {
+		if strings.Contains(key, "/"+session.PartShown+"/") || strings.HasSuffix(key, "/"+session.PartHead) ||
+			strings.HasSuffix(key, "/"+session.PartCard) || strings.HasSuffix(key, "/"+session.PartStrings) {
+			n += len(k.Pieces[i])
+		}
+	}
+	return n
+}
+
 // What a session keeps as drawn is held to its budget at the door, through
 // the hooks and the index: a session whose budget holds three cards keeps
 // an open request's card and the first two closed ones whole, in the
@@ -21,18 +36,6 @@ func TestACardPastTheBudgetIsNotShownAndNoCardLeavesForIt(t *testing.T) {
 	e := syncEnv(t, syncDataDir(t), newFakeSync())
 	ctx := context.Background()
 	const card = 20 << 10
-	proc := sessiontest.NewFakeProc()
-	l := session.NewLocal(session.Info{ID: session.NewID(), Name: "cards", Kind: session.KindServer, Cwd: t.TempDir(), Cols: 80, Rows: 24}, proc, session.Options{
-		ScrollbackBytes: 4096, OnTranscriptPiece: e.srv.transcriptPiece, OnTranscriptDropped: e.srv.transcriptDropped, MaxShownKept: 3 * card,
-	})
-	t.Cleanup(func() {
-		_ = l.Stop(ctx)
-		proc.End(0)
-	})
-	f := sessiontest.NewFakeProtocol()
-	if err := sessiontest.EnterProtocol(l, f.Start()); err != nil {
-		t.Fatal(err)
-	}
 	lines := func(i int) string {
 		return fmt.Sprintf("Shelf label amber %04d\nShelf label birch %04d", 4400+i, 9900+i)
 	}
@@ -42,6 +45,23 @@ func TestACardPastTheBudgetIsNotShownAndNoCardLeavesForIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		return b
+	}
+	ask := func(i int) session.PermissionRequest {
+		return session.PermissionRequest{Ref: fmt.Sprintf("req-%d", i), Call: fmt.Sprintf("call-%d", i), Tool: "mcp__notes__add", Input: input(i)}
+	}
+	// The open card and two closed ones, each as its path counts it.
+	budget := doorCost(ask(0), true) + doorCost(ask(1), false) + doorCost(ask(2), false)
+	proc := sessiontest.NewFakeProc()
+	l := session.NewLocal(session.Info{ID: session.NewID(), Name: "cards", Kind: session.KindServer, Cwd: t.TempDir(), Cols: 80, Rows: 24}, proc, session.Options{
+		ScrollbackBytes: 4096, OnTranscriptPiece: e.srv.transcriptPiece, OnTranscriptDropped: e.srv.transcriptDropped, MaxShownKept: budget,
+	})
+	t.Cleanup(func() {
+		_ = l.Stop(ctx)
+		proc.End(0)
+	})
+	f := sessiontest.NewFakeProtocol()
+	if err := sessiontest.EnterProtocol(l, f.Start()); err != nil {
+		t.Fatal(err)
 	}
 	for i := range 8 {
 		shortLines(t, lines(i))

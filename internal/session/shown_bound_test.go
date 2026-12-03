@@ -168,51 +168,51 @@ func TestARequestPastTheKeptBoundIsRefused(t *testing.T) {
 	}
 }
 
-// largestKept is an input whose text as drawn is the largest an entry
-// keeps (as near MaxShownText as a step of 64 of its characters comes),
-// and that text's size: a string of characters each drawn as six, its
-// lines ending in a space.
-func largestKept(t *testing.T, e TranscriptEntry) ([]byte, int) {
+// largestKept is an input of a call of tool whose texts are the largest a
+// request taken keeps (its card as near MaxCardBytes as one more of its
+// characters comes), what a request of it taken counts at the door, and
+// what one refused for the requests open counts: a string of characters
+// each drawn as six, its lines ending in a space.
+func largestKept(t *testing.T, tool string) ([]byte, int, int) {
 	t.Helper()
-	in := func(n int) []byte {
+	in := func(n int) PermissionRequest {
 		b, err := json.Marshal(map[string]any{"a": strings.Repeat("\x7f", n) + "\n "})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return b
+		return PermissionRequest{Ref: "req", Call: "call", Tool: tool, Input: b}
 	}
-	size := func(n int) (int, bool) {
-		var w shownWriter
-		var v any
-		_ = json.Unmarshal(in(n), &v)
-		w.keptValue(v, 0, true)
-		return len(w.b), !w.over
+	taken := func(n int) bool { return containsKey(keptOf(in(n), true).Keys, pieceKey(1, PartCard)) }
+	// Each character counts some twenty bytes of a card.
+	lo, hi := 1, MaxCardBytes/16
+	if !taken(lo) || taken(hi) {
+		t.Fatal("no bound between the two")
 	}
-	a, _ := size(1000)
-	b, _ := size(2000)
-	n := 1000 + (MaxShownText-a)*1000/(b-a)
-	for ; n > 0; n -= 64 {
-		if parts, fits := shownOf(e, in(n)); fits {
-			return in(n), shownSize(parts)
+	for hi-lo > 1 {
+		if mid := (lo + hi) / 2; taken(mid) {
+			lo = mid
+		} else {
+			hi = mid
 		}
 	}
-	t.Fatal("no input fits")
-	return nil, 0
+	r := in(lo)
+	return r.Input, doorCost(r, true), doorCost(r, false)
 }
 
 // The budget is held at the door: eight requests open, each keeping the
-// largest text an entry keeps, then forty more refused past the requests
-// open (each would keep its card's text as drawn). With a budget the
-// eight fill, none of the forty keeps anything: each leaves the notice in
-// its place and the agent is told its words. With the session's own
-// budget, those that fit are kept whole and the rest leave the notice.
+// largest texts a request taken keeps, then forty more refused past the
+// requests open (each would keep its head and its card's text as drawn).
+// With a budget the eight fill, none of the forty keeps anything: each
+// leaves the notice in its place and the agent is told its words. With the
+// session's own budget, those that fit are kept whole and the rest leave
+// the notice.
 // Either way the count stays within the budget, every open request is
 // whole, and no entry leaves the transcript: nothing is dropped for the
 // budget.
 func TestTheBudgetIsHeldAtTheDoor(t *testing.T) {
-	input, kept := largestKept(t, TranscriptEntry{Tool: "Bash"})
-	if kept < MaxShownText-MaxShownText/32 {
-		t.Fatalf("the largest text kept is %d bytes", kept)
+	input, kept, closed := largestKept(t, "Bash")
+	if kept < MaxCardBytes {
+		t.Fatalf("the largest texts kept are %d bytes", kept)
 	}
 	const refused = 40
 	for _, c := range []struct {
@@ -221,7 +221,7 @@ func TestTheBudgetIsHeldAtTheDoor(t *testing.T) {
 		fit    int
 	}{
 		{"the open requests fill it", MaxPendingPermissions * kept, 0},
-		{"the session's own", MaxShownKept, MaxShownKept/kept - MaxPendingPermissions},
+		{"the session's own", MaxShownKept, (MaxShownKept - MaxPendingPermissions*kept) / closed},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var k handedLog
@@ -235,7 +235,7 @@ func TestTheBudgetIsHeldAtTheDoor(t *testing.T) {
 			for i := range refused {
 				f.Permission(PermissionRequest{Ref: fmt.Sprintf("req-closed-%d", i), Call: fmt.Sprintf("call-closed-%d", i), Tool: "Bash", Input: input})
 			}
-			if n := shownCount(s); n > c.budget || n != (MaxPendingPermissions+c.fit)*kept {
+			if n := shownCount(s); n > c.budget || n != MaxPendingPermissions*kept+c.fit*closed {
 				t.Fatalf("counted %d bytes as drawn, the budget %d", n, c.budget)
 			}
 			for i := range MaxPendingPermissions {
@@ -249,7 +249,7 @@ func TestTheBudgetIsHeldAtTheDoor(t *testing.T) {
 				e, ok := refOf(t, s, ref)
 				v := replyTo(t, f, ref)
 				if i < c.fit {
-					if !ok || e.Why != TooManyRequestsWords || k.shownOfSeq(e.Seq) != kept || v.Message != TooManyRequestsWords {
+					if !ok || e.Why != TooManyRequestsWords || k.shownOfSeq(e.Seq) != closed || v.Message != TooManyRequestsWords {
 						t.Fatalf("%s: %v %+v, %d bytes as drawn, told %q", ref, ok, e, k.shownOfSeq(e.Seq), v.Message)
 					}
 				} else if ok || v.Message != ShownFullWords {

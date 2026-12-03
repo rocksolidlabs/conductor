@@ -53,8 +53,9 @@ const (
 // PermissionAnswer answers an open permission request (client -> owner, the
 // operator alone): Question is the request's question id, Call the agent's
 // id of the call and Sha256 the input's digest, as the request's entry gave
-// them; Choice allow_once or deny; Message, with a deny, what the agent is
-// told. Answered answer_ok naming ReqID once the verdict was delivered, or
+// them; CardSha256, where the page read the request's card, the digest of
+// the card's bytes it drew (the entry's cardSha256); Choice allow_once or
+// deny; Message, with a deny, what the agent is told. Answered answer_ok naming ReqID once the verdict was delivered, or
 // an ErrorMsg naming it (question_answered, stale_request, not_answerer,
 // read_only, moving, not_protocol, bad_frame).
 type PermissionAnswer struct {
@@ -63,15 +64,18 @@ type PermissionAnswer struct {
 	Question string `json:"question"`
 	Call     string `json:"call"`
 	Sha256   string `json:"sha256"`
-	Choice   string `json:"choice"`
-	Message  string `json:"message,omitempty"`
+	// CardSha256 is absent, or 64 lowercase hex digits.
+	CardSha256 string `json:"cardSha256,omitempty"`
+	Choice     string `json:"choice"`
+	Message    string `json:"message,omitempty"`
 }
 
 // Valid reports whether m is within its bounds: a reqId of 1 to
 // MaxTranscriptReqID printable ASCII, a question of 1 to
 // MaxPermissionQuestion printable ASCII, a call of at most
 // MaxPermissionCall printable ASCII, a digest of 64 lowercase hex digits, a
-// choice of the closed set, and a message of at most MaxPermissionMessage
+// card's digest absent or of 64 lowercase hex digits, a choice of the
+// closed set, and a message of at most MaxPermissionMessage
 // bytes of valid UTF-8 with no control character, with a deny alone.
 func (m PermissionAnswer) Valid() bool {
 	if m.T != CtlPermissionAnswer || !validReqID(m.ReqID) {
@@ -81,6 +85,9 @@ func (m PermissionAnswer) Valid() bool {
 		return false
 	}
 	if len(m.Call) > MaxPermissionCall || !printable(m.Call) || !lowerHex(m.Sha256, PermissionSha256Len) {
+		return false
+	}
+	if m.CardSha256 != "" && !lowerHex(m.CardSha256, PermissionSha256Len) {
 		return false
 	}
 	switch m.Choice {

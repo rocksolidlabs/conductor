@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,6 +89,7 @@ func TestEveryLineACardCopiesIsKept(t *testing.T) {
 		t.Fatalf("the fixture holds %d cases", len(fixture.Cases))
 	}
 	checked := 0
+	var pastCard []string
 	for i, c := range fixture.Cases {
 		r := session.PermissionRequest{Ref: fmt.Sprintf("req-%d", i), Tool: c.Tool, Input: []byte(c.Input)}
 		if c.Kind == "server" {
@@ -96,6 +98,12 @@ func TestEveryLineACardCopiesIsKept(t *testing.T) {
 			r.Kind, r.Call, r.Cwd = session.PermissionCall, fmt.Sprintf("call-%d", i), c.Cwd
 		}
 		k := sessiontest.RequestKept(r, c.Taken)
+		if c.Taken && !slices.ContainsFunc(k.Keys, func(key string) bool { return strings.HasSuffix(key, "/"+session.PartCard) }) {
+			// Its card would pass MaxCardBytes: the session refuses it, and
+			// no card of it is drawn (TestACardPastItsBoundIsStoppedInsideItsLeaf).
+			pastCard = append(pastCard, c.Name)
+			continue
+		}
 		if k.Plain != c.Plain || k.Summary != c.Summary || k.Tool != c.Tool || k.Cwd != c.Cwd || k.Server != c.Server {
 			t.Fatalf("%s: the page drew from an entry that is not the session's: plain %q/%q, summary %q/%q, tool %q/%q, folder %q/%q, server %q/%q",
 				c.Name, k.Plain, c.Plain, k.Summary, c.Summary, k.Tool, c.Tool, k.Cwd, c.Cwd, k.Server, c.Server)
@@ -107,7 +115,7 @@ func TestEveryLineACardCopiesIsKept(t *testing.T) {
 				// Captured under no key: no source the index keeps.
 				continue
 			}
-			if len(k.Pieces[j]) > session.MaxTranscriptPart {
+			if len(k.Pieces[j]) > session.PieceKeep(key) {
 				t.Fatalf("%s: the piece %s is %d bytes, past a source's bound", c.Name, key, len(k.Pieces[j]))
 			}
 			s := &liveSource{picked: -1}
@@ -134,9 +142,10 @@ func TestEveryLineACardCopiesIsKept(t *testing.T) {
 			t.Errorf("%s: the line %q a copy of its card yields is not kept", c.Name, cutForError(string(l)))
 		}
 	}
-	if checked < 1200 {
-		t.Fatalf("checked %d lines", checked)
+	if checked < 1200 || len(pastCard) > 4 {
+		t.Fatalf("checked %d lines; %d cases' cards past their bound: %v", checked, len(pastCard), pastCard)
 	}
+	t.Logf("cases whose cards pass MaxCardBytes, refused: %v", pastCard)
 }
 
 // lineAt is a line fingerprint's place: its source, its offset in the

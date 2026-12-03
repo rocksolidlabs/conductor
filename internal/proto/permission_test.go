@@ -7,8 +7,8 @@ import (
 
 // A permission_answer is read strictly, within its bounds: a question of 1
 // to 32 printable bytes, a call of at most 128, a digest of 64 lowercase hex
-// digits, a choice of the closed set, a message of at most 500 bytes with a
-// deny alone.
+// digits, a card's digest absent or of 64 lowercase hex digits, a choice of
+// the closed set, a message of at most 500 bytes with a deny alone.
 func TestPermissionAnswerFrameBounds(t *testing.T) {
 	sha := strings.Repeat("ab", 32)
 	frame := func(question, call, digest, choice, message string) string {
@@ -24,6 +24,7 @@ func TestPermissionAnswerFrameBounds(t *testing.T) {
 		frame(q32, call128, sha, PermissionDeny, msg500),
 		frame("q", "", sha, PermissionDeny, ""),
 		frame("q", "c", sha, PermissionDeny, "Use the other file, please."),
+		`{"t":"permission_answer","reqId":"r","question":"q","call":"c","sha256":"` + sha + `","cardSha256":"` + sha + `","choice":"allow_once"}`,
 	}
 	for _, s := range ok {
 		if _, err := DecodePermissionAnswer([]byte(s)); err != nil {
@@ -49,6 +50,9 @@ func TestPermissionAnswerFrameBounds(t *testing.T) {
 		"a field unknown":       `{"t":"permission_answer","reqId":"r","question":"q","call":"c","sha256":"` + sha + `","choice":"deny","always":true}`,
 		"another type":          `{"t":"answer","reqId":"r","question":"q","call":"c","sha256":"` + sha + `","choice":"deny"}`,
 		"more after it":         frame("q", "c", sha, PermissionDeny, "") + `{}`,
+		"a card digest of 63":   `{"t":"permission_answer","reqId":"r","question":"q","call":"c","sha256":"` + sha + `","cardSha256":"` + sha[1:] + `","choice":"deny"}`,
+		"a card digest upper":   `{"t":"permission_answer","reqId":"r","question":"q","call":"c","sha256":"` + sha + `","cardSha256":"` + strings.ToUpper(sha) + `","choice":"deny"}`,
+		"a card digest number":  `{"t":"permission_answer","reqId":"r","question":"q","call":"c","sha256":"` + sha + `","cardSha256":7,"choice":"deny"}`,
 	}
 	for name, s := range bad {
 		if _, err := DecodePermissionAnswer([]byte(s)); err == nil {
@@ -56,7 +60,7 @@ func TestPermissionAnswerFrameBounds(t *testing.T) {
 		}
 	}
 	// The largest answer fits a control frame.
-	if n := len(frame(q32, call128, sha, PermissionDeny, msg500)); n > MaxControl {
+	if n := len(frame(q32, call128, sha, PermissionDeny, msg500)) + len(`,"cardSha256":""`) + len(sha); n > MaxControl {
 		t.Errorf("the largest permission_answer is %d bytes, past MaxControl", n)
 	}
 }

@@ -302,21 +302,24 @@ const escEnd = "\x07\x1b\\"
 // requestKept is what the entry at seq of a permission request keeps for
 // the copied-output check, as every request's path keeps it: its input (the
 // transcript's part when taken, else captured under no key), its summary
-// under the entry's words, and the parts of what its card draws (shown,
-// shownOf's) under PartShown.
-func requestKept(seq uint64, e TranscriptEntry, input []byte, taken bool, shown [][]byte) []capturedPiece {
+// under the entry's words, the parts of what its card draws (shown,
+// shownOf's) under PartShown, and its head's, card's and strings' texts
+// (texts: PartHead, PartCard, PartStrings).
+func requestKept(seq uint64, e TranscriptEntry, input []byte, taken bool, shown [][]byte, texts cardTexts) []capturedPiece {
 	key := ""
 	if taken {
 		key = pieceKey(seq, PartInput)
 	}
 	out := []capturedPiece{{key: key, b: input}, {key: pieceKey(seq, "text"), b: []byte(e.Summary), again: true}}
-	return append(out, shownPieces(seq, shown)...)
+	out = append(out, shownPieces(seq, shown)...)
+	return append(out, texts.pieces(seq)...)
 }
 
 // keptOf is what requestKept keeps of r, taken or refused (with too many
 // requests: a reason that shows it), its entry built as its path builds it,
-// one whose text as drawn passes MaxShownText refused as its path refuses
-// it (way.Kept, for the tests).
+// one whose text as drawn passes MaxShownText, or whose card is not made,
+// refused as its path refuses it, one whose head is not made keeping
+// nothing (way.Kept, for the tests).
 func keptOf(r PermissionRequest, taken bool) way.KeptEntry {
 	canon, clean := strictCanonical(r.Input)
 	digest := inputDigest(r.Tool, r.Input)
@@ -326,26 +329,52 @@ func keptOf(r PermissionRequest, taken bool) way.KeptEntry {
 	input := r.Input
 	var e TranscriptEntry
 	var shown [][]byte
-	fits := true
+	var texts cardTexts
+	server := r.Kind == PermissionServer
+	why := ""
 	switch {
-	case r.Kind == PermissionServer && taken:
+	case server && taken:
 		e, input = serverTaken(serverEntry(r, digest), r), canon
+		var fits bool
 		if shown, fits = shownOf(e, input); !fits {
-			e, input, taken = serverRefused(serverEntry(r, digest), r, ServerNotShownWords), r.Input, false
-			shown, _ = shownOf(e, nil)
+			why = ServerNotShownWords
 		}
-	case r.Kind == PermissionServer:
-		e = serverRefused(serverEntry(r, digest), r, TooManyRequestsWords)
-		shown, _ = shownOf(e, nil)
+	case server:
+		why = TooManyRequestsWords
 	default:
 		e = requestEntry(r.Call, r.Tool, r.Input, digest, r.Cwd)
+		var fits bool
 		if shown, fits = shownOf(e, r.Input); !fits {
-			e.State, e.Why, taken = PermissionDenied, TooLargeWords, false
-			shown, _ = shownOf(e, nil)
+			why = TooLargeWords
 		}
 	}
+	if server && why != "" {
+		e, input = serverRefused(serverEntry(r, digest), r, why), r.Input
+	}
+	req := cardRequest{tool: r.Tool, cwd: r.Cwd, input: input}
+	h, in, err := headSafely(req, e, nil)
+	if err != nil {
+		return way.KeptEntry{Plain: e.Plain}
+	}
+	texts.head = h
+	if why == "" && taken {
+		if texts.card, err = cardSafely(req, e, h, in, nil); err != nil {
+			why = cardRefusal(err, server)
+			if server {
+				e = serverRefused(serverEntry(r, digest), r, why)
+				if texts.head, _, err = headSafely(cardRequest{tool: r.Tool, cwd: r.Cwd, input: r.Input}, e, nil); err != nil {
+					return way.KeptEntry{Plain: e.Plain}
+				}
+				input = r.Input
+			}
+		}
+	}
+	if why != "" {
+		e.State, e.Why, taken = PermissionDenied, why, false
+		shown, _ = shownOf(e, nil)
+	}
 	k := way.KeptEntry{Tool: e.Tool, Plain: e.Plain, Summary: e.Summary, Cwd: e.Cwd, Server: e.Server}
-	for _, p := range requestKept(1, e, input, taken, shown) {
+	for _, p := range requestKept(1, e, input, taken, shown, texts) {
 		k.Keys, k.Pieces = append(k.Keys, p.key), append(k.Pieces, p.b)
 	}
 	return k

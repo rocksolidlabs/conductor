@@ -1,4 +1,4 @@
-import { MAX_TRANSCRIPT_ENTRY, MAX_TRANSCRIPT_PAGE, type TranscriptEntry, type TranscriptMessage, type TranscriptReply, type TranscriptRequest, type Welcome } from './protocol'
+import { MAX_TRANSCRIPT_ENTRY, MAX_TRANSCRIPT_PAGE, type TranscriptEntry, type TranscriptMessage, type TranscriptPartName, type TranscriptReply, type TranscriptRequest, type Welcome } from './protocol'
 import type { MarkView } from './status'
 import { EVENT_INFO, type EventType } from './events'
 import { mentionsIn } from './chatBoxMenu'
@@ -537,7 +537,7 @@ export const MAX_PART_READ = 256 * 1024
  * A part of an entry read whole, a piece at a time (each `transcript_get part` at most MAX_TRANSCRIPT_DATA), up to what the session
  * keeps of it and at most MAX_PART_READ bytes. A reply that names another part, or a piece that does not follow on, is refused.
  */
-export async function readPart(get: (req: TranscriptRequest) => Promise<TranscriptReply>, seq: number, name: 'input' | 'output' | 'diff'): Promise<ReadPart> {
+export async function readPart(get: (req: TranscriptRequest) => Promise<TranscriptReply>, seq: number, name: TranscriptPartName): Promise<ReadPart> {
   const chunks: Uint8Array[] = []
   let offset = 0
   let total = 0

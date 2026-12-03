@@ -269,8 +269,9 @@ func (s *Local) closeNotAsShownLocked(p *protocolWay, r *openPermission, err err
 
 // matchLocked is the open request a answers, checked as the hand-over
 // checks it: ErrQuestionAnswered when none is open by its question,
-// ErrStaleRequest when its call or digest (the input shown's) differ or its
-// call has a result; errNotAsShown when the session no longer holds the
+// ErrStaleRequest when its call or digest (the input shown's) differ, when
+// it names a card digest that is not the request's card's, or its call has
+// a result; errNotAsShown when the session no longer holds the
 // call announced as it was bound (its step's digest). The caller holds
 // s.mu.
 func (s *Local) matchLocked(p *protocolWay, a proto.PermissionAnswer) (*openPermission, error) {
@@ -279,6 +280,11 @@ func (s *Local) matchLocked(p *protocolWay, a proto.PermissionAnswer) (*openPerm
 			continue
 		}
 		if a.Call != r.call || a.Sha256 != r.digest {
+			return nil, ErrStaleRequest
+		}
+		// The card the page drew, where the answer names one: the one the
+		// session made for this request.
+		if a.CardSha256 != "" && a.CardSha256 != r.cardDigest {
 			return nil, ErrStaleRequest
 		}
 		if r.call != "" && p.resulted[r.call] {

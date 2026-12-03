@@ -697,6 +697,10 @@ type Local struct {
 	// permissionClaimed, a test's hook, runs once an answer has claimed a
 	// permission request, before its hand-over.
 	permissionClaimed atomic.Pointer[func()]
+	// cardMaker, a test's hook, runs inside each maker of a request's texts
+	// (makeHead, makeCard), under its caught panic, with the name of what
+	// it makes (PartHead, PartCard).
+	cardMaker atomic.Pointer[func(string)]
 
 	// term is the session's terminal process (proc is it): the one started
 	// last. termGen counts the terminals started (startTerminal): a pump

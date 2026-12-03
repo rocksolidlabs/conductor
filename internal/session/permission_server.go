@@ -91,12 +91,42 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 			why = ServerNotShownWords
 		}
 	}
+	// Its head, then, for a request to be taken, its card: a request whose
+	// head is not made is refused with fixed words alone, one whose card is
+	// not made with the head of its refusal.
+	judged := entry
+	final, req := serverTaken(entry, r), cardRequest{tool: r.Tool, input: canon}
 	if why != "" {
-		entry = serverRefused(entry, r, why)
+		final, req = serverRefused(entry, r, why), cardRequest{tool: r.Tool, input: r.Input}
+	}
+	head, in, err := headSafely(req, final, s.cardMaker.Load())
+	var texts cardTexts
+	if err == nil {
+		texts.head = head
+		if why == "" {
+			if texts.card, err = cardSafely(req, final, head, in, s.cardMaker.Load()); err != nil {
+				why = ServerNotShownWords
+				final = serverRefused(judged, r, why)
+				head, _, err = headSafely(cardRequest{tool: r.Tool, input: r.Input}, final, s.cardMaker.Load())
+				texts.head = head
+			}
+		}
+	}
+	if err != nil {
+		why = headRefusal(why, true)
+		s.addEntryLocked(unshownEntry(final, why), &out)
+		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
+		s.mu.Unlock()
+		s.sendApplied(out)
+		return
+	}
+	entry = final
+	entry.Head = head
+	if why != "" {
 		shown, _ = shownOf(entry, nil)
 	}
 	// The budget's door, before anything of it is kept, taken or refused.
-	if !s.shownFitsLocked(shown) {
+	if !s.shownFitsLocked(shown, texts) {
 		s.notShownLocked(p, &out)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: ShownFullWords}})
 		s.mu.Unlock()
@@ -108,14 +138,13 @@ func (e protocolEvents) serverRequest(r PermissionRequest) {
 		// What the entry keeps is output as a refused call's is: its input
 		// to the copied-output check, its summary under the entry's words,
 		// its card's words as they are and as drawn.
-		s.keepRequestLocked(seq, entry, r.Input, false, shown, &out)
+		s.keepRequestLocked(seq, entry, r.Input, false, shown, texts, &out)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
 		s.mu.Unlock()
 		s.sendApplied(out)
 		return
 	}
-	entry = serverTaken(entry, r)
-	taken := s.takeLocked(p, entry, "", r.Ref, canon, shown, nil, &out)
+	taken := s.takeLocked(p, entry, "", r.Ref, canon, shown, texts, nil, &out)
 	taken.kind, taken.server = PermissionServer, r.Server
 	s.mu.Unlock()
 	s.sendApplied(out)

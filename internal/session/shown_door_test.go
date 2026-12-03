@@ -30,13 +30,16 @@ func (k *handedLog) options(o Options) Options {
 	return o
 }
 
-// shownOfSeq is what the entry seq handed on as drawn.
+// shownOfSeq is what the entry seq handed on as drawn and as its texts
+// (its head's, its card's and its strings'): what the door counts of it.
 func (k *handedLog) shownOfSeq(seq uint64) int {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	n := 0
 	for key, b := range k.pieces {
-		if strings.HasPrefix(key, pieceKey(seq, PartShown)+"/") {
+		switch {
+		case strings.HasPrefix(key, pieceKey(seq, PartShown)+"/"),
+			key == pieceKey(seq, PartHead), key == pieceKey(seq, PartCard), key == pieceKey(seq, PartStrings):
 			n += b
 		}
 	}
@@ -60,6 +63,20 @@ func (k *handedLog) droppedKeys() []string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return append([]string(nil), k.dropped...)
+}
+
+// doorCost is what the door counts of the request r, taken or refused, as
+// its path keeps it (keptOf): its text as drawn and its head's, card's and
+// strings' texts.
+func doorCost(r PermissionRequest, taken bool) int {
+	k := keptOf(r, taken)
+	n := 0
+	for i, key := range k.Keys {
+		if strings.Contains(key, "/"+PartShown+"/") || strings.HasSuffix(key, "/"+PartHead) || strings.HasSuffix(key, "/"+PartCard) || strings.HasSuffix(key, "/"+PartStrings) {
+			n += len(k.Pieces[i])
+		}
+	}
+	return n
 }
 
 // shownCount is what the session counts kept as drawn.
@@ -171,9 +188,7 @@ func TestAToolServersRefusalMeetsTheDoor(t *testing.T) {
 	card := func(i int) PermissionRequest {
 		return serverAsk(fmt.Sprintf("srv-%d", i), "notes", "Add this?", "add", `{"text":"Shelf label amber 4417"}`)
 	}
-	r := card(0)
-	parts, _ := shownOf(serverTaken(serverEntry(r, digestOf(r.Tool, r.Input)), r), r.Input)
-	one := shownSize(parts)
+	one := doorCost(card(0), true)
 	var k handedLog
 	s, _, f := protocolSession(t, k.options(Options{MaxShownKept: MaxServerRequests * one}))
 	f.TurnStarted("")
@@ -184,8 +199,7 @@ func TestAToolServersRefusalMeetsTheDoor(t *testing.T) {
 		}
 	}
 	next := card(MaxServerRequests)
-	refused, _ := shownOf(serverRefused(serverEntry(next, digestOf(next.Tool, next.Input)), next, TooManyRequestsWords), nil)
-	if shownSize(refused) == 0 {
+	if doorCost(next, false) == 0 {
 		t.Fatal("the refusal would keep nothing as drawn")
 	}
 	f.Permission(next)
@@ -215,11 +229,10 @@ func TestARefusalForTheBudgetMovesTheTranscriptOn(t *testing.T) {
 		return serverAsk(fmt.Sprintf("srv-%04d", i), "notes", "Add this?", "add", fmt.Sprintf(`{"text":"Shelf label amber %04d"}`, i))
 	}
 	size := func(r PermissionRequest) int {
-		parts, fits := shownOf(serverTaken(serverEntry(r, digestOf(r.Tool, r.Input)), r), r.Input)
-		if !fits {
+		if k := keptOf(r, true); !containsKey(k.Keys, pieceKey(1, PartCard)) {
 			t.Fatal("a card does not fit its bound")
 		}
-		return shownSize(parts)
+		return doorCost(r, true)
 	}
 	one := size(card(0))
 	var k handedLog
