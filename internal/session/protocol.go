@@ -1915,8 +1915,8 @@ func (e protocolEvents) ToolStarted(t ToolStep) {
 	out.captured = append(out.captured, capturedPiece{key: pieceKey(seq, PartInput), b: t.Input}, capturedPiece{key: pieceKey(seq, "text"), b: []byte(summary), again: true})
 	// Its summary as its row draws it, counted in the session's budget.
 	if shown := stepShown(summary); shown != nil {
-		out.captured = append(out.captured, shownPieces(seq, shown)...)
-		s.keepShownLocked(seq, shownSize(shown))
+		out.captured = append(out.captured, capturedPiece{key: pieceKey(seq, PartShown), b: shown, again: true})
+		s.keepShownLocked(seq, len(shown))
 	}
 	if ref != "" {
 		if _, open := p.tools[ref]; open {
@@ -2119,21 +2119,16 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	entry.Ref = cutAt(r.Ref, MaxEntryRef)
 	why := ""
 	var call string
-	// What its card draws, kept as drawn, built under its bound before the
-	// entry is published.
-	shown, fits := shownOf(entry, r.Input)
 	req := cardRequest{tool: r.Tool, cwd: r.Cwd, input: r.Input}
 	switch {
 	case s.skillRefusedLocked(p, r.Tool):
 		// Before any other check: refused with no entry, whatever else it
 		// is.
 		why = SkillOwnLineWords
-	case len(r.Input) > MaxTranscriptPart || !fits:
+	case len(r.Input) > MaxTranscriptPart:
 		// Kept whole or not shown: a part past its bound would be cut
-		// under a digest of the whole, and a card whose text as drawn
-		// passes MaxShownText is not shown.
+		// under a digest of the whole.
 		why = TooLargeWords
-		shown, _ = shownOf(entry, nil)
 	case !clean:
 		why = NotExactWords
 	case !stepHeld:
@@ -2174,11 +2169,10 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	if why == "" {
 		if texts.card, err = cardSafely(req, entry, head, in, s.cardMaker.Load()); err != nil {
 			why = cardRefusal(err, false)
-			shown, _ = shownOf(entry, nil)
 		}
 	}
 	// The budget's door, before anything of it is kept, taken or refused.
-	if !s.shownFitsLocked(shown, texts) {
+	if !s.shownFitsLocked(texts) {
 		s.notShownLocked(p, &out)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: ShownFullWords}})
 		s.mu.Unlock()
@@ -2188,7 +2182,7 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 	if why != "" {
 		entry.State, entry.Why = PermissionDenied, why
 		seq := s.addEntryLocked(entry, &out)
-		s.keepRequestLocked(seq, entry, r.Input, false, shown, texts, &out)
+		s.keepRequestLocked(seq, entry, r.Input, false, texts, &out)
 		out.replies = append(out.replies, verdictReply{d: p.driver, ref: r.Ref, v: Verdict{Message: why}})
 		s.mu.Unlock()
 		s.sendApplied(out)
@@ -2202,7 +2196,7 @@ func (e protocolEvents) Permission(r PermissionRequest) {
 		entry.Choices = permissionChoicesOf(true)
 	}
 	entry.DenyStopsTurn, entry.DenyNoMessage = r.DenyStopsTurn, r.DenyNoMessage
-	taken := s.takeLocked(p, entry, call, r.Ref, r.Input, shown, texts, nil, &out)
+	taken := s.takeLocked(p, entry, call, r.Ref, r.Input, texts, nil, &out)
 	taken.offersSession, taken.stepDigest = r.OffersSession, stepDigest
 	s.mu.Unlock()
 	s.sendApplied(out)

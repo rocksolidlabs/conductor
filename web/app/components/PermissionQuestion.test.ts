@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { markHidden, markWhole } from '../utils/hiddenMarks'
+import { markHidden } from '../utils/hiddenMarks'
 import { messageBytes, plainOfTool, plainWords, SESSION_GRANT, SKILL_GRANT } from '../utils/permissionInput'
 import { MAX_PERMISSION_MESSAGE, permissionAnswerValid } from '../utils/protocol'
 import { permissionEnd } from '../utils/transcript'
@@ -163,26 +163,18 @@ describe('the permission question', () => {
 })
 
 describe('what a line draws of a captured string', () => {
-  // The fixture internal/session's TestTheSessionDrawsTextAsTheCardDoes reads too: the tool step's row draws a captured string in
-  // one line as MarkedText.vue draws hiddenMarks.ts's pieces.
-  const fixture = JSON.parse(readFileSync(new URL('../utils/hiddenMarks.drawn.json', import.meta.url), 'utf8')) as Array<{ in: string; whole: string; hidden: string; line: string }>
+  // The fixture internal/session's TestTheSessionDrawsAStepsLineAsItsRowDoes reads too: the tool step's row draws a captured string
+  // in one line as MarkedText.vue draws hiddenMarks.ts's pieces.
+  const fixture = JSON.parse(readFileSync(new URL('../utils/hiddenMarks.drawn.json', import.meta.url), 'utf8')) as Array<{ in: string; line: string }>
   const marked = readFileSync(new URL('./MarkedText.vue', import.meta.url), 'utf8')
-  /** Pieces as MarkedText draws them and a copy takes them: a line's end mark cannot be selected; a break kept, or "⏎ " in one line. */
-  const copied = (pieces: ReturnType<typeof markWhole>['pieces'], breaks: boolean) =>
-    pieces.map((p) => ('text' in p ? p.text : 'mark' in p ? p.mark : 'br' in p ? (breaks ? '\n' : '⏎ ') : 'eol' in p ? '' : '·'.repeat(p.spaces))).join('')
+  /** Pieces as MarkedText draws them in one line and a copy takes them: a line's end mark cannot be selected; a break "⏎ ". */
+  const copied = (pieces: ReturnType<typeof markHidden>['pieces']) =>
+    pieces.map((p) => ('text' in p ? p.text : 'mark' in p ? p.mark : 'br' in p ? '⏎ ' : 'eol' in p ? '' : '·'.repeat(p.spaces))).join('')
 
-  it('drawsTheFixtureAsTheSessionKeepsIt: every input of the shared fixture is drawn as a value, as a name and in one line as the fixture says', () => {
+  it('drawsTheFixtureAsTheSessionKeepsIt: every input of the shared fixture is drawn in one line as the fixture says', () => {
     expect(fixture.length).toBeGreaterThan(20)
-    for (const c of fixture) {
-      expect(copied(markWhole(c.in).pieces, true), JSON.stringify(c.in)).toBe(c.whole)
-      expect(copied(markHidden(c.in).pieces, true), JSON.stringify(c.in)).toBe(c.hidden)
-      expect(copied(markHidden(c.in).pieces, false), JSON.stringify(c.in)).toBe(c.line)
-    }
-    const kinds = new Set(fixture.flatMap((c) => markWhole(c.in).pieces.map((p) => Object.keys(p)[0])))
-    expect([...kinds].sort()).toEqual(['br', 'eol', 'mark', 'spaces', 'text'])
+    for (const c of fixture) expect(copied(markHidden(c.in).pieces), JSON.stringify(c.in)).toBe(c.line)
     expect(marked).toContain(`<span v-else-if="'br' in p" class="text-muted" data-line-break>⏎ </span`)
-    expect(marked).toContain(`<span v-else-if="'eol' in p" class="select-none text-muted" data-line-end>↵</span`)
-    expect(marked).toContain(`data-trailing-spaces>{{ '·'.repeat(p.spaces) }}</span`)
   })
 })
 

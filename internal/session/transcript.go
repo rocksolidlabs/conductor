@@ -235,8 +235,9 @@ type TurnUsage struct {
 }
 
 // ringEntry is an entry as the ring keeps it: its encoded size, the bytes
-// it keeps as drawn for the copied-output check (shown, under PartShown,
-// and its card's, head's and strings' texts: keepShown), whether it is held
+// it counts at the door for the copied-output check (shown: a request's
+// card part, head's text and strings, a step's summary as drawn under
+// PartShown: keepShown), whether it is held
 // (an open request's), and a permission request's card part (installed
 // once, before the entry is published: installCard), which goes with the
 // entry alone, outside the parts' bound.
@@ -280,8 +281,8 @@ type transcriptRing struct {
 	parts     map[partKey]*ringPart
 	partOrder []partKey
 	partBytes int
-	// shownBytes is what every entry keeps as drawn, together
-	// (MaxShownKept): a request's text is taken only within its room
+	// shownBytes is what every entry counts at the door, together
+	// (MaxShownKept): a request's texts are taken only within its room
 	// (shownRoom), and the count goes down only as an entry goes.
 	shownBytes int
 	// dropped is the keys of what the bounds let go since the last
@@ -406,8 +407,8 @@ func (r *transcriptRing) dropEntry(i int) {
 	}
 }
 
-// keepShown counts n bytes the entry seq keeps as drawn (its pieces under
-// PartShown, as the copied-output index is handed them) toward what the
+// keepShown counts n bytes the entry seq keeps (a request's texts as
+// cardTexts.size counts them, a step's summary as drawn) toward what the
 // session keeps so (shownBytes). The count leaves with the entry
 // (dropEntry), when the ring's own bounds let it go, and at no other
 // moment; nothing is dropped for it: a request's text is held to the
@@ -422,7 +423,7 @@ func (r *transcriptRing) keepShown(seq uint64, n int) {
 }
 
 // shownRoom says the session's budget, budget bytes (MaxShownKept), has
-// room for n bytes more kept as drawn: none are needed, or what the ring
+// room for n bytes more kept: none are needed, or what the ring
 // counts and n together are within it.
 func (r *transcriptRing) shownRoom(n, budget int) bool {
 	return n == 0 || r.shownBytes+n <= budget

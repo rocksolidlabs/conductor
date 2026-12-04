@@ -133,10 +133,11 @@ type Options struct {
 	// the session.
 	OnTranscriptPiece   func(sessionID, key string, data []byte)
 	OnTranscriptDropped func(sessionID string, keys []string)
-	// MaxShownKept is the session's budget of what its entries keep as
-	// drawn for the copied-output check (the bytes of their pieces under
-	// "<seq>/shown/<n>"), held at the door: a request whose text has no
-	// room in it keeps nothing, and nothing is dropped for it.
+	// MaxShownKept is the session's budget of what its entries keep for
+	// the copied-output check beyond their words (a request's card part,
+	// head's text and strings; a step's summary as drawn), held at the
+	// door: a request whose texts have no room in it keeps nothing, and
+	// nothing is dropped for it.
 	// MaxShownKept when zero; a test's smaller one.
 	MaxShownKept int
 	// AcceptWait is how long a message written into a session in the

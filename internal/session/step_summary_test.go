@@ -26,7 +26,7 @@ func TestAStepsSummaryIsWhatTheWireSends(t *testing.T) {
 		if got != c.want || !utf8.ValidString(got) || wireText(got) != got {
 			t.Errorf("stepSummary(%q) = %q, want %q (wire %q)", c.in, got, c.want, wireText(got))
 		}
-		if shown := stepShown(got); shown != nil && bytes.Contains(bytes.Join(shown, nil), []byte("�")) != strings.Contains(c.want, "�") {
+		if shown := stepShown(got); shown != nil && bytes.Contains(shown, []byte("�")) != strings.Contains(c.want, "�") {
 			t.Errorf("%q kept as drawn %q", got, shown)
 		}
 	}

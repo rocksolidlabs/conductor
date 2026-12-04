@@ -1130,15 +1130,16 @@ func (t cardTexts) pieces(seq uint64) []capturedPiece {
 	return out
 }
 
-// size is what t's pieces count at the door (MaxShownKept): their bytes,
-// as the copied-output index is handed them.
+// size is what t counts at the door (MaxShownKept): the card part's bytes,
+// header and text, which the ring entry holds for the entry's life; the
+// head's text and the strings, as the copied-output index is handed them.
 func (t cardTexts) size() int {
 	n := 0
 	if t.head != nil {
 		n += len(t.head.Text) + 1
 	}
 	if c := t.card; c != nil {
-		n += len(c.text) + 1 + len(c.strings)
+		n += len(c.part) + len(c.strings)
 	}
 	return n
 }

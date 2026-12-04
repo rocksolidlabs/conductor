@@ -27,8 +27,8 @@ func TestWhatAnEntryKeepsLeavesWithItAlone(t *testing.T) {
 			t.Fatalf("the request: %+v", e)
 		}
 		n := shownCount(s)
-		if n == 0 || k.shownOfSeq(e.Seq) != n {
-			t.Fatalf("counted %d, handed on %d", n, k.shownOfSeq(e.Seq))
+		if n == 0 || doorOf(s, e.Seq) != n {
+			t.Fatalf("counted %d, handed on %d", n, doorOf(s, e.Seq))
 		}
 		return e, n
 	}

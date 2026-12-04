@@ -688,8 +688,9 @@ func TestARefusedServerRequestIsOutput(t *testing.T) {
 // What a server's request leaves in the transcript is indexed line by line,
 // as its card shows it: a message of two short lines (together under the
 // long matcher's length, each long enough for the two-line rule), copied
-// off a request that was taken and off one refused for the quota, is
-// judged output in a decision that quotes it, and withheld from sync.
+// off a request that was taken, is judged output in a decision that quotes
+// it, and withheld from sync. A request refused for the quota is drawn by
+// its head alone (it has no card).
 func TestAServerRequestsLinesAreOutputAsShown(t *testing.T) {
 	f := newFakeSync()
 	e := syncEnv(t, syncDataDir(t), f)
@@ -735,7 +736,7 @@ func TestAServerRequestsLinesAreOutputAsShown(t *testing.T) {
 	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(ctx) })
 	const run = "team-00000001"
 	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
-	for i, m := range []string{taken, refused} {
+	for i, m := range []string{taken} {
 		if q, err := e.srv.outputs.quotes(m); err != nil || !q {
 			t.Fatalf("the lines %q are not output (%v)", m, err)
 		}
@@ -786,8 +787,9 @@ func shortLines(t *testing.T, copied string) {
 
 // What a server's request's card draws is kept as it draws it: a message
 // of two lines with a tab in each, which the card draws as "\\t", copied
-// off a request that was taken and off one refused for the quota (47 bytes
-// as drawn, each line matched whole), is judged output.
+// off a request that was taken (47 bytes as drawn, each line matched
+// whole), is judged output. A request refused for the quota is drawn by its
+// head alone (it has no card).
 func TestAServerRequestsDrawnLinesAreOutput(t *testing.T) {
 	f := newFakeSync()
 	e := syncEnv(t, syncDataDir(t), f)
@@ -834,9 +836,7 @@ func TestAServerRequestsDrawnLinesAreOutput(t *testing.T) {
 	waitUntil(t, "the index whole", func() bool { return e.srv.outputs.whole(ctx) })
 	const run = "team-00000001"
 	newLedgerRun(t, e.srv.ledger, run, ledger.RunRunning)
-	for i, m := range []string{taken, refused} {
-		quotedOutput(t, e, run, fmt.Sprintf("g%d", i+1), drawn(m))
-	}
+	quotedOutput(t, e, run, "g1", drawn(taken))
 }
 
 // What a call's card draws as text is kept as it draws it, every string

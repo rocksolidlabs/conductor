@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -30,20 +31,33 @@ func (k *handedLog) options(o Options) Options {
 	return o
 }
 
-// shownOfSeq is what the entry seq handed on as drawn and as its texts
-// (its head's, its card's and its strings'): what the door counts of it.
-func (k *handedLog) shownOfSeq(seq uint64) int {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	n := 0
-	for key, b := range k.pieces {
-		switch {
-		case strings.HasPrefix(key, pieceKey(seq, PartShown)+"/"),
-			key == pieceKey(seq, PartHead), key == pieceKey(seq, PartCard), key == pieceKey(seq, PartStrings):
-			n += b
-		}
+// deepAtBound is the review's input: a string at depth five of characters
+// each drawn as six (a DEL, one byte as JSON), ending in a line break and a
+// space, the input exactly at the bound a card reads (MaxTranscriptPart).
+func deepAtBound(t *testing.T) []byte {
+	t.Helper()
+	wrap := func(s string) any {
+		return map[string]any{"a": map[string]any{"b": map[string]any{"c": map[string]any{"d": map[string]any{"e": s}}}}}
 	}
-	return n
+	empty, _ := json.Marshal(wrap("\n "))
+	b, err := json.Marshal(wrap(strings.Repeat("\x7f", MaxTranscriptPart-len(empty)) + "\n "))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) != MaxTranscriptPart {
+		t.Fatalf("an input of %d bytes", len(b))
+	}
+	return b
+}
+
+// doorOf is what the session counts of the entry seq at its door.
+func doorOf(s *Local, seq uint64) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if re := s.transcript.find(seq); re != nil {
+		return re.shown
+	}
+	return 0
 }
 
 // capturedHolding is how many captures hold b.
@@ -66,18 +80,8 @@ func (k *handedLog) droppedKeys() []string {
 }
 
 // doorCost is what the door counts of the request r, taken or refused, as
-// its path keeps it (keptOf): its text as drawn and its head's, card's and
-// strings' texts.
-func doorCost(r PermissionRequest, taken bool) int {
-	k := keptOf(r, taken)
-	n := 0
-	for i, key := range k.Keys {
-		if strings.Contains(key, "/"+PartShown+"/") || strings.HasSuffix(key, "/"+PartHead) || strings.HasSuffix(key, "/"+PartCard) || strings.HasSuffix(key, "/"+PartStrings) {
-			n += len(k.Pieces[i])
-		}
-	}
-	return n
-}
+// its path keeps it (keptOf): its card part, its head's text, its strings.
+func doorCost(r PermissionRequest, taken bool) int { return keptOf(r, taken).Door }
 
 // shownCount is what the session counts kept as drawn.
 func shownCount(s *Local) int {
@@ -118,7 +122,7 @@ func refOf(t *testing.T, s *Local, ref string) (TranscriptEntry, bool) {
 // room for any card's text (one byte). Every path that would keep a
 // request's text, taken or refused, keeps nothing of it: a call's request
 // the stream showed (taken), one for a call it did not show (refused), one
-// past the bound a card reads (refused for its own size), the same two put
+// whose input is at the bound a card reads, the same two put
 // to the prompt tool, and a tool server's request taken. Each leaves the
 // notice in its place, no entry of its own and nothing handed on as drawn,
 // the agent told the notice's words; nothing is counted, and no entry
@@ -159,7 +163,7 @@ func TestEveryPathThatKeepsARequestMeetsTheDoor(t *testing.T) {
 	}
 	k.mu.Lock()
 	for key := range k.pieces {
-		if strings.Contains(key, "/"+PartShown+"/") {
+		if strings.HasSuffix(key, "/"+PartShown) {
 			t.Errorf("handed on as drawn: %s", key)
 		}
 	}
@@ -283,7 +287,7 @@ func TestARefusalForTheBudgetMovesTheTranscriptOn(t *testing.T) {
 	if e.Kind != EntryPermission || e.State != PermissionOpen || e.Ref != card(i+1).Ref {
 		t.Fatalf("the request after the room came back: %+v", e)
 	}
-	if n := k.shownOfSeq(e.Seq); n != one {
+	if n := doorOf(s, e.Seq); n != one {
 		t.Fatalf("its card handed on %d bytes as drawn, want %d", n, one)
 	}
 }

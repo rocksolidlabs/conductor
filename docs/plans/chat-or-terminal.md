@@ -3320,83 +3320,75 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   that short with no field to show apart. A Bash call with a
   `description` is opened before Allow once: the description is part of
   what is approved. The opened input is every field's name and its value
-  as text; a tab is drawn `\t`, as a carriage return is `\r`. A value that
-  is an object or an array is drawn member by member
-  (`permissionInput.ts` `shownValue`, `PermissionValue.vue`): an object's
-  members as rows in a bordered box, those drawn on one line first, then its
-  boxes, then its text of several lines, each in the order the input holds
-  them (a file's path and kind above its diff); an
-  array's items in order, each in a bordered box under its place, which the
-  page draws ("1 of 2"); a string as text with its line breaks in an inset
-  block of its own; a number, true, false, null, `{}` and `[]` as their
-  JSON. A name and a place are never inside a block that holds text, so no
-  text passes for a row or a second item. Every member is drawn, one the
-  page does not know too. A box deeper than three levels (a row's value is
-  the first: `MAX_SHOWN_DEPTH`), one of more than 100 members or items
-  (`MAX_SHOWN_MEMBERS`), and a nested string past 256 KiB (`MAX_SHOWN_STRING`,
-  the most of an input the page reads, so that a nested string is drawn as a
-  row's own is) is that value's canonical line alone. The digest stays the
-  canonical bytes'; the marks for characters not shown as typed, and the
-  read from the first row to the end, cover every string drawn. Every string
-  the card draws as text (the tool, the folder, a tool server's name, tool and
-  message, every string of the input at any depth, names too, every other leaf
-  drawn on a line of its own by its literal (a number as written, true, false,
-  null, `{}`, `[]`; an array's places, "1 of 2", are the page's own words), the
-  words of an array joined as the line draws them, and the canonical line of the input and
-  of every box the card draws as one line) is kept for the copied-output check
-  twice, as it is and as drawn (`internal/session/shown.go`: `drawnText`
-  mirrors `markWhole` and `markHidden`; which characters are marks is one
-  table, `internal/session/shown_table.go` and
-  `web/app/utils/shownAsTyped.json`, written from the Go toolchain's Unicode
-  tables by `TestTheShownTableIsTheToolchains` with
-  `CONDUCTOR_WRITE_FIXTURES=1`, which fails when the toolchain's tables
-  differ; the page never asks its engine's classes, and a character the table
-  does not hold is a mark on both sides; the fixture
+  as text; a tab is drawn `\t`, as a carriage return is `\r`. The card is the session's (`internal/session/card.go`, issue 1248): once per
+  request it makes the request's head (in the entry, `head`: the question's
+  words, the tool or the tool server that asks, the one line; at most
+  `MaxCardHead`, 1 KiB, as the entry encodes it) and, for a request it takes,
+  its card, an immutable part `card` read on demand (at most `MaxCardBytes`, 2
+  MiB): one JSON line, the header (the drawn tree: its boxes and its leaves,
+  each leaf's pieces with their styles), then the text, every drawn state's
+  text, its leaves one line feed apart. The entry carries the part's SHA-256
+  (`cardSha256`). The maker reads the input's own bytes in the order received:
+  the root's members in their order; inside a nested object the members drawn
+  on one line first, then its boxes, then its text of several lines; an
+  array's items in order, each in a bordered box under its place ("1 of 2"); a
+  string as text with its line breaks in an inset block of its own; a number,
+  true, false, null, `{}` and `[]` as their JSON. A name and a place are never
+  inside a block that holds text. A box deeper than three levels, or of more
+  than 100 members or items, is its canonical line alone. The one line is the
+  first of the input's own top-level members its plain words name (`command`,
+  `file_path` and the like) that is a string or an array of strings, else the
+  input's canonical line. Every character a person cannot see is a mark the
+  session makes (which characters are marks is one table,
+  `internal/session/shown_table.go` and `web/app/utils/shownAsTyped.json`,
+  written from the Go toolchain's Unicode tables by
+  `TestTheShownTableIsTheToolchains` with `CONDUCTOR_WRITE_FIXTURES=1`, which
+  fails when the toolchain's tables differ; a character the table does not
+  hold is a mark); the page makes none. The page (`web/app/utils/cardTree.ts`,
+  `cardNodes.ts`) draws the head until the card is read, then the card, from
+  the tree it is given and nothing else inside the card's stretch
+  (`data-card-text`). Allow once is offered only for a card read whole under
+  this connection's welcome whose SHA-256, computed by the page over the bytes
+  it drew, is the entry's and whose header names the entry's input digest and
+  head; the answer carries both digests, and a grant that names no card is
+  refused. The page's own copy and cut of a selection that meets a card
+  (`web/app/utils/cardCopy.ts`) write the card's text from its own markup (the
+  leaves the selection meets one to a line, or one leaf's selected text alone)
+  and the engine's text of what lies outside it; a selection of several ranges
+  that meets a card writes nothing, and a drag of a selection over a card does
+  not begin. A permission entry's `input` part is not served: its bytes are
+  kept, and an answered card opens after its input part has left. What is kept
+  for the copied-output check, each source ending in a line feed: every drawn
+  state's text (`<seq>/head`, and `<seq>/card`, the card's text whole to its
+  own bound); every name and string of the input as received that no leaf of
+  the card holds whole as one plain piece, with the tool as announced and the
+  folder as received (`<seq>/strings`, at most `MaxStringsBytes`, 1 MiB); and
+  the input's bytes as received (`<seq>/input`). A tool step keeps its summary
+  as its row draws it (`stepShown`, `<seq>/shown`; the fixture
   `web/app/utils/hiddenMarks.drawn.json` is read by the page's test and the
-  session's), under `<seq>/shown/1` and on: parts of `MaxTranscriptPart`, each
-  cut where it falls, the next beginning at least 1 KiB before the cut and far
-  enough back that the bytes up to it hold 64 as the index folds them
-  (`shownBack`), back to the part's start at most. The text is built through a
-  writer that stops at `MaxShownText` (2 MiB, eight parts, each overlap counted
-  again): a request whose text would pass it is not shown, refused before its
-  entry is published with the words of an input too large to show
-  (`TooLargeWords`, a tool server's `ServerNotShownWords`). A session's
-  requests keep at most `MaxShownKept` (32 MiB) so, every entry's text as
-  drawn counted, held at the door (`shownFitsLocked`, asked under the
-  session's lock before every path that keeps a request's text, its
-  refusals among them, in the same hold as the charge): a request whose text
-  has no room keeps nothing and is not drawn, a `not_shown` notice of fixed
-  words in its place (`ShownFullWords`, which the agent is told too), costing
-  the budget nothing and moving the transcript's own bounds on. The budget
-  adds no eviction beyond what the transcript already did: the count and
-  the kept text leave with their entry when the transcript's bounds let it
-  go, or with the transcript itself, and at no other moment (not at an
-  answer, a withdrawal, a child started again, or a session stopped while
-  its transcript is kept; an input part let go alone gives nothing back).
-  A tool step's summary as drawn is counted and never refused, under 3 MiB
-  for the transcript's thousand entries: 35 MiB at most, of that text
-  alone. A no-break
-  space is a mark on both sides (the table takes it out: an engine's copy turns
-  it into a space). A tool step keeps its summary as its row draws it
-  (`stepShown`). A tool server's request refused past the bound a card reads
-  keeps and draws none of its words. The card's head line ("Tool server
-  <name> asks"), the line read out of the summary before the input is read
-  (`summaryLine`, mirrored in Go), and the text of an input that is not strict
-  JSON are kept too; an escape in a string kept as it is is ended after it, so
-  that no sequence it begins hides the lines after it from the index. **The
-  proof**: the card draws its tool, line, server's name, folder and rows from
-  `cardText`'s pieces (`web/app/utils/permissionCard.ts`) and nothing else, and
-  `copiedLines` reads the same pieces as a copy takes them (the page's own words
-  left out); a vitest writes a fixture of generated inputs (seed 1175, 363
-  cases: every kind of request taken and refused, every class of character, the
-  bounds and past them, values that grow when drawn, literals, names with marks,
-  summaries cut in their line) with those lines to
-  `internal/api/testdata/card-lines.json` under `CONDUCTOR_WRITE_FIXTURES=1` and
-  checks it current; `TestEveryLineACardCopiesIsKept` shows each line at least
-  the index's shortest whole line (16 bytes) is a whole line the index holds of
-  the entry's pieces (or, past a part, every run it matches is), the pieces built
-  by the request's own path (`requestKept`, through `sessiontest.RequestKept`).
-  It shows nothing of runs of shorter lines.
+  session's). A request whose card or strings would pass their bound is
+  refused before its entry is published, with its head (`TooLargeWords`, a
+  tool server's `ServerNotShownWords`). A session's requests keep at most
+  `MaxShownKept` (32 MiB), held at the door (`shownFitsLocked`, asked under
+  the session's lock before every path that keeps a request's texts, its
+  refusals among them, in the same hold as the charge), each counted by its
+  card part (header and text), its head's text and its strings: by the measure
+  at the input's bound a file's code costs 1.02 MB, a long command 0.53 MB and
+  a diff 1.26 MB, so 32, 63 and 26 of them fit
+  (`TestTheDoorHoldsAnOrdinaryLongSession`). A request whose texts have no
+  room keeps nothing and is not drawn, a `not_shown` notice of fixed words in
+  its place (`ShownFullWords`, which the agent is told too), costing the
+  budget nothing and moving the transcript's own bounds on. The budget adds no
+  eviction beyond what the transcript already did: the count, the card and the
+  kept texts leave with their entry when the transcript's bounds let it go, or
+  with the transcript itself, and at no other moment. A tool step's summary as
+  drawn is counted and never refused, under 3 MiB for the transcript's
+  thousand entries. A session's cards so cost at most the budget on its ring,
+  the index's copies of their texts at most as much again, and one maker's run
+  about 10 MB while it works. A copy that holds a run of 64 bytes of a kept
+  source, as the index folds them, or two whole lines of 16 bytes of one, is
+  judged output; a shorter copy, or one whose lines are clipped, is promised
+  nothing.
 - **The note shown once** (the first press of Chat in a browser, kept in
   its storage) is a toast: the vendor's-terms sentence as its title, with
   the agent's site as its action where the catalog gives an `https`
@@ -3477,8 +3469,8 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
     grows below and is not scrolled past by the next entry. The tool's
     name, a field's name and a value wrap anywhere.
   - A short input is drawn whole, open, as its question arrives: at most
-    eight rows (`SHORT_INPUT_ROWS`), a row being 80 characters of a
-    value (`SHORT_ROW_CHARS`), a field's name a row of its own, a named
+    eight rows (`cardShortRows`, the session's), a row being 80 characters
+    of a value (`cardRowChars`), a field's name a row of its own, a named
     folder counted. Every real Bash call (its description among its
     fields) is so answered with one press. A longer input is one line
     the person opens.

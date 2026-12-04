@@ -98,8 +98,8 @@ func TestARequestTakenCarriesItsHeadAndItsCard(t *testing.T) {
 	if head != len(e.Head.Text)+1 || card != len(text)+1 || strs != len(cmd)+1 {
 		t.Fatalf("handed on a head of %d, a card of %d, strings of %d", head, card, strs)
 	}
-	if n := shownCount(s); n != k.shownOfSeq(e.Seq) {
-		t.Fatalf("counted %d, handed on %d", n, k.shownOfSeq(e.Seq))
+	if n := shownCount(s); n != doorOf(s, e.Seq) {
+		t.Fatalf("counted %d, handed on %d", n, doorOf(s, e.Seq))
 	}
 }
 
@@ -199,7 +199,7 @@ func TestAToolTheEntryShowsOtherwiseIsRefusedWithFixedWordsAlone(t *testing.T) {
 		if e.Kind != EntryPermission || e.State != PermissionDenied || e.Why != NotExactWords || e.Head != nil || e.Tool != "" || e.Summary != "" || e.Question != "" {
 			t.Fatalf("the entry: %+v", e)
 		}
-		if n := k.shownOfSeq(e.Seq); n != 0 || shownCount(s) != 0 {
+		if n := doorOf(s, e.Seq); n != 0 || shownCount(s) != 0 {
 			t.Fatalf("handed on %d, counted %d", n, shownCount(s))
 		}
 		k.mu.Lock()
@@ -267,8 +267,8 @@ func TestARequestWhoseCardOrHeadIsNotMadeIsRefused(t *testing.T) {
 		if !ok || head != len(e.Head.Text)+1 || card || strs {
 			t.Fatalf("handed on a head of %d (%v), a card %v, strings %v", head, ok, card, strs)
 		}
-		if n := shownCount(s); n != k.shownOfSeq(e.Seq) {
-			t.Fatalf("counted %d, handed on %d", n, k.shownOfSeq(e.Seq))
+		if n := shownCount(s); n != doorOf(s, e.Seq) {
+			t.Fatalf("counted %d, handed on %d", n, doorOf(s, e.Seq))
 		}
 		if _, _, _, err := s.TranscriptPart(e.Seq, PartCard, 0); !errors.Is(err, ErrTranscriptGone) {
 			t.Fatalf("a card read: %v", err)
@@ -314,7 +314,7 @@ func TestARequestWhoseCardOrHeadIsNotMadeIsRefused(t *testing.T) {
 			t.Fatalf("told %+v", v)
 		}
 		e := lastEntry(t, s)
-		if e.State != PermissionDenied || e.Head != nil || e.Tool != "" || e.Summary != "" || shownCount(s) != 0 || k.shownOfSeq(e.Seq) != 0 {
+		if e.State != PermissionDenied || e.Head != nil || e.Tool != "" || e.Summary != "" || shownCount(s) != 0 || doorOf(s, e.Seq) != 0 {
 			t.Fatalf("the entry %+v, counted %d", e, shownCount(s))
 		}
 	})

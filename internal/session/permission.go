@@ -57,7 +57,7 @@ const (
 	WithdrawnElsewhereWords = "Withdrawn: answered elsewhere."
 	TooLargeWords           = "This call's input is too large for Conductor to show it whole."
 	// ShownFullWords are a request's refusal where the chat's budget of
-	// what its cards keep as drawn has no room for its text (MaxShownKept):
+	// what its cards keep has no room for its texts (MaxShownKept):
 	// the agent is told them, and a notice of them stands in the request's
 	// place, nothing of it kept.
 	ShownFullWords = "This chat holds too many large requests to show another; Conductor declined it."
@@ -301,15 +301,8 @@ func (s *Local) RequestPermission(ctx context.Context, a PermissionAsk, reply fu
 		return
 	}
 	entry := s.permissionEntryLocked(p, ref, a.Tool, a.Input, digest, "")
-	// What its card draws, kept as drawn, built under its bound before the
-	// entry is published: past it the request is not shown, refused as an
-	// in-stream one whose input passes the bound a card reads.
-	shown, fits := shownOf(entry, a.Input)
 	why := ""
-	switch {
-	case !fits:
-		why = TooLargeWords
-	case s.flooredLocked(a.Tool, a.Input):
+	if s.flooredLocked(a.Tool, a.Input) {
 		// Conductor's own files: denied before any question.
 		why = FloorWords
 	}
@@ -335,12 +328,9 @@ func (s *Local) RequestPermission(ctx context.Context, a PermissionAsk, reply fu
 	}
 	if why != "" {
 		entry.State, entry.Why = PermissionDenied, why
-		if why != FloorWords {
-			shown, _ = shownOf(entry, nil)
-		}
 	}
 	// The budget's door, before anything of it is kept, taken or refused.
-	if !s.shownFitsLocked(shown, texts) {
+	if !s.shownFitsLocked(texts) {
 		s.notShownLocked(p, &out)
 		s.mu.Unlock()
 		s.sendApplied(out)
@@ -349,14 +339,14 @@ func (s *Local) RequestPermission(ctx context.Context, a PermissionAsk, reply fu
 	}
 	if why != "" {
 		seq := s.addEntryLocked(entry, &out)
-		s.keepRequestLocked(seq, entry, a.Input, false, shown, texts, &out)
+		s.keepRequestLocked(seq, entry, a.Input, false, texts, &out)
 		s.mu.Unlock()
 		s.sendApplied(out)
 		deny(why)
 		return
 	}
 	held := &heldRequest{verdict: make(chan heldVerdict, 1), done: make(chan struct{})}
-	r := s.takeLocked(p, entry, ref, "", a.Input, shown, texts, held, &out)
+	r := s.takeLocked(p, entry, ref, "", a.Input, texts, held, &out)
 	s.mu.Unlock()
 	s.sendApplied(out)
 
@@ -483,11 +473,11 @@ func requestEntry(call, tool string, input []byte, digest, cwd string) Transcrip
 
 // takeLocked takes a request: its entry open with its question's id and
 // its card's digest, its card installed before the entry is published,
-// held with its input and what its card draws (shown, shownOf's; texts)
+// held with its input and its texts (its head, its card and its strings)
 // while open, put in the list (the oldest shown as the session's question),
 // and PermissionWait armed. ref is an in-stream request's own id ("" for a
 // held one), held a held request's. The caller holds s.mu.
-func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref string, input []byte, shown [][]byte, texts cardTexts, held *heldRequest, out *applied) *openPermission {
+func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref string, input []byte, texts cardTexts, held *heldRequest, out *applied) *openPermission {
 	entry.Question = NewID()
 	entry.Ref = cutAt(ref, MaxEntryRef)
 	entry.CardSha256 = texts.digest()
@@ -498,8 +488,8 @@ func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref stri
 	}
 	s.transcript.putPart(seq, PartInput, input, false, true)
 	s.transcript.pin(seq, true)
-	// Its input, its summary and every string its card draws as text.
-	s.keepRequestLocked(seq, entry, input, true, shown, texts, out)
+	// Its input, its summary, its head's and card's texts and its strings.
+	s.keepRequestLocked(seq, entry, input, true, texts, out)
 	r := &openPermission{seq: seq, ref: ref, call: entry.Call, question: entry.Question, digest: entry.InputSha256, stepDigest: entry.InputSha256,
 		cardDigest: entry.CardSha256, plain: entry.Plain, held: held}
 	p.perms = append(p.perms, r)
@@ -510,14 +500,14 @@ func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref stri
 }
 
 // keepRequestLocked keeps for the copied-output check what the entry at
-// seq of a permission request keeps (requestKept): handed on with out, what
-// it keeps as drawn and its texts counted toward the session's budget
-// (keepShownLocked). Every path calls it only for a request whose text the
+// seq of a permission request keeps (requestKept): handed on with out, its
+// texts counted toward the session's budget (keepShownLocked: its card
+// part, its head's text, its strings). Every path calls it only for a request whose text the
 // door let in (shownFitsLocked), in the same hold of s.mu: the check and
 // the charge are one step. The caller holds s.mu.
-func (s *Local) keepRequestLocked(seq uint64, e TranscriptEntry, input []byte, taken bool, shown [][]byte, texts cardTexts, out *applied) {
-	out.captured = append(out.captured, requestKept(seq, e, input, taken, shown, texts)...)
-	s.keepShownLocked(seq, shownSize(shown)+texts.size())
+func (s *Local) keepRequestLocked(seq uint64, e TranscriptEntry, input []byte, taken bool, texts cardTexts, out *applied) {
+	out.captured = append(out.captured, requestKept(seq, e, input, taken, texts)...)
+	s.keepShownLocked(seq, texts.size())
 }
 
 // keepShownLocked counts n bytes the entry seq keeps as drawn toward what
@@ -529,17 +519,17 @@ func (s *Local) keepShownLocked(seq uint64, n int) {
 
 // shownFitsLocked is the budget's door (Options.MaxShownKept, else
 // MaxShownKept), asked before every path that keeps a request's text, its
-// refusals among them: whether shown and texts, what its entry would keep
-// as drawn and its head's, card's and strings' texts, have room. Where
+// refusals among them: whether its texts (texts.size: its card part, its
+// head's text, its strings) have room. Where
 // they have none, nothing of the request is kept or drawn, and its notice
 // stands in its place (notShownLocked). The caller holds s.mu, and keeps
 // it until the request's text is kept.
-func (s *Local) shownFitsLocked(shown [][]byte, texts cardTexts) bool {
+func (s *Local) shownFitsLocked(texts cardTexts) bool {
 	budget := s.opts.MaxShownKept
 	if budget <= 0 {
 		budget = MaxShownKept
 	}
-	return s.transcript.shownRoom(shownSize(shown)+texts.size(), budget)
+	return s.transcript.shownRoom(texts.size(), budget)
 }
 
 // notShownLocked is the notice that stands in the place of a request the

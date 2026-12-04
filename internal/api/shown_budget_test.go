@@ -12,18 +12,9 @@ import (
 )
 
 // doorCost is what the door counts of the request r, taken or refused, as
-// its path keeps it: its text as drawn and its head's, card's and strings'
-// texts.
+// its path keeps it: its card part, its head's text, its strings.
 func doorCost(r session.PermissionRequest, taken bool) int {
-	k := sessiontest.RequestKept(r, taken)
-	n := 0
-	for i, key := range k.Keys {
-		if strings.Contains(key, "/"+session.PartShown+"/") || strings.HasSuffix(key, "/"+session.PartHead) ||
-			strings.HasSuffix(key, "/"+session.PartCard) || strings.HasSuffix(key, "/"+session.PartStrings) {
-			n += len(k.Pieces[i])
-		}
-	}
-	return n
+	return sessiontest.RequestKept(r, taken).Door
 }
 
 // What a session keeps as drawn is held to its budget at the door, through
@@ -50,7 +41,7 @@ func TestACardPastTheBudgetIsNotShownAndNoCardLeavesForIt(t *testing.T) {
 		return session.PermissionRequest{Ref: fmt.Sprintf("req-%d", i), Call: fmt.Sprintf("call-%d", i), Tool: "mcp__notes__add", Input: input(i)}
 	}
 	// The open card and two closed ones, each as its path counts it.
-	budget := doorCost(ask(0), true) + doorCost(ask(1), false) + doorCost(ask(2), false)
+	budget := doorCost(ask(0), true) + doorCost(ask(1), true) + doorCost(ask(2), true)
 	proc := sessiontest.NewFakeProc()
 	l := session.NewLocal(session.Info{ID: session.NewID(), Name: "cards", Kind: session.KindServer, Cwd: t.TempDir(), Cols: 80, Rows: 24}, proc, session.Options{
 		ScrollbackBytes: 4096, OnTranscriptPiece: e.srv.transcriptPiece, OnTranscriptDropped: e.srv.transcriptDropped, MaxShownKept: budget,
@@ -70,10 +61,12 @@ func TestACardPastTheBudgetIsNotShownAndNoCardLeavesForIt(t *testing.T) {
 	// The oldest card is an open request's: held.
 	f.ToolStarted(session.ToolStep{Ref: "call-open", Name: "mcp__notes__add", Input: input(0)})
 	f.Permission(session.PermissionRequest{Ref: "req-open", Call: "call-open", Tool: "mcp__notes__add", Input: input(0)})
-	// Then closed ones: refused (no call the stream showed), each card
-	// drawing its input.
+	// Then closed ones: each taken (its call shown), its card drawing its
+	// input, and withdrawn by the agent.
 	for i := 1; i < 8; i++ {
+		f.ToolStarted(session.ToolStep{Ref: fmt.Sprintf("call-%d", i), Name: "mcp__notes__add", Input: input(i)})
 		f.Permission(session.PermissionRequest{Ref: fmt.Sprintf("req-%d", i), Call: fmt.Sprintf("call-%d", i), Tool: "mcp__notes__add", Input: input(i)})
+		f.PermissionWithdrawn(fmt.Sprintf("req-%d", i))
 	}
 	es, err := l.Transcript(0, session.MaxTranscriptPage)
 	if err != nil {

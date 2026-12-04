@@ -9899,8 +9899,9 @@ request, the text of every state its card can be drawn in; the page draws
 that text as it is. A permission entry carries its `head` (`{tree, text,
 hidden}`, at most 1 KiB as the entry encodes it), save one denied with
 fixed words alone (below), which has none; a frame past its bound lets
-the head go first only where the entry carries a `cardSha256`, whose
-card's header holds it. In the head, `tree` its leaves in drawn order,
+a tool server's `message` go first, whole (the card holds it), then the
+head, only where the entry carries a `cardSha256`, whose card's header
+holds it, and only then cuts the entry's words. In the head, `tree` its leaves in drawn order,
 each `[kind, [style, bytes]...]`
 (`ask`, the question's words, and `tool`; or, for a tool server's request,
 `server`, `Tool server <name> asks` or `A tool server asks`; then `line`,
@@ -9929,9 +9930,12 @@ agent announced it is denied `Conductor cannot show this call exactly.`,
 its entry holding none of what it asks; a request whose card would pass
 its bound is denied as one whose input is too large. The copied-output
 check keeps, beside the input and the summary, the card's text, the
-head's text, and every name and string of the input as received, with
-the tool and the folder (each a source ending in a line feed), for as
-long as the entry is kept.
+head's text, and every name and string of the input as received that no
+leaf of the card holds whole, with the tool and the folder (each a
+source ending in a line feed), for as long as the entry is kept. A
+permission entry's `input` part is not served: a `transcript_get` of it
+is answered `transcript_gone`, its bytes kept for the card they were
+made into; every other entry's `input` part is served.
 
 The page draws the entry's head until it has read the card, then the
 card, and nothing but their pieces in the card's text. It reads the card
