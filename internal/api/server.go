@@ -159,8 +159,8 @@ type Server struct {
 	}
 	// settleDue is set when the ledger's check writes a part pending, and
 	// settleWake wakes the decisions' settle loop once that write's commit
-	// is told (pokeSettle); settleTick, when a test sets it, is the loop's
-	// tick in place of settleEvery.
+	// is told (pokeSettle); settleTick, when a test sets it, is that loop's
+	// tick and Dispatch's in place of settleEvery.
 	settleDue  atomic.Bool
 	settleWake chan struct{}
 	// rowsDue is set when Dispatch's check writes a row pending, and

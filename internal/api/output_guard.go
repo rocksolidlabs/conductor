@@ -397,9 +397,14 @@ func (s *Server) settlePending(ctx context.Context) int {
 }
 
 // settleLoop judges the pending verdicts again when a write left one
-// pending (rowsWake) and every settleEvery besides, until ctx ends.
+// pending (rowsWake) and every settleEvery besides (settleTick in the
+// tests), until ctx ends.
 func (s *Server) settleLoop(ctx context.Context) {
-	t := time.NewTicker(settleEvery)
+	every := settleEvery
+	if s.settleTick > 0 {
+		every = s.settleTick
+	}
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {

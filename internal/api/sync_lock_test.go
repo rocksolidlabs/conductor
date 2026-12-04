@@ -217,8 +217,9 @@ func TestTheFirstBuildsVerdictIsKept(t *testing.T) {
 	}
 }
 
-// withSettleTick sets the decisions' settle loop's tick: a long one leaves
-// the settling to the wake a pending write gives (pokeSettle).
+// withSettleTick sets the settle loops' tick, the decisions' and
+// Dispatch's: a long one leaves the settling to the wake a pending write
+// gives (pokeSettle, rowsWake).
 func withSettleTick(d time.Duration) Option {
 	return func(o *options) { o.settleTick = d }
 }

@@ -355,7 +355,10 @@ add its rule here.
   (`TestASettleMakesTheDueCopyAndJudges`, 2026-12-02); the test holds the
   check's turn, in which the settle and every waiting check make their
   copies, from before the resize that makes the copy due until its read
-  after the write, given back by a defer.
+  after the write, given back by a defer; where a waiting check must then
+  make the copy itself, the test's server ticks its settles an hour apart
+  (`termEnv`, `withSettleTick`: Dispatch's loop and the decisions';
+  `TestAGrownHistoryIsCopiedByOneWaitingCheck`, 2026-12-04).
 - What a child keeps under HOME is shared by every process of the same
   HOME. A test that gives each child its own `XDG_STATE_HOME` hides what
   the product does where it gives none: the e2e's one server HOME then
