@@ -514,11 +514,17 @@ func (r *transcriptRing) installCard(seq uint64, b []byte) error {
 
 // part is a piece of the part name of seq from offset, at most
 // MaxTranscriptPiece bytes, with the part's whole size and whether it was
-// kept cut; ErrTranscriptGone when the ring no longer keeps it. A card is
-// never kept cut.
+// kept cut; ErrTranscriptGone when the ring no longer keeps it, and for a
+// permission entry's input, which is read from its card. A card is never
+// kept cut.
 func (r *transcriptRing) part(seq uint64, name string, offset int) (data []byte, total int, cut bool, err error) {
 	switch name {
 	case PartInput, PartOutput, PartDiff:
+		// A permission request's input is drawn from its card: the part is
+		// kept (its bytes were the card's source) and read by no page.
+		if re := r.find(seq); name == PartInput && re != nil && re.e.Kind == EntryPermission {
+			return nil, 0, false, ErrTranscriptGone
+		}
 	case PartCard:
 		re := r.find(seq)
 		if re == nil || re.card == nil {
@@ -572,8 +578,9 @@ func (s *Local) Transcript(after uint64, limit int) ([]TranscriptEntry, error) {
 // TranscriptPart returns a piece of the part name (PartInput, PartOutput,
 // PartDiff, PartCard) of the entry seq from offset, at most MaxTranscriptPiece
 // bytes, with the part's whole size as the agent sent it and whether it
-// was kept cut: ErrTranscriptGone once the transcript no longer keeps it,
-// ErrNotProtocol on a session that runs in its terminal.
+// was kept cut: ErrTranscriptGone once the transcript no longer keeps it
+// and for a permission entry's input, ErrNotProtocol on a session that
+// runs in its terminal.
 func (s *Local) TranscriptPart(seq uint64, name string, offset int) (data []byte, total int, cut bool, err error) {
 	if s.way.Load() == nil {
 		return nil, 0, false, ErrNotProtocol

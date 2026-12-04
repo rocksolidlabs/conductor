@@ -742,3 +742,47 @@ func TestAHandOverOfPiecesHoldsEveryOther(t *testing.T) {
 		t.Fatalf("the check holds %v of an entry let go", got)
 	}
 }
+
+// keptPart is the part name of the entry seq as the transcript keeps it,
+// whole, read past the reads a viewer is served: its bytes, its size as
+// received, and whether it is kept.
+func keptPart(s *Local, seq uint64, name string) ([]byte, int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.transcript.parts[partKey{seq, name}]
+	if p == nil {
+		return nil, 0, false
+	}
+	return bytes.Clone(p.data), p.total, true
+}
+
+// A permission entry's input is drawn from its card, and a read of it is
+// answered as a part the transcript no longer keeps, though its bytes are
+// kept; the same call's tool step serves its input as before.
+func TestAPermissionEntrysInputIsReadFromItsCardAlone(t *testing.T) {
+	s, f, _ := permissionSession(t, Options{})
+	input := bash("ls -la")
+	announce(f, "c-1", "Bash", input)
+	ask(s, "c-1", "Bash", input)
+	e := openRequest(t, s, "c-1")
+	if _, _, _, err := s.TranscriptPart(e.Seq, PartInput, 0); !errors.Is(err, ErrTranscriptGone) {
+		t.Fatalf("the request's input read: %v", err)
+	}
+	if b, _, ok := keptPart(s, e.Seq, PartInput); !ok || string(b) != input {
+		t.Fatalf("the request's input kept: %q, %v", b, ok)
+	}
+	if part := cardPartOf(t, s, e.Seq); sum256(part) != e.CardSha256 {
+		t.Fatal("the card is not the entry's")
+	}
+	entries, err := s.Transcript(0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(entries, func(x TranscriptEntry) bool { return x.Kind == EntryTool && x.Ref == "c-1" })
+	if i < 0 {
+		t.Fatalf("no tool step in %+v", entries)
+	}
+	if b, total, cut, err := s.TranscriptPart(entries[i].Seq, PartInput, 0); err != nil || string(b) != input || total != len(input) || cut {
+		t.Fatalf("the tool step's input: %q of %d, cut %v: %v", b, total, cut, err)
+	}
+}

@@ -617,8 +617,8 @@ func TestPermissionSummaryIsHonest(t *testing.T) {
 	if len(e.Summary) > MaxEntrySummary || !strings.HasSuffix(e.Summary, SummaryCutMark) {
 		t.Fatalf("a long command's summary (%d bytes) %q", len(e.Summary), e.Summary)
 	}
-	if part, total, cut, err := s.TranscriptPart(e.Seq, PartInput, 0); err != nil || total != len(long) || cut || string(part) != long {
-		t.Fatalf("the input part: %d of %d, cut %v: %v", len(part), total, cut, err)
+	if part, total, ok := keptPart(s, e.Seq, PartInput); !ok || total != len(long) || string(part) != long {
+		t.Fatalf("the input part: %d of %d: %v", len(part), total, ok)
 	}
 }
 
