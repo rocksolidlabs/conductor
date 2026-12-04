@@ -355,8 +355,8 @@ func TestACardLeavesWithItsEntryAlone(t *testing.T) {
 // every field at its bound is sent whole, its card's digest with it; a tool
 // server's request whose message is 2,000 control characters, and every
 // one just below the length at which its frame once held its place alone,
-// keeps its state, its question, its tool and both digests, its head let
-// go before its words and its message last.
+// keeps its state, its question, its tool and both digests, its message
+// let go first, then its head, before its words are cut.
 func TestAPermissionEntryKeepsWhatItsPageAnswersBy(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	worst := worstHead(t)
@@ -414,8 +414,8 @@ func worstHead(t *testing.T) *CardHead {
 // An entry that names no card keeps its head on the wire, the only place
 // its words are drawn: a call's and a tool server's refusal, their place,
 // state, question, tool, server and head at their largest and a message
-// of every length to its bound, have their words cut and the message let
-// go, and what is left fits with the head whole.
+// of every length to its bound, have the message let go and their words
+// cut, and what is left fits with the head whole.
 func TestAnEntryWithNoCardKeepsItsHead(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	worst := worstHead(t)
@@ -492,8 +492,9 @@ func (k *feedLog) source(key string) ([]byte, bool) {
 // A tool server's request refused with its head and no card (four held
 // open, the quota full), with the longest name, a tool of 100 bytes and a
 // message of 2,000 control characters, an entry past the wire's bound as
-// it is, is sent with its head; what the copied-output check holds for the
-// head is the head's text the page draws.
+// it is, is sent with its head and its words of why, whole (the message
+// goes first); what the copied-output check holds for the head is the
+// head's text the page draws.
 func TestARefusalWithNoCardIsSentWithItsHead(t *testing.T) {
 	var k feedLog
 	s, f, _ := permissionSession(t, k.options(Options{}))
@@ -508,7 +509,7 @@ func TestARefusalWithNoCardIsSentWithItsHead(t *testing.T) {
 		t.Fatalf("told %+v", v)
 	}
 	e := lastEntry(t, s)
-	if e.State != PermissionDenied || e.Head == nil || e.CardSha256 != "" {
+	if e.State != PermissionDenied || e.Head == nil || e.CardSha256 != "" || e.Why == "" {
 		t.Fatalf("the entry: %+v", e)
 	}
 	if whole, _ := proto.MarshalRaw(wireEntry(e)); len(whole) <= proto.MaxTranscriptEntry-entryEnvelope {
@@ -520,7 +521,7 @@ func TestARefusalWithNoCardIsSentWithItsHead(t *testing.T) {
 	}
 	a, _ := proto.MarshalRaw(e.Head)
 	b, _ := proto.MarshalRaw(got.Head)
-	if got.Head == nil || !bytes.Equal(a, b) || got.State != PermissionDenied || got.Question != e.Question {
+	if got.Head == nil || !bytes.Equal(a, b) || got.State != PermissionDenied || got.Question != e.Question || got.Why != wireText(e.Why) {
 		t.Fatalf("sent %s", entryJSON(e))
 	}
 	if fed, ok := k.source(pieceKey(e.Seq, PartHead)); !ok || string(fed) != got.Head.Text+"\n" {
@@ -618,5 +619,126 @@ func TestARequestsPiecesReachTheCheckOnlyWhileItsEntryIsKept(t *testing.T) {
 				t.Fatalf("handed on at %d, let go at %d", fed, gone)
 			}
 		})
+	}
+}
+
+// A session that is removed hands the copied-output check nothing after:
+// a request held after its entry is published and before its pieces are
+// handed on (beforePieces) across the session's removal (StopPieces) hands
+// on no piece once it goes on, and an entry let go after it hands on no
+// key.
+func TestARemovedSessionHandsTheCheckNothing(t *testing.T) {
+	var k feedLog
+	s, f, _ := permissionSession(t, k.options(Options{}))
+	arrived, release := make(chan struct{}), make(chan struct{})
+	var held, released sync.Once
+	hold := func(event string) {
+		if event == "permission" {
+			held.Do(func() { close(arrived); <-release })
+		}
+	}
+	s.beforePieces.Store(&hold)
+	let := func() { released.Do(func() { close(release) }) }
+	t.Cleanup(let)
+	input := `{"command":"ls","description":"two\tparts"}`
+	announce(f, "c-1", "Bash", input)
+	a := ask(s, "c-1", "Bash", input)
+	select {
+	case <-arrived:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the request never reached the hand-over of its pieces")
+	}
+	e := openRequest(t, s, "c-1")
+	s.StopPieces()
+	k.mu.Lock()
+	before := len(k.ops)
+	k.mu.Unlock()
+	let()
+	f.ToolEnded("c-1", ToolResult{Status: ToolOK})
+	if v := a.returned(t); v.Allow {
+		t.Fatalf("told %+v", v)
+	}
+	for i := range MaxTranscriptEntries {
+		f.Text("x-"+strconv.Itoa(i), "x", true)
+	}
+	s.mu.Lock()
+	kept := s.transcript.find(e.Seq) != nil
+	s.mu.Unlock()
+	if kept {
+		t.Fatal("the entry is still kept")
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if after := k.ops[before:]; len(after) != 0 {
+		t.Fatalf("handed on after the removal: %d, the last %v", len(after), after[max(len(after)-4, 0):])
+	}
+}
+
+// A hand-over of pieces holds every other: a request held inside it, once
+// it has looked at what the transcript keeps (inPieces), keeps a second
+// send (the call's result, then the texts that let its entry go) from
+// letting the entry's key go until it has handed its pieces on; the
+// order the check is told is the feed, then the key let go, and nothing
+// of the entry is held after.
+func TestAHandOverOfPiecesHoldsEveryOther(t *testing.T) {
+	var k feedLog
+	s, f, _ := permissionSession(t, k.options(Options{}))
+	arrived, release := make(chan struct{}), make(chan struct{})
+	waiting := make(chan struct{})
+	var held, released, waited sync.Once
+	hold := func(event string) {
+		if event == "permission" {
+			held.Do(func() { close(arrived); <-release })
+		}
+	}
+	wait := func() { waited.Do(func() { close(waiting) }) }
+	s.inPieces.Store(&hold)
+	s.piecesWait.Store(&wait)
+	let := func() { released.Do(func() { close(release) }) }
+	t.Cleanup(let)
+	input := `{"command":"ls","description":"two\tparts"}`
+	announce(f, "c-1", "Bash", input)
+	a := ask(s, "c-1", "Bash", input)
+	select {
+	case <-arrived:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the request never reached the hand-over of its pieces")
+	}
+	e := openRequest(t, s, "c-1")
+	seq := strconv.FormatUint(e.Seq, 10)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.ToolEnded("c-1", ToolResult{Status: ToolOK})
+		for i := range MaxTranscriptEntries {
+			f.Text("x-"+strconv.Itoa(i), "x", true)
+		}
+	}()
+	// The second send waits for the hand-over held, or, were nothing to
+	// hold it, has let the entry go and ended.
+	select {
+	case <-waiting:
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the second send neither waited nor ended")
+	}
+	if got := k.at("dropped " + seq); got >= 0 {
+		t.Fatalf("the entry's key was let go while its pieces were held, at %d", got)
+	}
+	let()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the second send never ended")
+	}
+	if v := a.returned(t); v.Allow {
+		t.Fatalf("told %+v", v)
+	}
+	fed, gone := k.at("fed "+pieceKey(e.Seq, PartHead)), k.at("dropped "+seq)
+	if fed < 0 || gone < 0 || fed > gone {
+		t.Fatalf("handed on at %d, let go at %d", fed, gone)
+	}
+	if got := k.under(e.Seq); len(got) != 0 {
+		t.Fatalf("the check holds %v of an entry let go", got)
 	}
 }

@@ -77,19 +77,24 @@ func wireEntry(e TranscriptEntry) TranscriptEntry {
 
 // entryJSON is e as a TRANSCRIPT frame carries it: cleaned (wireEntry) and
 // encoded without HTML escaping, and, until its entry message fits
-// proto.MaxTranscriptEntry: a permission request's head let go first,
-// whole, where the entry names its card (cardSha256: the page reads the
-// head from the card's header then), and kept where it names none; its
-// words cut, in their order; a tool server's message let go, whole (the
-// page draws it from the card); and only then the entry's place alone,
-// which a permission entry does not reach
+// proto.MaxTranscriptEntry: a permission request's tool server message let
+// go first, whole (no page draws it from the entry: the card holds it); its
+// head let go next, whole, where the entry names its card (cardSha256: the
+// page reads the head from the card's header then), and kept where it
+// names none; its words cut, in their order; and only then the entry's
+// place alone, which a permission entry does not reach
 // (TestAPermissionEntryKeepsWhatItsPageAnswersBy,
-// TestAnEntryWithNoCardKeepsItsHead). An entry at the session's bounds
-// needs no cut (TestTheLargestEntryIsTheFixture).
+// TestAnEntryWithNoCardKeepsItsHead,
+// TestARefusalWithNoCardIsSentWithItsHead). An entry at the session's
+// bounds needs no cut (TestTheLargestEntryIsTheFixture).
 func entryJSON(e TranscriptEntry) []byte {
 	e = wireEntry(e)
 	room := proto.MaxTranscriptEntry - entryEnvelope
 	b, err := proto.MarshalRaw(e)
+	if err == nil && len(b) > room && e.Kind == EntryPermission && e.Message != "" {
+		e.Message = ""
+		b, err = proto.MarshalRaw(e)
+	}
 	if err == nil && len(b) > room && e.Head != nil && e.CardSha256 != "" {
 		e.Head = nil
 		b, err = proto.MarshalRaw(e)

@@ -1478,10 +1478,19 @@ func (s *Local) sendApplied(out applied) {
 // let go in one hold of mu), and one handed on is let go after it, by the
 // hand-over that takes its key. A piece whose entry or part went before
 // its hand-over is not handed on. OnCaptured, which names no key, has
-// every byte captured.
+// every byte captured. Once the session is removed (StopPieces), nothing
+// is handed on.
 func (s *Local) handPieces(out *applied) {
-	s.piecesMu.Lock()
+	if !s.piecesMu.TryLock() {
+		if hook := s.piecesWait.Load(); hook != nil {
+			(*hook)()
+		}
+		s.piecesMu.Lock()
+	}
 	defer s.piecesMu.Unlock()
+	if s.piecesStopped {
+		return
+	}
 	var dropped []string
 	var kept []bool
 	pieces := s.opts.OnTranscriptPiece != nil && len(out.captured) > 0
@@ -1500,6 +1509,9 @@ func (s *Local) handPieces(out *applied) {
 			}
 		}
 		s.mu.Unlock()
+	}
+	if hook := s.inPieces.Load(); hook != nil && out.event != "" {
+		(*hook)(out.event)
 	}
 	for i, c := range out.captured {
 		if len(c.b) == 0 {

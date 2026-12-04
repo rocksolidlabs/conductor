@@ -696,10 +696,19 @@ type Local struct {
 	// (Options.OnCaptured, OnTranscriptPiece, OnTranscriptDropped) never
 	// calls back into the session.
 	piecesMu sync.Mutex
+	// piecesStopped is set once the session is removed (StopPieces): no
+	// piece and no key let go is handed on after it. Under piecesMu.
+	piecesStopped bool
 	// beforePieces, a test's hook, runs with an event's name once the
 	// protocol way has applied it and let go of mu, before its pieces are
 	// handed on.
 	beforePieces atomic.Pointer[func(event string)]
+	// inPieces, a test's hook, runs with an event's name inside piecesMu,
+	// once the hand-over has looked at what the transcript keeps and before
+	// it hands anything on; piecesWait, a test's hook, runs when a
+	// hand-over finds piecesMu held, before it waits for it.
+	inPieces   atomic.Pointer[func(event string)]
+	piecesWait atomic.Pointer[func()]
 	// afterApply, a test's hook, runs with an event's name once the
 	// protocol way has applied it, before anything of it goes to a viewer.
 	afterApply atomic.Pointer[func(event string)]
@@ -7065,6 +7074,16 @@ func (s *Local) closeLink(linkID string, revoked bool) {
 	}
 	s.mu.Unlock()
 	waitClosed(hit)
+}
+
+// StopPieces is the session's removal as the copied-output check sees it:
+// once it returns, no transcript piece and no key let go is handed on
+// (handPieces), and a hand-over under way has ended, so that the check's
+// own forgetting of the session's pieces after it is the last word.
+func (s *Local) StopPieces() {
+	s.piecesMu.Lock()
+	s.piecesStopped = true
+	s.piecesMu.Unlock()
 }
 
 // Retire is the session leaving the server's registry, which only an ended

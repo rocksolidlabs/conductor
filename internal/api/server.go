@@ -1058,6 +1058,11 @@ func New(cfg *config.Config, cat catalog.Catalog, log *slog.Logger, web http.Han
 			// What the status said of it goes with it.
 			s.outputs.termClear("term:" + id)
 		}
+		// The session hands the check no piece from now on, and none it
+		// was handing on is left to come after the forgetting.
+		if l, ok := d.(*session.Local); ok {
+			l.StopPieces()
+		}
 		s.forgetTranscript(id)
 		s.forgetChatLaunch(id)
 		s.forgetSideShell(id)
