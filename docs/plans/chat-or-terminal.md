@@ -3387,8 +3387,7 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   the index's copies of their texts at most as much again, and one maker's run
   about 10 MB while it works. A copy that holds a run of 64 bytes of a kept
   source, as the index folds them, or two whole lines of 16 bytes of one, is
-  judged output; a shorter copy, or one whose lines are clipped, is promised
-  nothing.
+  judged output.
 - **The note shown once** (the first press of Chat in a browser, kept in
   its storage) is a toast: the vendor's-terms sentence as its title, with
   the agent's site as its action where the catalog gives an `https`

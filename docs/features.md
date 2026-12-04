@@ -1464,8 +1464,7 @@ decision, a ticket or a layout leaves the machine.
   tool as announced and its folder as received (to 1 MiB); a tool step keeps its
   summary as its row draws it too. A copy off a card that holds a run of 64
   bytes of it, as the index folds them, or two whole lines of 16 bytes, is
-  output; a shorter copy, or one whose lines are clipped, is promised nothing. A
-  request whose card or strings would pass their bound is not shown, refused as
+  output. A request whose card or strings would pass their bound is not shown, refused as
   too large to show. A chat's requests keep at most 32 MiB so, each counted by
   its card (as the chat holds it), its head and its strings, held at the door:
   32 files' code, 63 long commands or 26 diffs fit, each at the 256 KiB an

@@ -55,8 +55,11 @@ type Point =
   | { card: number; mark: number; end?: boolean }
   /** Inside the open card's dot, before its head. */
   | { card: number; dot: true }
-  /** `at` characters into the nearest text before the card that has any (`before`), or into its Allow once button's label. */
-  | { card: number; outside: 'before' | 'allow'; at: number }
+  /**
+   * `at` characters into the nearest text before the card that has any (`before`), the nearest after the card's whole section
+   * (`after`), or into its Allow once button's label.
+   */
+  | { card: number; outside: 'before' | 'after' | 'allow'; at: number }
 
 /** The page's helpers for the points (window.__cc), put on the page before it loads. */
 function helpers() {
@@ -116,6 +119,12 @@ function helpers() {
       return [m, p.end ? m.childNodes.length : 0]
     }
     if ('dot' in p) return [stretch(p).querySelector('span.rounded-full')!, 0]
+    if (p.outside === 'after') {
+      let last: Node = cards()[p.card]!
+      while (last.lastChild) last = last.lastChild
+      const t = textNear(last, false)
+      return [t, Math.min(p.at as number, t.data.length)]
+    }
     if (p.outside === 'before') {
       const t = textNear(cards()[p.card]!, true)
       return [t, Math.min(p.at as number, t.data.length)]
@@ -129,11 +138,15 @@ function helpers() {
     r.setEnd(...point(b))
     return r
   }
-  /** The engine's innerText of a part outside every card, its clone attached off screen: the copy's own rule for that part. */
+  /**
+   * The engine's innerText of a part outside every card, its clone attached off screen, any card in it taken out: the copy's own
+   * rule for that part.
+   */
   const innerOf = (r: Range) => {
     const box = document.createElement('div')
     box.style.cssText = 'position:fixed;left:-100000px;top:0;width:1000px'
     box.append(r.cloneContents())
+    for (const s of Array.from(box.querySelectorAll('[data-card-text]'))) s.remove()
     document.body.append(box)
     const t = box.innerText
     box.remove()
@@ -204,7 +217,7 @@ async function chatPage(browser: Parameters<typeof dayPage>[0], name: string) {
   const view = await openSession(page, s.id)
   await firstTurn(page, own.api, s.id)
   await toChat(own.api, s.id, view)
-  return { page, wire }
+  return { page, wire, id: s.id }
 }
 
 /** The newest permission entry the session sent the page, once it has come. */
@@ -377,6 +390,173 @@ test("a drag of a selection over a card does not begin; a link's drag beside a c
     await page.context().close()
   }
 })
+
+/** What the page's copy, cut and drag came to, after the page's own listener on the document: whether it was cancelled. */
+async function recordEvents(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __events: Array<{ type: string; prevented: boolean }> }
+    w.__events = []
+    for (const type of ['copy', 'cut', 'dragstart']) window.addEventListener(type, (e) => w.__events.push({ type, prevented: e.defaultPrevented }))
+  })
+}
+const lastEvent = (page: Page, type: string) =>
+  page.evaluate((t) => (window as unknown as { __events: Array<{ type: string; prevented: boolean }> }).__events.filter((e) => e.type === t).at(-1) ?? null, type)
+const eventCount = (page: Page, type: string) =>
+  page.evaluate((t) => (window as unknown as { __events: Array<{ type: string }> }).__events.filter((e) => e.type === t).length, type)
+
+/** A drag begun on the selected text at (x, y): its dragstart, once it has come. */
+async function dragFrom(page: Page, at: { x: number; y: number }): Promise<{ type: string; prevented: boolean } | null> {
+  const before = await eventCount(page, 'dragstart')
+  await page.mouse.move(at.x, at.y)
+  await page.mouse.down()
+  await page.mouse.move(at.x + 200, at.y + 120, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(() => eventCount(page, 'dragstart'), { timeout: STEP_MS }).toBe(before + 1)
+  return lastEvent(page, 'dragstart')
+}
+
+/** The selection's text as the engine reads it, and the middle of its first line's first characters on screen. */
+const selectionNow = (page: Page) =>
+  page.evaluate(() => {
+    const sel = document.getSelection()!
+    const r = document.createRange()
+    r.setStart(sel.anchorNode!, sel.anchorOffset)
+    r.setEnd(sel.anchorNode!, Math.min(sel.anchorOffset + 2, (sel.anchorNode as Text).data.length))
+    const box = r.getBoundingClientRect()
+    return { text: sel.toString(), x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  })
+
+/**
+ * On the Yard: the selection made from the drawn text before the tile's chat of session sid to the drawn text after it, nothing focused, and,
+ * with drag, a drag's start put to its first text; whether it meets the tile's card, and whether the drag begins.
+ */
+function enclosingTheTile([sid, drag]: readonly [string, boolean]): { meets: boolean; begins: boolean } {
+  const chat = document.querySelector(`[data-session-tile][data-session-id="${sid}"] [data-chat-tile]`)!
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  const near = (from: Node, back: boolean) => {
+    walk.currentNode = from
+    for (let n = back ? walk.previousNode() : walk.nextNode(); n; n = back ? walk.previousNode() : walk.nextNode()) {
+      // Text a person sees: not a style's or a script's, drawn.
+      const el = n.parentElement
+      if ((n as Text).data.trim() && el && !el.closest('style, script') && el.checkVisibility()) return n as Text
+    }
+    throw new Error('no text there')
+  }
+  let last: Node = chat
+  while (last.lastChild) last = last.lastChild
+  const a = near(chat, true)
+  const b = near(last, false)
+  ;(document.activeElement as HTMLElement | null)?.blur()
+  const r = document.createRange()
+  r.setStart(a, 0)
+  r.setEnd(b, b.data.length)
+  const sel = document.getSelection()!
+  sel.removeAllRanges()
+  sel.addRange(r)
+  const meets = r.intersectsNode(chat.querySelector('[data-card-text]')!)
+  if (!drag) return { meets, begins: true }
+  // A drag's start put to the first element of selected text that the selection holds as the engine reads it (text a person cannot
+  // select, the tile's header, is not), outside the tile's chat, in the same task, so that no redraw of the Yard moves it between.
+  walk.currentNode = a
+  for (let n: Node | null = a; n && r.intersectsNode(n); n = walk.nextNode()) {
+    const el = n.parentElement
+    if (el && !el.closest('[inert]') && sel.containsNode(el, true)) return { meets, begins: el.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true })) }
+  }
+  throw new Error('no selected text to drag')
+}
+
+test("a card no one can select, in a tile's preview or a hidden pane, is no card for the copy or the drag; a copy where no card is and the box's cut and paste are the engine's", async ({ browser }) => {
+  const { page, wire, id } = await chatPage(browser, 'e2e card unseen')
+  const yard = await dayPage(browser, { server: own.started, width: 2000, height: 810, path: '/yard' })
+  try {
+    await yard.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(own.started.baseURL).origin })
+    const first = await openCard(page, wire, 'ask short')
+    budget(20 * STEP_MS + 4 * LONG_MS)
+
+    // The Yard's tile of the chat previews its card behind `inert`: a selection from the text before the tile's chat to the text
+    // after it encloses the card, and the copy is the engine's, nothing of the card in it; a drag of it begins.
+    const tile = yard.locator(`[data-session-tile][data-session-id="${id}"] [data-chat-tile]`)
+    await expect(tile.locator('[data-card-text] [data-card-leaf]').first()).toBeAttached({ timeout: LONG_MS })
+    await expect(tile).toHaveAttribute('inert', /.*/)
+    await recordEvents(yard)
+    const tileCard = (await drawnCard(tile.locator('[data-permission-question]').first())).leaves.filter((l) => l.length >= 8)
+    expect(tileCard.length).toBeGreaterThan(0)
+    expect(await yard.evaluate(enclosingTheTile, [id, false] as const)).toEqual({ meets: true, begins: true })
+    const inTile = await selectionNow(yard)
+    await yard.evaluate((t) => navigator.clipboard.writeText(t), BEFORE)
+    await yard.keyboard.press('ControlOrMeta+C')
+    const yardCopy = await yard.evaluate(() => navigator.clipboard.readText())
+    expect(await lastEvent(yard, 'copy')).toEqual({ type: 'copy', prevented: false })
+    expect(yardCopy).toBe(inTile.text)
+    for (const leaf of tileCard) expect(yardCopy).not.toContain(leaf)
+    // The tile's text before its chat cannot be selected, so no mouse's press there begins a drag: the drag's start is put to the
+    // selected text.
+    expect(await yard.evaluate(enclosingTheTile, [id, true] as const)).toEqual({ meets: true, begins: true })
+    expect(await lastEvent(yard, 'dragstart')).toEqual({ type: 'dragstart', prevented: false })
+
+    // A pane kept hidden: the first card, answered, its section not drawn. A selection that encloses it alone copies as the engine
+    // does, nothing of the card in it, and its drag begins; one that runs on into the next card writes that card's part, the
+    // engine's text before it, and nothing of the hidden card.
+    await deny(page, first.q)
+    const second = await openCard(page, wire, 'ask short')
+    await recordEvents(page)
+    await page.evaluate(() => {
+      ;(document.querySelectorAll('[data-chat-view] [data-permission-question]')[0] as HTMLElement).style.display = 'none'
+    })
+    expect(await cc(page, 'select', { card: 0, outside: 'before', at: 0 }, { card: 0, outside: 'after', at: 3 })).toBeGreaterThan(0)
+    const hidden = await selectionNow(page)
+    expect(await copied(page, { card: 0, outside: 'before', at: 0 }, { card: 0, outside: 'after', at: 3 })).toBe(hidden.text)
+    expect(await lastEvent(page, 'copy')).toEqual({ type: 'copy', prevented: false })
+    expect(hidden.text).not.toContain('Run a command?')
+    expect(await dragFrom(page, hidden)).toEqual({ type: 'dragstart', prevented: false })
+    const L = second.leaves
+    const before = await cc(page, 'outside', { card: 0, outside: 'before', at: 0 }, { card: 1, stretch: 'start' }, true)
+    expect(before).not.toContain('Run a command?')
+    expect(await copied(page, { card: 0, outside: 'before', at: 0 }, { card: 1, leaf: 1, at: 2 })).toBe(
+      [before, L.join('\n').slice(0, pos(L, 1, 2))].filter((p) => p !== '').join('\n'),
+    )
+    expect(await lastEvent(page, 'copy')).toEqual({ type: 'copy', prevented: true })
+    await page.evaluate(() => {
+      ;(document.querySelectorAll('[data-chat-view] [data-permission-question]')[0] as HTMLElement).style.display = ''
+    })
+
+    // Where no card is, the copy is the engine's: part of the agent's words, exactly.
+    const words = await page.evaluate(() => {
+      const el = Array.from(document.querySelectorAll('[data-chat-view] [data-chat-words]')).at(-1)!
+      const t = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode() as Text
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      const r = document.createRange()
+      r.setStart(t, 0)
+      r.setEnd(t, Math.min(10, t.data.length))
+      document.getSelection()!.removeAllRanges()
+      document.getSelection()!.addRange(r)
+      return r.toString()
+    })
+    expect(words.length).toBeGreaterThan(3)
+    await page.evaluate((t) => navigator.clipboard.writeText(t), BEFORE)
+    await page.keyboard.press('ControlOrMeta+C')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(words)
+    expect(await lastEvent(page, 'copy')).toEqual({ type: 'copy', prevented: false })
+
+    // The box's own cut and paste, with a card on the page.
+    const box = page.locator('[data-chat-box] textarea').first()
+    await box.fill('a line cut and pasted back')
+    await box.focus()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.press('ControlOrMeta+X')
+    await expect(box).toHaveValue('')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('a line cut and pasted back')
+    expect(await lastEvent(page, 'cut')).toEqual({ type: 'cut', prevented: false })
+    await page.keyboard.press('ControlOrMeta+V')
+    await expect(box).toHaveValue('a line cut and pasted back')
+    await box.fill('')
+    await deny(page, second.q)
+  } finally {
+    await yard.context().close()
+    await page.context().close()
+  }
+})
+
 
 /** The repository's root, where the Go test runs. */
 const root = fileURLToPath(new URL('../..', import.meta.url))

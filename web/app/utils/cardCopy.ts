@@ -1,5 +1,5 @@
-// A copy or a cut of a selection that meets a permission card's stretch (`[data-card-text]`, PermissionQuestion.vue), and a drag of
-// one: the page writes the card's text as the session made it, from its own markup (utils/cardNodes.ts), never the engine's reading
+// A copy or a cut of a selection that meets a permission card's stretch (`[data-card-text]`, PermissionQuestion.vue) a person can
+// select (in no inert subtree, a leaf of it drawn), and a drag of one: the page writes the card's text as the session made it, from its own markup (utils/cardNodes.ts), never the engine's reading
 // of it. A selection of one range writes, in document order, the text of each stretch it meets (the range clipped to the stretch, a
 // boundary that splits a surrogate pair moved outward, cloned and serialized by cloneText) and the text outside every stretch (the
 // engine's innerText of that part cloned and attached off screen), joined by one line feed; `text/plain` alone. A selection of more
@@ -100,6 +100,8 @@ function outsideText(r: Range): string {
   box.setAttribute('aria-hidden', 'true')
   box.style.cssText = 'position:fixed;left:-100000px;top:0;width:1000px;pointer-events:none'
   box.append(r.cloneContents())
+  // A card no one can select there (a tile's preview, a hidden pane) gives nothing of its text.
+  for (const s of Array.from(box.querySelectorAll('[data-card-text]'))) s.remove()
   doc.body.append(box)
   try {
     return box.innerText
@@ -133,8 +135,17 @@ export function rangeText(range: Range, met: readonly Element[]): string {
   return parts.filter((p) => p !== '').join('\n')
 }
 
-/** The card stretches of doc, in document order. */
-const stretchesOf = (doc: Document) => Array.from(doc.querySelectorAll('[data-card-text]'))
+/**
+ * Whether a person can select the stretch s: it lies in no inert subtree (a tile's preview), and a leaf of it is drawn and visible
+ * (the stretch itself draws no box of its own). A stretch that is not is no card for the copy or the drag.
+ */
+function selectable(s: Element): boolean {
+  if (s.closest('[inert]')) return false
+  return Array.from(s.querySelectorAll<HTMLElement>('[data-card-leaf]')).some((l) => (l.checkVisibility ? l.checkVisibility({ visibilityProperty: true }) : l.getClientRects().length > 0))
+}
+
+/** The card stretches of doc a person can select, in document order. */
+const stretchesOf = (doc: Document) => Array.from(doc.querySelectorAll('[data-card-text]')).filter(selectable)
 
 function onCopy(ev: ClipboardEvent) {
   const sel = document.getSelection()
