@@ -6,6 +6,7 @@ import { answerOf, atChatEnd, chatBlocks, limitReads, OWN_ANSWER_LINE, permissio
 import { MAX_TRANSCRIPT_IN_FLIGHT } from '~/utils/protocol'
 import { plainWords } from '~/utils/permissionInput'
 import { readCard } from '~/utils/cardTree'
+import { holdCardCopy } from '~/utils/cardCopy'
 import { fromFolder } from '~/utils/chatBoxMenu'
 
 /**
@@ -249,6 +250,10 @@ onMounted(() => {
   sized.observe(scroller.value)
 })
 onBeforeUnmount(() => sized?.disconnect())
+// A copy, a cut or a drag of a selection that meets a permission card writes the card's text as the session made it (utils/cardCopy.ts).
+let letCopyGo: (() => void) | undefined
+onMounted(() => (letCopyGo = holdCardCopy()))
+onBeforeUnmount(() => letCopyGo?.())
 
 /**
  * The box takes the cursor as the chat is drawn and once a question is answered, when nothing else holds it (UX3 R4), unless choices
