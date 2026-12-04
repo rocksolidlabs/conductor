@@ -32,11 +32,13 @@ const (
 	TranscriptPartT  = "part"
 )
 
-// The parts of an entry a transcript_get may read.
+// The parts of an entry a transcript_get may read: a permission request's
+// card (its header line and its text, as the session made it) among them.
 const (
 	TranscriptPartInput  = "input"
 	TranscriptPartOutput = "output"
 	TranscriptPartDiff   = "diff"
+	TranscriptPartCard   = "card"
 )
 
 // The chat's error codes (ErrorMsg.Code).
@@ -100,7 +102,7 @@ type TranscriptGet struct {
 }
 
 // TranscriptPartRef names a part to read: its entry, its name (input,
-// output, diff) and the offset to read from.
+// output, diff, card) and the offset to read from.
 type TranscriptPartRef struct {
 	Seq    uint64 `json:"seq"`
 	Name   string `json:"name"`
@@ -116,7 +118,7 @@ func (m TranscriptGet) Valid() bool {
 	}
 	if p := m.Part; p != nil {
 		switch p.Name {
-		case TranscriptPartInput, TranscriptPartOutput, TranscriptPartDiff:
+		case TranscriptPartInput, TranscriptPartOutput, TranscriptPartDiff, TranscriptPartCard:
 		default:
 			return false
 		}

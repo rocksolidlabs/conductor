@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -119,7 +120,11 @@ const TranscriptGoneWords = "That part of the chat is no longer kept."
 var ErrTranscriptGone error = &wayWords{TranscriptGoneWords}
 
 // ErrNoSuchPart answers a read of a part by a name outside the closed set.
-var ErrNoSuchPart = errors.New("session: a part is named input, output or diff")
+var ErrNoSuchPart = errors.New("session: a part is named input, output, diff or card")
+
+// errCardInstalled refuses a second card for an entry: a card is installed
+// once, before its entry is published, and never replaced.
+var errCardInstalled = errors.New("session: an entry's card is installed once")
 
 // TranscriptEntry is one entry of a protocol session's transcript.
 type TranscriptEntry struct {
@@ -167,11 +172,17 @@ type TranscriptEntry struct {
 	Summary     string `json:"summary,omitempty"`
 	InputBytes  int    `json:"inputBytes,omitempty"`
 	InputSha256 string `json:"inputSha256,omitempty"`
-	Status      string `json:"status,omitempty"`
-	Exit        *int   `json:"exit,omitempty"`
-	DurationMs  *int64 `json:"durationMs,omitempty"`
-	Measured    string `json:"measured,omitempty"`
-	OutputBytes int    `json:"outputBytes,omitempty"`
+	// A permission request's head as the session made it (makeHead: the
+	// question's words, the tool or the tool server that asks, the one
+	// line), at most MaxCardHead encoded, and CardSha256 the SHA-256 of its
+	// card part's bytes whole (PartCard), for a request that was taken.
+	Head        *CardHead `json:"head,omitempty"`
+	CardSha256  string    `json:"cardSha256,omitempty"`
+	Status      string    `json:"status,omitempty"`
+	Exit        *int      `json:"exit,omitempty"`
+	DurationMs  *int64    `json:"durationMs,omitempty"`
+	Measured    string    `json:"measured,omitempty"`
+	OutputBytes int       `json:"outputBytes,omitempty"`
 
 	// A file: its path relative to the session's folder (none, with
 	// Outside, for one outside it), the op and the lines added and removed.
@@ -224,13 +235,18 @@ type TurnUsage struct {
 }
 
 // ringEntry is an entry as the ring keeps it: its encoded size, the bytes
-// it keeps as drawn for the copied-output check (shown, under PartShown:
-// keepShown), and whether it is held (an open request's).
+// it counts at the door for the copied-output check (shown: a request's
+// card part, head's text and strings, a step's summary as drawn under
+// PartShown: keepShown), whether it is held
+// (an open request's), and a permission request's card part (installed
+// once, before the entry is published: installCard), which goes with the
+// entry alone, outside the parts' bound.
 type ringEntry struct {
 	e      TranscriptEntry
 	size   int
 	shown  int
 	pinned bool
+	card   []byte
 }
 
 // partKey names a part: its entry and its name.
@@ -265,8 +281,8 @@ type transcriptRing struct {
 	parts     map[partKey]*ringPart
 	partOrder []partKey
 	partBytes int
-	// shownBytes is what every entry keeps as drawn, together
-	// (MaxShownKept): a request's text is taken only within its room
+	// shownBytes is what every entry counts at the door, together
+	// (MaxShownKept): a request's texts are taken only within its room
 	// (shownRoom), and the count goes down only as an entry goes.
 	shownBytes int
 	// dropped is the keys of what the bounds let go since the last
@@ -314,6 +330,22 @@ func (r *transcriptRing) find(seq uint64) *ringEntry {
 		return r.entries[i]
 	}
 	return nil
+}
+
+// keeps says the ring keeps what the piece key ("<seq>/<part>",
+// pieceKey's) belongs to: its entry and, for a part the ring keeps apart
+// (input, output, diff), that part.
+func (r *transcriptRing) keeps(key string) bool {
+	n, part, _ := strings.Cut(key, "/")
+	seq, err := strconv.ParseUint(n, 10, 64)
+	if err != nil || r.find(seq) == nil {
+		return false
+	}
+	switch part {
+	case PartInput, PartOutput, PartDiff:
+		return r.parts[partKey{seq, part}] != nil
+	}
+	return true
 }
 
 // revise changes the entry of seq with change, a new mark and the next
@@ -375,8 +407,8 @@ func (r *transcriptRing) dropEntry(i int) {
 	}
 }
 
-// keepShown counts n bytes the entry seq keeps as drawn (its pieces under
-// PartShown, as the copied-output index is handed them) toward what the
+// keepShown counts n bytes the entry seq keeps (a request's texts as
+// cardTexts.size counts them, a step's summary as drawn) toward what the
 // session keeps so (shownBytes). The count leaves with the entry
 // (dropEntry), when the ring's own bounds let it go, and at no other
 // moment; nothing is dropped for it: a request's text is held to the
@@ -391,7 +423,7 @@ func (r *transcriptRing) keepShown(seq uint64, n int) {
 }
 
 // shownRoom says the session's budget, budget bytes (MaxShownKept), has
-// room for n bytes more kept as drawn: none are needed, or what the ring
+// room for n bytes more kept: none are needed, or what the ring
 // counts and n together are within it.
 func (r *transcriptRing) shownRoom(n, budget int) bool {
 	return n == 0 || r.shownBytes+n <= budget
@@ -466,12 +498,42 @@ func (r *transcriptRing) after(seq uint64, limit int) ([]TranscriptEntry, error)
 	return out, nil
 }
 
+// installCard installs b as the card part of the entry seq, once:
+// errCardInstalled for a second, ErrTranscriptGone where the ring no longer
+// keeps the entry.
+func (r *transcriptRing) installCard(seq uint64, b []byte) error {
+	re := r.find(seq)
+	switch {
+	case re == nil:
+		return ErrTranscriptGone
+	case re.card != nil:
+		return errCardInstalled
+	}
+	re.card = bytes.Clone(b)
+	return nil
+}
+
 // part is a piece of the part name of seq from offset, at most
 // MaxTranscriptPiece bytes, with the part's whole size and whether it was
-// kept cut; ErrTranscriptGone when the ring no longer keeps it.
+// kept cut; ErrTranscriptGone when the ring no longer keeps it, and for a
+// permission entry's input, which is read from its card. A card is never
+// kept cut.
 func (r *transcriptRing) part(seq uint64, name string, offset int) (data []byte, total int, cut bool, err error) {
 	switch name {
 	case PartInput, PartOutput, PartDiff:
+		// A permission request's input is drawn from its card: the part is
+		// kept (its bytes were the card's source) and read by no page.
+		if re := r.find(seq); name == PartInput && re != nil && re.e.Kind == EntryPermission {
+			return nil, 0, false, ErrTranscriptGone
+		}
+	case PartCard:
+		re := r.find(seq)
+		if re == nil || re.card == nil {
+			return nil, 0, false, ErrTranscriptGone
+		}
+		offset = min(max(offset, 0), len(re.card))
+		end := min(offset+MaxTranscriptPiece, len(re.card))
+		return bytes.Clone(re.card[offset:end]), len(re.card), false, nil
 	default:
 		return nil, 0, false, ErrNoSuchPart
 	}
@@ -515,10 +577,11 @@ func (s *Local) Transcript(after uint64, limit int) ([]TranscriptEntry, error) {
 }
 
 // TranscriptPart returns a piece of the part name (PartInput, PartOutput,
-// PartDiff) of the entry seq from offset, at most MaxTranscriptPiece
+// PartDiff, PartCard) of the entry seq from offset, at most MaxTranscriptPiece
 // bytes, with the part's whole size as the agent sent it and whether it
-// was kept cut: ErrTranscriptGone once the transcript no longer keeps it,
-// ErrNotProtocol on a session that runs in its terminal.
+// was kept cut: ErrTranscriptGone once the transcript no longer keeps it
+// and for a permission entry's input, ErrNotProtocol on a session that
+// runs in its terminal.
 func (s *Local) TranscriptPart(seq uint64, name string, offset int) (data []byte, total int, cut bool, err error) {
 	if s.way.Load() == nil {
 		return nil, 0, false, ErrNotProtocol

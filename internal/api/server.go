@@ -159,8 +159,8 @@ type Server struct {
 	}
 	// settleDue is set when the ledger's check writes a part pending, and
 	// settleWake wakes the decisions' settle loop once that write's commit
-	// is told (pokeSettle); settleTick, when a test sets it, is the loop's
-	// tick in place of settleEvery.
+	// is told (pokeSettle); settleTick, when a test sets it, is that loop's
+	// tick and Dispatch's in place of settleEvery.
 	settleDue  atomic.Bool
 	settleWake chan struct{}
 	// rowsDue is set when Dispatch's check writes a row pending, and
@@ -1057,6 +1057,11 @@ func New(cfg *config.Config, cat catalog.Catalog, log *slog.Logger, web http.Han
 			s.outputs.prune("term:" + id)
 			// What the status said of it goes with it.
 			s.outputs.termClear("term:" + id)
+		}
+		// The session hands the check no piece from now on, and none it
+		// was handing on is left to come after the forgetting.
+		if l, ok := d.(*session.Local); ok {
+			l.StopPieces()
 		}
 		s.forgetTranscript(id)
 		s.forgetChatLaunch(id)

@@ -45,8 +45,9 @@ type options struct {
 	// usageReaders stand for the adapters' usage readers in the tests
 	// (capacity.go); nil outside them.
 	usageReaders map[string]*agents.UsageReader
-	// settleTick stands for the decisions' settle loop's tick in the tests
-	// (sync_decision.go); 0 outside them.
+	// settleTick stands for the settle loops' tick in the tests, the
+	// decisions' and Dispatch's (sync_decision.go, output_guard.go); 0
+	// outside them.
 	settleTick time.Duration
 	// settlePass stands for the settle loop's pass, and settleWaits is
 	// told each time the loop goes back to its wait, in the tests

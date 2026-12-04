@@ -2188,6 +2188,9 @@ export const TRANSCRIPT_REPLAY_BYTES = 256 * 1024
 export const MAX_TRANSCRIPT_REQ_ID = 32
 /** A connection's reads whose replies are not yet written to it (proto.MaxTranscriptInFlight): one more is refused `too_many_requests`. */
 export const MAX_TRANSCRIPT_IN_FLIGHT = 4
+/** A permission request's card part whole, in bytes (session.MaxCardBytes); its head as its entry encodes it (session.MaxCardHead). */
+export const MAX_CARD_BYTES = 2 * 1024 * 1024
+export const MAX_CARD_HEAD = 1024
 
 /** The chat's error codes. */
 export const ERR_NOT_TERMINAL = 'not_terminal'
@@ -2252,7 +2255,7 @@ export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; no
 }
 
 export type TranscriptKind = 'prompt' | 'text' | 'tool' | 'file' | 'permission' | 'turn' | 'notice'
-export type TranscriptPartName = 'input' | 'output' | 'diff'
+export type TranscriptPartName = 'input' | 'output' | 'diff' | 'card'
 
 /** One entry of a chat's transcript (session.TranscriptEntry): `seq` its place, `mark` the session's count of changes as of its last. */
 export interface TranscriptEntry {
@@ -2280,6 +2283,12 @@ export interface TranscriptEntry {
   summary?: string
   inputBytes?: number
   inputSha256?: string
+  /**
+   * A permission request's head as the session made it (session.CardHead: the question's words, the tool or the tool server that
+   * asks, the one line), and, for one that was taken, `cardSha256`, the SHA-256 of its card part's bytes (the part `card`).
+   */
+  head?: CardHead
+  cardSha256?: string
   status?: 'running' | 'ok' | 'error' | 'denied' | 'interrupted'
   exit?: number
   durationMs?: number
@@ -2412,7 +2421,7 @@ export function transcriptRequestValid(r: TranscriptRequest): boolean {
   const n = (v: number | undefined) => v === undefined || (Number.isInteger(v) && v >= 0)
   if (!n(r.after) || !n(r.before) || !n(r.limit) || (r.limit ?? 0) > MAX_TRANSCRIPT_PAGE) return false
   if (r.part) {
-    return ['input', 'output', 'diff'].includes(r.part.name) && Number.isInteger(r.part.seq) && r.part.seq > 0 && n(r.part.offset) && r.after === undefined && r.before === undefined && r.limit === undefined
+    return ['input', 'output', 'diff', 'card'].includes(r.part.name) && Number.isInteger(r.part.seq) && r.part.seq > 0 && n(r.part.offset) && r.after === undefined && r.before === undefined && r.limit === undefined
   }
   return true
 }
@@ -2447,12 +2456,25 @@ export function partBytes(data: string): Uint8Array {
 // entry and the session's question (kind `permission`, source `protocol`), answered by the operator alone with `permission_answer`,
 // bound to the request by its call and its input's digest. Every other answer path is refused `permission`.
 
+/**
+ * A permission request's head (session.CardHead): `tree` its leaves in drawn order, each `[kind, [style, bytes]...]`, over `text`, the
+ * leaves' pieces in order with one line feed between two leaves; `hidden` that a piece is a hidden character's mark. A card part
+ * (`card`) is one JSON line `{"v":1,"inputSha256","short","hidden","head","tree"}`, a line feed, then its text, its tree of
+ * containers `[type, ...children]` and leaves.
+ */
+export interface CardHead {
+  tree: unknown[]
+  text: string
+  hidden: boolean
+}
+
 /** The choices of a permission answer: no "always". `allow_session` only for a request whose entry says `offersSession`. */
 export type PermissionChoice = 'allow_once' | 'allow_session' | 'deny'
 
 /**
  * The operator's answer to an open permission request (client -> owner): `question` the entry's question id, `call` and `sha256`
- * the entry's `call` and `inputSha256`, `message` with a deny what the agent is told. Answered `answer_ok` naming `reqId` once the
+ * the entry's `call` and `inputSha256`, `cardSha256` where the page read the card the entry's `cardSha256`, `message` with a deny
+ * what the agent is told. Answered `answer_ok` naming `reqId` once the
  * verdict was delivered, or `error` naming it: `question_answered`, `stale_request`, `not_answerer`, `read_only`, `moving`,
  * `not_protocol`, `bad_frame`.
  */
@@ -2462,6 +2484,8 @@ export interface PermissionAnswer {
   question: string
   call: string
   sha256: string
+  /** The digest of the card's bytes the page drew (the entry's `cardSha256`), where it read the card: 64 lowercase hex digits. */
+  cardSha256?: string
   choice: PermissionChoice
   message?: string
 }
@@ -2487,6 +2511,7 @@ export function permissionAnswerValid(a: Omit<PermissionAnswer, 't' | 'reqId'>):
     typeof a.question === 'string' && n(a.question) >= 1 && n(a.question) <= MAX_PERMISSION_QUESTION &&
     typeof a.call === 'string' && n(a.call) <= MAX_PERMISSION_CALL &&
     typeof a.sha256 === 'string' && a.sha256.length === PERMISSION_SHA256_LEN && /^[0-9a-f]+$/.test(a.sha256) &&
+    (a.cardSha256 === undefined || (typeof a.cardSha256 === 'string' && a.cardSha256.length === PERMISSION_SHA256_LEN && /^[0-9a-f]+$/.test(a.cardSha256))) &&
     (a.choice === 'allow_once' || a.choice === 'allow_session' || a.choice === 'deny') &&
     (a.message === undefined || (typeof a.message === 'string' && n(a.message) <= MAX_PERMISSION_MESSAGE))
   )

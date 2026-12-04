@@ -1111,7 +1111,14 @@ not take stays in its terminal, the switch saying which.
   left at it are marked too. Allow once is offered only once the whole input is
   drawn and its first row and its end have been in view (until then it looks
   like nothing to press, and one line says why), and only when the digest the page
-  computes of what it drew is the request's: the answer carries it. Only the
+  computes of what it drew is the request's: the answer carries it. The
+  card's words are the session's, drawn as it made them: a copy or a cut of
+  a selection over a card pastes its lines exactly as drawn, each on a line
+  of its own (a selection inside one line pastes that part alone); a
+  selection over a card cannot be dragged (copy and paste it instead); an
+  answered card still opens after its input has left the chat's history; and
+  a browser tab left open across an update of the server can only deny a
+  request until it is reloaded. Only the
   operator gets the buttons; anyone else reads "Only the person who runs this
   server can answer." A Codex command's reason (the program gives one with
   every command it asks about, at most 4,096 bytes) is a row of the card
@@ -1451,29 +1458,24 @@ decision, a ticket or a layout leaves the machine.
   server captured (a session's output, the history and screens of its terminal that a
   window opening late is shown, a check's log, a history record) stays on the
   machine, a Dispatch row withheld and a decision's part cut. Terminal output is the
-  bytes Conductor captured, as the owner decided on 2026-11-20. A chat's permission
-  request keeps the text its card draws (its tool, its folder, a
-  tool server's name with the head's words around it, the line read out of its
-  summary before its input is read, a tool server's message, every string of its input at any depth, every
-  number, true, false, null and empty box by the literal drawn on its line, the
-  canonical line of the input and of each box drawn as one line) both as it is
-  and as the card draws it, a tab as `\t`, a no-break space as `\u00A0` and
-  spaces at a line's end as `·` (`internal/session` `shownOf`); a tool step keeps
-  its summary as its row draws it too. A test shows that every line of sixteen
-  bytes or more that the card's own function yields, for some hundreds of
-  generated inputs, is kept; it shows nothing of runs of shorter lines. What a
-  request keeps so is built under 2 MiB, in parts of 256 KiB, each part after a
-  cut beginning where 64 bytes before the cut, as the index folds them, are in
-  it too; a request whose text would
-  pass it is not shown, refused as too large to show. A chat's requests keep
-  at most 32 MiB so, held at the door: a request whose text has no room left
-  in it, taken or refused, keeps nothing and is not drawn, the notice "This
-  chat holds too many large requests to show another; Conductor declined
-  it." in its place, and the agent is told the same words. Nothing is
+  bytes Conductor captured, as the owner decided on 2026-11-20. A chat's
+  permission request keeps the text its card draws as the session made it: its head's text, its card's text whole (to 2 MiB), and every name and
+  string of its input as received that no line of the card holds whole, with its
+  tool as announced and its folder as received (to 1 MiB); a tool step keeps its
+  summary as its row draws it too. A copy off a card that holds a run of 64
+  bytes of it, as the index folds them, or two whole lines of 16 bytes, is
+  output. A request whose card or strings would pass their bound is not shown, refused as
+  too large to show. A chat's requests keep at most 32 MiB so, each counted by
+  its card (as the chat holds it), its head and its strings, held at the door:
+  32 files' code, 63 long commands or 26 diffs fit, each at the 256 KiB an
+  input holds. A request that has
+  no room left in it, taken or refused, keeps nothing and is not drawn, the
+  notice "This chat holds too many large requests to show another; Conductor
+  declined it." in its place, and the agent is told the same words. Nothing is
   dropped for that budget: what an entry keeps goes with the entry when the
-  chat's history lets it go, and the notices move the history on, so room
-  comes back. A tool step's summary as its row draws it is counted and never
-  refused (under 3 MiB in all): 35 MiB at most.
+  chat's history lets it go, and the notices move the history on, so room comes
+  back. A tool step's summary as its row draws it is counted and never refused
+  (under 3 MiB in all): 35 MiB at most.
 - **Decisions handed out and answers handed in.** A decision reaches the store as
   its document, its request kept back while a part of it is pending or quotes
   output. An answer made on another machine is taken only for a decision under the

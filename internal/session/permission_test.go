@@ -617,8 +617,8 @@ func TestPermissionSummaryIsHonest(t *testing.T) {
 	if len(e.Summary) > MaxEntrySummary || !strings.HasSuffix(e.Summary, SummaryCutMark) {
 		t.Fatalf("a long command's summary (%d bytes) %q", len(e.Summary), e.Summary)
 	}
-	if part, total, cut, err := s.TranscriptPart(e.Seq, PartInput, 0); err != nil || total != len(long) || cut || string(part) != long {
-		t.Fatalf("the input part: %d of %d, cut %v: %v", len(part), total, cut, err)
+	if part, total, ok := keptPart(s, e.Seq, PartInput); !ok || total != len(long) || string(part) != long {
+		t.Fatalf("the input part: %d of %d: %v", len(part), total, ok)
 	}
 }
 
@@ -936,7 +936,7 @@ func TestAnInStreamRequestDuringAStopIsDenied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: open.Question, Call: open.Call, Sha256: open.InputSha256, Choice: proto.PermissionAllowOnce})
+	err = s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: open.Question, Call: open.Call, Sha256: open.InputSha256, CardSha256: open.CardSha256, Choice: proto.PermissionAllowOnce})
 	if !errors.Is(err, ErrQuestionAnswered) {
 		t.Fatalf("an answer during the stop: %v", err)
 	}
@@ -1216,7 +1216,7 @@ func TestAnAnswerForACallNotHeldAsShownIsRefused(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: e.Question, Call: e.Call, Sha256: e.InputSha256, Choice: proto.PermissionAllowOnce})
+			err = s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: e.Question, Call: e.Call, Sha256: e.InputSha256, CardSha256: e.CardSha256, Choice: proto.PermissionAllowOnce})
 			if !errors.Is(err, ErrStaleRequest) {
 				t.Fatalf("the answer: %v", err)
 			}

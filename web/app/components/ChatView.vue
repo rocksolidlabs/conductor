@@ -5,6 +5,8 @@ import { ReplyError, type ReplyTaken } from '~/utils/reply'
 import { answerOf, atChatEnd, chatBlocks, limitReads, OWN_ANSWER_LINE, permissionFoot, promptLine, promptSigner, promptText, readPart, stepsLine, type ChatTurn } from '~/utils/transcript'
 import { MAX_TRANSCRIPT_IN_FLIGHT } from '~/utils/protocol'
 import { plainWords } from '~/utils/permissionInput'
+import { readCard } from '~/utils/cardTree'
+import { holdCardCopy } from '~/utils/cardCopy'
 import { fromFolder } from '~/utils/chatBoxMenu'
 
 /**
@@ -87,6 +89,8 @@ function toggleSteps(t: ChatTurn) {
 // The chat's reads wait their turn among the connection's MAX_TRANSCRIPT_IN_FLIGHT, never refused for it.
 const get = limitReads((req: TranscriptRequest) => conn.transcriptGet(req), MAX_TRANSCRIPT_IN_FLIGHT)
 const read = (seq: number, name: TranscriptPartName) => readPart(get, seq, name)
+/** A permission request's card part, read whole and strictly (utils/cardTree.ts). */
+const cardOf = (seq: number) => readCard(get, seq)
 /** Rises with each welcome: a question whose read failed while the connection was away reads again. */
 const epoch = ref(0)
 watch(() => conn.welcome.value, () => epoch.value++)
@@ -246,6 +250,10 @@ onMounted(() => {
   sized.observe(scroller.value)
 })
 onBeforeUnmount(() => sized?.disconnect())
+// A copy, a cut or a drag of a selection that meets a permission card writes the card's text as the session made it (utils/cardCopy.ts).
+let letCopyGo: (() => void) | undefined
+onMounted(() => (letCopyGo = holdCardCopy()))
+onBeforeUnmount(() => letCopyGo?.())
 
 /**
  * The box takes the cursor as the chat is drawn and once a question is answered, when nothing else holds it (UX3 R4), unless choices
@@ -331,7 +339,7 @@ watch(
               <!-- The agent's words, each block rendered by its own component, again only when its text changed. -->
               <ChatWords v-if="it.kind === 'text'" :text="it.text" />
               <InlineDiff v-else-if="it.kind === 'file'" :entry="it.entry" :read="read" :can-open="!readOnly && opensChanges" @open-diff="emit('openDiff', $event)" />
-              <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read="read" :answer="answer" :epoch="epoch" />
+              <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" />
             </template>
             <p v-if="b.outcome === 'interrupted'" class="text-xs text-muted" data-chat-turn-stopped>The turn was stopped.</p>
           </section>

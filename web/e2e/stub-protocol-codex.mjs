@@ -37,7 +37,8 @@
 //   "ask server"  a call of a tool server's tool announced, then its approval passed on as mcpServer/elicitation/request
 //                 (the recorded shape: a form asking for nothing, marked mcp_tool_call); accepted, the call runs and
 //                 <thread>.allowed holds the request's id and "accept"; refused, the call is skipped and <thread>.denied
-//                 holds its id, its action and the reason its _meta gives ("-" for none).
+//                 holds its id, its action and the reason its _meta gives ("-" for none). "ask server wide" is the same with a
+//                 tool whose printable name is 101 bytes long.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -109,14 +110,16 @@ function noteChange(write) {
 
 /** A step put to the client to approve: its answer applied, the request resolved. */
 async function ask(kind) {
-  if (kind === 'server') {
+  if (kind === 'server' || kind === 'server wide') {
     const id = next('call')
-    const item = { type: 'mcpToolCall', id, server: 'stub-tools', tool: 'lookup', status: 'inProgress', arguments: { query: 'kelp' } }
+    // "ask server wide": a tool whose printable name is 101 bytes long.
+    const tool = kind === 'server wide' ? `lookup_${'w'.repeat(94)}` : 'lookup'
+    const item = { type: 'mcpToolCall', id, server: 'stub-tools', tool, status: 'inProgress', arguments: { query: 'kelp' } }
     started(item)
     const answer = await request('mcpServer/elicitation/request', {
-      threadId: thread, turnId, serverName: 'stub-tools', environmentId: null, mode: 'form', message: 'Allow the stub-tools MCP server to run tool "lookup"?',
+      threadId: thread, turnId, serverName: 'stub-tools', environmentId: null, mode: 'form', message: `Allow the stub-tools MCP server to run tool "${tool}"?`,
       requestedSchema: { type: 'object', properties: {} },
-      _meta: { codex_approval_kind: 'mcp_tool_call', persist: ['session', 'always'], tool_name: 'lookup', tool_description: 'Looks a word up.', tool_params: { query: 'kelp' }, tool_params_display: [] },
+      _meta: { codex_approval_kind: 'mcp_tool_call', persist: ['session', 'always'], tool_name: tool, tool_description: 'Looks a word up.', tool_params: { query: 'kelp' }, tool_params_display: [] },
     })
     const action = answer?.result?.action ?? 'cancel'
     if (answer?.result) notify('serverRequest/resolved', { threadId: thread, requestId: reqSeq })
@@ -198,7 +201,7 @@ async function run(text) {
     started({ type: 'fileChange', id, changes: [noteChange(false)], status: 'inProgress' })
     completed({ type: 'fileChange', id, changes: [noteChange(true)], status: 'completed' })
   }
-  const m = /\bask (command|edit|withdraw|server)\b/.exec(text)
+  const m = /\bask (command|edit|withdraw|server wide|server)\b/.exec(text)
   if (m) await ask(m[1])
   if (/\bhold\b/.test(text) && existsSync(kept)) {
     keep('held', 'held\n')

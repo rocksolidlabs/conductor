@@ -126,14 +126,18 @@ type Options struct {
 	// "diff"), cut as the transcript keeps them. OnTranscriptDropped names
 	// what the transcript's bounds let go, after the event that let it go:
 	// "<seq>" for an entry, every key under it with it, "<seq>/<part>" for
-	// a part alone. The copied-output check keeps a chat's text exactly as
-	// long as the transcript does. Neither may block.
+	// a part alone. A piece is handed on only while the transcript keeps
+	// what it belongs to, and the two are called one event at a time
+	// (handPieces), so the copied-output check keeps a chat's text exactly
+	// as long as the transcript does. Neither may block or call back into
+	// the session.
 	OnTranscriptPiece   func(sessionID, key string, data []byte)
 	OnTranscriptDropped func(sessionID string, keys []string)
-	// MaxShownKept is the session's budget of what its entries keep as
-	// drawn for the copied-output check (the bytes of their pieces under
-	// "<seq>/shown/<n>"), held at the door: a request whose text has no
-	// room in it keeps nothing, and nothing is dropped for it.
+	// MaxShownKept is the session's budget of what its entries keep for
+	// the copied-output check beyond their words (a request's card part,
+	// head's text and strings; a step's summary as drawn), held at the
+	// door: a request whose texts have no room in it keeps nothing, and
+	// nothing is dropped for it.
 	// MaxShownKept when zero; a test's smaller one.
 	MaxShownKept int
 	// AcceptWait is how long a message written into a session in the
@@ -686,6 +690,26 @@ type Local struct {
 	way atomic.Pointer[protocolWay]
 	// transcript is the protocol way's transcript (transcript.go). Under mu.
 	transcript transcriptRing
+	// piecesMu is held while an applied event hands the copied-output check
+	// its transcript pieces and the keys the transcript let go
+	// (handPieces), so that handing on and letting go never interleave.
+	// Taken before mu, never while holding it; what it is held around
+	// (Options.OnCaptured, OnTranscriptPiece, OnTranscriptDropped) never
+	// calls back into the session.
+	piecesMu sync.Mutex
+	// piecesStopped is set once the session is removed (StopPieces): no
+	// piece and no key let go is handed on after it. Under piecesMu.
+	piecesStopped bool
+	// beforePieces, a test's hook, runs with an event's name once the
+	// protocol way has applied it and let go of mu, before its pieces are
+	// handed on.
+	beforePieces atomic.Pointer[func(event string)]
+	// inPieces, a test's hook, runs with an event's name inside piecesMu,
+	// once the hand-over has looked at what the transcript keeps and before
+	// it hands anything on; piecesWait, a test's hook, runs when a
+	// hand-over finds piecesMu held, before it waits for it.
+	inPieces   atomic.Pointer[func(event string)]
+	piecesWait atomic.Pointer[func()]
 	// afterApply, a test's hook, runs with an event's name once the
 	// protocol way has applied it, before anything of it goes to a viewer.
 	afterApply atomic.Pointer[func(event string)]
@@ -697,6 +721,10 @@ type Local struct {
 	// permissionClaimed, a test's hook, runs once an answer has claimed a
 	// permission request, before its hand-over.
 	permissionClaimed atomic.Pointer[func()]
+	// cardMaker, a test's hook, runs inside each maker of a request's texts
+	// (makeHead, makeCard), under its caught panic, with the name of what
+	// it makes (PartHead, PartCard).
+	cardMaker atomic.Pointer[func(string)]
 
 	// term is the session's terminal process (proc is it): the one started
 	// last. termGen counts the terminals started (startTerminal): a pump
@@ -7047,6 +7075,16 @@ func (s *Local) closeLink(linkID string, revoked bool) {
 	}
 	s.mu.Unlock()
 	waitClosed(hit)
+}
+
+// StopPieces is the session's removal as the copied-output check sees it:
+// once it returns, no transcript piece and no key let go is handed on
+// (handPieces), and a hand-over under way has ended, so that the check's
+// own forgetting of the session's pieces after it is the last word.
+func (s *Local) StopPieces() {
+	s.piecesMu.Lock()
+	s.piecesStopped = true
+	s.piecesMu.Unlock()
 }
 
 // Retire is the session leaving the server's registry, which only an ended

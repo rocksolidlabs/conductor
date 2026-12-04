@@ -311,4 +311,7 @@ type KeptEntry struct {
 	// order kept.
 	Keys   []string
 	Pieces [][]byte
+	// Door is what the session's budget counts of it: its card part,
+	// header and text, its head's text and its strings.
+	Door int
 }

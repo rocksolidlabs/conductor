@@ -76,13 +76,29 @@ func wireEntry(e TranscriptEntry) TranscriptEntry {
 }
 
 // entryJSON is e as a TRANSCRIPT frame carries it: cleaned (wireEntry) and
-// encoded without HTML escaping, its words cut, in their order, until
-// its entry message fits proto.MaxTranscriptEntry. An entry at the
-// session's bounds needs no cut (TestTheLargestEntryIsTheFixture).
+// encoded without HTML escaping, and, until its entry message fits
+// proto.MaxTranscriptEntry: a permission request's tool server message let
+// go first, whole (no page draws it from the entry: the card holds it); its
+// head let go next, whole, where the entry names its card (cardSha256: the
+// page reads the head from the card's header then), and kept where it
+// names none; its words cut, in their order; and only then the entry's
+// place alone, which a permission entry does not reach
+// (TestAPermissionEntryKeepsWhatItsPageAnswersBy,
+// TestAnEntryWithNoCardKeepsItsHead,
+// TestARefusalWithNoCardIsSentWithItsHead). An entry at the session's
+// bounds needs no cut (TestTheLargestEntryIsTheFixture).
 func entryJSON(e TranscriptEntry) []byte {
 	e = wireEntry(e)
 	room := proto.MaxTranscriptEntry - entryEnvelope
 	b, err := proto.MarshalRaw(e)
+	if err == nil && len(b) > room && e.Kind == EntryPermission && e.Message != "" {
+		e.Message = ""
+		b, err = proto.MarshalRaw(e)
+	}
+	if err == nil && len(b) > room && e.Head != nil && e.CardSha256 != "" {
+		e.Head = nil
+		b, err = proto.MarshalRaw(e)
+	}
 	for err == nil && len(b) > room {
 		// A byte of a word cleaned for the wire encodes to one or two: half
 		// of what is over, cut, takes off at least that and at most all of
@@ -95,6 +111,9 @@ func entryJSON(e TranscriptEntry) []byte {
 				cut = true
 				break
 			}
+		}
+		if !cut && e.Message != "" {
+			e.Message, cut = "", true
 		}
 		if !cut {
 			// Nothing left to cut: the entry's place alone.
@@ -218,7 +237,11 @@ func (s *Local) readLocked(m proto.TranscriptGet) ([]byte, error) {
 // proto.MaxTranscriptData bytes from its offset. The caller holds s.mu.
 func (s *Local) partLocked(m proto.TranscriptGet) ([]byte, error) {
 	ref := m.Part
-	data, total, cut, err := s.transcript.part(ref.Seq, ref.Name, int(min(ref.Offset, int64(MaxTranscriptPart))))
+	bound := int64(MaxTranscriptPart)
+	if ref.Name == PartCard {
+		bound = MaxCardBytes
+	}
+	data, total, cut, err := s.transcript.part(ref.Seq, ref.Name, int(min(ref.Offset, bound)))
 	if err != nil {
 		if errors.Is(err, ErrNoSuchPart) {
 			return nil, ErrBadTranscriptGet
@@ -228,7 +251,12 @@ func (s *Local) partLocked(m proto.TranscriptGet) ([]byte, error) {
 	if len(data) > proto.MaxTranscriptData {
 		data = data[:proto.MaxTranscriptData]
 	}
-	kept := int64(len(s.transcript.parts[partKey{ref.Seq, ref.Name}].data))
+	var kept int64
+	if ref.Name == PartCard {
+		kept = int64(total)
+	} else {
+		kept = int64(len(s.transcript.parts[partKey{ref.Seq, ref.Name}].data))
+	}
 	return proto.EncodeTranscript(proto.TranscriptPartMsg{T: proto.TranscriptPartT, ReqID: m.ReqID, Seq: ref.Seq, Name: ref.Name,
 		Offset: min(ref.Offset, kept), Total: int64(total), Kept: kept, Data: data, Cut: cut})
 }

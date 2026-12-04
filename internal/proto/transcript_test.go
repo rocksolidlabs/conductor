@@ -92,6 +92,7 @@ func TestTranscriptGetBounds(t *testing.T) {
 		`{"t":"transcript_get","reqId":"r","part":{"seq":3,"name":"input"}}`,
 		`{"t":"transcript_get","reqId":"r","part":{"seq":3,"name":"output","offset":97280}}`,
 		`{"t":"transcript_get","reqId":"r","part":{"seq":3,"name":"diff"}}`,
+		`{"t":"transcript_get","reqId":"r","part":{"seq":3,"name":"card","offset":972800}}`,
 	}
 	for _, s := range ok {
 		if _, err := DecodeTranscriptGet([]byte(s)); err != nil {
@@ -106,6 +107,7 @@ func TestTranscriptGetBounds(t *testing.T) {
 		`{"t":"transcript_get","reqId":"r","limit":101}`,
 		`{"t":"transcript_get","reqId":"r","limit":-1}`,
 		`{"t":"transcript_get","reqId":"r","part":{"seq":3,"name":"stderr"}}`,
+		`{"t":"transcript_get","reqId":"r","part":{"seq":3,"name":"Card"}}`,
 		`{"t":"transcript_get","reqId":"r","part":{"seq":0,"name":"input"}}`,
 		`{"t":"transcript_get","reqId":"r","part":{"seq":3,"name":"input","offset":-1}}`,
 		`{"t":"transcript_get","reqId":"r","after":2,"part":{"seq":3,"name":"input"}}`,

@@ -212,7 +212,9 @@ func (s *Server) outputArrived(id string, chunk []byte) {
 // ring, which holds a terminal's scrollback. The source goes when the
 // transcript lets the piece go (transcriptDropped) and when the session is
 // removed (forgetTranscript), so a chat's text is output exactly as long as
-// the transcript keeps it.
+// the transcript keeps it. A source holds what the session hands on of its
+// piece (session.PieceKeep): a permission card's text and a request's
+// strings whole, to their own bounds; any other piece its part's bound.
 func (s *Server) transcriptPiece(id, key string, data []byte) {
 	if s.outputs == nil {
 		return
@@ -228,7 +230,7 @@ func (s *Server) transcriptPiece(id, key string, data []byte) {
 	}
 	keys[key] = true
 	s.transcriptKeys.Unlock()
-	s.outputs.feed(transcriptSource(id, key), data, session.MaxTranscriptPart)
+	s.outputs.feed(transcriptSource(id, key), data, session.PieceKeep(key))
 }
 
 // transcriptSource is the index's name of a chat's transcript piece.
@@ -395,9 +397,14 @@ func (s *Server) settlePending(ctx context.Context) int {
 }
 
 // settleLoop judges the pending verdicts again when a write left one
-// pending (rowsWake) and every settleEvery besides, until ctx ends.
+// pending (rowsWake) and every settleEvery besides (settleTick in the
+// tests), until ctx ends.
 func (s *Server) settleLoop(ctx context.Context) {
-	t := time.NewTicker(settleEvery)
+	every := settleEvery
+	if s.settleTick > 0 {
+		every = s.settleTick
+	}
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {

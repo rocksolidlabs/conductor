@@ -753,8 +753,8 @@ func TestTranscriptBounds(t *testing.T) {
 		t.Fatalf("the oldest part = %v", err)
 	}
 	// The open request's input outlived 8 MiB of later parts.
-	if piece, total, _, err := s.TranscriptPart(req.Seq, PartInput, 0); err != nil || total != req.InputBytes || len(piece) == 0 {
-		t.Fatalf("the open request's input: %d of %d: %v", len(piece), total, err)
+	if piece, total, ok := keptPart(s, req.Seq, PartInput); !ok || total != req.InputBytes || len(piece) == 0 {
+		t.Fatalf("the open request's input: %d of %d: %v", len(piece), total, ok)
 	}
 
 	// Answered (withdrawn by the agent), both go on the next overflow.
@@ -770,8 +770,8 @@ func TestTranscriptBounds(t *testing.T) {
 	if !gone {
 		t.Fatal("the answered request's entry outlived the next overflow")
 	}
-	if _, _, _, err := s.TranscriptPart(req.Seq, PartInput, 0); !errors.Is(err, ErrTranscriptGone) {
-		t.Fatalf("the answered request's input = %v", err)
+	if _, _, ok := keptPart(s, req.Seq, PartInput); ok {
+		t.Fatal("the answered request's input outlived its entry")
 	}
 	if _, _, _, err := s.TranscriptPart(req.Seq, "secrets", 0); !errors.Is(err, ErrNoSuchPart) {
 		t.Fatalf("a part outside the set = %v", err)

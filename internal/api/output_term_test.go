@@ -21,7 +21,16 @@ import (
 )
 
 // termEnv is a server with a sync store, so with the copied-output check,
-// whose sessions' rings hold scrollback bytes.
+// whose sessions' rings hold scrollback bytes, and whose settle loops tick
+// an hour apart. Each settle pass makes the sessions' due copies first
+// (settleCopies): a pass of Dispatch's settle loop on its own two-second
+// round, run between a test's resize and its read of the copy due, made
+// the copy the test then read as never due
+// (TestAGrownHistoryIsCopiedByOneWaitingCheck), and one run before a
+// waiting check's first round takes the round the test watches. The loops
+// still run when a write leaves a verdict pending (rowsWake, pokeSettle);
+// a test that needs a settle otherwise runs it (settlePending,
+// settleDecisionParts).
 func termEnv(t *testing.T, scrollback int, opts ...Option) *testEnv {
 	t.Helper()
 	f := newFakeSync()
@@ -29,7 +38,7 @@ func termEnv(t *testing.T, scrollback int, opts ...Option) *testEnv {
 	return newTestEnvAgents(t, func(c *config.Config) {
 		c.DataDir = syncDataDir(t)
 		c.ScrollbackBytes = scrollback
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, append([]Option{WithExtensions(providers)}, opts...)...)
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, append([]Option{WithExtensions(providers), withSettleTick(time.Hour)}, opts...)...)
 }
 
 // fedSession is a session on a fake process of cols x rows, made with the
@@ -296,10 +305,19 @@ func TestAGrownHistoryIsCopiedByOneWaitingCheck(t *testing.T) {
 		t.Fatal("the resize made no copy due")
 	}
 	quote := "it said: " + rows[100][50:170]
-	if now, _ := judgeBoth(e, quote); now != verdictPending {
+	g := e.srv.copyCheck
+	var rounds []bool
+	g.afterCapture = func(_ int, due bool) { rounds = append(rounds, due) }
+	now, _ := judgeBoth(e, quote)
+	g.afterCapture = nil
+	if now != verdictPending {
 		t.Fatalf("the check that never waits, with a copy due: %s", now)
 	}
-	// judgeBoth's waiting check made the copy: a second one finds it taken.
+	// judgeBoth's waiting check made the copy, in its first round: its next
+	// finds none due, and a later read finds it taken.
+	if len(rounds) < 2 || !rounds[0] || rounds[1] {
+		t.Fatalf("the waiting check's rounds' copies due: %v", rounds)
+	}
 	if s.due() {
 		t.Fatal("a waiting check left the copy due")
 	}

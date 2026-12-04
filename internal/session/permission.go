@@ -57,7 +57,7 @@ const (
 	WithdrawnElsewhereWords = "Withdrawn: answered elsewhere."
 	TooLargeWords           = "This call's input is too large for Conductor to show it whole."
 	// ShownFullWords are a request's refusal where the chat's budget of
-	// what its cards keep as drawn has no room for its text (MaxShownKept):
+	// what its cards keep has no room for its texts (MaxShownKept):
 	// the agent is told them, and a notice of them stands in the request's
 	// place, nothing of it kept.
 	ShownFullWords = "This chat holds too many large requests to show another; Conductor declined it."
@@ -301,42 +301,52 @@ func (s *Local) RequestPermission(ctx context.Context, a PermissionAsk, reply fu
 		return
 	}
 	entry := s.permissionEntryLocked(p, ref, a.Tool, a.Input, digest, "")
-	// What its card draws, kept as drawn, built under its bound before the
-	// entry is published: past it the request is not shown, refused as an
-	// in-stream one whose input passes the bound a card reads.
-	shown, fits := shownOf(entry, a.Input)
-	if !fits {
-		entry.State, entry.Why = PermissionDenied, TooLargeWords
-		shown, _ = shownOf(entry, nil)
+	why := ""
+	if s.flooredLocked(a.Tool, a.Input) {
+		// Conductor's own files: denied before any question.
+		why = FloorWords
+	}
+	// Its head, then, for a request to be taken, its card: a request whose
+	// head is not made is refused with fixed words alone, one whose card is
+	// not made with its head.
+	req := cardRequest{tool: a.Tool, input: a.Input}
+	head, in, err := headSafely(req, entry, s.cardMaker.Load())
+	if err != nil {
+		why = headRefusal(why, false)
+		s.addEntryLocked(unshownEntry(entry, why), &out)
+		s.mu.Unlock()
+		s.sendApplied(out)
+		deny(why)
+		return
+	}
+	entry.Head = head
+	texts := cardTexts{head: head}
+	if why == "" {
+		if texts.card, err = cardSafely(req, entry, head, in, s.cardMaker.Load()); err != nil {
+			why = cardRefusal(err, false)
+		}
+	}
+	if why != "" {
+		entry.State, entry.Why = PermissionDenied, why
 	}
 	// The budget's door, before anything of it is kept, taken or refused.
-	if !s.shownFitsLocked(shown) {
+	if !s.shownFitsLocked(texts) {
 		s.notShownLocked(p, &out)
 		s.mu.Unlock()
 		s.sendApplied(out)
 		deny(ShownFullWords)
 		return
 	}
-	if !fits {
+	if why != "" {
 		seq := s.addEntryLocked(entry, &out)
-		s.keepRequestLocked(seq, entry, a.Input, false, shown, &out)
+		s.keepRequestLocked(seq, entry, a.Input, false, texts, &out)
 		s.mu.Unlock()
 		s.sendApplied(out)
-		deny(TooLargeWords)
-		return
-	}
-	if s.flooredLocked(a.Tool, a.Input) {
-		// Conductor's own files: denied before any question.
-		entry.State, entry.Why = PermissionDenied, FloorWords
-		seq := s.addEntryLocked(entry, &out)
-		s.keepRequestLocked(seq, entry, a.Input, false, shown, &out)
-		s.mu.Unlock()
-		s.sendApplied(out)
-		deny(FloorWords)
+		deny(why)
 		return
 	}
 	held := &heldRequest{verdict: make(chan heldVerdict, 1), done: make(chan struct{})}
-	r := s.takeLocked(p, entry, ref, "", a.Input, shown, held, &out)
+	r := s.takeLocked(p, entry, ref, "", a.Input, texts, held, &out)
 	s.mu.Unlock()
 	s.sendApplied(out)
 
@@ -461,20 +471,27 @@ func requestEntry(call, tool string, input []byte, digest, cwd string) Transcrip
 	}
 }
 
-// takeLocked takes a request: its entry open with its question's id, held
-// with its input and what its card draws (shown, shownOf's) while open, put
-// in the list (the oldest shown as the session's question), and
-// PermissionWait armed. ref is an in-stream request's own id ("" for a held
-// one), held a held request's. The caller holds s.mu.
-func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref string, input []byte, shown [][]byte, held *heldRequest, out *applied) *openPermission {
+// takeLocked takes a request: its entry open with its question's id and
+// its card's digest, its card installed before the entry is published,
+// held with its input and its texts (its head, its card and its strings)
+// while open, put in the list (the oldest shown as the session's question),
+// and PermissionWait armed. ref is an in-stream request's own id ("" for a
+// held one), held a held request's. The caller holds s.mu.
+func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref string, input []byte, texts cardTexts, held *heldRequest, out *applied) *openPermission {
 	entry.Question = NewID()
 	entry.Ref = cutAt(ref, MaxEntryRef)
+	entry.CardSha256 = texts.digest()
 	seq := s.addEntryLocked(entry, out)
+	if texts.card != nil {
+		// The ring holds the entry just added: the card is its first.
+		_ = s.transcript.installCard(seq, texts.card.part)
+	}
 	s.transcript.putPart(seq, PartInput, input, false, true)
 	s.transcript.pin(seq, true)
-	// Its input, its summary and every string its card draws as text.
-	s.keepRequestLocked(seq, entry, input, true, shown, out)
-	r := &openPermission{seq: seq, ref: ref, call: entry.Call, question: entry.Question, digest: entry.InputSha256, stepDigest: entry.InputSha256, plain: entry.Plain, held: held}
+	// Its input, its summary, its head's and card's texts and its strings.
+	s.keepRequestLocked(seq, entry, input, true, texts, out)
+	r := &openPermission{seq: seq, ref: ref, call: entry.Call, question: entry.Question, digest: entry.InputSha256, stepDigest: entry.InputSha256,
+		cardDigest: entry.CardSha256, plain: entry.Plain, held: held}
 	p.perms = append(p.perms, r)
 	gen := p.gen
 	r.stop = s.afterFunc(s.permissionWait(), func() { s.permissionTimedOut(p, gen, r) })
@@ -483,14 +500,14 @@ func (s *Local) takeLocked(p *protocolWay, entry TranscriptEntry, call, ref stri
 }
 
 // keepRequestLocked keeps for the copied-output check what the entry at
-// seq of a permission request keeps (requestKept): handed on with out, what
-// it keeps as drawn counted toward the session's budget (keepShownLocked).
-// Every path calls it only for a request whose text the door let in
-// (shownFitsLocked), in the same hold of s.mu: the check and the charge
-// are one step. The caller holds s.mu.
-func (s *Local) keepRequestLocked(seq uint64, e TranscriptEntry, input []byte, taken bool, shown [][]byte, out *applied) {
-	out.captured = append(out.captured, requestKept(seq, e, input, taken, shown)...)
-	s.keepShownLocked(seq, shownSize(shown))
+// seq of a permission request keeps (requestKept): handed on with out, its
+// texts counted toward the session's budget (keepShownLocked: its card
+// part, its head's text, its strings). Every path calls it only for a request whose text the
+// door let in (shownFitsLocked), in the same hold of s.mu: the check and
+// the charge are one step. The caller holds s.mu.
+func (s *Local) keepRequestLocked(seq uint64, e TranscriptEntry, input []byte, taken bool, texts cardTexts, out *applied) {
+	out.captured = append(out.captured, requestKept(seq, e, input, taken, texts)...)
+	s.keepShownLocked(seq, texts.size())
 }
 
 // keepShownLocked counts n bytes the entry seq keeps as drawn toward what
@@ -502,16 +519,17 @@ func (s *Local) keepShownLocked(seq uint64, n int) {
 
 // shownFitsLocked is the budget's door (Options.MaxShownKept, else
 // MaxShownKept), asked before every path that keeps a request's text, its
-// refusals among them: whether shown, what its entry would keep as drawn,
-// has room. Where it has none, nothing of the request is kept or drawn,
-// and its notice stands in its place (notShownLocked). The caller holds
-// s.mu, and keeps it until the request's text is kept.
-func (s *Local) shownFitsLocked(shown [][]byte) bool {
+// refusals among them: whether its texts (texts.size: its card part, its
+// head's text, its strings) have room. Where
+// they have none, nothing of the request is kept or drawn, and its notice
+// stands in its place (notShownLocked). The caller holds s.mu, and keeps
+// it until the request's text is kept.
+func (s *Local) shownFitsLocked(texts cardTexts) bool {
 	budget := s.opts.MaxShownKept
 	if budget <= 0 {
 		budget = MaxShownKept
 	}
-	return s.transcript.shownRoom(shownSize(shown), budget)
+	return s.transcript.shownRoom(texts.size(), budget)
 }
 
 // notShownLocked is the notice that stands in the place of a request the

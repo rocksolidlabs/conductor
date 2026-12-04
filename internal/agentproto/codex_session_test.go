@@ -218,7 +218,7 @@ func TestCodexApprovalsAreTheSessionsQuestionBoundToTheirItem(t *testing.T) {
 		if i == 1 {
 			choice = proto.PermissionDeny
 		}
-		if err := s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a" + ref, Question: r.Question, Call: r.Call, Sha256: r.InputSha256, Choice: choice}); err != nil {
+		if err := s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a" + ref, Question: r.Question, Call: r.Call, Sha256: r.InputSha256, CardSha256: r.CardSha256, Choice: choice}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -274,7 +274,7 @@ func TestCodexAnAnswerThatReachedNobodyIsRecordedWithdrawn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: r.Question, Call: r.Call, Sha256: r.InputSha256, Choice: choice})
+			err = s.AnswerPermission(context.Background(), owner, proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a1", Question: r.Question, Call: r.Call, Sha256: r.InputSha256, CardSha256: r.CardSha256, Choice: choice})
 			if !errors.Is(err, session.ErrQuestionAnswered) {
 				t.Fatalf("the answer: %v", err)
 			}
@@ -540,7 +540,7 @@ func openRequest(t *testing.T, s *session.Local, ref string) session.TranscriptE
 
 // answerOf is the operator's answer to the request e with choice.
 func answerOf(e session.TranscriptEntry, choice string) proto.PermissionAnswer {
-	return proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a-" + e.Ref, Question: e.Question, Call: e.Call, Sha256: e.InputSha256, Choice: choice}
+	return proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: "a-" + e.Ref, Question: e.Question, Call: e.Call, Sha256: e.InputSha256, CardSha256: e.CardSha256, Choice: choice}
 }
 
 // A reply that finds the replies waiting for the writer at their bound ends

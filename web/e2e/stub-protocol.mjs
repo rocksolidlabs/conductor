@@ -50,8 +50,11 @@
 //                cannot see), padded (a command whose end lies 40 empty lines down, a description beside it), nbsp (a command
 //                of 800 figure spaces, a no-break space drawn as typed, before its last word), described (a short command with its description, as every real
 //                Bash call has), reason (a short command with a reason of 36 lines beside it, a zero-width space in its first,
-//                as Codex's command request carries one), seven (a command of six lines), edit or bigedit (an Edit of a deep path, its change small or
-//                twenty lines long), skill (a call of the Skill tool for the folder's command hello, as the model makes one) or
+//                as Codex's command request carries one), seven (a command of six lines), marks (a command of ten lines, a tab and
+//                spaces at a line's end in its first, spaces at the end of its last), astral (a short command holding characters
+//                past the Basic Multilingual Plane, each two UTF-16 units, its description beside it), edit or bigedit (an Edit of a deep path, its change small or
+//                twenty lines long), skill (a call of the Skill tool for the folder's command hello, as the model makes one),
+//                json <name> (a Bash call whose whole input is one of the card's structural fixtures, STRUCTURE_INPUTS) or
 //                withdraw (short, its request given up once <conversation>.withdraw exists, as a cancelled call ends its POST; the
 //                step's result then waits until <conversation>.result exists, so that the server reads the POST's end before the
 //                stream shows the result, which it reads as the agent's own rules answering). Allowed, the step runs (its output "ran: <command's first line>") and <conversation>.allowed
@@ -175,6 +178,8 @@ function askInput(kind) {
     return { command: 'echo allowed', reason: lines.join('\n') }
   }
   if (kind === 'seven') return { command: Array.from({ length: 6 }, (_, i) => `echo line ${i + 1}`).join('\n') }
+  if (kind === 'marks') return { command: ["printf 'col\tval'   ", ...Array.from({ length: 8 }, (_, i) => `echo step ${i + 1}`), 'echo done  '].join('\n') }
+  if (kind === 'astral') return { command: `echo ab\u{1F600}cd \u{1F680}`, description: 'Print two pictures between letters' }
   if (kind === 'hidden') return { command: 'echo safe\u202e; rm -rf ~\u2066\u2067\u2068\u2069\u200b\ufeff\r\u2028\nnext line' }
   return { command: 'echo allowed' }
 }
@@ -182,8 +187,24 @@ function askInput(kind) {
 /** The path a file call names: deep, as a real repository's are, so that a line that cut it would show. */
 const deepPath = () => join(process.cwd(), 'src', 'services', 'accounts', 'internal', 'handlers', 'registration', 'confirmation_email_template.go')
 
+/**
+ * The inputs of the card's structural fixtures ("ask json <name>"), each a Bash call's whole input: what contains what on its card
+ * (web/e2e/chat-card-structure.spec.ts).
+ */
+const STRUCTURE_INPUTS = {
+  nest: { a: [{ b: 'x' }, ['y'], 'z', {}, []] },
+  beside: { command: 'echo hi', options: { retries: 3, note: 'two\nlines', list: ['p', 'q'], when: null } },
+  deep: { a: { b: { c: { d: { e: 'f' } } } } },
+  wide: { m: Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`k${String(i).padStart(3, '0')}`, i])) },
+  names: { '': 'top', n: { '': 'nested' } },
+  list: ['a', { b: 1 }],
+  word: 'just a string',
+  mixed: { z: { k: 1, t: 'one\ntwo', l: [1], s: 'short' }, a: 'one\ntwo', m: 5, b: ['x'] },
+}
+
 /** The tool and input of a call to ask about: a Bash command, or an Edit (`edit`: a small change; `bigedit`: a long one). */
 function askCall(kind) {
+  if (kind.startsWith('json ')) return { tool: 'Bash', input: STRUCTURE_INPUTS[kind.slice(5)] }
   if (kind === 'edit') return { tool: 'Edit', input: { file_path: deepPath(), old_string: 'alpha', new_string: 'alpha and beta' } }
   if (kind === 'skill') return { tool: 'Skill', input: { skill: 'hello' } }
   if (kind === 'bigedit') return { tool: 'Edit', input: { file_path: deepPath(), old_string: 'alpha', new_string: Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n') } }
@@ -215,7 +236,7 @@ async function ask(kind) {
   watching = false
   // "ask withdraw": the step's result waits for <conversation>.result (or the turn's interrupt).
   if (kind === 'withdraw') while (!existsSync(keptFile('result')) && !interrupted) await sleep(20)
-  const first = (input.command ?? input.file_path ?? input.skill).split('\n')[0]
+  const first = String((typeof input === 'object' && !Array.isArray(input) && (input.command ?? input.file_path ?? input.skill)) || kind).split('\n')[0]
   if (answer.behavior === 'allow') {
     if (existsSync(kept)) writeFileSync(keptFile('allowed'), `${call}\n`)
     toolResult(call, `ran: ${first}`, false, { stdout: `ran: ${first}`, stderr: '', interrupted: false, isImage: false })
@@ -263,7 +284,7 @@ async function steps(text) {
     const lines = [...old.map((l) => ` ${l}`), '+gamma']
     toolResult(call, 'The file was edited.', false, { type: 'update', filePath: path, structuredPatch: [{ oldStart: 1, oldLines: old.length, newStart: 1, newLines: old.length + 1, lines }] })
   }
-  const m = /\bask (short|long|hidden|withdraw|padded|nbsp|described|reason|seven|edit|bigedit|skill)\b/.exec(text)
+  const m = /\bask (short|long|hidden|withdraw|padded|nbsp|described|reason|seven|edit|bigedit|skill|marks|astral|json (?:nest|beside|deep|wide|names|list|word|mixed))\b/.exec(text)
   if (m) await ask(m[1])
   if (/\bhold\b/.test(text) && existsSync(kept)) {
     writeFileSync(keptFile('held'), 'held\n')

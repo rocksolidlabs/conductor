@@ -204,6 +204,11 @@ type outputIndex struct {
 	// betweenPieces, a test's seam, runs between two pieces of a feed of a
 	// terminal's history (termPiece), with mu not held.
 	betweenPieces func(name string)
+	// confirmed, a test's seam, is told each source a check confirmed a hit
+	// in (a run, or a whole line), with mu not held; while it is set, a
+	// check reads every hit before it answers, so that it is told every
+	// source that holds the value, not only the first.
+	confirmed func(source string)
 }
 
 // liveFileSources is the condition, in the file's terms, of the sources a
@@ -1390,6 +1395,11 @@ func (x *outputIndex) quotesIf(value string, read bool, seen [][]string) (hit, d
 	readable := map[string]bool{}
 	unread := map[string]bool{}
 	reads := 0
+	// A test's seam: each confirmed hit told, every hit read.
+	x.mu.Lock()
+	told := x.confirmed
+	x.mu.Unlock()
+	ran := false
 	text := func(src string) ([]byte, int64, bool, bool) {
 		if t, ok := texts[src]; ok {
 			return t, bases[src], readable[src], unread[src]
@@ -1424,6 +1434,9 @@ func (x *outputIndex) quotesIf(value string, read bool, seen [][]string) (hit, d
 					o := r.off - base
 					if !ok || o >= 0 && o+int64(len(line)) <= int64(len(src)) && bytes.Equal(src[o:o+int64(len(line))], line) {
 						linesHit[p.n] = true
+						if told != nil && ok {
+							told(r.source)
+						}
 					}
 					continue
 				}
@@ -1431,12 +1444,16 @@ func (x *outputIndex) quotesIf(value string, read bool, seen [][]string) (hit, d
 					return true, false, nil
 				}
 				if commonRun(folded, p.pos, src, int(r.off-base)) >= indexMatch {
-					return true, false, nil
+					if told == nil {
+						return true, false, nil
+					}
+					told(r.source)
+					ran = true
 				}
 			}
 		}
 	}
-	if len(linesHit) >= 2 {
+	if ran || len(linesHit) >= 2 {
 		return true, false, nil
 	}
 	return false, deferred, nil
