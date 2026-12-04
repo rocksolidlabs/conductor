@@ -520,6 +520,30 @@ test("a card no one can select, in a tile's preview or a hidden pane, is no card
       ;(document.querySelectorAll('[data-chat-view] [data-permission-question]')[0] as HTMLElement).style.display = ''
     })
 
+    // The same card hidden by `visibility` in an engine that gives no `checkVisibility` (its leaves answer for themselves here):
+    // its leaves keep their boxes, and it is still no card for the copy, the cut or the drag.
+    const veil = (on: boolean) =>
+      page.evaluate((hide) => {
+        const q = document.querySelectorAll('[data-chat-view] [data-permission-question]')[0] as HTMLElement
+        q.style.visibility = hide ? 'hidden' : ''
+        for (const l of Array.from(q.querySelectorAll('[data-card-leaf]'))) {
+          if (hide) Object.defineProperty(l, 'checkVisibility', { value: undefined, configurable: true })
+          else delete (l as unknown as { checkVisibility?: unknown }).checkVisibility
+        }
+        return Array.from(q.querySelectorAll<HTMLElement>('[data-card-leaf]')).some((l) => l.getClientRects().length > 0)
+      }, on)
+    // Hidden so, the leaves still have boxes: the look at a box alone would take the card for one a person can select.
+    expect(await veil(true)).toBe(true)
+    expect(await cc(page, 'select', { card: 0, outside: 'before', at: 0 }, { card: 0, outside: 'after', at: 3 })).toBeGreaterThan(0)
+    const veiled = await selectionNow(page)
+    expect(await copied(page, { card: 0, outside: 'before', at: 0 }, { card: 0, outside: 'after', at: 3 })).toBe(veiled.text)
+    expect(await lastEvent(page, 'copy')).toEqual({ type: 'copy', prevented: false })
+    await copied(page, { card: 0, outside: 'before', at: 0 }, { card: 0, outside: 'after', at: 3 }, 'X')
+    expect(await lastEvent(page, 'cut')).toEqual({ type: 'cut', prevented: false })
+    expect(await cc(page, 'select', { card: 0, outside: 'before', at: 0 }, { card: 0, outside: 'after', at: 3 })).toBeGreaterThan(0)
+    expect(await dragFrom(page, await selectionNow(page))).toEqual({ type: 'dragstart', prevented: false })
+    await veil(false)
+
     // Where no card is, the copy is the engine's: part of the agent's words, exactly.
     const words = await page.evaluate(() => {
       const el = Array.from(document.querySelectorAll('[data-chat-view] [data-chat-words]')).at(-1)!

@@ -136,12 +136,21 @@ export function rangeText(range: Range, met: readonly Element[]): string {
 }
 
 /**
+ * Whether the leaf l is drawn and visible: the engine's own answer where it gives one (`checkVisibility`), else a layout box of its
+ * own and a computed visibility of `visible` (an element hidden by `visibility` keeps its box).
+ */
+function drawn(l: HTMLElement): boolean {
+  if (typeof l.checkVisibility === 'function') return l.checkVisibility({ visibilityProperty: true })
+  return l.getClientRects().length > 0 && l.ownerDocument.defaultView?.getComputedStyle(l).visibility === 'visible'
+}
+
+/**
  * Whether a person can select the stretch s: it lies in no inert subtree (a tile's preview), and a leaf of it is drawn and visible
  * (the stretch itself draws no box of its own). A stretch that is not is no card for the copy or the drag.
  */
 function selectable(s: Element): boolean {
   if (s.closest('[inert]')) return false
-  return Array.from(s.querySelectorAll<HTMLElement>('[data-card-leaf]')).some((l) => (l.checkVisibility ? l.checkVisibility({ visibilityProperty: true }) : l.getClientRects().length > 0))
+  return Array.from(s.querySelectorAll<HTMLElement>('[data-card-leaf]')).some(drawn)
 }
 
 /** The card stretches of doc a person can select, in document order. */
