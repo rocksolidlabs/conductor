@@ -1,0 +1,185 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { renderMarkdown } from './markdown'
+import type { TranscriptEntry } from './protocol'
+import { chatBlocks, type ChatTurn } from './transcript'
+import { approvalsWords, askAgainText, chatCodes, chatFences, chatMessages, codeFirstLine, codeHead, codeLines, highlightable, HIGHLIGHT_MAX_BYTES, HIGHLIGHT_MAX_LINES, replyText, replyTurn, viewWords } from './chatCode'
+
+// The chat's code blocks, a reply's actions and the Session panel's rows (docs/plans/chat-or-terminal.md, design 11): what each block's
+// head says and what its Copy writes, what Copy reply writes, which turn carries the actions and what Ask again sends, and the panel's
+// rows. What a browser draws is chat-rows.spec.ts's.
+
+const at = '2026-12-06T12:00:00.000Z'
+const FIB = [
+  'Here is the classic recursive version in Python:',
+  '',
+  '```python',
+  'def fib(n):',
+  '    if n < 2:',
+  '        return n',
+  '    return fib(n - 1) + fib(n - 2)',
+  '',
+  'print([fib(i) for i in range(10)])  # [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]',
+  '```',
+  '',
+  'Caching fixes that:',
+  '',
+  '```python',
+  'from functools import lru_cache',
+  '',
+  '@lru_cache(maxsize=None)',
+  'def fib(n):',
+  '    if n < 2:',
+  '        return n',
+  '    return fib(n - 1) + fib(n - 2)',
+  '```',
+].join('\n')
+
+const words = readFileSync(new URL('../components/ChatWords.vue', import.meta.url), 'utf8')
+
+describe("the chat's code", () => {
+  it('headsEachBlock: its language and its line count, one line said so, the count alone for no language', () => {
+    expect(codeHead({ lang: 'python', lines: 6 })).toBe('python · 6 lines')
+    expect(codeHead({ lang: 'go', lines: 1 })).toBe('go · 1 line')
+    expect(codeHead({ lang: '', lines: 3 })).toBe('3 lines')
+    expect(codeHead({ lang: '', lines: 1 })).toBe('1 line')
+    expect(codeLines('')).toBe(0)
+    expect(codeLines('one')).toBe(1)
+    expect(codeLines('one\n\nthree')).toBe(3)
+  })
+
+  it('readsTheFencesAsWritten: each block in order, its code exactly the fence content without the break before the closing fence', () => {
+    const f = chatFences(FIB)
+    expect(f).toHaveLength(2)
+    expect(f[0]).toEqual({ lang: 'python', lines: 6, code: 'def fib(n):\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\n\nprint([fib(i) for i in range(10)])  # [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]' })
+    expect(f[1]!.lines).toBe(7)
+    expect(f[1]!.code.startsWith('from functools import lru_cache\n\n@lru_cache')).toBe(true)
+    expect(f[1]!.code.endsWith('fib(n - 2)')).toBe(true)
+    // A trailing blank line the agent wrote inside the fence is its own, and stays.
+    expect(chatFences('```\na\n\n```')[0]!.code).toBe('a\n')
+    // Tildes, a fence inside a list item (its indent the list's) and a quote's are blocks too; an indented block is no fence.
+    const nested = chatFences('~~~sh\nls\n~~~\n\n1. Run:\n\n   ```bash\n   npm ci\n   ```\n\n> ```\n> quoted\n> ```\n\n    indented code\n')
+    expect(nested.map((x) => [x.lang, x.code])).toEqual([['sh', 'ls'], ['bash', 'npm ci'], ['', 'quoted']])
+  })
+
+  it('namesALanguageOnlyByItsLetters: an info string that is no language name gives no head language, and is never asked for colours', () => {
+    expect(chatFences('```c++\nx\n```')[0]!.lang).toBe('c++')
+    expect(chatFences('```C#\nx\n```')[0]!.lang).toBe('C#')
+    expect(chatFences('```python title="a.py"\nx\n```')[0]!.lang).toBe('python')
+    for (const info of ['<img src=x onerror=alert(1)>', '"quoted"', 'a'.repeat(25), 'py/thon', '{.python}']) {
+      const [x] = chatFences('```' + info + '\nx\n```')
+      expect(x!.lang, info).toBe('')
+      expect(codeHead(x!), info).toBe('1 line')
+      expect(highlightable(x!), info).toBe(false)
+    }
+  })
+
+  it('drawsTheFencesInRendersOrder: renderMarkdown draws one pre for each fence, in the same order, holding the same code', () => {
+    const src = 'a\n\n```js\nlet a = "<b>"\n```\n\n- item\n\n  ```mermaid\n  graph TD\n  ```\n\n```\nplain & simple\n```\n'
+    const html = renderMarkdown(src, { dir: '', relativeLinks: false, agentWords: true }).html
+    const pres = [...html.matchAll(/<pre class="md-(code|mermaid)"[^>]*>(?:<code>)?([\s\S]*?)(?:<\/code>)?<\/pre>/g)]
+    const fences = chatFences(src)
+    expect(pres).toHaveLength(fences.length)
+    const unescape = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&')
+    pres.forEach((m, i) => expect(unescape(m[2]!)).toBe(fences[i]!.code + '\n'))
+  })
+
+  it('boundsTheColours: past 400 lines or 64 KiB, or with no language, a block is drawn plain', () => {
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => `x${i}`).join('\n')
+    expect(highlightable({ lang: 'js', code: lines(HIGHLIGHT_MAX_LINES), lines: HIGHLIGHT_MAX_LINES })).toBe(true)
+    expect(highlightable({ lang: 'js', code: lines(HIGHLIGHT_MAX_LINES + 1), lines: HIGHLIGHT_MAX_LINES + 1 })).toBe(false)
+    expect(highlightable({ lang: 'js', code: 'é'.repeat(HIGHLIGHT_MAX_BYTES / 2), lines: 1 })).toBe(true)
+    expect(highlightable({ lang: 'js', code: 'é'.repeat(HIGHLIGHT_MAX_BYTES / 2 + 1), lines: 1 })).toBe(false)
+    expect(highlightable({ lang: '', code: 'x', lines: 1 })).toBe(false)
+  })
+
+  it('framesWithTheDomsOwnCalls: the head and Copy are text set on elements made by the DOM, the copy the fence content, no markup made', () => {
+    const script = words.slice(0, words.indexOf('<template>'))
+    expect(script).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|DOMParser|v-html/)
+    expect(script).toContain('label.textContent = codeHead(fence)')
+    expect(script).toContain("button.addEventListener('click', () => void copy(fence.code))")
+    expect(script).toContain("button.append(copyIcon(), document.createTextNode('Copy'))")
+    // A colour is set only as a hex value, and a token's text only as text; tokens that do not hold the code exactly draw nothing.
+    expect(script).toContain('if (HEX.test(t.color)) span.style.color = t.color')
+    expect(script).toContain('span.textContent = t.text')
+    expect(script).toContain("if (lines.map((l) => l.map((t) => t.text).join('')).join('\\n') !== code) return")
+    // A count of blocks that does not match the fences leaves every block plain.
+    expect(script).toContain('if (!pres.length || pres.length !== fences.length) return')
+  })
+
+  it('namesARowByItsFirstLine: the first line with any characters, trimmed', () => {
+    expect(codeFirstLine('\n\n   @lru_cache(maxsize=None)\ndef fib(n):')).toBe('@lru_cache(maxsize=None)')
+    expect(codeFirstLine('  \n\t\n')).toBe('')
+  })
+})
+
+const turn = (over: Partial<ChatTurn>): ChatTurn => ({ kind: 'turn', key: '0:1', turn: 1, prompts: [], items: [], steps: [], running: false, outcome: 'done', ...over })
+const prompt = (seq: number, over: Partial<TranscriptEntry> = {}): TranscriptEntry => ({ seq, mark: seq, rev: 0, at, kind: 'prompt', turn: 1, text: `message ${seq}`, by: 'person', byName: 'Ada', ...over })
+
+describe("a reply's actions", () => {
+  it("copiesTheReplysWords: each text block's own source in order, a blank line between; a file change or a question writes nothing", () => {
+    const file: TranscriptEntry = { seq: 4, mark: 4, rev: 0, at, kind: 'file', turn: 1, path: 'a.go' }
+    expect(replyText(turn({ items: [{ kind: 'text', seq: 2, ref: 'm1', text: 'First, **bold**.', final: true }, { kind: 'file', entry: file }, { kind: 'text', seq: 5, ref: 'm2', text: '```go\nx\n```', final: true }] }))).toBe('First, **bold**.\n\n```go\nx\n```')
+    expect(replyText(turn({ items: [{ kind: 'file', entry: file }] }))).toBe('')
+  })
+
+  it('carriesTheActionsOnTheLatestTurnOnceEnded: none while it runs, none on an earlier turn, a notice after it changes nothing', () => {
+    const entries: TranscriptEntry[] = [
+      { seq: 1, mark: 1, rev: 0, at, kind: 'turn', turn: 1, phase: 'start' },
+      { seq: 2, mark: 2, rev: 0, at, kind: 'turn', turn: 1, phase: 'end', outcome: 'done' },
+      { seq: 3, mark: 3, rev: 0, at, kind: 'turn', turn: 2, phase: 'start' },
+    ]
+    expect(replyTurn(chatBlocks(entries))).toBeNull()
+    const ended = [...entries, { seq: 4, mark: 4, rev: 0, at, kind: 'turn', turn: 2, phase: 'end', outcome: 'interrupted' } as TranscriptEntry, { seq: 5, mark: 5, rev: 0, at, kind: 'notice', turn: 2, code: 'moved', words: 'Moved to Chat.' } as TranscriptEntry]
+    expect(replyTurn(chatBlocks(ended))?.turn).toBe(2)
+    expect(replyTurn([])).toBeNull()
+  })
+
+  it("asksAgainWithTheMessageAsWritten: the turn's last message that is no answer, never one the agent expanded, none without text", () => {
+    expect(askAgainText(turn({ prompts: [prompt(1), prompt(2, { text: 'say it\nagain' })] }))).toBe('say it\nagain')
+    expect(askAgainText(turn({ prompts: [prompt(1), prompt(2, { answers: 'q1', text: undefined })] }))).toBe('message 1')
+    expect(askAgainText(turn({ prompts: [prompt(1, { expanded: true, text: '/fix-issue 12' })] }))).toBe('')
+    expect(askAgainText(turn({ prompts: [prompt(1, { text: '' })] }))).toBe('')
+    expect(askAgainText(turn({ prompts: [] }))).toBe('')
+  })
+})
+
+describe('the Session panel', () => {
+  const whole: TranscriptEntry[] = [
+    { seq: 1, mark: 1, rev: 0, at, kind: 'notice', turn: 0, code: 'moved', words: 'Moved to Chat.' },
+    prompt(2),
+    { seq: 3, mark: 3, rev: 0, at, kind: 'text', turn: 1, ref: 'm', text: FIB },
+    prompt(4, { by: 'conductor', byName: undefined }),
+    prompt(5, { by: 'conductor', byName: 'Ada', byPerson: true }),
+    prompt(6, { answers: 'q', text: undefined }),
+  ]
+
+  it('countsThePeoplesMessagesOfAWholeConversation: none counted where the page lacks its start, a seq, or a gap is open', () => {
+    // Conductor's own line is no person's; a line it carried for a person, and an answer, are.
+    expect(chatMessages(whole, null)).toBe(3)
+    expect(chatMessages(whole, 3)).toBeNull()
+    expect(chatMessages(whole.slice(1), null)).toBeNull()
+    expect(chatMessages(whole.filter((e) => e.seq !== 3), null)).toBeNull()
+    expect(chatMessages([], null)).toBeNull()
+    expect(viewWords('protocol', 1)).toBe('Chat, 1 message')
+    expect(viewWords('protocol', 3)).toBe('Chat, 3 messages')
+    expect(viewWords('protocol', 0)).toBe('Chat, 0 messages')
+    expect(viewWords('protocol', null)).toBe('Chat')
+    expect(viewWords('terminal', 3)).toBe('Terminal')
+  })
+
+  it("listsEveryBlockOldestFirstByTheIdItIsDrawnUnder: the text block's seq and its place", () => {
+    const codes = chatCodes(whole)
+    expect(codes.map((c) => [c.id, c.lang, c.lines, codeFirstLine(c.code)])).toEqual([
+      ['3:0', 'python', 6, 'def fib(n):'],
+      ['3:1', 'python', 7, 'from functools import lru_cache'],
+    ])
+    // The chat draws each frame under that id.
+    expect(words).toContain("figure.setAttribute('data-chat-code', `${props.seq}:${place}`)")
+  })
+
+  it('saysTheApprovals: Yolo on or off, in its words', () => {
+    expect(approvalsWords(true)).toBe('Yolo on. The agent acts without asking.')
+    expect(approvalsWords(false)).toBe('Yolo off. The agent asks first.')
+  })
+})

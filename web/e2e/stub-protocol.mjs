@@ -44,6 +44,7 @@
 //   "hold"       the turn's words wait at a gate of its own: <conversation>.held is written as it waits, and it goes on once
 //                <conversation>.go exists in $HOME/.stub-sessions (or the turn is interrupted)
 //   "markdown"   the words hold Markdown, raw HTML among it (an image with a handler), a link to http and one to https
+//   "fibonacci"  the words are prose with inline code and two fenced Python blocks (FIBONACCI), no "stub chat:" before them
 //   "ask <kind>" a Bash call announced in the stream, then put to Conductor's permission route with the session's own agent
 //                token (CONDUCTOR_NOTIFY_URL, CONDUCTOR_NOTIFY_TOKEN), as the prompt tool does, held until answered; kind is
 //                short (one field, one line), long (a command over many lines), hidden (a command holding characters a person
@@ -416,7 +417,9 @@ async function turn(m) {
     ? `stub attached: ${files.join(', ')}`
     : /\bmarkdown\b/.test(text)
       ? 'stub chat: **bold** words <img src=x onerror="document.title=1"> and a list:\n\n- one\n- two\n\n[plain](http://example.invalid/) [safe](https://example.invalid/)'
-      : `stub chat: ${text}`
+      : /\bfibonacci\b/.test(text)
+        ? FIBONACCI
+        : `stub chat: ${text}`
   send({ type: 'stream_event', event: { type: 'message_start', message: { id: msg, type: 'message', role: 'assistant', content: [], model: 'stub' } },
     parent_tool_use_id: null, session_id: session, uuid: uuid() })
   send({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, parent_tool_use_id: null, session_id: session, uuid: uuid() })
@@ -446,6 +449,39 @@ async function turn(m) {
     session_id: session, total_cost_usd: cost, usage: { input_tokens: 4, cache_creation_input_tokens: 0, cache_read_input_tokens: 10, output_tokens: 7 },
     user_message_uuid: m.uuid, uuid: uuid() })
 }
+
+// The words of a message that holds "fibonacci": prose with inline code and two fenced Python blocks, the second of more than 64
+// bytes (the chat's code blocks, their heads and their Copy).
+const FIBONACCI = [
+  'Here is the classic recursive version in Python:',
+  '',
+  '```python',
+  'def fib(n):',
+  '    if n < 2:',
+  '        return n',
+  '    return fib(n - 1) + fib(n - 2)',
+  '',
+  'print([fib(i) for i in range(10)])  # [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]',
+  '```',
+  '',
+  'The base case returns `n` itself for 0 and 1; every other value is the sum of the two before it.',
+  '',
+  'This version recomputes the same values many times, so it takes exponential time and `fib(35)` is already noticeably slow. Caching the results fixes that while keeping the recursion:',
+  '',
+  '```python',
+  'from functools import lru_cache',
+  '',
+  '@lru_cache(maxsize=None)',
+  'def fib(n):',
+  '    if n < 2:',
+  '        return n',
+  '    return fib(n - 1) + fib(n - 2)',
+  '```',
+  '',
+  "Each value is now computed once, so it runs in linear time. Python's default recursion limit still caps a cold call at `n` of roughly 1000.",
+  '',
+  "If you'd like it in a different language, tell me which one.",
+].join('\n')
 
 const lines = createInterface({ input: process.stdin })
 lines.on('line', (line) => {

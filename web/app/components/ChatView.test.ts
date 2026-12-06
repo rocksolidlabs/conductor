@@ -80,8 +80,11 @@ describe('the chat', () => {
   })
 
   it("rendersEachBlockOnce: an agent's block of words is rendered again only when its own text changes, not at every change of the chat", () => {
-    // Its own component, whose rendering is computed from its text alone.
-    expect(words).toMatch(/defineProps<\{ text: string \}>\(\)/)
+    // Its own component, whose rendering is computed from its text alone (`framed` and `seq` say how its code blocks are framed).
+    expect(words).toContain('defineProps<{ text: string; framed?: boolean; seq?: number }>()')
+    expect(words).toContain("const html = computed(() => renderMarkdown(props.text, { dir: '', relativeLinks: false, agentWords: true }).html)")
+    // Its frames are made again only where Vue set the HTML again: when the text changed.
+    expect(words).toContain("watch(html, enhance, { flush: 'post' })")
     expect(view).not.toContain('renderMarkdown(')
   })
 

@@ -1,0 +1,124 @@
+import MarkdownIt from 'markdown-it'
+import { chatBlocks, promptSigner, CONDUCTOR_SIGNATURE, type ChatBlock, type ChatTurn } from './transcript'
+import type { TranscriptEntry } from './protocol'
+
+// What a chat draws of the code in the agent's words and of a turn's reply (docs/plans/chat-or-terminal.md, design 11): each fenced
+// block's head (`python · 6 lines`) and the code its Copy writes, the reply's Copy, the message Ask again sends, and the Session
+// panel's code rows and message count. Pure: the agent's words are parsed by markdown-it as renderMarkdown parses them, and nothing
+// here makes markup.
+
+/** A language name the head shows and the highlighter is asked for; any other info string gives none. */
+export const CODE_LANG = /^[A-Za-z0-9+#.-]{1,24}$/
+/** A block past either is drawn plain: the highlighter is never asked for it. */
+export const HIGHLIGHT_MAX_LINES = 400
+export const HIGHLIGHT_MAX_BYTES = 64 * 1024
+
+/** One fenced block of an agent's words, in the order the words give them. */
+export interface ChatFence {
+  /** The info string's first word when it is a language name (CODE_LANG), else ''. */
+  lang: string
+  /** The block's code as the agent wrote it: the fence's content, without the line break that ends its last line. */
+  code: string
+  lines: number
+}
+
+const enc = new TextEncoder()
+
+/** How many lines a block's code holds: one for a line with no break, none for no code at all. */
+export function codeLines(code: string): number {
+  return code === '' ? 0 : code.split('\n').length
+}
+
+/** A block's head: `python · 6 lines`, `1 line`, or the count alone where the fence names no language. */
+export function codeHead(f: Pick<ChatFence, 'lang' | 'lines'>): string {
+  const count = f.lines === 1 ? '1 line' : `${f.lines} lines`
+  return f.lang ? `${f.lang} · ${count}` : count
+}
+
+/** Whether a block is coloured: it names a language and is within the bounds. */
+export function highlightable(f: ChatFence): boolean {
+  return !!f.lang && f.lines <= HIGHLIGHT_MAX_LINES && enc.encode(f.code).length <= HIGHLIGHT_MAX_BYTES
+}
+
+/**
+ * The fenced blocks of an agent's words, at any depth (a list's, a quote's), in document order: the order renderMarkdown draws
+ * them in (each a `pre.md-code`, a `mermaid` one a `pre.md-mermaid`). An indented block is no fence and is not one of them.
+ */
+export function chatFences(src: string): ChatFence[] {
+  const tokens = new MarkdownIt({ html: false, linkify: false, typographer: false }).parse(src, {})
+  const out: ChatFence[] = []
+  for (const t of tokens) {
+    if (t.type !== 'fence') continue
+    const word = (t.info || '').trim().split(/\s+/)[0] ?? ''
+    const code = t.content.endsWith('\n') ? t.content.slice(0, -1) : t.content
+    out.push({ lang: CODE_LANG.test(word) ? word : '', code, lines: codeLines(code) })
+  }
+  return out
+}
+
+/** A block's first line with any characters other than spaces, trimmed: what the Session panel's row names it by. */
+export function codeFirstLine(code: string): string {
+  for (const line of code.split('\n')) if (line.trim()) return line.trim()
+  return ''
+}
+
+/** What Copy reply writes: the turn's words, each text block's own source in order, a blank line between. */
+export function replyText(t: Pick<ChatTurn, 'items'>): string {
+  return t.items.flatMap((it) => (it.kind === 'text' && it.text ? [it.text] : [])).join('\n\n')
+}
+
+/** The turn whose reply carries Copy reply and Ask again: the latest turn, once it has ended; none while it runs. */
+export function replyTurn(blocks: readonly ChatBlock[]): ChatTurn | null {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i]!
+    if (b.kind !== 'turn') continue
+    return !b.running && b.outcome ? b : null
+  }
+  return null
+}
+
+/**
+ * The message Ask again sends, as written: the turn's last message that is not an answer to a question, when it has text and was
+ * not one the agent expanded (the page did not see the person type it); none otherwise.
+ */
+export function askAgainText(t: Pick<ChatTurn, 'prompts'>): string {
+  const p = [...t.prompts].reverse().find((e) => !e.answers)
+  if (!p || p.expanded || !p.text) return ''
+  return p.text
+}
+
+/** A code block the Session panel lists: the id it is drawn under in the conversation (`<text block's seq>:<place>`) and its fence. */
+export interface ChatCode extends ChatFence {
+  id: string
+}
+
+/** Every fenced block of the agent's words the page holds, oldest first, with the id each is drawn under (`data-chat-code`). */
+export function chatCodes(entries: readonly TranscriptEntry[]): ChatCode[] {
+  const out: ChatCode[] = []
+  for (const b of chatBlocks(entries)) {
+    if (b.kind !== 'turn') continue
+    for (const it of b.items) if (it.kind === 'text') chatFences(it.text).forEach((f, i) => out.push({ ...f, id: `${it.seq}:${i}` }))
+  }
+  return out
+}
+
+/**
+ * How many messages people sent in the chat, where the page holds its whole conversation (its first entry and every one after it,
+ * with no gap a replay left open); null where it does not. A line Conductor wrote for itself is no person's message.
+ */
+export function chatMessages(entries: readonly TranscriptEntry[], gap: number | null): number | null {
+  if (gap !== null || !entries.length || entries[0]!.seq !== 1 || entries[entries.length - 1]!.seq !== entries.length) return null
+  return entries.filter((e) => e.kind === 'prompt' && promptSigner(e)?.label !== CONDUCTOR_SIGNATURE).length
+}
+
+/** The Session panel's View row: `Chat, 3 messages` where the count is known, else the way alone. */
+export function viewWords(way: 'protocol' | 'terminal', messages: number | null): string {
+  if (way !== 'protocol') return 'Terminal'
+  if (messages === null) return 'Chat'
+  return `Chat, ${messages === 1 ? '1 message' : `${messages} messages`}`
+}
+
+/** The Session panel's Approvals row. */
+export function approvalsWords(yolo: boolean): string {
+  return yolo ? 'Yolo on. The agent acts without asking.' : 'Yolo off. The agent asks first.'
+}
