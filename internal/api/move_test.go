@@ -74,19 +74,24 @@ func refusalOf(out map[string]any) (code, words string) {
 	return code, words
 }
 
-// I21: a move to Chat on a terminal session that has reported no ended turn
-// is refused move_refused with the plan's words; after a done from a turn
-// source it is made, through the session's Runtime's pipes.
+// I21: a move to Chat on a terminal session that has reported no ended turn,
+// and whose terminal shows no prompt a fresh move could take, is noted in
+// the plan's words, nothing started; after a done from a turn source it is
+// made, through the session's Runtime's pipes.
 func TestMoveNeedsAFirstTurn(t *testing.T) {
 	c := newMoveEnv(t, nil, nil)
 	l := c.launch(t)
 	id := l.Info().ID
 	code, out := c.move(t, id, session.WayProtocol)
-	if got, words := refusalOf(out); code != http.StatusConflict || got != "move_refused" || words != session.FirstReplyWords {
+	if code != http.StatusOK || out["noted"] != session.WayProtocol || out["why"] != session.AfterFirstReplyWords {
 		t.Fatalf("before the first turn: %d %v", code, out)
 	}
 	if n := len(c.pipeSpecs()); n != 0 {
 		t.Fatalf("%d chats started before the first turn", n)
+	}
+	// Taken back: the press after the turn's end makes it.
+	if code, out := c.move(t, id, session.WayTerminal); code != http.StatusOK || out["noted"] != nil {
+		t.Fatalf("taken back: %d %v", code, out)
 	}
 	c.turnEnded(t, id)
 	code, out = c.move(t, id, session.WayProtocol)
@@ -432,8 +437,9 @@ func (c *chatEnvT) listedFirstTurn(t *testing.T, id string) bool {
 }
 
 // offersChatAfterItsTurn: the session id, resumable from its start, lists
-// no firstTurn and refuses the move to Chat until its own turn has ended;
-// then it lists firstTurn and the move is made.
+// no firstTurn and notes the move to Chat until its own turn has ended
+// (never a fresh move: its conversation is resumable); then it lists
+// firstTurn and the move is made.
 func (c *chatEnvT) offersChatAfterItsTurn(t *testing.T, id, what string) {
 	t.Helper()
 	info := c.local(id).Info()
@@ -443,10 +449,11 @@ func (c *chatEnvT) offersChatAfterItsTurn(t *testing.T, id, what string) {
 	if c.listedFirstTurn(t, id) {
 		t.Fatalf("%s: listed firstTurn before its own turn", what)
 	}
-	if code, out := c.move(t, id, session.WayProtocol); code != http.StatusConflict {
+	if code, out := c.move(t, id, session.WayProtocol); code != http.StatusOK || out["noted"] != session.WayProtocol || out["why"] != session.AfterFirstReplyWords {
 		t.Fatalf("%s: before its turn: %d %v", what, code, out)
-	} else if got, words := refusalOf(out); got != "move_refused" || words != session.FirstReplyWords {
-		t.Fatalf("%s: before its turn: %v", what, out)
+	}
+	if code, out := c.move(t, id, session.WayTerminal); code != http.StatusOK || out["noted"] != nil {
+		t.Fatalf("%s: taken back: %d %v", what, code, out)
 	}
 	c.turnEnded(t, id)
 	if !c.listedFirstTurn(t, id) {

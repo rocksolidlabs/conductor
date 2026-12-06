@@ -778,7 +778,7 @@ func (s *Local) Submit(ctx context.Context, sub Submission) (SubmitResult, error
 		// while the program is known not to read, and is withdrawn when
 		// the session ends its controller (not when the controller only
 		// goes): its text, and its Enter once the text is typed.
-		wait:     writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait, from: from, gone: sub.Withdrawn, hold: sub.Hold},
+		wait:     writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait, from: from, gone: sub.Withdrawn, hold: sub.Hold, line: true},
 		aside:    aside,
 		claim:    new(atomic.Uint64),
 		decision: sub.Decision,
@@ -2083,7 +2083,7 @@ func (s *Local) enterAgain(ctx context.Context, atPrompt func() error, last bool
 	guard := s.enterGuard(func(att Attention) bool {
 		return att.State == AttentionNeedsInput
 	})
-	again := writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait, guard: func() error {
+	again := writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait, line: true, guard: func() error {
 		if err := atPrompt(); err != nil {
 			return err
 		}

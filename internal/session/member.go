@@ -130,7 +130,7 @@ func (s *Local) moveMember(m MoveStarts, fresh bool) error {
 	done := s.moveDone
 	s.mu.Unlock()
 	if fresh {
-		go s.moveFresh(m)
+		go s.moveFresh(m, MemberMovedWords)
 	} else {
 		go s.move(WayTerminal, WayProtocol, m, "")
 	}
@@ -147,13 +147,16 @@ func (s *Local) moveMember(m MoveStarts, fresh bool) error {
 	return &MoveFellBack{Words: why}
 }
 
-// moveFresh is MoveFresh's move, on a goroutine of its own, the session
-// marked moving: the terminal stopped and proven gone with its group, the
-// chat's child started on a new conversation; a start that fails has its
-// child's group proven gone too and a terminal started afresh on another
-// new conversation; both failing end the session with both failures'
-// words. A Stop cancels what it waits on, and nothing starts after it.
-func (s *Local) moveFresh(m MoveStarts) {
+// moveFresh is a fresh move (a member's MoveFresh, an opening's OpenFresh,
+// a person's press of Chat before the first reply), on a goroutine of its
+// own, the session marked moving: the terminal stopped and proven gone with
+// its group, the chat's child started on a new conversation, unused until a
+// message is appended to its queue (freshUnused), the move's notice words
+// (none for "", noteFreshMove); a start that fails has its child's group
+// proven gone too and a terminal started afresh on another new
+// conversation; both failing end the session with both failures' words. A
+// Stop cancels what it waits on, and nothing starts after it.
+func (s *Local) moveFresh(m MoveStarts, words string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
 	s.moveCancel = cancel
@@ -200,8 +203,9 @@ func (s *Local) moveFresh(m MoveStarts) {
 	if err == nil {
 		s.mu.Lock()
 		s.movedWith = m
+		s.freshUnused = true
 		s.mu.Unlock()
-		s.movedMember()
+		s.noteFreshMove(words)
 		return
 	}
 	if stopped() {
@@ -283,16 +287,40 @@ func (s *Local) freshConversation() {
 	s.mu.Unlock()
 }
 
-// movedMember says a member's move is made: the boundary's notice in the
-// transcript and the activity's line.
-func (s *Local) movedMember() {
+// noteFreshMove says a fresh move is made, in words: the boundary's notice
+// in the transcript and the activity's line ("Runs as a chat for its run."
+// for a member, MovedToChatWords for a person's press); nothing for "" (an
+// opening in Chat, whose chat begins empty).
+func (s *Local) noteFreshMove(words string) {
+	if words == "" {
+		return
+	}
 	var out applied
 	out.event = "moved"
 	s.mu.Lock()
-	s.addEntryLocked(TranscriptEntry{Kind: EntryNotice, Code: noticeMoved, Words: MemberMovedWords}, &out)
+	s.addEntryLocked(TranscriptEntry{Kind: EntryNotice, Code: noticeMoved, Words: words}, &out)
 	s.mu.Unlock()
 	s.sendApplied(out)
-	s.Record(ActivityEntry{Type: ActivityStatus, Message: MemberMovedWords})
+	s.Record(ActivityEntry{Type: ActivityStatus, Message: words})
+}
+
+// conversation is the session's conversation as it stands (a copy), nil
+// for none.
+func (s *Local) conversation() *AgentSession {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.info.AgentSession == nil {
+		return nil
+	}
+	as := *s.info.AgentSession
+	return &as
+}
+
+// setConversation puts back a conversation conversation took.
+func (s *Local) setConversation(as *AgentSession) {
+	s.mu.Lock()
+	s.info.AgentSession = as
+	s.mu.Unlock()
 }
 
 // newConversationID is a new agent conversation id: a random UUID, the

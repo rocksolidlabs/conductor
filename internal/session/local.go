@@ -194,6 +194,17 @@ type Options struct {
 	// (MoveFresh, MoveResumed).
 	MemberWay     string
 	MemberResumes bool
+	// Opens says the session opens in Chat: a person's launch as Chat that
+	// carried no first message, of an agent that starts a fresh chat. It
+	// runs in its terminal until the agent's own program draws its prompt
+	// with nothing written to it but answers to its startup questions, and
+	// then moves to a fresh chat (OpenFresh, opening.go). Set before the
+	// session is published, so its first welcome says it.
+	Opens bool
+	// LaunchMessage says the session's launch carried a first message,
+	// fixed before the session is published: its press of Chat before its
+	// first reply is never a fresh move.
+	LaunchMessage bool
 	// Questions are the agent's other startup questions (the catalog's
 	// questions; round 13, G2c), held exactly as the trust question is:
 	// source "trust", their answers the choices, typed text refused while
@@ -298,7 +309,7 @@ type Local struct {
 	plansReal string
 	planFiles map[string]bool
 
-	mu   sync.Mutex // guards info, events and lastOutput, and orders ring writes against attaches
+	mu   countedMutex // guards info, events and lastOutput, and orders ring writes against attaches
 	info Info
 	// renamed says a person renamed the session (Rename): a resume of it
 	// starts under info.Name, not the name it was launched with. Under mu.
@@ -560,6 +571,32 @@ type Local struct {
 	// refused after either (MoveFresh). Only such a member keeps typedText.
 	typedText atomic.Bool
 	submitted atomic.Bool
+	// written is the terminal's written fact (written.go, account): set
+	// once something other than its automatic replies was committed to
+	// the terminal since it started; reportCarry the prefix of an automatic
+	// report the last committed write left unresolved (nil for none), both
+	// the writer's alone but for a terminal started anew (renewWritten);
+	// exempted counts the writes the one exemption took.
+	written     atomic.Bool
+	reportCarry atomic.Pointer[[]byte]
+	exempted    atomic.Uint64
+	// opens says the session opens in Chat (Options.Opens) and the opening
+	// lives; opensShown that its terminal is shown meanwhile, never cleared
+	// while it lives (opening.go). Guarded by mu.
+	opens, opensShown bool
+	// freshUnused says the session runs as a chat whose conversation a
+	// fresh move began, and no message has ever been appended to its queue:
+	// set by the fresh move alone, cleared at the append (submitProtocol)
+	// and as the chat is left. Guarded by mu.
+	freshUnused bool
+	// beforeAdmit and insideAdmit, tests' seams, run in a fresh move's
+	// admission (admitFresh): after its reading and before its locks, and
+	// with both locks held after the feed count's comparison, before the
+	// commitment.
+	beforeAdmit atomic.Pointer[func()]
+	insideAdmit atomic.Pointer[func()]
+	// promptReads counts the readings ReadPrompt has taken (a test's).
+	promptReads atomic.Uint64
 	// endedTurn is the agent's name for the last turn whose end was
 	// recorded (a done whose report named its turn): a done naming it
 	// again is the same report, however much has happened since, and a
@@ -885,6 +922,8 @@ func NewLocal(info Info, proc Process, opts Options) *Local {
 		log:    opts.Log.With("session", info.ID),
 		info:   info,
 		ended:  make(chan struct{}),
+		// The opening lives from the session's start, before any welcome.
+		opens: opts.Opens,
 
 		submitting:  make(chan struct{}, 1),
 		personTyped: make(chan struct{}),
@@ -3664,6 +3703,9 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 	// size or keys until its end, as the window that pressed it does.
 	// Never both (moveStandingLocked).
 	welcome.Noted, welcome.Moving = s.moveStandingLocked()
+	// An opening in Chat (opening.go): another window or a reload shows
+	// what the window that launched it shows.
+	welcome.Opens, welcome.OpensShown = s.openingLocked()
 	if o.State != nil {
 		// What follows the welcome, said only to a client that asked.
 		switch {
@@ -4058,6 +4100,10 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 	// the session shows or reads on the screen: a question's choice, a
 	// startup question's answer, a dialog's key (before sets it).
 	toDialog := false
+	// exempt says the keys, as the writer takes them, are the one
+	// exemption from the terminal's written fact (before sets it).
+	exempt := false
+	o.exempt = func() bool { return exempt }
 	// Keys are withdrawn as the connection ends, and, as a submission is,
 	// once its credential no longer stands (a link's: revoked or expired,
 	// or on a host its server not heard from lately), asked as they are
@@ -4218,9 +4264,15 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// instead (shownDrawn false): a choice of the older one is no
 		// answer to it.
 		shownDrawn := true
+		// drawnNow says the startup watcher's output shows the question
+		// shown drawn now, by its words: the present evidence the one
+		// exemption from the written fact needs (exemptWrite).
+		drawnNow := false
 		if s.trust != nil && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && s.trust.Watching() {
-			if _, drawn := s.startupShown(s.trust.Text()); drawn != "" && !sameWords(drawn, shown.words()) {
+			if _, drawn, on := s.startupShownOn(s.trust.Text()); drawn != "" && !sameWords(drawn, shown.words()) {
 				shownDrawn = false
+			} else {
+				drawnNow = on
 			}
 		}
 		// Whether the keys may reach a startup question at all, asked or
@@ -4286,10 +4338,17 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// screen goes behind, so that the watcher asks only what is drawn
 		// after.
 		startupOnScreen, onScreenHeld := false, false
+		startupDrawn := false
 		var startupWords string
 		if s.trust != nil && !quiet && !isTerminalReport(data) && s.trust.Watching() {
 			text := s.trust.Text()
-			if q, words := s.startupShown(text); q != nil && picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, maybe) {
+			q, words, on := s.startupShownOn(text)
+			// A startup question the session recognises on the screen now,
+			// in this reading, whether or not it is asked yet: the present
+			// evidence a raw dialog key's exemption from the written fact
+			// needs (exemptWrite).
+			startupDrawn = on
+			if q != nil && picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, maybe) {
 				startupWords = words
 				if picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, keys) {
 					startupOnScreen = true
@@ -4298,6 +4357,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 				}
 			}
 		}
+		exempt = exemptWrite(shown, drawnNow, startupDrawn, question, ownAnswer, data)
 		if startupOnScreen && !startupAnswer && !ownAnswer {
 			s.mu.Lock()
 			att := s.info.Attention
@@ -5506,15 +5566,23 @@ func (s *Local) startupSeen(text string) (q *StartupQuestion, words string, seen
 // tail's words with the question's reads them the same way. Without the
 // screen, or when it does not show them, the tail's words.
 func (s *Local) startupShown(text string) (*StartupQuestion, string) {
+	q, words, _ := s.startupShownOn(text)
+	return q, words
+}
+
+// startupShownOn is startupShown with whether the question's words are on
+// the screen the questions are read from as it reads it (asked: the screen
+// model, not the output's tail), in the same reading.
+func (s *Local) startupShownOn(text string) (*StartupQuestion, string, bool) {
 	q, words := s.lastStartupQ(text)
 	if q != nil && s.asked != nil {
 		if whole, _, _, _ := s.asked.Whole(); whole != "" {
 			if w := q.words(whole); w != "" {
-				return q, w
+				return q, w, true
 			}
 		}
 	}
-	return q, words
+	return q, words, false
 }
 
 // noteDialogAnswered notes the dialog of words as answered (dialogAnswered),

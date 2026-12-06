@@ -1052,6 +1052,9 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 	out.event = "submit"
 	q.seq = s.addEntryLocked(e, &out)
 	p.queue = append(p.queue, q)
+	// Appended: a chat a fresh move began is no longer unused, whatever
+	// becomes of the message.
+	s.freshUnused = false
 	out.kick = true
 	s.mu.Unlock()
 	s.sendApplied(out)
