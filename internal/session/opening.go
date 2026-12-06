@@ -235,6 +235,9 @@ func (s *Local) EndOpening() bool {
 		return false
 	}
 	s.opens, s.opensShown = false, false
+	// The note of a launch as Chat is owed from this moment, in the same
+	// hold: a press of Terminal after it withdraws it (NoteOpeningEnd).
+	s.openNoteOwed = true
 	s.broadcastWayLocked()
 	return true
 }

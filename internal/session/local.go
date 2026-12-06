@@ -584,6 +584,10 @@ type Local struct {
 	// lives; opensShown that its terminal is shown meanwhile, never cleared
 	// while it lives (opening.go). Guarded by mu.
 	opens, opensShown bool
+	// openNoteOwed says an opening ended without its chat (EndOpening, its
+	// move's fall back) and owes the note of a launch as Chat
+	// (NoteOpeningEnd); a press of Terminal withdraws it. Guarded by mu.
+	openNoteOwed bool
 	// freshUnused says the session runs as a chat whose conversation a
 	// fresh move began, and no message has ever been appended to its queue:
 	// set by the fresh move alone, cleared at the append (submitProtocol)

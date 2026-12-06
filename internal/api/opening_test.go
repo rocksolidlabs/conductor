@@ -260,3 +260,39 @@ func TestListingSaysOpensChat(t *testing.T) {
 		t.Fatal("the built-in Claude Code does not open a chat")
 	}
 }
+
+// The note of an opening that ended without its chat is the server's
+// noteOpeningEnd: held until a press of Terminal has been made through the
+// route, it notes nothing and says nothing; with no press it notes the
+// move once.
+func TestAPressOfTerminalWithdrawsTheOpeningsNote(t *testing.T) {
+	for _, pressed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "pressed", false: "not pressed"}[pressed], func(t *testing.T) {
+			c := newMoveEnv(t, nil, nil)
+			openingTerminals(c)
+			code, out := c.launchAs(t, map[string]any{"way": session.WayProtocol})
+			if code != http.StatusCreated {
+				t.Fatalf("the launch: %d %v", code, out)
+			}
+			l := c.local(out["id"].(string))
+			// The opening's look ends it (something written), its note's
+			// callback not yet run.
+			if !l.EndOpening() {
+				t.Fatal("the opening did not end")
+			}
+			if pressed {
+				if code, out := c.move(t, l.Info().ID, session.WayTerminal); code != http.StatusOK || out["noted"] != nil {
+					t.Fatalf("Terminal: %d %v", code, out)
+				}
+			}
+			c.srv.noteOpeningEnd(t.Context(), l)
+			to, why := l.Noted()
+			switch {
+			case pressed && to != "":
+				t.Fatalf("noted %q after a press of Terminal", to)
+			case !pressed && (to != session.WayProtocol || why != session.AfterFirstReplyWords):
+				t.Fatalf("not noted: %q %q", to, why)
+			}
+		})
+	}
+}

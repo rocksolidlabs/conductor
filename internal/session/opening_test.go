@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -905,4 +906,56 @@ func TestAWriteAndAFreshPressNeverCross(t *testing.T) {
 			t.Fatalf("way %s, written %v", s.Way(), s.Written())
 		}
 	})
+}
+
+// The end of an opening and its note are one step: the note a launch as
+// Chat makes is owed from the end, ended by the opening's look or by its
+// fresh move's fall back, and a press of Terminal made before the note
+// (its callback held) withdraws it: nothing is noted after. Without the
+// press it is noted once.
+func TestTheOpeningsNoteIsWithdrawnByTerminal(t *testing.T) {
+	noChat := ProtocolStart(func(context.Context, string) (Child, Protocol, error) {
+		return nil, nil, errors.New("the chat's child did not start")
+	})
+	ends := map[string]func(t *testing.T, s *Local, p *fakeProc, ts *terminals){
+		"ended by its look": func(t *testing.T, s *Local, _ *fakeProc, _ *terminals) {
+			if !s.EndOpening() {
+				t.Fatal("the opening did not end")
+			}
+		},
+		"ended by its fall back": func(t *testing.T, s *Local, p *fakeProc, ts *terminals) {
+			draw(t, s, p, claudePromptRow(""))
+			if err := s.OpenFresh(s.ReadPrompt(), MoveStarts{Protocol: noChat, Terminal: ts.start, Gone: GroupGone}); !errors.Is(err, ErrMoveFellBack) {
+				t.Fatalf("OpenFresh = %v, want the fall back", err)
+			}
+		},
+	}
+	for name, end := range ends {
+		for _, pressed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, Terminal pressed %v", name, pressed), func(t *testing.T) {
+				s, p := openingSession(t, true, false)
+				f, ts := sessiontest.NewFakeProtocol(), &terminals{}
+				ts.cleanup(t)
+				end(t, s, p, ts)
+				m := MoveStarts{Protocol: f.Start(), Terminal: ts.start, Gone: GroupGone}
+				if pressed {
+					if _, err := s.SwapWay(WayTerminal, m); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// The note's callback, held until now.
+				_, err := s.NoteOpeningEnd(m)
+				to, _ := s.Noted()
+				switch {
+				case pressed && (!errors.Is(err, ErrOpeningNoteWithdrawn) || to != ""):
+					t.Fatalf("after a press of Terminal: %v, noted %q", err, to)
+				case !pressed && (err != nil || to != WayProtocol):
+					t.Fatalf("with no press: %v, noted %q", err, to)
+				}
+				if _, err := s.NoteOpeningEnd(m); !errors.Is(err, ErrOpeningNoteWithdrawn) {
+					t.Fatalf("a second note: %v", err)
+				}
+			})
+		}
+	}
 }
