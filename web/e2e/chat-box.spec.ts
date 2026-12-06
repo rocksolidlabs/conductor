@@ -5,8 +5,10 @@ import type { Page } from '@playwright/test'
 import type { OwnServer } from './own-server'
 
 // The chat's box (UX3 R4), on a server of the spec's own with the chat's stub: the cursor is in it as Chat opens; a line typed for
-// one agent is there again after opening another and coming back, and gone after a reload; `Stop turn`, with its word, sits left of
-// Send while a turn is held at the stub's gate, and goes at the turn's end. Each session is found by its id.
+// one agent is there again after opening another and coming back, and gone after a reload; the field is one row until its text needs a
+// second, the conversation ends 12 px under its last reply, and a phone's Send sits beside the field while nothing runs; `Stop turn`,
+// with its word, sits left of Send while a turn is held at the stub's gate (both under the field on a phone), and goes at the turn's
+// end. Each session is found by its id.
 test.describe.configure({ mode: 'serial' })
 
 let own: OwnServer
@@ -75,6 +77,59 @@ test('the cursor is in the box as Chat opens, and a line typed for one agent wai
     await expect(field).toBeFocused({ timeout: STEP_MS })
     await page.keyboard.press('Escape')
     await expect(field).not.toBeFocused()
+  } finally {
+    await page.context().close()
+  }
+})
+
+/**
+ * The room the conversation had at 2000 x 810 for the fibonacci reply before the box was one row and the conversation ended 12 px
+ * under its last reply (measured at 717778734): the pane 615 px, the space under the last reply 36 px, so 579 px of it held the
+ * conversation.
+ */
+const ROOM_BEFORE = 579
+
+test("the box is one row until its text needs a second, up to six; the conversation ends 12 px under its last reply; a phone's Send sits beside the field while nothing runs", async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 2000, height: 810 })
+  try {
+    await aChat(page, 'e2e box rows')
+    await say(page, 'can you show me a recursive function that calculates the fibonacci sequence')
+    budget(8 * STEP_MS + LONG_MS)
+    await expect(turnWith(page, 'lru_cache')).toHaveAttribute('data-turn-outcome', 'done', { timeout: LONG_MS })
+    const chat = page.locator('[data-chat-view]')
+    const field = chat.locator('[data-chat-box] textarea')
+    await expect(chat.locator('[data-chat-reply-actions]')).toBeVisible()
+    await atRest(chat)
+    const m = await chat.evaluate((el) => {
+      const s = el.querySelector<HTMLElement>('[data-chat-scroll]')!
+      s.scrollTop = s.scrollHeight
+      const bodies = el.querySelectorAll<HTMLElement>('[data-chat-reply-body]')
+      const under = s.getBoundingClientRect().bottom - bodies[bodies.length - 1]!.getBoundingClientRect().bottom
+      return { pane: s.clientHeight, under, room: s.clientHeight - under }
+    })
+    // 12 px under the last reply (it was 36); the conversation holds 36 px more of itself than before, where 30 leaves room.
+    expect(m.under, `under the last reply: ${m.under}`).toBeGreaterThan(10)
+    expect(m.under, `under the last reply: ${m.under}`).toBeLessThan(14)
+    expect(m.room - ROOM_BEFORE, `room gained: ${m.room - ROOM_BEFORE}`).toBeGreaterThanOrEqual(30)
+    // One row (24 px with its padding) until the text needs a second (44 px); six at most (124 px), however many lines it holds:
+    // each judged halfway to the next row's height.
+    const height = async () => (await field.boundingBox())!.height
+    expect(await height()).toBeLessThan(34)
+    await field.fill('one\ntwo')
+    await expect.poll(height, { timeout: STEP_MS }).toBeGreaterThan(34)
+    await field.fill(Array.from({ length: 9 }, (_, i) => `line ${i + 1}`).join('\n'))
+    await expect.poll(height, { timeout: STEP_MS }).toBeGreaterThan(114)
+    expect(await height()).toBeLessThan(134)
+    await field.fill('')
+    await expect.poll(height, { timeout: STEP_MS }).toBeLessThan(34)
+    // On a phone, while nothing runs, Send stands beside the field, on its line.
+    await page.setViewportSize({ width: 390, height: 844 })
+    const send = chat.locator('[data-chat-send]')
+    await atRest(chat.locator('[data-chat-box]'))
+    const [fi, se] = await Promise.all([field.boundingBox(), send.boundingBox()])
+    expect(se!.x, 'Send right of the field').toBeGreaterThanOrEqual(fi!.x + fi!.width)
+    expect(Math.abs(se!.y + se!.height - (fi!.y + fi!.height)), 'Send on the field\'s line').toBeLessThanOrEqual(1)
+    expect(fi!.width, 'the field the most of the line').toBeGreaterThan(150)
   } finally {
     await page.context().close()
   }

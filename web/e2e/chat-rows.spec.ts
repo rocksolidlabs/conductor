@@ -14,8 +14,8 @@ import type { OwnServer } from './own-server'
 // head kept at the pane's top while its block is in view, the box's frame ringed while it has the keyboard; Copy reply the same for the reply's words; Ask again on a typed line with nothing to expand,
 // sending it once as written, and absent while a turn runs, for a line with a command or a file, and on a link's page; the move's notice with Open the terminal, which moves the session;
 // the first-time note out of the conversation and under About Chat; the Session view first in the rail, its sections, and a code row
-// bringing its block into view; on a phone no line for Enter, the body at the row's left, 44 px targets, the box's buttons under its
-// field, and the Session view reached as a sheet; a link's page naming the agent; and a block's copy, a long one, a short one and
+// bringing its block into view; on a phone no line for Enter, the body at the row's left, 44 px targets, the box's Send beside its
+// field at rest, and the Session view reached as a sheet; a link's page naming the agent; and a block's copy, a long one, a short one and
 // one in a numbered step, judged output by the server's copied-output check. Each step raises the test's timeout by its own waits' caps (budget).
 test.describe.configure({ mode: 'serial' })
 
@@ -365,10 +365,10 @@ test("on a phone the box draws no line for Enter, and ?tab=session opens the Ses
     const blockCopy = chat.locator('[data-chat-code-copy]').last()
     await blockCopy.scrollIntoViewIfNeeded()
     expect((await blockCopy.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-    // The box's field keeps the frame's width; Send wraps to a line under it.
-    const [fr, fi, sd] = await Promise.all([chat.locator('[data-chat-box-frame]').boundingBox(), chat.locator('[data-chat-box] textarea').boundingBox(), chat.locator('[data-chat-send]').boundingBox()])
-    expect(fi!.width).toBeGreaterThan(fr!.width - 30)
-    expect(sd!.y).toBeGreaterThanOrEqual(fi!.y + fi!.height)
+    // While nothing runs the box's Send stands beside its field, on its line (under it only while Stop turn shows: chat-box.spec.ts).
+    const [fi, sd] = await Promise.all([chat.locator('[data-chat-box] textarea').boundingBox(), chat.locator('[data-chat-send]').boundingBox()])
+    expect(sd!.x).toBeGreaterThanOrEqual(fi!.x + fi!.width)
+    expect(sd!.y).toBeLessThan(fi!.y + fi!.height)
     await page.goto(`/sessions/${encodeURIComponent(id)}?tab=session`)
     const sheet = page.locator('[data-session-sheet]')
     await expect(sheet).toBeVisible({ timeout: LONG_MS })

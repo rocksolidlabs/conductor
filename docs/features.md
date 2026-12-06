@@ -388,9 +388,11 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   buttons. Every other form keeps its words: Open plan, Preview plan, Answer
   dr-N, Answer it in the terminal with Paste into the terminal.
 - **The chat's box is one framed box, and keeps its line for each agent** (UX3 R4,
-  #1169, #1251). In Chat the box is one frame holding the field (two rows to
-  start, six at most), then `Stop turn` (with its word, while a turn runs and
-  you may stop it), then Send at its right foot. Under it one line of keys,
+  #1169, #1251). In Chat the box is one frame holding the field (one row
+  until the text needs a second, six at most), then `Stop turn` (with its
+  word, while a turn runs and you may stop it), then Send at its right foot;
+  on a phone Send sits beside the field, and the buttons go to a line under
+  it only while `Stop turn` shows. Under it one line of keys,
   each a chip: `@` a file and `/` a command where the box offers them, and
   `Enter` sends · `Shift Enter` new line except on a phone; the standing help
   lines under the box are gone. Only while the line begins with / does one line say what happens to
@@ -1081,7 +1083,8 @@ not take stays in its terminal, the switch saying which.
   last launched, as the server keeps it; the first time it is Terminal. A
   launch as Chat the server refuses says its sentence and `Set Run as to
   Terminal to launch it.`
-- **The chat.** Where the terminal was, filling its column, as rows (#1251):
+- **The chat.** Where the terminal was, filling its column, as rows (#1251),
+  ending 12 px under its last reply:
   each message a lightly shaded row at the left with its sender's picture
   (their initials in their tone; a person icon where no name is signed) and
   their name or Conductor's badge above the text; each turn's reply one row

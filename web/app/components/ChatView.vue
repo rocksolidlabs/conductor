@@ -73,6 +73,8 @@ const entries = computed(() => {
   return conn.transcript.list()
 })
 const blocks = computed(() => chatBlocks(entries.value))
+/** The conversation's last block: its reply row gives up the space under it, so the conversation ends 12 px under it. */
+const lastKey = computed(() => blocks.value.at(-1)?.key)
 const running = computed(() => blocks.value.some((b) => b.kind === 'turn' && b.running))
 const controls = computed(() => !props.tile && !props.readOnly && conn.role.value === 'control')
 /** The chat's own welcome says both; after a move on this connection the page's word stands in for it. */
@@ -316,7 +318,8 @@ watch(
     :data-turn-running="running || undefined"
     :inert="tile || undefined"
   >
-    <div ref="scroller" class="min-h-0 flex-1 overflow-x-hidden" @scroll.passive="measureAway" :class="tile ? 'overflow-y-hidden px-2.5 py-2 text-xs' : 'overflow-y-auto px-5 pt-3 pb-6 max-sm:px-3'" data-chat-scroll>
+    <!-- The conversation ends 12 px under its last row: the scroller's foot, the last reply giving up its own (lastKey). -->
+    <div ref="scroller" class="min-h-0 flex-1 overflow-x-hidden" @scroll.passive="measureAway" :class="tile ? 'overflow-y-hidden px-2.5 py-2 text-xs' : 'overflow-y-auto px-5 pt-3 pb-3 max-sm:px-3'" data-chat-scroll>
       <div class="flex flex-col" :class="tile && 'gap-2'">
         <template v-for="b in blocks" :key="b.key">
           <p v-if="b.kind === 'notice' && tile" class="text-center text-xs text-muted" data-chat-notice :data-notice-code="b.entry.code">{{ b.entry.words }}</p>
@@ -387,7 +390,7 @@ watch(
                 <span v-if="promptLine(p)" class="text-[11px] text-muted" data-chat-prompt-line>{{ promptLine(p) }}</span>
               </div>
             </article>
-            <article v-if="stepsLine(b) || b.items.length || b.outcome === 'interrupted' || actionTurn?.key === b.key" class="relative flex gap-3 px-2.5 py-3" data-chat-reply>
+            <article v-if="stepsLine(b) || b.items.length || b.outcome === 'interrupted' || actionTurn?.key === b.key" class="relative flex gap-3 px-2.5 pt-3" :class="b.key === lastKey ? 'pb-0' : 'pb-3'" data-chat-reply>
               <SessionAvatar :agent-id="agentId || ''" class="max-sm:absolute max-sm:top-3 max-sm:left-2.5" aria-hidden="true" data-chat-reply-picture />
               <div class="flex min-w-0 flex-1 flex-col gap-3" data-chat-reply-body>
                 <span class="-mb-2 text-xs font-semibold text-muted max-sm:flex max-sm:min-h-6 max-sm:items-center max-sm:pl-8" data-chat-reply-name>{{ agentName || 'The agent' }}</span>
