@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it'
-import { chatBlocks, promptParts, promptSigner, CONDUCTOR_SIGNATURE, type ChatBlock, type ChatTurn } from './transcript'
+import { chatBlocks, promptParts, promptSigner, CONDUCTOR_SIGNATURE, MAX_ENTRY_TEXT, type ChatBlock, type ChatTurn } from './transcript'
 import type { TranscriptEntry } from './protocol'
 
 // What a chat draws of the code in the agent's words and of a turn's reply (docs/plans/chat-or-terminal.md, design 11): each fenced
@@ -99,13 +99,22 @@ export function replyTurn(blocks: readonly ChatBlock[]): ChatTurn | null {
 }
 
 /**
+ * Whether a message's text may have been cut at the entry's bound: the session keeps at most MAX_ENTRY_TEXT bytes of it, cut on a
+ * character's boundary, so a cut text is as many as three bytes short of the bound.
+ */
+export function cutAtEntryBound(text: string): boolean {
+  return enc.encode(text).length > MAX_ENTRY_TEXT - 4
+}
+
+/**
  * The message Ask again sends, as written (the page did not see the person type it): the turn's last message that is not an answer
- * to a question, when it has text and nothing of it was expanded: sent as written, or sent for the agent to expand with every part
- * plain text (promptParts: no command, no file) and no leading `/`. None otherwise.
+ * to a question, when it has text, the page holds that text whole (cutAtEntryBound: none at the entry's bound), and nothing of it
+ * was expanded: sent as written, or sent for the agent to expand with every part plain text (promptParts: no command, no file) and no
+ * leading `/`. None otherwise.
  */
 export function askAgainText(t: Pick<ChatTurn, 'prompts'>): string {
   const p = [...t.prompts].reverse().find((e) => !e.answers)
-  if (!p || !p.text) return ''
+  if (!p || !p.text || cutAtEntryBound(p.text)) return ''
   if (p.expanded && (p.text.trimStart().startsWith('/') || promptParts(p).some((part) => part.kind !== 'text'))) return ''
   return p.text
 }

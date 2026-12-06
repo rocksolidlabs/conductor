@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { renderMarkdown } from './markdown'
 import type { TranscriptEntry } from './protocol'
-import { chatBlocks, type ChatTurn } from './transcript'
-import { approvalsWords, askAgainText, chatCodes, chatFences, chatMessages, codeFirstLine, codeHead, codeLines, highlightable, HIGHLIGHT_MAX_BYTES, HIGHLIGHT_MAX_LINES, PARSED_BUDGET, PARSED_TEXT_MAX, ParsedTexts, replyText, replyTurn, viewWords } from './chatCode'
+import { chatBlocks, MAX_ENTRY_TEXT, type ChatTurn } from './transcript'
+import { approvalsWords, askAgainText, chatCodes, cutAtEntryBound, chatFences, chatMessages, codeFirstLine, codeHead, codeLines, highlightable, HIGHLIGHT_MAX_BYTES, HIGHLIGHT_MAX_LINES, PARSED_BUDGET, PARSED_TEXT_MAX, ParsedTexts, replyText, replyTurn, viewWords } from './chatCode'
 
 // The chat's code blocks, a reply's actions and the Session panel's rows (docs/plans/chat-or-terminal.md, design 11): what each block's
 // head says and what its Copy writes, what Copy reply writes, which turn carries the actions and what Ask again sends, and the panel's
@@ -170,6 +170,20 @@ describe("a reply's actions", () => {
     expect(askAgainText(turn({ prompts: [prompt(1, { expanded: true, text: '/ not a command' })] }))).toBe('')
     expect(askAgainText(turn({ prompts: [prompt(1, { text: '' })] }))).toBe('')
     expect(askAgainText(turn({ prompts: [] }))).toBe('')
+  })
+
+  it("asksAgainOnlyForAMessageHeldWhole: none for a text at the entry's bound or past it, whose end the session may have cut", () => {
+    const of = (text: string) => askAgainText(turn({ prompts: [prompt(1, { by: 'conductor', byName: undefined, text })] }))
+    const under = 'w'.repeat(MAX_ENTRY_TEXT - 4)
+    expect(of(under)).toBe(under)
+    expect(of('w'.repeat(MAX_ENTRY_TEXT))).toBe('')
+    expect(of('w'.repeat(MAX_ENTRY_TEXT + 1345))).toBe('')
+    // Cut on a character's boundary: a four-byte character that would pass the bound leaves the text three bytes short of it.
+    const cut = 'w'.repeat(MAX_ENTRY_TEXT - 3)
+    expect(new TextEncoder().encode(cut + '\u{1F600}').length).toBeGreaterThan(MAX_ENTRY_TEXT)
+    expect(of(cut)).toBe('')
+    expect(cutAtEntryBound(under)).toBe(false)
+    expect(cutAtEntryBound('é'.repeat(MAX_ENTRY_TEXT / 2))).toBe(true)
   })
 })
 

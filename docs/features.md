@@ -1099,7 +1099,8 @@ not take stays in its terminal, the switch saying which.
   turn has ended, Copy reply writes the turn's words and, where the box is
   shown, Ask again sends the turn's message again as written, offered only
   when nothing of it was expanded (sent as written, or with no command, no
-  file and no leading `/`). A notice is one quiet line; the newest move's says Open the
+  file and no leading `/`) and the page holds its text whole (none for a
+  message at the entry's 4 KiB bound, whose end the session may have cut). A notice is one quiet line; the newest move's says Open the
   terminal on the session page, doing what the switch's Terminal side does. No
   token count, timing or id. The box to write in (4,096 bytes) has Stop while
   a turn runs, one help line by the session's `verbatim`, and a message's line
