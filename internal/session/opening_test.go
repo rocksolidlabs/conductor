@@ -752,8 +752,12 @@ func quietWatchers(t *testing.T, s *Local) {
 			w.mu.Unlock()
 			return done
 		})
-		w.fireMu.Lock()
-		w.fireMu.Unlock() //nolint:staticcheck // waits for the look's callback
+		// The look's callback runs under fireMu: taken, it has returned.
+		func() {
+			w.fireMu.Lock()
+			defer w.fireMu.Unlock()
+			_ = w.quiet
+		}()
 	}
 }
 
