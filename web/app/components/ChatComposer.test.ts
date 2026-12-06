@@ -18,10 +18,13 @@ describe("the agent's box", () => {
     expect(src.match(/data-chat-help=/g)).toHaveLength(3)
     // Where the box may expand, a / line that is not the person's own goes as plain text, and says so (UX3 R10).
     expect(agentForm).toMatch(/<p v-else-if="plainSlash"[^>]*data-chat-help="plain">Sent as plain text\. Type it yourself to run it as a command\.<\/p>/)
-    // The old standing lines are gone, the keys line among them: it is Send's tooltip now.
+    // The old standing lines are gone; the keys are the line under the box, each a chip, and Send has no tooltip that says them again.
     expect(src).not.toContain('are not expanded here')
-    expect(agentForm).not.toContain('Enter sends · Shift+Enter new line')
-    expect(agentForm).toContain('<UTooltip v-if="!agent.noMessage" text="Enter sends · Shift+Enter for a new line" :disabled="phone">')
+    expect(agentForm).not.toContain('Enter sends · Shift+Enter')
+    expect(agentForm).toContain('<span v-if="!isPhone" class="flex items-center gap-1" data-chat-key="enter"><UKbd size="sm" variant="soft" color="neutral" class="normal-case">Enter</UKbd> sends · <UKbd size="sm" variant="soft" color="neutral" class="normal-case">Shift Enter</UKbd> new line</span>')
+    expect(agentForm).toContain('<span v-if="files" class="flex items-center gap-1" data-chat-key="file"><UKbd size="sm" variant="soft" color="neutral" class="normal-case">@</UKbd> a file</span>')
+    expect(agentForm).toContain('<span v-if="offersCommands" class="flex items-center gap-1" data-chat-key="command"><UKbd size="sm" variant="soft" color="neutral" class="normal-case">/</UKbd> a command</span>')
+    expect(src).toContain('const offersCommands = computed(() => !!props.agent?.expand && !!props.commands)')
     // The people's chat keeps its own keys line.
     expect(src.slice(src.indexOf('<form v-else'))).toContain('<span v-if="!phone">Enter sends · Shift+Enter new line</span>')
     // The chat gives the box the session's verbatim: its own welcome's, else the page's word from the listing.
@@ -29,8 +32,11 @@ describe("the agent's box", () => {
     expect(view).toContain(':agent="{ verbatim, running,')
   })
 
-  it("is one row: the field, then Stop turn with its word while a turn runs, then Send; the placeholder names the agent", () => {
-    const row = agentForm.slice(agentForm.indexOf('<div class="flex items-end gap-2">'))
+  it("is one framed box: the field, then Stop turn with its word while a turn runs, then Send at its foot; the placeholder names the agent", () => {
+    const row = agentForm.slice(agentForm.indexOf('data-chat-box-frame>'))
+    expect(agentForm).toContain('<div class="flex items-end gap-2 rounded-lg bg-elevated py-2 pr-2 pl-3 ring ring-inset ring-accented" data-chat-box-frame>')
+    // Two rows to start, six at most, as it grows.
+    expect(row).toMatch(/<UTextarea[^>]*:rows="2"\s+autoresize\s+:maxrows="6"/)
     const field = row.indexOf('<UTextarea')
     const stop = row.indexOf('data-chat-stop')
     const send = row.indexOf('data-chat-send')
@@ -39,14 +45,19 @@ describe("the agent's box", () => {
     expect(send).toBeGreaterThan(stop)
     expect(row).toMatch(/<UTooltip v-if="agent\.running && agent\.canStop" :text="`Stops what \$\{who\} is doing now\. The conversation stays\.`">\s*<UButton label="Stop turn" icon="i-lucide-square" color="neutral" variant="outline"/)
     expect(src).not.toContain('Stop this turn')
-    expect(src).toContain('if (!a?.reply) return props.agent?.expand ? `Message ${who.value} · @ for a file, / for a command` : `Message ${who.value}`')
+    // Where the line of keys is drawn the placeholder names the agent alone; the longer one is for a box that may expand without it.
+    expect(src).toContain('if (!a?.reply) return props.agent?.expand && !keysShown.value ? `Message ${who.value} · @ for a file, / for a command` : `Message ${who.value}`')
+    expect(src).toContain('const keysShown = computed(() => !!props.agent && !props.agent.noMessage && (!!props.files || offersCommands.value || !isPhone.value))')
+    expect(agentForm).toContain('<div v-if="keysShown"')
     expect(view).not.toContain('Write to the agent')
   })
 
   it("saysWhoCanMessageBeforeTheyType: where the server says this connection's lines cannot reach the chat, no field and no Send, the sentence in their place; Stop turn and the owner's words stay", () => {
-    const row = agentForm.slice(agentForm.indexOf('<div class="flex items-end gap-2">'), agentForm.indexOf('</div>'))
+    const row = agentForm.slice(agentForm.indexOf('data-chat-box-frame>'), agentForm.indexOf('</div>'))
     expect(row).toMatch(/<p v-if="agent\.noMessage" class="[^"]*" data-chat-no-message>\{\{ OPERATOR_ONLY_LINE \}\}<\/p>\s*<UTextarea\s+v-else\s/)
-    expect(row).toMatch(/<UTooltip v-if="!agent\.noMessage" text="Enter sends · Shift\+Enter for a new line" :disabled="phone">\s*<UButton type="submit"[^>]*data-chat-send \/>/)
+    expect(row).toMatch(/<UButton v-if="!agent\.noMessage" type="submit"[^>]*data-chat-send \/>/)
+    // No line of keys for a box with no field.
+    expect(src).toContain('!props.agent.noMessage && (')
     // Stop turn is drawn as it is for every viewer that may stop the turn.
     expect(row).toContain('<UTooltip v-if="agent.running && agent.canStop"')
     // What speaks of the line in the box goes with the box; the owner's words stay.

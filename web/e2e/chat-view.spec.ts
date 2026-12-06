@@ -61,10 +61,11 @@ test("a terminal session's switch moves it to its chat, whose turn shows its wor
     await expect(page.locator('[data-chat-view] [data-chat-notice]').first()).toBeVisible()
     await expect(page.locator('[data-chat-terms]')).toHaveCount(0)
 
-    // The operator's box, which the server lets expand a line (UX3 R10): its placeholder names @ and /, and a leading / draws no
-    // plain-text line, at rest or typed (UX3 R4's line is for a box that sends as written).
+    // The operator's box, which the server lets expand a line (UX3 R10): its line of keys names @ and /, its placeholder the agent
+    // alone, and a leading / draws no plain-text line, at rest or typed (UX3 R4's line is for a box that sends as written).
     const field = chat.locator('[data-chat-box] textarea')
-    await expect(field).toHaveAttribute('placeholder', /· @ for a file, \/ for a command$/)
+    await expect(field).toHaveAttribute('placeholder', 'Message claude-proto')
+    await expect(chat.locator('[data-chat-key="command"]')).toBeVisible()
     await expect(chat.locator('[data-chat-help]')).toHaveCount(0)
     await field.fill('/compact')
     await expect(field).toHaveValue('/compact')
