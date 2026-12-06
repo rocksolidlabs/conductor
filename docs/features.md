@@ -1095,7 +1095,8 @@ not take stays in its terminal, the switch saying which.
   Copy where its lines stand in the reply as written but for white space at
   their start (a quote's block has none), which writes them as drawn; its
   colours come after it is
-  drawn, only within 400 lines and 64 KiB. Under the latest reply, once its
+  drawn, only within 400 lines and 64 KiB; its head, with Copy, stays in view
+  while its code is. Under the latest reply, once its
   turn has ended, Copy reply writes the turn's words and, where the box is
   shown, Ask again sends the turn's message again as written, offered only
   when nothing of it was expanded (sent as written, or with no command, no

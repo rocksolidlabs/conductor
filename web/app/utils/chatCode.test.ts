@@ -155,6 +155,10 @@ describe("the chat's code", () => {
     expect(script).toContain('if (HEX.test(t.color)) span.style.color = t.color')
     expect(script).toContain('span.textContent = t.text')
     expect(script).toContain("if (lines.map((l) => l.map((t) => t.text).join('')).join('\\n') !== code) return")
+    // The head, with Copy, stays at the pane's top while its block is in view: sticky, in a box that clips rather than hides.
+    const style = words.slice(words.indexOf('<style'))
+    expect(style).toMatch(/:deep\(\.chat-code\) \{[^}]*overflow: clip;/)
+    expect(style).toMatch(/:deep\(\.chat-code-head\) \{\s*position: sticky;\s*top: 0;/)
     // A count of blocks that does not match the fences leaves every block plain.
     expect(script).toContain('if (!pres.length || pres.length !== fences.length) return')
   })

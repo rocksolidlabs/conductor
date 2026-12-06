@@ -235,18 +235,22 @@ watch(dark, () => {
 }
 .chat-words.rows :deep(.chat-code) {
   margin: 0;
-  overflow: hidden;
+  /* Clipped, not hidden: a box that hides its overflow would hold its head in place, and the head stays in view while the code is. */
+  overflow: clip;
   border: 1px solid var(--ui-border);
   border-radius: 8px;
 }
 .chat-words.rows :deep(.chat-code-head) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   min-height: 33px;
   gap: 8px;
   padding: 4px 6px 4px 12px;
   border-bottom: 1px solid var(--ui-border);
-  background: color-mix(in oklab, var(--ui-bg-elevated) 50%, transparent);
+  background: color-mix(in oklab, var(--ui-bg-elevated) 50%, var(--ui-bg));
 }
 .chat-words.rows :deep(.chat-code-label) {
   flex: 1;
