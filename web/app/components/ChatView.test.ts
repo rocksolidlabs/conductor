@@ -219,6 +219,17 @@ describe('the chat', () => {
     expect(words).toMatch(/@media \(pointer: coarse\) \{\s*\.chat-words\.rows :deep\(\.chat-code-copy\) \{\s*min-height: 44px;/)
   })
 
+  it('namesTheAgentWhereverItsPictureIs: every page that hands the chat an agent\'s id hands it the agent\'s name too', () => {
+    const pages = ['../components/SessionView.vue', '../pages/join/[token].vue', '../pages/yard.vue', '../pages/roundhouse.vue']
+    for (const page of pages) {
+      const src = readFileSync(new URL(page, import.meta.url), 'utf8')
+      const views = src.match(/<TerminalView\b[^>]*?\/?>/g) ?? []
+      const withId = views.filter((v) => v.includes(':agent-id='))
+      expect(withId.length, page).toBeGreaterThan(0)
+      for (const v of withId) expect(v, page).toContain(':agent-name=')
+    }
+  })
+
   it("actsOnTheLatestReplyAlone: Copy reply and Ask again under the latest ended turn's reply; Ask again sends as written, on a person's press", () => {
     const t = template(view)
     expect(t).toContain('<div v-if="actionTurn?.key === b.key && (replyText(b) || (controls && askAgainText(b)))" class="-ml-2 flex gap-1" data-chat-reply-actions>')
