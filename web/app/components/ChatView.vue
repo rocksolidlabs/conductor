@@ -8,6 +8,8 @@ import { plainWords } from '~/utils/permissionInput'
 import { readCard } from '~/utils/cardTree'
 import { holdCardCopy } from '~/utils/cardCopy'
 import { fromFolder } from '~/utils/chatBoxMenu'
+import { avatarTone } from '~/utils/avatar'
+import { initials } from '~/utils/sessions'
 
 /**
  * A session run as a chat (docs/plans/chat-or-terminal.md, design 11), where its terminal is drawn otherwise: quiet by design. What
@@ -36,8 +38,12 @@ const props = withDefaults(
      * `ownServers` says the person's own tool servers load in this chat (useChatTerms), so the note does not say they stay out.
      */
     note?: { site?: string; ownServers?: boolean } | null
-    /** The agent's name, for the box's placeholder and Stop's tooltip; `draftKey` the session whose line the app keeps (useBoxDrafts). */
+    /**
+     * The agent's name, for its rows, the box's placeholder and Stop's tooltip; `agentId` its catalog id, whose monogram its rows'
+     * picture draws (SessionAvatar, as the sidebar's rail draws it); `draftKey` the session whose line the app keeps (useBoxDrafts).
+     */
     agentName?: string
+    agentId?: string
     draftKey?: string
     /**
      * The question the session's page shows for this chat, while one waits (the session page alone). One that takes a typed reply
@@ -51,7 +57,7 @@ const props = withDefaults(
      */
     tile?: boolean
   }>(),
-  { readOnly: false, operator: false, verbatim: undefined, opensChanges: false, note: null, agentName: undefined, draftKey: undefined, asked: null, tile: false },
+  { readOnly: false, operator: false, verbatim: undefined, opensChanges: false, note: null, agentName: undefined, agentId: undefined, draftKey: undefined, asked: null, tile: false },
 )
 /** `reply`: a line typed in the box as the answer to the question the page shows (`asked`), for the page's answer. */
 const emit = defineEmits<{ openDiff: [entry: TranscriptEntry]; dismissNote: []; reply: [text: string, question: string | undefined, taken: ReplyTaken] }>()
@@ -290,20 +296,17 @@ watch(
     :data-turn-running="running || undefined"
     :inert="tile || undefined"
   >
-    <div ref="scroller" class="min-h-0 flex-1 overflow-x-hidden" @scroll.passive="measureAway" :class="tile ? 'overflow-y-hidden px-2.5 py-2 text-xs' : 'overflow-y-auto px-4 py-4'" data-chat-scroll>
-      <div class="mx-auto flex flex-col" :class="tile ? 'gap-2' : 'max-w-3xl gap-4'">
+    <div ref="scroller" class="min-h-0 flex-1 overflow-x-hidden" @scroll.passive="measureAway" :class="tile ? 'overflow-y-hidden px-2.5 py-2 text-xs' : 'overflow-y-auto px-5 pt-3 pb-6'" data-chat-scroll>
+      <div class="flex flex-col" :class="tile && 'gap-2'">
         <ChatNote v-if="note && !noteAfter" :site="note.site" :host="siteHost" :own-servers="note.ownServers" @dismiss="emit('dismissNote')" />
         <template v-for="b in blocks" :key="b.key">
           <template v-if="b.kind === 'notice'">
             <p class="text-center text-xs text-muted" data-chat-notice :data-notice-code="b.entry.code">{{ b.entry.words }}</p>
             <ChatNote v-if="note && b.key === noteAfter" :site="note.site" :host="siteHost" :own-servers="note.ownServers" @dismiss="emit('dismissNote')" />
           </template>
-          <section v-else class="flex flex-col gap-2.5" data-chat-turn :data-turn="b.turn" :data-turn-outcome="b.outcome || undefined">
-            <!-- What was written for the turn, then its steps folded into one line until opened ("Working." while the turn runs), then
-                 what the agent wrote, changed and asked, in the order its stream gave them. -->
+          <!-- A tile's form keeps its small layout: each message at the right, the steps' one line, what the agent wrote. -->
+          <section v-else-if="tile" class="flex flex-col gap-2.5" data-chat-turn :data-turn="b.turn" :data-turn-outcome="b.outcome || undefined">
             <div v-for="p in b.prompts" :key="`e${p.seq}`" class="flex flex-col items-end gap-1" data-chat-prompt :data-prompt-state="p.state">
-              <!-- A message's text; an answer to a question: its text is never kept (#364); its sender's own browser shows what it sent, anyone else the
-                   words that say a question was answered. -->
               <p v-if="promptText(p)" class="max-w-[85%] rounded-lg bg-elevated px-3 py-2 text-sm whitespace-pre-wrap break-words text-highlighted" :data-chat-prompt-expanded="p.expanded || undefined" data-chat-prompt-text><ChatPrompt :entry="p" /></p>
               <template v-else-if="answered(p)">
                 <p
@@ -314,41 +317,82 @@ watch(
                 >{{ answered(p)!.text }}</p>
                 <span v-if="answered(p)!.own" class="text-[11px] text-muted" data-chat-answer-line>{{ OWN_ANSWER_LINE }}</span>
               </template>
-              <!-- Who wrote it (UX3 R7): a person's own line by their name, Conductor's as Conductor's, drawn as text. -->
               <span v-if="promptSigner(p)" class="flex items-center gap-1 text-[11px] text-muted" data-chat-prompt-by>
                 <bdi v-if="promptSigner(p)!.name" data-chat-prompt-name>{{ promptSigner(p)!.name }}</bdi>
                 <UBadge v-if="promptSigner(p)!.label" :label="promptSigner(p)!.label" size="xs" color="neutral" variant="subtle" data-chat-prompt-label />
               </span>
               <span v-if="promptLine(p)" class="text-[11px] text-muted" data-chat-prompt-line>{{ promptLine(p) }}</span>
             </div>
-            <p v-if="tile && stepsLine(b)" class="flex items-center gap-1.5 text-muted" data-chat-steps data-chat-steps-line>
+            <p v-if="stepsLine(b)" class="flex items-center gap-1.5 text-muted" data-chat-steps data-chat-steps-line>
               <UIcon v-if="!b.steps.length" name="i-lucide-loader-circle" class="size-3 animate-spin" aria-hidden="true" />
               <span>{{ stepsLine(b) }}</span>
             </p>
-            <div v-else-if="stepsLine(b)" class="flex flex-col" data-chat-steps>
-              <button type="button" class="flex w-fit items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted hover:bg-elevated hover:text-default" :aria-expanded="opened.has(b.key)" :disabled="!b.steps.length" data-chat-steps-line @click="toggleSteps(b)">
-                <UIcon v-if="b.steps.length" :name="opened.has(b.key) ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" class="size-3.5" aria-hidden="true" />
-                <UIcon v-else name="i-lucide-loader-circle" class="size-3.5 animate-spin" aria-hidden="true" />
-                <span>{{ stepsLine(b) }}</span>
-              </button>
-              <ul v-if="opened.has(b.key)" class="mt-1 flex flex-col" data-chat-step-rows>
-                <ToolStepRow v-for="s in b.steps" :key="s.seq" :entry="s" :read="read" />
-              </ul>
-            </div>
             <template v-for="it in b.items" :key="it.kind === 'text' ? `t${it.seq}` : `e${it.entry.seq}`">
-              <!-- The agent's words, each block rendered by its own component, again only when its text changed. -->
               <ChatWords v-if="it.kind === 'text'" :text="it.text" />
-              <InlineDiff v-else-if="it.kind === 'file'" :entry="it.entry" :read="read" :can-open="!readOnly && opensChanges" @open-diff="emit('openDiff', $event)" />
+              <InlineDiff v-else-if="it.kind === 'file'" :entry="it.entry" :read="read" :can-open="false" />
               <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" />
             </template>
             <p v-if="b.outcome === 'interrupted'" class="text-xs text-muted" data-chat-turn-stopped>The turn was stopped.</p>
+          </section>
+          <!-- A turn as rows (design 11, the conversation's rows): each message a shaded row with its sender's picture and name, then
+               one row of the agent's: its steps folded into one line until opened ("Working." while the turn runs), then what it wrote,
+               changed and asked, in the order its stream gave them. -->
+          <section v-else class="flex flex-col" data-chat-turn :data-turn="b.turn" :data-turn-outcome="b.outcome || undefined">
+            <article v-for="p in b.prompts" :key="`e${p.seq}`" class="flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-prompt :data-prompt-state="p.state">
+              <!-- The sender's picture: their initials in their tone, as the side panel draws them; a person icon where no name is signed. -->
+              <span v-if="promptSigner(p)?.name" class="grid size-6 flex-none place-items-center rounded-full text-[10px] font-semibold select-none" :class="avatarTone(promptSigner(p)!.name!)" aria-hidden="true" data-chat-prompt-picture>{{ initials(promptSigner(p)!.name!) }}</span>
+              <span v-else class="grid size-6 flex-none place-items-center rounded-full bg-accented text-muted" aria-hidden="true" data-chat-prompt-picture><UIcon name="i-lucide-user" class="size-3.5" /></span>
+              <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                <!-- Who wrote it (UX3 R7): a person's own line by their name, Conductor's as Conductor's, drawn as text. -->
+                <span v-if="promptSigner(p)" class="flex items-center gap-1 text-xs font-semibold text-muted" data-chat-prompt-by>
+                  <bdi v-if="promptSigner(p)!.name" class="min-w-0 truncate" data-chat-prompt-name>{{ promptSigner(p)!.name }}</bdi>
+                  <UBadge v-if="promptSigner(p)!.label" :label="promptSigner(p)!.label" size="xs" color="neutral" variant="subtle" data-chat-prompt-label />
+                </span>
+                <!-- A message's text; an answer to a question: its text is never kept (#364); its sender's own browser shows what it sent, anyone
+                     else the words that say a question was answered. -->
+                <p v-if="promptText(p)" class="max-w-[76ch] text-sm whitespace-pre-wrap break-words text-highlighted" :data-chat-prompt-expanded="p.expanded || undefined" data-chat-prompt-text><ChatPrompt :entry="p" /></p>
+                <template v-else-if="answered(p)">
+                  <p
+                    class="max-w-[76ch] text-sm whitespace-pre-wrap break-words"
+                    :class="answered(p)!.own ? 'text-highlighted' : 'text-muted'"
+                    data-chat-prompt-answer
+                    :data-answer-own="answered(p)!.own || undefined"
+                  >{{ answered(p)!.text }}</p>
+                  <span v-if="answered(p)!.own" class="text-[11px] text-muted" data-chat-answer-line>{{ OWN_ANSWER_LINE }}</span>
+                </template>
+                <span v-if="promptLine(p)" class="text-[11px] text-muted" data-chat-prompt-line>{{ promptLine(p) }}</span>
+              </div>
+            </article>
+            <article v-if="stepsLine(b) || b.items.length || b.outcome === 'interrupted'" class="flex gap-3 px-2.5 py-3" data-chat-reply>
+              <SessionAvatar :agent-id="agentId || ''" aria-hidden="true" data-chat-reply-picture />
+              <div class="flex min-w-0 flex-1 flex-col gap-3">
+                <span class="-mb-2 text-xs font-semibold text-muted" data-chat-reply-name>{{ agentName || 'The agent' }}</span>
+                <div v-if="stepsLine(b)" class="-ml-2 flex flex-col" data-chat-steps>
+                  <button type="button" class="flex w-fit items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted hover:bg-elevated hover:text-default" :aria-expanded="opened.has(b.key)" :disabled="!b.steps.length" data-chat-steps-line @click="toggleSteps(b)">
+                    <UIcon v-if="b.steps.length" :name="opened.has(b.key) ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" class="size-3.5" aria-hidden="true" />
+                    <UIcon v-else name="i-lucide-loader-circle" class="size-3.5 animate-spin" aria-hidden="true" />
+                    <span>{{ stepsLine(b) }}</span>
+                  </button>
+                  <ul v-if="opened.has(b.key)" class="mt-1 flex flex-col" data-chat-step-rows>
+                    <ToolStepRow v-for="s in b.steps" :key="s.seq" :entry="s" :read="read" />
+                  </ul>
+                </div>
+                <template v-for="it in b.items" :key="it.kind === 'text' ? `t${it.seq}` : `e${it.entry.seq}`">
+                  <!-- The agent's words, each block rendered by its own component, again only when its text changed. -->
+                  <ChatWords v-if="it.kind === 'text'" :text="it.text" framed :seq="it.seq" />
+                  <InlineDiff v-else-if="it.kind === 'file'" class="-ml-2" :entry="it.entry" :read="read" :can-open="!readOnly && opensChanges" @open-diff="emit('openDiff', $event)" />
+                  <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" />
+                </template>
+                <p v-if="b.outcome === 'interrupted'" class="text-xs text-muted" data-chat-turn-stopped>The turn was stopped.</p>
+              </div>
+            </article>
           </section>
         </template>
       </div>
     </div>
     <!-- The chat's foot, in the conversation's column: the card for the agent's question (the page's `ask`) just above the box, so
          that what it asks and where to answer sit together. The card draws nothing while nothing is asked. -->
-    <div v-if="$slots.ask || controls" class="mx-auto w-full max-w-3xl border-t border-default" data-chat-foot>
+    <div v-if="$slots.ask || controls" class="w-full border-t border-default" data-chat-foot>
       <div v-if="askAway && openAsk" class="px-3 pt-2.5" data-chat-permission-away>
         <div class="flex items-center gap-3 rounded-lg border border-warning bg-warning/10 px-3.5 py-2">
           <span class="size-2 flex-none rounded-full bg-warning" aria-hidden="true" />

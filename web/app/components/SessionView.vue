@@ -1127,6 +1127,7 @@ palette.registerPage(() => {
                 opens-changes
                 :chat-note="chatNote"
                 :agent-name="agentLabel"
+                :agent-id="current?.agentId"
                 :draft-key="id"
                 :asked="chatAsked"
                 @reply="reply"

@@ -119,7 +119,9 @@ describe('the chat', () => {
     expect(scroll).toBeGreaterThan(-1)
     expect(ask).toBeGreaterThan(scroll)
     expect(box).toBeGreaterThan(ask)
-    expect(t).toMatch(/<div v-if="\$slots\.ask \|\| controls" class="mx-auto w-full max-w-3xl[^"]*" data-chat-foot>/)
+    // The conversation fills its column, the box with it: nothing is centred in a narrower one.
+    expect(t).toMatch(/<div v-if="\$slots\.ask \|\| controls" class="w-full[^"]*" data-chat-foot>/)
+    expect(t).not.toContain('max-w-3xl')
     // The terminal hands the page's card to its chat, and the session page fills it in Chat alone.
     const terminal = readFileSync(new URL('./TerminalView.vue', import.meta.url), 'utf8')
     expect(terminal).toContain('<template v-if="$slots.ask" #ask><slot name="ask" /></template>')
@@ -188,7 +190,11 @@ describe('the chat', () => {
     // A name is text inside a direction isolate of its own; Conductor's word is the app's badge, which no name is drawn as.
     expect(view).toContain('<bdi v-if="promptSigner(p)!.name" data-chat-prompt-name>{{ promptSigner(p)!.name }}</bdi>')
     expect(view).toContain('<UBadge v-if="promptSigner(p)!.label" :label="promptSigner(p)!.label" size="xs" color="neutral" variant="subtle" data-chat-prompt-label />')
-    expect(template(view).match(/promptSigner\(p\)!\.name/g) ?? []).toHaveLength(2)
+    expect(view).toContain('<bdi v-if="promptSigner(p)!.name" class="min-w-0 truncate" data-chat-prompt-name>{{ promptSigner(p)!.name }}</bdi>')
+    // The tile's line (its test and its text), the row's (the same two) and the row's picture (the name's tone and initials).
+    expect(template(view).match(/promptSigner\(p\)!\.name/g) ?? []).toHaveLength(6)
+    expect(view).toContain(':class="avatarTone(promptSigner(p)!.name!)"')
+    expect(view).toContain('{{ initials(promptSigner(p)!.name!) }}')
     // The old rule signed a person's line alone; nothing else draws a sender's name.
     expect(view).not.toContain("p.by === 'person'")
     expect(template(view).match(/byName/g) ?? []).toHaveLength(0)

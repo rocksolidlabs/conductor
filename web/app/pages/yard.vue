@@ -289,6 +289,7 @@ usePalette().registerPage(() => {
             ref="focusTerminal"
             :create-transport="transportFor(focused)"
             operator
+            :agent-id="focused.agentId"
             :verbatim="focused.way === 'protocol' ? !!focused.verbatim : undefined"
             @welcome="onFocusWelcome"
             @activity="onFocusActivity"
