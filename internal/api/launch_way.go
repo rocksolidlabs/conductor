@@ -84,7 +84,7 @@ func (s *Server) noteChatAtLaunch(ctx context.Context, local *session.Local) {
 // prompt's shape is known, which the move waits for. The catalog listing
 // says it (catalogEntry.OpensChat).
 func opensChat(a catalog.Agent) bool {
-	return a.Protocol.Name == agentproto.ClaudeStreamJSON && !a.Protocol.Off() && agentproto.Check(a.Protocol) == nil &&
+	return !a.Protocol.Off() && agentproto.Check(a.Protocol) == nil && a.Protocol.Name == agentproto.ClaudeStreamJSON &&
 		agentproto.MovesFor(a.Protocol.Name, a.Adapter) && !a.Session.Empty() && len(a.Session.StartArgs) > 0 &&
 		len(a.Session.ResumeArgs) > 0 && a.PromptShape != ""
 }

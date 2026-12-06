@@ -229,7 +229,7 @@ func TestListingSaysOpensChat(t *testing.T) {
 	c := newMoveEnv(t, nil, nil)
 	resp, out := c.do("GET", "/api/catalog", adminToken, nil)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("the listing: %d", resp.StatusCode)
+		t.Fatalf("the listing: %d %v", resp.StatusCode, out)
 	}
 	agents, _ := out["agents"].([]any)
 	for _, a := range agents {
@@ -244,9 +244,11 @@ func TestListingSaysOpensChat(t *testing.T) {
 	}
 	claude, _ := catalog.Default().Get("claude")
 	for name, change := range map[string]func(*catalog.Agent){
-		"no prompt shape": func(a *catalog.Agent) { a.PromptShape = "" },
-		"no fresh start":  func(a *catalog.Agent) { a.Session.StartArgs = nil },
-		"no protocol":     func(a *catalog.Agent) { a.Protocol.Name = "" },
+		"no prompt shape":  func(a *catalog.Agent) { a.PromptShape = "" },
+		"no fresh start":   func(a *catalog.Agent) { a.Session.StartArgs = nil },
+		"another protocol": func(a *catalog.Agent) { a.Protocol.Name = "codex-app-server" },
+		"no protocol":      func(a *catalog.Agent) { a.Protocol = nil },
+		"no recipe":        func(a *catalog.Agent) { a.Session = nil },
 	} {
 		a := claude.Copy()
 		change(&a)
