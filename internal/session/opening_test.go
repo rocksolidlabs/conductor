@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
@@ -821,4 +822,87 @@ func TestOrdinaryWriteAddsNoLockOrScreenRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A write and a person's fresh move never cross on an ordinary terminal
+// (not opening in Chat), in either order: a write held inside the write
+// gate as Chat is pressed is accounted before the press reads the fact,
+// and the press is noted, not moved; a write held before the gate while
+// the press is admitted is refused, nothing of it in the terminal the move
+// stops. Never both a write in the terminal and a fresh conversation.
+func TestAWriteAndAFreshPressNeverCross(t *testing.T) {
+	hold := func(t *testing.T, seam *atomic.Pointer[func()]) (reached, release chan struct{}) {
+		t.Helper()
+		reached, release = make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		hook := func() { once.Do(func() { close(reached); <-release }) }
+		seam.Store(&hook)
+		t.Cleanup(func() {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+		})
+		return reached, release
+	}
+	press := func(s *Local, f *sessiontest.FakeProtocol, ts *terminals) (MoveState, error) {
+		fresh := freshStarts(f, ts, nil)
+		return s.SwapWay(WayProtocol, MoveStarts{Protocol: sessiontest.NewFakeProtocol().Start(), Terminal: ts.start, Gone: GroupGone, Fresh: &fresh})
+	}
+	t.Run("the write registered first", func(t *testing.T) {
+		s, p := openingSession(t, false, false)
+		f, ts := sessiontest.NewFakeProtocol(), &terminals{}
+		ts.cleanup(t)
+		draw(t, s, p, claudePromptRow(""))
+		sub, _ := openController(t, s)
+		reached, release := hold(t, &s.inWriteGate)
+		typed := make(chan error, 1)
+		go func() { typed <- s.Input(sub, []byte("x")) }()
+		<-reached
+		pressed := make(chan struct{})
+		var st MoveState
+		var err error
+		go func() {
+			defer close(pressed)
+			st, err = press(s, f, ts)
+		}()
+		// The press has closed the gate and waits for the write inside it.
+		moveWaitFor(t, "the gate closed", s.writeGate.closed.Load)
+		close(release)
+		<-pressed
+		if err := <-typed; err != nil {
+			t.Fatal(err)
+		}
+		if err != nil || st.Moving || st.Noted != WayProtocol || len(f.Calls()) != 0 || !s.Written() {
+			t.Fatalf("the press: %+v %v, calls %v, written %v", st, err, f.Calls(), s.Written())
+		}
+	})
+	t.Run("the gate closed first", func(t *testing.T) {
+		s, p := openingSession(t, false, false)
+		f, ts := sessiontest.NewFakeProtocol(), &terminals{}
+		ts.cleanup(t)
+		draw(t, s, p, claudePromptRow(""))
+		sub, _ := openController(t, s)
+		reached, release := hold(t, &s.beforeWriteGate)
+		typed := make(chan error, 1)
+		go func() { typed <- s.Input(sub, []byte("x")) }()
+		<-reached
+		if st, err := press(s, f, ts); err != nil || !st.Moving {
+			t.Fatalf("the press: %+v %v", st, err)
+		}
+		close(release)
+		if err := <-typed; !errors.Is(err, ErrMoving) {
+			t.Fatalf("the write: %v, want refused as moving", err)
+		}
+		settled(t, s)
+		for len(p.input) > 0 {
+			if b := <-p.input; strings.Contains(string(b), "x") {
+				t.Fatalf("the write reached the terminal the move stopped: %q", b)
+			}
+		}
+		if s.Way() != WayProtocol || s.Written() {
+			t.Fatalf("way %s, written %v", s.Way(), s.Written())
+		}
+	})
 }

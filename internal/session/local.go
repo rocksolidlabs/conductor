@@ -595,6 +595,13 @@ type Local struct {
 	// commitment.
 	beforeAdmit atomic.Pointer[func()]
 	insideAdmit atomic.Pointer[func()]
+	// writeGate orders the terminal's writes with a fresh move's admission
+	// (written.go); beforeWriteGate and inWriteGate, tests' seams, run on
+	// the writer's goroutine just before a write registers there, and once
+	// it is accounted, before it leaves.
+	writeGate       writeGate
+	beforeWriteGate atomic.Pointer[func()]
+	inWriteGate     atomic.Pointer[func()]
 	// promptReads counts the readings ReadPrompt has taken (a test's).
 	promptReads atomic.Uint64
 	// inTerminalAsked is the attention id a startup question answered in

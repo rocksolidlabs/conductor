@@ -90,11 +90,26 @@ const (
 // screen's lock is let go (announceMoveLocked), still under the session's.
 // The caller holds s.mu.
 func (s *Local) admitFreshLocked(r Reading) admitVerdict {
+	if s.info.Status.Ended() || s.moveDone != nil || s.adopting || s.way.Load() != nil ||
+		s.info.Crew != nil || s.info.Kind != KindServer || s.opts.LaunchMessage || !r.ok {
+		return admitNot
+	}
+	// Every write registered at the gate is accounted before the fact is
+	// read; one that comes after is refused while the gate is closed (until
+	// the move this admits has ended: finishMove).
+	s.writeGate.close()
+	v := s.admitClosedLocked(r)
+	if v != admitted {
+		s.writeGate.open()
+	}
+	return v
+}
+
+// admitClosedLocked is admitFreshLocked's judgement, its write gate closed.
+// The caller holds s.mu.
+func (s *Local) admitClosedLocked(r Reading) admitVerdict {
 	att := s.info.Attention
 	switch {
-	case s.info.Status.Ended() || s.moveDone != nil || s.adopting || s.way.Load() != nil ||
-		s.info.Crew != nil || s.info.Kind != KindServer || s.opts.LaunchMessage || !r.ok:
-		return admitNot
 	case s.written.Load() || s.turnBegunLocked():
 		return admitWritten
 	case att.State == AttentionNeedsInput && att.Source == SourceTrust, r.question:

@@ -729,6 +729,8 @@ func (s *Local) finishMove(why, refused string) {
 	done := s.moveDone
 	retry := refused != "" && s.keepNoteLocked(refused)
 	s.moveDone, s.moveCancel, s.moveNote = nil, nil, nil
+	// A fresh move's write gate opens again with its end (admitFreshLocked).
+	s.writeGate.open()
 	// A move's end ends an opening in Chat, whichever way it went: a chat,
 	// or a terminal again (its fresh start failed).
 	s.endOpeningLocked()

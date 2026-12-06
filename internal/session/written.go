@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"runtime"
 	"sync"
 	"sync/atomic"
 )
@@ -152,6 +153,47 @@ func exemptWrite(shown Attention, shownDrawn, drawn bool, question string, own b
 	}
 	return own && shownDrawn && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && isChoice(shown, data)
 }
+
+// writeGate orders the terminal's writes with a fresh move's admission,
+// in atomic state alone: a write registers as the last thing before it is
+// committed (enter) and leaves once it is accounted (leave); the admission
+// closes the gate, waits until no registered write is left, and only then
+// reads the written fact (close). A write that finds the gate closed is
+// refused. Sequentially consistent atomics make the two sides meet: either
+// the write sees the gate closed, or the admission sees the write
+// registered and waits for its account.
+type writeGate struct {
+	in     atomic.Int64
+	closed atomic.Bool
+}
+
+// enter registers a write, false when the gate is closed (and nothing
+// registered).
+func (g *writeGate) enter() bool {
+	g.in.Add(1)
+	if g.closed.Load() {
+		g.in.Add(-1)
+		return false
+	}
+	return true
+}
+
+// leave lets a registered write go, accounted.
+func (g *writeGate) leave() { g.in.Add(-1) }
+
+// close closes the gate and waits until every registered write has left:
+// each is between its last check and its account, on the writer's
+// goroutine, taking no lock, so the wait is a few instructions long.
+func (g *writeGate) close() {
+	g.closed.Store(true)
+	for g.in.Load() > 0 {
+		runtime.Gosched()
+	}
+}
+
+// open opens the gate again: a fresh move not admitted, or one that has
+// ended.
+func (g *writeGate) open() { g.closed.Store(false) }
 
 // countedMutex is the session's lock, counting its holds (Locks): a test
 // proves by it what a path takes.
