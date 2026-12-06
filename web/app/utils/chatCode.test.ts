@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs'
-import { bundledThemes } from 'shiki'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
+import { bundledThemes, codeToTokensBase } from 'shiki'
 import { describe, expect, it } from 'vitest'
 import { renderMarkdown } from './markdown'
 import type { TranscriptEntry } from './protocol'
 import { chatBlocks, MAX_ENTRY_TEXT, type ChatTurn } from './transcript'
-import { approvalsWords, askAgainText, chatCodes, CODE_THEMES, CodeColours, COLOURS_BUDGET, COLOURS_ENTRY_MAX, paintedSize, type Painted, cutAtEntryBound, chatFences, chatMessages, codeFirstLine, codeHead, codeLines, highlightable, HIGHLIGHT_MAX_BYTES, HIGHLIGHT_MAX_LINES, PARSED_BUDGET, PARSED_TEXT_MAX, ParsedTexts, replyText, replyTurn, viewWords } from './chatCode'
+import { approvalsWords, askAgainText, chatCodes, CODE_THEMES, CodeColours, COLOURS_BUDGET, COLOURS_ENTRY_MAX, COLOURS_MAX_ENTRIES, ownCopy, paintedSize, type Painted, cutAtEntryBound, chatFences, chatMessages, codeFirstLine, codeHead, codeLines, highlightable, HIGHLIGHT_MAX_BYTES, HIGHLIGHT_MAX_LINES, PARSED_BUDGET, PARSED_TEXT_MAX, ParsedTexts, replyText, replyTurn, viewWords } from './chatCode'
 
 // The chat's code blocks, a reply's actions and the Session panel's rows (docs/plans/chat-or-terminal.md, design 11): what each block's
 // head says and what its Copy writes, what Copy reply writes, which turn carries the actions and what Ask again sends, and the panel's
@@ -40,6 +42,11 @@ const words = readFileSync(new URL('../components/ChatWords.vue', import.meta.ur
 const mainCss = readFileSync(new URL('../assets/css/main.css', import.meta.url), 'utf8')
 /** The themes a block is drawn in, loaded as the file is (never inside a test). */
 const themes = { dark: (await bundledThemes[CODE_THEMES.dark]()).default, light: (await bundledThemes[CODE_THEMES.light]()).default }
+/** What shiki makes of an empty block that names a language, as the chat asks it. */
+const emptyTokens = await codeToTokensBase('', { lang: 'js', theme: CODE_THEMES.light })
+/** The engine's collector, for the heap measure (Node's own flag, set as the file loads). */
+setFlagsFromString('--expose-gc')
+const collect = runInNewContext('gc') as () => void
 
 /** WCAG's contrast of two #rrggbb colours. */
 function contrast(a: string, b: string): number {
@@ -144,16 +151,15 @@ describe("the chat's code", () => {
     expect(words).toContain("const theme = CODE_THEMES[dark.value ? 'dark' : 'light']")
   })
 
-  it('keepsOneColouringABlockWithinItsBudget: a coloured block that grows keeps only its newest colours; many blocks stay under the budget', () => {
+  it('keepsOneColouringABlockWithinItsBudget: a coloured block that grows keeps only its newest colours; many blocks stay under the budget', async () => {
     const colours = new CodeColours()
-    const paint = (code: string): Painted => code.split('\n').map((l) => l.split(/(?<= )/).map((text) => ({ text, color: '#79c0ff', style: 0 })))
+    const paint = async (code: string): Promise<Painted> => code.split('\n').map((l) => l.split(/(?<= )/).map((text) => ({ text, color: '#79c0ff', style: 0 })))
     // Five hundred revisions of one block as it streams: one set of colours kept, its newest, found again only for that code.
     const line = 'const value = compute(input, options) // a line of the block as it streams in.'
     let code = Array.from({ length: 200 }, () => line).join('\n')
     for (let i = 0; i < 500; i++) {
       code += '\n' + line
-      const lines = paint(code)
-      colours.set('3:0', 'github-dark-default', 'js', code, lines)
+      const lines = await colours.colour('3:0', 'github-dark-default', 'js', code, paint)
       expect(colours.size).toBe(1)
       expect(colours.bytes).toBe(paintedSize(code, lines))
       expect(colours.bytes).toBeLessThanOrEqual(COLOURS_BUDGET)
@@ -164,7 +170,7 @@ describe("the chat's code", () => {
     // Many distinct blocks: the least recently drawn go first, the whole held under the budget.
     const big = Array.from({ length: 3000 }, (_, i) => `let v${i} = ${i} + offset * scale;`).join('\n')
     for (let n = 0; n < 60; n++) {
-      colours.set(`${10 + n}:0`, 'github-light', 'ts', `// ${n}\n${big}`, paint(`// ${n}\n${big}`))
+      await colours.colour(`${10 + n}:0`, 'github-light', 'ts', `// ${n}\n${big}`, paint)
       expect(colours.bytes).toBeLessThanOrEqual(COLOURS_BUDGET)
     }
     expect(colours.size).toBeLessThan(60)
@@ -172,12 +178,69 @@ describe("the chat's code", () => {
     // A block whose colours are past their share is coloured and not kept.
     const before = [colours.size, colours.bytes]
     const huge = 'x '.repeat(COLOURS_ENTRY_MAX / 8)
-    colours.set('999:0', 'github-light', 'txt', huge, paint(huge))
+    expect((await colours.colour('999:0', 'github-light', 'txt', huge, paint)).length).toBe(1)
     expect([colours.size, colours.bytes]).toEqual(before)
     // The chat provides one; each block is coloured through it by its own id, never through a cache of the module's.
-    expect(words).toContain('const colours = inject(CODE_COLOURS, null)')
-    expect(words).toContain('let lines = colours?.get(block, theme, fence.lang, fence.code)')
+    expect(words).toContain('const colours = inject(CODE_COLOURS, null) ?? new CodeColours()')
+    expect(words).toContain('lines = await colours.colour(`${props.seq}:${place}`, theme, fence.lang, fence.code, async (code) => {')
+    expect(words).toContain('const tokens = await shiki.codeToTokensBase(code, {')
     expect(words).not.toContain('new Map')
+  })
+
+  it('tokenizesAndKeepsACopyOfItsOwn: the code is copied (ownCopy) before it is tokenized, and the copy is what is kept', async () => {
+    const calls: string[] = []
+    const colours = new CodeColours((s) => {
+      calls.push(`copy ${s}`)
+      return ownCopy(s)
+    })
+    const reply = 'Here:\n\n```js\nconsole.log("the reply\'s own words")\n```\nand more of the reply.'
+    const [fence] = chatFences(reply)
+    await colours.colour('3:0', 'github-light', 'js', fence!.code, async (code) => {
+      calls.push(`make ${code}`)
+      return [[{ text: code, color: '#000000', style: 0 }]]
+    })
+    expect(calls).toEqual([`copy ${fence!.code}`, `make ${fence!.code}`])
+    // The copy holds the same text, a string of its own; found again, it is not copied or made again.
+    expect(ownCopy(fence!.code)).toBe(fence!.code)
+    await colours.colour('3:0', 'github-light', 'js', fence!.code, async () => [])
+    expect(calls).toHaveLength(2)
+  })
+
+  it('holdsNoEarlierReply: colours kept across a reply\'s growing revisions hold what they count, not the revisions their code came from', async () => {
+    // A reply that grows by a block at each revision, between long prose: each block's colours are made once, from the revision it
+    // first came in, and found again in every later one. A slice of that revision would keep the whole revision alive.
+    const prose = 'This paragraph stands between the blocks so that each revision of the reply is long. '.repeat(12)
+    const paint = async (code: string): Promise<Painted> => code.split('\n').map((l) => [{ text: l, color: '#79c0ff', style: 0 }])
+    const colours = new CodeColours()
+    collect()
+    const before = process.memoryUsage().heapUsed
+    let reply = ''
+    for (let i = 0; i < 200; i++) {
+      reply += `${prose}\n\n\`\`\`js\nconsole.log("block number ${i} of the reply")\n\`\`\`\n\n`
+      const fences = chatFences(reply)
+      for (const [k, f] of fences.entries()) await colours.colour(`3:${k}`, 'github-light', 'js', f.code, paint)
+    }
+    reply = ''
+    collect()
+    const kept = process.memoryUsage().heapUsed - before
+    expect(colours.size).toBe(200)
+    // Two hundred revisions of up to some 230 KB each: held, they would be some 23 MB; the colours count some 90 KB.
+    expect(kept).toBeLessThan(4 * 1024 * 1024)
+  })
+
+  it('keepsNoEmptyColouringAndHasACeiling: an empty block is not kept; a hundred thousand tiny blocks stay under the ceiling and the budget', async () => {
+    const colours = new CodeColours()
+    const shikis = async (): Promise<Painted> => emptyTokens.map((line) => line.map((t) => ({ text: t.content, color: t.color ?? '', style: t.fontStyle ?? 0 })))
+    expect(emptyTokens).toEqual([[]])
+    await colours.colour('3:0', 'github-light', 'js', '', shikis)
+    expect([colours.size, colours.bytes]).toEqual([0, 0])
+    // Every kept block costs its entry and its lines beside its texts.
+    expect(paintedSize('x', [[{ text: 'x', color: '#000000', style: 0 }]])).toBeGreaterThan(256)
+    const tiny = async (code: string): Promise<Painted> => [[{ text: code, color: '#000000', style: 0 }]]
+    for (let n = 0; n < 100_000; n++) await colours.colour(`${n}:0`, 'github-light', 'js', 'x', tiny)
+    expect(colours.size).toBeLessThanOrEqual(COLOURS_MAX_ENTRIES)
+    expect(colours.size).toBeGreaterThan(1)
+    expect(colours.bytes).toBeLessThanOrEqual(COLOURS_BUDGET)
   })
 
   it('framesWithTheDomsOwnCalls: the head and Copy are text set on elements made by the DOM, the copy the fence content, no markup made', () => {

@@ -186,28 +186,45 @@ export class ParsedTexts {
 /** A block's colours: its code's lines, each a run of tokens, each its text, its hex colour and its style (1 italic, 2 bold). */
 export type Painted = Array<Array<{ text: string; color: string; style: number }>>
 
-/** The colours a CodeColours keeps, their sizes summed, in bytes; a block's past COLOURS_ENTRY_MAX are drawn and not kept. */
+/** The colours a CodeColours keeps, their sizes summed, in bytes, and how many blocks' at most; a block's past COLOURS_ENTRY_MAX are
+ * drawn and not kept. */
 export const COLOURS_BUDGET = 8 * 1024 * 1024
 export const COLOURS_ENTRY_MAX = COLOURS_BUDGET / 4
-/** What a token costs beyond its text, in bytes: its object, its colour and its style. */
+export const COLOURS_MAX_ENTRIES = 2000
+/** What a kept block costs beside its texts, in bytes: the entry itself (its key, its record, its map slot), each line's array and
+ * each token's object, colour and style. */
+export const ENTRY_BYTES = 256
+export const LINE_BYTES = 32
 export const TOKEN_BYTES = 48
 
-/** A block's colours' size as the page holds them: its code and the tokens' texts at two bytes a UTF-16 unit, and each token's own. */
+/** A block's colours' size as the page holds them: its code and the tokens' texts at two bytes a UTF-16 unit, the entry, each line's
+ * and each token's own. */
 export function paintedSize(code: string, lines: Painted): number {
   let tokens = 0
   for (const line of lines) tokens += line.length
-  return 4 * code.length + TOKEN_BYTES * tokens
+  return 4 * code.length + ENTRY_BYTES + LINE_BYTES * lines.length + TOKEN_BYTES * tokens
+}
+
+/**
+ * A string of its own with s's text: never a slice that keeps the string it was cut from (a whole reply, an earlier revision of it)
+ * alive. What a cache keeps of a reply's code goes through it before it is kept or tokenized.
+ */
+export function ownCopy(s: string): string {
+  return JSON.parse(JSON.stringify(s)) as string
 }
 
 /**
  * The colours of a chat's code blocks already made, by block (`<text block's seq>:<place>`), so that a block drawn again is coloured
- * at once: each block's newest theme, language and code alone, its colours replaced as it grows; the whole within COLOURS_BUDGET,
- * the least recently drawn let go first; a block's past COLOURS_ENTRY_MAX made each time and never kept. A chat holds one and lets
- * it go as it leaves.
+ * at once: each block's newest theme, language and code alone, its colours replaced as it grows. The code is a copy of its own
+ * (ownCopy), made before it is tokenized, so nothing kept holds a reply's text. The whole is within COLOURS_BUDGET and
+ * COLOURS_MAX_ENTRIES, the least recently drawn let go first; a block's past COLOURS_ENTRY_MAX, and an empty colouring, are made
+ * each time and never kept. A chat holds one and lets it go as it leaves.
  */
 export class CodeColours {
   private kept = new Map<string, { theme: string; lang: string; code: string; lines: Painted; size: number }>()
   private held = 0
+
+  constructor(private readonly copy: (s: string) => string = ownCopy) {}
 
   /** How many blocks' colours are kept, and their sizes summed. */
   get size(): number {
@@ -227,17 +244,30 @@ export class CodeColours {
     return had.lines
   }
 
-  /** Keeps the block's colours in place of any it had. */
-  set(block: string, theme: string, lang: string, code: string, lines: Painted): void {
+  /**
+   * The block's colours: the ones kept, else `make`'s of a copy of the code (ownCopy), kept in place of any the block had, when
+   * they are within their bounds and not empty.
+   */
+  async colour(block: string, theme: string, lang: string, code: string, make: (code: string) => Promise<Painted>): Promise<Painted> {
+    const hit = this.get(block, theme, lang, code)
+    if (hit) return hit
+    const own = this.copy(code)
+    const lines = await make(own)
+    this.keep(block, theme, lang, own, lines)
+    return lines
+  }
+
+  private keep(block: string, theme: string, lang: string, code: string, lines: Painted): void {
     const had = this.kept.get(block)
     if (had) {
       this.kept.delete(block)
       this.held -= had.size
     }
+    if (!lines.some((line) => line.length)) return
     const size = paintedSize(code, lines)
     if (size > COLOURS_ENTRY_MAX) return
     for (const [k, v] of this.kept) {
-      if (this.held + size <= COLOURS_BUDGET) break
+      if (this.held + size <= COLOURS_BUDGET && this.kept.size < COLOURS_MAX_ENTRIES) break
       this.kept.delete(k)
       this.held -= v.size
     }

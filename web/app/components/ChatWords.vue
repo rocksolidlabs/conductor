@@ -4,7 +4,7 @@ const HEX = /^#[0-9a-fA-F]{3,8}$/
 
 <script setup lang="ts">
 import { renderMarkdown } from '~/utils/markdown'
-import { chatFences, codeHead, CODE_COLOURS, CODE_THEMES, highlightable, type ChatFence, type Painted } from '~/utils/chatCode'
+import { chatFences, codeHead, CODE_COLOURS, CODE_THEMES, CodeColours, highlightable, type ChatFence, type Painted } from '~/utils/chatCode'
 
 /**
  * One block of an agent's words in a chat (docs/plans/chat-or-terminal.md, design 11): Markdown without HTML (renderMarkdown never
@@ -26,8 +26,8 @@ const host = ref<HTMLElement | null>(null)
 const copy = useCopy()
 const colorMode = useColorMode()
 const dark = computed(() => colorMode.value === 'dark')
-/** The chat's colours already made (ChatView's): a block drawn again is coloured from them at once; none outside a chat. */
-const colours = inject(CODE_COLOURS, null)
+/** The chat's colours already made (ChatView's): a block drawn again is coloured from them at once; outside a chat, this block's own. */
+const colours = inject(CODE_COLOURS, null) ?? new CodeColours()
 /** The blocks framed by the last pass, for the colours to be drawn again in the other theme. */
 let framed: Array<{ pre: HTMLElement; fence: ChatFence; place: number }> = []
 let pass = 0
@@ -100,17 +100,16 @@ async function colour(n: number) {
   }
   for (const { pre, fence, place } of todo) {
     if (n !== pass) return
-    const block = `${props.seq}:${place}`
-    let lines = colours?.get(block, theme, fence.lang, fence.code)
-    if (!lines) {
-      try {
-        const tokens = await shiki.codeToTokensBase(fence.code, { lang: fence.lang as never, theme })
-        lines = tokens.map((line) => line.map((t) => ({ text: t.content, color: t.color ?? '', style: t.fontStyle ?? 0 })))
-      } catch {
-        // A language shiki does not have, or a highlighter that throws: the block stays plain.
-        continue
-      }
-      colours?.set(block, theme, fence.lang, fence.code, lines)
+    let lines: Painted
+    try {
+      // Tokenized from a copy of the code of its own, never from a slice of the reply's text.
+      lines = await colours.colour(`${props.seq}:${place}`, theme, fence.lang, fence.code, async (code) => {
+        const tokens = await shiki.codeToTokensBase(code, { lang: fence.lang as never, theme })
+        return tokens.map((line) => line.map((t) => ({ text: t.content, color: t.color ?? '', style: t.fontStyle ?? 0 })))
+      })
+    } catch {
+      // A language shiki does not have, or a highlighter that throws: the block stays plain.
+      continue
     }
     if (n !== pass || !pre.isConnected) return
     paint(pre, lines, fence.code)
