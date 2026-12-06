@@ -1,14 +1,10 @@
 <script lang="ts">
-type Painted = Array<Array<{ text: string; color: string; style: number }>>
-/** Tokens already made, by theme, language and code, for every chat on the page: a block drawn again is coloured from them at once. */
-const made = new Map<string, Painted>()
-const MADE_MAX = 200
 const HEX = /^#[0-9a-fA-F]{3,8}$/
 </script>
 
 <script setup lang="ts">
 import { renderMarkdown } from '~/utils/markdown'
-import { chatFences, codeHead, CODE_THEMES, highlightable, type ChatFence } from '~/utils/chatCode'
+import { chatFences, codeHead, CODE_COLOURS, CODE_THEMES, highlightable, type ChatFence, type Painted } from '~/utils/chatCode'
 
 /**
  * One block of an agent's words in a chat (docs/plans/chat-or-terminal.md, design 11): Markdown without HTML (renderMarkdown never
@@ -30,8 +26,10 @@ const host = ref<HTMLElement | null>(null)
 const copy = useCopy()
 const colorMode = useColorMode()
 const dark = computed(() => colorMode.value === 'dark')
+/** The chat's colours already made (ChatView's): a block drawn again is coloured from them at once; none outside a chat. */
+const colours = inject(CODE_COLOURS, null)
 /** The blocks framed by the last pass, for the colours to be drawn again in the other theme. */
-let framed: Array<{ pre: HTMLElement; fence: ChatFence }> = []
+let framed: Array<{ pre: HTMLElement; fence: ChatFence; place: number }> = []
 let pass = 0
 
 const SVG = 'http://www.w3.org/2000/svg'
@@ -86,7 +84,7 @@ function enhance() {
   const fences = chatFences(props.text)
   if (!pres.length || pres.length !== fences.length) return
   pres.forEach((pre, i) => frame(pre, fences[i]!, i))
-  framed = pres.map((pre, i) => ({ pre, fence: fences[i]! }))
+  framed = pres.map((pre, i) => ({ pre, fence: fences[i]!, place: i }))
   void colour(pass)
 }
 
@@ -100,10 +98,10 @@ async function colour(n: number) {
   } catch {
     return
   }
-  for (const { pre, fence } of todo) {
+  for (const { pre, fence, place } of todo) {
     if (n !== pass) return
-    const key = `${theme}\n${fence.lang}\n${fence.code}`
-    let lines = made.get(key)
+    const block = `${props.seq}:${place}`
+    let lines = colours?.get(block, theme, fence.lang, fence.code)
     if (!lines) {
       try {
         const tokens = await shiki.codeToTokensBase(fence.code, { lang: fence.lang as never, theme })
@@ -112,8 +110,7 @@ async function colour(n: number) {
         // A language shiki does not have, or a highlighter that throws: the block stays plain.
         continue
       }
-      if (made.size >= MADE_MAX) made.delete(made.keys().next().value!)
-      made.set(key, lines)
+      colours?.set(block, theme, fence.lang, fence.code, lines)
     }
     if (n !== pass || !pre.isConnected) return
     paint(pre, lines, fence.code)

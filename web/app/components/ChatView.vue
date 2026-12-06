@@ -10,7 +10,7 @@ import { holdCardCopy } from '~/utils/cardCopy'
 import { fromFolder } from '~/utils/chatBoxMenu'
 import { avatarTone } from '~/utils/avatar'
 import { initials } from '~/utils/sessions'
-import { askAgainText, replyText, replyTurn } from '~/utils/chatCode'
+import { askAgainText, CODE_COLOURS, CodeColours, replyText, replyTurn } from '~/utils/chatCode'
 
 /**
  * A session run as a chat (docs/plans/chat-or-terminal.md, design 11), where its terminal is drawn otherwise: quiet by design. What
@@ -61,6 +61,8 @@ const props = withDefaults(
 )
 /** `reply`: a line typed in the box as the answer to the question the page shows (`asked`), for the page's answer. */
 const emit = defineEmits<{ openDiff: [entry: TranscriptEntry]; reply: [text: string, question: string | undefined, taken: ReplyTaken] }>()
+/** The colours of this chat's code blocks, kept for this chat alone (they go with it), within their budget of bytes. */
+provide(CODE_COLOURS, new CodeColours())
 
 const conn = props.connection
 /** A message that answers a question as the chat draws it: this browser's own answer, from the tab's store of them, or the words for one. */

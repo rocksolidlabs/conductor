@@ -234,6 +234,10 @@ describe('the chat', () => {
     }
   })
 
+  it("keepsItsCodesColoursForItself: each chat provides its own CodeColours, which go with it", () => {
+    expect(view).toContain('provide(CODE_COLOURS, new CodeColours())')
+  })
+
   it("actsOnTheLatestReplyAlone: Copy reply and Ask again under the latest ended turn's reply; Ask again sends as written, on a person's press", () => {
     const t = template(view)
     expect(t).toContain('<div v-if="actionTurn?.key === b.key && (replyText(b) || (controls && askAgainText(b)))" class="-ml-2 flex gap-1" data-chat-reply-actions>')

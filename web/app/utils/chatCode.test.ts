@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { renderMarkdown } from './markdown'
 import type { TranscriptEntry } from './protocol'
 import { chatBlocks, MAX_ENTRY_TEXT, type ChatTurn } from './transcript'
-import { approvalsWords, askAgainText, chatCodes, CODE_THEMES, cutAtEntryBound, chatFences, chatMessages, codeFirstLine, codeHead, codeLines, highlightable, HIGHLIGHT_MAX_BYTES, HIGHLIGHT_MAX_LINES, PARSED_BUDGET, PARSED_TEXT_MAX, ParsedTexts, replyText, replyTurn, viewWords } from './chatCode'
+import { approvalsWords, askAgainText, chatCodes, CODE_THEMES, CodeColours, COLOURS_BUDGET, COLOURS_ENTRY_MAX, paintedSize, type Painted, cutAtEntryBound, chatFences, chatMessages, codeFirstLine, codeHead, codeLines, highlightable, HIGHLIGHT_MAX_BYTES, HIGHLIGHT_MAX_LINES, PARSED_BUDGET, PARSED_TEXT_MAX, ParsedTexts, replyText, replyTurn, viewWords } from './chatCode'
 
 // The chat's code blocks, a reply's actions and the Session panel's rows (docs/plans/chat-or-terminal.md, design 11): what each block's
 // head says and what its Copy writes, what Copy reply writes, which turn carries the actions and what Ask again sends, and the panel's
@@ -142,6 +142,42 @@ describe("the chat's code", () => {
       expect(contrast(comment!, grounds[k]), `${k}: ${comment} on ${grounds[k]}`).toBeGreaterThanOrEqual(4.5)
     }
     expect(words).toContain("const theme = CODE_THEMES[dark.value ? 'dark' : 'light']")
+  })
+
+  it('keepsOneColouringABlockWithinItsBudget: a coloured block that grows keeps only its newest colours; many blocks stay under the budget', () => {
+    const colours = new CodeColours()
+    const paint = (code: string): Painted => code.split('\n').map((l) => l.split(/(?<= )/).map((text) => ({ text, color: '#79c0ff', style: 0 })))
+    // Five hundred revisions of one block as it streams: one set of colours kept, its newest, found again only for that code.
+    const line = 'const value = compute(input, options) // a line of the block as it streams in.'
+    let code = Array.from({ length: 200 }, () => line).join('\n')
+    for (let i = 0; i < 500; i++) {
+      code += '\n' + line
+      const lines = paint(code)
+      colours.set('3:0', 'github-dark-default', 'js', code, lines)
+      expect(colours.size).toBe(1)
+      expect(colours.bytes).toBe(paintedSize(code, lines))
+      expect(colours.bytes).toBeLessThanOrEqual(COLOURS_BUDGET)
+    }
+    expect(colours.get('3:0', 'github-dark-default', 'js', code)).toBeDefined()
+    expect(colours.get('3:0', 'github-dark-default', 'js', code.slice(0, -1))).toBeUndefined()
+    expect(colours.get('3:0', 'github-light', 'js', code)).toBeUndefined()
+    // Many distinct blocks: the least recently drawn go first, the whole held under the budget.
+    const big = Array.from({ length: 3000 }, (_, i) => `let v${i} = ${i} + offset * scale;`).join('\n')
+    for (let n = 0; n < 60; n++) {
+      colours.set(`${10 + n}:0`, 'github-light', 'ts', `// ${n}\n${big}`, paint(`// ${n}\n${big}`))
+      expect(colours.bytes).toBeLessThanOrEqual(COLOURS_BUDGET)
+    }
+    expect(colours.size).toBeLessThan(60)
+    expect(colours.size).toBeGreaterThan(1)
+    // A block whose colours are past their share is coloured and not kept.
+    const before = [colours.size, colours.bytes]
+    const huge = 'x '.repeat(COLOURS_ENTRY_MAX / 8)
+    colours.set('999:0', 'github-light', 'txt', huge, paint(huge))
+    expect([colours.size, colours.bytes]).toEqual(before)
+    // The chat provides one; each block is coloured through it by its own id, never through a cache of the module's.
+    expect(words).toContain('const colours = inject(CODE_COLOURS, null)')
+    expect(words).toContain('let lines = colours?.get(block, theme, fence.lang, fence.code)')
+    expect(words).not.toContain('new Map')
   })
 
   it('framesWithTheDomsOwnCalls: the head and Copy are text set on elements made by the DOM, the copy the fence content, no markup made', () => {

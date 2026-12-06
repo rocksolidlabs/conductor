@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it'
+import type { InjectionKey } from 'vue'
 import { chatBlocks, promptParts, promptSigner, CONDUCTOR_SIGNATURE, MAX_ENTRY_TEXT, type ChatBlock, type ChatTurn } from './transcript'
 import type { TranscriptEntry } from './protocol'
 
@@ -181,6 +182,72 @@ export class ParsedTexts {
     return fences
   }
 }
+
+/** A block's colours: its code's lines, each a run of tokens, each its text, its hex colour and its style (1 italic, 2 bold). */
+export type Painted = Array<Array<{ text: string; color: string; style: number }>>
+
+/** The colours a CodeColours keeps, their sizes summed, in bytes; a block's past COLOURS_ENTRY_MAX are drawn and not kept. */
+export const COLOURS_BUDGET = 8 * 1024 * 1024
+export const COLOURS_ENTRY_MAX = COLOURS_BUDGET / 4
+/** What a token costs beyond its text, in bytes: its object, its colour and its style. */
+export const TOKEN_BYTES = 48
+
+/** A block's colours' size as the page holds them: its code and the tokens' texts at two bytes a UTF-16 unit, and each token's own. */
+export function paintedSize(code: string, lines: Painted): number {
+  let tokens = 0
+  for (const line of lines) tokens += line.length
+  return 4 * code.length + TOKEN_BYTES * tokens
+}
+
+/**
+ * The colours of a chat's code blocks already made, by block (`<text block's seq>:<place>`), so that a block drawn again is coloured
+ * at once: each block's newest theme, language and code alone, its colours replaced as it grows; the whole within COLOURS_BUDGET,
+ * the least recently drawn let go first; a block's past COLOURS_ENTRY_MAX made each time and never kept. A chat holds one and lets
+ * it go as it leaves.
+ */
+export class CodeColours {
+  private kept = new Map<string, { theme: string; lang: string; code: string; lines: Painted; size: number }>()
+  private held = 0
+
+  /** How many blocks' colours are kept, and their sizes summed. */
+  get size(): number {
+    return this.kept.size
+  }
+
+  get bytes(): number {
+    return this.held
+  }
+
+  /** The block's colours for this theme, language and code, when they are the ones kept. */
+  get(block: string, theme: string, lang: string, code: string): Painted | undefined {
+    const had = this.kept.get(block)
+    if (!had || had.theme !== theme || had.lang !== lang || had.code !== code) return undefined
+    this.kept.delete(block)
+    this.kept.set(block, had)
+    return had.lines
+  }
+
+  /** Keeps the block's colours in place of any it had. */
+  set(block: string, theme: string, lang: string, code: string, lines: Painted): void {
+    const had = this.kept.get(block)
+    if (had) {
+      this.kept.delete(block)
+      this.held -= had.size
+    }
+    const size = paintedSize(code, lines)
+    if (size > COLOURS_ENTRY_MAX) return
+    for (const [k, v] of this.kept) {
+      if (this.held + size <= COLOURS_BUDGET) break
+      this.kept.delete(k)
+      this.held -= v.size
+    }
+    this.kept.set(block, { theme, lang, code, lines, size })
+    this.held += size
+  }
+}
+
+/** The chat's CodeColours, which its words' blocks are coloured through. */
+export const CODE_COLOURS: InjectionKey<CodeColours> = Symbol('code colours')
 
 /**
  * Every fenced block of the agent's words the page holds, oldest first, with the id each is drawn under (`data-chat-code`); read
