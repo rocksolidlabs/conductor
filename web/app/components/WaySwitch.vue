@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { SessionWay } from '~/utils/protocol'
-import { ENDS_TERMINAL_WORK, pressFor, switchState, type SwitchFacts } from '~/utils/switchState'
+import { ENDS_TERMINAL_WORK, pressFor, sidePress, switchState, type SwitchFacts } from '~/utils/switchState'
 
 /**
  * The header's switch, Terminal | Chat (docs/plans/chat-or-terminal.md, design 11): the side the session runs is selected, the
@@ -30,9 +30,9 @@ function tip(way: SessionWay): string | undefined {
   return way === 'protocol' && atRest.value ? ENDS_TERMINAL_WORK : undefined
 }
 function press(way: SessionWay) {
-  if (heldSide(way)) return emit('held', state.value.held)
-  const to = pressFor(state.value, way)
-  if (to) emit('move', to)
+  const p = sidePress(state.value, way)
+  if (p && 'held' in p) emit('held', p.held)
+  else if (p) emit('move', p.move)
 }
 </script>
 

@@ -214,4 +214,25 @@ describe('the chat', () => {
     const tileSection = t.slice(t.indexOf('<section v-else-if="tile"'), t.indexOf('<section v-else class="flex flex-col"'))
     expect(tileSection).not.toContain('data-chat-reply-actions')
   })
+
+  it("drawsANoticeAsOneLine: every code alike, its words as made; Open the terminal on the newest move's notice, where the page gives one", () => {
+    const t = template(view)
+    expect(t).toContain('<p v-else-if="b.kind === \'notice\'" class="mb-2 flex items-start gap-2 rounded-md bg-elevated px-2.5 py-2 text-xs text-muted" data-chat-notice :data-notice-code="b.entry.code">')
+    expect(t).toContain('<span class="min-w-0 flex-1" data-chat-notice-words>{{ b.entry.words }}</span>')
+    expect(t).toMatch(/<UButton v-if="openTerminal && b\.key === moveNotice" label="Open the terminal"[^>]*@click="openTerminal\(\)" \/>/)
+    expect(view).toContain("const moveNotice = computed(() => [...blocks.value].reverse().find((b) => b.kind === 'notice' && b.entry.code === 'moved')?.key ?? '')")
+    // Handed to the session page's chat alone: never a tile's, never a link's page.
+    expect(terminal).toContain(':open-terminal="openTerminal"')
+    expect(terminal).toContain('<ChatView v-else-if="chatShown" tile :connection="conn" read-only :operator="operator" class="absolute inset-0 z-10" />')
+    const pages = (p: string) => readFileSync(new URL(`../pages/${p}`, import.meta.url), 'utf8')
+    for (const p of ['yard.vue', 'roundhouse.vue', 'join/[token].vue']) expect(pages(p), p).not.toContain('open-terminal')
+    const sessionView = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+    expect(sessionView).toContain(':open-terminal="terminalSide ? openTerminal : null"')
+    // The same press as the switch's Terminal side: its held words or its move, through the page's own handlers.
+    expect(sessionView).toContain("const p = sidePress(switched.value, 'terminal')")
+    const sw = readFileSync(new URL('./WaySwitch.vue', import.meta.url), 'utf8')
+    expect(sw).toContain('const p = sidePress(state.value, way)')
+    // The first-time note is drawn in the conversation no more.
+    expect(view).not.toMatch(/ChatNote|dismissNote|noteAfter/)
+  })
 })

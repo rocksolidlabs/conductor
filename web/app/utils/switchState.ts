@@ -128,6 +128,16 @@ export function pressFor(s: SwitchState, side: SessionWay): SessionWay | null {
   return s.noted ? side : null
 }
 
+/** What a press of a side does (the switch's, and a chat's Open the terminal): say why it is held, move the session, or nothing. */
+export type SidePress = { held: string } | { move: SessionWay } | null
+
+/** A press of `side`: the other side held says why; a side the switch lets be pressed moves the session; any other does nothing. */
+export function sidePress(s: SwitchState, side: SessionWay): SidePress {
+  if (side !== s.selected && s.held) return { held: s.held }
+  const to = pressFor(s, side)
+  return to ? { move: to } : null
+}
+
 /**
  * The switch's first-reply fact from a session as it is listed: its `firstTurn` (the route's own fact), or a chat already. Nothing
  * else stands for it: the conversation turns resumable as the first line is entered, before its reply has ended.

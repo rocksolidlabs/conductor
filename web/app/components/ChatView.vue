@@ -34,11 +34,10 @@ const props = withDefaults(
     /** A file change's link opens the editor's diff tab: only where the page has the editor to open it in (the session page). */
     opensChanges?: boolean
     /**
-     * The note shown once, the first time a person presses Chat in this browser (design 11): drawn in the chat under the move's
-     * notice, where it covers nothing, until dismissed (`dismissNote`). `site` is the agent's site from its catalog entry;
-     * `ownServers` says the person's own tool servers load in this chat (useChatTerms), so the note does not say they stay out.
+     * The switch's Terminal side, where this page could press it (the session page's, on the newest notice of a move to Chat): the
+     * notice's Open the terminal does what that side does. None on a tile and on a link's page.
      */
-    note?: { site?: string; ownServers?: boolean } | null
+    openTerminal?: (() => void) | null
     /**
      * The agent's name, for its rows, the box's placeholder and Stop's tooltip; `agentId` its catalog id, whose monogram its rows'
      * picture draws (SessionAvatar, as the sidebar's rail draws it); `draftKey` the session whose line the app keeps (useBoxDrafts).
@@ -58,10 +57,10 @@ const props = withDefaults(
      */
     tile?: boolean
   }>(),
-  { readOnly: false, operator: false, verbatim: undefined, opensChanges: false, note: null, agentName: undefined, agentId: undefined, draftKey: undefined, asked: null, tile: false },
+  { readOnly: false, operator: false, verbatim: undefined, opensChanges: false, openTerminal: null, agentName: undefined, agentId: undefined, draftKey: undefined, asked: null, tile: false },
 )
 /** `reply`: a line typed in the box as the answer to the question the page shows (`asked`), for the page's answer. */
-const emit = defineEmits<{ openDiff: [entry: TranscriptEntry]; dismissNote: []; reply: [text: string, question: string | undefined, taken: ReplyTaken] }>()
+const emit = defineEmits<{ openDiff: [entry: TranscriptEntry]; reply: [text: string, question: string | undefined, taken: ReplyTaken] }>()
 
 const conn = props.connection
 /** A message that answers a question as the chat draws it: this browser's own answer, from the tab's store of them, or the words for one. */
@@ -101,15 +100,8 @@ const cardOf = (seq: number) => readCard(get, seq)
 /** Rises with each welcome: a question whose read failed while the connection was away reads again. */
 const epoch = ref(0)
 watch(() => conn.welcome.value, () => epoch.value++)
-/** The block the note is drawn after: the newest notice (the move's), else none, and it leads the chat. */
-const noteAfter = computed(() => [...blocks.value].reverse().find((b) => b.kind === 'notice')?.key ?? '')
-const siteHost = computed(() => {
-  try {
-    return props.note?.site?.startsWith('https://') ? new URL(props.note.site).host : ''
-  } catch {
-    return ''
-  }
-})
+/** The newest notice of a move (while the chat shows, the move to Chat): it carries Open the terminal where the page gives one. */
+const moveNotice = computed(() => [...blocks.value].reverse().find((b) => b.kind === 'notice' && b.entry.code === 'moved')?.key ?? '')
 
 /** The chat's refusals in the plan's words (design 13), the connection's own in plain ones: never the transport's. */
 const MESSAGE_FAILED: Record<string, string> = {
@@ -319,12 +311,14 @@ watch(
   >
     <div ref="scroller" class="min-h-0 flex-1 overflow-x-hidden" @scroll.passive="measureAway" :class="tile ? 'overflow-y-hidden px-2.5 py-2 text-xs' : 'overflow-y-auto px-5 pt-3 pb-6'" data-chat-scroll>
       <div class="flex flex-col" :class="tile && 'gap-2'">
-        <ChatNote v-if="note && !noteAfter" :site="note.site" :host="siteHost" :own-servers="note.ownServers" @dismiss="emit('dismissNote')" />
         <template v-for="b in blocks" :key="b.key">
-          <template v-if="b.kind === 'notice'">
-            <p class="text-center text-xs text-muted" data-chat-notice :data-notice-code="b.entry.code">{{ b.entry.words }}</p>
-            <ChatNote v-if="note && b.key === noteAfter" :site="note.site" :host="siteHost" :own-servers="note.ownServers" @dismiss="emit('dismissNote')" />
-          </template>
+          <p v-if="b.kind === 'notice' && tile" class="text-center text-xs text-muted" data-chat-notice :data-notice-code="b.entry.code">{{ b.entry.words }}</p>
+          <!-- A notice, every code alike: one quiet line at the left, its words as the session made them. -->
+          <p v-else-if="b.kind === 'notice'" class="mb-2 flex items-start gap-2 rounded-md bg-elevated px-2.5 py-2 text-xs text-muted" data-chat-notice :data-notice-code="b.entry.code">
+            <UIcon name="i-lucide-info" class="mt-px size-3.5 flex-none" aria-hidden="true" />
+            <span class="min-w-0 flex-1" data-chat-notice-words>{{ b.entry.words }}</span>
+            <UButton v-if="openTerminal && b.key === moveNotice" label="Open the terminal" variant="link" color="primary" size="xs" class="-my-1 -mr-2 flex-none whitespace-nowrap" data-chat-open-terminal @click="openTerminal()" />
+          </p>
           <!-- A tile's form keeps its small layout: each message at the right, the steps' one line, what the agent wrote. -->
           <section v-else-if="tile" class="flex flex-col gap-2.5" data-chat-turn :data-turn="b.turn" :data-turn-outcome="b.outcome || undefined">
             <div v-for="p in b.prompts" :key="`e${p.seq}`" class="flex flex-col items-end gap-1" data-chat-prompt :data-prompt-state="p.state">

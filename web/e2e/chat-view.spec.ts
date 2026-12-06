@@ -8,7 +8,7 @@ import type { OwnServer } from './own-server'
 // the spec's own: before the first reply the switch says why Chat waits; after a first turn in the terminal, the switch's Chat side
 // moves it; in the chat a turn's words, its steps folded into one line that opens to a step and its output, a file change's diff and
 // its editor tab, the turn's end; Stop on a turn held at the stub's gate ends it as interrupted; a message during a turn waits and is
-// sent at its end; the box's help line is the session's verbatim's; the first-Chat note sits in the chat, covering nothing; a move
+// sent at its end; the box's help line is the session's verbatim's; the chat draws no first-Chat note; a move
 // whose start fails goes back and the switch says why; below xl People opens as the sheet. Each step raises the test's timeout by its
 // own waits' caps (budget), so a loaded machine spends its time and no fixed bound cuts a walk short.
 test.describe.configure({ mode: 'serial' })
@@ -44,25 +44,18 @@ test("a terminal session's switch moves it to its chat, whose turn shows its wor
     budget(12 * STEP_MS + LONG_MS)
     await expect(sw.locator('[data-way-side="protocol"]')).not.toHaveAttribute('aria-description', "Chat opens after the agent's first reply.")
     await expect(page.locator('[data-way-line]')).toHaveCount(0)
-    // The switch moves it. The first press in this browser draws one note in the chat, under the move's notice, where it covers
-    // nothing: the agent's terms decide how the mode is used, and under it that the chat has Conductor's tools only.
+    // The switch moves it. The chat opens on the move's notice, one line with Open the terminal; no note is drawn in the
+    // conversation (its sentences are the Session view's, About Chat) and no toast is shown.
     await sw.locator('[data-way-side="protocol"]').click()
     await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
     await expect(sw).toHaveAttribute('data-way', 'protocol')
     const chat = page.locator('[data-chat-view]')
     await expect(chat).toBeVisible()
     await expect(chat.locator('[data-chat-notice]').first()).toContainText('Moved to Chat.')
-    const note = chat.locator('[data-chat-terms]')
-    await expect(note.locator('[data-chat-terms-first]')).toHaveText("Chat runs the agent's own non-interactive mode with its existing sign-in; the agent's terms decide how that may be used and counted.")
-    await expect(note.locator('[data-chat-terms-second]')).toHaveText("In Chat the agent has Conductor's tools only; your own tool servers stay in its terminal.")
+    await expect(chat.locator('[data-chat-notice]').first().locator('[data-chat-open-terminal]')).toHaveText('Open the terminal')
+    await expect(chat.locator('[data-chat-terms]')).toHaveCount(0)
     expect(await page.getByRole('region', { name: /^Notifications/ }).locator('li').count()).toBe(0)
-    // It covers nothing: the box's Send is clear of it, and the note lies under the move's notice.
-    const [n, send, notice] = await Promise.all([note.boundingBox(), chat.locator('[data-chat-send]').boundingBox(), chat.locator('[data-chat-notice]').first().boundingBox()])
-    expect(n!.y + n!.height <= send!.y || send!.y + send!.height <= n!.y || n!.x + n!.width <= send!.x || send!.x + send!.width <= n!.x).toBe(true)
-    expect(n!.y).toBeGreaterThanOrEqual(notice!.y + notice!.height)
-    await note.locator('[data-chat-terms-close]').click()
-    await expect(note).toHaveCount(0)
-    // Shown once: a reload of the chat draws no note.
+    // A reload draws the chat as it was.
     await page.reload()
     await expect(page.locator('[data-session-way]').first()).toHaveAttribute('data-welcomed', 'true', { timeout: LONG_MS })
     await expect(page.locator('[data-chat-view] [data-chat-notice]').first()).toBeVisible()

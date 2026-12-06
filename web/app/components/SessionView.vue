@@ -19,7 +19,7 @@ import type { ChangeRow } from '~/utils/changes'
 import type { CommitRow } from '~/utils/commits'
 import type { FileHeader, SessionWay, TranscriptEntry } from '~/utils/protocol'
 import type { SessionConnection } from '~/composables/useSessionConnection'
-import { ENDS_TERMINAL_WORK, firstReplyOf, refusalStands, switchState, type Refusal, type RefusalBasis, type SwitchFacts } from '~/utils/switchState'
+import { ENDS_TERMINAL_WORK, firstReplyOf, refusalStands, sidePress, switchState, type Refusal, type RefusalBasis, type SwitchFacts } from '~/utils/switchState'
 import { joinTop } from '~/utils/changes'
 import { canSendToAgent } from '~/utils/chat'
 import { ApiError } from '~/composables/useApi'
@@ -454,39 +454,18 @@ watch(
   { immediate: true },
 )
 /**
- * The note on the vendor's terms (design 11), once: the first time a person presses Chat. It is drawn in the chat, under the move's
- * notice (ChatView's ChatNote), where it covers nothing, until closed; under its sentence, that the chat has Conductor's tools only.
- * Marked shown once it was drawn, in this browser and in the server's record of the last launch (which outlasts a restart; in the
- * desktop app this page's storage does not), never at the press: a move refused or gone back leaves it to show at the next
- * (useChatTerms, which a crew's Setup shares).
+ * The newest notice of a move to Chat says Open the terminal where this page could press the switch's Terminal side (it shows, the
+ * session can move, and that side is not one the switch draws disabled): a press does what that side does (sidePress, as WaySwitch
+ * presses), its refusals and lines the same.
  */
-const terms = useChatTerms()
-const chatNote = terms.note
-const noteTerms = () => terms.ask(agentInfo.value?.site, agentInfo.value?.protocol?.name)
-watch(
-  [way, chatNote],
-  ([w, n]) => {
-    if (w !== 'protocol' || !n || terms.marked()) return
-    // Drawn with the chat: looked for over the next frames, as the chat mounts.
-    let frames = 0
-    const look = () => {
-      if (!chatNote.value || way.value !== 'protocol') return
-      if (document.querySelector('[data-chat-terms]')) return terms.drawn()
-      if (++frames < 120) requestAnimationFrame(look)
-    }
-    requestAnimationFrame(look)
-  },
-  { flush: 'post' },
-)
-// A move to Chat noted at the launch (the Launch agent dialog's Run as Chat, issue 1174) and made by itself is a press of Chat made
-// in the dialog: the note on the vendor's terms is shown as for a press, once in this browser. The way message that begins the move
-// says it moving and takes the noted move away.
-watch([() => switchFacts.value.noted, moving], ([, now], [wasNoted]) => {
-  if (now && wasNoted === 'protocol' && way.value === 'terminal') noteTerms()
-})
+const terminalSide = computed(() => way.value === 'protocol' && switched.value.shown && switchFacts.value.canMove && sidePress(switched.value, 'terminal') !== null)
+function openTerminal() {
+  const p = sidePress(switched.value, 'terminal')
+  if (p && 'held' in p) showHeld(p.held)
+  else if (p) void moveTo(p.move)
+}
 async function moveTo(to: SessionWay) {
   if (!current.value) return
-  if (to === 'protocol') noteTerms()
   refusal.value = null
   const basis = refusalBasis.value
   try {
@@ -1125,13 +1104,12 @@ palette.registerPage(() => {
                 :create-transport="createTransport"
                 operator
                 opens-changes
-                :chat-note="chatNote"
+                :open-terminal="terminalSide ? openTerminal : null"
                 :agent-name="agentLabel"
                 :agent-id="current?.agentId"
                 :draft-key="id"
                 :asked="chatAsked"
                 @reply="reply"
-                @dismiss-note="terms.dismiss()"
                 :verbatim="current?.way === 'protocol' ? !!current.verbatim : undefined"
                 @nvim="editor.onNvim"
                 @welcome="onWelcome"
