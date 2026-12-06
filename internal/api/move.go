@@ -118,7 +118,7 @@ func (s *Server) startsOf(local *session.Local, l *chatLaunch) (session.MoveStar
 	if err != nil {
 		return session.MoveStarts{}, err
 	}
-	id := local.Info().ID
+	info := local.Info()
 	m := session.MoveStarts{
 		Protocol: chat,
 		Terminal: s.terminalStart(l),
@@ -126,9 +126,62 @@ func (s *Server) startsOf(local *session.Local, l *chatLaunch) (session.MoveStar
 		Words:    moveWordsFor(l.agent.Protocol.Name),
 	}
 	if seam := s.moveSeam; seam != nil {
+		id := info.ID
+		m.AfterOldExit = func() { seam(id) }
+	}
+	if opensChat(l.agent) {
+		// A chat a fresh move began that never took a message goes back to
+		// a fresh terminal; a press of Chat before the first reply is a
+		// fresh move where the session's admission takes it.
+		m.FreshTerminal = s.freshTerminalStart(l)
+		if !info.FirstTurn {
+			fresh, err := s.freshMoveStarts(local, l)
+			if err != nil {
+				return session.MoveStarts{}, err
+			}
+			m.Fresh = &fresh
+		}
+	}
+	return m, nil
+}
+
+// freshMoveStarts is what a person's fresh move of local, launched as l,
+// starts with (session.Local.OpenFresh, a press of Chat before the first
+// reply): the chat's child on a new conversation by the session recipe's
+// start, its permission mode a person's chat's, every later start on it
+// resuming it; the terminal afresh on another should the chat not start;
+// and, for a chat that never took a message, a fresh terminal on the way
+// back.
+func (s *Server) freshMoveStarts(local *session.Local, l *chatLaunch) (session.MoveStarts, error) {
+	resumeChat, err := s.chatStart(local)
+	if err != nil {
+		return session.MoveStarts{}, err
+	}
+	chat, term, err := s.freshStarts(local, l, true, resumeChat, s.terminalStart(l))
+	if err != nil {
+		return session.MoveStarts{}, err
+	}
+	m := session.MoveStarts{Protocol: chat, Terminal: term, FreshTerminal: s.freshTerminalStart(l), Gone: session.GroupGone, Words: moveWordsFor(l.agent.Protocol.Name)}
+	if seam := s.moveSeam; seam != nil {
+		id := local.Info().ID
 		m.AfterOldExit = func() { seam(id) }
 	}
 	return m, nil
+}
+
+// openStarts is what local's opening in Chat starts its fresh move with,
+// asked with its terminal still running: refused, in the switch's words,
+// as a move to Chat of the session would be (chatRefusal).
+func (s *Server) openStarts(ctx context.Context, local *session.Local) (session.MoveStarts, error) {
+	v, ok := s.chatLaunches.Load(local.Info().ID)
+	if !ok {
+		return session.MoveStarts{}, errNoChat
+	}
+	l := v.(*chatLaunch)
+	if words := s.chatRefusal(ctx, l, true); words != "" {
+		return session.MoveStarts{}, errors.New(words)
+	}
+	return s.freshMoveStarts(local, l)
 }
 
 // chatRefusal is the plan's sentence for why the session launched as l

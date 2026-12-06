@@ -10097,10 +10097,18 @@ under way, no message waiting to be written or for its acknowledgement,
 no permission request open and no work the agent reported still running;
 a terminal whose attention is a done from a source that reports turns,
 with no question open, nothing typed held and no submission under way.
-`409 move_refused` with the plan's words when the move cannot be made:
-`Chat opens after the agent's first reply.` (a move to Chat before the
-terminal reported a turn that ended: while the session's `firstTurn` is
-absent), `A crew member's way is its
+A move to Chat before the terminal reported a turn that ended (while the
+session's `firstTurn` is absent) is, on a session whose agent's catalog
+listing says `opensChat` and whose launch carried no first message, a move
+to a fresh chat at once (`200 {way, moving: true}`) when its terminal shows
+the agent's prompt with nothing written to it but answers to its startup
+questions; refused `409 move_refused` with `Its terminal does not show the
+agent's prompt.` while a startup question shows; and otherwise noted, its
+sentence `Moves to Chat after the agent's first reply.` (on a session that
+opens in Chat, nothing is noted: it moves by itself). A press of Terminal
+on a chat a fresh move began that never took a message moves it to a
+terminal started afresh on a new conversation. `409 move_refused` with the
+plan's words when the move cannot be made: `A crew member's way is its
 run's.`, `Sessions on another machine stay in their terminal.`,
 `This agent cannot move its conversation yet.` (an agent with no
 protocol the server speaks, a driver that does not move, a Runtime other
