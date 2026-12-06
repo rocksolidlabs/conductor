@@ -17,8 +17,8 @@ import { chatFences, codeHead, highlightable, type ChatFence } from '~/utils/cha
  *
  * In a conversation's rows (`framed`; a tile's small form keeps the plain block) each fenced block renderMarkdown drew is then framed
  * by elements made with the DOM's own calls, never markup: a head whose text is the block's language and line count (chatFences,
- * from the same Markdown parsed again: the order renderMarkdown draws the blocks in) and a Copy that writes the fence's own content
- * through useCopy. The plain block is drawn first; its colours come after from shiki's tokens, each set as a text node in a span
+ * from the same Markdown parsed again: the order renderMarkdown draws the blocks in) and, where the block's lines stand in the words
+ * as written (a fence at the top level), a Copy that writes those lines exactly through useCopy; any other block has no Copy. The plain block is drawn first; its colours come after from shiki's tokens, each set as a text node in a span
  * whose colour is a hex value, and only where the block is within its bounds and shiki knows its language (highlightable). `seq`
  * names the text block, so that each frame carries an id (`data-chat-code="<seq>:<place>"`) the Session panel can bring into view.
  */
@@ -56,13 +56,18 @@ function frame(pre: HTMLElement, fence: ChatFence, place: number) {
   label.className = 'chat-code-label'
   label.setAttribute('data-chat-code-head', '')
   label.textContent = codeHead(fence)
-  const button = document.createElement('button')
-  button.type = 'button'
-  button.className = 'chat-code-copy'
-  button.setAttribute('data-chat-code-copy', '')
-  button.append(copyIcon(), document.createTextNode('Copy'))
-  button.addEventListener('click', () => void copy(fence.code))
-  head.append(label, button)
+  head.append(label)
+  // Copy only where the block's lines stand in the words as written; it writes them exactly.
+  const lines = fence.copy
+  if (lines !== null) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'chat-code-copy'
+    button.setAttribute('data-chat-code-copy', '')
+    button.append(copyIcon(), document.createTextNode('Copy'))
+    button.addEventListener('click', () => void copy(lines))
+    head.append(button)
+  }
   const scroll = document.createElement('div')
   scroll.className = 'chat-code-scroll'
   pre.replaceWith(figure)
@@ -236,6 +241,7 @@ watch(dark, () => {
 .chat-words.rows :deep(.chat-code-head) {
   display: flex;
   align-items: center;
+  min-height: 33px;
   gap: 8px;
   padding: 4px 6px 4px 12px;
   border-bottom: 1px solid var(--ui-border);

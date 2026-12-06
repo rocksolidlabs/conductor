@@ -44,7 +44,7 @@
 //   "hold"       the turn's words wait at a gate of its own: <conversation>.held is written as it waits, and it goes on once
 //                <conversation>.go exists in $HOME/.stub-sessions (or the turn is interrupted)
 //   "markdown"   the words hold Markdown, raw HTML among it (an image with a handler), a link to http and one to https
-//   "fibonacci"  the words are prose with inline code and two fenced Python blocks (FIBONACCI), no "stub chat:" before them
+//   "fibonacci"  the words are prose with inline code, fenced blocks and a quoted one (FIBONACCI), no "stub chat:" before them
 //   "ask <kind>" a Bash call announced in the stream, then put to Conductor's permission route with the session's own agent
 //                token (CONDUCTOR_NOTIFY_URL, CONDUCTOR_NOTIFY_TOKEN), as the prompt tool does, held until answered; kind is
 //                short (one field, one line), long (a command over many lines), hidden (a command holding characters a person
@@ -450,8 +450,8 @@ async function turn(m) {
     user_message_uuid: m.uuid, uuid: uuid() })
 }
 
-// The words of a message that holds "fibonacci": prose with inline code and two fenced Python blocks, the second of more than 64
-// bytes (the chat's code blocks, their heads and their Copy).
+// The words of a message that holds "fibonacci": prose with inline code, two fenced Python blocks, the second of more than 64 bytes,
+// a short shell block of two lines, and a fence inside a quote (the chat's code blocks, their heads and their Copy).
 const FIBONACCI = [
   'Here is the classic recursive version in Python:',
   '',
@@ -479,6 +479,19 @@ const FIBONACCI = [
   '```',
   '',
   "Each value is now computed once, so it runs in linear time. Python's default recursion limit still caps a cold call at `n` of roughly 1000.",
+  '',
+  'To time it from a shell:',
+  '',
+  '```sh',
+  'python3 fib.py 30',
+  'time python3 fib.py',
+  '```',
+  '',
+  'A run prints:',
+  '',
+  '> ```text',
+  '> [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]',
+  '> ```',
   '',
   "If you'd like it in a different language, tell me which one.",
 ].join('\n')

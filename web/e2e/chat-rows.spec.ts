@@ -10,11 +10,11 @@ import type { OwnServer } from './own-server'
 
 // A chat drawn as rows (#1251), against the chat's stub on a server of the spec's own: a person's message and the agent's reply as
 // rows with their pictures and names; a fenced block framed with its language and line count, coloured, and its Copy read back off
-// the clipboard as the EXACT code; Copy reply the same for the reply's words; Ask again on a typed line with nothing to expand,
+// the clipboard as the EXACT code; a fence inside a quote framed with no Copy; Copy reply the same for the reply's words; Ask again on a typed line with nothing to expand,
 // sending it once as written, and absent while a turn runs, for a line with a command or a file, and on a link's page; the move's notice with Open the terminal, which moves the session;
 // the first-time note out of the conversation and under About Chat; the Session view first in the rail, its sections, and a code row
-// bringing its block into view; on a phone no line for Enter and the Session view reached as a sheet; and a block's copy judged output
-// by the server's copied-output check. Each step raises the test's timeout by its own waits' caps (budget).
+// bringing its block into view; on a phone no line for Enter and the Session view reached as a sheet; and a block's copy, a long one
+// and a short one, judged output by the server's copied-output check. Each step raises the test's timeout by its own waits' caps (budget).
 test.describe.configure({ mode: 'serial' })
 
 let own: OwnServer
@@ -51,15 +51,31 @@ const FIBONACCI = [
   '',
   "Each value is now computed once, so it runs in linear time. Python's default recursion limit still caps a cold call at `n` of roughly 1000.",
   '',
+  'To time it from a shell:',
+  '',
+  '```sh',
+  'python3 fib.py 30',
+  'time python3 fib.py',
+  '```',
+  '',
+  'A run prints:',
+  '',
+  '> ```text',
+  '> [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]',
+  '> ```',
+  '',
   "If you'd like it in a different language, tell me which one.",
 ].join('\n')
 const FIRST_BLOCK = 'def fib(n):\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\n\nprint([fib(i) for i in range(10)])  # [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]'
 const SECOND_BLOCK = 'from functools import lru_cache\n\n@lru_cache(maxsize=None)\ndef fib(n):\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)'
+/** The short shell block: two lines of at least 16 bytes each, under 64 bytes in all. */
+const SHORT_BLOCK = 'python3 fib.py 30\ntime python3 fib.py'
 const MESSAGE = 'can you show me a recursive function that calculates the fibonacci sequence'
 /** What the clipboard holds before each copy: a copy that writes nothing leaves it, and fails every exact expectation. */
 const BEFORE = 'the clipboard before the copy'
-/** What the judged copy was copied off, for the last test. */
+/** What the judged copies were copied off, for the last test. */
 let copiedBlock = ''
+let copiedShort = ''
 
 /** The day's page as Ada, its clipboard open to the page: the next load reads her name. */
 async function adaPage(browser: Browser, o: { width?: number; height?: number; touch?: boolean } = {}): Promise<Page> {
@@ -125,18 +141,26 @@ test("a chat's messages are rows with their pictures and names, its code framed,
     expect(Math.abs(p!.x - col!.x)).toBeLessThan(1)
     expect(p!.width).toBeGreaterThan(col!.width - 1)
 
-    // Two framed blocks, each its head; coloured once shiki has drawn them.
+    // Four framed blocks, each its head; the two in Python coloured once shiki has drawn them.
     const blocks = reply.locator('[data-chat-code]')
-    await expect(blocks).toHaveCount(2)
+    await expect(blocks).toHaveCount(4)
     await expect(blocks.nth(0).locator('[data-chat-code-head]')).toHaveText('python · 6 lines')
     await expect(blocks.nth(1).locator('[data-chat-code-head]')).toHaveText('python · 7 lines')
-    await expect(reply.locator('pre[data-chat-code-coloured]')).toHaveCount(2, { timeout: LONG_MS })
+    await expect(blocks.nth(2).locator('[data-chat-code-head]')).toHaveText('sh · 2 lines')
+    await expect(blocks.nth(3).locator('[data-chat-code-head]')).toHaveText('text · 1 line')
+    await expect(blocks.nth(0).locator('pre[data-chat-code-coloured]')).toHaveCount(1, { timeout: LONG_MS })
+    await expect(blocks.nth(1).locator('pre[data-chat-code-coloured]')).toHaveCount(1, { timeout: LONG_MS })
     // The colours are spans of the code's own text: the block reads as the agent wrote it.
     expect(await blocks.nth(1).locator('pre').innerText()).toBe(SECOND_BLOCK)
     // Copy writes the block's code exactly, and so does the other block's.
     expect(await copied(page, () => blocks.nth(0).locator('[data-chat-code-copy]').click())).toBe(FIRST_BLOCK)
     copiedBlock = await copied(page, () => blocks.nth(1).locator('[data-chat-code-copy]').click())
     expect(copiedBlock).toBe(SECOND_BLOCK)
+    copiedShort = await copied(page, () => blocks.nth(2).locator('[data-chat-code-copy]').click())
+    expect(copiedShort).toBe(SHORT_BLOCK)
+    // The quote's block: its lines stand in the reply behind the quote's marks, so it is framed, its head drawn, and it has no Copy.
+    await expect(blocks.nth(3).locator('pre')).toHaveText('[0, 1, 1, 2, 3, 5, 8, 13, 21, 34]')
+    await expect(blocks.nth(3).locator('[data-chat-code-copy]')).toHaveCount(0)
     // Copy reply writes the turn's words, as the agent wrote them.
     expect(await copied(page, () => reply.locator('[data-chat-copy-reply]').click())).toBe(FIBONACCI)
   } finally {
@@ -239,21 +263,26 @@ test('the Session view is first in the rail, says what the session is, lists the
     await expect(panel.locator('[data-session-fact="host"]')).toHaveText('server')
     await expect(page.locator('[data-row-meta]').first()).toContainText('server')
     await expect(panel.locator('[data-session-fact="launched-by"]')).toHaveCount(0)
-    // Every block the chat holds, oldest first: the first turn's two, then Ask again's two.
+    // Every block the chat holds, oldest first: the first turn's four, then Ask again's four.
     const rows = panel.locator('[data-session-code]')
-    await expect(panel.locator('[data-session-codes] h3')).toHaveText('Code in this chat · 4')
-    await expect(rows).toHaveCount(4)
+    await expect(panel.locator('[data-session-codes] h3')).toHaveText('Code in this chat · 8')
+    await expect(rows).toHaveCount(8)
     await expect(rows.nth(0).locator('code')).toHaveText('def fib(n):')
     await expect(rows.nth(0)).toContainText('python · 6 lines')
     await expect(rows.nth(1).locator('code')).toHaveText('from functools import lru_cache')
     await expect(rows.nth(1)).toContainText('python · 7 lines')
+    await expect(rows.nth(2).locator('code')).toHaveText('python3 fib.py 30')
+    // The quote's block has its row, and no Copy, as in the chat.
+    await expect(rows.nth(3)).toContainText('text · 1 line')
+    await expect(rows.nth(3).locator('[data-session-code-copy]')).toHaveCount(0)
+    await expect(rows.nth(2).locator('[data-session-code-copy]')).toHaveCount(1)
     // Its Copy is the block's own.
     expect(await copied(page, () => rows.nth(1).locator('[data-session-code-copy]').click())).toBe(SECOND_BLOCK)
     // A press on a row brings its block into view: the chat scrolled to its top first, the block below it.
     await chat.locator('[data-chat-scroll]').evaluate((el) => (el.scrollTop = 0))
-    const target = chat.locator(`[data-chat-code="${await rows.nth(3).getAttribute('data-session-code')}"]`)
+    const target = chat.locator(`[data-chat-code="${await rows.nth(7).getAttribute('data-session-code')}"]`)
     await expect(target).not.toBeInViewport()
-    await rows.nth(3).locator('[data-session-code-show]').click()
+    await rows.nth(7).locator('[data-session-code-show]').click()
     await expect(target).toBeInViewport()
     // Tool calls: its head, and its rows or its line for none.
     await expect(panel.locator('[data-session-tools] h3')).toHaveText('Tool calls')
@@ -314,16 +343,20 @@ const root = fileURLToPath(new URL('../..', import.meta.url))
 /** The most the Go test that judges the copy may take to build and run: a bound on a hang. */
 const JUDGE_MS = 20 * 60_000
 
-test("a code block's copy is judged output by the server's copied-output check, as a card's copy is", async ({ browserName }, testInfo) => {
+test("a code block's copy, long or short, is judged output by the server's copied-output check, as a card's copy is", async ({ browserName }, testInfo) => {
   void browserName
   testInfo.setTimeout(testInfo.timeout + JUDGE_MS)
   expect(copiedBlock, 'the copy of the first test').toBe(SECOND_BLOCK)
   expect(new TextEncoder().encode(copiedBlock).length).toBeGreaterThanOrEqual(64)
+  // The short one: two lines of at least 16 bytes each, under 64 bytes in all.
+  expect(copiedShort, 'the short copy of the first test').toBe(SHORT_BLOCK)
+  expect(new TextEncoder().encode(copiedShort).length).toBeLessThan(64)
+  for (const line of copiedShort.split('\n')) expect(new TextEncoder().encode(line).length).toBeGreaterThanOrEqual(16)
   // The test chat-card-copy.spec.ts hands a card's copies to: it feeds the source as the session feeds a transcript piece, then asks
   // the check about each copy. The source here is the agent's words as the transcript keeps them (the text the block came from).
   const dir = mkdtempSync(join(tmpdir(), 'code-copy-'))
   const file = join(dir, 'copies.json')
-  writeFileSync(file, JSON.stringify({ card: Buffer.from(`words\n${FIBONACCI}`).toString('base64'), copies: [copiedBlock] }))
+  writeFileSync(file, JSON.stringify({ card: Buffer.from(`words\n${FIBONACCI}`).toString('base64'), copies: [copiedBlock, copiedShort] }))
   let out = ''
   try {
     const code = await new Promise<number>((resolve) => {

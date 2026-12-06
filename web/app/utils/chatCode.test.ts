@@ -51,7 +51,8 @@ describe("the chat's code", () => {
   it('readsTheFencesAsWritten: each block in order, its code exactly the fence content without the break before the closing fence', () => {
     const f = chatFences(FIB)
     expect(f).toHaveLength(2)
-    expect(f[0]).toEqual({ lang: 'python', lines: 6, code: 'def fib(n):\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\n\nprint([fib(i) for i in range(10)])  # [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]' })
+    const first = 'def fib(n):\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\n\nprint([fib(i) for i in range(10)])  # [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]'
+    expect(f[0]).toEqual({ lang: 'python', lines: 6, code: first, copy: first })
     expect(f[1]!.lines).toBe(7)
     expect(f[1]!.code.startsWith('from functools import lru_cache\n\n@lru_cache')).toBe(true)
     expect(f[1]!.code.endsWith('fib(n - 2)')).toBe(true)
@@ -60,6 +61,27 @@ describe("the chat's code", () => {
     // Tildes, a fence inside a list item (its indent the list's) and a quote's are blocks too; an indented block is no fence.
     const nested = chatFences('~~~sh\nls\n~~~\n\n1. Run:\n\n   ```bash\n   npm ci\n   ```\n\n> ```\n> quoted\n> ```\n\n    indented code\n')
     expect(nested.map((x) => [x.lang, x.code])).toEqual([['sh', 'ls'], ['bash', 'npm ci'], ['', 'quoted']])
+  })
+
+  it('offersCopyWhereItsLinesStandInTheReplyAsWritten: a fence at the top level copies its run of whole lines; a quote\'s, a list item\'s and an indented one offer none', () => {
+    // At the top level: Copy writes the run of the words' own lines the block stands as, byte for byte.
+    const top = chatFences(FIB)
+    for (const x of top) {
+      expect(x.copy).toBe(x.code)
+      expect(FIB.split('\n').some((_, i, all) => all.slice(i, i + x.lines).join('\n') === x.copy)).toBe(true)
+    }
+    expect(chatFences('a\n\n~~~\n  kept indent\n\n~~~\n')[0]!.copy).toBe('  kept indent\n')
+    // An unclosed fence, as a streaming reply has it, copies the lines it has so far.
+    expect(chatFences('```sh\nls\nwc -l').map((x) => x.copy)).toEqual(['ls\nwc -l'])
+    // A quote's, a list item's, an indented fence's lines are not the words' as written: the block draws, and offers no Copy.
+    const quoted = chatFences('> ```text\n> Shelf label amber 4417\n> Shelf label birch 9921\n> ```')
+    expect(quoted.map((x) => [x.code, x.copy])).toEqual([['Shelf label amber 4417\nShelf label birch 9921', null]])
+    expect(chatFences('1. Run:\n\n   ```bash\n   npm ci\n   npm test\n   ```\n')[0]!.copy).toBeNull()
+    expect(chatFences('- ```\n  a\n  ```\n')[0]!.copy).toBeNull()
+    expect(chatFences('  ```\n  two in\n  ```\n')[0]!.copy).toBeNull()
+    expect(chatFences('  ```\nnone in\n  ```\n')[0]!.copy).toBeNull()
+    // A block whose lines differ from the words' in any byte offers none either.
+    expect(chatFences('```\r\nx\r\n```')[0]!.copy).toBeNull()
   })
 
   it('namesALanguageOnlyByItsLetters: an info string that is no language name gives no head language, and is never asked for colours', () => {
@@ -75,7 +97,7 @@ describe("the chat's code", () => {
   })
 
   it('drawsTheFencesInRendersOrder: renderMarkdown draws one pre for each fence, in the same order, holding the same code', () => {
-    const src = 'a\n\n```js\nlet a = "<b>"\n```\n\n- item\n\n  ```mermaid\n  graph TD\n  ```\n\n```\nplain & simple\n```\n'
+    const src = 'a\n\n```js\nlet a = "<b>"\n```\n\n- item\n\n  ```mermaid\n  graph TD\n  ```\n\n```\nplain & simple\n```\n\n> ```text\n> quoted\n> ```\n'
     const html = renderMarkdown(src, { dir: '', relativeLinks: false, agentWords: true }).html
     const pres = [...html.matchAll(/<pre class="md-(code|mermaid)"[^>]*>(?:<code>)?([\s\S]*?)(?:<\/code>)?<\/pre>/g)]
     const fences = chatFences(src)
@@ -97,7 +119,8 @@ describe("the chat's code", () => {
     const script = words.slice(0, words.indexOf('<template>'))
     expect(script).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|DOMParser|v-html/)
     expect(script).toContain('label.textContent = codeHead(fence)')
-    expect(script).toContain("button.addEventListener('click', () => void copy(fence.code))")
+    expect(script).toContain("button.addEventListener('click', () => void copy(lines))")
+    expect(script).toContain('const lines = fence.copy\n  if (lines !== null) {')
     expect(script).toContain("button.append(copyIcon(), document.createTextNode('Copy'))")
     // A colour is set only as a hex value, and a token's text only as text; tokens that do not hold the code exactly draw nothing.
     expect(script).toContain('if (HEX.test(t.color)) span.style.color = t.color')
@@ -180,6 +203,10 @@ describe('the Session panel', () => {
       ['3:0', 'python', 6, 'def fib(n):'],
       ['3:1', 'python', 7, 'from functools import lru_cache'],
     ])
+    // A row's Copy is its block's: none for a block whose lines do not stand in the reply as written.
+    expect(codes.map((c) => c.copy)).toEqual(codes.map((c) => c.code))
+    const quoted = chatCodes([...whole, { seq: 7, mark: 7, rev: 0, at, kind: 'text', turn: 1, ref: 'n', text: 'See:\n\n> ```\n> quoted line\n> ```' }])
+    expect(quoted.map((c) => [c.id, c.code, c.copy])).toEqual([['3:0', codes[0]!.code, codes[0]!.code], ['3:1', codes[1]!.code, codes[1]!.code], ['7:0', 'quoted line', null]])
     // The chat draws each frame under that id.
     expect(words).toContain("figure.setAttribute('data-chat-code', `${props.seq}:${place}`)")
   })

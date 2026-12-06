@@ -20,6 +20,12 @@ export interface ChatFence {
   /** The block's code as the agent wrote it: the fence's content, without the line break that ends its last line. */
   code: string
   lines: number
+  /**
+   * What the block's Copy writes: its code where its lines stand in the words as written, a run of whole lines of the words byte for
+   * byte (a fence at the top level, its opening line at the line's start); null where they do not (a fence in a quote or a list item,
+   * an indented one), and the block offers no Copy.
+   */
+  copy: string | null
 }
 
 const enc = new TextEncoder()
@@ -36,7 +42,7 @@ export function codeHead(f: Pick<ChatFence, 'lang' | 'lines'>): string {
 }
 
 /** Whether a block is coloured: it names a language and is within the bounds. */
-export function highlightable(f: ChatFence): boolean {
+export function highlightable(f: Pick<ChatFence, 'lang' | 'code' | 'lines'>): boolean {
   return !!f.lang && f.lines <= HIGHLIGHT_MAX_LINES && enc.encode(f.code).length <= HIGHLIGHT_MAX_BYTES
 }
 
@@ -47,13 +53,28 @@ export function highlightable(f: ChatFence): boolean {
 export function chatFences(src: string): ChatFence[] {
   const tokens = new MarkdownIt({ html: false, linkify: false, typographer: false }).parse(src, {})
   const out: ChatFence[] = []
+  let words: string[] | null = null
   for (const t of tokens) {
     if (t.type !== 'fence') continue
     const word = (t.info || '').trim().split(/\s+/)[0] ?? ''
     const code = t.content.endsWith('\n') ? t.content.slice(0, -1) : t.content
-    out.push({ lang: CODE_LANG.test(word) ? word : '', code, lines: codeLines(code) })
+    const lines = codeLines(code)
+    words ??= src.split('\n')
+    out.push({ lang: CODE_LANG.test(word) ? word : '', code, lines, copy: asWritten(words, t.map, t.markup, code, lines) })
   }
   return out
+}
+
+/**
+ * The run of whole lines of the words a fence's code stands as, byte for byte: the lines after its opening line, which begins the
+ * line with the fence's own marker; null where the code is not those lines exactly.
+ */
+function asWritten(words: readonly string[], map: [number, number] | null, marker: string, code: string, lines: number): string | null {
+  if (!map || !marker || !words[map[0]]?.startsWith(marker)) return null
+  const from = map[0] + 1
+  if (from + lines > words.length) return null
+  // The code, once it is that run: the same bytes, and no second copy of them held.
+  return words.slice(from, from + lines).join('\n') === code ? code : null
 }
 
 /** A block's first line with any characters other than spaces, trimmed: what the Session panel's row names it by. */

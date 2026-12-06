@@ -1092,7 +1092,9 @@ not take stays in its terminal, the switch saying which.
   that opens to a small diff and from there the editor's diff tab, and a
   permission question. A fenced block is a framed box: its head says
   "<language> · <N> lines" (a language only when it is a language name) with
-  Copy, which writes the block's code exactly; its colours come after it is
+  Copy where its lines stand in the reply as written (a fence at the top
+  level; a quote's, a list item's or an indented one has none), which writes
+  those lines exactly; its colours come after it is
   drawn, only within 400 lines and 64 KiB. Under the latest reply, once its
   turn has ended, Copy reply writes the turn's words and, where the box is
   shown, Ask again sends the turn's message again as written, offered only
@@ -1151,8 +1153,8 @@ not take stays in its terminal, the switch saying which.
   host (a hosted session's as the header names it, this server's own as its
   sidebar row says where it runs), who launched a hosted session, the way it runs
   ("Chat, 3 messages" where the page holds the whole conversation), and what
-  Yolo means for its approvals; a chat's code blocks, each a row with its head
-  and Copy that brings the block into view; the files the agent read or
+  Yolo means for its approvals; a chat's code blocks, each a row that brings
+  the block into view, with its head and the block's Copy where it has one; the files the agent read or
   changed, Activity's Files rows; and for a chat, at its foot, About Chat: the
   agent's own terms decide how its non-interactive mode may be used and
   counted, that the chat has Conductor's tools only (left out where the
