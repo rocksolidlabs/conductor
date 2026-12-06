@@ -111,6 +111,12 @@ type MoveStarts struct {
 	// nothing of to resume (Local.freshUnused). Nil, and such a chat goes
 	// back as any other does.
 	FreshTerminal func(ctx context.Context, conversation string, cols, rows uint16) (Process, error)
+	// FreshProtocol, when set, starts a chat's child afresh on a new
+	// conversation (the recipe's start, every later start on it resuming
+	// it): the way back to such a chat when its fresh terminal did not
+	// start, the chat started as it was, never a resume of the conversation
+	// that holds nothing. Nil, and that way back resumes it.
+	FreshProtocol ProtocolStart
 }
 
 // Grouped is a process that knows its process group, as its Runtime
@@ -732,11 +738,19 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 		endStopped()
 		return
 	}
-	if freshBack {
+	back, backFresh := m, false
+	switch {
+	case freshBack && m.FreshProtocol != nil:
+		// The chat's conversation holds nothing: the way back starts the
+		// chat afresh, as it was started, on a new conversation, never a
+		// resume of the one that holds nothing; and it is unused still.
+		s.freshConversation()
+		back.Protocol, backFresh = m.FreshProtocol, true
+	case freshBack:
 		// The way back is the chat's own conversation.
 		s.setConversation(kept)
 	}
-	if _, err := s.startWay(ctx, from, m, false, first); err != nil {
+	if _, err := s.startWay(ctx, from, back, false, first); err != nil {
 		s.log.Warn("the way back did not start either", "to", from, "err", err)
 		if stopped() {
 			endStopped()
@@ -744,6 +758,14 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 		}
 		s.endMove(first, moveWords(m, from, err))
 		return
+	}
+	if backFresh {
+		// Back in a chat no message has reached: the next press of
+		// Terminal takes the fresh way again (before the move's end, while
+		// nothing can be appended).
+		s.mu.Lock()
+		s.freshUnused = true
+		s.mu.Unlock()
 	}
 	why = first
 	s.moved(from, first)

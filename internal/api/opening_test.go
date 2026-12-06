@@ -296,3 +296,16 @@ func TestAPressOfTerminalWithdrawsTheOpeningsNote(t *testing.T) {
 		})
 	}
 }
+
+// A press of Terminal on a chat an opening began is given the fresh way
+// back and the chat's fresh start for that way back's failure.
+func TestAPressOfTerminalOnAnOpenedChatHasTheFreshStarts(t *testing.T) {
+	c := newMoveEnv(t, nil, nil)
+	terms := openingTerminals(c)
+	l := openedAsChat(t, c, terms)
+	until(t, "the chat", func() bool { return l.Way() == session.WayProtocol && !l.Moving() })
+	m, words := c.srv.moveStarts(t.Context(), l, session.WayTerminal)
+	if words != "" || m.FreshTerminal == nil || m.FreshProtocol == nil || m.Terminal == nil {
+		t.Fatalf("the starts: %q, fresh terminal %v, fresh chat %v", words, m.FreshTerminal != nil, m.FreshProtocol != nil)
+	}
+}

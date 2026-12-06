@@ -959,3 +959,58 @@ func TestTheOpeningsNoteIsWithdrawnByTerminal(t *testing.T) {
 		}
 	}
 }
+
+// An unused chat whose fresh terminal did not start goes back to its chat
+// started afresh, on a new conversation, and is unused still: the next
+// press of Terminal takes the fresh way again. The unused conversation is
+// never resumed.
+func TestAnUnusedChatThatCouldNotGoBackIsStillUnused(t *testing.T) {
+	s, p := openingSession(t, true, false)
+	f, ts, fresh := sessiontest.NewFakeProtocol(), &terminals{}, &terminals{}
+	ts.cleanup(t)
+	fresh.cleanup(t)
+	draw(t, s, p, claudePromptRow(""))
+	if err := s.OpenFresh(s.ReadPrompt(), MoveStarts{Protocol: f.Start(), Terminal: ts.start, Gone: GroupGone}); err != nil {
+		t.Fatalf("OpenFresh = %v", err)
+	}
+	unused := s.Info().AgentSession.ID
+	var resumed []string
+	var mu sync.Mutex
+	resume := ProtocolStart(func(_ context.Context, conv string) (Child, Protocol, error) {
+		mu.Lock()
+		resumed = append(resumed, conv)
+		mu.Unlock()
+		return nil, nil, errors.New("a resume")
+	})
+	var tries atomic.Int32
+	failOnce := func(ctx context.Context, conv string, cols, rows uint16) (Process, error) {
+		if tries.Add(1) == 1 {
+			return nil, errors.New("the terminal did not start")
+		}
+		return fresh.start(ctx, conv, cols, rows)
+	}
+	again := sessiontest.NewFakeProtocol()
+	m := MoveStarts{Protocol: resume, Terminal: ts.start, FreshTerminal: failOnce, FreshProtocol: again.Start(), Gone: GroupGone}
+	if st, err := s.SwapWay(WayTerminal, m); err != nil || !st.Moving {
+		t.Fatalf("the first press: %+v %v", st, err)
+	}
+	settled(t, s)
+	back := s.Info().AgentSession.ID
+	if s.Way() != WayProtocol || s.Info().Status.Ended() || again.StartedOn() != back || back == unused || !s.unusedNow() {
+		t.Fatalf("after the failed fresh terminal: way %s, ended %v, chat afresh on %q (the session's %q, the unused %q), unused %v",
+			s.Way(), s.Info().Status.Ended(), again.StartedOn(), back, unused, s.unusedNow())
+	}
+	if st, err := s.SwapWay(WayTerminal, m); err != nil || !st.Moving {
+		t.Fatalf("the second press: %+v %v", st, err)
+	}
+	settled(t, s)
+	got := fresh.started()
+	if s.Way() != WayTerminal || len(got) != 1 || got[0] == unused || got[0] == back || len(ts.started()) != 0 {
+		t.Fatalf("the second press: way %s, fresh terminals %v, resumed terminals %v", s.Way(), got, ts.started())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(resumed) != 0 {
+		t.Fatalf("a chat resumed: %v", resumed)
+	}
+}
