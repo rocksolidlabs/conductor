@@ -395,11 +395,11 @@ function keepTyping(e: Event) {
 </script>
 
 <template>
-  <!-- The agent's box: one framed box, the field with Stop turn while a turn runs and Send at its right foot; under it the line of keys,
-       then only what the person must know now. -->
+  <!-- The agent's box: one framed box, the field with Stop turn while a turn runs and Send at its right foot, ringed in the app's focus
+       colour while it holds the keyboard; under it the line of keys, then only what the person must know now. -->
   <form v-if="agent" ref="form" class="relative flex flex-col gap-2 px-5 pt-3 pb-4" data-chat-composer @submit.prevent="(e: Event) => e.isTrusted && send('')">
     <ChatBoxMenu v-if="menuOpen" :id="menuId" :kind="menuKind" :rows="menuRows" :active="active" :foot="menuFoot" @pick="(i, trusted) => pick(i, trusted)" @hover="(i) => (active = i)" />
-    <div class="flex items-end gap-2 rounded-lg bg-elevated py-2 pr-2 pl-3 ring ring-inset ring-accented" data-chat-box-frame>
+    <div class="flex items-end gap-2 rounded-lg bg-elevated py-2 pr-2 pl-3 ring ring-inset ring-accented focus-within:ring-2 focus-within:ring-primary" data-chat-box-frame>
       <!-- A connection whose lines cannot reach this chat is told so before it types: no field and no Send. -->
       <p v-if="agent.noMessage" class="min-w-0 flex-1 self-center text-sm text-muted" data-chat-no-message>{{ OPERATOR_ONLY_LINE }}</p>
       <UTextarea
