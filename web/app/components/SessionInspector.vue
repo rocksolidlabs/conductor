@@ -8,14 +8,14 @@ import type { ChangeRow } from '~/utils/changes'
 import { avatarTone } from '~/utils/avatar'
 import { initials, relativeTime } from '~/utils/sessions'
 import { COLOR_TEXT, entryIcon, fileOpWords, fileToolWords, linkableUrl } from '~/utils/events'
-import { inspectorItems, type FilesView, type InspectorView } from '~/utils/inspector'
+import { inspectorItems, type FilesView, type InspectorView, type SessionDetails } from '~/utils/inspector'
 import { changesTitle } from '~/utils/changes'
 import { commitsHead } from '~/utils/commits'
-import { opIcon, touchedWords } from '~/utils/touched'
 
 /**
  * The session page's inspector (design 4h, #301): one rail on its outer
- * edge with People (who is here, and the people's chat when the owner takes
+ * edge with Session (what the session is, the code its chat holds, the files
+ * the agent touched: SessionPanel, #1251), People (who is here, and the people's chat when the owner takes
  * chat), Explorer, Changes, Commits and Activity, the panel beside it showing the view picked, or
  * collapsed to the rail alone, whose pills still count. Each view opens
  * with a two-line title. Touched is an Activity filter (All · Files ·
@@ -37,10 +37,12 @@ const props = defineProps<{
   ended?: boolean
   /** ChatPanel's `noMessage`. */
   chatNoMessage?: boolean
+  /** What the Session view says (SessionPanel); none: the view says nothing until the page has read the session. */
+  details?: SessionDetails | null
 }>()
-const emit = defineEmits<{ newLink: []; revoke: [link: ShareLink]; chatSend: [text: string, to: string]; chatSendToAgent: [ref: string]; chatRetry: [nonce: string]; chatAnswer: [m: ChatMessage, index: number]; openFile: [target: FileTarget]; openDiff: [change: ChangeRow, against: { top: string; branch?: string; base?: string; baseId?: string }]; openCommitDiff: [change: CommitChangeRow, commit: { sha: string; short: string; parent: string }] }>()
+const emit = defineEmits<{ newLink: []; revoke: [link: ShareLink]; chatSend: [text: string, to: string]; chatSendToAgent: [ref: string]; chatRetry: [nonce: string]; chatAnswer: [m: ChatMessage, index: number]; openFile: [target: FileTarget]; openDiff: [change: ChangeRow, against: { top: string; branch?: string; base?: string; baseId?: string }]; openCommitDiff: [change: CommitChangeRow, commit: { sha: string; short: string; parent: string }]; showCode: [id: string] }>()
 
-const view = defineModel<InspectorView>('view', { default: 'people' })
+const view = defineModel<InspectorView>('view', { default: 'session' })
 const open = defineModel<boolean>('open', { default: true })
 const target = defineModel<FileTarget | null>('target', { default: null })
 const url = defineModel<string | null>('url', { default: null })
@@ -69,6 +71,13 @@ watch(
   () => shown.value === 'activity' && filter.value === 'files',
   (files) => {
     if (files) void touched.load()
+  },
+)
+// The Session view lists the touched files as the Files filter does: read as it opens.
+watch(
+  () => shown.value === 'session',
+  (session) => {
+    if (session) void touched.load()
   },
 )
 // The Explorer's dots: an index the first read could not get (the terminal still connecting) is asked for again as the Explorer opens.
@@ -186,9 +195,12 @@ const items = computed(() =>
   <!-- overflow-x-clip (#325): nothing of the rail or the panel widens the page, whatever a badge or a long name does. -->
   <aside class="flex h-full min-h-0 flex-none overflow-x-clip border-l border-default bg-default" data-inspector :data-inspector-open="open ? 'true' : 'false'">
     <div v-if="open" class="flex h-full min-h-0 w-[332px] flex-col" data-inspector-panel>
+      <template v-if="view === 'session'">
+        <SessionPanel v-if="details" :details="details" :rows="touched.rows.value" @open-file="emit('openFile', { path: $event })" @show-code="emit('showCode', $event)" />
+      </template>
       <!-- People (docs/plans/chat-or-terminal.md, design 11): the people's chat and who is here, one view. With the chat, who is here and
            the share links fold under the head, which opens them; without it they are the view. -->
-      <template v-if="view === 'people' || view === 'chat'">
+      <template v-else-if="view === 'people' || view === 'chat'">
         <component
           :is="chat?.capable ? 'button' : 'div'"
           :type="chat?.capable ? 'button' : undefined"
@@ -261,15 +273,7 @@ const items = computed(() =>
         </div>
         <div v-if="filter === 'files'" class="flex-1 min-h-0 overflow-y-auto">
           <p v-if="!touched.rows.value.length" class="p-6 text-sm text-muted">Nothing yet. The files the agent reads, edits, writes and deletes list here as its hooks report them.</p>
-          <ul v-else class="py-1" data-files-touched>
-            <li v-for="r in touched.rows.value" :key="r.abs">
-              <button type="button" class="flex w-full items-center gap-2 px-3 py-1 text-left text-sm hover:bg-elevated" :data-touched="r.abs" :data-touched-op="r.op" @click="emit('openFile', { path: r.abs })">
-                <UIcon :name="opIcon(r.op)" class="size-3.5 flex-none text-muted" />
-                <span class="min-w-0 flex-1 truncate font-mono"><span class="text-muted">{{ r.dir }}</span>{{ r.name }}</span>
-                <span class="flex-none text-[11px] text-muted">{{ touchedWords(r) }}</span>
-              </button>
-            </li>
-          </ul>
+          <TouchedList v-else :rows="touched.rows.value" @open="emit('openFile', { path: $event })" />
           <p class="border-t border-default px-3 py-1.5 text-[11px] text-muted" data-files-touched-foot>The same events are in Activity and in the feed in History, quiet there by default.</p>
         </div>
         <div v-else class="flex-1 min-h-0 overflow-y-auto p-4">

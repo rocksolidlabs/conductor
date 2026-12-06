@@ -41,8 +41,9 @@ test('the panel is closed until opened, the terminal takes its room, and the lin
   await connected(page)
   await expect(inspector).toHaveAttribute('data-inspector-open', 'false')
   await expect(rail).toBeVisible()
-  // People holds the people's chat and who is here (docs/plans/chat-or-terminal.md, design 11): five items.
-  await expect(rail.locator('[data-rail-item]')).toHaveCount(5)
+  // Session first, then People, which holds the people's chat and who is here (docs/plans/chat-or-terminal.md, design 11): six items.
+  await expect(rail.locator('[data-rail-item]')).toHaveCount(6)
+  await expect(rail.locator('[data-rail-item]').first()).toHaveAttribute('data-rail-item', 'session')
   await expect(rail.locator('[data-rail-item][aria-pressed="true"]')).toHaveCount(0)
   await expect(inspector.locator('[data-inspector-panel]')).toHaveCount(0)
   // The terminal's column is as wide as the page's body less the rail.
@@ -70,8 +71,9 @@ test('the panel is closed until opened, the terminal takes its room, and the lin
   await expect(inspector.locator('[data-inspector-head="people"]')).toContainText('People')
   await page.reload()
   await expect(page.locator('[data-inspector]')).toHaveAttribute('data-inspector-open', 'true')
-  // With no view chosen, the panel opens on Explorer.
-  await expect(page.locator('[data-inspector] [data-rail-item="explorer"]')).toHaveAttribute('aria-pressed', 'true')
+  // With no view chosen, the panel opens on Session, which says what the session is.
+  await expect(page.locator('[data-inspector] [data-rail-item="session"]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('[data-inspector] [data-session-panel]')).toBeVisible()
 })
 
 for (const theme of ['dark', 'light'] as const) {

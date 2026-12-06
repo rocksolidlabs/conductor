@@ -231,7 +231,12 @@ function showQuestion() {
   q?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   q?.querySelector<HTMLElement>('button:not([disabled])')?.focus({ preventScroll: true })
 }
-defineExpose({ showQuestion })
+/** A code block of the agent's words brought into view, by the id it is drawn under (the Session panel's row). */
+function showCode(id: string) {
+  const el = Array.from(scroller.value?.querySelectorAll<HTMLElement>('[data-chat-code]') ?? []).find((f) => f.getAttribute('data-chat-code') === id)
+  el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+}
+defineExpose({ showQuestion, showCode })
 
 /**
  * The oldest open permission request, and whether its card is out of the conversation's view (UX3 R71): then one amber line above the

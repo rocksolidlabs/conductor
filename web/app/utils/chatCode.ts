@@ -94,12 +94,26 @@ export interface ChatCode extends ChatFence {
   id: string
 }
 
+/** The fences of texts already parsed, by their text: a chat that changes reads again only the block that changed. */
+const parsed = new Map<string, ChatFence[]>()
+const PARSED_MAX = 500
+function fencesOf(text: string): ChatFence[] {
+  let f = parsed.get(text)
+  if (!f) {
+    f = chatFences(text)
+    if (parsed.size >= PARSED_MAX) parsed.delete(parsed.keys().next().value!)
+    parsed.set(text, f)
+  }
+  return f
+}
+
 /** Every fenced block of the agent's words the page holds, oldest first, with the id each is drawn under (`data-chat-code`). */
 export function chatCodes(entries: readonly TranscriptEntry[]): ChatCode[] {
   const out: ChatCode[] = []
   for (const b of chatBlocks(entries)) {
     if (b.kind !== 'turn') continue
-    for (const it of b.items) if (it.kind === 'text') chatFences(it.text).forEach((f, i) => out.push({ ...f, id: `${it.seq}:${i}` }))
+    // A text with no run of three backticks or tildes holds no fence.
+    for (const it of b.items) if (it.kind === 'text' && /```|~~~/.test(it.text)) fencesOf(it.text).forEach((f, i) => out.push({ ...f, id: `${it.seq}:${i}` }))
   }
   return out
 }

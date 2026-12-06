@@ -4,7 +4,10 @@ import { answersInChat, liveAttention, offeredChoices, takesReply } from '~/util
 import type { ActivityEntry, Attention, ChatHistory, ChatMessage, ChatPost, ChatSend, TransportKind, ViewerInfo, Welcome, NvimEvent, NvimBridge, ChatQuote } from '~/utils/protocol'
 import type { TransportState } from '~/utils/transport/types'
 import type { FileTarget } from '~/components/FileBrowser.vue'
-import { railView, type FilesView, type InspectorView } from '~/utils/inspector'
+import { railView, type FilesView, type InspectorView, type SessionDetails } from '~/utils/inspector'
+import { chatCodes, chatMessages } from '~/utils/chatCode'
+import { OWN_TOOL_SERVERS_PROTOCOLS } from '~/composables/useChatTerms'
+import { SERVER_WORD } from '~/utils/sidebar'
 import { SESSION_SHORTCUTS, useShortcutsModal } from '~/composables/useShortcuts'
 import { firstMessageLine } from '~/utils/launch'
 import { agentName, gonePage, sessionGone, sessionHeadline, type GonePage } from '~/utils/sessions'
@@ -76,8 +79,8 @@ const previewUrl = ref<string | null>(null)
 const { tabs, openFile, previewFile, linkOpened, linkOffered, openDiff, openCommitDiff } = useEditorTabs()
 useShortcutsModal().registerPage(SESSION_SHORTCUTS)
 // The inspector's view (design 4h): the rail's item shown; `inspector` says whether the panel is open beside the rail. With no view
-// chosen the panel opens on Explorer (P11): People would show the person to themselves.
-const tab = ref<InspectorView>('explorer')
+// chosen the panel opens on Session (#1251): what the session is.
+const tab = ref<InspectorView>('session')
 // What a person had open on this session stays for the app's life (UX3 R72): a switch to another member and back, or Back to the
 // crew and in again, finds its editor's tabs, the one in front and the inspector's view as they were; an unsaved file's edits live
 // in its editor's model, which outlasts the view, so it comes back unsaved.
@@ -389,7 +392,7 @@ const MARKS = [
   { label: 'Clear the mark', icon: 'i-lucide-x', onSelect: () => signal('clear') },
 ]
 
-const terminal = ref<{ connection: SessionConnection; showQuestion: () => void; connect: () => void; focus: () => void; sendInput: (t: string) => boolean; submit: (t: string) => boolean; answer: (r: QuestionReply, o?: { sent?: () => void }) => Promise<boolean>; chat: (p: ChatPost) => boolean; chatSend: (s: ChatSend) => boolean; requestFile: (p: string, s?: boolean, x?: FileGetExtra) => Promise<any>; nvimOpen: (p: string) => Promise<NvimEvent>; nvimInput: EditorTerminal['nvimInput']; nvimClose: EditorTerminal['nvimClose']; nvimSwap: EditorTerminal['nvimSwap']; writeFile: EditorTerminal['writeFile']; takeSize: () => void; sizerShown: () => boolean; openPaste: () => void } | null>(null)
+const terminal = ref<{ connection: SessionConnection; showQuestion: () => void; showCode: (id: string) => void; connect: () => void; focus: () => void; sendInput: (t: string) => boolean; submit: (t: string) => boolean; answer: (r: QuestionReply, o?: { sent?: () => void }) => Promise<boolean>; chat: (p: ChatPost) => boolean; chatSend: (s: ChatSend) => boolean; requestFile: (p: string, s?: boolean, x?: FileGetExtra) => Promise<any>; nvimOpen: (p: string) => Promise<NvimEvent>; nvimInput: EditorTerminal['nvimInput']; nvimClose: EditorTerminal['nvimClose']; nvimSwap: EditorTerminal['nvimSwap']; writeFile: EditorTerminal['writeFile']; takeSize: () => void; sizerShown: () => boolean; openPaste: () => void } | null>(null)
 
 // The header's switch, Terminal | Chat (docs/plans/chat-or-terminal.md, design 11): on a session of an agent whose catalog entry
 // has a protocol. The way and the noted move are the connection's (its welcome, its `way` messages); a press is the operator's
@@ -493,6 +496,44 @@ const wayItems = computed(() =>
       ]
     : [],
 )
+/**
+ * What the side panel's Session view says (#1251): the agent; the host as the header names a hosted session's (a server's own as its
+ * sidebar row says where it runs) and, where the page knows it, the person
+ * who launched it (a hosted session's: its host's user); the way it runs, and in a chat the messages people sent where the page holds
+ * the whole conversation and each code block the agent wrote; Yolo; and for a chat what Chat is, as the first-time note said it.
+ */
+const sessionDetails = computed<SessionDetails | null>(() => {
+  const s = current.value
+  if (!s) return null
+  const hosted = s.kind === 'hosted'
+  const chat = way.value === 'protocol'
+  const c = conn.value
+  void unref(c?.transcriptVersion)
+  const entries = chat && c ? c.transcript.list() : []
+  const site = agentInfo.value?.site
+  return {
+    agent: agentLabel.value,
+    host: hosted ? s.hostName || 'its host' : SERVER_WORD,
+    launchedBy: hosted ? (s.hostUser ?? '') : '',
+    way: chat ? 'protocol' : 'terminal',
+    messages: chat && c ? chatMessages(entries, c.transcript.gap) : null,
+    yolo: !!s.yolo,
+    codes: chatCodes(entries),
+    about: chat ? { site: site?.startsWith('https://') ? site : undefined, ownServers: OWN_TOOL_SERVERS_PROTOCOLS.includes(agentInfo.value?.protocol?.name ?? '') } : null,
+  }
+})
+/** A code row of the Session view pressed: its block brought into view in the chat, from the sheet once it has closed. */
+function showCode(id: string) {
+  sessionSheet.value = false
+  void nextTick(() => terminal.value?.showCode(id))
+}
+/** Below xl the Session view is a sheet (the inspector is not drawn there), opened as People's is: `?tab=session`, the palette's row. */
+const sessionSheet = ref(false)
+function fromSessionSheet(path: string) {
+  sessionSheet.value = false
+  openFile({ path })
+}
+
 /** A chat's file change, opened in the editor's diff tab: the file against the folder's head. */
 function openChange(e: TranscriptEntry) {
   const cwd = current.value?.cwd
@@ -743,7 +784,7 @@ watch(id, () => {
 
 // ?tab= (#303): the rail's item a link names, read as the page opens and as the query changes (never written back).
 // `chat` and `people` both open People, where the people's chat and who is here are one view (docs/plans/chat-or-terminal.md, design 11).
-const TAB_QUERY: Record<string, InspectorView> = { files: 'explorer', explorer: 'explorer', changes: 'changes', commits: 'commits', chat: 'people', activity: 'activity', people: 'people' }
+const TAB_QUERY: Record<string, InspectorView> = { session: 'session', files: 'explorer', explorer: 'explorer', changes: 'changes', commits: 'commits', chat: 'people', activity: 'activity', people: 'people' }
 watch(
   () => route.query.tab,
   (q) => {
@@ -751,6 +792,10 @@ watch(
     if (!v) return
     if (v === 'people' && !xl.value) {
       chatSheet.value = true
+      return
+    }
+    if (v === 'session' && !xl.value) {
+      sessionSheet.value = true
       return
     }
     if (filesSheetOn(v)) return
@@ -905,6 +950,10 @@ function showView(v: InspectorView) {
     chatSheet.value = true
     return
   }
+  if (v === 'session' && !xl.value) {
+    sessionSheet.value = true
+    return
+  }
   if (filesSheetOn(v)) return
   tab.value = railView(v)
   inspector.value = true
@@ -926,6 +975,7 @@ palette.registerPage(() => {
   if (!s || !ready.value) return null
   const live = s.status === 'running' || s.status === 'starting'
   const views: Array<[InspectorView, string, string]> = [
+    ['session', 'Open Session', 'i-lucide-info'],
     ['explorer', 'Open Files', 'i-lucide-folder'],
     ['activity', 'Open Activity', 'i-lucide-activity'],
     // People: the people's chat and who is here, one view.
@@ -1165,6 +1215,7 @@ palette.registerPage(() => {
             :chat-offline="chatOffline"
             :chat-no-message="chatNoMessage"
             :ended="ended"
+            :details="sessionDetails"
             @new-link="share = true"
             @revoke="revoke"
             @chat-send="chatSend"
@@ -1174,6 +1225,7 @@ palette.registerPage(() => {
             @open-file="openFile"
             @open-diff="openDiff"
             @open-commit-diff="openCommitDiff"
+            @show-code="showCode"
           />
         </div>
       </div>
@@ -1196,6 +1248,11 @@ palette.registerPage(() => {
         @open-diff="sheetOpenDiff"
         @open-commit-diff="sheetOpenCommitDiff"
       />
+    </template>
+  </USlideover>
+  <USlideover v-if="!xl && sessionDetails" v-model:open="sessionSheet" side="right" title="Session" :ui="{ content: 'sm:max-w-md', body: 'flex min-h-0 flex-1 flex-col p-0 sm:p-0' }">
+    <template #body>
+      <SessionPanel :details="sessionDetails" :request="requestFile" :cwd="current?.cwd" :activity="activity" data-session-sheet @open-file="fromSessionSheet" @show-code="showCode" />
     </template>
   </USlideover>
   <ChatSheet v-model:open="chatSheet" title="People" :thread="chat.thread.value" role="control" :ended="ended" :no-message="chatNoMessage" :offline="chatOffline" :viewers="viewers" @send="chatSend" @send-to-agent="chatSendToAgent" @retry="chatRetry" @answer="chatAnswer" />

@@ -1,11 +1,14 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { filesItems, inspectorItems, itemTooltip, pickItem, pillText, pollInterval, railView } from './inspector'
 
 describe('the inspector rail', () => {
-  it('lists its items in order, the people\'s chat in People', () => {
+  it('lists its items in order, Session first, the people\'s chat in People', () => {
     const counts = { viewers: 2, changes: 379, commits: 9, unread: 2, chat: true }
-    expect(inspectorItems(counts).map((i) => `${i.id}${i.count !== undefined ? ':' + i.count : ''}`)).toEqual(['people:2', 'explorer', 'changes:379', 'commits:9', 'activity'])
-    expect(inspectorItems({ ...counts, chat: false }).map((i) => i.id)).toEqual(['people', 'explorer', 'changes', 'commits', 'activity'])
+    expect(inspectorItems(counts).map((i) => `${i.id}${i.count !== undefined ? ':' + i.count : ''}`)).toEqual(['session', 'people:2', 'explorer', 'changes:379', 'commits:9', 'activity'])
+    expect(inspectorItems({ ...counts, chat: false }).map((i) => i.id)).toEqual(['session', 'people', 'explorer', 'changes', 'commits', 'activity'])
+    expect(inspectorItems(counts)[0]).toMatchObject({ id: 'session', label: 'Session', icon: 'i-lucide-info' })
+    expect(itemTooltip(inspectorItems(counts)[0]!)).toBe('Session')
     expect(filesItems({ changes: 1, commits: 0 }).map((i) => `${i.id}:${i.count}`)).toEqual(['explorer:undefined', 'changes:1', 'commits:0'])
   })
 
@@ -18,7 +21,7 @@ describe('the inspector rail', () => {
   })
 
   it('names a tooltip by the view, its sub-line or its count', () => {
-    const [people, explorer, changes, commits, activity] = inspectorItems({ viewers: 2, changes: 379, commits: 9, unread: 2, chat: true, subs: { commits: '9 on feat/scoping-suggestions', people: '2 here now · 1 link' } })
+    const [, people, explorer, changes, commits, activity] = inspectorItems({ viewers: 2, changes: 379, commits: 9, unread: 2, chat: true, subs: { commits: '9 on feat/scoping-suggestions', people: '2 here now · 1 link' } })
     expect(itemTooltip(commits!)).toBe('Commits · 9 on feat/scoping-suggestions')
     expect(itemTooltip(people!)).toBe('People · 2 here now · 1 link · 2 unread')
     expect(itemTooltip(changes!)).toBe('Changes · 379')
@@ -55,5 +58,30 @@ describe('the inspector rail', () => {
     expect(railView('people')).toBe('people')
     expect(pickItem('people', 'chat', true)).toEqual({ view: 'people', open: false })
     expect(pickItem('chat', 'people', true)).toEqual({ view: 'people', open: false })
+  })
+
+  it('drawsTheSessionView: its four sections in order, each code row copying its block and bringing it into view; the session page opens on it', () => {
+    const panel = readFileSync(new URL('../components/SessionPanel.vue', import.meta.url), 'utf8')
+    const t = panel.slice(panel.indexOf('<template>'))
+    const order = ['>Session</h3>', '>Code in this chat · {{ details.codes.length }}</h3>', '>Tool calls</h3>', '>About Chat</h3>'].map((h) => t.indexOf(h))
+    expect(order.every((i, n) => i > -1 && (n === 0 || i > order[n - 1]!))).toBe(true)
+    for (const label of ['Agent', 'Host', 'Launched by', 'View', 'Approvals']) expect(t).toContain(`<dt class="text-muted">${label}</dt>`)
+    expect(t).toContain('<section v-if="chat && details.codes.length"')
+    expect(t).toContain('data-session-code-show @click="emit(\'showCode\', c.id)"')
+    expect(t).toContain('data-session-code-copy @click="copy(c.code)"')
+    expect(t).toContain("No tool calls in this {{ chat ? 'chat' : 'session' }} yet. Files the agent reads or changes are listed here.")
+    expect(t).toContain('<TouchedList v-else :rows="touched" class="-mx-4" @open="emit(\'openFile\', $event)" />')
+    expect(t).toContain('<section v-if="details.about" class="mt-auto flex flex-col gap-1.5 border-t border-default pt-4 text-xs text-muted" data-session-about>')
+    // The Files filter draws the same rows.
+    const inspector = readFileSync(new URL('../components/SessionInspector.vue', import.meta.url), 'utf8')
+    expect(inspector).toContain('<TouchedList v-else :rows="touched.rows.value" @open="emit(\'openFile\', { path: $event })" />')
+    // With nothing kept, the session page opens the panel on Session; ?tab=session and the palette's row reach it, a sheet below xl.
+    const page = readFileSync(new URL('../components/SessionView.vue', import.meta.url), 'utf8')
+    expect(page).toContain("const tab = ref<InspectorView>('session')")
+    // A server session's Host is the sidebar row's own word for where it runs, from the one constant.
+    expect(page).toContain("host: hosted ? s.hostName || 'its host' : SERVER_WORD,")
+    expect(page).toContain("session: 'session',")
+    expect(page).toContain("['session', 'Open Session', 'i-lucide-info'],")
+    expect(page).toContain('<USlideover v-if="!xl && sessionDetails" v-model:open="sessionSheet" side="right" title="Session"')
   })
 })

@@ -66,8 +66,16 @@ describe('useChatTerms', () => {
   it("isTheCrewsNote: a crew's Setup draws it at the first choice of Chat, under the choice; a session's conversation draws no note", () => {
     expect(editor).toContain("if (v === 'chat' && runAs.value !== 'chat') void terms.ask(chatTermsSite(crew.value.members, props.agents))")
     expect(editor).toContain('<ChatNote v-if="terms.note.value && runAs === \'chat\'" :site="terms.note.value.site" :host="termsHost" @vue:mounted="terms.drawn()" @dismiss="terms.dismiss()" />')
-    // The session page asks for no note and its chat draws none: the note's sentences are its Session panel's, under About Chat.
-    expect(session).not.toContain('useChatTerms')
+    // The session page asks for no note and its chat draws none: the note's sentences are its Session panel's, under About Chat, for
+    // every chat, the second only where the person's own tool servers stay out (its protocol's, as the note judged it).
+    expect(session).not.toContain('useChatTerms()')
+    expect(session).toContain("ownServers: OWN_TOOL_SERVERS_PROTOCOLS.includes(agentInfo.value?.protocol?.name ?? '')")
+    const panel = readFileSync(new URL('../components/SessionPanel.vue', import.meta.url), 'utf8')
+    const note = readFileSync(new URL('../components/ChatNote.vue', import.meta.url), 'utf8')
+    const sentence = (src: string, mark: string) => new RegExp(`${mark}[^>]*>([^<]+)</p>`).exec(src)?.[1]
+    expect(sentence(panel, 'data-chat-terms-first')).toBe(sentence(note, 'data-chat-terms-first'))
+    expect(sentence(panel, 'data-chat-terms-second')).toBe(sentence(note, 'data-chat-terms-second'))
+    expect(panel).toContain('<p v-if="!details.about.ownServers" data-chat-terms-second>')
     const chat = readFileSync(new URL('../components/ChatView.vue', import.meta.url), 'utf8')
     expect(chat).not.toContain('ChatNote')
     // The mark's key and its route live in the composable alone.

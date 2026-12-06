@@ -20,8 +20,9 @@ test('each rail item opens its view, the active one collapses the panel, the cou
     const rail = inspector.locator('[data-inspector-rail]')
     const item = (id: string) => rail.locator(`[data-rail-item="${id}"]`)
     await expect(rail).toBeVisible()
-    // People holds the people's chat and who is here (docs/plans/chat-or-terminal.md, design 11): five items.
-    await expect(rail.locator('[data-rail-item]')).toHaveCount(5)
+    // Session first, above People, which holds the people's chat and who is here (docs/plans/chat-or-terminal.md, design 11): six items.
+    await expect(rail.locator('[data-rail-item]')).toHaveCount(6)
+    await expect(rail.locator('[data-rail-item]').first()).toHaveAttribute('data-rail-item', 'session')
     await expect(rail.locator('[data-rail-item="chat"]')).toHaveCount(0)
     // The panel is closed as the page opens (P11): the rail and its items shown, none pressed. People opens it, pressed, with its bar.
     await expect(inspector).toHaveAttribute('data-inspector-open', 'false')
@@ -55,11 +56,16 @@ test('each rail item opens its view, the active one collapses the panel, the cou
     await page.locator('[data-inspector] [data-rail-toggle]').click()
     await expect(page.locator('[data-inspector]')).toHaveAttribute('data-inspector-open', 'true')
     // At xl the bar has no Files or Chat button (#329): the rail's items are the way in. The toggle, no view chosen since the reload,
-    // opened on Explorer; Explorer collapses when it already shows; Chat selects the chat item.
+    // opened on Session (#1251), which says what the session is; Session collapses when it already shows; People selects its item.
     await expect(page.locator('button[aria-label="Files"]')).toBeHidden()
     await expect(page.locator('[data-chat-button]')).toBeHidden()
-    await expect(page.locator('[data-inspector] [data-rail-item="explorer"]')).toHaveAttribute('aria-pressed', 'true')
-    await page.locator('[data-inspector] [data-rail-item="explorer"]').click()
+    await expect(page.locator('[data-inspector] [data-rail-item="session"]')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('[data-inspector] [data-session-panel] [data-session-fact="agent"]')).toHaveText('Claude Code')
+    await expect(page.locator('[data-inspector] [data-session-fact="view"]')).toHaveText('Terminal')
+    await expect(page.locator('[data-inspector] [data-session-codes]')).toHaveCount(0)
+    await expect(page.locator('[data-inspector] [data-session-about]')).toHaveCount(0)
+    await expect(page.locator('[data-inspector] [data-session-tools-empty]')).toHaveText('No tool calls in this session yet. Files the agent reads or changes are listed here.')
+    await page.locator('[data-inspector] [data-rail-item="session"]').click()
     await expect(page.locator('[data-inspector]')).toHaveAttribute('data-inspector-open', 'false')
     await page.locator('[data-inspector] [data-rail-item="people"]').click()
     await expect(page.locator('[data-inspector] [data-rail-item="people"]')).toHaveAttribute('aria-pressed', 'true')
@@ -75,6 +81,12 @@ test('each rail item opens its view, the active one collapses the panel, the cou
     await expect(page.locator('[data-inspector] [data-files-touched-count]')).toHaveText('1', { timeout: 15_000 })
     await expect(page.locator('[data-inspector] [data-files-touched] [data-touched]')).toHaveCount(1)
     await expect(page.locator('[data-inspector] [data-files-touched-head]')).toContainText('1 since the session started')
+    // The Session view lists the same rows, and a press opens the file as the filter's does.
+    await page.locator('[data-inspector] [data-rail-item="session"]').click()
+    await expect(page.locator('[data-inspector] [data-session-tools] [data-files-touched] [data-touched]')).toHaveCount(1, { timeout: 15_000 })
+    await page.locator('[data-inspector] [data-session-tools] [data-touched]').click()
+    await expect(page.locator('[data-editor-tab]').filter({ hasText: 'main.go' })).toBeVisible({ timeout: 15_000 })
+    await page.locator('[data-inspector] [data-rail-item="activity"]').click()
     await page.locator('[data-inspector] [data-activity-filter="tools"]').click()
     await expect(page.locator('[data-inspector] [data-activity]')).toHaveCount(1)
     await expect(page.locator('[data-inspector] [data-activity="tool_use"]')).toContainText('used Bash')

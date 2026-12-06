@@ -399,7 +399,7 @@ watch(
     if (!chatShown.value) scheduleResize()
   },
 )
-const chatView = ref<{ showQuestion: () => void } | null>(null)
+const chatView = ref<{ showQuestion: () => void; showCode: (id: string) => void } | null>(null)
 conn.onClose((info, t) => {
   if (conn.transport.value !== t) return
   connecting.value = false
@@ -955,7 +955,7 @@ function snapshot(): string[] | null {
   for (let y = 0; y < term.rows; y++) lines.push(b.getLine(b.viewportY + y)?.translateToString(true) ?? '')
   return lines
 }
-defineExpose({ connection: conn, showQuestion: () => chatView.value?.showQuestion(), connect, disconnect, requestFile, writeFile, nvimOpen, nvimInput, nvimClose, nvimSwap, sendInput, submit, answer, chat, chatSend, lane, focus: () => term?.focus(), scrollToBottom: () => term?.scrollToBottom(), takeSize, sizerShown: () => !!sizerChip.value && !chatShown.value, snapshot, openPaste })
+defineExpose({ connection: conn, showQuestion: () => chatView.value?.showQuestion(), showCode: (id: string) => chatView.value?.showCode(id), connect, disconnect, requestFile, writeFile, nvimOpen, nvimInput, nvimClose, nvimSwap, sendInput, submit, answer, chat, chatSend, lane, focus: () => term?.focus(), scrollToBottom: () => term?.scrollToBottom(), takeSize, sizerShown: () => !!sizerChip.value && !chatShown.value, snapshot, openPaste })
 
 onMounted(() => {
   // One handler for the terminal's web links of both kinds, the hyperlinks an agent prints (OSC 8, xterm's linkHandler: without it
