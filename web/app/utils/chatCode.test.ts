@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { renderMarkdown } from './markdown'
 import type { TranscriptEntry } from './protocol'
 import { chatBlocks, type ChatTurn } from './transcript'
-import { approvalsWords, askAgainText, chatCodes, chatFences, chatMessages, codeFirstLine, codeHead, codeLines, highlightable, HIGHLIGHT_MAX_BYTES, HIGHLIGHT_MAX_LINES, replyText, replyTurn, viewWords } from './chatCode'
+import { approvalsWords, askAgainText, chatCodes, chatFences, chatMessages, codeFirstLine, codeHead, codeLines, highlightable, HIGHLIGHT_MAX_BYTES, HIGHLIGHT_MAX_LINES, PARSED_BUDGET, PARSED_TEXT_MAX, ParsedTexts, replyText, replyTurn, viewWords } from './chatCode'
 
 // The chat's code blocks, a reply's actions and the Session panel's rows (docs/plans/chat-or-terminal.md, design 11): what each block's
 // head says and what its Copy writes, what Copy reply writes, which turn carries the actions and what Ask again sends, and the panel's
@@ -209,6 +209,38 @@ describe('the Session panel', () => {
     expect(quoted.map((c) => [c.id, c.code, c.copy])).toEqual([['3:0', codes[0]!.code, codes[0]!.code], ['3:1', codes[1]!.code, codes[1]!.code], ['7:0', 'quoted line', null]])
     // The chat draws each frame under that id.
     expect(words).toContain("figure.setAttribute('data-chat-code', `${props.seq}:${place}`)")
+  })
+
+  it('keepsOneParseABlockWithinItsBudget: a block that grows keeps only its latest text; many large blocks stay under the budget', () => {
+    const memo = new ParsedTexts()
+    // Five hundred revisions of one large block as it streams: one parse kept, its latest, read again only when the text changed.
+    const line = 'const value = compute(input, options) // a line of the block as it streams in.\n'
+    let text = 'Here:\n\n```js\n' + line.repeat(800)
+    for (let i = 0; i < 500; i++) {
+      text += line.repeat(2)
+      const f = memo.fences(3, text)
+      expect(f).toHaveLength(1)
+      expect(memo.size).toBeLessThanOrEqual(1)
+      expect(memo.bytes).toBeLessThanOrEqual(PARSED_BUDGET)
+    }
+    expect(memo.size).toBe(1)
+    expect(memo.bytes).toBe(2 * text.length)
+    expect(memo.fences(3, text)).toBe(memo.fences(3, text))
+    // Many distinct large blocks: the oldest read go first, the whole held under the budget.
+    const big = (n: number) => '```\n' + `${n} `.padEnd(PARSED_TEXT_MAX / 2 - 16, 'y') + '\n```'
+    for (let n = 0; n < 40; n++) {
+      expect(memo.fences(100 + n, big(n))[0]!.code.startsWith(`${n} `)).toBe(true)
+      expect(memo.bytes).toBeLessThanOrEqual(PARSED_BUDGET)
+    }
+    expect(memo.size).toBeLessThan(40)
+    expect(memo.size).toBeGreaterThan(1)
+    // A text past its share of the budget is read and not kept.
+    const before = [memo.size, memo.bytes]
+    const huge = '```\n' + 'z'.repeat(PARSED_TEXT_MAX) + '\n```'
+    expect(memo.fences(999, huge)[0]!.lines).toBe(1)
+    expect([memo.size, memo.bytes]).toEqual(before)
+    // The Session panel's rows read through it, and say the same as a fresh read.
+    expect(chatCodes(whole, memo)).toEqual(chatCodes(whole))
   })
 
   it('saysTheApprovals: Yolo on or off, in its words', () => {

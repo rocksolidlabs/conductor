@@ -115,26 +115,71 @@ export interface ChatCode extends ChatFence {
   id: string
 }
 
-/** The fences of texts already parsed, by their text: a chat that changes reads again only the block that changed. */
-const parsed = new Map<string, ChatFence[]>()
-const PARSED_MAX = 500
-function fencesOf(text: string): ChatFence[] {
-  let f = parsed.get(text)
-  if (!f) {
-    f = chatFences(text)
-    if (parsed.size >= PARSED_MAX) parsed.delete(parsed.keys().next().value!)
-    parsed.set(text, f)
-  }
-  return f
+/** The texts a ParsedTexts keeps, their sizes summed, in bytes; a text past PARSED_TEXT_MAX is read and not kept. */
+export const PARSED_BUDGET = 8 * 1024 * 1024
+export const PARSED_TEXT_MAX = PARSED_BUDGET / 8
+
+/** A text's size as the page holds it: two bytes a UTF-16 unit. */
+function sizeOf(text: string): number {
+  return 2 * text.length
 }
 
-/** Every fenced block of the agent's words the page holds, oldest first, with the id each is drawn under (`data-chat-code`). */
-export function chatCodes(entries: readonly TranscriptEntry[]): ChatCode[] {
+/**
+ * The fences of a chat's text blocks already read, by block (its seq), so that a chat that changes reads again only the block that
+ * changed: each block's latest text alone, its parse replaced as it grows; the texts kept within PARSED_BUDGET, the least recently read
+ * let go first; a text past PARSED_TEXT_MAX read each time and never kept. A session's page holds one and lets it go as it leaves.
+ */
+export class ParsedTexts {
+  private kept = new Map<number, { text: string; fences: ChatFence[] }>()
+  private held = 0
+
+  /** How many blocks' parses are kept, and their texts' sizes summed. */
+  get size(): number {
+    return this.kept.size
+  }
+
+  get bytes(): number {
+    return this.held
+  }
+
+  fences(seq: number, text: string): ChatFence[] {
+    const had = this.kept.get(seq)
+    if (had) {
+      this.kept.delete(seq)
+      if (had.text === text) {
+        this.kept.set(seq, had)
+        return had.fences
+      }
+      this.held -= sizeOf(had.text)
+    }
+    const fences = chatFences(text)
+    const size = sizeOf(text)
+    if (size > PARSED_TEXT_MAX) return fences
+    for (const [k, v] of this.kept) {
+      if (this.held + size <= PARSED_BUDGET) break
+      this.kept.delete(k)
+      this.held -= sizeOf(v.text)
+    }
+    this.kept.set(seq, { text, fences })
+    this.held += size
+    return fences
+  }
+}
+
+/**
+ * Every fenced block of the agent's words the page holds, oldest first, with the id each is drawn under (`data-chat-code`); read
+ * through `parsed` where the page keeps one, else read whole.
+ */
+export function chatCodes(entries: readonly TranscriptEntry[], parsed?: ParsedTexts): ChatCode[] {
   const out: ChatCode[] = []
   for (const b of chatBlocks(entries)) {
     if (b.kind !== 'turn') continue
-    // A text with no run of three backticks or tildes holds no fence.
-    for (const it of b.items) if (it.kind === 'text' && /```|~~~/.test(it.text)) fencesOf(it.text).forEach((f, i) => out.push({ ...f, id: `${it.seq}:${i}` }))
+    for (const it of b.items) {
+      // A text with no run of three backticks or tildes holds no fence.
+      if (it.kind !== 'text' || !/```|~~~/.test(it.text)) continue
+      const fences = parsed ? parsed.fences(it.seq, it.text) : chatFences(it.text)
+      fences.forEach((f, i) => out.push({ ...f, id: `${it.seq}:${i}` }))
+    }
   }
   return out
 }

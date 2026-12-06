@@ -5,7 +5,7 @@ import type { ActivityEntry, Attention, ChatHistory, ChatMessage, ChatPost, Chat
 import type { TransportState } from '~/utils/transport/types'
 import type { FileTarget } from '~/components/FileBrowser.vue'
 import { railView, type FilesView, type InspectorView, type SessionDetails } from '~/utils/inspector'
-import { chatCodes, chatMessages } from '~/utils/chatCode'
+import { chatCodes, chatMessages, ParsedTexts } from '~/utils/chatCode'
 import { OWN_TOOL_SERVERS_PROTOCOLS } from '~/composables/useChatTerms'
 import { SERVER_WORD } from '~/utils/sidebar'
 import { SESSION_SHORTCUTS, useShortcutsModal } from '~/composables/useShortcuts'
@@ -502,6 +502,8 @@ const wayItems = computed(() =>
  * who launched it (a hosted session's: its host's user); the way it runs, and in a chat the messages people sent where the page holds
  * the whole conversation and each code block the agent wrote; Yolo; and for a chat what Chat is, as the first-time note said it.
  */
+/** The chat's code blocks read for the Session view, kept for this session's page alone (it goes with the page). */
+const parsedTexts = new ParsedTexts()
 const sessionDetails = computed<SessionDetails | null>(() => {
   const s = current.value
   if (!s) return null
@@ -518,7 +520,7 @@ const sessionDetails = computed<SessionDetails | null>(() => {
     way: chat ? 'protocol' : 'terminal',
     messages: chat && c ? chatMessages(entries, c.transcript.gap) : null,
     yolo: !!s.yolo,
-    codes: chatCodes(entries),
+    codes: chatCodes(entries, parsedTexts),
     about: chat ? { site: site?.startsWith('https://') ? site : undefined, ownServers: OWN_TOOL_SERVERS_PROTOCOLS.includes(agentInfo.value?.protocol?.name ?? '') } : null,
   }
 })
