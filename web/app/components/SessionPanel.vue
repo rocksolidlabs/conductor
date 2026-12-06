@@ -60,7 +60,7 @@ const siteHost = computed(() => {
           <code class="truncate font-mono text-xs font-medium text-highlighted" :title="codeFirstLine(c.code)">{{ codeFirstLine(c.code) }}</code>
           <span class="text-xs text-muted">{{ codeHead(c) }}</span>
         </button>
-        <UButton v-if="c.copy !== null" label="Copy" size="xs" color="primary" variant="link" class="flex-none" data-session-code-copy @click="copy(c.copy)" />
+        <UButton v-if="c.copy !== null" label="Copy" size="xs" color="primary" variant="link" class="flex-none pointer-coarse:min-h-11" data-session-code-copy @click="copy(c.copy)" />
       </div>
     </section>
 

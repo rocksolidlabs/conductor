@@ -213,6 +213,12 @@ describe('the chat', () => {
     expect(t).toContain('<span v-else class="min-h-6 sm:hidden" aria-hidden="true" />')
   })
 
+  it('givesAFingerTheAppsMeasure: Copy reply, Ask again and Open the terminal at least 44 px high under a coarse pointer; so is a block\'s Copy', () => {
+    const t = template(view)
+    for (const mark of ['data-chat-copy-reply', 'data-chat-ask-again', 'data-chat-open-terminal']) expect(t).toMatch(new RegExp(`pointer-coarse:min-h-11"[^>]*${mark}`))
+    expect(words).toMatch(/@media \(pointer: coarse\) \{\s*\.chat-words\.rows :deep\(\.chat-code-copy\) \{\s*min-height: 44px;/)
+  })
+
   it("actsOnTheLatestReplyAlone: Copy reply and Ask again under the latest ended turn's reply; Ask again sends as written, on a person's press", () => {
     const t = template(view)
     expect(t).toContain('<div v-if="actionTurn?.key === b.key && (replyText(b) || (controls && askAgainText(b)))" class="-ml-2 flex gap-1" data-chat-reply-actions>')

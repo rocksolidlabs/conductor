@@ -35,7 +35,9 @@ describe("the agent's box", () => {
   it("is one framed box: the field, then Stop turn with its word while a turn runs, then Send at its foot; the placeholder names the agent", () => {
     const row = agentForm.slice(agentForm.indexOf('data-chat-box-frame>'))
     // Its frame draws the app's focus ring while the field (or a button in it) holds the keyboard.
-    expect(agentForm).toContain('<div class="flex items-end gap-2 rounded-lg bg-elevated py-2 pr-2 pl-3 ring ring-inset ring-accented focus-within:ring-2 focus-within:ring-primary" data-chat-box-frame>')
+    expect(agentForm).toContain('<div class="flex items-end gap-2 rounded-lg bg-elevated py-2 pr-2 pl-3 ring ring-inset ring-accented focus-within:ring-2 focus-within:ring-primary max-sm:flex-wrap max-sm:justify-end" data-chat-box-frame>')
+    // Below sm the field has the frame's width and the buttons wrap to a line under it, at its right.
+    expect(row).toMatch(/<UTextarea[^>]*class="min-w-0 flex-1 max-sm:basis-full"/)
     // Two rows to start, six at most, as it grows.
     expect(row).toMatch(/<UTextarea[^>]*:rows="2"\s+autoresize\s+:maxrows="6"/)
     const field = row.indexOf('<UTextarea')

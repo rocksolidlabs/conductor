@@ -322,7 +322,7 @@ watch(
           <p v-else-if="b.kind === 'notice'" class="mb-2 flex items-start gap-2 rounded-md bg-elevated px-2.5 py-2 text-xs text-muted" data-chat-notice :data-notice-code="b.entry.code">
             <UIcon name="i-lucide-info" class="mt-px size-3.5 flex-none" aria-hidden="true" />
             <span class="min-w-0 flex-1" data-chat-notice-words>{{ b.entry.words }}</span>
-            <UButton v-if="openTerminal && b.key === moveNotice" label="Open the terminal" variant="link" color="primary" size="xs" class="-my-1 -mr-2 flex-none whitespace-nowrap" data-chat-open-terminal @click="openTerminal()" />
+            <UButton v-if="openTerminal && b.key === moveNotice" label="Open the terminal" variant="link" color="primary" size="xs" class="-my-1 -mr-2 flex-none whitespace-nowrap pointer-coarse:min-h-11" data-chat-open-terminal @click="openTerminal()" />
           </p>
           <!-- A tile's form keeps its small layout: each message at the right, the steps' one line, what the agent wrote. -->
           <section v-else-if="tile" class="flex flex-col gap-2.5" data-chat-turn :data-turn="b.turn" :data-turn-outcome="b.outcome || undefined">
@@ -407,8 +407,8 @@ watch(
                 </template>
                 <p v-if="b.outcome === 'interrupted'" class="text-xs text-muted" data-chat-turn-stopped>The turn was stopped.</p>
                 <div v-if="actionTurn?.key === b.key && (replyText(b) || (controls && askAgainText(b)))" class="-ml-2 flex gap-1" data-chat-reply-actions>
-                  <UButton v-if="replyText(b)" label="Copy reply" icon="i-lucide-copy" size="xs" color="neutral" variant="ghost" class="text-muted" data-chat-copy-reply @click="copyText(replyText(b))" />
-                  <UButton v-if="controls && askAgainText(b)" label="Ask again" icon="i-lucide-rotate-ccw" size="xs" color="neutral" variant="ghost" class="text-muted" :disabled="askingAgain" data-chat-ask-again @click="(e: MouseEvent) => askAgain(b, e)" />
+                  <UButton v-if="replyText(b)" label="Copy reply" icon="i-lucide-copy" size="xs" color="neutral" variant="ghost" class="text-muted pointer-coarse:min-h-11" data-chat-copy-reply @click="copyText(replyText(b))" />
+                  <UButton v-if="controls && askAgainText(b)" label="Ask again" icon="i-lucide-rotate-ccw" size="xs" color="neutral" variant="ghost" class="text-muted pointer-coarse:min-h-11" :disabled="askingAgain" data-chat-ask-again @click="(e: MouseEvent) => askAgain(b, e)" />
                 </div>
               </div>
             </article>

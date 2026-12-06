@@ -276,6 +276,12 @@ watch(dark, () => {
 .chat-words.rows :deep(.chat-code-copy:hover) {
   background: var(--ui-bg-elevated);
 }
+/* Under a finger, the app's 44 px. */
+@media (pointer: coarse) {
+  .chat-words.rows :deep(.chat-code-copy) {
+    min-height: 44px;
+  }
+}
 .chat-words.rows :deep(.chat-code-copy:focus-visible) {
   outline: 2px solid var(--ui-primary);
   outline-offset: 1px;
