@@ -485,6 +485,9 @@ func validate(a Agent) error {
 		if err := validateTrustAnswers(q.Answers); err != nil {
 			return fmt.Errorf("agent %s: questions[%d].answers: %w", a.ID, i, err)
 		}
+		if q.InTerminal && (q.Anytime || q.AnswersFromScreen || len(q.Answers) > 0) {
+			return fmt.Errorf("agent %s: questions[%d].inTerminal: only for a startup question with no answers", a.ID, i)
+		}
 		if q.AnswersFromScreen && (!q.Anytime || len(q.Answers) > 0 && q.Words == "") {
 			return fmt.Errorf("agent %s: questions[%d].answersFromScreen: only for a question asked at any time (anytime), and with answers of its own only with words (a form's top row)", a.ID, i)
 		}
@@ -991,6 +994,13 @@ type Question struct {
 	// before one, its keys type into that field, so the question offers
 	// no choices and is answered in the terminal. A pattern as Prompt is.
 	TypedAnswers string `json:"typedAnswers,omitempty"`
+	// InTerminal marks a startup question that is answered in its
+	// terminal, by the program's own keys: Conductor offers no answer for
+	// it (it declares none), and a Brakeman turn that meets it is not ended
+	// as at a screen no answer passes. Only for a startup question with no
+	// answers, not one asked at any time. Claude Code's question about a
+	// folder's own tool servers is one.
+	InTerminal bool `json:"inTerminal,omitempty"`
 }
 
 // MaxQuestions bounds Agent.Questions.

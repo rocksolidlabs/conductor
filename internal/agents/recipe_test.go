@@ -104,3 +104,41 @@ func TestRecipeOfACatalogAgentPassesCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Claude Code's question about a folder's tool servers travels in its
+// recipe with its mark (inTerminal), to a host that reads forms and to one
+// that does not alike, within the bounds a host checks, and compiles to a
+// session's startup question so marked, with no choices; the rest of its
+// questions carry no mark.
+func TestTheRecipeCarriesTheToolServersQuestionsMark(t *testing.T) {
+	claude, _ := catalog.Default().Get("claude")
+	for name, r := range map[string]*proto.HostRecipe{"whole": Recipe(claude), "to a host that does not read forms": HostRecipe(claude)} {
+		if err := r.Check(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(r.Questions) > proto.MaxRecipeQuestions {
+			t.Fatalf("%s: %d questions", name, len(r.Questions))
+		}
+		w, err := CompileRecipe(r)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		marked := 0
+		for i, q := range r.Questions {
+			sq := w.Questions[i]
+			if q.InTerminal != sq.InTerminal {
+				t.Fatalf("%s: question %d's mark %v compiled as %v", name, i, q.InTerminal, sq.InTerminal)
+			}
+			if !q.InTerminal {
+				continue
+			}
+			marked++
+			if sq.Anytime || len(sq.Answers) != 0 || sq.FromScreen || !sq.Pattern.MatchString("New MCP servers found in .mcp.json") || !sq.Pattern.MatchString("New MCP server found in .mcp.json: tools") {
+				t.Fatalf("%s: the marked question %+v", name, sq)
+			}
+		}
+		if marked != 1 {
+			t.Fatalf("%s: %d questions marked", name, marked)
+		}
+	}
+}

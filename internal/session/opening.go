@@ -224,6 +224,16 @@ func (s *Local) EndOpening() bool {
 	return true
 }
 
+// StartupInTerminal says the question the session shows is a startup
+// question answered in its terminal by the program's own keys
+// (StartupQuestion.InTerminal): one Conductor offers no answer for.
+func (s *Local) StartupInTerminal() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	att := s.info.Attention
+	return att.State == AttentionNeedsInput && att.Source == SourceTrust && att.ID != "" && att.ID == s.inTerminalAsked
+}
+
 // endOpeningLocked ends the opening as a move ends (finishMove) or a press
 // of Terminal does (SwapWay): reports whether it lived. The caller holds
 // s.mu and tells every viewer.

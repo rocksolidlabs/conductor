@@ -445,6 +445,10 @@ type RecipeQuestion struct {
 	AnswersFromScreen bool           `json:"answersFromScreen,omitempty"`
 	ModeAnswers       string         `json:"modeAnswers,omitempty"`
 	TypedAnswers      string         `json:"typedAnswers,omitempty"`
+	// InTerminal is the catalog's inTerminal: a startup question answered
+	// in its terminal by the program's own keys, with no answers, never
+	// one asked at any time.
+	InTerminal bool `json:"inTerminal,omitempty"`
 }
 
 // Bounds of a HostRecipe: the catalog's own (catalog.MaxQuestions,
@@ -493,6 +497,9 @@ func (r HostRecipe) Check() error {
 		}
 		if err := checkRecipeAnswers(q.Answers); err != nil {
 			return fmt.Errorf("recipe: question %d: %w", i+1, err)
+		}
+		if q.InTerminal && (q.Anytime || q.AnswersFromScreen || len(q.Answers) > 0) {
+			return fmt.Errorf("recipe: question %d: inTerminal only for a startup question with no answers", i+1)
 		}
 	}
 	return nil

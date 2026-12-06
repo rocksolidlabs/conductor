@@ -1295,6 +1295,11 @@ export interface HostRecipeQuestion {
   answersFromScreen?: boolean
   modeAnswers?: string
   typedAnswers?: string
+  /**
+   * A startup question answered in its terminal by the program's own keys (Claude Code's about a folder's tool servers): only on
+   * one with no answers, not asked at any time and with no answers read off the screen; nothing of Conductor's answers it.
+   */
+  inTerminal?: boolean
 }
 /** The recipe's bounds: questions, answers to each (labels in characters once trimmed, as the catalog counts; keys in bytes), a pattern's bytes, the encoding's bytes. */
 export const HOST_MAX_RECIPE_QUESTIONS = 8

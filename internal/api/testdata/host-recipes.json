@@ -38,6 +38,10 @@
 				},
 				{
 					"prompt": "(?i)opening\\s*browser\\s*to\\s*sign\\s*in"
+				},
+				{
+					"prompt": "New\\s*MCP\\s*servers?\\s*found\\s*in",
+					"inTerminal": true
 				}
 			],
 			"confirmSubmit": true

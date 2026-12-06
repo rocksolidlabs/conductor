@@ -3,6 +3,7 @@ package proto
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -294,6 +295,57 @@ func TestRegisteredRecipeWireShapeAndBounds(t *testing.T) {
 	past := HostRecipe{TrustAnswers: []RecipeAnswer{{Label: " " + strings.Repeat("é", MaxRecipeAnswerLabel+1) + " ", Input: "k"}}}
 	if past.Check() == nil {
 		t.Error("a padded label past the bound: checked")
+	}
+}
+
+// A recipe's question marked as answered in its terminal by the program's
+// own keys (inTerminal, a boolean) is named so on the wire, and only when
+// set; Check passes it on a startup question with no answers and refuses
+// the recipe that sets it on a question with answers, one asked at any
+// time or one whose answers are read off the screen. Registered is read as
+// a host reads it (encoding/json, fields it does not know ignored): an
+// older host's question, which has no such field, reads the same message
+// without an error and keeps the question with its prompt.
+func TestARecipeQuestionAnsweredInItsTerminal(t *testing.T) {
+	q := RecipeQuestion{Prompt: `New\s*MCP\s*servers?\s*found\s*in`, InTerminal: true}
+	b, err := json.Marshal(Registered{T: HostRegistered, Links: []string{}, Recipe: &HostRecipe{Questions: []RecipeQuestion{q}}})
+	if err != nil || !strings.Contains(string(b), `"questions":[{"prompt":"New\\s*MCP\\s*servers?\\s*found\\s*in","inTerminal":true}]`) {
+		t.Fatalf("registered %s: %v", b, err)
+	}
+	if b, _ := json.Marshal(RecipeQuestion{Prompt: "p"}); strings.Contains(string(b), "inTerminal") {
+		t.Fatalf("an unmarked question names the mark: %s", b)
+	}
+	var back Registered
+	if err := json.Unmarshal(b, &back); err != nil || back.Recipe == nil || len(back.Recipe.Questions) != 1 || !reflect.DeepEqual(back.Recipe.Questions[0], q) {
+		t.Fatalf("read back %+v: %v", back.Recipe, err)
+	}
+	if err := back.Recipe.Check(); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]RecipeQuestion{
+		"with answers":            {Prompt: "p", InTerminal: true, Answers: []RecipeAnswer{{Label: "Yes", Input: "\r"}}},
+		"asked at any time":       {Prompt: "p", InTerminal: true, Anytime: true},
+		"answers read off screen": {Prompt: "p", InTerminal: true, AnswersFromScreen: true},
+	} {
+		if err := (HostRecipe{Questions: []RecipeQuestion{bad}}).Check(); err == nil || !strings.Contains(err.Error(), "inTerminal") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// An older host's registered: the same message into a question that
+	// has no such field.
+	var older struct {
+		T      string `json:"t"`
+		Recipe *struct {
+			Questions []struct {
+				Prompt  string         `json:"prompt"`
+				Anytime bool           `json:"anytime,omitempty"`
+				Answers []RecipeAnswer `json:"answers,omitempty"`
+			} `json:"questions"`
+		} `json:"recipe"`
+	}
+	if err := json.Unmarshal(b, &older); err != nil || older.T != HostRegistered || older.Recipe == nil || len(older.Recipe.Questions) != 1 ||
+		older.Recipe.Questions[0].Prompt != q.Prompt || older.Recipe.Questions[0].Anytime || len(older.Recipe.Questions[0].Answers) != 0 {
+		t.Fatalf("an older host read %+v: %v", older.Recipe, err)
 	}
 }
 

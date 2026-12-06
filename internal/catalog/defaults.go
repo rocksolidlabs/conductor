@@ -202,6 +202,16 @@ func defaults() []Agent {
 				Prompt: `(?i)select\s*login\s*method:`,
 			}, {
 				Prompt: `(?i)opening\s*browser\s*to\s*sign\s*in`,
+			}, {
+				// In a folder with tool servers of its own (.mcp.json), once
+				// it is trusted, Claude Code asks whether to use them ("New
+				// MCP server found in ...", "servers" for several): a startup
+				// question the session asks with no choices. Conductor offers
+				// no answer for it (InTerminal): a person answers it in the
+				// terminal with the program's own keys, and a Brakeman turn
+				// that meets it waits as at any startup question.
+				Prompt:     `New\s*MCP\s*servers?\s*found\s*in`,
+				InTerminal: true,
 			}},
 		},
 		{

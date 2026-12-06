@@ -44,7 +44,10 @@ func hostRecipes(t *testing.T) []byte {
 // (#716), byte for byte: the form is left out of what a host is sent, and
 // its hosted session answers the form in its terminal, as it did then.
 // testdata/host-recipes.json was written by origin/main at 66aff7ee, with
-// this file copied into a checkout of it:
+// this file copied into a checkout of it, and written again with Claude
+// Code's question about a folder's tool servers added, marked inTerminal
+// (#1252), its only change; a host that does not know the mark ignores it
+// (proto's TestARecipeQuestionAnsweredInItsTerminal):
 //
 //	CONDUCTOR_HOST_RECIPES=$PWD/internal/api/testdata/host-recipes.json go test ./internal/api -run '^TestTheRecipeAHostIsSentIsMains$'
 func TestTheRecipeAHostIsSentIsMains(t *testing.T) {

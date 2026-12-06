@@ -597,6 +597,10 @@ type Local struct {
 	insideAdmit atomic.Pointer[func()]
 	// promptReads counts the readings ReadPrompt has taken (a test's).
 	promptReads atomic.Uint64
+	// inTerminalAsked is the attention id a startup question answered in
+	// its terminal was last asked with (StartupInTerminal), set by the
+	// change that asks it. Guarded by mu.
+	inTerminalAsked string
 	// endedTurn is the agent's name for the last turn whose end was
 	// recorded (a done whose report named its turn): a done naming it
 	// again is the same report, however much has happened since, and a
@@ -1744,7 +1748,13 @@ func (s *Local) fireTrust(text string) {
 			// is never asked.
 			return
 		}
-		s.setAttentionLooked(AttentionNeedsInput, words, SourceTrust, KindPrompt, CleanOptions(q.Answers), unlessWaiting|startupLook, anyTurn, s.trust.LookedAt(), "")
+		// A question answered in its terminal (StartupInTerminal) is
+		// noted so by the id it is asked with, under the lock that asks it.
+		var opts []attentionOpt
+		if q.InTerminal {
+			opts = append(opts, attentionOpt{inTerminal: true})
+		}
+		s.setAttentionLooked(AttentionNeedsInput, words, SourceTrust, KindPrompt, CleanOptions(q.Answers), unlessWaiting|startupLook, anyTurn, s.trust.LookedAt(), "", opts...)
 		if len(q.Answers) == 0 {
 			if hook := s.afterAsked.Load(); hook != nil {
 				(*hook)()
@@ -1956,6 +1966,10 @@ type StartupQuestion struct {
 	// highlight stands before one, the dialog's keys type into its field,
 	// and the question offers no choices.
 	Typed *regexp.Regexp
+	// InTerminal marks a startup question answered in its terminal by the
+	// program's own keys (the catalog's inTerminal): it offers no choices,
+	// and StartupInTerminal says it is the one shown.
+	InTerminal bool
 }
 
 // read returns what text, the screen the questions asked during the work
@@ -2657,6 +2671,12 @@ type attentionOpt struct {
 	// id is the question's id, given it as it was asked while a chat's
 	// permission request showed (asideLocked), "" for a new one.
 	id string
+	// inTerminal says the change asks a startup question answered in its
+	// terminal by the program's own keys (StartupQuestion.InTerminal):
+	// the id it is asked with is noted as such (inTerminalAsked) under
+	// the change's lock, so that no reader sees the question shown before
+	// it is known as one (StartupInTerminal).
+	inTerminal bool
 }
 
 func (s *Local) setAttentionLooked(state AttentionState, message, source, kind string, options []Option, rules attentionRules, turn, look uint64, plan string, opts ...attentionOpt) error {
@@ -2720,7 +2740,7 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		s.mu.Unlock()
 		return nil
 	}
-	if len(opts) > 0 && opt.asked == nil && opt.turn == "" && opt.id == "" && (opt.only == "" || s.info.Attention.ID != opt.only) {
+	if len(opts) > 0 && opt.asked == nil && opt.turn == "" && opt.id == "" && !opt.inTerminal && (opt.only == "" || s.info.Attention.ID != opt.only) {
 		// A change for one question (WithdrawQuestion) that is not the one
 		// shown: under this same lock, the agent's own kept aside and the
 		// question the hold of the turn holds over go if they are that one
@@ -3140,6 +3160,9 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		att.ID = NewID()
 		if opt.id != "" && state == AttentionNeedsInput {
 			att.ID = opt.id
+		}
+		if opt.inTerminal && state == AttentionNeedsInput {
+			s.inTerminalAsked = att.ID
 		}
 		if stillAnswered {
 			// A new instance of the question answered, asked again before
