@@ -21,9 +21,9 @@ export interface ChatFence {
   code: string
   lines: number
   /**
-   * What the block's Copy writes: its code where its lines stand in the words as written, a run of whole lines of the words byte for
-   * byte (a fence at the top level, its opening line at the line's start); null where they do not (a fence in a quote or a list item,
-   * an indented one), and the block offers no Copy.
+   * What the block's Copy writes: its code, as drawn, where its lines stand in the words as written but for white space at their start
+   * (a fence at the top level, in a list item, indented); null where they differ in anything else (a fence in a quote, its marks), and
+   * the block offers no Copy.
    */
   copy: string | null
 }
@@ -60,21 +60,26 @@ export function chatFences(src: string): ChatFence[] {
     const code = t.content.endsWith('\n') ? t.content.slice(0, -1) : t.content
     const lines = codeLines(code)
     words ??= src.split('\n')
-    out.push({ lang: CODE_LANG.test(word) ? word : '', code, lines, copy: asWritten(words, t.map, t.markup, code, lines) })
+    out.push({ lang: CODE_LANG.test(word) ? word : '', code, lines, copy: asWritten(words, t.map, code, lines) })
   }
   return out
 }
 
+/** A line without the spaces and tabs at its start. */
+const START = /^[ \t]+/
+
 /**
- * The run of whole lines of the words a fence's code stands as, byte for byte: the lines after its opening line, which begins the
- * line with the fence's own marker; null where the code is not those lines exactly.
+ * A fence's code where its lines stand in the words as written but for white space at their start: each line of the code, its own
+ * white space at its start removed, is the words' line after the fence's opening line, in order, with its white space at its start
+ * removed, a run of whole lines; null where any line differs in anything else.
  */
-function asWritten(words: readonly string[], map: [number, number] | null, marker: string, code: string, lines: number): string | null {
-  if (!map || !marker || !words[map[0]]?.startsWith(marker)) return null
+function asWritten(words: readonly string[], map: [number, number] | null, code: string, lines: number): string | null {
+  if (!map) return null
   const from = map[0] + 1
   if (from + lines > words.length) return null
-  // The code, once it is that run: the same bytes, and no second copy of them held.
-  return words.slice(from, from + lines).join('\n') === code ? code : null
+  const drawn = lines ? code.split('\n') : []
+  for (let i = 0; i < lines; i++) if (drawn[i]!.replace(START, '') !== words[from + i]!.replace(START, '')) return null
+  return code
 }
 
 /** A block's first line with any characters other than spaces, trimmed: what the Session panel's row names it by. */

@@ -1092,9 +1092,9 @@ not take stays in its terminal, the switch saying which.
   that opens to a small diff and from there the editor's diff tab, and a
   permission question. A fenced block is a framed box: its head says
   "<language> · <N> lines" (a language only when it is a language name) with
-  Copy where its lines stand in the reply as written (a fence at the top
-  level; a quote's, a list item's or an indented one has none), which writes
-  those lines exactly; its colours come after it is
+  Copy where its lines stand in the reply as written but for white space at
+  their start (a quote's block has none), which writes them as drawn; its
+  colours come after it is
   drawn, only within 400 lines and 64 KiB. Under the latest reply, once its
   turn has ended, Copy reply writes the turn's words and, where the box is
   shown, Ask again sends the turn's message again as written, offered only

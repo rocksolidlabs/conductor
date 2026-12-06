@@ -63,7 +63,7 @@ describe("the chat's code", () => {
     expect(nested.map((x) => [x.lang, x.code])).toEqual([['sh', 'ls'], ['bash', 'npm ci'], ['', 'quoted']])
   })
 
-  it('offersCopyWhereItsLinesStandInTheReplyAsWritten: a fence at the top level copies its run of whole lines; a quote\'s, a list item\'s and an indented one offer none', () => {
+  it('offersCopyWhereItsLinesStandInTheReplyAsWritten: but for white space at their start; a quote\'s block offers none', () => {
     // At the top level: Copy writes the run of the words' own lines the block stands as, byte for byte.
     const top = chatFences(FIB)
     for (const x of top) {
@@ -73,14 +73,17 @@ describe("the chat's code", () => {
     expect(chatFences('a\n\n~~~\n  kept indent\n\n~~~\n')[0]!.copy).toBe('  kept indent\n')
     // An unclosed fence, as a streaming reply has it, copies the lines it has so far.
     expect(chatFences('```sh\nls\nwc -l').map((x) => x.copy)).toEqual(['ls\nwc -l'])
-    // A quote's, a list item's, an indented fence's lines are not the words' as written: the block draws, and offers no Copy.
+    // In a numbered step, a nested list, with tabs, indented: Copy writes the lines as drawn, without the step's indentation.
+    expect(chatFences('1. Run:\n\n   ```bash\n   npm ci\n   npm test\n   ```\n')[0]!.copy).toBe('npm ci\nnpm test')
+    expect(chatFences('- a\n  - b\n\n    ```\n    npm ci\n      deep\n    ```\n')[0]!.copy).toBe('npm ci\n  deep')
+    expect(chatFences('1. Run:\n\n\t```sh\n\tls -la\n\t\techo in\n\t```\n')[0]!.copy).toBe('ls -la\n\techo in')
+    expect(chatFences('- ```\n  a\n  ```\n')[0]!.copy).toBe('a')
+    expect(chatFences('  ```\n  two in\n  ```\n')[0]!.copy).toBe('two in')
+    // A quote's lines differ from the words' by its marks: the block draws, and offers no Copy.
     const quoted = chatFences('> ```text\n> Shelf label amber 4417\n> Shelf label birch 9921\n> ```')
     expect(quoted.map((x) => [x.code, x.copy])).toEqual([['Shelf label amber 4417\nShelf label birch 9921', null]])
-    expect(chatFences('1. Run:\n\n   ```bash\n   npm ci\n   npm test\n   ```\n')[0]!.copy).toBeNull()
-    expect(chatFences('- ```\n  a\n  ```\n')[0]!.copy).toBeNull()
-    expect(chatFences('  ```\n  two in\n  ```\n')[0]!.copy).toBeNull()
-    expect(chatFences('  ```\nnone in\n  ```\n')[0]!.copy).toBeNull()
-    // A block whose lines differ from the words' in any byte offers none either.
+    expect(chatFences('1. Step:\n\n   > ```\n   > in a quote\n   > ```\n')[0]!.copy).toBeNull()
+    // A line that differs in any byte but white space at its start offers none either.
     expect(chatFences('```\r\nx\r\n```')[0]!.copy).toBeNull()
   })
 

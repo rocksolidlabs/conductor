@@ -349,8 +349,8 @@ unshaded row a turn with its monogram's square and its name. Prose is at
 most 76 characters wide; a code block, a diff and a card take the row's
 width. A fenced block is a framed box whose head says `<language> · <N>
 lines` in the code font, with Copy at its right where its lines stand
-in the reply as written (a fence at the top level; a quote's or a list
-item's has none); its code scrolls sideways inside the box. The box to write in is one framed box with Send
+in the reply as written but for white space at their start (a quote's
+block has none); its code scrolls sideways inside the box. The box to write in is one framed box with Send
 at its right foot, and under it one line of keys, each a chip (`UKbd`):
 `@` a file and `/` a command where the box offers them, `Enter` sends ·
 `Shift Enter` new line except on a phone. A tile keeps its small form.
