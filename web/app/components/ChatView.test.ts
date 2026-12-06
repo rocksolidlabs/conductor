@@ -199,4 +199,19 @@ describe('the chat', () => {
     expect(view).not.toContain("p.by === 'person'")
     expect(template(view).match(/byName/g) ?? []).toHaveLength(0)
   })
+
+  it("actsOnTheLatestReplyAlone: Copy reply and Ask again under the latest ended turn's reply; Ask again sends as written, on a person's press", () => {
+    const t = template(view)
+    expect(t).toContain('<div v-if="actionTurn?.key === b.key && (replyText(b) || (controls && askAgainText(b)))" class="-ml-2 flex gap-1" data-chat-reply-actions>')
+    expect(t).toContain('data-chat-copy-reply @click="copyText(replyText(b))"')
+    // Ask again only where the box is, disabled while its message is on its way.
+    expect(t).toMatch(/<UButton v-if="controls && askAgainText\(b\)" label="Ask again"[^>]*:disabled="askingAgain"/)
+    expect(view).toContain('const actionTurn = computed(() => replyTurn(blocks.value))')
+    // A trusted press alone, and the message goes through the box's own send with no word that it is the person's typing: as written.
+    expect(view).toContain("if (!e.isTrusted || askingAgain.value || !controls.value || !text) return")
+    expect(view).toContain('await send(text)\n')
+    // A tile draws neither.
+    const tileSection = t.slice(t.indexOf('<section v-else-if="tile"'), t.indexOf('<section v-else class="flex flex-col"'))
+    expect(tileSection).not.toContain('data-chat-reply-actions')
+  })
 })

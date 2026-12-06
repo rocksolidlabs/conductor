@@ -135,10 +135,16 @@ describe("a reply's actions", () => {
     expect(replyTurn([])).toBeNull()
   })
 
-  it("asksAgainWithTheMessageAsWritten: the turn's last message that is no answer, never one the agent expanded, none without text", () => {
+  it("asksAgainWithTheMessageAsWritten: the turn's last message that is no answer and of which nothing was expanded, none without text", () => {
     expect(askAgainText(turn({ prompts: [prompt(1), prompt(2, { text: 'say it\nagain' })] }))).toBe('say it\nagain')
     expect(askAgainText(turn({ prompts: [prompt(1), prompt(2, { answers: 'q1', text: undefined })] }))).toBe('message 1')
+    // Sent to be expanded with nothing to expand: plain words, an address, a slash inside the line.
+    expect(askAgainText(turn({ prompts: [prompt(1, { expanded: true, text: 'plain words, mail a@b.example, and/or this' })] }))).toBe('plain words, mail a@b.example, and/or this')
+    // A command or a file in it: none.
     expect(askAgainText(turn({ prompts: [prompt(1, { expanded: true, text: '/fix-issue 12' })] }))).toBe('')
+    expect(askAgainText(turn({ prompts: [prompt(1, { expanded: true, text: 'look at @notes.txt please' })] }))).toBe('')
+    expect(askAgainText(turn({ prompts: [prompt(1, { expanded: true, text: '  /compact' })] }))).toBe('')
+    expect(askAgainText(turn({ prompts: [prompt(1, { expanded: true, text: '/ not a command' })] }))).toBe('')
     expect(askAgainText(turn({ prompts: [prompt(1, { text: '' })] }))).toBe('')
     expect(askAgainText(turn({ prompts: [] }))).toBe('')
   })

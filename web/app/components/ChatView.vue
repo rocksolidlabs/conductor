@@ -10,6 +10,7 @@ import { holdCardCopy } from '~/utils/cardCopy'
 import { fromFolder } from '~/utils/chatBoxMenu'
 import { avatarTone } from '~/utils/avatar'
 import { initials } from '~/utils/sessions'
+import { askAgainText, replyText, replyTurn } from '~/utils/chatCode'
 
 /**
  * A session run as a chat (docs/plans/chat-or-terminal.md, design 11), where its terminal is drawn otherwise: quiet by design. What
@@ -175,6 +176,26 @@ async function stop() {
   }
 }
 const answer = (a: Omit<PermissionAnswer, 't' | 'reqId'>) => going(() => conn.permissionAnswer(a))
+
+/**
+ * Under the reply of the latest turn, once it has ended (replyTurn): Copy reply, which writes the turn's words, and, where the box is
+ * shown, Ask again, which sends the turn's message again as written (askAgainText: never as a line for the agent to expand, since the
+ * page did not see the person type it), on a person's own press alone, disabled while it is on its way; a refusal is said where the
+ * box says its refusals.
+ */
+const actionTurn = computed(() => replyTurn(blocks.value))
+const copyText = useCopy()
+const askingAgain = ref(false)
+async function askAgain(t: ChatTurn, e: MouseEvent) {
+  const text = askAgainText(t)
+  if (!e.isTrusted || askingAgain.value || !controls.value || !text) return
+  askingAgain.value = true
+  try {
+    await send(text)
+  } finally {
+    askingAgain.value = false
+  }
+}
 
 /**
  * The box's files for `@` (UX3 R6), read over this connection where it may read files: the files the agent touched, inside the
@@ -363,7 +384,7 @@ watch(
                 <span v-if="promptLine(p)" class="text-[11px] text-muted" data-chat-prompt-line>{{ promptLine(p) }}</span>
               </div>
             </article>
-            <article v-if="stepsLine(b) || b.items.length || b.outcome === 'interrupted'" class="flex gap-3 px-2.5 py-3" data-chat-reply>
+            <article v-if="stepsLine(b) || b.items.length || b.outcome === 'interrupted' || actionTurn?.key === b.key" class="flex gap-3 px-2.5 py-3" data-chat-reply>
               <SessionAvatar :agent-id="agentId || ''" aria-hidden="true" data-chat-reply-picture />
               <div class="flex min-w-0 flex-1 flex-col gap-3">
                 <span class="-mb-2 text-xs font-semibold text-muted" data-chat-reply-name>{{ agentName || 'The agent' }}</span>
@@ -384,6 +405,10 @@ watch(
                   <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" />
                 </template>
                 <p v-if="b.outcome === 'interrupted'" class="text-xs text-muted" data-chat-turn-stopped>The turn was stopped.</p>
+                <div v-if="actionTurn?.key === b.key && (replyText(b) || (controls && askAgainText(b)))" class="-ml-2 flex gap-1" data-chat-reply-actions>
+                  <UButton v-if="replyText(b)" label="Copy reply" icon="i-lucide-copy" size="xs" color="neutral" variant="ghost" class="text-muted" data-chat-copy-reply @click="copyText(replyText(b))" />
+                  <UButton v-if="controls && askAgainText(b)" label="Ask again" icon="i-lucide-rotate-ccw" size="xs" color="neutral" variant="ghost" class="text-muted" :disabled="askingAgain" data-chat-ask-again @click="(e: MouseEvent) => askAgain(b, e)" />
+                </div>
               </div>
             </article>
           </section>

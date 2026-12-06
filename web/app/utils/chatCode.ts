@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it'
-import { chatBlocks, promptSigner, CONDUCTOR_SIGNATURE, type ChatBlock, type ChatTurn } from './transcript'
+import { chatBlocks, promptParts, promptSigner, CONDUCTOR_SIGNATURE, type ChatBlock, type ChatTurn } from './transcript'
 import type { TranscriptEntry } from './protocol'
 
 // What a chat draws of the code in the agent's words and of a turn's reply (docs/plans/chat-or-terminal.md, design 11): each fenced
@@ -78,12 +78,14 @@ export function replyTurn(blocks: readonly ChatBlock[]): ChatTurn | null {
 }
 
 /**
- * The message Ask again sends, as written: the turn's last message that is not an answer to a question, when it has text and was
- * not one the agent expanded (the page did not see the person type it); none otherwise.
+ * The message Ask again sends, as written (the page did not see the person type it): the turn's last message that is not an answer
+ * to a question, when it has text and nothing of it was expanded: sent as written, or sent for the agent to expand with every part
+ * plain text (promptParts: no command, no file) and no leading `/`. None otherwise.
  */
 export function askAgainText(t: Pick<ChatTurn, 'prompts'>): string {
   const p = [...t.prompts].reverse().find((e) => !e.answers)
-  if (!p || p.expanded || !p.text) return ''
+  if (!p || !p.text) return ''
+  if (p.expanded && (p.text.trimStart().startsWith('/') || promptParts(p).some((part) => part.kind !== 'text'))) return ''
   return p.text
 }
 
