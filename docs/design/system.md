@@ -341,8 +341,10 @@ Checks: `aligned` and `uncut` (`web/e2e/layout.ts`) in
 
 Described, not decided.
 
-A session's Chat view draws its conversation as rows across its column,
-left-aligned, never as bubbles: a person's message is a lightly shaded
+A session's Chat view draws its conversation as rows, as wide as the
+person's Chat width (Settings → The app: Left, the default, stops the rows
+and the foot at 72rem at the column's left; Centred puts that width in
+the middle; Full width fills the column), never as bubbles: a person's message is a lightly shaded
 row with their picture (their initials in their tone, as the side panel
 draws a person) and their name above the text; the agent's reply is one
 unshaded row a turn with its monogram's square and its name; below `sm`
@@ -361,7 +363,8 @@ to a line under the field only while Stop turn shows), ringed in the focus colou
 
 Checks: `web/e2e/chat-rows.spec.ts` (the rows at the column's left, a
 block's head and its Copy read back exactly, the keys' line);
-`web/e2e/chat-box.spec.ts` (one row, 12 px under
+`web/e2e/chat-width.spec.ts` (each Chat width measured at 2000 x 810, the
+three alike at 1440); `web/e2e/chat-box.spec.ts` (one row, 12 px under
 the last reply, a phone's Send beside the field at rest);
 `web/e2e/chat-layout.spec.ts` (nothing sideways, the keys whole, at 1440,
 1280 and 390, both themes).

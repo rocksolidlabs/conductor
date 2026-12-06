@@ -826,6 +826,14 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   run, Restart server asks first, in the row: "Restart the server? 1 running
   agent stops.", Keep it running or Restart server; the palette's Restart
   server asks the same, only then. With none running it restarts at once.
+- **How wide a chat runs is yours: Chat width** (#1251). Settings → The app
+  (in the desktop app and in a browser) has a select, Chat width: Left, the
+  default, stops a chat's conversation and its box at 72rem at the column's
+  left; Centred puts the same width in the middle; Full width lets them fill
+  the column. It applies at once to every chat (a session's, a link's, the
+  Yard's focused chat, a run's; never a tile), is kept in this browser as the
+  theme is (`conductor.chatWidth`), and is not saved by the page's Save. Below
+  72rem (a laptop with the side panel open, a phone) the three look the same.
 - **Accounts and GitHub in Settings, in fewer words** (UX3 R58, #1167).
   Accounts: "The logins your agents use. Each change saves at once."; a
   login is a login everywhere on the page; beside the grey Add account
@@ -1083,8 +1091,8 @@ not take stays in its terminal, the switch saying which.
   last launched, as the server keeps it; the first time it is Terminal. A
   launch as Chat the server refuses says its sentence and `Set Run as to
   Terminal to launch it.`
-- **The chat.** Where the terminal was, filling its column, as rows (#1251),
-  ending 12 px under its last reply:
+- **The chat.** Where the terminal was, as rows (#1251), as wide as Settings
+  → The app's Chat width says (below), and ending 12 px under its last reply:
   each message a lightly shaded row at the left with its sender's picture
   (their initials in their tone; a person icon where no name is signed) and
   their name or Conductor's badge above the text; each turn's reply one row
