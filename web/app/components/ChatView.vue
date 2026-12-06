@@ -358,16 +358,18 @@ watch(
                one row of the agent's: its steps folded into one line until opened ("Working." while the turn runs), then what it wrote,
                changed and asked, in the order its stream gave them. -->
           <section v-else class="flex flex-col" data-chat-turn :data-turn="b.turn" :data-turn-outcome="b.outcome || undefined">
-            <article v-for="p in b.prompts" :key="`e${p.seq}`" class="flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-prompt :data-prompt-state="p.state">
+            <!-- Below sm the picture shares the name's line and the body starts at the row's left, so the text has the column's width. -->
+            <article v-for="p in b.prompts" :key="`e${p.seq}`" class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-prompt :data-prompt-state="p.state">
               <!-- The sender's picture: their initials in their tone, as the side panel draws them; a person icon where no name is signed. -->
-              <span v-if="promptSigner(p)?.name" class="grid size-6 flex-none place-items-center rounded-full text-[10px] font-semibold select-none" :class="avatarTone(promptSigner(p)!.name!)" aria-hidden="true" data-chat-prompt-picture>{{ initials(promptSigner(p)!.name!) }}</span>
-              <span v-else class="grid size-6 flex-none place-items-center rounded-full bg-accented text-muted" aria-hidden="true" data-chat-prompt-picture><UIcon name="i-lucide-user" class="size-3.5" /></span>
-              <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span v-if="promptSigner(p)?.name" class="grid size-6 flex-none place-items-center rounded-full text-[10px] font-semibold select-none max-sm:absolute max-sm:top-3 max-sm:left-2.5" :class="avatarTone(promptSigner(p)!.name!)" aria-hidden="true" data-chat-prompt-picture>{{ initials(promptSigner(p)!.name!) }}</span>
+              <span v-else class="grid size-6 flex-none place-items-center rounded-full bg-accented text-muted max-sm:absolute max-sm:top-3 max-sm:left-2.5" aria-hidden="true" data-chat-prompt-picture><UIcon name="i-lucide-user" class="size-3.5" /></span>
+              <div class="flex min-w-0 flex-1 flex-col gap-0.5" data-chat-prompt-body>
                 <!-- Who wrote it (UX3 R7): a person's own line by their name, Conductor's as Conductor's, drawn as text. -->
-                <span v-if="promptSigner(p)" class="flex items-center gap-1 text-xs font-semibold text-muted" data-chat-prompt-by>
+                <span v-if="promptSigner(p)" class="flex items-center gap-1 text-xs font-semibold text-muted max-sm:min-h-6 max-sm:pl-8" data-chat-prompt-by>
                   <bdi v-if="promptSigner(p)!.name" class="min-w-0 truncate" data-chat-prompt-name>{{ promptSigner(p)!.name }}</bdi>
                   <UBadge v-if="promptSigner(p)!.label" :label="promptSigner(p)!.label" size="xs" color="neutral" variant="subtle" data-chat-prompt-label />
                 </span>
+                <span v-else class="min-h-6 sm:hidden" aria-hidden="true" />
                 <!-- A message's text; an answer to a question: its text is never kept (#364); its sender's own browser shows what it sent, anyone
                      else the words that say a question was answered. -->
                 <p v-if="promptText(p)" class="max-w-[76ch] text-sm whitespace-pre-wrap break-words text-highlighted" :data-chat-prompt-expanded="p.expanded || undefined" data-chat-prompt-text><ChatPrompt :entry="p" /></p>
@@ -383,10 +385,10 @@ watch(
                 <span v-if="promptLine(p)" class="text-[11px] text-muted" data-chat-prompt-line>{{ promptLine(p) }}</span>
               </div>
             </article>
-            <article v-if="stepsLine(b) || b.items.length || b.outcome === 'interrupted' || actionTurn?.key === b.key" class="flex gap-3 px-2.5 py-3" data-chat-reply>
-              <SessionAvatar :agent-id="agentId || ''" aria-hidden="true" data-chat-reply-picture />
-              <div class="flex min-w-0 flex-1 flex-col gap-3">
-                <span class="-mb-2 text-xs font-semibold text-muted" data-chat-reply-name>{{ agentName || 'The agent' }}</span>
+            <article v-if="stepsLine(b) || b.items.length || b.outcome === 'interrupted' || actionTurn?.key === b.key" class="relative flex gap-3 px-2.5 py-3" data-chat-reply>
+              <SessionAvatar :agent-id="agentId || ''" class="max-sm:absolute max-sm:top-3 max-sm:left-2.5" aria-hidden="true" data-chat-reply-picture />
+              <div class="flex min-w-0 flex-1 flex-col gap-3" data-chat-reply-body>
+                <span class="-mb-2 text-xs font-semibold text-muted max-sm:flex max-sm:min-h-6 max-sm:items-center max-sm:pl-8" data-chat-reply-name>{{ agentName || 'The agent' }}</span>
                 <div v-if="stepsLine(b)" class="-ml-2 flex flex-col" data-chat-steps>
                   <button type="button" class="flex w-fit items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted hover:bg-elevated hover:text-default" :aria-expanded="opened.has(b.key)" :disabled="!b.steps.length" data-chat-steps-line @click="toggleSteps(b)">
                     <UIcon v-if="b.steps.length" :name="opened.has(b.key) ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" class="size-3.5" aria-hidden="true" />

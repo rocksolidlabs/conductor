@@ -345,7 +345,9 @@ A session's Chat view draws its conversation as rows across its column,
 left-aligned, never as bubbles: a person's message is a lightly shaded
 row with their picture (their initials in their tone, as the side panel
 draws a person) and their name above the text; the agent's reply is one
-unshaded row a turn with its monogram's square and its name. Prose is at
+unshaded row a turn with its monogram's square and its name; below `sm`
+the picture sits on the name's line and the text starts at the row's
+left. Prose is at
 most 76 characters wide; a code block, a diff and a card take the row's
 width. A fenced block is a framed box whose head says `<language> · <N>
 lines` in the code font, with Copy at its right where its lines stand

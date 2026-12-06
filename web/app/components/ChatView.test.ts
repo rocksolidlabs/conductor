@@ -200,6 +200,19 @@ describe('the chat', () => {
     expect(template(view).match(/byName/g) ?? []).toHaveLength(0)
   })
 
+  it('givesAPhonesBodyTheRowsWidth: below sm a row\'s picture sits on its name\'s line and the body starts at the row\'s left', () => {
+    const t = template(view)
+    // Both rows place their picture over the name's line, which leaves it room, so the body takes the row's whole width.
+    expect(t.match(/max-sm:absolute max-sm:top-3 max-sm:left-2\.5/g) ?? []).toHaveLength(3)
+    expect(t).toContain('class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-prompt')
+    expect(t).toContain('class="relative flex gap-3 px-2.5 py-3" data-chat-reply>')
+    expect(t).toContain('data-chat-prompt-by>')
+    expect(t).toMatch(/max-sm:min-h-6 max-sm:pl-8" data-chat-prompt-by>/)
+    expect(t).toMatch(/max-sm:min-h-6 max-sm:items-center max-sm:pl-8" data-chat-reply-name>/)
+    // A message no name signs keeps the picture's line all the same.
+    expect(t).toContain('<span v-else class="min-h-6 sm:hidden" aria-hidden="true" />')
+  })
+
   it("actsOnTheLatestReplyAlone: Copy reply and Ask again under the latest ended turn's reply; Ask again sends as written, on a person's press", () => {
     const t = template(view)
     expect(t).toContain('<div v-if="actionTurn?.key === b.key && (replyText(b) || (controls && askAgainText(b)))" class="-ml-2 flex gap-1" data-chat-reply-actions>')
