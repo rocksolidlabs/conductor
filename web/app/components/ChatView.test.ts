@@ -209,6 +209,10 @@ describe('the chat', () => {
     expect(t).toContain('data-chat-prompt-by>')
     expect(t).toMatch(/max-sm:min-h-6 max-sm:pl-8" data-chat-prompt-by>/)
     expect(t).toMatch(/max-sm:min-h-6 max-sm:items-center max-sm:pl-8" data-chat-reply-name>/)
+    // The column's sides are 12 px below sm, the conversation's and the foot's alike.
+    expect(t).toContain("'overflow-y-auto px-5 pt-3 pb-6 max-sm:px-3'")
+    expect(t).toContain('class="px-5 pt-2.5 max-sm:px-3" data-chat-permission-away')
+    expect(t).toContain('class="px-5 max-sm:px-3 [&_[data-quick-reply]]:mt-2.5" data-chat-ask')
     // A message no name signs keeps the picture's line all the same.
     expect(t).toContain('<span v-else class="min-h-6 sm:hidden" aria-hidden="true" />')
   })

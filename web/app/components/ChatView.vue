@@ -314,7 +314,7 @@ watch(
     :data-turn-running="running || undefined"
     :inert="tile || undefined"
   >
-    <div ref="scroller" class="min-h-0 flex-1 overflow-x-hidden" @scroll.passive="measureAway" :class="tile ? 'overflow-y-hidden px-2.5 py-2 text-xs' : 'overflow-y-auto px-5 pt-3 pb-6'" data-chat-scroll>
+    <div ref="scroller" class="min-h-0 flex-1 overflow-x-hidden" @scroll.passive="measureAway" :class="tile ? 'overflow-y-hidden px-2.5 py-2 text-xs' : 'overflow-y-auto px-5 pt-3 pb-6 max-sm:px-3'" data-chat-scroll>
       <div class="flex flex-col" :class="tile && 'gap-2'">
         <template v-for="b in blocks" :key="b.key">
           <p v-if="b.kind === 'notice' && tile" class="text-center text-xs text-muted" data-chat-notice :data-notice-code="b.entry.code">{{ b.entry.words }}</p>
@@ -419,14 +419,14 @@ watch(
     <!-- The chat's foot, in the conversation's column: the card for the agent's question (the page's `ask`) just above the box, so
          that what it asks and where to answer sit together. The card draws nothing while nothing is asked. -->
     <div v-if="$slots.ask || controls" class="w-full border-t border-default" data-chat-foot>
-      <div v-if="askAway && openAsk" class="px-5 pt-2.5" data-chat-permission-away>
+      <div v-if="askAway && openAsk" class="px-5 pt-2.5 max-sm:px-3" data-chat-permission-away>
         <div class="flex items-center gap-3 rounded-lg border border-warning bg-warning/10 px-3.5 py-2">
           <span class="size-2 flex-none rounded-full bg-warning" aria-hidden="true" />
           <p class="min-w-0 flex-1 break-words text-sm text-default"><span class="font-semibold">{{ agentName || 'The agent' }} asks:</span> {{ plainWords(openAsk.plain) }}</p>
           <UButton label="Show it" size="sm" color="neutral" variant="outline" class="flex-none" data-chat-permission-show @click="showQuestion" />
         </div>
       </div>
-      <div v-if="$slots.ask" class="px-5 [&_[data-quick-reply]]:mt-2.5" data-chat-ask><slot name="ask" /></div>
+      <div v-if="$slots.ask" class="px-5 max-sm:px-3 [&_[data-quick-reply]]:mt-2.5" data-chat-ask><slot name="ask" /></div>
       <ChatComposer
         v-if="controls"
         ref="composer"
