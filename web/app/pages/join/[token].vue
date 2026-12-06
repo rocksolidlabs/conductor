@@ -601,6 +601,8 @@ function requestFile(path: string, stat?: boolean, extra?: FileGetExtra) {
           ref="terminal"
           :create-transport="createTransport"
           :read-only="info.role !== 'control'"
+          :agent-id="current.agentId"
+          :agent-name="agentLabel"
           @welcome="onWelcome"
           @activity="onActivity"
           @nvim="editor.onNvim"

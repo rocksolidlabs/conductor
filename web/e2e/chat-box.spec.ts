@@ -80,7 +80,7 @@ test('the cursor is in the box as Chat opens, and a line typed for one agent wai
   }
 })
 
-test('Stop turn, with its word, sits left of Send while a turn is held, at each size, and goes at the turn\'s end', async ({ browser }) => {
+test('Stop turn, with its word, sits left of Send while a turn is held, at each size (under the field on a phone), and goes at the turn\'s end', async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started, width: 2000, height: 810 })
   try {
     const { conv } = await aChat(page, 'e2e box stop')
@@ -101,8 +101,10 @@ test('Stop turn, with its word, sits left of Send while a turn is held, at each 
       await uncut(send)
       const [st, se, field] = await Promise.all([stop.boundingBox(), send.boundingBox(), chat.locator('[data-chat-box] textarea').boundingBox()])
       expect(st!.x + st!.width, `${size.width}: Stop turn left of Send`).toBeLessThanOrEqual(se!.x + BOX_SLACK)
-      expect(field!.x + field!.width, `${size.width}: the field first`).toBeLessThanOrEqual(st!.x + BOX_SLACK)
-      // One row: the three share a line.
+      if (size.width >= 640) expect(field!.x + field!.width, `${size.width}: the field first`).toBeLessThanOrEqual(st!.x + BOX_SLACK)
+      // A phone's field keeps the frame's width, the two buttons on a line under it.
+      else expect(field!.y + field!.height, `${size.width}: the field above`).toBeLessThanOrEqual(st!.y + BOX_SLACK)
+      // The buttons share a line.
       expect(Math.abs(st!.y + st!.height - (se!.y + se!.height)), `${size.width}: one row`).toBeLessThanOrEqual(1)
     }
     budget(LONG_MS + STEP_MS)

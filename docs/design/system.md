@@ -337,6 +337,33 @@ Checks: `aligned` and `uncut` (`web/e2e/layout.ts`) in
 `web/e2e/sidebar.spec.ts`, `web/e2e/run-tasks.spec.ts` and
 `web/e2e/dispatch-toolbar.spec.ts`.
 
+### A conversation's row
+
+Described, not decided.
+
+A session's Chat view draws its conversation as rows across its column,
+left-aligned, never as bubbles: a person's message is a lightly shaded
+row with their picture (their initials in their tone, as the side panel
+draws a person) and their name above the text; the agent's reply is one
+unshaded row a turn with its monogram's square and its name; below `sm`
+the picture sits on the name's line and the text starts at the row's
+left. Prose is at
+most 76 characters wide; a code block, a diff and a card take the row's
+width. A fenced block is a framed box whose head says `<language> · <N>
+lines` in the code font, with Copy at its right where its lines stand
+in the reply as written but for white space at their start (a quote's
+block has none); its code scrolls sideways inside the box, and its head
+stays at the pane's top while the block's code is in view. The box to write in is one framed box with Send
+at its right foot (below `sm` its buttons wrap to a line under the
+field), ringed in the focus colour while it has the keyboard; under it one line of keys, each a chip (`UKbd`):
+`@` a file and `/` a command where the box offers them, `Enter` sends ·
+`Shift Enter` new line except on a phone. A tile keeps its small form.
+
+Checks: `web/e2e/chat-rows.spec.ts` (the rows at the column's left, a
+block's head and its Copy read back exactly, the keys' line);
+`web/e2e/chat-layout.spec.ts` (nothing sideways, the keys whole, at 1440,
+1280 and 390, both themes).
+
 ### Cutting text
 
 Decided 2026-11-15 by the maintainers, #653.

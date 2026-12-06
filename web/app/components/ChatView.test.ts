@@ -80,8 +80,11 @@ describe('the chat', () => {
   })
 
   it("rendersEachBlockOnce: an agent's block of words is rendered again only when its own text changes, not at every change of the chat", () => {
-    // Its own component, whose rendering is computed from its text alone.
-    expect(words).toMatch(/defineProps<\{ text: string \}>\(\)/)
+    // Its own component, whose rendering is computed from its text alone (`framed` and `seq` say how its code blocks are framed).
+    expect(words).toContain('defineProps<{ text: string; framed?: boolean; seq?: number }>()')
+    expect(words).toContain("const html = computed(() => renderMarkdown(props.text, { dir: '', relativeLinks: false, agentWords: true }).html)")
+    // Its frames are made again only where Vue set the HTML again: when the text changed.
+    expect(words).toContain("watch(html, enhance, { flush: 'post' })")
     expect(view).not.toContain('renderMarkdown(')
   })
 
@@ -116,7 +119,9 @@ describe('the chat', () => {
     expect(scroll).toBeGreaterThan(-1)
     expect(ask).toBeGreaterThan(scroll)
     expect(box).toBeGreaterThan(ask)
-    expect(t).toMatch(/<div v-if="\$slots\.ask \|\| controls" class="mx-auto w-full max-w-3xl[^"]*" data-chat-foot>/)
+    // The conversation fills its column, the box with it: nothing is centred in a narrower one.
+    expect(t).toMatch(/<div v-if="\$slots\.ask \|\| controls" class="w-full[^"]*" data-chat-foot>/)
+    expect(t).not.toContain('max-w-3xl')
     // The terminal hands the page's card to its chat, and the session page fills it in Chat alone.
     const terminal = readFileSync(new URL('./TerminalView.vue', import.meta.url), 'utf8')
     expect(terminal).toContain('<template v-if="$slots.ask" #ask><slot name="ask" /></template>')
@@ -185,9 +190,87 @@ describe('the chat', () => {
     // A name is text inside a direction isolate of its own; Conductor's word is the app's badge, which no name is drawn as.
     expect(view).toContain('<bdi v-if="promptSigner(p)!.name" data-chat-prompt-name>{{ promptSigner(p)!.name }}</bdi>')
     expect(view).toContain('<UBadge v-if="promptSigner(p)!.label" :label="promptSigner(p)!.label" size="xs" color="neutral" variant="subtle" data-chat-prompt-label />')
-    expect(template(view).match(/promptSigner\(p\)!\.name/g) ?? []).toHaveLength(2)
+    expect(view).toContain('<bdi v-if="promptSigner(p)!.name" class="min-w-0 truncate" data-chat-prompt-name>{{ promptSigner(p)!.name }}</bdi>')
+    // The tile's line (its test and its text), the row's (the same two) and the row's picture (the name's tone and initials).
+    expect(template(view).match(/promptSigner\(p\)!\.name/g) ?? []).toHaveLength(6)
+    expect(view).toContain(':class="avatarTone(promptSigner(p)!.name!)"')
+    expect(view).toContain('{{ initials(promptSigner(p)!.name!) }}')
     // The old rule signed a person's line alone; nothing else draws a sender's name.
     expect(view).not.toContain("p.by === 'person'")
     expect(template(view).match(/byName/g) ?? []).toHaveLength(0)
+  })
+
+  it('givesAPhonesBodyTheRowsWidth: below sm a row\'s picture sits on its name\'s line and the body starts at the row\'s left', () => {
+    const t = template(view)
+    // Both rows place their picture over the name's line, which leaves it room, so the body takes the row's whole width.
+    expect(t.match(/max-sm:absolute max-sm:top-3 max-sm:left-2\.5/g) ?? []).toHaveLength(3)
+    expect(t).toContain('class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-prompt')
+    expect(t).toContain('class="relative flex gap-3 px-2.5 py-3" data-chat-reply>')
+    expect(t).toContain('data-chat-prompt-by>')
+    expect(t).toMatch(/max-sm:min-h-6 max-sm:pl-8" data-chat-prompt-by>/)
+    expect(t).toMatch(/max-sm:min-h-6 max-sm:items-center max-sm:pl-8" data-chat-reply-name>/)
+    // The column's sides are 12 px below sm, the conversation's and the foot's alike.
+    expect(t).toContain("'overflow-y-auto px-5 pt-3 pb-6 max-sm:px-3'")
+    expect(t).toContain('class="px-5 pt-2.5 max-sm:px-3" data-chat-permission-away')
+    expect(t).toContain('class="px-5 max-sm:px-3 [&_[data-quick-reply]]:mt-2.5" data-chat-ask')
+    // A message no name signs keeps the picture's line all the same.
+    expect(t).toContain('<span v-else class="min-h-6 sm:hidden" aria-hidden="true" />')
+  })
+
+  it('givesAFingerTheAppsMeasure: Copy reply, Ask again and Open the terminal at least 44 px high under a coarse pointer; so is a block\'s Copy', () => {
+    const t = template(view)
+    for (const mark of ['data-chat-copy-reply', 'data-chat-ask-again', 'data-chat-open-terminal']) expect(t).toMatch(new RegExp(`pointer-coarse:min-h-11"[^>]*${mark}`))
+    expect(words).toMatch(/@media \(pointer: coarse\) \{\s*\.chat-words\.rows :deep\(\.chat-code-copy\) \{\s*min-height: 44px;/)
+  })
+
+  it('namesTheAgentWhereverItsPictureIs: every page that hands the chat an agent\'s id hands it the agent\'s name too', () => {
+    const pages = ['../components/SessionView.vue', '../pages/join/[token].vue', '../pages/yard.vue', '../pages/roundhouse.vue']
+    for (const page of pages) {
+      const src = readFileSync(new URL(page, import.meta.url), 'utf8')
+      const views = src.match(/<TerminalView\b[^>]*?\/?>/g) ?? []
+      const withId = views.filter((v) => v.includes(':agent-id='))
+      expect(withId.length, page).toBeGreaterThan(0)
+      for (const v of withId) expect(v, page).toContain(':agent-name=')
+    }
+  })
+
+  it("keepsItsCodesColoursForItself: each chat provides its own CodeColours, which go with it", () => {
+    expect(view).toContain('provide(CODE_COLOURS, new CodeColours())')
+  })
+
+  it("actsOnTheLatestReplyAlone: Copy reply and Ask again under the latest ended turn's reply; Ask again sends as written, on a person's press", () => {
+    const t = template(view)
+    expect(t).toContain('<div v-if="actionTurn?.key === b.key && (replyText(b) || (controls && askAgainText(b)))" class="-ml-2 flex gap-1" data-chat-reply-actions>')
+    expect(t).toContain('data-chat-copy-reply @click="copyText(replyText(b))"')
+    // Ask again only where the box is, disabled while its message is on its way.
+    expect(t).toMatch(/<UButton v-if="controls && askAgainText\(b\)" label="Ask again"[^>]*:disabled="askingAgain"/)
+    expect(view).toContain('const actionTurn = computed(() => replyTurn(blocks.value))')
+    // A trusted press alone, and the message goes through the box's own send with no word that it is the person's typing: as written.
+    expect(view).toContain("if (!e.isTrusted || askingAgain.value || !controls.value || !text) return")
+    expect(view).toContain('await send(text)\n')
+    // A tile draws neither.
+    const tileSection = t.slice(t.indexOf('<section v-else-if="tile"'), t.indexOf('<section v-else class="flex flex-col"'))
+    expect(tileSection).not.toContain('data-chat-reply-actions')
+  })
+
+  it("drawsANoticeAsOneLine: every code alike, its words as made; Open the terminal on the newest move's notice, where the page gives one", () => {
+    const t = template(view)
+    expect(t).toContain('<p v-else-if="b.kind === \'notice\'" class="mb-2 flex items-start gap-2 rounded-md bg-elevated px-2.5 py-2 text-xs text-muted" data-chat-notice :data-notice-code="b.entry.code">')
+    expect(t).toContain('<span class="min-w-0 flex-1" data-chat-notice-words>{{ b.entry.words }}</span>')
+    expect(t).toMatch(/<UButton v-if="openTerminal && b\.key === moveNotice" label="Open the terminal"[^>]*@click="openTerminal\(\)" \/>/)
+    expect(view).toContain("const moveNotice = computed(() => [...blocks.value].reverse().find((b) => b.kind === 'notice' && b.entry.code === 'moved')?.key ?? '')")
+    // Handed to the session page's chat alone: never a tile's, never a link's page.
+    expect(terminal).toContain(':open-terminal="openTerminal"')
+    expect(terminal).toContain('<ChatView v-else-if="chatShown" tile :connection="conn" read-only :operator="operator" class="absolute inset-0 z-10" />')
+    const pages = (p: string) => readFileSync(new URL(`../pages/${p}`, import.meta.url), 'utf8')
+    for (const p of ['yard.vue', 'roundhouse.vue', 'join/[token].vue']) expect(pages(p), p).not.toContain('open-terminal')
+    const sessionView = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+    expect(sessionView).toContain(':open-terminal="terminalSide ? openTerminal : null"')
+    // The same press as the switch's Terminal side: its held words or its move, through the page's own handlers.
+    expect(sessionView).toContain("const p = sidePress(switched.value, 'terminal')")
+    const sw = readFileSync(new URL('./WaySwitch.vue', import.meta.url), 'utf8')
+    expect(sw).toContain('const p = sidePress(state.value, way)')
+    // The first-time note is drawn in the conversation no more.
+    expect(view).not.toMatch(/ChatNote|dismissNote|noteAfter/)
   })
 })

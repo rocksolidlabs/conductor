@@ -90,7 +90,8 @@ test('moves to Chat, the terminal and Chat again mark each move once, in order, 
     await typeLine(page, 'a first turn')
     budget(LONG_MS + STEP_MS)
     await expect.poll(async () => !!(await api.session(s.id)).firstTurn, { timeout: 30_000 }).toBe(true)
-    const notices = page.locator('[data-chat-notice]')
+    // Each notice's words as the session made them (the newest move's line also carries Open the terminal, beside its words).
+    const notices = page.locator('[data-chat-notice-words]')
     const press = async (to: 'terminal' | 'protocol') => {
       budget(2 * STEP_MS + LONG_MS)
       await side(page, to).click()
@@ -104,6 +105,9 @@ test('moves to Chat, the terminal and Chat again mark each move once, in order, 
     await press('protocol')
     budget(STEP_MS)
     await expect(notices).toHaveText([TO_CHAT, TO_TERMINAL, TO_CHAT])
+    // Open the terminal on the newest move's line alone.
+    await expect(page.locator('[data-chat-open-terminal]')).toHaveCount(1)
+    await expect(page.locator('[data-chat-notice]').last().locator('[data-chat-open-terminal]')).toHaveCount(1)
     // A reload's replay draws the same.
     await page.reload()
     budget(LONG_MS + STEP_MS)
