@@ -451,7 +451,8 @@ async function turn(m) {
 }
 
 // The words of a message that holds "fibonacci": prose with inline code, two fenced Python blocks, the second of more than 64 bytes,
-// a short shell block of two lines, and a fence inside a quote (the chat's code blocks, their heads and their Copy).
+// a short shell block of two lines, another in a numbered step, and a fence inside a quote (the chat's code blocks, their heads and
+// their Copy).
 const FIBONACCI = [
   'Here is the classic recursive version in Python:',
   '',
@@ -486,6 +487,15 @@ const FIBONACCI = [
   'python3 fib.py 30',
   'time python3 fib.py',
   '```',
+  '',
+  'To keep a timing:',
+  '',
+  '1. Save the timings to a file:',
+  '',
+  '   ```sh',
+  '   python3 fib.py 25',
+  '   time python3 fib.py 25',
+  '   ```',
   '',
   'A run prints:',
   '',
