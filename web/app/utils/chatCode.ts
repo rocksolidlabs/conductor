@@ -12,6 +12,8 @@ export const CODE_LANG = /^[A-Za-z0-9+#.-]{1,24}$/
 /** A block past either is drawn plain: the highlighter is never asked for it. */
 export const HIGHLIGHT_MAX_LINES = 400
 export const HIGHLIGHT_MAX_BYTES = 64 * 1024
+/** The colours a block is drawn in, by the page's theme: each one's comments at least 4.5:1 on the block's ground (the page's own). */
+export const CODE_THEMES = { dark: 'github-dark-default', light: 'github-light' } as const
 
 /** One fenced block of an agent's words, in the order the words give them. */
 export interface ChatFence {

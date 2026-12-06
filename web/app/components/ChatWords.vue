@@ -8,7 +8,7 @@ const HEX = /^#[0-9a-fA-F]{3,8}$/
 
 <script setup lang="ts">
 import { renderMarkdown } from '~/utils/markdown'
-import { chatFences, codeHead, highlightable, type ChatFence } from '~/utils/chatCode'
+import { chatFences, codeHead, CODE_THEMES, highlightable, type ChatFence } from '~/utils/chatCode'
 
 /**
  * One block of an agent's words in a chat (docs/plans/chat-or-terminal.md, design 11): Markdown without HTML (renderMarkdown never
@@ -93,7 +93,7 @@ function enhance() {
 async function colour(n: number) {
   const todo = framed.filter((b) => highlightable(b.fence))
   if (!todo.length) return
-  const theme = dark.value ? 'github-dark' : 'github-light'
+  const theme = CODE_THEMES[dark.value ? 'dark' : 'light']
   let shiki: typeof import('shiki')
   try {
     shiki = await import('shiki')

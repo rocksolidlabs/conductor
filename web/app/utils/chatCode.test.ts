@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
+import { bundledThemes } from 'shiki'
 import { describe, expect, it } from 'vitest'
 import { renderMarkdown } from './markdown'
 import type { TranscriptEntry } from './protocol'
 import { chatBlocks, MAX_ENTRY_TEXT, type ChatTurn } from './transcript'
-import { approvalsWords, askAgainText, chatCodes, cutAtEntryBound, chatFences, chatMessages, codeFirstLine, codeHead, codeLines, highlightable, HIGHLIGHT_MAX_BYTES, HIGHLIGHT_MAX_LINES, PARSED_BUDGET, PARSED_TEXT_MAX, ParsedTexts, replyText, replyTurn, viewWords } from './chatCode'
+import { approvalsWords, askAgainText, chatCodes, CODE_THEMES, cutAtEntryBound, chatFences, chatMessages, codeFirstLine, codeHead, codeLines, highlightable, HIGHLIGHT_MAX_BYTES, HIGHLIGHT_MAX_LINES, PARSED_BUDGET, PARSED_TEXT_MAX, ParsedTexts, replyText, replyTurn, viewWords } from './chatCode'
 
 // The chat's code blocks, a reply's actions and the Session panel's rows (docs/plans/chat-or-terminal.md, design 11): what each block's
 // head says and what its Copy writes, what Copy reply writes, which turn carries the actions and what Ask again sends, and the panel's
@@ -36,6 +37,19 @@ const FIB = [
 ].join('\n')
 
 const words = readFileSync(new URL('../components/ChatWords.vue', import.meta.url), 'utf8')
+const mainCss = readFileSync(new URL('../assets/css/main.css', import.meta.url), 'utf8')
+/** The themes a block is drawn in, loaded as the file is (never inside a test). */
+const themes = { dark: (await bundledThemes[CODE_THEMES.dark]()).default, light: (await bundledThemes[CODE_THEMES.light]()).default }
+
+/** WCAG's contrast of two #rrggbb colours. */
+function contrast(a: string, b: string): number {
+  const lum = (h: string) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * bl!
+  }
+  const [lo, hi] = [lum(a), lum(b)].sort((x, y) => x - y)
+  return (hi! + 0.05) / (lo! + 0.05)
+}
 
 describe("the chat's code", () => {
   it('headsEachBlock: its language and its line count, one line said so, the count alone for no language', () => {
@@ -116,6 +130,18 @@ describe("the chat's code", () => {
     expect(highlightable({ lang: 'js', code: 'é'.repeat(HIGHLIGHT_MAX_BYTES / 2), lines: 1 })).toBe(true)
     expect(highlightable({ lang: 'js', code: 'é'.repeat(HIGHLIGHT_MAX_BYTES / 2 + 1), lines: 1 })).toBe(false)
     expect(highlightable({ lang: '', code: 'x', lines: 1 })).toBe(false)
+  })
+
+  it("drawsCommentsAtTheContrastFloor: each theme's comment colour at least 4.5:1 on the block's ground, the page's own in that theme", () => {
+    // The block has no fill of its own: it sits on the page, white in light and the neutral's 900 in dark (Nuxt UI's --ui-bg).
+    const ink900 = /--color-ink-900:\s*(#[0-9a-f]{6});/.exec(mainCss)![1]!
+    const grounds = { dark: ink900, light: '#ffffff' }
+    for (const k of ['dark', 'light'] as const) {
+      const comment = (themes[k].tokenColors ?? []).find((t) => ([] as string[]).concat(t.scope ?? []).includes('comment'))?.settings.foreground
+      expect(comment, k).toMatch(/^#[0-9a-fA-F]{6}$/)
+      expect(contrast(comment!, grounds[k]), `${k}: ${comment} on ${grounds[k]}`).toBeGreaterThanOrEqual(4.5)
+    }
+    expect(words).toContain("const theme = CODE_THEMES[dark.value ? 'dark' : 'light']")
   })
 
   it('framesWithTheDomsOwnCalls: the head and Copy are text set on elements made by the DOM, the copy the fence content, no markup made', () => {
