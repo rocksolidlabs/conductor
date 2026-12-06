@@ -699,6 +699,19 @@ describe("the operator's own typed line (I19, row 12)", () => {
     expect(chat.OPERATOR_ONLY_LINE).toBe('Only the person who runs this server, signed in to it directly, can message a Codex chat.')
   })
 
+  it('reads an opening on the way message: two booleans, on a terminal way alone, opensShown only beside opens', () => {
+    expect(chat.validWay({ t: 'way', way: 'terminal', opens: true })).toBe(true)
+    expect(chat.validWay({ t: 'way', way: 'terminal', opens: true, opensShown: true })).toBe(true)
+    expect(chat.validWay({ t: 'way', way: 'terminal', opens: true, moving: true })).toBe(true)
+    expect(chat.validWay({ t: 'way', way: 'terminal', opens: false })).toBe(true)
+    // Where it does not belong the message is not acted on.
+    expect(chat.validWay({ t: 'way', way: 'protocol', opens: true })).toBe(false)
+    expect(chat.validWay({ t: 'way', way: 'protocol', opensShown: true })).toBe(false)
+    expect(chat.validWay({ t: 'way', way: 'terminal', opensShown: true })).toBe(false)
+    expect(chat.validWay({ t: 'way', way: 'terminal', opens: 'true' })).toBe(false)
+    expect(chat.validWay({ t: 'way', way: 'terminal', opens: true, opensShown: 1 })).toBe(false)
+  })
+
   it('reads a move under way on the way message, a boolean, never beside a noted move', () => {
     expect(chat.validWay({ t: 'way', way: 'terminal', moving: true })).toBe(true)
     expect(chat.validWay({ t: 'way', way: 'protocol', protocol: 'codex-app-server', moving: true })).toBe(true)

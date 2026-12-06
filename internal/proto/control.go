@@ -582,6 +582,13 @@ type Welcome struct {
 	// welcomed (way.go, Way.Moving): absent otherwise, and from an older
 	// owner.
 	Moving bool `json:"moving,omitempty"`
+	// Opens and OpensShown are the way message's (way.go, Way.Opens,
+	// Way.OpensShown) as the connection is welcomed: the session opens in
+	// Chat, and its terminal is shown meanwhile. Only on a session in its
+	// terminal, OpensShown only beside Opens; absent otherwise, and from an
+	// older owner, whose page shows the terminal.
+	Opens      bool `json:"opens,omitempty"`
+	OpensShown bool `json:"opensShown,omitempty"`
 	// PermissionAnswer says the owner takes this connection's
 	// permission_answer: a chat's welcome to the operator's own connection
 	// alone (absent to every other, and from an older owner), so that only

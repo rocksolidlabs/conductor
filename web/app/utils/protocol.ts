@@ -612,6 +612,12 @@ export interface Welcome {
   noted?: SessionWay
   /** A move between ways is under way as the connection is welcomed (the `way` message's `moving`); absent otherwise, and from an older owner. */
   moving?: boolean
+  /**
+   * The session opens in Chat, and its terminal is shown meanwhile (the `way` message's `opens` and `opensShown`) as the connection is
+   * welcomed: only on a session in its terminal, `opensShown` only beside `opens`; absent otherwise and from an older owner (the terminal).
+   */
+  opens?: boolean
+  opensShown?: boolean
   /** The owner takes this connection's `permission_answer`: a chat's welcome to the operator's own connection alone, so only it is drawn a request's buttons. */
   permissionAnswer?: boolean
   /** The owner sends this connection's `submit` with `expand` for the agent to expand (I19): the operator's own chat connection alone, on a chat whose agent has an as-written mark. After a move, the `way` message says it again. */
@@ -2223,6 +2229,14 @@ export interface WayMessage {
   noMessage?: boolean
   /** A move between ways is under way, whatever began it: sent as it begins and on every way message until its end. Never with `noted`. */
   moving?: boolean
+  /**
+   * The session opens in Chat (a launch as Chat that carried no first message): it runs in its terminal until the agent draws its
+   * prompt, then moves to a fresh chat by itself. Sent while the opening lives; a way message without it says the opening is over.
+   * Only with `way: "terminal"`.
+   */
+  opens?: boolean
+  /** The terminal is shown while the session still opens; never cleared while the opening lives. Only beside `opens`. */
+  opensShown?: boolean
 }
 
 /** The way message's bounds, in bytes (proto.MaxWayProtocol, proto.MaxWayWhy); the move's body (the route's). */
@@ -2235,7 +2249,18 @@ export const ERR_MOVING = 'moving'
 export const ERR_MOVE_REFUSED = 'move_refused'
 
 /** Whether m is a way message within its bounds: what a client acts on. */
-export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; noted?: unknown; why?: unknown; expand?: unknown; noMessage?: unknown; moving?: unknown }): m is WayMessage {
+export function validWay(m: {
+  t?: unknown
+  way?: unknown
+  protocol?: unknown
+  noted?: unknown
+  why?: unknown
+  expand?: unknown
+  noMessage?: unknown
+  moving?: unknown
+  opens?: unknown
+  opensShown?: unknown
+}): m is WayMessage {
   const ways = ['terminal', 'protocol']
   const bytes = (v: unknown) => new TextEncoder().encode(String(v)).length
   return (
@@ -2250,7 +2275,12 @@ export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; no
     !(m.noMessage === true && (m.way !== 'protocol' || m.expand === true)) &&
     // A move under way is never one noted.
     (m.moving === undefined || typeof m.moving === 'boolean') &&
-    !(m.moving === true && m.noted !== undefined)
+    !(m.moving === true && m.noted !== undefined) &&
+    // An opening is said of a session in its terminal alone, its terminal shown only beside it.
+    (m.opens === undefined || typeof m.opens === 'boolean') &&
+    (m.opensShown === undefined || typeof m.opensShown === 'boolean') &&
+    !((m.opens === true || m.opensShown === true) && m.way !== 'terminal') &&
+    !(m.opensShown === true && m.opens !== true)
   )
 }
 
