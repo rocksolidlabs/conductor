@@ -4523,7 +4523,9 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// exemption from the written fact needs (exemptWrite).
 		drawnNow := false
 		if s.trust != nil && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && s.trust.Watching() {
-			if _, drawn, on := s.startupShownOn(s.trust.Text()); drawn != "" && !sameWords(drawn, shown.words()) {
+			// Another catalog question drawn since, whatever its words, is
+			// not the one shown (sameQuestion with the question kept with it).
+			if drawnQ, drawn, on := s.startupShownOn(s.trust.Text()); drawn != "" && (!sameWords(drawn, shown.words()) || !sameQuestion(drawnQ, shownQ)) {
 				shownDrawn = false
 			} else {
 				drawnNow = on
@@ -4625,7 +4627,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		if startupOnScreen && !startupAnswer && !ownAnswer {
 			s.mu.Lock()
 			att := s.info.Attention
-			asked := att.State == AttentionNeedsInput && att.Source == SourceTrust && att.ID != "" && sameWords(att.words(), startupWords)
+			asked := att.State == AttentionNeedsInput && att.Source == SourceTrust && att.ID != "" && sameWords(att.words(), startupWords) && sameQuestion(s.startupQLocked(att), tailQ)
 			s.mu.Unlock()
 			if !asked {
 				// Drawn and not asked yet (the watcher asks once the screen
@@ -6461,7 +6463,11 @@ func (s *Local) holdStartupAnswered(words string, q *StartupQuestion, by, name s
 		_, held.drawnCols, held.drawnRows = s.asked.DrawnAt()
 	}
 	att := s.info.Attention
-	if att.State == AttentionNeedsInput && att.Source == SourceTrust && att.ID != "" && (words == "" || sameWords(att.words(), words)) {
+	// The instance shown is the one the keys reached only if it is that
+	// catalog question too (q, when known): another with the same words,
+	// drawn and not asked yet, is held answered by its words and question,
+	// and is asked answered already (setAttentionLooked).
+	if att.State == AttentionNeedsInput && att.Source == SourceTrust && att.ID != "" && (words == "" || sameWords(att.words(), words)) && sameQuestion(s.startupQLocked(att), q) {
 		s.consumeLocked(att.ID)
 		held.id = att.ID
 		if prev := s.heldAnswer; prev.id == att.ID {

@@ -148,3 +148,97 @@ func TestAnotherCatalogQuestionWithTheSameWordsIsANewInstance(t *testing.T) {
 		t.Fatalf("the fresh move: %v", err)
 	}
 }
+
+// twoQuestionsSession is a session asking two catalog questions with
+// different patterns, the same words and a shared foot line, and a form of
+// each drawn as the program would.
+func twoQuestionsSession(t *testing.T, opens bool) (s *Local, p *fakeProc, a, b StartupQuestion, form func(name string) string) {
+	t.Helper()
+	foot := regexp.MustCompile(`(?m)^[ \t]*Space to select[ \t]*\S[ \t]*Esc to reject all[ \t]*$`)
+	words := regexp.MustCompile(`(servers\s*found)`)
+	a = StartupQuestion{Pattern: regexp.MustCompile(`Alpha\s*servers\s*found`), Words: words, InTerminal: true, ActiveForms: []ActiveForm{{Foot: foot, Space: true, Escape: true}}}
+	b = StartupQuestion{Pattern: regexp.MustCompile(`Beta\s*servers\s*found`), Words: words, InTerminal: true, ActiveForms: []ActiveForm{{Foot: foot, Space: true, Escape: true}}}
+	form = func(name string) string {
+		return rule80 + "\r\n  " + name + " servers found\r\n\r\n  ❯ [✔] tools\r\n    [✔] search\r\n       Enable selected\r\n Space to select · Esc to reject all"
+	}
+	p = newFakeProc()
+	info := Info{ID: "opening", Kind: KindServer, Cwd: realDir(t, t.TempDir()), Cols: 80, Rows: 24,
+		AgentSession: &AgentSession{ID: "11111111-2222-4333-8444-555555555555", Source: AgentSessionSet}}
+	s = NewLocal(info, p, quiet(Options{ScrollbackBytes: 4096, PromptShape: builtInShape(t, "claude"), Opens: opens, Questions: []StartupQuestion{a, b}}))
+	t.Cleanup(func() {
+		_ = s.Stop(context.Background())
+		p.exit()
+	})
+	return s, p, a, b, form
+}
+
+// An Enter that reaches another catalog question with the words of the one
+// shown, drawn and held before it is asked, is that question's answer: once
+// it is asked, and drawn again after, it is consumed as answered already
+// and the barrier after an answer is still set, so a Space and a Down are
+// writes. The same question drawn again after its answer stays consumed.
+func TestAnEnterReachesTheCatalogQuestionDrawn(t *testing.T) {
+	for _, opens := range []bool{true, false} {
+		t.Run(map[bool]string{true: "a session that opens in Chat", false: "a session in its terminal"}[opens], func(t *testing.T) {
+			s, p, _, b, form := twoQuestionsSession(t, opens)
+			sub, _ := openController(t, s)
+			draw(t, s, p, form("Alpha"))
+			first := askedWith(t, s, "servers found")
+			// B drawn, its ask held until after the Enter.
+			release := holdTrustLooks(t, s)
+			draw(t, s, p, form("Beta"))
+			writeKeys(t, s, sub, "\r")
+			s.mu.Lock()
+			aConsumed := s.consumed == first.ID
+			s.mu.Unlock()
+			if aConsumed {
+				t.Fatal("the Enter that reached B consumed A")
+			}
+			release()
+			moveWaitFor(t, "B asked", func() bool {
+				a := s.Info().Attention
+				return startupAsked(s) && a.ID != first.ID
+			})
+			draw(t, s, p, form("Beta"))
+			quietWatchers(t, s)
+			att := s.Info().Attention
+			s.mu.Lock()
+			consumed, barrier, kept := s.consumed == att.ID, s.startupKeyAnswered, s.startupQLocked(att)
+			s.mu.Unlock()
+			if !consumed || !barrier || kept == nil || kept.Pattern != b.Pattern {
+				t.Fatalf("B: consumed %v, barrier %v, kept %v", consumed, barrier, kept)
+			}
+			if !opens && s.Written() {
+				t.Fatal("the Enter was a write")
+			}
+			writeKeys(t, s, sub, "\x1b[B")
+			if !s.Written() {
+				t.Fatal("Down after the answer was taken as an answer")
+			}
+			writeKeys(t, s, sub, " ")
+			if !s.Written() {
+				t.Fatal("a Space after the answer was taken as an answer")
+			}
+		})
+	}
+	t.Run("the same question drawn again after its answer", func(t *testing.T) {
+		s, p, _, _, form := twoQuestionsSession(t, false)
+		sub, _ := openController(t, s)
+		draw(t, s, p, form("Alpha"))
+		first := askedWith(t, s, "servers found")
+		writeKeys(t, s, sub, "\r")
+		draw(t, s, p, form("Alpha"))
+		quietWatchers(t, s)
+		att := s.Info().Attention
+		s.mu.Lock()
+		consumed, barrier := s.consumed == att.ID, s.startupKeyAnswered
+		s.mu.Unlock()
+		if !consumed || !barrier || !startupAsked(s) {
+			t.Fatalf("A drawn again (first %s, now %s): consumed %v, barrier %v", first.ID, att.ID, consumed, barrier)
+		}
+		writeKeys(t, s, sub, "\x1b[B")
+		if !s.Written() {
+			t.Fatal("Down after the answer was taken as an answer")
+		}
+	})
+}
