@@ -10213,18 +10213,16 @@ nothing of it was delivered (`not_sent`, `read_only`, `moving`,
 `decision`: each answered before the line is queued) gives the page its
 text back; every other end (`input_failed`, `unconfirmed`,
 `session_ended`, no word in time, the connection's end) may have
-delivered it, and the page never sends it again. No field names the
-entry a `submit` made (`submit_ok` carries the request alone, a prompt
-entry no reference), and the server makes the entry in the step that
-accepts the line, after every refusal that guarantees nothing was
-delivered: only the submit's own `submit_ok` or error ends the page's
-record of its line, which waits for that word as long as its connection
-lives (`submit_ok` comes at the agent's acknowledgement, up to 30 s after
-the write). An entry only stands in for the line's row: a person's prompt
-(`by: "person"`) newer than the submit, signed with the name the page's
-hello gave, whose text is the line as the server stores it (normalised
-as a chat line is, then cut to the entry's bound at a character's
-start). A
+delivered it, and the page never sends it again. The server makes the
+line's entry in the step that accepts it, after every refusal that
+guarantees nothing was delivered: only the submit's own `submit_ok` or
+error ends the page's record of its line, which waits for that word as
+long as its connection lives (`submit_ok` comes at the agent's
+acknowledgement, up to 30 s after the write). Where the welcome says
+`submitEntry` the submit asks `wantEntry`, and the line's row gives way
+to the entry its `submit_entry` names, and to nothing else: no text and
+no name is compared. A connection that ends before that word leaves the
+row shown, unconfirmed, until the page is loaded again. A
 press of Terminal while the session opens ends the opening, its terminal
 shown or not; the session's end (its `status`, with no `way` message)
 ends it too. Two

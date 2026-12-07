@@ -92,9 +92,9 @@ const opening = computed(() => props.starting)
 const you = useIdentity().name
 /**
  * The session's first line, as this window keeps it, drawn as the person's row while its record lasts (until its connection's word)
- * and no entry of the transcript looks like its own (shownLine: the entry then stands in for it).
+ * and until the owner names the entry it made (shownLine: that entry then stands in for it).
  */
-const firstLine = computed(() => (props.pending && !props.tile ? shownLine(props.pending, props.pendingKey, entries.value, you.value) : undefined))
+const firstLine = computed(() => (props.pending && !props.tile ? shownLine(props.pending, props.pendingKey) : undefined))
 const blocks = computed(() => chatBlocks(entries.value))
 /** How wide the conversation's rows and its foot run, as the person chose in Settings: the same choice for every chat. */
 const chatWidth = useChatWidth()

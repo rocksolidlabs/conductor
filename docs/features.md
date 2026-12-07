@@ -1103,9 +1103,11 @@ not take stays in its terminal, the switch saying which.
   your task waits in the chat's box. A session that ends while it starts shows
   its terminal and what its program printed. A task whose sending may have
   reached the agent (no word in time, a write that failed) stays shown as "Sent,
-  not yet confirmed." and is never offered again as unsent; once your
-  message shows in the chat it is shown once, and a refusal that comes
-  later still puts the task back in the box. The
+  not yet confirmed." and is never offered again as unsent; once the
+  server says which message in the chat is yours it is shown once, and a
+  refusal that comes later still puts the task back in the box. If the
+  connection drops before the server says so, the task stays shown as not
+  yet confirmed, beside the message if it went, until you reload. The
   limits: only the window that launched the session holds the task and sends
   it; a page closed or reloaded before the chat is ready leaves the chat
   empty; in a window whose connection may not send a line as your own (a

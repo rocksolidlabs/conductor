@@ -29,7 +29,7 @@ export interface PendingLineDeps {
  * A refused line comes back to the box in the owner's words; a line with no word within ANSWER_TIMEOUT_MS, the connection's end, or an
  * error that does not guarantee nothing was delivered is drawn as unconfirmed and never sent again, and a word that comes later on the
  * same connection still settles it. Its record leaves only by its own connection's word (acknowledged, or refused with nothing delivered), never by a transcript
- * entry, which only stands in for its row (shownLine, in the chat).
+ * entry; the entry the owner names as the line's own (`submit_entry`) only stands in for its row (shownLine, in the chat).
  */
 export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): void {
   const view = computed<PendingView>(() => ({
@@ -90,7 +90,12 @@ export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): voi
         wait = undefined
         if (sends === mine) d.lines.settle(id, 'uncertain')
       }, ANSWER_TIMEOUT_MS)
-      conn.submitAcked(l.text, { expand: true, untilClosed: true }).then(
+      // Where the owner's welcome says submitEntry, it names the entry the line made (submit_entry), to this connection alone:
+      // its row gives way to that entry, and to nothing else; the record stays until the line's own word.
+      const entry = (seq: number) => {
+        if (sends === mine) d.lines.sawEntry(id, seq)
+      }
+      conn.submitAcked(l.text, { expand: true, untilClosed: true, entry }).then(
         (acked) => {
           if (sends !== mine) return
           clearWait()

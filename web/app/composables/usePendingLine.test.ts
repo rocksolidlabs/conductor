@@ -11,13 +11,13 @@ import { ANSWER_TIMEOUT_MS, BaseTransport } from '~/utils/transport/base'
 // What sends a session's first line (the opening in Chat), with the transport's own acknowledgement and its timeout: sent by itself
 // once, only at the chat's ready way and only for the agent to expand, back to the box otherwise, never into a terminal.
 
-/** A transport whose wire is a list, welcomed by an owner that acknowledges submits. */
+/** A transport whose wire is a list, welcomed by an owner that acknowledges submits and, unless told otherwise, names their entries. */
 class Wire extends BaseTransport {
   sent: Uint8Array[] = []
-  constructor() {
+  constructor(submitEntry = true) {
     super('ws')
     this.state.value = 'open'
-    this.handleFrame(encodeControl({ t: 'welcome', proto: 1, sessionId: 's', role: 'control', cols: 80, rows: 24, status: 'running', scrollbackBytes: 0, transport: 'ws', fileView: true, submitAck: true }))
+    this.handleFrame(encodeControl({ t: 'welcome', proto: 1, sessionId: 's', role: 'control', cols: 80, rows: 24, status: 'running', scrollbackBytes: 0, transport: 'ws', fileView: true, submitAck: true, ...(submitEntry ? { submitEntry: true } : {}) }))
   }
   connect(): Promise<Welcome> {
     return Promise.reject(new Error('not used'))
@@ -42,9 +42,9 @@ class Wire extends BaseTransport {
 }
 
 /** The connection as the driver reads it: the session's way and opening, the server's expand, the transcript, the sender. */
-function rig(o: { own?: boolean; mayWrite?: boolean; text?: string; me?: string } = {}) {
+function rig(o: { own?: boolean; mayWrite?: boolean; text?: string; submitEntry?: boolean; lines?: PendingLines } = {}) {
   const ended = ref(false)
-  const wire = new Wire()
+  const wire = new Wire(o.submitEntry ?? true)
   const entries = shallowRef<TranscriptEntry[]>([])
   const conn = {
     welcome: shallowRef<Welcome | undefined>({ t: 'welcome' } as Welcome),
@@ -55,13 +55,13 @@ function rig(o: { own?: boolean; mayWrite?: boolean; text?: string; me?: string 
     expand: ref(false),
     transcript: { list: () => entries.value },
     transcriptVersion: ref(0),
-    submitAcked: (text: string, opts?: { expand?: boolean }) => wire.submitAcked(text, opts ?? {}),
+    submitAcked: (text: string, opts?: { expand?: boolean; untilClosed?: boolean; entry?: (seq: number) => void }) => wire.submitAcked(text, opts ?? {}),
     sendInput: (data: Uint8Array) => (wire.sendInput(data), true),
   }
-  const lines = reactive(new PendingLines()) as PendingLines
+  const lines = o.lines ?? (reactive(new PendingLines()) as PendingLines)
   const drafts = reactive(new RowDrafts()) as RowDrafts
   const own = reactive(new OwnLines()) as OwnLines
-  lines.put('s', o.text ?? 'Add a /health route', o.own ?? true)
+  if (!o.lines) lines.put('s', o.text ?? 'Add a /health route', o.own ?? true)
   const scope = effectScope()
   scope.run(() => usePendingLine(conn as unknown as SessionConnection, { lines, key: () => 's', mayWrite: () => o.mayWrite ?? true, drafts, own, ended: () => ended.value }))
   /** The move to the chat completed, as the operator's own chat connection is told it (`expand` with it). */
@@ -76,9 +76,17 @@ function rig(o: { own?: boolean; mayWrite?: boolean; text?: string; me?: string 
     entries.value = [...entries.value, { seq, mark: seq, rev: 1, at: '', kind: 'prompt', turn: 1, by, byName, text, state: 'sent' }]
     conn.transcriptVersion.value++
   }
-  /** The line's row as the chat draws it (shownLine), for this window's person. */
-  const shown = () => shownLine(lines, 's', entries.value, o.me ?? 'Ada')
-  return { wire, conn, lines, drafts, own, scope, chatReady, entry, ended, shown }
+  /** The line's row as the chat draws it (shownLine). */
+  const shown = () => shownLine(lines, 's')
+  /** The owner's submit_entry for the first submit sent, naming the entry seq. */
+  function namesEntry(seq: number) {
+    wire.receive(encodeControl({ t: 'submit_entry', reqId: wire.controls()[0]!.reqId as string, seq }))
+  }
+  /** The owner's own word on the first submit sent. */
+  function acked() {
+    wire.receive(encodeControl({ t: 'submit_ok', requestId: wire.controls()[0]!.reqId as string }))
+  }
+  return { wire, conn, lines, drafts, own, scope, chatReady, entry, ended, shown, namesEntry, acked, entries }
 }
 
 describe('usePendingLine', () => {
@@ -128,39 +136,101 @@ describe('usePendingLine', () => {
     r.scope.stop()
   })
 
-  it('an entry that looks like its own stands in for its row; the record stays until the acknowledgement', async () => {
+  it('the row gives way at submit_entry and at nothing else; the record stays until the acknowledgement', async () => {
     const r = rig()
-    r.entry(3, 'Add a /health route') // an older one, before the dispatch: not its entry
     await r.chatReady()
-    r.entry(4, 'something else')
-    await nextTick()
-    expect(r.shown()?.state).toBe('dispatched')
+    expect(r.wire.controls()[0]).toMatchObject({ t: 'submit', expand: true, wantEntry: true })
+    // An entry with the same text and the same signer, and no word: the row stays.
     r.entry(5, 'Add a /health route')
     await nextTick()
+    expect(r.shown()?.state).toBe('dispatched')
+    r.namesEntry(5)
+    await nextTick()
     expect(r.shown()).toBeUndefined()
-    expect(r.lines.get('s')?.state).toBe('dispatched')
-    r.wire.receive(encodeControl({ t: 'submit_ok', requestId: r.wire.controls()[0]!.reqId as string }))
+    expect(r.lines.get('s')).toMatchObject({ state: 'dispatched', entry: 5 })
+    r.acked()
     await vi.advanceTimersByTimeAsync(0)
     expect(r.lines.get('s')).toBeUndefined()
+    expect(r.wire.controls()).toHaveLength(1)
     r.scope.stop()
   })
 
-  it('no word in time: stays drawn as unconfirmed and is never sent again; its entry later stands in for its row', async () => {
+  it('no word in time: drawn unconfirmed, never sent again; an entry alone changes nothing; a late submit_entry stops the row', async () => {
     const r = rig()
     await r.chatReady()
     await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS + 1)
-    expect(r.lines.get('s')?.state).toBe('uncertain')
     expect(r.shown()?.state).toBe('uncertain')
-    r.conn.welcome.value = { t: 'welcome' } as Welcome
-    r.conn.transcriptVersion.value++
-    await nextTick()
-    expect(r.wire.controls()).toHaveLength(1)
-    expect(r.drafts.text('s')).toBe('')
     r.entry(9, 'Add a /health route')
+    await nextTick()
+    expect(r.shown()?.state).toBe('uncertain')
+    r.namesEntry(9)
     await nextTick()
     expect(r.shown()).toBeUndefined()
     expect(r.lines.get('s')?.state).toBe('uncertain')
     expect(r.wire.controls()).toHaveLength(1)
+    expect(r.drafts.text('s')).toBe('')
+    r.scope.stop()
+  })
+
+  it('submit_ok before submit_entry: the record goes, and the word that follows finds no request', async () => {
+    const r = rig()
+    await r.chatReady()
+    r.acked()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.lines.get('s')).toBeUndefined()
+    r.namesEntry(5)
+    await nextTick()
+    expect(r.lines.get('s')).toBeUndefined()
+    expect(r.shown()).toBeUndefined()
+    r.scope.stop()
+  })
+
+  it('a refusal after submit_entry still returns the text to the box, in the server\'s words', async () => {
+    const r = rig()
+    await r.chatReady()
+    r.namesEntry(5)
+    await nextTick()
+    expect(r.shown()).toBeUndefined()
+    r.wire.receive(encodeControl({ t: 'error', code: 'moving', message: 'The session is moving; try again in a moment.', requestId: r.wire.controls()[0]!.reqId as string }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.lines.get('s')).toBeUndefined()
+    expect(r.drafts.text('s')).toBe('Add a /health route')
+    expect(r.lines.said('s')).toBe('The session is moving; try again in a moment.')
+    r.scope.stop()
+  })
+
+  it('once named, the row stays gone after the entry has left the page and after a remount; nothing is sent again', async () => {
+    const r = rig()
+    await r.chatReady()
+    r.entry(5, 'Add a /health route')
+    r.namesEntry(5)
+    await nextTick()
+    expect(r.shown()).toBeUndefined()
+    // The entry leaves the page's window.
+    r.entries.value = []
+    await nextTick()
+    expect(r.shown()).toBeUndefined()
+    // The view goes and comes back: the store of lines is the app's.
+    r.scope.stop()
+    const again = rig({ lines: r.lines })
+    await again.chatReady()
+    expect(again.shown()).toBeUndefined()
+    expect(again.wire.sent).toHaveLength(0)
+    again.scope.stop()
+  })
+
+  it('an owner whose welcome does not say submitEntry is asked nothing, and the row is drawn until the line\'s own word', async () => {
+    const r = rig({ submitEntry: false })
+    await r.chatReady()
+    expect(r.wire.controls()[0]!.wantEntry).toBeUndefined()
+    r.entry(5, 'Add a /health route')
+    await nextTick()
+    expect(r.shown()?.state).toBe('dispatched')
+    await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS + 1)
+    expect(r.shown()?.state).toBe('uncertain')
+    r.acked()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.shown()).toBeUndefined()
     r.scope.stop()
   })
 
@@ -336,97 +406,37 @@ describe('usePendingLine', () => {
     for (const x of [r, st]) x.scope.stop()
   })
 
-  // Lines whose entry the server keeps otherwise than they were sent: normalised (a trailing newline, a trailing tab) or cut (past the
-  // entry's bound). The entry carries what the server kept (protocol.go's ProtocolLine, transcript.go's cutAt), written here as the
-  // server makes it.
-  const kept = [
-    ['a trailing newline', 'Add a /health route\n', 'Add a /health route'],
-    ['a trailing tab', 'Add a /health route\t', 'Add a /health route'],
-    ['a byte past the entry\'s bound', 'y'.repeat(MAX_ENTRY_TEXT + 1), 'y'.repeat(MAX_ENTRY_TEXT)],
-    ['a leading byte-order mark and past the bound', `\uFEFF${'y'.repeat(MAX_ENTRY_TEXT)}`, `\uFEFF${'y'.repeat(MAX_ENTRY_TEXT - 3)}`],
-  ] as const
-  for (const [what, text, stored] of kept) {
-    it(`a line with ${what}: its entry stands in for its row, before and after the page's wait, and nothing is sent twice`, async () => {
-      const r = rig({ text })
-      await r.chatReady()
-      const sent = r.wire.controls()
-      expect(sent).toHaveLength(1)
-      expect(sent[0]!.text).toBe(text)
-      r.entry(7, stored)
-      await nextTick()
-      expect(r.shown()).toBeUndefined()
-      await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS + 1)
-      expect(r.lines.get('s')?.state).toBe('uncertain')
-      expect(r.shown()).toBeUndefined()
-      expect(r.wire.controls()).toHaveLength(1)
-      expect(r.drafts.text('s')).toBe('')
-      r.scope.stop()
-    })
-    it(`a line with ${what}: the connection ends with no word, a new one, its entry read back: the row is not drawn, nothing sent again`, async () => {
-      const r = rig({ text })
-      await r.chatReady()
-      r.wire.close()
-      await vi.advanceTimersByTimeAsync(0)
-      expect(r.lines.get('s')?.state).toBe('uncertain')
-      expect(r.shown()?.state).toBe('uncertain')
-      r.conn.welcome.value = undefined
-      await nextTick()
-      r.conn.welcome.value = { t: 'welcome' } as Welcome
-      await nextTick()
-      expect(r.wire.controls()).toHaveLength(1)
-      r.entry(9, stored)
-      await nextTick()
-      expect(r.shown()).toBeUndefined()
-      expect(r.wire.controls()).toHaveLength(1)
-      r.scope.stop()
-    })
-  }
-
-  it('two windows of one person send the same line: the other\'s entry hides this row; this send refused, its text is back in the box', async () => {
+  it('the connection ends with no word, a new one, the entry read back: the row stays drawn unconfirmed, nothing is sent again', async () => {
     const r = rig()
     await r.chatReady()
-    // The other window's entry, after this window's dispatch: it looks like this line's own.
-    r.entry(7, 'Add a /health route')
+    r.wire.close()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.shown()?.state).toBe('uncertain')
+    r.conn.welcome.value = undefined
     await nextTick()
-    expect(r.shown()).toBeUndefined()
-    expect(r.lines.get('s')?.state).toBe('dispatched')
+    r.conn.welcome.value = { t: 'welcome' } as Welcome
+    await nextTick()
+    r.entry(9, 'Add a /health route')
+    await nextTick()
+    expect(r.shown()?.state).toBe('uncertain')
+    expect(r.wire.controls()).toHaveLength(1)
+    r.scope.stop()
+  })
+
+  it('two windows of one person send the same line: the other\'s entry hides nothing; this send refused, its text is back in the box', async () => {
+    const r = rig()
+    await r.chatReady()
+    r.entry(7, 'Add a /health route')
+    r.entry(8, 'Add a /health route', 'Bob')
+    r.entry(9, 'Add a /health route', 'Ada', 'conductor')
+    await nextTick()
+    expect(r.shown()?.state).toBe('dispatched')
     r.wire.receive(encodeControl({ t: 'error', code: 'not_sent', message: 'Too many messages are waiting.', requestId: r.wire.controls()[0]!.reqId as string }))
     await vi.advanceTimersByTimeAsync(0)
     expect(r.lines.get('s')).toBeUndefined()
     expect(r.drafts.text('s')).toBe('Add a /health route')
     expect(r.lines.said('s')).toBe('Too many messages are waiting.')
     r.scope.stop()
-  })
-
-  it('two people\'s lines alike up to the bound: the other person\'s entry neither removes this record nor hides its row', async () => {
-    const shared = 'z'.repeat(MAX_ENTRY_TEXT)
-    const r = rig({ text: `${shared} then run the tests` })
-    await r.chatReady()
-    // Bob's line, `${shared} and deploy`, stored cut at the bound.
-    r.entry(7, shared, 'Bob')
-    await nextTick()
-    expect(r.shown()?.text).toBe(`${shared} then run the tests`)
-    await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS + 1)
-    expect(r.lines.get('s')?.state).toBe('uncertain')
-    expect(r.shown()?.state).toBe('uncertain')
-    expect(r.wire.controls()).toHaveLength(1)
-    r.scope.stop()
-  })
-
-  it('an equal text signed by another person, or written by Conductor, does not stand in for the row; with no name of its own, any person\'s does', async () => {
-    const r = rig()
-    await r.chatReady()
-    r.entry(7, 'Add a /health route', 'Bob')
-    r.entry(8, 'Add a /health route', 'Ada', 'conductor')
-    await nextTick()
-    expect(r.shown()?.state).toBe('dispatched')
-    const anon = rig({ me: '' })
-    await anon.chatReady()
-    anon.entry(7, 'Add a /health route', 'Bob')
-    await nextTick()
-    expect(anon.shown()).toBeUndefined()
-    expect(anon.lines.get('s')?.state).toBe('dispatched')
-    for (const x of [r, anon]) x.scope.stop()
   })
 
   it('a line past the bound, no word within the page\'s wait and no entry: drawn unconfirmed; a later submit_ok removes the record, nothing sent twice', async () => {

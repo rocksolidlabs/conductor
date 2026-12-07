@@ -1,6 +1,4 @@
 import { TOO_LONG } from './protocol'
-import { MAX_ENTRY_TEXT } from './transcript'
-import type { TranscriptEntry } from './protocol'
 import { ReplyError } from './reply'
 import type { OwnLines, RowDrafts } from './rowDrafts'
 
@@ -10,15 +8,15 @@ import type { OwnLines, RowDrafts } from './rowDrafts'
  * the window that has it, one a session, and sent by itself as an ordinary chat line once this window's connection has seen the move
  * completed. Its four states:
  *   - never dispatched (`pending`): drawn as the person's row; a second line is not taken;
- *   - dispatched: on its way, drawn until the transcript's entry or the acknowledgement comes;
+ *   - dispatched: on its way, drawn until the owner names its entry (`submit_entry`) or its own word comes;
  *   - definitely refused: it leaves this store and comes back to the box, in the server's words (`settle`);
  *   - uncertain (no word in time, or the connection closed under it): drawn with the words for an unconfirmed message, and never sent
  *     again.
  * A dispatched or uncertain line leaves this store only by its own connection's word (`settle`: acknowledged, or refused with nothing
  * delivered) or when its session leaves the list (`keep`), never by a transcript entry: the server makes the line's entry in the step
- * that accepts it, after every refusal that guarantees nothing was delivered, and nothing on the wire names the entry a submit made
- * (internal/session/protocol.go, submitProtocol), so an entry can only stand in for the line's row (shownLine), never end the wait for
- * the server's refusal.
+ * that accepts it, after every refusal that guarantees nothing was delivered (internal/session/protocol.go, submitProtocol), so an
+ * entry can only stand in for the line's row, never end the wait for the server's refusal. Which entry is the line's own is told to
+ * this window's connection alone (`submit_entry`, `sawEntry`); no text and no name is compared.
  * Pure: what sends it is `pendingStep`'s caller.
  */
 export type PendingState = 'pending' | 'dispatched' | 'uncertain'
@@ -30,6 +28,8 @@ export interface PendingLine {
   state: PendingState
   /** The transcript's highest entry as the line was dispatched: its own entry comes after. */
   after: number
+  /** The seq of the line's own entry, as the owner named it to this window's connection (`submit_entry`): its row is drawn no more. */
+  entry?: number
 }
 
 export class PendingLines {
@@ -118,6 +118,15 @@ export class PendingLines {
     this.lines.delete(id)
     if (words) this.words.set(id, words)
     return l
+  }
+
+  /**
+   * The owner named the entry the dispatched line made (`submit_entry`, on this window's connection): remembered on its record, so
+   * that its row is drawn no more (shownLine), whatever later becomes of the entry on the page. The record stays until its own word.
+   */
+  sawEntry(id: string, seq: number): void {
+    const l = this.lines.get(id)
+    if (l && l.state !== 'pending' && l.entry === undefined) this.lines.set(id, { ...l, entry: seq })
   }
 
   /** A line never dispatched leaves, to go back to the box: the opening ended without a chat, or this connection may not send it. */
@@ -225,75 +234,12 @@ export function pendingStep(line: Pick<PendingLine, 'state' | 'own'> | undefined
   return v.opens ? 'wait' : 'back'
 }
 
-/** A rune Go's strings.TrimSpace trims (unicode.IsSpace) that ProtocolLine's map leaves in place (it drops the other controls). */
-function trimmed(c: number): boolean {
-  return c === 0x20 || c === 0x0a || c === 0xa0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000
-}
-
 /**
- * The text of the transcript's entry for a chat line, as the server stores it before its bound: its `ProtocolLine`
- * (`internal/session/protocol.go`: a lone surrogate as U+FFFD, as its JSON decoder reads one; CR LF as LF, a CR as LF, a tab as a
- * space, every other control character dropped, Unicode spaces trimmed at both ends). A byte-order mark is no space to Go: it stays.
+ * The session's first line as its row is drawn: its record, until the owner has named the entry it made (`entry`, sawEntry), which
+ * then stands in for it. Nothing else hides the row: no text and no name is compared, and where the owner names no entry (an owner
+ * whose welcome lacks `submitEntry`) the row is drawn until the record's own word.
  */
-export function storedLine(text: string): string {
-  const s = text.split('\r\n').join('\n')
-  const out: string[] = []
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i)
-    if (c >= 0xd800 && c <= 0xdbff) {
-      const d = s.charCodeAt(i + 1)
-      if (d >= 0xdc00 && d <= 0xdfff) {
-        out.push(s.slice(i, i + 2))
-        i++
-      } else out.push(String.fromCharCode(0xfffd))
-      continue
-    }
-    if (c >= 0xdc00 && c <= 0xdfff) out.push(String.fromCharCode(0xfffd))
-    else if (c === 0x0a || c === 0x0d) out.push('\n')
-    else if (c === 0x09) out.push(' ')
-    else if (c < 0x20 || (c >= 0x7f && c <= 0x9f)) continue
-    else out.push(s[i]!)
-  }
-  let a = 0
-  let b = out.length
-  while (a < b && trimmed(out[a]!.charCodeAt(0))) a++
-  while (b > a && trimmed(out[b - 1]!.charCodeAt(0))) b--
-  return out.slice(a, b).join('')
-}
-
-/**
- * The text the server keeps in the line's entry: the line as stored (storedLine), cut as `cutAt` cuts it at MAX_ENTRY_TEXT
- * (internal/session/transcript.go): the longest prefix of at most that many UTF-8 bytes that ends at a character's start. Computed on
- * bytes and decoded keeping a leading byte-order mark, as the server keeps it.
- */
-export function entryText(text: string): string {
-  const line = storedLine(text)
-  const bytes = new TextEncoder().encode(line)
-  if (bytes.length <= MAX_ENTRY_TEXT) return line
-  let n = MAX_ENTRY_TEXT
-  while (n > 0 && (bytes[n]! & 0xc0) === 0x80) n--
-  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes.subarray(0, n))
-}
-
-/**
- * The entry looks like the line's own, for drawing only (nothing names the entry a submit made): a prompt newer than the line's
- * dispatch, a person's own (`by` `person`, as a connection's own submit is signed), signed by this window's person `me` where the page
- * has a name (the name its hello gives), whose text is what the server keeps of the line (entryText, `text`). Another window of the
- * same person that sent the same words looks the same: one message is then not drawn twice, and nothing is lost, since only the
- * line's own connection's word removes its record.
- */
-export function looksLikeOwn(e: Pick<TranscriptEntry, 'kind' | 'seq' | 'text' | 'by' | 'byName'>, line: Pick<PendingLine, 'state' | 'after'>, me: string, text: string): boolean {
-  if (line.state === 'pending' || e.kind !== 'prompt' || e.seq <= line.after || e.by !== 'person') return false
-  const name = me.trim()
-  if (name && e.byName !== name) return false
-  return e.text === text
-}
-
-/** The session's first line as its row is drawn: its record, while no entry of the transcript looks like its own (looksLikeOwn). */
-export function shownLine(lines: PendingLines, id: string, entries: readonly Pick<TranscriptEntry, 'kind' | 'seq' | 'text' | 'by' | 'byName'>[], me: string): PendingLine | undefined {
+export function shownLine(lines: PendingLines, id: string): PendingLine | undefined {
   const l = lines.get(id)
-  if (!l) return undefined
-  if (l.state === 'pending') return l
-  const text = entryText(l.text)
-  return entries.some((e) => looksLikeOwn(e, l, me, text)) ? undefined : l
+  return l && l.entry === undefined ? l : undefined
 }
