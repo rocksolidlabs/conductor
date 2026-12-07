@@ -2,6 +2,7 @@ import { computed, watch } from 'vue'
 import type { SessionConnection } from '~/composables/useSessionConnection'
 import { messageRefusal, ownEntry, pendingStep, returnLine, sendOutcome, type PendingLines, type PendingView } from '~/utils/pendingLine'
 import type { OwnLines, RowDrafts } from '~/utils/rowDrafts'
+import { isEnded } from '~/utils/attention'
 
 /** Where a session's first line goes back to, and whether this window may write to the session at all. */
 export interface PendingLineDeps {
@@ -10,7 +11,10 @@ export interface PendingLineDeps {
   key: () => string
   /** This window's connection is a controller's that may write (not read-only, the session not ended). */
   mayWrite: () => boolean
-  /** The session has ended, as its status told this window (the server says an end with no way message). */
+  /**
+   * The session has ended, as its status told this window (the server says an end with no way message). The welcome's own status is
+   * read here too, at once: the view marks an end its welcome told only after the terminal's replay.
+   */
   ended?: () => boolean
   drafts: RowDrafts
   own: OwnLines
@@ -34,7 +38,8 @@ export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): voi
     moving: conn.moving.value,
     opens: conn.opens.value,
     mayExpand: d.mayWrite() && conn.expand.value,
-    ended: d.ended?.() ?? false,
+    // A session whose welcome says it has ended takes no line from that welcome on, before its replay is read.
+    ended: (d.ended?.() ?? false) || isEnded(conn.welcome.value?.status ?? ''),
   }))
 
   function highest(): number {

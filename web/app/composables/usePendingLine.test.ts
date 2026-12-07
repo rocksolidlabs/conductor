@@ -301,6 +301,33 @@ describe('usePendingLine', () => {
     r.scope.stop()
   })
 
+  it('an ended chat reopened with a line kept: its welcome alone says the end, nothing is sent, and the draft holds the line', async () => {
+    const r = rig()
+    // The page was away: the session reached its chat and ended. The connection made again is welcomed at the chat's way, with expand
+    // and no move, and its status says the end; the view's own mark of it comes only after the terminal's replay (not here).
+    r.conn.welcome.value = undefined
+    await nextTick()
+    r.conn.welcome.value = { t: 'welcome', status: 'exited' } as Welcome
+    r.conn.way.value = 'protocol'
+    r.conn.opens.value = false
+    r.conn.moving.value = false
+    r.conn.expand.value = true
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.wire.sent).toHaveLength(0)
+    expect(r.lines.get('s')).toBeUndefined()
+    expect(r.drafts.text('s')).toBe('Add a /health route')
+    expect(r.own.is('s', 'Add a /health route')).toBe(true)
+    expect(r.lines.opening('s')).toBe(false)
+    // A session stopped reads the same.
+    const st = rig()
+    st.conn.welcome.value = { t: 'welcome', status: 'stopped' } as Welcome
+    await st.chatReady()
+    expect(st.wire.sent).toHaveLength(0)
+    expect(st.drafts.text('s')).toBe('Add a /health route')
+    for (const x of [r, st]) x.scope.stop()
+  })
+
   // Lines whose entry the server keeps otherwise than they were sent: normalised (a trailing newline, a trailing tab). The entry
   // carries what the server kept (protocol.go's ProtocolLine), written here as the server makes it.
   const kept = [
