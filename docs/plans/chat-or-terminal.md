@@ -3582,10 +3582,16 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   drawn starting while the move to it runs. Chat is selected; the box
   takes the cursor when there is no first line.
 - The first line has four states: never sent (a second line is not taken
-  and stays in the box), on its way, refused (back to the box with the
-  server's words), and with no word in time (shown as "Sent, not yet
-  confirmed." and never sent again); its row gives way to the
-  transcript's entry or the acknowledgement. It goes by itself once only
+  and stays in the box), on its way, refused with nothing delivered (back
+  to the box with the server's words), and uncertain: no word in time, or
+  any end that may have delivered it, a failed write among them (shown as
+  "Sent, not yet confirmed." and never sent again); its row gives way to
+  the acknowledgement or to its transcript entry, matched by the text the
+  server stores (no field names it).
+- A press of Terminal ends the opening also while the terminal is shown
+  (from the switch, and from More on a phone); a session that ends while it
+  opens shows its terminal; either way the first line goes back to the
+  chat's draft. It goes by itself once only
   where the connection may send a line for the agent to expand and the
   person wrote it; a control link's line goes back to its box. A line that
   goes back never overwrites another draft.

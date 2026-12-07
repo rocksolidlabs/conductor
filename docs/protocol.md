@@ -10201,8 +10201,20 @@ ordinary `submit` naming a `reqId`, with `expand` where its connection
 was told `expand`, once that connection has seen the move completed (a
 `way` message, or a welcome, with `way: "protocol"` and no `moving`); a
 connection that was not told `expand` sends nothing by itself. A
-refusal of that line (an `error` naming its request) is the page's to
-show; a line with no word in time is never sent again by the page. Two
+refusal of that line (an `error` naming its request) that guarantees
+nothing of it was delivered (`not_sent`, `read_only`, `moving`,
+`too_many_requests`, `bad_frame`, `permission`, `question_answered`,
+`decision`: each answered before the line is queued) gives the page its
+text back; every other end (`input_failed`, `unconfirmed`,
+`session_ended`, no word in time, the connection's end) may have
+delivered it, and the page never sends it again. No field names the
+entry a `submit` made (`submit_ok` carries the request alone, a prompt
+entry no reference): a page that matches its line to the entry compares
+the entry's text with the line as the server stores it (normalised as a
+chat line is, then cut to the entry's bound at a character's start). A
+press of Terminal while the session opens ends the opening, its terminal
+shown or not; the session's end (its `status`, with no `way` message)
+ends it too. Two
 windows that each hold a line are taken in the order their `submit`s
 arrive. When the opening ends without a chat (a `way` message with
 `way: "terminal"`, no `opens` and no `moving`), nothing is sent.

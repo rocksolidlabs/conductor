@@ -1088,7 +1088,12 @@ not take stays in its terminal, the switch saying which.
   answer there, by the question's choices or its own keys, and the chat opens
   by itself with your task sent. Typing anything else into that terminal
   keeps the session in its terminal: it then moves after the agent's first
-  reply, as below, and your task waits in the chat's box, never typed. The
+  reply, as below, and your task waits in the chat's box, never typed.
+  Pressing Terminal there keeps it in its terminal too, with nothing noted, and
+  your task waits in the chat's box. A session that ends while it starts shows
+  its terminal and what its program printed. A task whose sending may have
+  reached the agent (no word in time, a write that failed) stays shown as "Sent,
+  not yet confirmed." and is never offered again as unsent. The
   limits: only the window that launched the session holds the task and sends
   it; a page closed or reloaded before the chat is ready leaves the chat
   empty; in a window whose connection may not send a line as your own (a
