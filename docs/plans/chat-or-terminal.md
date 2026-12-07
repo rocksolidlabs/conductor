@@ -3606,13 +3606,31 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   question.
 - Which keys keep the session on its way to Chat: the question's own
   choices in the app, or in its terminal one key at a time, Enter, an
-  arrow or a digit. Escape, Space, Tab or anything else typed there keeps
-  it in its terminal: it then moves after the agent's first reply and the
-  task waits in the chat's box (Claude Code's form for several tool
-  servers selects with Space: a person who ticks a server there gets that
-  path). A report's prefix that nothing completes (a lone Escape) does not
-  hold the opening for good: the same prefix unresolved at eight looks in
-  a row ends it, noted as a launch as Chat of the older shape, the written
+  arrow or a digit at the trust question (as before: the rule of the
+  output's tail, behind the barrier below); and at a question whose
+  catalog entry names its active forms (Claude Code's question about a
+  folder's tool servers) the keys of the form drawn now, judged by one
+  observation of it alone: the question asked as an instance not answered
+  in the terminal, the frame whole (uncut), exactly one heading of a
+  startup question on it, of that question, exactly one of its forms' foot
+  lines below it, and not the agent's prompt; checked again at the write's
+  commit under the session's lock (the same instance, unanswered, and the
+  screen watcher's revision unmoved: it is moved before every change of
+  that screen, a feed's write or a resize). Space where the form offers it;
+  Escape only as a key the page names (the `key` message, sent only while
+  the session opens in Chat and the welcome says `escapeKey`): a named
+  Escape is a whole key, exempt where the form offers it and answering the
+  question then, and a write anywhere else; a byte Escape is unresolved as
+  before. An Enter on a form that names its confirming row answers only on
+  that row ("Enable selected"); elsewhere on the form it answers nothing.
+  After any key that answers a startup question no key is exempt until a
+  question is asked anew (the barrier). A key before the question is asked
+  is a write at a question with forms. The attention of a question with
+  forms follows its form in every session: withdrawn once a whole frame
+  shows none of its forms, its heading left above the prompt or not.
+  A report's prefix that nothing completes (a lone byte Escape) does not
+  hold the opening for good: the same prefix unresolved at eight looks in a
+  row ends it, noted as a launch as Chat of the older shape, the written
   fact and the prefix left as they are.
 
 ### Row 8: the declaration on the Agents page, the digest and the package's way

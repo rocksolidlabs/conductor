@@ -308,24 +308,40 @@ test('board 3, answered by single keys in its terminal: the chat opens by itself
   }
 })
 
-for (const [how, keys, picked] of [
-  ['Enter', ['Enter'], 'without'],
-  ['an arrow then Enter', ['ArrowUp', 'Enter'], 'use-all'],
+for (const [form, agent, how, keys, verdict] of [
+  ['one server', 'claude-tools', 'Enter', [['Enter', '']], 'confirm without'],
+  ['one server', 'claude-tools', 'Up, Up and Enter', [['ArrowUp', '❯ Use this and all future'], ['ArrowUp', '❯ Use this MCP server'], ['Enter', '']], 'confirm use'],
+  ['one server', 'claude-tools', 'Escape', [['Escape', '']], 'reject'],
+  ['several servers', 'claude-tools2', 'Space, Down, Space, Down and Enter', [['Space', '❯ [ ] tools'], ['ArrowDown', '❯ [✔] search'], ['Space', '❯ [ ] search'], ['ArrowDown', '❯    Enable selected'], ['Enter', '']], 'confirm 0 0'],
+  ['several servers', 'claude-tools2', "Enter on a server's row, Down, Down and Enter", [['Enter', '❯ [ ] tools'], ['ArrowDown', '❯ [✔] search'], ['ArrowDown', '❯    Enable selected'], ['Enter', '']], 'confirm 0 1'],
+  ['several servers', 'claude-tools2', 'Escape', [['Escape', '']], 'reject'],
 ] as const) {
-  test(`the tool servers' question answered with ${how} in its terminal: the chat opens by itself and the task is sent`, async ({ browser }) => {
+  test(`the tool servers' question, its form for ${form}, answered with ${how} in its terminal: the chat opens by itself and the task is sent`, async ({ browser }) => {
     const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
-    const task = `Use the servers (${how}).`
+    // The page's terminals are seen from the load after this one: loaded again, its first draw waited for.
+    await seeTerminals(page)
+    budget(LONG_MS)
+    await page.reload()
+    await expect(page.locator('#dashboard-sidebar-main')).toBeVisible({ timeout: LONG_MS })
+    const task = `Use the servers (${form}, ${how}).`
     try {
-      const { s, conv } = await launchAsChat(page, 'Claude Code (tools)', task)
-      const view = await asksFirst(page, 'claude-tools')
+      const { s, conv } = await launchAsChat(page, agent === 'claude-tools' ? 'Claude Code (tools)' : 'Claude Code (tools, several)', task)
+      const view = await asksFirst(page, agent)
       budget(5 * STEP_MS + 3 * LONG_MS)
+      // Asked: its keys are judged against the question the session shows.
+      await expect(page.locator('[data-way-line]')).toHaveText(`Moves to Chat once ${agent} is ready.`)
+      await expect.poll(async () => (await own.api.session(s.id)).attention?.source, { timeout: LONG_MS }).toBe('trust')
       await page.locator('.terminal-host .xterm-screen').first().click()
-      // One key a write, each a dialog's own key.
-      for (const key of keys) await page.keyboard.press(key)
+      // One key a write, each a key of the form's own; the next only once the form has drawn what the one before did (the server
+      // has read that frame before the page has it): a key judged on a frame the program is redrawing is a write.
+      for (const [key, drawn] of keys) {
+        await page.keyboard.press(key)
+        if (drawn) await expect.poll(() => draws(page, drawn), { timeout: LONG_MS }).toBe(true)
+      }
       await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
       const fresh = await chatConv(s.id, conv)
       await turnDone(page, `stub chat: ${task}`)
-      expect(stubText(conv, 'txt').split('\n')).toContain(`tools: confirm ${picked}`)
+      expect(stubText(conv, 'txt').split('\n')).toContain(`tools: ${verdict}`)
       expect(chatLines(fresh)).toEqual([`chat: ${task}`])
     } finally {
       await page.context().close()
@@ -333,50 +349,60 @@ for (const [how, keys, picked] of [
   })
 }
 
-test('the tool servers\' question answered with Space: the session stays in its terminal, as with Escape, and the task is in the chat\'s box once it moves', async ({ browser }) => {
+test("the tool servers' question, a named Escape and Up at once: the form reads them as one key and stays, and the session moves only after the agent's first reply", async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
-  const task = 'Never typed with Space.'
+  const task = 'Never typed after an Escape.'
   try {
-    const { s, conv } = await launchAsChat(page, 'Claude Code (tools, several)', task)
-    const view = await asksFirst(page, 'claude-tools2')
+    const { s, conv } = await launchAsChat(page, 'Claude Code (tools)', task)
+    const view = await asksFirst(page, 'claude-tools')
     budget(10 * STEP_MS + 4 * LONG_MS)
+    await expect.poll(async () => (await own.api.session(s.id)).attention?.source, { timeout: LONG_MS }).toBe('trust')
     await page.locator('.terminal-host .xterm-screen').first().click()
-    // Space is no key Conductor takes as an answer: it is a write, the opening ends, its move noted for after the first reply.
-    await page.keyboard.press('Space')
+    // Escape and Up in one task of the page's, their keydowns the terminal's own: the page names the Escape and sends the Up as INPUT
+    // right after it, well within the stub's Escape wait. The Up is a write: the opening ends, its move noted for after the first reply.
+    await page.evaluate(() => {
+      const at = document.activeElement ?? document.body
+      for (const [key, keyCode] of [
+        ['Escape', 27],
+        ['ArrowUp', 38],
+      ] as const) {
+        const ev = new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true })
+        Object.defineProperty(ev, 'keyCode', { get: () => keyCode })
+        at.dispatchEvent(ev)
+      }
+    })
     await expect(view).toHaveAttribute('data-way-noted', 'protocol', { timeout: LONG_MS })
-    await expect(page.locator('[data-way-line]')).toHaveText("Moves to Chat after the agent's first reply.")
     await expect(view).toHaveAttribute('data-session-way', 'terminal')
-    // Down to "Enable selected", then Enter: the first server unticked by the Space.
-    for (const key of ['ArrowDown', 'ArrowDown', 'Enter']) await page.keyboard.press(key)
-    await expect.poll(() => stubText(conv, 'txt').split('\n'), { timeout: LONG_MS }).toContain('tools: confirm 0 1')
-    // A first turn in the terminal: the noted move takes the session to its chat, whose box holds the line.
+    expect(stubText(conv, 'txt')).not.toContain('tools:')
+    // The form is still up: answered now, then a first turn in the terminal takes the session to its chat, the line in its box.
+    await page.keyboard.press('Enter')
+    await expect.poll(() => stubText(conv, 'txt').split('\n'), { timeout: LONG_MS }).toContain('tools: confirm without')
     await page.keyboard.type('hello')
     await page.keyboard.press('Enter')
     await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
     await expect(page.locator('[data-chat-view] [data-chat-box] textarea')).toHaveValue(task, { timeout: LONG_MS })
     expect(stubText(conv, 'txt')).not.toContain(task)
-    const now = (await own.api.session(s.id)).agentSession?.id ?? ''
-    expect(chatLines(now).filter((l) => l.includes(task))).toEqual([])
   } finally {
     await page.context().close()
   }
 })
 
-test('the tool servers\' question answered with Escape: the session stays in its terminal, and the task is in the chat\'s box once it moves', async ({ browser }) => {
+test("the trust question answered with Escape: Escape is no key of that question, the session stays in its terminal, and the task is in the chat's box once it moves", async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
-  const task = 'Never typed either.'
+  const task = 'Never typed at the trust question.'
   try {
-    const { s, conv } = await launchAsChat(page, 'Claude Code (tools)', task)
-    const view = await asksFirst(page, 'claude-tools')
+    const { s, conv } = await launchAsChat(page, 'Claude Code (trust)', task)
+    const view = await asksFirst(page)
     budget(10 * STEP_MS + 4 * LONG_MS)
     await page.locator('.terminal-host .xterm-screen').first().click()
     await page.keyboard.press('Escape')
-    await expect.poll(() => stubText(conv, 'txt').split('\n'), { timeout: LONG_MS }).toContain('tools: reject')
-    // Escape is no answer Conductor can tell from a report's start: the opening ends, its move noted for after the first reply.
     await expect(view).toHaveAttribute('data-way-noted', 'protocol', { timeout: LONG_MS })
     await expect(page.locator('[data-way-line]')).toHaveText("Moves to Chat after the agent's first reply.")
     await expect(view).toHaveAttribute('data-session-way', 'terminal')
-    // A first turn in the terminal: the noted move takes the session to its chat, whose box holds the line.
+    // The stub ignores the Escape: Down and Enter trust the folder; a first turn in the terminal moves the session.
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => stubText(conv, 'txt').split('\n'), { timeout: LONG_MS }).toContain('trust: yes')
     await page.keyboard.type('hello')
     await page.keyboard.press('Enter')
     await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })

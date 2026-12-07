@@ -1848,19 +1848,23 @@ claude_trust() {
 }
 
 # claude_tools draws Claude Code's question about a folder's tool servers
-# (STUB_CLAUDE_TOOLS), after its trust, under a rule the window's width:
-# with 1 its form for one server, with 2 its form for several. One server:
-# three choices, the third highlighted as first drawn; Down and Up move the
-# highlight (a key's sequence read after its Escape), Enter picks it and a
-# lone Escape rejects; anything else is ignored ("tools: confirm use",
-# "tools: confirm use-all", "tools: confirm without", "tools: reject").
-# Several: two servers, both ticked and the first highlighted as first
-# drawn, and "Enable selected" under them; Down and Up move the highlight,
-# Space ticks or unticks the server highlighted, Enter on "Enable selected"
-# confirms ("tools: confirm 1 0": the ticks), a lone Escape rejects them all
-# ("tools: reject"). The stub's own guesses, not the program's: Enter on a
-# server's row ticks or unticks it as Space does, and Space on "Enable
-# selected" does nothing.
+# (STUB_CLAUDE_TOOLS), after its trust, under a rule the window's width,
+# as the program draws it: with 1 its form for one server, with 2 its form
+# for several. One server: three choices, the third highlighted as first
+# drawn; Down and Up move the highlight, Enter picks it ("tools: confirm
+# use", "tools: confirm use-all", "tools: confirm without"). Several: two
+# servers, both ticked and the first highlighted as first drawn, and
+# "Enable selected" under them ("❯    Enable selected" highlighted); Down and
+# Up move the highlight, Space or Enter on a server's row ticks or unticks
+# it ("[ ]" unticked) and leaves the form up, Enter on "Enable selected"
+# confirms ("tools: confirm 1 0": the ticks). On either, a lone Escape
+# rejects ("tools: reject") and the program goes on to its prompt. An
+# Escape and the next key within the stub's Escape wait (60 ms: the program
+# reads a key that comes some 30 ms after its Escape with it, as one key,
+# and one some 90 ms after it as a key of its own) are one key the form
+# ignores: nothing is drawn, the form stays. Space on the form for one
+# server and on "Enable selected", and any other key, do nothing here: what
+# the program does with them is not known.
 claude_tools() {
 	local sel=0 seq verdict='' i rule='' cols
 	local -a names=(tools search) ticked=(1 1) choices=(use use-all without)
@@ -1887,7 +1891,8 @@ claude_tools() {
 				if ((ticked[i])); then b='[✔]'; else b='[ ]'; fi
 				t+="  $m $b ${names[i]}"$'\n'
 			done
-			t+=$'       Enable selected\n Space to select · Esc to reject all\n'
+			if ((sel == 2)); then t+=$'  ❯    Enable selected\n'; else t+=$'       Enable selected\n'; fi
+			t+=$' Space to select · Esc to reject all\n'
 		fi
 		dialog_draw "$t"
 	}
@@ -1913,17 +1918,24 @@ claude_tools() {
 			fi
 			;;
 		$'\e')
+			# The stub's Escape wait: what comes within it is read with the
+			# Escape as one key.
 			seq=''
-			IFS= read -rsn2 -t 0.2 seq || true
+			IFS= read -rsn2 -t 0.06 seq || true
 			case $seq in
-			'[B') ((sel < 2)) && sel=$((sel + 1)) ;;
-			'[A') ((sel > 0)) && sel=$((sel - 1)) ;;
+			'[B')
+				((sel < 2)) && sel=$((sel + 1))
+				claude_tools_now
+				;;
+			'[A')
+				((sel > 0)) && sel=$((sel - 1))
+				claude_tools_now
+				;;
 			'')
 				verdict=reject
 				break
 				;;
 			esac
-			claude_tools_now
 			;;
 		esac
 	done
