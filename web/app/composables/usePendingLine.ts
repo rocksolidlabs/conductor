@@ -1,8 +1,9 @@
-import { computed, watch } from 'vue'
+import { computed, onScopeDispose, watch } from 'vue'
 import type { SessionConnection } from '~/composables/useSessionConnection'
 import { messageRefusal, pendingStep, returnLine, sendOutcome, type PendingLines, type PendingView } from '~/utils/pendingLine'
 import type { OwnLines, RowDrafts } from '~/utils/rowDrafts'
 import { isEnded } from '~/utils/attention'
+import { ANSWER_TIMEOUT_MS } from '~/utils/transport/base'
 
 /** Where a session's first line goes back to, and whether this window may write to the session at all. */
 export interface PendingLineDeps {
@@ -25,8 +26,9 @@ export interface PendingLineDeps {
  * chat completed (the way the chat's, no move under way) and, at that moment, may send its own line for the agent to expand (the
  * server's `expand`), and the line is the person's own; it then goes SO, as the chat's box sends such a line (`submitAcked` with
  * `expand`), never into a terminal. Where the connection may not, or the opening ended in its terminal, the line goes back to the box.
- * A refused line comes back to the box in the owner's words; a line with no word in time stays drawn as unconfirmed and is never sent
- * again. Its record leaves only by its own connection's word (acknowledged, or refused with nothing delivered), never by a transcript
+ * A refused line comes back to the box in the owner's words; a line with no word within ANSWER_TIMEOUT_MS, the connection's end, or an
+ * error that does not guarantee nothing was delivered is drawn as unconfirmed and never sent again, and a word that comes later on the
+ * same connection still settles it. Its record leaves only by its own connection's word (acknowledged, or refused with nothing delivered), never by a transcript
  * entry, which only stands in for its row (shownLine, in the chat).
  */
 export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): void {
@@ -39,6 +41,15 @@ export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): voi
     // A session whose welcome says it has ended takes no line from that welcome on, before its replay is read.
     ended: (d.ended?.() ?? false) || isEnded(conn.welcome.value?.status ?? ''),
   }))
+
+  /** The dispatch whose word is awaited (each dispatch its own), and the timer that draws it unconfirmed, cleared at its word. */
+  let sends = 0
+  let wait: number | undefined
+  function clearWait() {
+    if (wait !== undefined) window.clearTimeout(wait)
+    wait = undefined
+  }
+  onScopeDispose(clearWait)
 
   function highest(): number {
     let n = 0
@@ -70,9 +81,24 @@ export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): voi
       if (step !== 'send') return
       const l = d.lines.dispatch(id, highest())
       if (!l) return
-      conn.submitAcked(l.text, { expand: true }).then(
-        (acked) => void d.lines.settle(id, acked ? 'sent' : 'uncertain'),
+      const mine = ++sends
+      clearWait()
+      // The words for an unconfirmed message are the drawing's: no word within ANSWER_TIMEOUT_MS of the dispatch. The wait for the
+      // word goes on as long as the connection lives (untilClosed): the server says submit_ok at the agent's acknowledgement, up to
+      // its AcceptWait (30 s) after the write, and a refusal of a line already counted unconfirmed still returns its text.
+      wait = window.setTimeout(() => {
+        wait = undefined
+        if (sends === mine) d.lines.settle(id, 'uncertain')
+      }, ANSWER_TIMEOUT_MS)
+      conn.submitAcked(l.text, { expand: true, untilClosed: true }).then(
+        (acked) => {
+          if (sends !== mine) return
+          clearWait()
+          d.lines.settle(id, acked ? 'sent' : 'uncertain')
+        },
         (e: unknown) => {
+          if (sends !== mine) return
+          clearWait()
           const outcome = sendOutcome(e)
           const back = d.lines.settle(id, outcome, outcome === 'refused' ? messageRefusal(e) : '')
           if (back) returnLine(d.drafts, d.own, id, back)
