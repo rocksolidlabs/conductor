@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -450,14 +449,7 @@ type RecipeQuestion struct {
 	// in its terminal by the program's own keys, with no answers, never
 	// one asked at any time.
 	InTerminal bool `json:"inTerminal,omitempty"`
-	// Keys is the catalog's keys: keys the question's screen offers beyond
-	// every dialog's, only "space" (RecipeKeySpace), each once.
-	Keys []string `json:"keys,omitempty"`
 }
-
-// RecipeKeySpace is the one key a recipe's question may name
-// (RecipeQuestion.Keys).
-const RecipeKeySpace = "space"
 
 // Bounds of a HostRecipe: the catalog's own (catalog.MaxQuestions,
 // MaxTrustAnswers and the rest, a pattern's 200 bytes), and MaxHostRecipe
@@ -508,11 +500,6 @@ func (r HostRecipe) Check() error {
 		}
 		if q.InTerminal && (q.Anytime || q.AnswersFromScreen || len(q.Answers) > 0) {
 			return fmt.Errorf("recipe: question %d: inTerminal only for a startup question with no answers", i+1)
-		}
-		for j, k := range q.Keys {
-			if k != RecipeKeySpace || slices.Index(q.Keys, k) != j {
-				return fmt.Errorf("recipe: question %d: keys: %q is not a key a question can name", i+1, k)
-			}
 		}
 	}
 	return nil

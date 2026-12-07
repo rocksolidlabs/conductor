@@ -1330,8 +1330,6 @@ export interface HostRecipeQuestion {
    * one with no answers, not asked at any time and with no answers read off the screen; nothing of Conductor's answers it.
    */
   inTerminal?: boolean
-  /** Keys the question's screen offers beyond every dialog's: only `space` (Claude Code's form for several tool servers), each once. */
-  keys?: string[]
 }
 /** The recipe's bounds: questions, answers to each (labels in characters once trimmed, as the catalog counts; keys in bytes), a pattern's bytes, the encoding's bytes. */
 export const HOST_MAX_RECIPE_QUESTIONS = 8

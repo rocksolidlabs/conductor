@@ -968,8 +968,7 @@ to each question, a label of 1 to 60 characters (counted trimmed of
 surrounding spaces, as the catalog counts) and keys of 1 to 48 bytes;
 each pattern at most 200 bytes, the prompt shape's too; a question's
 `inTerminal` (a boolean, below) set on a question with answers, one asked
-at any time or one whose answers are read off the screen; a question's
-`keys` holding anything but `space`, or `space` twice. A host
+at any time or one whose answers are read off the screen. A host
 publishing to a switchyard (the server's uplink) watches nothing of one;
 an older host ignores the field. A host reads `registered` ignoring the
 fields it does not know, so a host that does not know a question's
@@ -2172,7 +2171,7 @@ keys that pick it, the trusting answer first (Claude Code highlights "No,
 exit", so its trusting answer is Down then Enter; Codex highlights the trusting
 answer, so Enter). While it shows, the owner refuses a person's `submit`, a
 `chat` to the agent and a `chat_send` with `not_sent`. The agent's other
-startup questions, the catalog's `questions` (`[{prompt, words?, anytime?, answers, answersFromScreen?, modeAnswers?, typedAnswers?, inTerminal?, keys?}]`,
+startup questions, the catalog's `questions` (`[{prompt, words?, anytime?, answers, answersFromScreen?, modeAnswers?, typedAnswers?, inTerminal?}]`,
 at most 8, each prompt and its answers bounded as `trustPrompt` and
 `trustAnswers` are; a saved agent that leaves them out keeps the replaced
 agent's), are held the same way, with `source` `trust`, the words of the one
@@ -2188,14 +2187,7 @@ answered in its terminal by the program's own keys: it is raised with no
 it is not ended as at a screen no answer passes: its line waits there, as at
 any startup question, until the turn's start bound. Claude Code's built-in
 entry has its question about a folder's tool servers (`New MCP server(s)
-found in`) so marked. A question's `keys` (optional; only `space`, each
-once: an entry or a recipe naming any other is refused) names keys its own
-screen offers beyond every dialog's (a digit, Enter, an arrow): while a
-session that opens in Chat shows that question, a person's single Space is
-taken as an answer to it, as a single dialog key is, and the session stays
-on its way to Chat. Claude Code's question about a folder's tool servers
-names `space` (its form for several servers selects with it); Escape, Tab
-and any other key stay a write there. Codex's built-in entry has
+found in`) so marked. Codex's built-in entry has
 "Hooks need review" (round 13), which Codex 0.161 draws when its hooks are
 new or changed: Trust all and continue is `2` then Enter, Continue without
 trusting `3` then Enter; the highlighted Review hooks is what a bare Enter

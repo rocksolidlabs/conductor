@@ -20,8 +20,8 @@ import (
 // nothing. A mouse report is a write. The one exemption: while a startup
 // question the session recognises is drawn, a reply naming it whose bytes
 // are exactly one of its own choices, or a write that is exactly one key
-// of a dialog (a digit, Enter, one arrow; one Space on a question whose
-// screen offers it), with nothing unresolved before it.
+// of a dialog (a digit, Enter, one arrow), with nothing unresolved before
+// it.
 
 // account notes what the write data, committed to the terminal now, is
 // to the written fact (o: a submission's line, the exemption). It runs on
@@ -153,20 +153,17 @@ func oneDialogKey(data []byte) bool {
 // (input's before), on present evidence, the readings the input path makes
 // already: drawn whether the startup watcher's output shows a startup
 // question the session recognises drawn now (asked yet or not: it is drawn
-// before it is asked), and space whether that question's screen offers
-// Space (StartupQuestion.Space), both from the one reading; shown the
-// attention the session shows, and shownDrawn whether that output shows
-// its question drawn now, by its words; question the question a reply
-// names ("" for a person's keys) and own whether the reply is to the
-// question shown, its still-on-screen check and its claim passed by its
-// guard. A person's keys are exempt only as exactly one dialog key while
-// such a question is drawn, or exactly one Space while one that offers it
-// is; a reply only as exactly one of the shown startup question's own
-// choices while that question is the one drawn. Anything uncertain is a
-// write: Tab, Escape and every letter among it.
-func exemptWrite(shown Attention, shownDrawn, drawn, space bool, question string, own bool, data []byte) bool {
+// before it is asked); shown the attention the session shows, and
+// shownDrawn whether that output shows its question drawn now, by its
+// words; question the question a reply names ("" for a person's keys) and
+// own whether the reply is to the question shown, its still-on-screen
+// check and its claim passed by its guard. A person's keys are exempt only
+// as exactly one dialog key while such a question is drawn; a reply only
+// as exactly one of the shown startup question's own choices while that
+// question is the one drawn. Anything uncertain is a write.
+func exemptWrite(shown Attention, shownDrawn, drawn bool, question string, own bool, data []byte) bool {
 	if question == "" {
-		return drawn && (oneDialogKey(data) || space && len(data) == 1 && data[0] == ' ')
+		return drawn && oneDialogKey(data)
 	}
 	return own && shownDrawn && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && isChoice(shown, data)
 }

@@ -1985,11 +1985,6 @@ type StartupQuestion struct {
 	// program's own keys (the catalog's inTerminal): it offers no choices,
 	// and StartupInTerminal says it is the one shown.
 	InTerminal bool
-	// Space marks a question whose screen offers Space among its keys (the
-	// catalog's keys: space, Claude Code's form for several tool servers):
-	// a person's write of exactly one Space while it is drawn is the
-	// written fact's exemption, as one dialog key is (exemptWrite).
-	Space bool
 }
 
 // read returns what text, the screen the questions asked during the work
@@ -4382,7 +4377,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// screen goes behind, so that the watcher asks only what is drawn
 		// after.
 		startupOnScreen, onScreenHeld := false, false
-		startupDrawn, spaceDrawn := false, false
+		startupDrawn := false
 		var startupWords string
 		if s.trust != nil && !quiet && !isTerminalReport(data) && s.trust.Watching() {
 			text := s.trust.Text()
@@ -4392,9 +4387,6 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// evidence a raw dialog key's exemption from the written fact
 			// needs (exemptWrite).
 			startupDrawn = on
-			// Which question it is, from the same reading: one whose screen
-			// offers Space (StartupQuestion.Space) exempts a single Space too.
-			spaceDrawn = on && q != nil && q.Space
 			if q != nil && picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, maybe) {
 				startupWords = words
 				if picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, keys) {
@@ -4404,7 +4396,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 				}
 			}
 		}
-		exempt = exemptWrite(shown, drawnNow, startupDrawn, spaceDrawn, question, ownAnswer, data)
+		exempt = exemptWrite(shown, drawnNow, startupDrawn, question, ownAnswer, data)
 		if startupOnScreen && !startupAnswer && !ownAnswer {
 			s.mu.Lock()
 			att := s.info.Attention

@@ -129,10 +129,6 @@ func TestTheRecipeCarriesTheToolServersQuestionsMark(t *testing.T) {
 			if q.InTerminal != sq.InTerminal {
 				t.Fatalf("%s: question %d's mark %v compiled as %v", name, i, q.InTerminal, sq.InTerminal)
 			}
-			// Its keys travel too, and compile to the session's Space.
-			if want := q.InTerminal; sq.Space != want || want != (len(q.Keys) == 1 && q.Keys[0] == proto.RecipeKeySpace) {
-				t.Fatalf("%s: question %d's keys %v compiled as Space %v", name, i, q.Keys, sq.Space)
-			}
 			if !q.InTerminal {
 				continue
 			}

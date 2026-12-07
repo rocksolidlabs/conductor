@@ -41,10 +41,7 @@
 				},
 				{
 					"prompt": "New\\s*MCP\\s*servers?\\s*found\\s*in",
-					"inTerminal": true,
-					"keys": [
-						"space"
-					]
+					"inTerminal": true
 				}
 			],
 			"confirmSubmit": true
