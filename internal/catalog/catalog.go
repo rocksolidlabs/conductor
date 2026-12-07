@@ -488,6 +488,11 @@ func validate(a Agent) error {
 		if q.InTerminal && (q.Anytime || q.AnswersFromScreen || len(q.Answers) > 0) {
 			return fmt.Errorf("agent %s: questions[%d].inTerminal: only for a startup question with no answers", a.ID, i)
 		}
+		for j, k := range q.Keys {
+			if k != QuestionKeySpace || slices.Index(q.Keys, k) != j {
+				return fmt.Errorf("agent %s: questions[%d].keys[%d]: %q is not a key a question can name (only %q, once)", a.ID, i, j, k, QuestionKeySpace)
+			}
+		}
 		if q.AnswersFromScreen && (!q.Anytime || len(q.Answers) > 0 && q.Words == "") {
 			return fmt.Errorf("agent %s: questions[%d].answersFromScreen: only for a question asked at any time (anytime), and with answers of its own only with words (a form's top row)", a.ID, i)
 		}
@@ -1001,7 +1006,18 @@ type Question struct {
 	// answers, not one asked at any time. Claude Code's question about a
 	// folder's own tool servers is one.
 	InTerminal bool `json:"inTerminal,omitempty"`
+	// Keys names keys the question's own screen offers beyond those of
+	// every dialog (a digit, Enter, an arrow), which a person's single key
+	// at it leaves the session on its way to a chat that opens (the written
+	// fact's exemption): the only one now is QuestionKeySpace, Claude Code's
+	// form for several tool servers selecting with Space. Any other value is
+	// refused.
+	Keys []string `json:"keys,omitempty"`
 }
+
+// QuestionKeySpace is the one key a question may name (Question.Keys): the
+// Space bar.
+const QuestionKeySpace = "space"
 
 // MaxQuestions bounds Agent.Questions.
 const MaxQuestions = 8

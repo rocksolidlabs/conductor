@@ -32,7 +32,7 @@ func Recipe(a catalog.Agent) *proto.HostRecipe {
 	for _, q := range a.Questions {
 		r.Questions = append(r.Questions, proto.RecipeQuestion{
 			Prompt: q.Prompt, Words: q.Words, Anytime: q.Anytime, Answers: recipeAnswers(q.Answers),
-			AnswersFromScreen: q.AnswersFromScreen, ModeAnswers: q.ModeAnswers, TypedAnswers: q.TypedAnswers, InTerminal: q.InTerminal,
+			AnswersFromScreen: q.AnswersFromScreen, ModeAnswers: q.ModeAnswers, TypedAnswers: q.TypedAnswers, InTerminal: q.InTerminal, Keys: slices.Clone(q.Keys),
 		})
 	}
 	if r.Empty() {
@@ -140,7 +140,8 @@ func CompileRecipe(r *proto.HostRecipe) (Watch, error) {
 	}
 	w.TrustAnswers = sessionOptions(r.TrustAnswers)
 	for _, q := range r.Questions {
-		sq := session.StartupQuestion{Anytime: q.Anytime, Answers: sessionOptions(q.Answers), FromScreen: q.AnswersFromScreen && q.Anytime, InTerminal: q.InTerminal}
+		sq := session.StartupQuestion{Anytime: q.Anytime, Answers: sessionOptions(q.Answers), FromScreen: q.AnswersFromScreen && q.Anytime, InTerminal: q.InTerminal,
+			Space: slices.Contains(q.Keys, proto.RecipeKeySpace)}
 		if sq.Pattern, err = catalog.CompilePattern(q.Prompt); err != nil {
 			return Watch{}, ErrRecipeQuestion
 		}

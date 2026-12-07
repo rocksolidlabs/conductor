@@ -46,7 +46,8 @@ func hostRecipes(t *testing.T) []byte {
 // testdata/host-recipes.json was written by origin/main at 66aff7ee, with
 // this file copied into a checkout of it, and written again with Claude
 // Code's question about a folder's tool servers added, marked inTerminal
-// (#1252), its only change; a host that does not know the mark ignores it
+// (#1252), its only change, and again with that question's keys (space,
+// #1252); a host that does not know the mark or the keys ignores them
 // (proto's TestARecipeQuestionAnsweredInItsTerminal):
 //
 //	CONDUCTOR_HOST_RECIPES=$PWD/internal/api/testdata/host-recipes.json go test ./internal/api -run '^TestTheRecipeAHostIsSentIsMains$'

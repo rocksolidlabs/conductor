@@ -210,8 +210,10 @@ func defaults() []Agent {
 				// no answer for it (InTerminal): a person answers it in the
 				// terminal with the program's own keys, and a Brakeman turn
 				// that meets it waits as at any startup question.
+				// Its form for several servers selects with Space (Keys).
 				Prompt:     `New\s*MCP\s*servers?\s*found\s*in`,
 				InTerminal: true,
+				Keys:       []string{QuestionKeySpace},
 			}},
 		},
 		{
