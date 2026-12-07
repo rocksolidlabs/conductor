@@ -166,10 +166,12 @@ export function replyOutcomeOf(e: unknown): 'sent' | 'refused' {
     case 'expired':
       return 'refused'
     // Its outcome is open: the line was typed and not entered, or may be typed yet (no word in time, the connection gone while
-    // the owner holds it for the session's turn). Sent again, it would be typed twice.
+    // the owner holds it for the session's turn), or was written to a chat's agent and not acknowledged (`unconfirmed`: its
+    // timeout, or a move that ended its way). Sent again, it would be typed twice.
     case 'input_failed':
     case 'no_word':
     case 'closed':
+    case 'unconfirmed':
       return 'sent'
     // The page's own: nothing left the page.
     case TOO_LONG:

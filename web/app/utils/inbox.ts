@@ -634,12 +634,12 @@ export function phoneOffer(origin: string): PhoneOffer {
 /**
  * What an answer's failure says of it: `not_sent` when nothing left this browser (no connection, a view-only link, a reply that
  * names no question the page could tell the session), `unconfirmed` when it went and no word came (`no_word`: the owner said nothing
- * in time; `closed`: the connection went first), `refused` for the owner's own refusal (`question_answered` and its other codes),
- * which is the answer's receipt.
+ * in time; `closed`: the connection went first; `unconfirmed`: the owner wrote it to a chat's agent, which did not acknowledge it),
+ * `refused` for the owner's own refusal (`question_answered` and its other codes), which is the answer's receipt.
  */
 export function answerFailure(e: unknown): 'not_sent' | 'unconfirmed' | 'refused' {
   if (!(e instanceof ReplyError)) return 'not_sent'
-  if (e.code === 'no_word' || e.code === 'closed') return 'unconfirmed'
+  if (e.code === 'no_word' || e.code === 'closed' || e.code === 'unconfirmed') return 'unconfirmed'
   if (e.code === 'not_connected' || e.code === NO_QUESTION) return 'not_sent'
   return 'refused'
 }

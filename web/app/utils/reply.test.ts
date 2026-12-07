@@ -165,7 +165,7 @@ describe('replyOutcomeOf', () => {
   it('reads every word the owner gives a reply, and the page\'s own, by its code: none by default', () => {
     for (const code of ['question_answered', 'decision', 'not_sent', 'read_only', 'session_ended', 'too_many_requests', 'bad_frame', 'revoked', 'expired'])
       expect(replyOutcomeOf(new ReplyError(code, 'no')), code).toBe('refused')
-    for (const code of ['input_failed', 'no_word', 'closed']) expect(replyOutcomeOf(new ReplyError(code, 'open')), code).toBe('sent')
+    for (const code of ['input_failed', 'no_word', 'closed', 'unconfirmed']) expect(replyOutcomeOf(new ReplyError(code, 'open')), code).toBe('sent')
     for (const code of [TOO_LONG, 'no_question', 'not_connected']) expect(replyOutcomeOf(new ReplyError(code, 'page')), code).toBe('refused')
     expect(replyOutcomeOf(new Error('This link is view-only'))).toBe('refused')
   })
