@@ -1,3 +1,4 @@
+import { TOO_LONG } from './protocol'
 import { ReplyError } from './reply'
 import type { OwnLines, RowDrafts } from './rowDrafts'
 
@@ -167,9 +168,27 @@ export function messageRefusal(e: unknown): string {
   return (e instanceof ReplyError && MESSAGE_FAILED[e.code]) || 'The message was not sent.'
 }
 
-/** What a refusal of a line's send says of it: `uncertain` when it may have reached the session (no word, the connection's end). */
+/**
+ * The codes a send of a chat line ends in that guarantee nothing of it reached the agent, from the server's own code
+ * (`internal/session`: `Submit`, `submitProtocol`, `AnswerResult`, `chatCode`) and the transport's: each is answered before the line
+ * is queued for the agent, or before its frame leaves the page.
+ *   - `not_sent`: a terminal's guard held it (a question, not at the prompt), nothing typed; a line for the agent to expand where
+ *     none may go (`ErrNoExpand`), or a connection whose lines cannot reach the chat (`ErrOperatorOnly`), refused before the queue;
+ *   - `read_only`: a view link's, before anything; `moving`: a move under way, refused before the queue;
+ *   - `too_many_requests`: the chat's queue full (`ErrTooManyQueued`), before the queue;
+ *   - `bad_frame`: a line past its bound or a frame not whole, before the queue;
+ *   - `permission`, `question_answered`, `decision`: a line naming a question no longer its to answer, before any claim;
+ *   - the page's own `not_connected` and `too_long` (TOO_LONG): its frame was never sent.
+ * Every other end may have delivered some or all of it, and is uncertain: `input_failed` (the write to the agent failed, perhaps
+ * half made: `sendNext`; also every error the server's words do not name), `unconfirmed` (written, no acknowledgement in time),
+ * `session_ended` (also told to the message on its way as the session ends), the page's `no_word` (no word in time) and `closed`
+ * (the connection ended after the frame left), and any code this page does not know.
+ */
+export const NOTHING_DELIVERED: ReadonlySet<string> = new Set(['not_sent', 'read_only', 'moving', 'too_many_requests', 'bad_frame', 'permission', 'question_answered', 'decision', 'not_connected', TOO_LONG])
+
+/** What an end of a line's send says of it: `refused` only where nothing of it can have reached the agent, else `uncertain`. */
 export function sendOutcome(e: unknown): 'uncertain' | 'refused' {
-  return e instanceof ReplyError && (e.code === 'no_word' || e.code === 'unconfirmed' || e.code === 'closed') ? 'uncertain' : 'refused'
+  return e instanceof ReplyError && NOTHING_DELIVERED.has(e.code) ? 'refused' : 'uncertain'
 }
 
 /** A returned line goes back into its session's box, never over another line there (RowDrafts.putBack), still the person's own when it was. */

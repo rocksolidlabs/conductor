@@ -179,6 +179,33 @@ describe('usePendingLine', () => {
     r.scope.stop()
   })
 
+  it('a write to the agent that failed (input_failed) may have delivered it: unconfirmed, the box empty, never sent again', async () => {
+    const r = rig()
+    await r.chatReady()
+    const sent = r.wire.controls()[0]!
+    r.wire.receive(encodeControl({ t: 'error', code: 'input_failed', message: 'input could not be delivered', requestId: sent.reqId as string }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.lines.get('s')?.state).toBe('uncertain')
+    expect(r.drafts.text('s')).toBe('')
+    expect(r.lines.said('s')).toBe('')
+    r.conn.welcome.value = { t: 'welcome' } as Welcome
+    await nextTick()
+    expect(r.wire.controls()).toHaveLength(1)
+    r.scope.stop()
+  })
+
+  it('each answer that guarantees nothing was delivered returns the text to the box', async () => {
+    for (const code of ['not_sent', 'read_only', 'moving', 'too_many_requests', 'bad_frame']) {
+      const r = rig()
+      await r.chatReady()
+      r.wire.receive(encodeControl({ t: 'error', code, message: `refused: ${code}`, requestId: r.wire.controls()[0]!.reqId as string }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(r.lines.get('s'), code).toBeUndefined()
+      expect(r.drafts.text('s'), code).toBe('Add a /health route')
+      r.scope.stop()
+    }
+  })
+
   it('where the connection may not send its own line for the agent to expand (a control link\'s viewer): not sent, back to the box', async () => {
     const r = rig()
     await r.chatReady(false)

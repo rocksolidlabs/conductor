@@ -93,10 +93,10 @@ describe('PendingLines: one line a session, four states', () => {
 })
 
 describe('sendOutcome: what a refusal of the send says of the line', () => {
-  it('no word, unconfirmed or the connection closed under it: uncertain; any refusal the owner or the page made: refused', () => {
-    for (const c of ['no_word', 'unconfirmed', 'closed']) expect(sendOutcome(new ReplyError(c, 'x'))).toBe('uncertain')
-    for (const c of ['not_sent', 'moving', 'too_many_requests', 'read_only', 'not_connected', 'too_long']) expect(sendOutcome(new ReplyError(c, 'x'))).toBe('refused')
-    expect(sendOutcome(new Error('x'))).toBe('refused')
+  it('refused only where nothing can have been delivered; a failed write, no word, an end on its way, anything unknown: uncertain', () => {
+    for (const c of ['not_sent', 'read_only', 'moving', 'too_many_requests', 'bad_frame', 'permission', 'question_answered', 'decision', 'not_connected', 'too_long']) expect(sendOutcome(new ReplyError(c, 'x'))).toBe('refused')
+    for (const c of ['input_failed', 'unconfirmed', 'session_ended', 'no_word', 'closed', 'something_new']) expect(sendOutcome(new ReplyError(c, 'x'))).toBe('uncertain')
+    expect(sendOutcome(new Error('x'))).toBe('uncertain')
   })
   it('a refusal comes back in the owner\'s words, else the chat\'s for its code', () => {
     expect(messageRefusal(new ReplyError('not_sent', 'the agent asks a question on its screen'))).toBe('the agent asks a question on its screen')
