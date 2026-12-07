@@ -315,7 +315,8 @@ test('the tool servers\' question answered with Space and Enter in its terminal:
     const view = await asksFirst(page, 'claude-tools')
     budget(5 * STEP_MS + 3 * LONG_MS)
     await page.locator('.terminal-host .xterm-screen').first().click()
-    // One key a write: Space ticks the first server, Enter confirms.
+    // One key a write: Space ticks the first server, Enter confirms. The stub redraws the form's foot line in place some 3,600
+    // bytes after its heading each time it draws it: the heading has left the output's tail, and the screen still shows it.
     await page.keyboard.press('Space')
     await page.keyboard.press('Enter')
     await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })

@@ -1853,7 +1853,10 @@ claude_trust() {
 # ticks the box the highlight is on, Down and Up move the highlight (a
 # key's sequence read after its Escape), Enter confirms and a lone Escape
 # rejects them all; anything else is ignored. What became of it goes into
-# the transcript ("tools: confirm 1 0 0", "tools: reject 0 0 0").
+# the transcript ("tools: confirm 1 0 0", "tools: reject 0 0 0"). Each time
+# it is drawn its foot line is then redrawn in place sixty times, as a TUI
+# that repaints its foot does: some 3,600 bytes after the heading, which so
+# leaves the output's last 1,024 bytes while the screen still shows it.
 claude_tools() {
 	local sel=0 seq verdict='' i
 	local -a names=(tools search files) ticked=(0 0 0)
@@ -1867,6 +1870,11 @@ claude_tools() {
 		done
 		t+=$'\n Space to select · Enter to confirm · Esc to reject\n'
 		dialog_draw "$t"
+		local foot='' n
+		for ((n = 0; n < 60; n++)); do
+			foot+=$'\e[1A\r\e[2K Space to select · Enter to confirm · Esc to reject\n'
+		done
+		printf '%s' "$foot"
 	}
 	dialog_begin claude_tools_now
 	while dialog_key claude_tools_now; do
