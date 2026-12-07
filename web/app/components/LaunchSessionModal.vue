@@ -602,7 +602,8 @@ async function submit() {
     keptWays.set(body.agentId, way)
     const kept = launchStorage()
     writeLast(kept, afterLaunch(readLast(kept), remembered))
-    toast.add({ title: 'Session started', description: session.name, color: 'success', icon: 'i-lucide-play' })
+    // The launch takes the person to the session's page (the layout's `launched`): the page says it started, so no toast says it
+    // again over the page (it covered the box's Send).
     emit('launched', session)
     if (openings !== sentFrom) return
     open.value = false
