@@ -302,11 +302,11 @@ export function pendingStep(line: Pick<PendingLine, 'state' | 'own'> | undefined
 
 /**
  * The task this window holds for a session that opens in Chat, drawn as the person's row under the line that says the move to come
- * while the terminal is shown (`lineShown`): its text while it was never sent; nothing once it is sent (dispatched, whatever its
- * word), gone back to the box, or the opening's line gone.
+ * while its terminal is shown (`terminalShown`): its text while it was never sent; nothing once it is sent (dispatched, whatever its
+ * word) or gone back to the box (the opening ended), and nothing while the chat shows it as its own row.
  */
-export function waitingTask(lines: PendingLines, id: string, lineShown: boolean): string | undefined {
-  if (!lineShown) return undefined
+export function waitingTask(lines: PendingLines, id: string, terminalShown: boolean): string | undefined {
+  if (!terminalShown) return undefined
   const l = lines.get(id)
   return l?.state === 'pending' ? l.text : undefined
 }

@@ -71,7 +71,7 @@ function chatLines(conv: string): string[] {
 }
 
 /** The Launch dialog, an agent picked, Run as Chat, the task typed (or none), launched: the session the server made. */
-async function launchAsChat(page: Page, agent: string, task = ''): Promise<{ s: Session; conv: string }> {
+async function launchAsChat(page: Page, agent: string, task = '', before?: () => Promise<void>): Promise<{ s: Session; conv: string }> {
   budget(8 * STEP_MS)
   await page.getByRole('button', { name: 'Launch agent' }).first().click()
   const dialog = page.getByRole('dialog')
@@ -84,6 +84,7 @@ async function launchAsChat(page: Page, agent: string, task = ''): Promise<{ s: 
   await expect(chat).toHaveAttribute('aria-checked', 'true')
   const field = dialog.locator('[data-launch-message] textarea')
   if (task) await field.fill(task)
+  await before?.()
   const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/sessions')
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
   const answer = await created
@@ -1012,9 +1013,22 @@ test("the task that waits is the person's own row under the line, the terminal's
       }
       requestAnimationFrame(frame)
     }, task)
-    const { s, conv } = await launchAsChat(page, 'Claude Code (trust)', task)
+    // The session page's read of the catalog, which the switch's line waits for, held until the question shows: the task is drawn
+    // under the terminal all the same, and its line comes with the catalog.
+    let letCatalog = () => {}
+    const catalogHeld = new Promise<void>((r) => (letCatalog = r))
+    const { s, conv } = await launchAsChat(page, 'Claude Code (trust)', task, () =>
+      page.route((u) => u.pathname === '/api/catalog', async (r) => {
+        await catalogHeld
+        await r.continue()
+      }),
+    )
+    budget(12 * STEP_MS + 6 * LONG_MS)
+    const held = page.locator('[data-session-agent] [data-session-way]').first()
+    await expect(held).toHaveAttribute('data-opening', 'shown', { timeout: LONG_MS })
+    await expect(page.locator('[data-waiting-task-text]')).toHaveText(task)
+    letCatalog()
     const view = await asksFirst(page)
-    budget(10 * STEP_MS + 5 * LONG_MS)
     await expect.poll(() => questionWhole(page), { timeout: LONG_MS }).toBe(true)
     await rowUnderTheLine(page, task)
     // The row named as the chat's: the person's picture and name.

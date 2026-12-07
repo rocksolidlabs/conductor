@@ -22,7 +22,7 @@ import type { ChangeRow } from '~/utils/changes'
 import type { CommitRow } from '~/utils/commits'
 import type { FileHeader, SessionWay, TranscriptEntry } from '~/utils/protocol'
 import type { SessionConnection } from '~/composables/useSessionConnection'
-import { ENDS_TERMINAL_WORK, firstReplyOf, opensLineShown, refusalStands, sidePress, switchState, wayLineOf, type Refusal, type RefusalBasis, type SwitchFacts } from '~/utils/switchState'
+import { ENDS_TERMINAL_WORK, firstReplyOf, refusalStands, sidePress, switchState, wayLineOf, type Refusal, type RefusalBasis, type SwitchFacts } from '~/utils/switchState'
 import { waitingTask } from '~/utils/pendingLine'
 import { joinTop } from '~/utils/changes'
 import { canSendToAgent } from '~/utils/chat'
@@ -451,8 +451,12 @@ watch(id, () => (heldLine.value = ''))
 /** The switch's line above the terminal: what a press did or why it waits; the at-rest line is the Chat side's own tooltip. */
 const wayLine = computed(() => wayLineOf(switchFacts.value, switched.value, heldLine.value))
 // The task this window holds while the agent's own program asks first: the person's own row under the line that says the move to come.
+// It is drawn wherever the task is not the chat's row: the connection welcomed and its terminal shown (no chat, none drawn starting),
+// whatever else is still on its way (the catalog the switch's line waits for, a move to the chat not yet told as the chat's way), so
+// that the task is drawn once at every moment from the launch to its entry in the chat.
 const firstLines = usePendingLines()
-const waiting = computed(() => waitingTask(firstLines, id.value, opensLineShown(switchFacts.value, switched.value)))
+const terminalShown = computed(() => !!unref(conn.value?.welcome) && !ended.value && way.value !== 'protocol' && !switchFacts.value.starting)
+const waiting = computed(() => waitingTask(firstLines, id.value, terminalShown.value))
 // Every `way` message takes away the refusal of the last press: the session's way, its noted move and whether it moves are told anew.
 watch(
   conn,
