@@ -31,6 +31,20 @@ describe("the Launch dialog across a change of the window's credentials", () => 
     expect(w).toContain("{ flush: 'sync' }")
     expect(modal).toContain('watch(message, (m) => {\n  if (!m) recovered.emptied()\n})')
   })
+  it('the era is taken at the press, before anything is read or awaited, and a change on the way sends nothing', () => {
+    const submit = modal.slice(modal.indexOf('async function submit()'), modal.indexOf('if (asRunAs)', modal.indexOf('async function submit()')))
+    const era = submit.indexOf('const era = firstLines.era')
+    expect(era).toBeGreaterThan(-1)
+    expect(era).toBeLessThan(submit.indexOf('launchTask({'))
+    expect(era).toBeLessThan(submit.indexOf('await '))
+    expect(submit.match(/const era = firstLines\.era/g)).toHaveLength(1)
+    // After the folder's check: a change aborts before the clone or the launch is sent.
+    const check = submit.indexOf('await folderReady()')
+    const abort = submit.indexOf('if (firstLines.era !== era) {', check)
+    expect(abort).toBeGreaterThan(check)
+    expect(abort).toBeLessThan(submit.indexOf('submitClone('))
+    expect(abort).toBeLessThan(submit.indexOf('await api.create(body)'))
+  })
   it('a launch answered after the change keeps nothing for the session it made', () => {
     const send = modal.slice(modal.indexOf('const session = await api.create(body)'), modal.indexOf('if (asRunAs)'))
     expect(send).toContain('const same = firstLines.era === era')

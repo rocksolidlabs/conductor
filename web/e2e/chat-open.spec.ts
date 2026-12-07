@@ -1206,3 +1206,57 @@ test("a recovered task, edited, does not cross a change of who the window is: th
     await page.context().close()
   }
 })
+
+test("a change of who the window is while the folder's check is under way sends nothing: no launch, no task", async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  const task = 'Rename the billing job, sent by nobody.'
+  try {
+    // A folder this server launches in: a session's own.
+    const { s } = await launchAsChat(page, 'Claude Code (open)')
+    budget(12 * STEP_MS + 3 * LONG_MS)
+    let creates = 0
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/sessions') creates++
+    })
+    // The folder's check at the press held until the window's credentials have changed.
+    let hold = false
+    let asked = () => {}
+    const checkAsked = new Promise<void>((r) => (asked = r))
+    let letCheck = () => {}
+    const checkHeld = new Promise<void>((r) => (letCheck = r))
+    await page.route((u) => u.pathname === '/api/roots/check', async (r) => {
+      if (hold) {
+        asked()
+        await checkHeld
+      }
+      await r.continue()
+    })
+    await page.getByRole('button', { name: 'Launch agent' }).first().click()
+    const dialog = page.getByRole('dialog')
+    const launch = dialog.getByRole('button', { name: 'Launch', exact: true })
+    await expect(launch).toBeVisible()
+    await dialog.getByRole('radio', { name: /Claude Code \(open\)$/ }).click()
+    await dialog.locator('[data-launch-run-as] [data-run-as-side="protocol"]').click()
+    await dialog.locator('[data-launch-message] textarea').fill(task)
+    const folder = dialog.locator('[data-dir-input] input[role="combobox"]')
+    await folder.fill(s.cwd ?? '')
+    await folder.press('Tab')
+    await expect(page.getByRole('listbox')).toHaveCount(0)
+    hold = true
+    await launch.click()
+    await checkAsked
+    // The seam: the workbench token's store counts a change, as a token set, changed or forgotten does.
+    await page.evaluate(() => {
+      const nuxt = (document.querySelector('#__nuxt') as unknown as { __vue_app__: { config: { globalProperties: { $nuxt: Record<string, { changes: { value: number } }> } } } }).__vue_app__.config.globalProperties.$nuxt
+      nuxt._conductorWorkbenchToken!.changes.value++
+    })
+    letCheck()
+    // The dialog takes input again, still open, and nothing was sent.
+    await expect(dialog.locator('[data-launch-message] textarea')).toBeEditable({ timeout: LONG_MS })
+    await expect(launch).toBeEnabled()
+    await expect(page).toHaveURL(new RegExp(`/sessions/${s.id}$`))
+    expect(creates).toBe(0)
+  } finally {
+    await page.context().close()
+  }
+})

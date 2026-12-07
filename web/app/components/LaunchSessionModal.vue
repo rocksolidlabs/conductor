@@ -568,6 +568,9 @@ async function submitClone(source: NonNullable<LaunchPrefill['clone']>, body: Pa
 
 async function submit() {
   if (!launchable.value) return
+  // The window's credentials at the press, before anything is read or awaited: they changing on the way (the folder's check, the
+  // launch's answer) sends nothing, and an answer after a change keeps nothing for the session it made.
+  const era = firstLines.era
   // The opening the press is made in, and everything the launch sends, taken at the press: the folder check answered after the dialog
   // closed or opened again sends nothing and touches nothing, and in the same opening what is sent is what was there at the press.
   const sentFrom = openings
@@ -602,6 +605,10 @@ async function submit() {
     submitting.value = true
     const ready = await folderReady()
     if (!current()) return
+    if (firstLines.era !== era) {
+      submitting.value = false
+      return
+    }
     // The fields take input again before the cursor goes to one (focusFolder waits for them to be drawn so).
     submitting.value = false
     if (!ready) return focusFolder()
@@ -613,8 +620,6 @@ async function submit() {
   submitting.value = true
   error.value = ''
   errorCode.value = ''
-  // The window's credentials as the launch is sent: an answer that comes after they changed keeps nothing for the session it made.
-  const era = firstLines.era
   try {
     const session = await api.create(body)
     // Kept before the page goes to the session, so that its chat draws it at once.
