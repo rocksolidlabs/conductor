@@ -5783,6 +5783,12 @@ func (s *Local) startupSeen(text string) (q *StartupQuestion, words string, seen
 	if v.Uncut && s.lastStartup(v.Text) == "" {
 		return q, words, seen, false
 	}
+	if v.Uncut && len(q.ActiveForms) > 0 && !q.formOn(plainSpaces(v.Text)) {
+		// A question with forms is shown only while one of its forms is
+		// drawn: its heading left above what the program shows next is no
+		// question.
+		return q, words, seen, false
+	}
 	if v.Text != "" {
 		if w := q.words(v.Text); w != "" {
 			words = w
@@ -6517,7 +6523,7 @@ func (s *Local) escGone() {
 	s.mu.Lock()
 	att, held := s.info.Attention, s.heldAnswer
 	s.mu.Unlock()
-	if held.id == "" || att.ID != held.id || att.State != AttentionNeedsInput || att.Source != SourceTrust || fed <= held.fed || !s.screenShowsNoStartup(held) {
+	if held.id == "" || att.ID != held.id || att.State != AttentionNeedsInput || att.Source != SourceTrust || fed <= held.fed || !s.startupScreenGone(held, att) {
 		s.feedMu.Unlock()
 		return
 	}
@@ -6532,6 +6538,44 @@ func (s *Local) escGone() {
 	s.trust.Reset()
 	s.feedMu.Unlock()
 	s.withdraw(att.ID)
+}
+
+// startupScreenGone reports whether the startup question att, held answered
+// (held), is gone from the screen the questions asked during the work are
+// read from: for a question with forms (StartupQuestion.ActiveForms), that
+// screen read as screenShowsNoStartup reads it shows none of its forms, its
+// heading on it or not (a heading the program leaves above what it shows
+// next is no question); for any other, it shows no startup question at
+// all. The caller holds feedMu.
+func (s *Local) startupScreenGone(held heldStartup, att Attention) bool {
+	q := s.formsQuestion(att.words())
+	if q == nil {
+		return s.screenShowsNoStartup(held)
+	}
+	text, _, cols, rows := s.asked.Whole()
+	uncut, drawnCols, drawnRows := s.asked.DrawnAt()
+	return uncut && cols >= held.cols && rows >= held.rows && drawnCols >= held.drawnCols && drawnRows >= held.drawnRows && !q.formOn(plainSpaces(text))
+}
+
+// formsQuestion is the startup question with forms whose words are words
+// (the attention it was asked with), nil for none.
+func (s *Local) formsQuestion(words string) *StartupQuestion {
+	for i := range s.questions {
+		if q := &s.questions[i]; len(q.ActiveForms) > 0 && words != "" && q.Pattern.MatchString(words) {
+			return q
+		}
+	}
+	return nil
+}
+
+// formOn reports whether text shows one of q's forms: its foot line.
+func (q *StartupQuestion) formOn(text string) bool {
+	for _, f := range q.ActiveForms {
+		if f.Foot.MatchString(text) {
+			return true
+		}
+	}
+	return false
 }
 
 // screenShowsNoStartup reports whether the screen the questions asked
