@@ -130,7 +130,7 @@ describe('the chat', () => {
   })
 
   it("drawsATileReadOnly: a chat's tile is the end of the conversation, with no box, no Stop and no answer, always at its end", () => {
-    expect(view).toContain("const controls = computed(() => !props.tile && !props.readOnly && conn.role.value === 'control')")
+    expect(view).toContain("const controls = computed(() => !props.tile && !props.readOnly && (conn.role.value === 'control' || (props.starting && !conn.welcome.value)))")
     // A tile never answers (permissionFoot: a tile's foot is never buttons).
     expect(view).toContain("const canAnswer = computed(() => foot.value === 'buttons')")
     expect(permissionFoot({ tile: true, readOnly: false, answerer: true })).not.toBe('buttons')
@@ -288,8 +288,10 @@ describe('the chat', () => {
 
 describe('a session that opens in Chat: the chat drawn starting (boards 1 and 2)', () => {
   it('is drawn over the attached terminal while the session opens and its terminal is not shown; the terminal stays mounted, inert under it', () => {
-    // Carried through the move to the chat where this window knows the session opens in Chat (launched so here, or told so).
-    expect(terminal).toContain("const starting = computed(() => !props.compact && !ended.value && ((conn.opens.value && !conn.opensShown.value) || (pendingLines.opening(pendingKey.value) && conn.way.value === 'protocol' && conn.moving.value)))")
+    // Carried through the move to the chat where this window knows the session opens in Chat (launched so here, or told so), and drawn
+    // before the connection's welcome in that window: no terminal and no connecting card first.
+    expect(terminal).toContain("const starting = computed(() => !props.compact && !ended.value && ((conn.opens.value && !conn.opensShown.value) || (pendingLines.opening(pendingKey.value) && (!conn.welcome.value || (conn.way.value === 'protocol' && conn.moving.value)))))")
+    expect(terminal).toContain('<div v-else-if="overlay || (connecting && !welcomed && !starting)"')
     expect(terminal).toContain("const chatShown = computed(() => conn.way.value === 'protocol' || starting.value)")
     expect(terminal).toContain('invisible: chatShown }" :inert="chatShown || undefined"')
     expect(terminal).toContain(':starting="starting" :pending="pendingLines" :pending-key="pendingKey"')

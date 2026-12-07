@@ -102,7 +102,9 @@ const widthClasses = computed(() => chatWidthClasses(chatWidth.value))
 /** The conversation's last block: its reply row gives up the space under it, so the conversation ends 12 px under it. */
 const lastKey = computed(() => blocks.value.at(-1)?.key)
 const running = computed(() => blocks.value.some((b) => b.kind === 'turn' && b.running))
-const controls = computed(() => !props.tile && !props.readOnly && conn.role.value === 'control')
+// A chat drawn starting before its connection's welcome (the window that launched it so) has its box from the first paint: a line
+// written there is the session's first, kept by this window (send), whatever the connection's role turns out to be.
+const controls = computed(() => !props.tile && !props.readOnly && (conn.role.value === 'control' || (props.starting && !conn.welcome.value)))
 /** The chat's own welcome says both; after a move on this connection the page's word stands in for it. */
 const chatWelcome = computed(() => conn.welcome.value?.way === 'protocol')
 /** This page's connection is the operator's own: the chat's welcome says so, or, after a move on it, the page's word. */

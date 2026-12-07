@@ -621,6 +621,134 @@ test("a control link's viewer: its line is not sent by itself, it comes back to 
 })
 
 /**
+ * The seam that makes a session's connection slow (installed before the page loads): every message of a session's connection is held,
+ * its welcome first, until the page calls __releaseWelcome(), then handed over in its order.
+ */
+function holdWelcome() {
+  const Native = window.WebSocket
+  const w = window as unknown as { __welcomeHeld?: boolean; __releaseWelcome?: () => void }
+  const held: Array<() => void> = []
+  let holding = true
+  w.__releaseWelcome = () => {
+    holding = false
+    for (const f of held.splice(0)) f()
+  }
+  window.WebSocket = class extends Native {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(url, protocols)
+      if (!new URL(String(url), location.href).pathname.startsWith('/ws/sessions/')) return
+      const remade = new WeakSet<Event>()
+      this.addEventListener('message', (e: MessageEvent) => {
+        if (remade.has(e) || !holding) return
+        e.stopImmediatePropagation()
+        w.__welcomeHeld = true
+        const again = new MessageEvent('message', { data: e.data })
+        remade.add(again)
+        held.push(() => this.dispatchEvent(again))
+      })
+    }
+  } as typeof Native
+}
+
+type FirstPaint = { pane: boolean; card: boolean; chat: boolean; side: string; path: string }
+
+/** Records what a session's page draws at every frame and on every change: its terminal pane, a connecting card, the chat's starting view, the switch's side, and which session's page it is. */
+async function sampleFirstPaint(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __firstPaint: Array<{ pane: boolean; card: boolean; chat: boolean; side: string; path: string }> }
+    w.__firstPaint = []
+    const look = () => {
+      // The session page's own view (a tile of another session elsewhere on a page is not it).
+      const view = document.querySelector('[data-session-agent] [data-session-way]')
+      if (!view) return
+      const host = view.querySelector('.terminal-host')
+      const sw = document.querySelector('[data-way-switch]')
+      w.__firstPaint.push({
+        pane: !!host && !host.classList.contains('invisible'),
+        card: Array.from(view.querySelectorAll('p')).some((p) => p.textContent === 'Connecting…'),
+        chat: !!view.querySelector('[data-chat-view] [data-chat-starting]'),
+        side: sw && !sw.closest('.invisible') ? (sw.getAttribute('data-way') ?? '') : '',
+        path: location.pathname,
+      })
+    }
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
+    const frame = () => {
+      look()
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+}
+
+for (const task of ['Add a /health route to the API, and a test for it.', '']) {
+  test(`the window that launched a session as Chat draws the chat from its first paint, its welcome held (${task ? 'a task' : 'no task'})`, async ({ browser }) => {
+    const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+    await page.addInitScript(holdWelcome)
+    try {
+      await page.reload()
+      await expect(page.locator('#dashboard-sidebar-main')).toBeVisible({ timeout: LONG_MS })
+      await sampleFirstPaint(page)
+      const { s, conv } = await launchAsChat(page, 'Claude Code (open)', task)
+      budget(6 * STEP_MS + 3 * LONG_MS)
+      // The launched session's page alone: the page may show another session first.
+      const samples = async () => (await page.evaluate(() => (window as unknown as { __firstPaint: FirstPaint[] }).__firstPaint)).filter((x) => x.path === `/sessions/${s.id}`)
+      // The connection is held before its welcome: the page draws from what this window knows alone.
+      await expect.poll(() => page.evaluate(() => !!(window as unknown as { __welcomeHeld?: boolean }).__welcomeHeld), { timeout: LONG_MS }).toBe(true)
+      await expect.poll(async () => (await samples()).length, { timeout: STEP_MS }).toBeGreaterThan(20)
+      const chat = page.locator('[data-chat-view]')
+      await expect(chat.locator('[data-chat-starting-words]')).toHaveText('Starting claude-open…')
+      await expect(chat.locator('[data-chat-box] textarea')).toBeVisible()
+      if (task) await expect(chat.locator('[data-chat-pending-text]')).toHaveText(task)
+      else await expect(chat.locator('[data-chat-pending]')).toHaveCount(0)
+      const held = await samples()
+      expect(held.filter((x) => x.pane || x.card || x.side === 'terminal' || !x.chat), JSON.stringify(held.slice(0, 5))).toEqual([])
+      expect(held.some((x) => x.side === 'protocol')).toBe(true)
+      // Let go: the chat starts and opens, never the terminal pane or the card on the way.
+      await page.evaluate(() => (window as unknown as { __releaseWelcome: () => void }).__releaseWelcome())
+      const fresh = await chatConv(s.id, conv)
+      await expect(chat.locator('[data-chat-starting]')).toHaveCount(0, { timeout: LONG_MS })
+      if (task) {
+        await turnDone(page, `stub chat: ${task}`)
+        expect(chatLines(fresh)).toEqual([`chat: ${task}`])
+      }
+      const all = await samples()
+      expect(all.filter((x) => x.pane || x.card || x.side === 'terminal')).toEqual([])
+    } finally {
+      await page.context().close()
+    }
+  })
+}
+
+test('Terminal then Chat on an untouched session that opened in Chat: the chat is empty, with its box, and no notice', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  await seeTerminals(page)
+  try {
+    await page.reload()
+    await expect(page.locator('#dashboard-sidebar-main')).toBeVisible({ timeout: LONG_MS })
+    const { s, conv } = await launchAsChat(page, 'Claude Code (open)')
+    const view = await welcomed(page)
+    budget(10 * STEP_MS + 4 * LONG_MS)
+    await chatConv(s.id, conv)
+    const chat = page.locator('[data-chat-view]')
+    await expect(chat.locator('[data-chat-starting]')).toHaveCount(0, { timeout: LONG_MS })
+    // Terminal: the chat that never took a message goes back to a terminal started afresh.
+    await page.locator('[data-way-switch] [data-way-side="terminal"]').click()
+    await expect(view).toHaveAttribute('data-session-way', 'terminal', { timeout: LONG_MS })
+    await expect.poll(() => draws(page, '> '), { timeout: LONG_MS }).toBe(true)
+    // Chat: a fresh move again, to an empty chat with its box and no notice.
+    const moved = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/sessions/${s.id}/way`)
+    await page.locator('[data-way-switch] [data-way-side="protocol"]').click()
+    expect((await moved).status()).toBe(200)
+    await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
+    await expect(chat.locator('[data-chat-box] textarea')).toBeVisible({ timeout: LONG_MS })
+    await expect(chat).toHaveAttribute('data-chat-entries', '0')
+    await expect(chat.locator('[data-chat-notice]')).toHaveCount(0)
+  } finally {
+    await page.context().close()
+  }
+})
+
+/**
  * The seam that keeps a page from hearing the owner's word on its submits (`submit_entry` and `submit_ok` taken out before the page
  * reads them), as with an owner that names no entry and a word that never comes: the first line's row stays the conversation's last.
  */

@@ -407,10 +407,12 @@ if (!props.compact)
  * A session that opens in Chat (the connection's `opens`), while its terminal is not shown (`opensShown`): the full view draws the chat
  * starting over the terminal's pane, which stays attached, sized as any terminal and inert under it (ChatView's `starting`); and,
  * where this window knows the session opens in Chat (it launched it so, or its connection said so, its terminal shown or not), while
- * the move to its chat that began from there runs. A tile shows its terminal meanwhile. A session that ended (its status) is not
- * starting: its terminal, and what its program printed as it ended, is drawn.
+ * the move to its chat that began from there runs, and before its connection's welcome: the window that launched the session so draws
+ * the chat from its first paint, never a terminal and its connecting card first (a welcome that says otherwise ends the mark,
+ * usePendingLine). A tile shows its terminal meanwhile. A session that ended (its status) is not starting: its terminal, and what its
+ * program printed as it ended, is drawn.
  */
-const starting = computed(() => !props.compact && !ended.value && ((conn.opens.value && !conn.opensShown.value) || (pendingLines.opening(pendingKey.value) && conn.way.value === 'protocol' && conn.moving.value)))
+const starting = computed(() => !props.compact && !ended.value && ((conn.opens.value && !conn.opensShown.value) || (pendingLines.opening(pendingKey.value) && (!conn.welcome.value || (conn.way.value === 'protocol' && conn.moving.value)))))
 /**
  * A chat (the session's way `protocol`) is drawn by ChatView over the terminal's pane, from the same connection (design 11); the
  * terminal stays mounted under it, hidden, with its marks, for the move back. A tile shows the end of the conversation, read-only
@@ -1191,7 +1193,9 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="compact && overlay" class="absolute inset-0 z-20 flex items-center justify-center bg-black/60 text-[10px] text-white">{{ overlay.title }}</div>
-    <div v-else-if="overlay || connecting" class="absolute inset-0 z-20 flex items-center justify-center bg-black/60 backdrop-blur-[1px]">
+    <!-- While the chat is drawn starting the connection is made under it: no connecting card over it (a failure's card still shows);
+         nor once the welcome is read, while the connect's last step ends. -->
+    <div v-else-if="overlay || (connecting && !welcomed && !starting)" class="absolute inset-0 z-20 flex items-center justify-center bg-black/60 backdrop-blur-[1px]">
       <div class="flex flex-col items-center gap-3 rounded-lg bg-default/95 px-6 py-5 text-center shadow-lg border border-default max-w-sm">
         <template v-if="connecting && !overlay">
           <UIcon name="i-lucide-loader-circle" class="size-6 animate-spin text-primary" />
