@@ -1833,6 +1833,9 @@ claude_trust() {
 			case $seq in
 			'[B') sel=1 ;;
 			'[A') sel=0 ;;
+			# A lone Escape, read as such once its wait is over: noted, so
+			# that what follows it is known to be read apart.
+			'') printf 'trust: escape\n' >>"$transcript" ;;
 			esac
 			claude_trust_now
 		fi
