@@ -433,7 +433,9 @@ test("the trust question answered with Escape: Escape is no key of that question
     await expect(view).toHaveAttribute('data-way-noted', 'protocol', { timeout: LONG_MS })
     await expect(page.locator('[data-way-line]')).toHaveText("Moves to Chat after the agent's first reply.")
     await expect(view).toHaveAttribute('data-session-way', 'terminal')
-    // The stub ignores the Escape: Down and Enter trust the folder; a first turn in the terminal moves the session.
+    // The stub ignores the Escape: Down and Enter trust the folder (once the stub has read the Escape alone, so that Down is read
+    // apart from it); a first turn in the terminal moves the session.
+    await expect.poll(() => stubText(conv, 'txt').split('\n'), { timeout: LONG_MS }).toContain('trust: escape')
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
     await expect.poll(() => stubText(conv, 'txt').split('\n'), { timeout: LONG_MS }).toContain('trust: yes')

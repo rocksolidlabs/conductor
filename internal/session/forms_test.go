@@ -86,6 +86,24 @@ func footRedrawn(screen string, n int) string {
 	return strings.Repeat("\x1b["+row+";1H\x1b[2K"+rows[len(rows)-1], n)
 }
 
+// evictHeading draws screen's foot line again in place until its heading
+// has left the output's tail, a mark on the screen's last row after it,
+// and waits until every watcher has been fed all of it (the mark in the
+// tail, the screens) and has looked: a write the fake's pipe has taken is
+// not yet fed.
+func evictHeading(t *testing.T, s *Local, p *fakeProc, screen string) {
+	t.Helper()
+	p.outW.Write([]byte(footRedrawn(screen, 30) + "\x1b[24;1H\x1b[2Kredrawn"))
+	moveWaitFor(t, "the redraws fed", func() bool {
+		text, _, _, _, _ := s.shot.Frame()
+		return strings.HasSuffix(strings.TrimSpace(s.trust.Text()), "redrawn") && strings.Contains(s.asked.Seen().Text, "redrawn") && strings.Contains(text, "redrawn")
+	})
+	quietWatchers(t, s)
+	if q, _, _ := s.startupShownOn(s.trust.Text()); q != nil {
+		t.Fatal("the heading is still in the output's tail")
+	}
+}
+
 // Each form answered with its keys, one a write: none is a write. The form
 // for several takes Space, Down, Space, Down and Enter on "Enable selected";
 // the form for one server Up and Enter.
@@ -137,11 +155,7 @@ func TestTheFormOutlivesItsHeadingInTheTail(t *testing.T) {
 	for _, keys := range [][]string{{" "}, {"\x1b[B"}, {" ", "\x1b[B", " ", "\x1b[B", "\r"}} {
 		t.Run(keyName(strings.Join(keys, ",")), func(t *testing.T) {
 			s, p, sub := formsAsked(t, true, toolsSeveralFrame)
-			p.outW.Write([]byte(footRedrawn(toolsSeveralFrame, 30)))
-			quietWatchers(t, s)
-			if q, _, _ := s.startupShownOn(s.trust.Text()); q != nil {
-				t.Fatal("the heading is still in the output's tail")
-			}
+			evictHeading(t, s, p, toolsSeveralFrame)
 			writeKeys(t, s, sub, keys...)
 			if s.Written() {
 				t.Fatal("a key on the form was a write")
@@ -324,7 +338,7 @@ func TestTheFormsKeysAddNoLockOrScreenRead(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s, p, sub := formsAsked(t, true, toolsSeveralFrame)
 			if c.evicted {
-				p.outW.Write([]byte(footRedrawn(toolsSeveralFrame, 30)))
+				evictHeading(t, s, p, toolsSeveralFrame)
 			}
 			locks, reads := writeCost(t, s, sub, c.keys)
 			if locks != c.locks || reads != c.reads {
