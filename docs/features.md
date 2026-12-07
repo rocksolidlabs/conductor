@@ -387,11 +387,15 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   request is still the last thing in the conversation, answered with its own
   buttons. Every other form keeps its words: Open plan, Preview plan, Answer
   dr-N, Answer it in the terminal with Paste into the terminal.
-- **The chat's box is one row, and keeps its line for each agent** (UX3 R4,
-  #1169). In Chat the box is the field, then `Stop turn` (with its word, while
-  a turn runs and you may stop it), then Send. Send's tooltip says Enter sends
-  and Shift+Enter makes a new line; the standing help lines under the box are
-  gone. Only while the line begins with / does one line say what happens to
+- **The chat's box is one framed box, and keeps its line for each agent** (UX3 R4,
+  #1169, #1251). In Chat the box is one frame holding the field (one row
+  until the text needs a second, six at most), then `Stop turn` (with its
+  word, while a turn runs and you may stop it), then Send at its right foot;
+  on a phone Send sits beside the field, and the buttons go to a line under
+  it only while `Stop turn` shows. Under it one line of keys,
+  each a chip: `@` a file and `/` a command where the box offers them, and
+  `Enter` sends · `Shift Enter` new line except on a phone; the standing help
+  lines under the box are gone. Only while the line begins with / does one line say what happens to
   it: "Sent as plain text. To run a command, switch to Terminal." The
   placeholder reads "Message <agent>". The box takes the cursor as the chat
   opens and after a send, when nothing else has it and no question waits for
@@ -438,8 +442,10 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   #1169). Where the server says your connection may (your own chat, an agent
   that marks what it is sent), a line you typed, pasted or picked from the
   box's list yourself goes for the agent to expand: it runs its `/command`
-  and attaches the files you name with `@`. The placeholder then reads
-  "Message <agent> · @ for a file, / for a command". A file you name outside
+  and attaches the files you name with `@`. The line of keys under the box
+  then says `@` a file and `/` a command, and the placeholder reads "Message
+  <agent>" (where that line is not drawn, "Message <agent> · @ for a file, /
+  for a command"). A file you name outside
   the folder is said under the box. A line the page put in the box, and every
   line from a shared link's page, goes as plain text; a `/` line that is not
   your own says "Sent as plain text. Type it yourself to run it as a
@@ -820,6 +826,14 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   run, Restart server asks first, in the row: "Restart the server? 1 running
   agent stops.", Keep it running or Restart server; the palette's Restart
   server asks the same, only then. With none running it restarts at once.
+- **How wide a chat runs is yours: Chat width** (#1251). Settings → The app
+  (in the desktop app and in a browser) has a select, Chat width: Left, the
+  default, stops a chat's conversation and its box at 72rem at the column's
+  left; Centred puts the same width in the middle; Full width lets them fill
+  the column. It applies at once to every chat (a session's, a link's, the
+  Yard's focused chat, a run's; never a tile), is kept in this browser as the
+  theme is (`conductor.chatWidth`), and is not saved by the page's Save. Below
+  72rem (a laptop with the side panel open, a phone) the three look the same.
 - **Accounts and GitHub in Settings, in fewer words** (UX3 R58, #1167).
   Accounts: "The logins your agents use. Each change saves at once."; a
   login is a login everywhere on the page; beside the grey Add account
@@ -1046,13 +1060,9 @@ not take stays in its terminal, the switch saying which.
   that shows no turn and no turn's end reported (a Codex terminal back at rest
   after its start or an interrupted turn), the line says "Moves to Chat after
   the agent's next reply." and the move is made at that reply's end; at rest,
-  the Chat side says what a move ends. The first time a person presses Chat, one note in
-  the chat, under the move's notice, says the agent's own terms decide how its
-  non-interactive mode may be used and counted, with a link to the agent's
-  site, and under it, for Claude Code, that in Chat the agent has
-  Conductor's tools only; once
-  drawn it is not drawn again, on any device, after a restart too (the server
-  keeps the mark, `POST /api/launch/chat-noted`; `chat-terms.spec.ts`). A
+  the Chat side says what a move ends. The conversation draws no note on the
+  vendor's terms: the Session view says them for every chat, under About
+  Chat (`chat-terms.spec.ts`). A
   refused move says the server's words. A link's
   viewer sees the way as a label. A window sends a chat nothing a terminal
   takes (keys, a size), and what it was told for one way (a refusal of keys
@@ -1081,15 +1091,33 @@ not take stays in its terminal, the switch saying which.
   last launched, as the server keeps it; the first time it is Terminal. A
   launch as Chat the server refuses says its sentence and `Set Run as to
   Terminal to launch it.`
-- **The chat.** Where the terminal was: what the person wrote and what the
-  agent wrote (Markdown without HTML, a link only to `https://`), each turn's
-  steps in one line ("12 steps", "Working." while it runs) that opens to the
-  steps and their output, a changed file as one line ("`notes.txt` changed.")
-  that opens to a small diff and from there the editor's diff tab, a notice of a
-  move. No token count, timing or id. The box to write in (4,096 bytes) has
-  Stop while a turn runs, one help line by the session's `verbatim`, and a
-  message's line while it waits ("Sends when the turn ends.", "Sent, not yet
-  confirmed.").
+- **The chat.** Where the terminal was, as rows (#1251), as wide as Settings
+  → The app's Chat width says (below), and ending 12 px under its last reply:
+  each message a lightly shaded row at the left with its sender's picture
+  (their initials in their tone; a person icon where no name is signed) and
+  their name or Conductor's badge above the text; each turn's reply one row
+  with the agent's monogram and name, then its steps in one line ("12 steps",
+  "Working." while it runs) that opens to the steps and their output, what the
+  agent wrote (Markdown without HTML, a link only to `https://`, prose at most
+  76 characters wide), a changed file as one line ("`notes.txt` changed.")
+  that opens to a small diff and from there the editor's diff tab, and a
+  permission question. A fenced block is a framed box: its head says
+  "<language> · <N> lines" (a language only when it is a language name) with
+  Copy where its lines stand in the reply as written but for white space at
+  their start (a quote's block has none), which writes them as drawn; its
+  colours come after it is
+  drawn, only within 400 lines and 64 KiB; its head, with Copy, stays in view
+  while its code is. Under the latest reply, once its
+  turn has ended, Copy reply writes the turn's words and, where the box is
+  shown, Ask again sends the turn's message again as written, offered only
+  when nothing of it was expanded (sent as written, or with no command, no
+  file and no leading `/`) and the page holds its text whole (none for a
+  message at the entry's 4 KiB bound, whose end the session may have cut). A notice is one quiet line; the newest move's says Open the
+  terminal on the session page, doing what the switch's Terminal side does. No
+  token count, timing or id. The box to write in (4,096 bytes) has Stop while
+  a turn runs, one help line by the session's `verbatim`, and a message's line
+  while it waits ("Sends when the turn ends.", "Sent, not yet confirmed."). A
+  tile keeps its small form.
 - **The permission question.** Amber, in plain words ("Run a command?",
   "Change a file?", "Read a file?", "Use a tool?") with the tool's name; a short
   call (eight rows at most) drawn whole as it arrives, a longer one as the exact
@@ -1133,6 +1161,18 @@ not take stays in its terminal, the switch saying which.
   can read the whole chat, including what its tools read and printed."
 - **People.** The people's chat and who is here are one rail item, **People**
   (`?tab=chat` and `?tab=people` open it; the palette's row is Open People).
+- **Session.** The side panel's first rail item, above People, for every
+  session, and the view that opens where none is kept (#1251): the agent, the
+  host (a hosted session's as the header names it, this server's own as its
+  sidebar row says where it runs), who launched a hosted session, the way it runs
+  ("Chat, 3 messages" where the page holds the whole conversation), and what
+  Yolo means for its approvals; a chat's code blocks, each a row that brings
+  the block into view, with its head and the block's Copy where it has one; the files the agent read or
+  changed, Activity's Files rows; and for a chat, at its foot, About Chat: the
+  agent's own terms decide how its non-interactive mode may be used and
+  counted, that the chat has Conductor's tools only (left out where the
+  person's own tool servers load in it), and the agent's site. Below xl
+  `?tab=session` and the palette's Open Session open it as a sheet.
 - **Elsewhere.** The join page, a run's join grid, the yard and the roundhouse
   draw the chat by the session's way; a tile says "Runs as a chat." with the
   agent's last line.
@@ -2844,7 +2884,8 @@ open deferred item from rounds 1 and 2, then the features below.
 - **A session page where the terminal has the room (the UX review, P11, D7,
   D9; #934).** The inspector is closed until a view is opened, one choice for
   every session under `conductor.inspectorOpen` (the old `conductor.inspector`
-  is no longer read), and the rail's toggle opens it on Explorer. The line
+  is no longer read), and the rail's toggle opens it on Session (#1251). The
+  line
   under the name is agent · folder · branch (`sessionHeadline`), the whole
   path its tooltip, the ids in More. Share is an outline button like Files and
   More. The connection badge is its icon alone while open, its words as label

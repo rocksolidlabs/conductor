@@ -195,6 +195,7 @@ Each rule of the design system, in its order there:
 - [What stays in view](docs/design/system.md#what-stays-in-view)
 - [The toolbar](docs/design/system.md#the-toolbar)
 - [The list row](docs/design/system.md#the-list-row)
+- [A conversation's row](docs/design/system.md#a-conversations-row)
 - [Cutting text](docs/design/system.md#cutting-text)
 - [Tooltips](docs/design/system.md#tooltips)
 - [Fields that take an agent's words](docs/design/system.md#fields-that-take-an-agents-words)

@@ -5,9 +5,13 @@
 // sidebar's rail; Touched is an Activity filter now (useTouched). The
 // people's chat and who is here are one item, People
 // (docs/plans/chat-or-terminal.md, design 11): `chat` stays the code's and
-// the wire's name, and a view of either name opens it.
+// the wire's name, and a view of either name opens it. Session, first, says
+// what the session is, the code its chat holds, the files the agent touched
+// and, for a chat, what Chat is (#1251).
 
-export type InspectorView = 'people' | 'explorer' | 'changes' | 'commits' | 'activity' | 'chat'
+import type { ChatCode } from './chatCode'
+
+export type InspectorView = 'session' | 'people' | 'explorer' | 'changes' | 'commits' | 'activity' | 'chat'
 /** The Files pane's views, the three the Yard's aside and the join page use alone. */
 export type FilesView = 'explorer' | 'changes' | 'commits'
 
@@ -57,12 +61,31 @@ export interface InspectorCounts {
 }
 
 /**
- * The rail's items in order: People, Explorer, Changes, Commits, Activity. People is the people's chat and who is here, one item: its
+ * What the Session view says (#1251): the agent's name; the host as the session's header names it and the person who launched it,
+ * each '' where the page knows none; the way it runs, and for a chat whose whole conversation the page holds the messages people
+ * sent (null where it does not); whether Yolo is on; each code block the chat holds, oldest first; and for a chat, what About Chat
+ * says (the agent's site when it is https, and whether the person's own tool servers load in the chat). Null `about` for a terminal.
+ */
+export interface SessionDetails {
+  agent: string
+  host: string
+  launchedBy: string
+  way: 'protocol' | 'terminal'
+  messages: number | null
+  yolo: boolean
+  codes: ChatCode[]
+  about: { site?: string; ownServers: boolean } | null
+}
+
+/**
+ * The rail's items in order: Session, People, Explorer, Changes, Commits, Activity. Session is there for every session, chat or
+ * terminal, so that the rail never changes as a session moves. People is the people's chat and who is here, one item: its
  * pill counts the chat's unread messages while there are any, else who is here.
  */
 export function inspectorItems(c: InspectorCounts): InspectorItem[] {
   const sub = (id: InspectorView) => c.subs?.[id]
   const items: InspectorItem[] = [
+    { id: 'session', label: 'Session', icon: 'i-lucide-info', sub: sub('session') },
     { id: 'people', label: 'People', icon: 'i-lucide-users', count: c.chat && c.unread > 0 ? c.unread : c.viewers, sub: sub('people'), ...(c.chat ? { chat: true } : {}), ...(c.chat && c.unread > 0 ? { countOf: 'chat' as const } : {}) },
     { id: 'explorer', label: 'Explorer', icon: 'i-lucide-folder', sub: sub('explorer') },
     { id: 'changes', label: 'Changes', icon: 'i-lucide-file-diff', count: c.changes, sub: sub('changes') },
@@ -72,7 +95,7 @@ export function inspectorItems(c: InspectorCounts): InspectorItem[] {
   return items
 }
 
-/** The Files pane's three items, for an aside without People, Activity or Chat. */
+/** The Files pane's three items, for an aside without Session, People, Activity or Chat. */
 export function filesItems(c: Pick<InspectorCounts, 'changes' | 'commits' | 'subs'>): InspectorItem[] {
   return inspectorItems({ ...c, viewers: 0, unread: 0, chat: false }).filter((it): it is InspectorItem & { id: FilesView } => it.id === 'explorer' || it.id === 'changes' || it.id === 'commits')
 }

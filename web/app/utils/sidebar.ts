@@ -453,10 +453,13 @@ export function sidebarModel(sessions: readonly SessionInfo[], runOf: (runId: st
  * members say nothing, they run here), and who is here or how long it has run. The path is not among them (design 3f): it stays
  * on the session page and in the row's tooltip.
  */
+/** Where a loose session of this server's own runs, as its row's meta line and the Session view's Host row say it. */
+export const SERVER_WORD = 'server'
+
 export function rowMeta(s: SessionInfo, member: boolean, now = Date.now()): string[] {
   const tail = s.viewers > 0 ? `${s.viewers} here` : relativeTime(s.createdAt, now)
   if (s.kind === 'hosted') return [s.hostName || UNNAMED_HOST, s.agentId, tail]
-  return member ? [s.agentId, tail] : [s.agentId, 'server', tail]
+  return member ? [s.agentId, tail] : [s.agentId, SERVER_WORD, tail]
 }
 
 /** A clock for the narrow sidebar: the Crews pages' one clock (clockTime: 24-hour, "started 08:31", never "24:05"), so the line fits. */

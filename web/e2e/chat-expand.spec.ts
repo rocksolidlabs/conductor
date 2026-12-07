@@ -52,7 +52,9 @@ test("the operator's own typed lines go for the agent to expand: a command, a pi
     const { id, conv } = await aChat(page, 'e2e expand')
     const b = await launch(own.api, sessions, 'e2e expand other')
     budget(16 * STEP_MS + 6 * LONG_MS)
-    await expect(box(page)).toHaveAttribute('placeholder', /· @ for a file, \/ for a command$/)
+    // The box may expand: its line of keys offers / for a command, and its placeholder names the agent alone.
+    await expect(page.locator('[data-chat-view] [data-chat-key="command"]')).toBeVisible()
+    await expect(box(page)).toHaveAttribute('placeholder', /^Message \S+$/)
     // A command typed whole.
     let n = marks(conv)
     await box(page).click()
@@ -209,11 +211,12 @@ test("the server's word is the box's: once the session becomes a crew's member, 
   try {
     const { id, conv } = await aChat(page, 'e2e expand crew')
     budget(8 * STEP_MS + 3 * LONG_MS)
-    await expect(box(page)).toHaveAttribute('placeholder', /· @ for a file, \/ for a command$/)
+    await expect(page.locator('[data-chat-view] [data-chat-key="command"]')).toBeVisible()
     // A crew formed round the session: its way message says no more expand, and the page takes the server's word.
     const r = await own.api.call('POST', `/api/sessions/${id}/crew`, { name: 'e2e expand crew', goal: 'a goal', members: [{ name: 'lead', start: { when: 'immediately' } }], self: 'lead' })
     expect(r.status, JSON.stringify(r.body)).toBe(201)
-    await expect(box(page)).not.toHaveAttribute('placeholder', /@ for a file/, { timeout: LONG_MS })
+    await expect(page.locator('[data-chat-view] [data-chat-key="command"]')).toHaveCount(0, { timeout: LONG_MS })
+    await expect(box(page)).not.toHaveAttribute('placeholder', /@ for a file/)
     const n = marks(conv)
     await box(page).click()
     await page.keyboard.type('/compact')

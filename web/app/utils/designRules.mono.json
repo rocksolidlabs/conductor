@@ -58,7 +58,7 @@
   "components/RunTasks.vue": 10,
   "components/RunTimeline.vue": 1,
   "components/SessionAvatar.vue": 1,
-  "components/SessionInspector.vue": 3,
+  "components/SessionInspector.vue": 2,
   "components/SessionTile.vue": 1,
   "components/SessionView.vue": 1,
   "components/ShareLinksModal.vue": 3,

@@ -52,14 +52,15 @@ const props = withDefaults(
     verbatim?: boolean
     /** A chat's file change opens the editor's diff tab (`openChange`): only where the page has the editor and listens. */
     opensChanges?: boolean
-    /** The note shown once, the first time a person presses Chat (ChatView's `note`); `dismissNote` when it is closed. */
-    chatNote?: { site?: string; ownServers?: boolean } | null
-    /** A chat's box (ChatView's): the agent's name, the session whose line the app keeps, and the question the page shows. */
+    /** A chat's Open the terminal (ChatView's `openTerminal`): the switch's Terminal side, where the page could press it. */
+    openTerminal?: (() => void) | null
+    /** A chat's rows and box (ChatView's): the agent's name and catalog id, the session whose line the app keeps, and the question the page shows. */
     agentName?: string
+    agentId?: string
     draftKey?: string
     asked?: { id?: string; choices: boolean; reply: boolean } | null
   }>(),
-  { readOnly: false, autoConnect: true, fontSize: 13, scrollback: 5000, compact: false, fit: 'fill', autoFocus: true, operator: false, verbatim: undefined, opensChanges: false, chatNote: null, agentName: undefined, draftKey: undefined, asked: null },
+  { readOnly: false, autoConnect: true, fontSize: 13, scrollback: 5000, compact: false, fit: 'fill', autoFocus: true, operator: false, verbatim: undefined, opensChanges: false, openTerminal: null, agentName: undefined, agentId: undefined, draftKey: undefined, asked: null },
 )
 
 const emit = defineEmits<{
@@ -86,7 +87,6 @@ const emit = defineEmits<{
   decisionsChanged: []
   /** A chat's file change asks for its diff in the editor (ChatView). */
   openChange: [entry: TranscriptEntry]
-  dismissNote: []
   /** A line typed in a chat's box as the answer to the page's question (ChatView's `reply`, UX3 R5). */
   reply: [text: string, question: string | undefined, taken: ReplyTaken]
 }>()
@@ -399,7 +399,7 @@ watch(
     if (!chatShown.value) scheduleResize()
   },
 )
-const chatView = ref<{ showQuestion: () => void } | null>(null)
+const chatView = ref<{ showQuestion: () => void; showCode: (id: string) => void } | null>(null)
 conn.onClose((info, t) => {
   if (conn.transport.value !== t) return
   connecting.value = false
@@ -955,7 +955,7 @@ function snapshot(): string[] | null {
   for (let y = 0; y < term.rows; y++) lines.push(b.getLine(b.viewportY + y)?.translateToString(true) ?? '')
   return lines
 }
-defineExpose({ connection: conn, showQuestion: () => chatView.value?.showQuestion(), connect, disconnect, requestFile, writeFile, nvimOpen, nvimInput, nvimClose, nvimSwap, sendInput, submit, answer, chat, chatSend, lane, focus: () => term?.focus(), scrollToBottom: () => term?.scrollToBottom(), takeSize, sizerShown: () => !!sizerChip.value && !chatShown.value, snapshot, openPaste })
+defineExpose({ connection: conn, showQuestion: () => chatView.value?.showQuestion(), showCode: (id: string) => chatView.value?.showCode(id), connect, disconnect, requestFile, writeFile, nvimOpen, nvimInput, nvimClose, nvimSwap, sendInput, submit, answer, chat, chatSend, lane, focus: () => term?.focus(), scrollToBottom: () => term?.scrollToBottom(), takeSize, sizerShown: () => !!sizerChip.value && !chatShown.value, snapshot, openPaste })
 
 onMounted(() => {
   // One handler for the terminal's web links of both kinds, the hyperlinks an agent prints (OSC 8, xterm's linkHandler: without it
@@ -1117,7 +1117,7 @@ onBeforeUnmount(() => {
 
     <!-- A chat, over the terminal's pane: the whole view, or a tile's form (the end of the conversation, read-only). The page's `ask` (the card for a question) goes to the chat,
          which draws it just above its box. -->
-    <ChatView v-if="chatShown && !compact" ref="chatView" :connection="conn" :read-only="readOnly || ended" :operator="operator" :verbatim="verbatim" :opens-changes="opensChanges" :note="chatNote" :agent-name="agentName" :draft-key="draftKey" :asked="asked" @dismiss-note="emit('dismissNote')" class="absolute inset-0 z-10" @open-diff="emit('openChange', $event)" @reply="(text, question, taken) => emit('reply', text, question, taken)">
+    <ChatView v-if="chatShown && !compact" ref="chatView" :connection="conn" :read-only="readOnly || ended" :operator="operator" :verbatim="verbatim" :opens-changes="opensChanges" :open-terminal="openTerminal" :agent-name="agentName" :agent-id="agentId" :draft-key="draftKey" :asked="asked" class="absolute inset-0 z-10" @open-diff="emit('openChange', $event)" @reply="(text, question, taken) => emit('reply', text, question, taken)">
       <template v-if="$slots.ask" #ask><slot name="ask" /></template>
     </ChatView>
     <ChatView v-else-if="chatShown" tile :connection="conn" read-only :operator="operator" class="absolute inset-0 z-10" />

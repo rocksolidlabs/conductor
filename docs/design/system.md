@@ -337,6 +337,38 @@ Checks: `aligned` and `uncut` (`web/e2e/layout.ts`) in
 `web/e2e/sidebar.spec.ts`, `web/e2e/run-tasks.spec.ts` and
 `web/e2e/dispatch-toolbar.spec.ts`.
 
+### A conversation's row
+
+Described, not decided.
+
+A session's Chat view draws its conversation as rows, as wide as the
+person's Chat width (Settings → The app: Left, the default, stops the rows
+and the foot at 72rem at the column's left; Centred puts that width in
+the middle; Full width fills the column), never as bubbles: a person's message is a lightly shaded
+row with their picture (their initials in their tone, as the side panel
+draws a person) and their name above the text; the agent's reply is one
+unshaded row a turn with its monogram's square and its name; below `sm`
+the picture sits on the name's line and the text starts at the row's
+left. Prose is at
+most 76 characters wide; a code block, a diff and a card take the row's
+width. A fenced block is a framed box whose head says `<language> · <N>
+lines` in the code font, with Copy at its right where its lines stand
+in the reply as written but for white space at their start (a quote's
+block has none); its code scrolls sideways inside the box, and its head
+stays at the pane's top while the block's code is in view. The box to write in is one framed box, its field one row until the text
+needs a second, with Send at its right foot (below `sm` the buttons wrap
+to a line under the field only while Stop turn shows), ringed in the focus colour while it has the keyboard; under it one line of keys, each a chip (`UKbd`):
+`@` a file and `/` a command where the box offers them, `Enter` sends ·
+`Shift Enter` new line except on a phone. A tile keeps its small form.
+
+Checks: `web/e2e/chat-rows.spec.ts` (the rows at the column's left, a
+block's head and its Copy read back exactly, the keys' line);
+`web/e2e/chat-width.spec.ts` (each Chat width measured at 2000 x 810, the
+three alike at 1440); `web/e2e/chat-box.spec.ts` (one row, 12 px under
+the last reply, a phone's Send beside the field at rest);
+`web/e2e/chat-layout.spec.ts` (nothing sideways, the keys whole, at 1440,
+1280 and 390, both themes).
+
 ### Cutting text
 
 Decided 2026-11-15 by the maintainers, #653.

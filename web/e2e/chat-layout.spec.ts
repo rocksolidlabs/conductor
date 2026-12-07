@@ -5,7 +5,7 @@ import type { OwnServer } from './own-server'
 
 // A chat's page laid out (docs/plans/chat-or-terminal.md, row 7, design 11), on a server of the spec's own: at 1440 x 900,
 // 1280 x 720 and 390 x 844, in both themes, nothing scrolls or is cut sideways, the header's name is whole beside the switch (in More
-// on a phone), and the box's controls are in view; measured once the page's own animations have ended. One session, a turn with its
+// on a phone), and the box's controls and its line of keys are in view; measured once the page's own animations have ended. One session, a turn with its
 // steps opened and a permission question open in it, is drawn at each size.
 test.describe.configure({ mode: 'serial' })
 
@@ -80,6 +80,9 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(box.locator('textarea')).toHaveValue('/compact')
         await expect(box.locator('[data-chat-help]')).toHaveCount(0)
         await box.locator('textarea').fill('')
+        // The line of keys under the box: Enter and Shift Enter whole beside the others, none on a phone.
+        if (phone) await expect(box.locator('[data-chat-key="enter"]')).toHaveCount(0)
+        else await uncut(box.locator('[data-chat-key]'))
         // The question's buttons in reach.
         const q = chat.locator('[data-permission-question][data-permission-state="open"]')
         await q.locator('[data-permission-allow]').scrollIntoViewIfNeeded()

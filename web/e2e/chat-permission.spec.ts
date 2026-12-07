@@ -468,6 +468,9 @@ test('a request scrolled out of view leaves one line above the box; Show it brin
       await expect(chat.locator(`[data-chat-turn][data-turn-outcome="done"]`).filter({ hasText: `stub chat: ${words}` })).toHaveCount(1, { timeout: LONG_MS })
       await chat.locator('[data-chat-turn]').filter({ hasText: `stub chat: ${words}` }).locator('[data-chat-steps-line]').click()
     }
+    // Rows opened at the end grow below it with no scroll, which takes a short pane off the end; the person goes back to the end,
+    // where the request is followed into view as it comes.
+    await chat.locator('[data-chat-scroll]').evaluate((el) => (el.scrollTop = el.scrollHeight))
     await say(page, 'ask short')
     budget(8 * STEP_MS + LONG_MS)
     const q = openQuestion(page)

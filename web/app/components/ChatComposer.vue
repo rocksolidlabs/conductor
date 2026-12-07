@@ -7,6 +7,7 @@ import { OwnLines, RowDrafts } from '~/utils/rowDrafts'
 import { afterPick, expandsLine, freeHeld, listsOpen, markInput } from '~/utils/boxLine'
 import { boxKey, commandAt, commandRows, fileRows, mentionAt, offeredCommands, outsideMention, pickCommand, pickMention, type CommandWord, type Mention, type MenuRow } from '~/utils/chatBoxMenu'
 import type { AgentCommand } from '~/utils/protocol'
+import { onWidthChange } from '~/utils/widthChange'
 
 /**
  * Where a message is written (design 2a, 2c, 2e): Enter sends, Shift+Enter is
@@ -139,7 +140,8 @@ const empty = computed(() => (props.agent ? draft.value.trim() === '' : cleanCha
 const who = computed(() => props.agent?.name || 'the agent')
 const boxPlaceholder = computed(() => {
   const a = props.agent?.asked
-  if (!a?.reply) return props.agent?.expand ? `Message ${who.value} · @ for a file, / for a command` : `Message ${who.value}`
+  // Where the line of keys is drawn under the box, it says what @ and / do: the placeholder names the agent alone.
+  if (!a?.reply) return props.agent?.expand && !keysShown.value ? `Message ${who.value} · @ for a file, / for a command` : `Message ${who.value}`
   return a.choices ? 'Pick an answer above, or type your own' : `Answer ${who.value}…`
 })
 /** The agent's line begins with /: what the session does with a command is said then, and only then. */
@@ -165,7 +167,19 @@ watch(
 const scopeMenu = computed(() => [(props.scopeItems ?? []).map((s) => ({ label: s.label, member: s.to, detail: s.detail, disabled: s.disabled, onSelect: () => (scope.value = s.to) }))])
 
 const form = useTemplateRef<HTMLFormElement>('form')
-const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
+const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement; autoResize?: () => void }>('input')
+/**
+ * The agent's field takes its height again for the text it holds whenever its width changes (onWidthChange): on a phone its buttons
+ * go under it while Stop turn shows and beside it otherwise, so a line that fit one row can need two with nothing typed; a window
+ * resized or a side panel opened does the same. Only the rows change: the focus and the selection stay where they are.
+ */
+watch(
+  () => (props.agent ? input.value?.textareaRef : undefined),
+  (el, _was, onCleanup) => {
+    if (el) onCleanup(onWidthChange(el, () => input.value?.autoResize?.()))
+  },
+  { flush: 'post' },
+)
 function focus() {
   input.value?.textareaRef?.focus()
 }
@@ -381,6 +395,13 @@ function onKeydown(e: KeyboardEvent) {
 
 defineExpose({ focus })
 
+/** The line of keys under the agent's box: `/` where it offers the agent's commands; Enter and Shift Enter not on a phone. */
+const offersCommands = computed(() => !!props.agent?.expand && !!props.commands)
+const isPhone = useIsPhone()
+const keysShown = computed(() => !!props.agent && !props.agent.noMessage && (!!props.files || offersCommands.value || !isPhone.value))
+/** Stop turn is drawn beside Send: while a turn runs and this viewer may stop it. Only then does a phone's box put its buttons under the field. */
+const stopShown = computed(() => !!props.agent?.running && !!props.agent?.canStop)
+
 /** A choice made, the person goes on typing: the menu would hand focus back to its button. */
 function keepTyping(e: Event) {
   e.preventDefault()
@@ -389,10 +410,13 @@ function keepTyping(e: Event) {
 </script>
 
 <template>
-  <!-- The agent's box: one row, the field, Stop turn while a turn runs, Send; under it only what the person must know now. -->
-  <form v-if="agent" ref="form" class="relative flex flex-col gap-1.5 px-3 py-2.5" data-chat-composer @submit.prevent="(e: Event) => e.isTrusted && send('')">
+  <!-- The agent's box: one framed box, the field (one row until the text needs a second) with Stop turn while a turn runs and Send at
+       its right foot, ringed in the app's focus colour while it holds the keyboard; below sm, while Stop turn is shown, the field has the
+       frame's width and the buttons wrap to a line under it, and otherwise Send stays beside it. Under the frame the line of keys, then
+       only what the person must know now. -->
+  <form v-if="agent" ref="form" class="relative flex flex-col gap-2 px-5 pt-3 pb-4 max-sm:px-3" data-chat-composer @submit.prevent="(e: Event) => e.isTrusted && send('')">
     <ChatBoxMenu v-if="menuOpen" :id="menuId" :kind="menuKind" :rows="menuRows" :active="active" :foot="menuFoot" @pick="(i, trusted) => pick(i, trusted)" @hover="(i) => (active = i)" />
-    <div class="flex items-end gap-2">
+    <div class="flex items-end gap-2 rounded-lg bg-elevated py-2 pr-2 pl-3 ring ring-inset ring-accented focus-within:ring-2 focus-within:ring-primary" :class="stopShown && 'max-sm:flex-wrap max-sm:justify-end'" data-chat-box-frame>
       <!-- A connection whose lines cannot reach this chat is told so before it types: no field and no Send. -->
       <p v-if="agent.noMessage" class="min-w-0 flex-1 self-center text-sm text-muted" data-chat-no-message>{{ OPERATOR_ONLY_LINE }}</p>
       <UTextarea
@@ -406,8 +430,10 @@ function keepTyping(e: Event) {
         :disabled="disabled"
         :aria-label="boxPlaceholder"
         :enterkeyhint="phone ? 'send' : undefined"
+        variant="none"
         class="min-w-0 flex-1"
-        :ui="{ base: 'text-sm' }"
+        :class="stopShown && 'max-sm:basis-full'"
+        :ui="{ base: 'px-0 py-0.5 text-sm' }"
         :aria-controls="menuOpen && menuRows.length ? menuId : undefined"
         :aria-activedescendant="activeId"
         :aria-autocomplete="files || commands ? 'list' : undefined"
@@ -421,12 +447,17 @@ function keepTyping(e: Event) {
         @click="noteCaret"
         @select="noteCaret"
       />
-      <UTooltip v-if="agent.running && agent.canStop" :text="`Stops what ${who} is doing now. The conversation stays.`">
+      <UTooltip v-if="stopShown" :text="`Stops what ${who} is doing now. The conversation stays.`">
         <UButton label="Stop turn" icon="i-lucide-square" color="neutral" variant="outline" class="flex-none" data-chat-stop @click="emit('stop')" />
       </UTooltip>
-      <UTooltip v-if="!agent.noMessage" text="Enter sends · Shift+Enter for a new line" :disabled="phone">
-        <UButton type="submit" :label="answering ? 'Answer' : 'Send'" icon="i-lucide-send" class="flex-none" :disabled="disabled || empty || tooLong" :data-chat-answering="answering || undefined" data-chat-send />
-      </UTooltip>
+      <UButton v-if="!agent.noMessage" type="submit" :label="answering ? 'Answer' : 'Send'" icon="i-lucide-send" class="flex-none" :disabled="disabled || empty || tooLong" :data-chat-answering="answering || undefined" data-chat-send />
+    </div>
+    <!-- The keys, each a chip: @ and / where the box offers files and commands, Enter and Shift Enter where a keyboard has them. -->
+    <div v-if="keysShown" class="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-muted" data-chat-keys>
+      <span v-if="files" class="flex items-center gap-1" data-chat-key="file"><UKbd size="sm" variant="soft" color="neutral" class="normal-case">@</UKbd> a file</span>
+      <span v-if="offersCommands" class="flex items-center gap-1" data-chat-key="command"><UKbd size="sm" variant="soft" color="neutral" class="normal-case">/</UKbd> a command</span>
+      <span class="flex-1" />
+      <span v-if="!isPhone" class="flex items-center gap-1" data-chat-key="enter"><UKbd size="sm" variant="soft" color="neutral" class="normal-case">Enter</UKbd> sends · <UKbd size="sm" variant="soft" color="neutral" class="normal-case">Shift Enter</UKbd> new line</span>
     </div>
     <template v-if="!agent.noMessage">
       <p v-if="slash && agent.verbatim === true" class="text-[11px] text-muted" data-chat-help="verbatim">Sent as plain text. To run a command, switch to Terminal.</p>

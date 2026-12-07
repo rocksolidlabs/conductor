@@ -163,14 +163,15 @@ test('a launch as Chat starts in its terminal, says it moves, and is a chat afte
     await expect(page.locator('[data-chat-view]')).toHaveCount(0)
     expect(transcript(conv)).toEqual(['stub hold'])
 
-    // The first reply ends: the session moves to Chat by itself, with the move's notice and the note on the vendor's terms.
+    // The first reply ends: the session moves to Chat by itself, with the move's notice; the conversation draws no note (the vendor's
+    // terms are said under About Chat, in the Session view).
     writeFileSync(stubFile(conv, 'hold'), 'stop\n')
     await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
     await expect(view).not.toHaveAttribute('data-way-noted', /./)
     const chat = page.locator('[data-chat-view]')
     await expect(chat).toBeVisible()
     await expect(chat.locator('[data-chat-notice]').first()).toContainText('Moved to Chat.')
-    await expect(chat.locator('[data-chat-terms]')).toBeVisible()
+    await expect(chat.locator('[data-chat-terms]')).toHaveCount(0)
     await expect(sw).toHaveAttribute('data-way', 'protocol')
     await expect.poll(async () => (await own.api.session(s.id)).way, { timeout: LONG_MS }).toBe('protocol')
 

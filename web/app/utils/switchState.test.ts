@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AFTER_FIRST_REPLY, AFTER_NEXT_REPLY, ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING, MOVING_TO_CHAT, MOVING_TO_TERMINAL, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, switchState, type Refusal, type SwitchFacts } from './switchState'
+import { AFTER_FIRST_REPLY, AFTER_NEXT_REPLY, ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING, MOVING_TO_CHAT, MOVING_TO_TERMINAL, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, sidePress, switchState, type Refusal, type SwitchFacts } from './switchState'
 
 const at = (f: Partial<SwitchFacts>): SwitchFacts => ({
   hasProtocol: true, way: 'terminal', noted: '', why: '', canMove: true, firstReply: true, qualified: true, inTurn: false, moving: false, ...f,
@@ -170,5 +170,18 @@ describe('refusalStands: a refusal says what is true now', () => {
   it('one true for the session\'s life stays while nothing it was judged on changes', () => {
     const folder: Refusal = { words: 'Sessions launched with an added folder stay in their terminal.', basis: { ...basis, firstReply: true } }
     expect(refusalStands(folder, { ...basis, firstReply: true })).toBe(true)
+  })
+})
+
+describe("sidePress: what a press of a side does, the switch's and a chat's Open the terminal alike", () => {
+  it('moves a chat to its terminal where the switch lets that side be pressed, at rest and during a turn', () => {
+    expect(sidePress(switchState(at({ way: 'protocol' })), 'terminal')).toEqual({ move: 'terminal' })
+    expect(sidePress(switchState(at({ way: 'protocol', inTurn: true })), 'terminal')).toEqual({ move: 'terminal' })
+    // The selected side does nothing, unless a noted move is taken back.
+    expect(sidePress(switchState(at({ way: 'protocol' })), 'protocol')).toBeNull()
+  })
+  it("says why a held side cannot be taken (a crew's member runs as its crew runs it), and does nothing while a move is under way", () => {
+    expect(sidePress(switchState(at({ way: 'protocol', member: true, memberChat: true })), 'terminal')).toEqual({ held: switchState(at({ way: 'protocol', member: true, memberChat: true })).held })
+    expect(sidePress(switchState(at({ way: 'protocol', moving: true, movingTo: 'protocol' })), 'terminal')).toBeNull()
   })
 })
