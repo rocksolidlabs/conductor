@@ -76,29 +76,3 @@ export function launchTask(o: { takesMessage: boolean; message: string; way: Ses
   if (!o.takesMessage || !o.message.trim()) return { opens }
   return opens ? { firstLine: o.message, opens } : { message: o.message, opens }
 }
-
-/**
- * The Launch dialog's task field as filled from a task a session left (usePendingLines' `takeLeft`): it is that task's, under the
- * credentials' era it came under, whatever has been typed into it since, until it is emptied (a launch empties it too). A change of
- * the window's credentials to another era empties the field.
- */
-export class RecoveredField {
-  private under: number | null = null
-
-  /** A kept task was put into the field under `era`. */
-  filled(era: number): void {
-    this.under = era
-  }
-
-  /** The field was emptied (cleared, or launched): it holds nothing recovered. */
-  emptied(): void {
-    this.under = null
-  }
-
-  /** The credentials are now of `era`: true when the field must be emptied (it holds a kept task of another era); the mark goes. */
-  changed(era: number): boolean {
-    const clear = this.under !== null && this.under !== era
-    this.under = null
-    return clear
-  }
-}

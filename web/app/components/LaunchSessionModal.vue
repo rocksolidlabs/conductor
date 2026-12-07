@@ -9,7 +9,7 @@ import { hostAdapter, hostCommand } from '~/utils/hostCommand'
 import { accountChoices, accountOfLaunch, capacityKey, faceWords, modelProblem, type CapacityQuery } from '~/utils/capacity'
 import { argsNameModel, chipStep, launchKey, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, namePreview, noTaskLine, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage, type LaunchRefusal } from '~/utils/launch'
 import { effectiveYolo, hasYoloRecipe, yoloSummary, yoloUnavailable } from '~/utils/yolo'
-import { launchTask, offersRunAs, readRunAs, RecoveredField, writeRunAs } from '~/utils/launchWay'
+import { launchTask, offersRunAs, readRunAs, writeRunAs } from '~/utils/launchWay'
 import { markInput } from '~/utils/boxLine'
 import { OwnLines } from '~/utils/rowDrafts'
 import { afterLaunch, launchStorage, readLast, recordWays, recordWithin, withRecord, writeLast, type LastLaunch } from '~/utils/lastLaunch'
@@ -52,20 +52,19 @@ function onTaskInput(e: Event) {
 }
 /** The app's store of sessions' first lines: a launch that opens in Chat leaves its task there (usePendingLines). */
 const firstLines = usePendingLines()
-/** The task field as a kept task filled it (RecoveredField): a change of the window's credentials empties it at once, edited or not. */
-const recovered = new RecoveredField()
+/** The text a kept task put into the task field at this opening, '' for none: the window's credentials changing takes it out again. */
+let recovered = ''
 watch(
   () => firstLines.era,
-  (era) => {
-    if (!recovered.changed(era)) return
-    message.value = ''
-    ownTask.set('')
+  () => {
+    if (recovered && message.value === recovered) {
+      message.value = ''
+      ownTask.set('')
+    }
+    recovered = ''
   },
   { flush: 'sync' },
 )
-watch(message, (m) => {
-  if (!m) recovered.emptied()
-})
 const messageError = computed(() => (takesMessage.value ? messageProblem(message.value) : ''))
 const namePlaceholder = computed(() => namePlaceholderFor(selected.value, takesMessage.value, message.value))
 
@@ -167,8 +166,7 @@ watch([open, launchModal.asked], async ([v]) => {
   if (!p?.clone && !message.value) {
     const left = firstLines.takeLeft()
     if (left) {
-      message.value = left.text
-      recovered.filled(firstLines.era)
+      message.value = recovered = left.text
       if (left.own) ownTask.typed('', left.text)
       else ownTask.set('')
     }

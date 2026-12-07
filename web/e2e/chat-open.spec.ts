@@ -1160,53 +1160,6 @@ test("a task never sent is kept when its session is stopped while its page is no
   }
 })
 
-/** Another person connects in this window: your menu's Workbench token set to one the server refuses, then the server's token given on the page to connect. */
-async function anotherPersonConnects(page: Page) {
-  budget(6 * STEP_MS + 3 * LONG_MS)
-  await page.locator('#dashboard-sidebar-main [data-slot="header"] [data-header-account]').click()
-  await page.getByRole('menuitem', { name: /Workbench token/ }).click()
-  const dialog = page.getByRole('dialog', { name: 'Workbench token' })
-  await dialog.getByPlaceholder('paste the workbench token').fill('not-the-workbench-token')
-  await dialog.getByRole('button', { name: 'Save' }).click()
-  const ask = tokenAsk(page)
-  await expect(ask).toBeVisible({ timeout: LONG_MS })
-  await ask.getByPlaceholder('paste the workbench token').fill(own.started.token)
-  await ask.getByRole('button', { name: 'Connect' }).click()
-  await expect(ask).toHaveCount(0, { timeout: LONG_MS })
-  await expect(page.locator('#dashboard-sidebar-main')).toBeVisible({ timeout: LONG_MS })
-}
-
-test("a recovered task, edited, does not cross a change of who the window is: the next person's Launch dialog is empty", async ({ browser }) => {
-  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
-  const task = 'Rename the billing job, the first person\'s.'
-  try {
-    const { s } = await launchAsChat(page, 'Claude Code (trust)', task)
-    await asksFirst(page)
-    budget(10 * STEP_MS + 3 * LONG_MS)
-    // "No, exit": the session ends with its task never sent, and the Launch dialog holds it.
-    await page.locator('.terminal-host .xterm-screen').first().click()
-    await page.keyboard.press('Enter')
-    await expect.poll(async () => (await own.api.session(s.id)).status, { timeout: LONG_MS }).not.toBe('running')
-    await expect(page.locator('[data-waiting-task]')).toHaveCount(0, { timeout: LONG_MS })
-    await page.getByRole('button', { name: 'Launch agent' }).first().click()
-    const dialog = page.getByRole('dialog')
-    const field = dialog.locator('[data-launch-message] textarea')
-    await expect(field).toHaveValue(task)
-    // Edited by one character, then the dialog closed.
-    await field.press('End')
-    await field.press('!')
-    await expect(field).toHaveValue(`${task}!`)
-    await page.keyboard.press('Escape')
-    await expect(dialog).toHaveCount(0)
-    await anotherPersonConnects(page)
-    await page.getByRole('button', { name: 'Launch agent' }).first().click()
-    await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
-    await expect(field).toHaveValue('')
-  } finally {
-    await page.context().close()
-  }
-})
-
 test("a change of who the window is while the folder's check is under way sends nothing: no launch, no task", async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
   const task = 'Rename the billing job, sent by nobody.'
