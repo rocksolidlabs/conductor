@@ -1056,7 +1056,10 @@ async function rowUnderTheLine(page: Page, task: string) {
 test("the task that waits is the person's own row under the line, the terminal's question whole at 1440 and 390; the chat's row once it opens", async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
   await seeTerminals(page)
-  const task = 'Rename the billing job to invoices, keep its schedule and its alerts, move its tests beside it, update every caller in the API and the worker, and say in the changelog what changed and why it was renamed.'
+  // Some three lines of text at 1440 and six at 390: cut to two with a margin at either width, never a few words from the threshold.
+  const task =
+    'Rename the billing job to invoices, keep its schedule and its alerts, move its tests beside it, update every caller in the API and the worker, and say in the changelog what changed and why it was renamed. ' +
+    'Then run the whole suite, fix what the rename broke, and open a pull request that names every place the old name is still spoken of.'
   try {
     await page.reload()
     await expect(page.locator('#dashboard-sidebar-main')).toBeVisible({ timeout: LONG_MS })
