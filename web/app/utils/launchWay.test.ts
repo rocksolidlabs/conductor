@@ -106,7 +106,7 @@ describe('Run as', () => {
     expect(modal).toContain('const asRunAs = showsRunAs.value')
     expect(modal).toContain("const way: SessionWay = asRunAs ? runAs.value : 'terminal'")
     expect(modal).toContain("way: way === 'protocol' ? 'protocol' : undefined,")
-    expect(modal).toMatch(/const session = await api\.create\(body\)\n(?: {4}[^\n]*\n){0,8} {4}if \(asRunAs\) writeRunAs\(browserStorage\(\), body\.agentId, way\)/)
+    expect(modal).toMatch(/const session = await api\.create\(body\)\n(?: {4}[^\n]*\n){0,12} {4}if \(asRunAs\) writeRunAs\(browserStorage\(\), body\.agentId, way\)/)
   })
 })
 
@@ -152,12 +152,13 @@ describe('launchTask: what a launch does with the task (the opening in Chat)', (
     expect(modal).toContain('message: task.message,')
     expect(modal).toContain('name: state.name || (task.firstLine ? namePreview(task.firstLine) || undefined : undefined),')
     expect(modal).toContain("const ownFirst = !!task.firstLine && ownTask.is('', message.value)")
-    expect(modal).toMatch(/const session = await api\.create\(body\)\n(?: {4}\/\/[^\n]*\n)* {4}if \(task\.opens\) firstLines\.open\(session\.id\)\n {4}if \(task\.firstLine\) firstLines\.put\(session\.id, task\.firstLine, ownFirst\)/)
-    expect(modal).toContain('if (task.opens) firstLines.open(session.id)')
+    // Kept only while the window's credentials are the ones the launch was sent with (an answer after a change keeps nothing).
+    expect(modal).toMatch(/const session = await api\.create\(body\)\n(?: {4}\/\/[^\n]*\n)* {4}const same = firstLines\.era === era\n {4}if \(task\.opens && same\) firstLines\.open\(session\.id\)\n {4}if \(task\.firstLine\) \{\n {6}if \(same\) firstLines\.put\(session\.id, task\.firstLine, ownFirst\)/)
+    expect(modal).toContain('if (task.opens && same) firstLines.open(session.id)')
     expect(modal.indexOf('firstLines.put(')).toBeLessThan(modal.indexOf("emit('launched', session)\n    if (openings !== sentFrom)"))
     expect(modal).toContain('data-launch-message-input @input="onTaskInput"')
     // No task: the empty chat's box takes the cursor, and the closing dialog does not hand it back to the Launch button.
-    expect(modal).toMatch(/else if \(task\.opens\) \{\n\s+firstLines\.wantCursor\(session\.id\)\n\s+keepCursorAway = true/)
+    expect(modal).toMatch(/else if \(task\.opens\) \{\n\s+if \(same\) firstLines\.wantCursor\(session\.id\)\n\s+keepCursorAway = true/)
     expect(modal).toContain(':content="{ onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus }"')
   })
 })
