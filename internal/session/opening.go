@@ -169,7 +169,7 @@ func (s *Local) OpenFresh(r Reading, m MoveStarts) error {
 	s.lastMoveWhy = ""
 	done := s.moveDone
 	s.mu.Unlock()
-	go s.moveFresh(m, "")
+	go s.moveFresh(m, "", false)
 	<-done
 	return s.freshMoveResult()
 }

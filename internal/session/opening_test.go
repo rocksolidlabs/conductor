@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -444,7 +445,7 @@ func TestOpeningEndsOnce(t *testing.T) {
 }
 
 // A person's press of Chat before the agent's first reply: on an untouched
-// prompt a fresh move, at once, its notice the move's; recalled text (an Up
+// prompt a fresh move, at once, with no notice in its fresh chat; recalled text (an Up
 // key) on an empty box is a write, and the press is noted, never moved; a
 // startup question refuses it; a launch that carried a first message is
 // never moved fresh, its press noted.
@@ -472,14 +473,11 @@ func TestPressAdmission(t *testing.T) {
 		if !s.unusedNow() {
 			t.Fatal("the fresh chat is not unused")
 		}
-		moveWaitFor(t, "the move's notice", func() bool {
-			for _, e := range allEntries(t, s) {
-				if e.Kind == EntryNotice && e.Words == MovedToChatWords {
-					return true
-				}
-			}
-			return false
-		})
+		// A fresh chat says nothing in its transcript; the activity says the move.
+		moveWaitFor(t, "the move's activity", func() bool { return slices.Contains(statusLines(s), MovedToChatWords) })
+		if got := notices(t, s); len(got) != 0 {
+			t.Fatalf("the fresh chat's notices: %q", got)
+		}
 	})
 	t.Run("recalled text on an empty box", func(t *testing.T) {
 		s, p := openingSession(t, false, false)

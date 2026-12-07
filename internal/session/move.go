@@ -259,7 +259,9 @@ func (s *Local) swapWay(to string, m MoveStarts, r Reading, last bool) (MoveStat
 		switch s.admitFreshLocked(r) {
 		case admitted:
 			s.lastMoveWhy = ""
-			go s.moveFresh(*m.Fresh, MovedToChatWords)
+			// A fresh chat says nothing in its transcript: nothing was
+			// written to the terminal it leaves (noteFreshMove).
+			go s.moveFresh(*m.Fresh, MovedToChatWords, false)
 			return MoveState{Way: from, Moving: true}, nil
 		case admitQuestion:
 			return st, moveRefused(NotAtPromptYetWords)
@@ -713,6 +715,13 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 			s.mu.Lock()
 			s.movedWith = m
 			s.mu.Unlock()
+		}
+		if freshBack {
+			// A chat that never took a message, gone back to a terminal
+			// started afresh: nothing of the chat is left to tell of, so the
+			// transcript says nothing; the activity says the move.
+			s.Record(ActivityEntry{Type: ActivityStatus, Message: MovedToTerminalWords})
+			return
 		}
 		s.moved(to, cause)
 		return

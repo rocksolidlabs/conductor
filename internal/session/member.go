@@ -130,7 +130,7 @@ func (s *Local) moveMember(m MoveStarts, fresh bool) error {
 	done := s.moveDone
 	s.mu.Unlock()
 	if fresh {
-		go s.moveFresh(m, MemberMovedWords)
+		go s.moveFresh(m, MemberMovedWords, true)
 	} else {
 		go s.move(WayTerminal, WayProtocol, m, "")
 	}
@@ -151,12 +151,13 @@ func (s *Local) moveMember(m MoveStarts, fresh bool) error {
 // a person's press of Chat before the first reply), on a goroutine of its
 // own, the session marked moving: the terminal stopped and proven gone with
 // its group, the chat's child started on a new conversation, unused until a
-// message is appended to its queue (freshUnused), the move's notice words
-// (none for "", noteFreshMove); a start that fails has its child's group
+// message is appended to its queue (freshUnused), the move's words for the
+// activity (none for "") and, with notice, as the chat's notice too
+// (noteFreshMove); a start that fails has its child's group
 // proven gone too and a terminal started afresh on another new
 // conversation; both failing end the session with both failures' words. A
 // Stop cancels what it waits on, and nothing starts after it.
-func (s *Local) moveFresh(m MoveStarts, words string) {
+func (s *Local) moveFresh(m MoveStarts, words string, notice bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
 	s.moveCancel = cancel
@@ -205,7 +206,7 @@ func (s *Local) moveFresh(m MoveStarts, words string) {
 		s.movedWith = m
 		s.freshUnused = true
 		s.mu.Unlock()
-		s.noteFreshMove(words)
+		s.noteFreshMove(words, notice)
 		return
 	}
 	if stopped() {
@@ -287,20 +288,25 @@ func (s *Local) freshConversation() {
 	s.mu.Unlock()
 }
 
-// noteFreshMove says a fresh move is made, in words: the boundary's notice
-// in the transcript and the activity's line ("Runs as a chat for its run."
-// for a member, MovedToChatWords for a person's press); nothing for "" (an
-// opening in Chat, whose chat begins empty).
-func (s *Local) noteFreshMove(words string) {
+// noteFreshMove says a fresh move is made, in words: the activity's line
+// ("Runs as a chat for its run." for a member, MovedToChatWords for a
+// person's press) and, with notice, the boundary's notice in the transcript
+// (a member's: its run's). A person's fresh chat begins empty: nothing was
+// written to the terminal it left, so it holds no earlier messages and
+// nothing was running there (a press, notice false); nothing at all for ""
+// (an opening in Chat).
+func (s *Local) noteFreshMove(words string, notice bool) {
 	if words == "" {
 		return
 	}
-	var out applied
-	out.event = "moved"
-	s.mu.Lock()
-	s.addEntryLocked(TranscriptEntry{Kind: EntryNotice, Code: noticeMoved, Words: words}, &out)
-	s.mu.Unlock()
-	s.sendApplied(out)
+	if notice {
+		var out applied
+		out.event = "moved"
+		s.mu.Lock()
+		s.addEntryLocked(TranscriptEntry{Kind: EntryNotice, Code: noticeMoved, Words: words}, &out)
+		s.mu.Unlock()
+		s.sendApplied(out)
+	}
 	s.Record(ActivityEntry{Type: ActivityStatus, Message: words})
 }
 
