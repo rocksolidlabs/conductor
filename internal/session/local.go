@@ -495,6 +495,15 @@ type Local struct {
 		id  string
 		rev uint64
 	}
+	// startupQ is the catalog's startup question the attention instance id
+	// asks, set as it is asked (setAttentionLooked, attentionOpt.startupQ);
+	// it names the question shown only while id is the shown attention's
+	// (startupQLocked), so a change of the attention leaves it behind.
+	// Guarded by mu.
+	startupQ struct {
+		id string
+		q  *StartupQuestion
+	}
 	// syncCut is how much of a synchronized update's end (syncEnd) the
 	// output fed to the screen the questions asked during the work are read
 	// from last ended with: a read that cut it off (feedAsked). Guarded by
@@ -1789,10 +1798,8 @@ func (s *Local) fireTrust(text string) {
 		}
 		// A question answered in its terminal (StartupInTerminal) is
 		// noted so by the id it is asked with, under the lock that asks it.
-		var opts []attentionOpt
-		if q.InTerminal {
-			opts = append(opts, attentionOpt{inTerminal: true})
-		}
+		// Which of the catalog's questions it is goes with it (startupQ).
+		opts := []attentionOpt{{inTerminal: q.InTerminal, startupQ: q}}
 		s.setAttentionLooked(AttentionNeedsInput, words, SourceTrust, KindPrompt, CleanOptions(q.Answers), unlessWaiting|startupLook, anyTurn, s.trust.LookedAt(), "", opts...)
 		if len(q.Answers) == 0 {
 			if hook := s.afterAsked.Load(); hook != nil {
@@ -1961,11 +1968,12 @@ type formSeen struct {
 // question asked, its instance neither answered in the terminal nor
 // claimed, and no key has answered one since a question was last asked
 // anew; v shows everything drawn (uncut); exactly one occurrence of any
-// startup question's pattern is on it, of a question with forms, its words
-// the question shown's; exactly one of that question's forms' feet is on
+// startup question's pattern is on it, of a question with forms, the very
+// question the instance shown asks (shownQ, kept with it as it was
+// asked); exactly one of that question's forms' feet is on
 // it, below that occurrence; and v is not the agent's prompt by its shape
 // (no shape, no observation). A pure function of what the caller read.
-func (s *Local) observeForm(shown Attention, taken, barrier bool, v Sight, tailQ *StartupQuestion) (routed bool, obs *formSeen) {
+func (s *Local) observeForm(shown Attention, shownQ *StartupQuestion, taken, barrier bool, v Sight, tailQ *StartupQuestion) (routed bool, obs *formSeen) {
 	routed = tailQ != nil && len(tailQ.ActiveForms) > 0
 	text := plainSpaces(v.Text)
 	var q *StartupQuestion
@@ -1983,7 +1991,7 @@ func (s *Local) observeForm(shown Attention, taken, barrier bool, v Sight, tailQ
 	}
 	if !routed || hits != 1 || len(q.ActiveForms) == 0 || barrier || taken || !v.Uncut ||
 		shown.State != AttentionNeedsInput || shown.Source != SourceTrust || shown.ID == "" ||
-		!sameWords(q.words(text), shown.words()) ||
+		q != shownQ ||
 		s.opts.PromptShape == nil || s.opts.PromptShape.MatchString(text) {
 		return routed, nil
 	}
@@ -2836,6 +2844,11 @@ type attentionOpt struct {
 	// the change's lock, so that no reader sees the question shown before
 	// it is known as one (StartupInTerminal).
 	inTerminal bool
+	// startupQ is the catalog's startup question the change asks (fireTrust):
+	// kept with the attention instance it is asked as (startupQ, under the
+	// change's lock), so that what reads the question shown reads which
+	// question it is, never matches its words again.
+	startupQ *StartupQuestion
 }
 
 func (s *Local) setAttentionLooked(state AttentionState, message, source, kind string, options []Option, rules attentionRules, turn, look uint64, plan string, opts ...attentionOpt) error {
@@ -2899,7 +2912,7 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		s.mu.Unlock()
 		return nil
 	}
-	if len(opts) > 0 && opt.asked == nil && opt.turn == "" && opt.id == "" && !opt.inTerminal && (opt.only == "" || s.info.Attention.ID != opt.only) {
+	if len(opts) > 0 && opt.asked == nil && opt.turn == "" && opt.id == "" && !opt.inTerminal && opt.startupQ == nil && (opt.only == "" || s.info.Attention.ID != opt.only) {
 		// A change for one question (WithdrawQuestion) that is not the one
 		// shown: under this same lock, the agent's own kept aside and the
 		// question the hold of the turn holds over go if they are that one
@@ -3213,6 +3226,10 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		// The question showing, adopted as the agent's own below, takes the
 		// place of the one the session kept aside (Info.Kept): told as a
 		// change (OnChange) when what it keeps changes.
+		if opt.startupQ != nil && cur.ID != "" {
+			// The same startup question asked again: kept with its instance.
+			s.startupQ.id, s.startupQ.q = cur.ID, opt.startupQ
+		}
 		keptBefore := s.keptLocked(cur.ID)
 		if ask && cur.ID != "" && !ownShown {
 			// The question showing, now said to be the agent's own: kept
@@ -3322,6 +3339,10 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		}
 		if opt.inTerminal && state == AttentionNeedsInput {
 			s.inTerminalAsked = att.ID
+		}
+		if opt.startupQ != nil && state == AttentionNeedsInput {
+			// The catalog's question this instance asks (startupQ).
+			s.startupQ.id, s.startupQ.q = att.ID, opt.startupQ
 		}
 		if stillAnswered {
 			// A new instance of the question answered, asked again before
@@ -4471,6 +4492,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		barrier := s.startupKeyAnswered
 		taken := shown.ID != "" && (s.consumed == shown.ID || s.claimedLocked(shown.ID))
 		lastKey := s.formKey
+		shownQ := s.startupQLocked(shown)
 		s.mu.Unlock()
 		if !own {
 			typedEnter = anyKey(keys, func(k []byte) bool {
@@ -4533,7 +4555,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// that key is not on the frame (its form may have moved to its
 		// confirming row), and the Enter is taken as one that answers.
 		freshFrame := lastKey.id == "" || lastKey.id != shown.ID || lastKey.rev != seen.Rev
-		enterActs := freshFrame && watching && seen.Uncut && string(data) == "\r" && s.enterActsIn(plainSpaces(seen.Text))
+		enterActs := freshFrame && watching && seen.Uncut && string(data) == "\r" && enterActsIn(shownQ, plainSpaces(seen.Text))
 		if typed && !quiet && !isTerminalReport(data) {
 			// A person's key: a first message left typed is theirs now.
 			s.firstMessageKeys()
@@ -4620,7 +4642,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// form alone (observeForm), made from what was read above.
 		routed := false
 		if s.opts.Opens && watching && question == "" && !quiet && !isTerminalReport(data) {
-			routed, obs = s.observeForm(shown, taken, barrier, seen, tailQ)
+			routed, obs = s.observeForm(shown, shownQ, taken, barrier, seen, tailQ)
 		}
 		exempt = exemptWrite(shown, drawnNow, startupDrawn, barrier, routed, obs, o.named, question, ownAnswer, data)
 		if startupOnScreen && !startupAnswer && !ownAnswer {
@@ -6555,8 +6577,9 @@ func (s *Local) escGone() {
 	fed := s.asked.Fed()
 	s.mu.Lock()
 	att, held := s.info.Attention, s.heldAnswer
+	q := s.startupQLocked(att)
 	s.mu.Unlock()
-	if held.id == "" || att.ID != held.id || att.State != AttentionNeedsInput || att.Source != SourceTrust || fed <= held.fed || !s.startupScreenGone(held, att) {
+	if held.id == "" || att.ID != held.id || att.State != AttentionNeedsInput || att.Source != SourceTrust || fed <= held.fed || !s.startupScreenGone(held, q) {
 		s.feedMu.Unlock()
 		return
 	}
@@ -6573,16 +6596,17 @@ func (s *Local) escGone() {
 	s.withdraw(att.ID)
 }
 
-// startupScreenGone reports whether the startup question att, held answered
-// (held), is gone from the screen the questions asked during the work are
-// read from: for a question with forms (StartupQuestion.ActiveForms), that
+// startupScreenGone reports whether the startup question q, the catalog's
+// question the attention shown asks (startupQLocked; nil when none was
+// kept), held answered (held), is gone from the screen the questions asked
+// during the work are read from: for a question with forms
+// (StartupQuestion.ActiveForms), that
 // screen read as screenShowsNoStartup reads it shows none of its forms, its
 // heading on it or not (a heading the program leaves above what it shows
 // next is no question); for any other, it shows no startup question at
 // all. The caller holds feedMu.
-func (s *Local) startupScreenGone(held heldStartup, att Attention) bool {
-	q := s.formsQuestion(att.words())
-	if q == nil {
+func (s *Local) startupScreenGone(held heldStartup, q *StartupQuestion) bool {
+	if q == nil || len(q.ActiveForms) == 0 {
 		return s.screenShowsNoStartup(held)
 	}
 	text, _, cols, rows := s.asked.Whole()
@@ -6590,35 +6614,31 @@ func (s *Local) startupScreenGone(held heldStartup, att Attention) bool {
 	return uncut && cols >= held.cols && rows >= held.rows && drawnCols >= held.drawnCols && drawnRows >= held.drawnRows && !q.formOn(plainSpaces(text))
 }
 
-// formsQuestion is the startup question with forms whose words are words
-// (the attention it was asked with), nil for none.
-func (s *Local) formsQuestion(words string) *StartupQuestion {
-	for i := range s.questions {
-		if q := &s.questions[i]; len(q.ActiveForms) > 0 && words != "" && q.Pattern.MatchString(words) {
-			return q
-		}
-	}
-	return nil
-}
-
 // enterActsIn reports whether an Enter written now acts within the form of
-// a startup question text shows and answers nothing: text shows a question
-// with forms, one of its forms by its foot line, and that form names the
-// row its Enter confirms (ActiveForm.Confirm), which text does not show
-// highlighted.
-func (s *Local) enterActsIn(text string) bool {
-	for i := range s.questions {
-		q := &s.questions[i]
-		if len(q.ActiveForms) == 0 || !q.Pattern.MatchString(text) {
-			continue
-		}
-		for _, f := range q.ActiveForms {
-			if f.Foot.MatchString(text) {
-				return f.Confirm != nil && !f.Confirm.MatchString(text)
-			}
+// q, the startup question shown (kept with its attention), and answers
+// nothing: text shows q, one of its forms by its foot line, and that form
+// names the row its Enter confirms (ActiveForm.Confirm), which text does
+// not show highlighted.
+func enterActsIn(q *StartupQuestion, text string) bool {
+	if q == nil || len(q.ActiveForms) == 0 || !q.Pattern.MatchString(text) {
+		return false
+	}
+	for _, f := range q.ActiveForms {
+		if f.Foot.MatchString(text) {
+			return f.Confirm != nil && !f.Confirm.MatchString(text)
 		}
 	}
 	return false
+}
+
+// startupQLocked is the catalog's startup question att, the attention
+// shown, asks (startupQ), nil when att is no instance one was kept for.
+// The caller holds s.mu.
+func (s *Local) startupQLocked(att Attention) *StartupQuestion {
+	if att.ID == "" || s.startupQ.id != att.ID {
+		return nil
+	}
+	return s.startupQ.q
 }
 
 // formOn reports whether text shows one of q's forms: its foot line.
