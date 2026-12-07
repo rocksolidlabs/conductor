@@ -1103,10 +1103,7 @@ not take stays in its terminal, the switch saying which.
   as below, and your task waits in the chat's box, never typed.
   Pressing Terminal there keeps it in its terminal too, with nothing noted, and
   your task waits in the chat's box. A session that ends while it starts shows
-  its terminal and what its program printed, and a task it never sent is
-  not lost: the next time you open the Launch dialog in that window, its
-  task field holds it, once (never after the window's workbench token
-  changed). A task whose sending may have
+  its terminal and what its program printed. A task whose sending may have
   reached the agent (no word in time, a write that failed) stays shown as "Sent,
   not yet confirmed." and is never offered again as unsent; once the
   server says which message in the chat is yours it is shown once, and a
@@ -1115,7 +1112,10 @@ not take stays in its terminal, the switch saying which.
   yet confirmed, beside the message if it went, until you reload. The
   limits: only the window that launched the session holds the task and sends
   it; a page closed or reloaded before the chat is ready leaves the chat
-  empty; in a window whose connection may not send a line as your own (a
+  empty; a change of the window's workbench token drops every task the
+  window holds unsent; a session removed while the window's live
+  connection to the server was down keeps its unsent task in that
+  window's memory until a reload; in a window whose connection may not send a line as your own (a
   control link's), the line goes back to the box for you to send. For an
   agent that cannot open in Chat (Codex), the session starts in its terminal,
   its switch says "Moves to Chat after the agent's first reply.", and it moves to Chat

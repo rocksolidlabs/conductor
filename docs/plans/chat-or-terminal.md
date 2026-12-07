@@ -1371,19 +1371,17 @@ text in the row for a screen reader and as its title on hover. The row
 is text alone and takes no focus and no key; it goes when the task is
 sent, goes back to the box, or the opening ends.
 
-A session that ends, or is stopped, while it opens, its task never sent,
-leaves that task to the window that held it, in its memory only, whether
-or not its page is open there (the sessions' list says it ended): the
-next opening of the Launch dialog there puts it into an empty task
-field, once (the opening takes it; a launch or a cleared field ends it).
-A reload loses it, as a draft's. A task that may have been delivered
-(dispatched, with or without a word) is never brought back this way;
-the last such task alone is kept. A change of the window's workbench
+A first line leaves a running opening only on a confirmed end (the
+session's own ended status, seen by its view) or the server's removal
+(the events stream's `removed`), never because a list does not name the
+session: a poll answered from before the launch omits it. A session
+removed while the window's stream was down keeps its unsent line in the
+window's memory until a reload. A change of the window's workbench
 token (set, changed or forgotten: another person may hold the window)
-clears every first line, every opening's mark and the kept task at once,
-before the sessions' list read with the new token, and empties a task
-field the kept task filled; a launch answered after the change keeps
-nothing for the session it made.
+clears every first line and every opening's mark at once, before the
+sessions' list read with the new token; a launch takes the credentials
+at its press, sends nothing when they change before it is sent, and
+keeps nothing for a session whose answer came after a change.
 
 **Made only when all hold at the moment of the move**, else it stays
 noted and the line says why in one sentence:

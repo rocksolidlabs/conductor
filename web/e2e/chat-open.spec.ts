@@ -1059,43 +1059,7 @@ test("the task that waits is the person's own row under the line, the terminal's
   }
 })
 
-test('a task never sent is not lost when its session ends while it opens: the Launch dialog holds it once', async ({ browser }) => {
-  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
-  const task = 'Rename the billing job, and keep its schedule.'
-  try {
-    const { s } = await launchAsChat(page, 'Claude Code (trust)', task)
-    const view = await asksFirst(page)
-    budget(10 * STEP_MS + 3 * LONG_MS)
-    await expect(page.locator('[data-waiting-task-text]')).toHaveText(task)
-    // "No, exit": the agent ends at its question, the task never sent.
-    await page.locator('.terminal-host .xterm-screen').first().click()
-    await page.keyboard.press('Enter')
-    await expect.poll(async () => (await own.api.session(s.id)).status, { timeout: LONG_MS }).not.toBe('running')
-    await expect(view).not.toHaveAttribute('data-opening', /./, { timeout: LONG_MS })
-    await expect(page.locator('[data-waiting-task]')).toHaveCount(0)
-    // The Launch dialog opened again holds the task.
-    await page.getByRole('button', { name: 'Launch agent' }).first().click()
-    const dialog = page.getByRole('dialog')
-    const field = dialog.locator('[data-launch-message] textarea')
-    await expect(field).toHaveValue(task)
-    // Launched with it: the next opening's field is empty.
-    const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/sessions')
-    await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
-    const answer = await created
-    const again = (await answer.json()) as Session
-    if (again.id) made.push(again.id)
-    expect(answer.status()).toBe(201)
-    await expect(page).toHaveURL(new RegExp(`/sessions/${again.id}$`), { timeout: STEP_MS })
-    await expect(page.locator('[data-waiting-task-text]')).toHaveText(task, { timeout: LONG_MS })
-    await page.getByRole('button', { name: 'Launch agent' }).first().click()
-    await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
-    await expect(field).toHaveValue('')
-  } finally {
-    await page.context().close()
-  }
-})
-
-test("a change of who the window is keeps nothing: the token changed while a task waits, the Launch dialog's field is empty", async ({ browser }) => {
+test("a change of who the window is keeps nothing: the token changed while a task waits, its row is gone, the line no longer this window's", async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
   const task = 'Rename the billing job, the first person\'s task.'
   try {
@@ -1116,45 +1080,11 @@ test("a change of who the window is keeps nothing: the token changed while a tas
     await ask.getByRole('button', { name: 'Connect' }).click()
     await expect(ask).toHaveCount(0, { timeout: LONG_MS })
     await expect(page.locator('#dashboard-sidebar-main')).toBeVisible({ timeout: LONG_MS })
-    // The session still runs, its task never sent; the Launch dialog holds nothing of it.
+    // The session still runs, its terminal still at its question; the task the person before wrote is no longer this window's.
     expect((await own.api.session(s.id)).status).toBe('running')
-    await page.getByRole('button', { name: 'Launch agent' }).first().click()
-    const launch = page.getByRole('dialog')
-    await expect(launch.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
-    await expect(launch.locator('[data-launch-message] textarea')).toHaveValue('')
-  } finally {
-    await page.context().close()
-  }
-})
-
-test("a task never sent is kept when its session is stopped while its page is not open: the Launch dialog holds it", async ({ browser }) => {
-  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
-  const task = 'Rename the billing job, while I look elsewhere.'
-  try {
-    const { s } = await launchAsChat(page, 'Claude Code (trust)', task)
-    await asksFirst(page)
-    budget(10 * STEP_MS + 3 * LONG_MS)
-    await expect(page.locator('[data-waiting-task-text]')).toHaveText(task)
-    // Another page, in the app (no load: the task lives in this window's memory), then the session stopped from elsewhere.
-    await page.locator('#dashboard-sidebar-main').getByRole('link', { name: 'Crews', exact: true }).click()
-    await expect(page).toHaveURL(/\/crews$/, { timeout: STEP_MS })
-    await expect(page.locator('[data-session-way]')).toHaveCount(0)
-    await own.api.stopSession(s.id)
-    await expect.poll(async () => (await own.api.session(s.id)).status, { timeout: LONG_MS }).toBe('stopped')
-    // The list tells this window the session ended (its event stream): the Launch dialog opened then holds the task. An opening
-    // before the list has it holds nothing and takes nothing, so the dialog is opened again until the list's word has come.
-    const dialog = page.getByRole('dialog')
-    const field = dialog.locator('[data-launch-message] textarea')
-    await expect.poll(async () => {
-      await page.getByRole('button', { name: 'Launch agent' }).first().click()
-      await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
-      const v = await field.inputValue()
-      if (v !== task) {
-        await page.keyboard.press('Escape')
-        await expect(dialog).toHaveCount(0)
-      }
-      return v
-    }, { timeout: LONG_MS }).toBe(task)
+    await expect(page).toHaveURL(new RegExp(`/sessions/${s.id}$`))
+    await expect(page.locator('[data-way-line]')).toBeVisible({ timeout: LONG_MS })
+    await expect(page.locator('[data-waiting-task]')).toHaveCount(0)
   } finally {
     await page.context().close()
   }

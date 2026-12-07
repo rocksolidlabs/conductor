@@ -13,7 +13,7 @@ import type { OwnLines, RowDrafts } from './rowDrafts'
  *   - uncertain (no word in time, or the connection closed under it): drawn with the words for an unconfirmed message, and never sent
  *     again.
  * A dispatched or uncertain line leaves this store only by its own connection's word (`settle`: acknowledged, or refused with nothing
- * delivered) or when its session leaves the list (`keep`), never by a transcript entry: the server makes the line's entry in the step
+ * delivered) or when the server removes its session (`removed`), never by a transcript entry: the server makes the line's entry in the step
  * that accepts it, after every refusal that guarantees nothing was delivered (internal/session/protocol.go, submitProtocol), so an
  * entry can only stand in for the line's row, never end the wait for the server's refusal. Which entry is the line's own is told to
  * this window's connection alone (`submit_entry`, `sawEntry`); no text and no name is compared.
@@ -51,46 +51,22 @@ export class PendingLines {
   private readonly cursor = new Set<string>()
 
   /**
-   * The task of a session that ended or was stopped while it opened, never sent: the Launch dialog's next opening in this window takes
-   * it into its task field, once (`takeLeft`). The last such task alone; in this window's memory only, so a reload loses it.
-   */
-  private left: { text: string; own: boolean } | undefined
-
-  /**
-   * How many times the window's credentials have changed (`forget`): a launch answered after a change keeps nothing for the session it
-   * made (its answer is the old credentials'), and the Launch dialog empties a field it filled from a kept task.
+   * How many times the window's credentials have changed (`forget`): a launch whose press or answer was under other credentials keeps
+   * nothing for the session it made, and sends nothing (LaunchSessionModal's submit).
    */
   era = 0
 
   /**
    * The window's credentials changed (the workbench token set, changed or forgotten): another person may hold the window now. Every
-   * line, every refusal's words, every opening's mark, the cursor's wishes and the kept task go at once, before any list read with
-   * the new credentials, so that nothing of the person before is sent, shown or brought back.
+   * line, every refusal's words, every opening's mark and the cursor's wishes go at once, before any list read with the new
+   * credentials, so that nothing of the person before is sent or shown.
    */
   forget(): void {
     this.lines.clear()
     this.words.clear()
     this.opened.clear()
     this.cursor.clear()
-    this.left = undefined
     this.era++
-  }
-
-  /** The task left by a session that ended while it opened, taken once: the next call returns nothing. */
-  takeLeft(): { text: string; own: boolean } | undefined {
-    const l = this.left
-    this.left = undefined
-    return l
-  }
-
-  /**
-   * The session ended while it opened: its line never dispatched leaves, as `takeBack`, and is kept as the task left for the Launch
-   * dialog. A line dispatched (sent, or not known to be) stays as it is and is never left: it may have been delivered.
-   */
-  leave(id: string): PendingLine | null {
-    const l = this.takeBack(id)
-    if (l) this.left = { text: l.text, own: l.own }
-    return l
   }
 
   /** The session's box is to take the cursor when its chat is drawn (a launch with no task, from this window). */
@@ -200,20 +176,11 @@ export class PendingLines {
   }
 
   /**
-   * The list says these sessions have ended (stopped or exited): a line never sent of one of them is left for the Launch dialog, as
-   * at an end its own view sees, whether or not its page is open. A line dispatched (it may have been delivered) stays as it is.
-   */
-  ended(ids: Iterable<string>): void {
-    for (const id of ids) this.leave(id)
-  }
-
-  /**
-   * The server removed the session (the events stream's `removed`, a confirmed removal): its line never sent is left for the Launch
-   * dialog, as at an end, and the rest kept for it goes. A list that merely does not name a session (a snapshot or a poll answered
-   * from before it was launched) removes nothing: only an end or a removal takes a line away from a running opening.
+   * The server removed the session (the events stream's `removed`, a confirmed removal): what is kept for it goes. A list that merely
+   * does not name a session (a snapshot or a poll answered from before it was launched) removes nothing: only an end, which its own
+   * view sees, or a removal takes a line away from a running opening.
    */
   removed(id: string): void {
-    this.leave(id)
     this.lines.delete(id)
     this.words.delete(id)
     this.opened.delete(id)

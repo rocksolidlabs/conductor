@@ -80,8 +80,6 @@ describe('PendingLines: one line a session, four states', () => {
     expect(p.get('old')).toBeUndefined()
     expect(p.opening('old')).toBe(false)
     expect(p.get('new')).toBeDefined()
-    // Its line was dispatched (it may have been delivered): nothing is left for the Launch dialog.
-    expect(p.takeLeft()).toBeUndefined()
   })
   it('a launch with no task asks for its box to take the cursor once', () => {
     const p = new PendingLines()
@@ -224,63 +222,18 @@ describe('waitingTask: the task drawn under the line while the agent\'s own prog
   })
 })
 
-describe('the task left by a session that ended while it opened', () => {
-  it('a line never sent is left once, for the Launch dialog: the second take is nothing', () => {
-    const p = new PendingLines()
-    expect(p.takeLeft()).toBeUndefined()
-    p.put('s', 'Rename the billing job.', true)
-    expect(p.leave('s')).toMatchObject({ text: 'Rename the billing job.' })
-    expect(p.get('s')).toBeUndefined()
-    expect(p.takeLeft()).toEqual({ text: 'Rename the billing job.', own: true })
-    expect(p.takeLeft()).toBeUndefined()
-    // The last one left alone; a line not the person's own stays so.
-    p.put('a', 'first', true)
-    p.put('b', 'second', false)
-    p.leave('a')
-    p.leave('b')
-    expect(p.takeLeft()).toEqual({ text: 'second', own: false })
-    expect(p.takeLeft()).toBeUndefined()
-  })
-  it('a line that may have been delivered is never left: dispatched, unconfirmed, sent', () => {
-    const p = new PendingLines()
-    p.put('s', 'Add a route', true)
-    p.dispatch('s', 0)
-    expect(p.leave('s')).toBeNull()
-    p.settle('s', 'uncertain')
-    expect(p.leave('s')).toBeNull()
-    p.removed('s')
-    expect(p.takeLeft()).toBeUndefined()
-    p.put('t', 'Add a route', true)
-    p.dispatch('t', 0)
-    p.settle('t', 'sent')
-    expect(p.leave('t')).toBeNull()
-    expect(p.takeLeft()).toBeUndefined()
-  })
-  it('a session the server removed while it opened leaves its line never sent; another session leaves nothing', () => {
-    const p = new PendingLines()
-    p.put('s', 'Rename the billing job.', true)
-    p.put('t', 'Add a route', true)
-    p.removed('s')
-    expect(p.takeLeft()).toEqual({ text: 'Rename the billing job.', own: true })
-    expect(p.get('t')?.state).toBe('pending')
-  })
-})
-
 describe("forget: the window's credentials changed", () => {
-  it('every line, word, mark, wish and kept task goes, and the era moves on', () => {
+  it('every line, word, mark and wish goes, and the era moves on', () => {
     const p = new PendingLines()
     p.open('s')
     p.wantCursor('w')
     p.put('s', 'Rename the billing job.', true)
-    p.put('e', 'Add a route', true)
-    p.leave('e')
     p.put('w', 'refused line', true)
     p.dispatch('w', 0)
     p.settle('w', 'refused', 'Too many messages are waiting.')
     const era = p.era
     p.forget()
     expect(p.era).toBe(era + 1)
-    expect(p.takeLeft()).toBeUndefined()
     expect(p.get('s')).toBeUndefined()
     expect(p.opening('s')).toBe(false)
     expect(p.takeCursor('w')).toBe(false)
@@ -288,19 +241,3 @@ describe("forget: the window's credentials changed", () => {
   })
 })
 
-describe('ended: the list says the sessions have ended', () => {
-  it('leaves a line never sent; a dispatched or unconfirmed one stays and is never left', () => {
-    const p = new PendingLines()
-    p.put('s', 'Rename the billing job.', true)
-    p.put('t', 'Add a route', true)
-    p.dispatch('t', 0)
-    p.ended(['t'])
-    expect(p.takeLeft()).toBeUndefined()
-    p.settle('t', 'uncertain')
-    p.ended(['t', 'none'])
-    expect(p.takeLeft()).toBeUndefined()
-    p.ended(['s'])
-    expect(p.takeLeft()).toEqual({ text: 'Rename the billing job.', own: true })
-    expect(p.get('t')?.state).toBe('uncertain')
-  })
-})

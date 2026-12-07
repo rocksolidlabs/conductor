@@ -52,19 +52,6 @@ function onTaskInput(e: Event) {
 }
 /** The app's store of sessions' first lines: a launch that opens in Chat leaves its task there (usePendingLines). */
 const firstLines = usePendingLines()
-/** The text a kept task put into the task field at this opening, '' for none: the window's credentials changing takes it out again. */
-let recovered = ''
-watch(
-  () => firstLines.era,
-  () => {
-    if (recovered && message.value === recovered) {
-      message.value = ''
-      ownTask.set('')
-    }
-    recovered = ''
-  },
-  { flush: 'sync' },
-)
 const messageError = computed(() => (takesMessage.value ? messageProblem(message.value) : ''))
 const namePlaceholder = computed(() => namePlaceholderFor(selected.value, takesMessage.value, message.value))
 
@@ -161,16 +148,6 @@ watch([open, launchModal.asked], async ([v]) => {
   const opening = ++openings
   const p = launchModal.prefill.value
   launchModal.prefill.value = null
-  // The task of a session that ended or was stopped here while it opened, never sent: this opening's task field holds it, once (it
-  // is taken from the store now; a launch or a cleared field ends it), into an empty field and never for a clone.
-  if (!p?.clone && !message.value) {
-    const left = firstLines.takeLeft()
-    if (left) {
-      message.value = recovered = left.text
-      if (left.own) ownTask.typed('', left.text)
-      else ownTask.set('')
-    }
-  }
   // A clone's opening, or the first one after it: nothing of another opening's typing is kept.
   if (p?.clone || cloning.value) Object.assign(state, { agentId: '', name: '', cwd: '', args: '', runsOn: 'server' })
   cloning.value = p?.clone ?? null

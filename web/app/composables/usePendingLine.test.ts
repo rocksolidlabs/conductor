@@ -369,8 +369,6 @@ describe('usePendingLine', () => {
     // The session goes on to its chat later (the move noted): nothing is sent by itself.
     await r.chatReady()
     expect(r.wire.sent).toHaveLength(0)
-    // The session lives on: nothing is left for the Launch dialog.
-    expect(r.lines.takeLeft()).toBeUndefined()
     r.scope.stop()
   })
 
@@ -414,7 +412,7 @@ describe('usePendingLine', () => {
     for (const x of [r, l]) x.scope.stop()
   })
 
-  it('the session ends while it opens (its status, no way message): the line goes back to the draft, is left for the Launch dialog once, and the mark is cleared', async () => {
+  it('the session ends while it opens (its status, no way message): the line goes back to the draft and the mark is cleared', async () => {
     const r = rig()
     await nextTick()
     expect(r.lines.opening('s')).toBe(true)
@@ -426,8 +424,6 @@ describe('usePendingLine', () => {
     expect(r.own.is('s', 'Add a /health route')).toBe(true)
     expect(r.lines.opening('s')).toBe(false)
     expect(r.wire.sent).toHaveLength(0)
-    expect(r.lines.takeLeft()).toEqual({ text: 'Add a /health route', own: true })
-    expect(r.lines.takeLeft()).toBeUndefined()
     r.scope.stop()
   })
 
