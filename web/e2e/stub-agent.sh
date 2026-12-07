@@ -26,7 +26,9 @@
 #                   override) asks nothing
 #   STUB_START_GATE=1  before its startup questions and its prompt the
 #                   stub waits until $HOME/.stub-sessions/<id>.start exists
-#                   (a test's gate: a page attached first)
+#                   (a test's gate: a page attached first); when the file
+#                   says exit, the stub prints "stub: exited before its
+#                   prompt" and exits 3 instead
 #   STUB_QUERIES=1  then it asks the terminal what an agent's TUI asks as it
 #                   starts (the device attributes, the cursor's place, focus
 #                   reports turned on, the foreground and background
@@ -2363,6 +2365,10 @@ fi
 put "$transcripts/$id.pid" "$$"$'\n'
 if [[ ${STUB_START_GATE:-} == 1 ]]; then
 	until [[ -e $transcripts/$id.start ]]; do sleep 0.05; done
+	if [[ $(<"$transcripts/$id.start") == exit ]]; then
+		printf 'stub: exited before its prompt\n'
+		exit 3
+	fi
 fi
 if [[ ${STUB_QUERIES:-} == 1 ]]; then
 	terminal_queries

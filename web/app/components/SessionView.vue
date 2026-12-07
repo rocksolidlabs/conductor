@@ -430,7 +430,8 @@ const switchFacts = computed<SwitchFacts>(() => ({
   memberChat: current.value?.crew?.way === 'chat',
   // Opening in Chat: the chat drawn starting, or its terminal shown with the move to come said above it.
   starting: unref(terminal.value?.starting) ?? false,
-  opens: unref(conn.value?.opens) ?? false,
+  // A session that ended opens nothing: its end is told by its status alone.
+  opens: !ended.value && (unref(conn.value?.opens) ?? false),
   opensShown: unref(conn.value?.opensShown) ?? false,
   agent: agentLabel.value,
 }))

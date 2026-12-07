@@ -279,7 +279,7 @@ describe('the chat', () => {
 describe('a session that opens in Chat: the chat drawn starting (boards 1 and 2)', () => {
   it('is drawn over the attached terminal while the session opens and its terminal is not shown; the terminal stays mounted, inert under it', () => {
     // Carried through the move to the chat where this window knows the session opens in Chat (launched so here, or told so).
-    expect(terminal).toContain("const starting = computed(() => !props.compact && ((conn.opens.value && !conn.opensShown.value) || (pendingLines.opening(pendingKey.value) && conn.way.value === 'protocol' && conn.moving.value)))")
+    expect(terminal).toContain("const starting = computed(() => !props.compact && !ended.value && ((conn.opens.value && !conn.opensShown.value) || (pendingLines.opening(pendingKey.value) && conn.way.value === 'protocol' && conn.moving.value)))")
     expect(terminal).toContain("const chatShown = computed(() => conn.way.value === 'protocol' || starting.value)")
     expect(terminal).toContain('invisible: chatShown }" :inert="chatShown || undefined"')
     expect(terminal).toContain(':starting="starting" :pending="pendingLines" :pending-key="pendingKey"')
@@ -313,5 +313,15 @@ describe("the page's More, a phone's switch", () => {
     expect(session).toContain('onSelect: () => pressSide(w),')
     expect(session).toMatch(/function pressSide\(side: SessionWay\) \{\n\s+const p = sidePress\(switched\.value, side\)/)
     expect(session).not.toContain('onSelect: () => w !== switched.value.selected && void moveTo(w),')
+  })
+})
+
+describe('a session that ends while it opens', () => {
+  const session = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+  it('is not starting and opens nothing: the terminal is drawn, and no line says a move to come', () => {
+    expect(terminal).toContain("const starting = computed(() => !props.compact && !ended.value && ")
+    expect(terminal).toContain(":data-opening=\"starting ? 'starting' : conn.opens.value && !ended ? 'shown' : undefined\"")
+    expect(terminal).toContain('ended: () => ended.value,')
+    expect(session).toContain('opens: !ended.value && (unref(conn.value?.opens) ?? false),')
   })
 })

@@ -399,6 +399,7 @@ if (!props.compact)
     lines: pendingLines,
     key: () => pendingKey.value,
     mayWrite: () => conn.role.value === 'control' && !props.readOnly && !ended.value,
+    ended: () => ended.value,
     drafts: viewLines?.drafts ?? useBoxDrafts(),
     own: viewLines?.own ?? useOwnLines(),
   })
@@ -406,9 +407,10 @@ if (!props.compact)
  * A session that opens in Chat (the connection's `opens`), while its terminal is not shown (`opensShown`): the full view draws the chat
  * starting over the terminal's pane, which stays attached, sized as any terminal and inert under it (ChatView's `starting`); and,
  * where this window knows the session opens in Chat (it launched it so, or its connection said so, its terminal shown or not), while
- * the move to its chat that began from there runs. A tile shows its terminal meanwhile.
+ * the move to its chat that began from there runs. A tile shows its terminal meanwhile. A session that ended (its status) is not
+ * starting: its terminal, and what its program printed as it ended, is drawn.
  */
-const starting = computed(() => !props.compact && ((conn.opens.value && !conn.opensShown.value) || (pendingLines.opening(pendingKey.value) && conn.way.value === 'protocol' && conn.moving.value)))
+const starting = computed(() => !props.compact && !ended.value && ((conn.opens.value && !conn.opensShown.value) || (pendingLines.opening(pendingKey.value) && conn.way.value === 'protocol' && conn.moving.value)))
 /**
  * A chat (the session's way `protocol`) is drawn by ChatView over the terminal's pane, from the same connection (design 11); the
  * terminal stays mounted under it, hidden, with its marks, for the move back. A tile shows the end of the conversation, read-only
@@ -1137,7 +1139,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="relative h-full w-full overflow-hidden" :class="compact ? '' : 'rounded-lg border border-default'" :data-session-way="conn.way.value" :data-way-noted="conn.noted.value || undefined" :data-opening="starting ? 'starting' : conn.opens.value ? 'shown' : undefined" :data-welcomed="welcomed || undefined" :data-transcript-frames="transcriptFrames">
+  <div class="relative h-full w-full overflow-hidden" :class="compact ? '' : 'rounded-lg border border-default'" :data-session-way="conn.way.value" :data-way-noted="conn.noted.value || undefined" :data-opening="starting ? 'starting' : conn.opens.value && !ended ? 'shown' : undefined" :data-welcomed="welcomed || undefined" :data-transcript-frames="transcriptFrames">
     <UContextMenu :items="terminalMenu" :disabled="compact">
       <div ref="host" class="terminal-host" :class="{ 'terminal-compact': compact, 'terminal-scale': scaledView, 'terminal-tile': props.fit === 'tile', invisible: chatShown }" :inert="chatShown || undefined" :data-ended="ended ? 'true' : undefined" :data-renderer="renderer" :data-cols="grid.cols || undefined" :data-rows="grid.rows || undefined" :data-scaled-font="scaledAt" :data-scale-changes="scaleChanges" :data-scale-tries="scaleTries" :data-fit-passes="fitPasses" :data-fit-resizes="fitResizes" :aria-label="readOnly ? 'terminal (read-only)' : 'terminal'" role="region" />
     </UContextMenu>

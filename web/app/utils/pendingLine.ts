@@ -205,16 +205,21 @@ export interface PendingView {
   opens: boolean
   /** This connection may send its own line for the agent to expand (the server's `expand`), and is a controller's that may write. */
   mayExpand: boolean
+  /** The session has ended (its status, which the server tells with no `way` message): its opening is over. */
+  ended?: boolean
 }
 
 /**
  * What to do with the session's line, never dispatched, now: `send` once the move to its chat has completed (the way the chat's, no
  * move under way) where the connection may send it for the agent to expand and it is the person's own; `back` to the box when it may
- * not, and when the opening ended in its terminal (no longer opening, no move under way); `wait` otherwise, the opening's terminal shown
- * or not.
+ * not, when the opening ended in its terminal (no longer opening, no move under way), and when the session ended; `wait` otherwise, the
+ * opening's terminal shown or not.
  */
 export function pendingStep(line: Pick<PendingLine, 'state' | 'own'> | undefined, v: PendingView): 'send' | 'back' | 'wait' {
-  if (!line || line.state !== 'pending' || !v.welcomed || v.moving) return 'wait'
+  if (!line || line.state !== 'pending' || !v.welcomed) return 'wait'
+  // An end is the end of the opening, whatever the last way message said.
+  if (v.ended) return 'back'
+  if (v.moving) return 'wait'
   if (v.way === 'protocol') return v.mayExpand && line.own ? 'send' : 'back'
   return v.opens ? 'wait' : 'back'
 }

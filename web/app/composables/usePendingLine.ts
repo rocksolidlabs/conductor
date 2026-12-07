@@ -10,6 +10,8 @@ export interface PendingLineDeps {
   key: () => string
   /** This window's connection is a controller's that may write (not read-only, the session not ended). */
   mayWrite: () => boolean
+  /** The session has ended, as its status told this window (the server says an end with no way message). */
+  ended?: () => boolean
   drafts: RowDrafts
   own: OwnLines
 }
@@ -29,6 +31,7 @@ export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): voi
     moving: conn.moving.value,
     opens: conn.opens.value,
     mayExpand: d.mayWrite() && conn.expand.value,
+    ended: d.ended?.() ?? false,
   }))
 
   function highest(): number {
@@ -50,8 +53,8 @@ export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): voi
     [() => d.lines.get(d.key()), view],
     ([line, v]) => {
       const id = d.key()
-      // The opening is over here once a welcomed connection shows no opening and no move under way.
-      if (v.welcomed && !v.moving && !v.opens) d.lines.close(id)
+      // The opening is over here once a welcomed connection shows no opening and no move under way, or the session's end.
+      if (v.welcomed && (v.ended || (!v.moving && !v.opens))) d.lines.close(id)
       const step = pendingStep(line, v)
       if (step === 'back') {
         const l = d.lines.takeBack(id)

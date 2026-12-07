@@ -517,6 +517,64 @@ test("a control link's viewer: its line is not sent by itself, it comes back to 
   }
 })
 
+/**
+ * The seam that keeps a page from hearing that the terminal of a session opening in Chat is shown (`opensShown` taken out of every
+ * control message, welcome and way alike, before the page reads it): the page stays on the chat drawn starting, whatever the server's
+ * looks decide, so that what ends the opening meanwhile is judged from there.
+ */
+function hideShown() {
+  const Native = window.WebSocket
+  window.WebSocket = class extends Native {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(url, protocols)
+      const remade = new WeakSet<Event>()
+      this.addEventListener('message', (e: MessageEvent) => {
+        if (remade.has(e) || !(e.data instanceof ArrayBuffer)) return
+        const b = new Uint8Array(e.data)
+        if (b[0] !== 0x03) return
+        const text = new TextDecoder().decode(b.subarray(1))
+        if (!text.includes('"opensShown"')) return
+        const m = JSON.parse(text) as Record<string, unknown>
+        delete m.opensShown
+        const body = new TextEncoder().encode(JSON.stringify(m))
+        const frame = new Uint8Array(body.length + 1)
+        frame[0] = 0x03
+        frame.set(body, 1)
+        e.stopImmediatePropagation()
+        const again = new MessageEvent('message', { data: frame.buffer })
+        remade.add(again)
+        this.dispatchEvent(again)
+      })
+    }
+  } as typeof Native
+}
+
+test('a session that ends while it opens is no longer starting: its terminal is drawn, with what its program printed', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  await page.addInitScript(hideShown)
+  await seeTerminals(page)
+  const task = 'Never typed.'
+  try {
+    await page.reload()
+    await expect(page.locator('#dashboard-sidebar-main')).toBeVisible({ timeout: LONG_MS })
+    const { s, conv } = await launchAsChat(page, 'Claude Code (gated)', task)
+    const view = await welcomed(page)
+    budget(6 * STEP_MS + 3 * LONG_MS)
+    await expect(view).toHaveAttribute('data-opening', 'starting', { timeout: LONG_MS })
+    await expect(page.locator('[data-chat-pending-text]')).toHaveText(task)
+    // The agent exits before its prompt: the server says the end by the session's status alone.
+    writeFileSync(join(stubs(), `${conv}.start`), 'exit')
+    await expect.poll(async () => (await own.api.session(s.id)).status, { timeout: LONG_MS }).toMatch(/exited|stopped/)
+    await expect(view).not.toHaveAttribute('data-opening', /./, { timeout: LONG_MS })
+    await expect(page.locator('[data-chat-view]')).toHaveCount(0)
+    await expect(page.locator('.terminal-host')).toBeVisible()
+    await expect.poll(() => draws(page, 'stub: exited before its prompt'), { timeout: LONG_MS }).toBe(true)
+    expect(stubText(conv, 'txt')).not.toContain(task)
+  } finally {
+    await page.context().close()
+  }
+})
+
 /** The page's terminal, kept as the view makes it (the frame seam), for reading what it draws. */
 async function seeTerminals(page: Page) {
   await page.addInitScript(() => {

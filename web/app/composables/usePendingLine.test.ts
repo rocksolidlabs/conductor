@@ -42,6 +42,7 @@ class Wire extends BaseTransport {
 
 /** The connection as the driver reads it: the session's way and opening, the server's expand, the transcript, the sender. */
 function rig(o: { own?: boolean; mayWrite?: boolean } = {}) {
+  const ended = ref(false)
   const wire = new Wire()
   const entries = shallowRef<TranscriptEntry[]>([])
   const conn = {
@@ -61,7 +62,7 @@ function rig(o: { own?: boolean; mayWrite?: boolean } = {}) {
   const own = reactive(new OwnLines()) as OwnLines
   lines.put('s', 'Add a /health route', o.own ?? true)
   const scope = effectScope()
-  scope.run(() => usePendingLine(conn as unknown as SessionConnection, { lines, key: () => 's', mayWrite: () => o.mayWrite ?? true, drafts, own }))
+  scope.run(() => usePendingLine(conn as unknown as SessionConnection, { lines, key: () => 's', mayWrite: () => o.mayWrite ?? true, drafts, own, ended: () => ended.value }))
   /** The move to the chat completed, as the operator's own chat connection is told it (`expand` with it). */
   async function chatReady(expand = true) {
     conn.way.value = 'protocol'
@@ -74,7 +75,7 @@ function rig(o: { own?: boolean; mayWrite?: boolean } = {}) {
     entries.value = [...entries.value, { seq, mark: seq, rev: 1, at: '', kind: 'prompt', turn: 1, by: 'person', byName: 'Ada', text, state: 'sent' }]
     conn.transcriptVersion.value++
   }
-  return { wire, conn, lines, drafts, own, scope, chatReady, entry }
+  return { wire, conn, lines, drafts, own, scope, chatReady, entry, ended }
 }
 
 describe('usePendingLine', () => {
@@ -282,5 +283,20 @@ describe('usePendingLine', () => {
     await nextTick()
     expect(l.lines.opening('s')).toBe(true)
     for (const x of [r, l]) x.scope.stop()
+  })
+
+  it('the session ends while it opens (its status, no way message): the line goes back to the draft and the mark is cleared', async () => {
+    const r = rig()
+    await nextTick()
+    expect(r.lines.opening('s')).toBe(true)
+    // The last way message still says it opens, its terminal not shown.
+    r.ended.value = true
+    await nextTick()
+    expect(r.lines.get('s')).toBeUndefined()
+    expect(r.drafts.text('s')).toBe('Add a /health route')
+    expect(r.own.is('s', 'Add a /health route')).toBe(true)
+    expect(r.lines.opening('s')).toBe(false)
+    expect(r.wire.sent).toHaveLength(0)
+    r.scope.stop()
   })
 })

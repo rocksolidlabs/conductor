@@ -150,6 +150,11 @@ describe('pendingStep: what to do with a line never dispatched, now', () => {
     expect(pendingStep(line, v({ opens: false }))).toBe('back')
     expect(pendingStep(line, v({ opens: false, mayExpand: true }))).toBe('back')
   })
+  it('goes back to the draft when the session ended, whatever the last way message said (the server tells an end by status alone)', () => {
+    expect(pendingStep(line, v({ ended: true }))).toBe('back')
+    expect(pendingStep(line, v({ ended: true, moving: true }))).toBe('back')
+    expect(pendingStep(line, v({ ended: true, way: 'protocol', opens: false, mayExpand: true }))).toBe('back')
+  })
   it('does nothing with a line on its way, uncertain, or none', () => {
     for (const state of ['dispatched', 'uncertain'] as const) expect(pendingStep({ state, own: true }, v({ way: 'protocol', opens: false, mayExpand: true }))).toBe('wait')
     expect(pendingStep(undefined, v({ way: 'protocol', opens: false, mayExpand: true }))).toBe('wait')
