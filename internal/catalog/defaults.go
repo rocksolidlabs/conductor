@@ -217,14 +217,15 @@ func defaults() []Agent {
 				// Its two forms, each told by its foot line (the separator
 				// any one character): for one server, Enter picks the
 				// highlighted choice and Escape rejects; for several, Space
-				// ticks or unticks the server highlighted, Enter on a
-				// server's row does too and leaves the form up, Enter on
-				// "Enable selected" (highlighted: "❯    Enable selected")
-				// confirms, and Escape rejects them all.
+				// ticks or unticks the server highlighted, Enter on
+				// "Enable selected" confirms, and Escape rejects them all.
+				// Enter is taken as the answer wherever it lands (on a
+				// server's row the program ticks or unticks it and its form
+				// stays): the session cannot know which row the program
+				// stands on as a key lands.
 				ActiveForms: []ActiveForm{
 					{Foot: `(?m)^[ \t]*Enter to confirm[ \t]*\S[ \t]*Esc to reject[ \t]*$`, Keys: []string{KeyEscape}},
-					{Foot: `(?m)^[ \t]*Space to select[ \t]*\S[ \t]*Esc to reject all[ \t]*$`, Keys: []string{KeySpace, KeyEscape},
-						Confirm: `(?m)^[ \t]*❯[ \t]*Enable selected[ \t]*$`},
+					{Foot: `(?m)^[ \t]*Space to select[ \t]*\S[ \t]*Esc to reject all[ \t]*$`, Keys: []string{KeySpace, KeyEscape}},
 				},
 			}},
 		},

@@ -28,14 +28,13 @@ func TestARecipeQuestionsActiveForms(t *testing.T) {
 		t.Fatalf("an older host's read: %+v %v", older, err)
 	}
 	for name, q := range map[string]RecipeQuestion{
-		"a key it does not know":   {Prompt: "p", ActiveForms: []RecipeForm{{Foot: "f", Keys: []string{"tab"}}}},
-		"a key twice":              {Prompt: "p", ActiveForms: []RecipeForm{{Foot: "f", Keys: []string{RecipeKeyEscape, RecipeKeyEscape}}}},
-		"no foot":                  {Prompt: "p", ActiveForms: []RecipeForm{{Keys: []string{RecipeKeySpace}}}},
-		"a foot past its bound":    {Prompt: "p", ActiveForms: []RecipeForm{{Foot: strings.Repeat("f", MaxRecipePattern+1)}}},
-		"a confirm past its bound": {Prompt: "p", ActiveForms: []RecipeForm{{Foot: "f", Confirm: strings.Repeat("c", MaxRecipePattern+1)}}},
-		"three forms":              {Prompt: "p", ActiveForms: []RecipeForm{{Foot: "a"}, {Foot: "b"}, {Foot: "c"}}},
-		"asked at any time":        {Prompt: "p", Anytime: true, ActiveForms: []RecipeForm{{Foot: "f"}}},
-		"with answers":             {Prompt: "p", Answers: []RecipeAnswer{{Label: "Yes", Input: "\r"}}, ActiveForms: []RecipeForm{{Foot: "f"}}},
+		"a key it does not know": {Prompt: "p", ActiveForms: []RecipeForm{{Foot: "f", Keys: []string{"tab"}}}},
+		"a key twice":            {Prompt: "p", ActiveForms: []RecipeForm{{Foot: "f", Keys: []string{RecipeKeyEscape, RecipeKeyEscape}}}},
+		"no foot":                {Prompt: "p", ActiveForms: []RecipeForm{{Keys: []string{RecipeKeySpace}}}},
+		"a foot past its bound":  {Prompt: "p", ActiveForms: []RecipeForm{{Foot: strings.Repeat("f", MaxRecipePattern+1)}}},
+		"three forms":            {Prompt: "p", ActiveForms: []RecipeForm{{Foot: "a"}, {Foot: "b"}, {Foot: "c"}}},
+		"asked at any time":      {Prompt: "p", Anytime: true, ActiveForms: []RecipeForm{{Foot: "f"}}},
+		"with answers":           {Prompt: "p", Answers: []RecipeAnswer{{Label: "Yes", Input: "\r"}}, ActiveForms: []RecipeForm{{Foot: "f"}}},
 	} {
 		if err := (HostRecipe{Questions: []RecipeQuestion{q}}).Check(); err == nil {
 			t.Fatalf("%s: taken", name)

@@ -26,7 +26,7 @@ func TestTheActiveFormsReachTheSession(t *testing.T) {
 		}
 		found++
 		one, several := q.ActiveForms[0], q.ActiveForms[1]
-		if len(q.ActiveForms) != 2 || !one.Escape || one.Space || !several.Escape || !several.Space || one.Confirm != nil || several.Confirm == nil || !several.Confirm.MatchString("  ❯    Enable selected") {
+		if len(q.ActiveForms) != 2 || !one.Escape || one.Space || !several.Escape || !several.Space {
 			t.Fatalf("the forms %+v", q.ActiveForms)
 		}
 		if !one.Foot.MatchString("  Enter to confirm · Esc to reject") || !several.Foot.MatchString(" Space to select · Esc to reject all") {

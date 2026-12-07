@@ -485,16 +485,6 @@ type Local struct {
 	// question the key answered, and what is typed next reaches whatever it
 	// shows now. Guarded by mu.
 	startupKeyAnswered bool
-	// formKey is the last key the observation of a startup question's
-	// form exempted (formStillLocked), as it was committed: the attention
-	// instance it was taken for and the revision of the screen then. An
-	// Enter on a frame whose revision has not moved since is judged on a
-	// frame that does not yet show what that key did (enterActs): it is
-	// taken as an Enter that answers. Guarded by mu.
-	formKey struct {
-		id  string
-		rev uint64
-	}
 	// startupQ is the catalog's startup question the attention instance id
 	// asks, set as it is asked (setAttentionLooked, attentionOpt.startupQ);
 	// it names the question shown only while id is the shown attention's
@@ -2025,13 +2015,7 @@ func (s *Local) formStillLocked(f *formSeen, answered bool) bool {
 	if !answered && (s.consumed == f.id || s.claimedLocked(f.id) || s.startupKeyAnswered) {
 		return false
 	}
-	if s.asked.Rev() != f.rev {
-		return false
-	}
-	// Exempt: noted as the last key committed to this instance, with the
-	// revision of the screen it was judged on (formKey).
-	s.formKey.id, s.formKey.rev = f.id, f.rev
-	return true
+	return s.asked.Rev() == f.rev
 }
 
 // choiceRow is a dialog's numbered choice as a row of the screen shows it:
@@ -2133,10 +2117,6 @@ type StartupQuestion struct {
 type ActiveForm struct {
 	Foot          *regexp.Regexp
 	Space, Escape bool
-	// Confirm, when set, is the pattern of the row whose Enter answers the
-	// form, as it reads highlighted: while the form is drawn without it,
-	// an Enter answers nothing (it acts within the form).
-	Confirm *regexp.Regexp
 }
 
 // read returns what text, the screen the questions asked during the work
@@ -4491,7 +4471,6 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// answered in the terminal or claimed, read in the same hold.
 		barrier := s.startupKeyAnswered
 		taken := shown.ID != "" && (s.consumed == shown.ID || s.claimedLocked(shown.ID))
-		lastKey := s.formKey
 		shownQ := s.startupQLocked(shown)
 		s.mu.Unlock()
 		if !own {
@@ -4544,18 +4523,6 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// not yet, read off the screen (startupMayShow): then they did not
 		// enter a stranded line's text, and its hold is kept (rawKeys, #224).
 		startup, seen, watching := s.startupMayShowOn()
-		// An Enter alone at a form that names the row its Enter confirms,
-		// drawn without that row highlighted, acts within the form (a
-		// server's row ticked or unticked) and answers nothing: nothing is
-		// consumed, and the question stays (enterActsIn).
-		//
-		// Only on a frame that shows what the keys before it did: when a key
-		// the observation exempted was committed to this instance and the
-		// screen's revision has not moved since, what the program made of
-		// that key is not on the frame (its form may have moved to its
-		// confirming row), and the Enter is taken as one that answers.
-		freshFrame := lastKey.id == "" || lastKey.id != shown.ID || lastKey.rev != seen.Rev
-		enterActs := freshFrame && watching && seen.Uncut && string(data) == "\r" && enterActsIn(shownQ, plainSpaces(seen.Text))
 		if typed && !quiet && !isTerminalReport(data) {
 			// A person's key: a first message left typed is theirs now.
 			s.firstMessageKeys()
@@ -4601,7 +4568,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// arrow then its digit; keys typed before it showed), is
 			// consumed as its choice alone answers it: its screen behind
 			// now, the question withdrawn once the screen shows it gone.
-			if !enterActs && shownDrawn && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && s.startupPicks(shown, data, maybe) {
+			if shownDrawn && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && s.startupPicks(shown, data, maybe) {
 				if s.startupPicks(shown, data, keys) {
 					startupAnswer = true
 				} else {
@@ -4628,7 +4595,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// evidence a raw dialog key's exemption from the written fact
 			// needs (exemptWrite).
 			startupDrawn = on
-			if !enterActs && q != nil && picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, maybe) {
+			if q != nil && picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, maybe) {
 				startupWords = words
 				if picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, keys) {
 					startupOnScreen = true
@@ -6612,23 +6579,6 @@ func (s *Local) startupScreenGone(held heldStartup, q *StartupQuestion) bool {
 	text, _, cols, rows := s.asked.Whole()
 	uncut, drawnCols, drawnRows := s.asked.DrawnAt()
 	return uncut && cols >= held.cols && rows >= held.rows && drawnCols >= held.drawnCols && drawnRows >= held.drawnRows && !q.formOn(plainSpaces(text))
-}
-
-// enterActsIn reports whether an Enter written now acts within the form of
-// q, the startup question shown (kept with its attention), and answers
-// nothing: text shows q, one of its forms by its foot line, and that form
-// names the row its Enter confirms (ActiveForm.Confirm), which text does
-// not show highlighted.
-func enterActsIn(q *StartupQuestion, text string) bool {
-	if q == nil || len(q.ActiveForms) == 0 || !q.Pattern.MatchString(text) {
-		return false
-	}
-	for _, f := range q.ActiveForms {
-		if f.Foot.MatchString(text) {
-			return f.Confirm != nil && !f.Confirm.MatchString(text)
-		}
-	}
-	return false
 }
 
 // startupQLocked is the catalog's startup question att, the attention

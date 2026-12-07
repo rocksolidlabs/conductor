@@ -161,13 +161,8 @@ func CompileRecipe(r *proto.HostRecipe) (Watch, error) {
 			if err != nil {
 				return Watch{}, ErrRecipeQuestion
 			}
-			form := session.ActiveForm{Foot: foot, Space: slices.Contains(f.Keys, proto.RecipeKeySpace), Escape: slices.Contains(f.Keys, proto.RecipeKeyEscape)}
-			if f.Confirm != "" {
-				if form.Confirm, err = catalog.CompilePattern(f.Confirm); err != nil {
-					return Watch{}, ErrRecipeQuestion
-				}
-			}
-			sq.ActiveForms = append(sq.ActiveForms, form)
+			sq.ActiveForms = append(sq.ActiveForms, session.ActiveForm{Foot: foot,
+				Space: slices.Contains(f.Keys, proto.RecipeKeySpace), Escape: slices.Contains(f.Keys, proto.RecipeKeyEscape)})
 		}
 		w.Questions = append(w.Questions, sq)
 	}
@@ -190,7 +185,7 @@ func recipeForms(in []catalog.ActiveForm) []proto.RecipeForm {
 	}
 	out := make([]proto.RecipeForm, len(in))
 	for i, f := range in {
-		out[i] = proto.RecipeForm{Foot: f.Foot, Keys: slices.Clone(f.Keys), Confirm: f.Confirm}
+		out[i] = proto.RecipeForm{Foot: f.Foot, Keys: slices.Clone(f.Keys)}
 	}
 	return out
 }

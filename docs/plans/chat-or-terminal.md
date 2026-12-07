@@ -3621,9 +3621,10 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   the session opens in Chat and the welcome says `escapeKey`): a named
   Escape is a whole key, exempt where the form offers it and answering the
   question then, and a write anywhere else; a byte Escape is unresolved as
-  before. An Enter on a form that names its confirming row answers only on
-  that row ("Enable selected"); elsewhere on the form it answers nothing.
-  After any key that answers a startup question no key is exempt until a
+  before. An Enter answers every form wherever it lands (the session
+  cannot know which row the program stands on as a key lands: its output
+  says nothing of which keys it reflects), so Enter and Escape, the only
+  keys that close a form, always consume it. After any key that answers a startup question no key is exempt until a
   question is asked anew (the barrier). A key before the question is asked
   is a write at a question with forms. The attention of a question with
   forms follows its form in every session: withdrawn once a whole frame

@@ -24,7 +24,6 @@ func TestAQuestionsActiveFormsAreCheckedWhenRead(t *testing.T) {
 		"a foot that does not compile":    {Prompt: "MCP", ActiveForms: []ActiveForm{{Foot: "(", Keys: []string{KeySpace}}}},
 		"a foot past its bound":           {Prompt: "MCP", ActiveForms: []ActiveForm{{Foot: strings.Repeat("a", 201)}}},
 		"three forms":                     {Prompt: "MCP", ActiveForms: []ActiveForm{{Foot: foot}, {Foot: foot}, {Foot: foot}}},
-		"a confirm that does not compile": {Prompt: "MCP", ActiveForms: []ActiveForm{{Foot: foot, Confirm: "("}}},
 		"on a question asked at any time": {Prompt: "MCP", Anytime: true, ActiveForms: []ActiveForm{{Foot: foot}}},
 		"on a question with answers":      {Prompt: "MCP", Answers: []Answer{{Label: "Yes", Input: "\r"}}, ActiveForms: []ActiveForm{{Foot: foot}}},
 	} {
@@ -83,32 +82,4 @@ func TestTheToolServersQuestionsTwoForms(t *testing.T) {
 			t.Fatalf("%q read as a form's foot", row)
 		}
 	}
-}
-
-// The form for several names the row whose Enter confirms it, "Enable
-// selected" highlighted; the form for one server names none.
-func TestTheFormForSeveralNamesItsConfirmingRow(t *testing.T) {
-	claude, _ := Default().Get("claude")
-	for _, q := range claude.Questions {
-		if !q.InTerminal {
-			continue
-		}
-		if q.ActiveForms[0].Confirm != "" {
-			t.Fatalf("the form for one server names %q", q.ActiveForms[0].Confirm)
-		}
-		re, err := CompilePattern(q.ActiveForms[1].Confirm)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !re.MatchString("    [✔] search\n  ❯    Enable selected\n Space to select · Esc to reject all") {
-			t.Fatal("the highlighted row is not read")
-		}
-		for _, rows := range []string{"  ❯ [✔] search\n       Enable selected", "  ❯ [ ] Enable selected"} {
-			if re.MatchString(rows) {
-				t.Fatalf("%q read as the highlighted row", rows)
-			}
-		}
-		return
-	}
-	t.Fatal("no question about a folder's tool servers")
 }

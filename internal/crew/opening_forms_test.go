@@ -76,10 +76,7 @@ func TestOpeningThroughTheToolServersQuestion(t *testing.T) {
 		{"one server, Enter", []string{toolsScreen}, [][]string{{"\r"}}},
 		{"one server, Up, Up, Enter", []string{toolsScreen}, [][]string{{"\x1b[A", "\x1b[A", "\r"}}},
 		{"one server, Escape", []string{toolsScreen}, [][]string{{"named escape"}}},
-		// Each key on the frame the one before it drew: Space, the form drawn
-		// again, Enter on a server's row (acting within the form), Down, Down,
-		// the form drawn with "Enable selected" highlighted, Enter there.
-		{"several, Space, Enter on a server's row, Down, Down, Enter", []string{toolsSeveral, toolsSeveral, toolsSeveralConfirm}, [][]string{{" "}, {"\r", "\x1b[B", "\x1b[B"}, {"\r"}}},
+		{"several, Space, Down, Space, Down, Enter", []string{toolsSeveral, toolsSeveralConfirm}, [][]string{{" ", "\x1b[B", " ", "\x1b[B"}, {"\r"}}},
 		{"several, Escape", []string{toolsSeveral}, [][]string{{"named escape"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -102,6 +99,27 @@ func TestOpeningThroughTheToolServersQuestion(t *testing.T) {
 			}
 		})
 	}
+	t.Run("several, Enter on a server's row, then Down, Down, Enter", func(t *testing.T) {
+		l, p, sub := openFormsSession(t)
+		o := openIn(t, l, nil, nil)
+		toolsAsked(t, l, p, toolsSeveral[len("\x1b[2J\x1b[H"):])
+		o.look(t)
+		// The Enter is taken as the answer; the program took it as a toggle
+		// and its form stays: the keys after it are writes.
+		keyed(t, l, sub, "\r")
+		_ = p.Print(toolsSeveral)
+		keyed(t, l, sub, "\x1b[B", "\x1b[B", "\r")
+		if !l.Written() {
+			t.Fatal("the keys after the Enter were taken as answers")
+		}
+		drawnAs(t, l, p, claudePrompt, isPrompt)
+		for o.look(t) {
+		}
+		o.over(t)
+		if l.Way() != session.WayTerminal || o.notes.Load() != 1 || o.asked.Load() != 0 {
+			t.Fatalf("way %s, notes %d, starts asked %d", l.Way(), o.notes.Load(), o.asked.Load())
+		}
+	})
 	t.Run("a named Escape and a key at once", func(t *testing.T) {
 		l, p, sub := openFormsSession(t)
 		o := openIn(t, l, nil, nil)

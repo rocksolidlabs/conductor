@@ -38,13 +38,7 @@ func toolsFormsQuestion(t *testing.T) StartupQuestion {
 			if err != nil {
 				t.Fatal(err)
 			}
-			form := ActiveForm{Foot: foot, Space: slices.Contains(f.Keys, catalog.KeySpace), Escape: slices.Contains(f.Keys, catalog.KeyEscape)}
-			if f.Confirm != "" {
-				if form.Confirm, err = catalog.CompilePattern(f.Confirm); err != nil {
-					t.Fatal(err)
-				}
-			}
-			sq.ActiveForms = append(sq.ActiveForms, form)
+			sq.ActiveForms = append(sq.ActiveForms, ActiveForm{Foot: foot, Space: slices.Contains(f.Keys, catalog.KeySpace), Escape: slices.Contains(f.Keys, catalog.KeyEscape)})
 		}
 		if len(sq.ActiveForms) != 2 {
 			t.Fatalf("the question's forms: %+v", q.ActiveForms)
@@ -340,96 +334,62 @@ func TestTheFormsKeysAddNoLockOrScreenRead(t *testing.T) {
 	}
 }
 
-// An Enter on a server's row of the form for several acts within the form
-// and answers nothing, in every session: exempt where it opens in Chat,
-// nothing consumed, the question still shown; the keys after it are judged
-// as before. Down to "Enable selected" and Enter there answers it.
-func TestAnEnterOnAServersRowAnswersNothing(t *testing.T) {
+// An Enter on a server's row of the form for several (which the program
+// takes as a toggle, its form staying up) is taken as the answer, in every
+// session: the question consumed, the barrier set; on a session that opens
+// in Chat the Enter itself is exempt and every key after it is a write.
+func TestAnEnterOnAServersRowIsTakenAsTheAnswer(t *testing.T) {
 	for _, opens := range []bool{true, false} {
 		t.Run(map[bool]string{true: "a session that opens in Chat", false: "a session in its terminal"}[opens], func(t *testing.T) {
 			s, p, sub := formsAsked(t, opens, toolsSeveralFrame)
 			att := s.Info().Attention
 			writeKeys(t, s, sub, "\r")
-			draw(t, s, p, toolsSeveralFrame)
-			quietWatchers(t, s)
 			s.mu.Lock()
 			consumed, barrier := s.consumed == att.ID, s.startupKeyAnswered
 			s.mu.Unlock()
-			if consumed || barrier || s.Info().Attention.ID != att.ID || !startupAsked(s) {
-				t.Fatalf("after Enter on a server's row: consumed %v, barrier %v, attention %+v", consumed, barrier, s.Info().Attention)
+			if !consumed || !barrier || opens && s.Written() {
+				t.Fatalf("the Enter: consumed %v, barrier %v, written %v", consumed, barrier, s.Written())
 			}
-			if opens && s.Written() {
-				t.Fatal("the Enter on a server's row was a write")
-			}
-			writeKeys(t, s, sub, "\x1b[B", "\x1b[B")
-			draw(t, s, p, toolsSeveralConfirm)
-			writeKeys(t, s, sub, "\r")
-			s.mu.Lock()
-			consumed = s.consumed == att.ID
-			s.mu.Unlock()
-			if !consumed || opens && s.Written() {
-				t.Fatalf("the confirming Enter: consumed %v, written %v", consumed, s.Written())
+			// The program toggled the row: its form drawn again, not asked anew.
+			draw(t, s, p, toolsSeveralFrame)
+			writeKeys(t, s, sub, "\x1b[B")
+			if opens && !s.Written() {
+				t.Fatal("Down after the Enter was taken as an answer")
 			}
 		})
 	}
 }
 
-// An Enter judged on a frame that does not yet show what the keys before
-// it did is taken as an Enter that answers: the form may have moved to its
-// confirming row meanwhile. With the program's output held (nothing drawn
-// after the keys), Down, Down, Enter, Up: the Enter is exempt and consumes
-// the question, the Up after it is a write, and no fresh move is admitted
-// over it. With the output flowing (each key's frame drawn before the next
-// key), an Enter on the confirming row answers, and one on a server's row
-// answers nothing.
+// The program's output held while keys are written: whatever the frame
+// read for an Enter shows (none of the keys' frames, or only the first's),
+// the Enter is taken as the answer, and the key after it is a write that no
+// fresh move is admitted over.
 func TestAnEnterOnAFrameNotYetRedrawnAnswers(t *testing.T) {
-	t.Run("the output held", func(t *testing.T) {
-		s, p, sub := formsAsked(t, true, toolsSeveralFrame)
-		att := s.Info().Attention
-		writeKeys(t, s, sub, "\x1b[B", "\x1b[B", "\r")
-		s.mu.Lock()
-		consumed, barrier := s.consumed == att.ID, s.startupKeyAnswered
-		s.mu.Unlock()
-		if !consumed || !barrier || s.Written() {
-			t.Fatalf("the Enter: consumed %v, barrier %v, written %v", consumed, barrier, s.Written())
-		}
-		writeKeys(t, s, sub, "\x1b[A")
-		if !s.Written() {
-			t.Fatal("the Up after the Enter was taken as an answer")
-		}
-		draw(t, s, p, claudePromptRow(""))
-		f, ts := sessiontest.NewFakeProtocol(), &terminals{}
-		ts.cleanup(t)
-		if err := s.OpenFresh(s.ReadPrompt(), freshStarts(f, ts, nil)); !errors.Is(err, ErrNotAdmitted) || len(f.Calls()) != 0 {
-			t.Fatalf("a fresh move over the Up: %v", err)
-		}
-	})
-	t.Run("the output flowing, Enter on the confirming row", func(t *testing.T) {
-		s, p, sub := formsAsked(t, true, toolsSeveralFrame)
-		att := s.Info().Attention
-		writeKeys(t, s, sub, "\x1b[B")
-		draw(t, s, p, toolsSeveralFrame)
-		writeKeys(t, s, sub, "\x1b[B")
-		draw(t, s, p, toolsSeveralConfirm)
-		writeKeys(t, s, sub, "\r")
-		s.mu.Lock()
-		consumed := s.consumed == att.ID
-		s.mu.Unlock()
-		if !consumed || s.Written() {
-			t.Fatalf("consumed %v, written %v", consumed, s.Written())
-		}
-	})
-	t.Run("the output flowing, Enter on a server's row", func(t *testing.T) {
-		s, p, sub := formsAsked(t, true, toolsSeveralFrame)
-		att := s.Info().Attention
-		writeKeys(t, s, sub, "\x1b[B")
-		draw(t, s, p, toolsSeveralFrame)
-		writeKeys(t, s, sub, "\r")
-		s.mu.Lock()
-		consumed, barrier := s.consumed == att.ID, s.startupKeyAnswered
-		s.mu.Unlock()
-		if consumed || barrier || s.Written() {
-			t.Fatalf("consumed %v, barrier %v, written %v", consumed, barrier, s.Written())
-		}
-	})
+	for name, between := range map[string]string{"no frame drawn after the Downs": "", "only the first Down's frame drawn": toolsSeveralFrame} {
+		t.Run(name, func(t *testing.T) {
+			s, p, sub := formsAsked(t, true, toolsSeveralFrame)
+			att := s.Info().Attention
+			writeKeys(t, s, sub, "\x1b[B", "\x1b[B")
+			if between != "" {
+				draw(t, s, p, between)
+			}
+			writeKeys(t, s, sub, "\r")
+			s.mu.Lock()
+			consumed, barrier := s.consumed == att.ID, s.startupKeyAnswered
+			s.mu.Unlock()
+			if !consumed || !barrier || s.Written() {
+				t.Fatalf("the Enter: consumed %v, barrier %v, written %v", consumed, barrier, s.Written())
+			}
+			writeKeys(t, s, sub, "\x1b[A")
+			if !s.Written() {
+				t.Fatal("the Up after the Enter was taken as an answer")
+			}
+			draw(t, s, p, claudePromptRow(""))
+			f, ts := sessiontest.NewFakeProtocol(), &terminals{}
+			ts.cleanup(t)
+			if err := s.OpenFresh(s.ReadPrompt(), freshStarts(f, ts, nil)); !errors.Is(err, ErrNotAdmitted) || len(f.Calls()) != 0 {
+				t.Fatalf("a fresh move over the Up: %v", err)
+			}
+		})
+	}
 }

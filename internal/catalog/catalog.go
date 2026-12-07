@@ -1023,11 +1023,6 @@ type ActiveForm struct {
 	Foot string `json:"foot"`
 	// Keys are the keys of its own the form offers: KeySpace, KeyEscape.
 	Keys []string `json:"keys,omitempty"`
-	// Confirm, when set, is a pattern of the row whose Enter answers the
-	// form, as that row reads while it is highlighted: while the form shows
-	// it otherwise, an Enter only acts within the form (it answers
-	// nothing). Without it, Enter answers the form wherever it lands.
-	Confirm string `json:"confirm,omitempty"`
 }
 
 // The keys a question's form may name (ActiveForm.Keys).
@@ -1103,11 +1098,6 @@ func validateActiveForms(q Question) error {
 	for i, f := range q.ActiveForms {
 		if _, err := CompilePattern(f.Foot); err != nil {
 			return fmt.Errorf("[%d].foot: %w", i, err)
-		}
-		if f.Confirm != "" {
-			if _, err := CompilePattern(f.Confirm); err != nil {
-				return fmt.Errorf("[%d].confirm: %w", i, err)
-			}
 		}
 		for j, k := range f.Keys {
 			if k != KeySpace && k != KeyEscape || slices.Index(f.Keys, k) != j {

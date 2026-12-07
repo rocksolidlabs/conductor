@@ -1100,9 +1100,11 @@ not take stays in its terminal, the switch saying which.
   task sent. At the trust question those are Enter, the arrows and a digit.
   At the question about a folder's tool servers they are its own keys too:
   for one server, Enter, the arrows, or Escape to reject it; for several,
-  Space and the arrows to choose, Enter on "Enable selected", or Escape to
-  reject them all (Enter on a server's row ticks or unticks it, as Space
-  does, and the question stays). Any other key typed into that terminal
+  Space and the arrows to choose and one Enter on "Enable selected", or
+  Escape to reject them all. An Enter on a server's row (which the program
+  takes as ticking it, its question staying up) is taken as your answer:
+  what you type after it keeps the session in its terminal. Any other key
+  typed into that terminal
   keeps the session in its terminal: it then moves after the agent's first
   reply, as below, and your task waits in the chat's box, never typed. So
   does a key typed in the moment before the question is taken as asked

@@ -2192,19 +2192,18 @@ in this project` for one server, `<count> new MCP servers found in this
 project` for several; its words are that heading) so marked. A question's
 `activeForms` (optional, at most 2, only on a startup question with no
 answers, not asked at any time: an entry or a recipe that sets it otherwise
-is refused) are the forms in which it waits: `[{foot, keys?, confirm?}]`,
-`foot` a pattern bounded as its prompt that finds the form's own foot
-line, `keys` the keys of its own the form offers, only `space` and
-`escape`, each at most once (any other value is refused, never ignored),
-`confirm` a pattern bounded the same of the row whose Enter answers the
-form, as that row reads highlighted (while the form is drawn without it,
-an Enter acts within the form and answers nothing); a host that does not
-know the field ignores it. Claude Code's question about a folder's tool servers
+is refused) are the forms in which it waits: `[{foot, keys?}]`, `foot` a
+pattern bounded as its prompt that finds the form's own foot line, `keys`
+the keys of its own the form offers, only `space` and `escape`, each at most
+once (any other value is refused, never ignored); a host that does not know
+the field ignores it. Claude Code's question about a folder's tool servers
 has two: its form for one server (foot `Enter to confirm · Esc to reject`,
 keys `escape`) and its form for several (foot `Space to select · Esc to
-reject all`, keys `space` and `escape`, confirm `❯ Enable selected`: an
-Enter on a server's row ticks or unticks it and leaves the form up), the
-separator between their words any one character. In every session such a
+reject all`, keys `space` and `escape`), the separator between their
+words any one character. An Enter on any form is taken as its answer, as
+on every startup question (on a server's row of the form for several the
+program ticks or unticks it and leaves the form up: what follows is a
+write). In every session such a
 question is shown while one of its forms is drawn, and withdrawn once a
 whole frame shows none of them, its heading left on the screen or not. What a session that opens in Chat makes of them is in
 Chat sessions (the opening in Chat). Codex's built-in entry has

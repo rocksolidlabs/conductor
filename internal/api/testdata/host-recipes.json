@@ -54,8 +54,7 @@
 							"keys": [
 								"space",
 								"escape"
-							],
-							"confirm": "(?m)^[ \\t]*❯[ \\t]*Enable selected[ \\t]*$"
+							]
 						}
 					]
 				}
