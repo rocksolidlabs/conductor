@@ -762,9 +762,13 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 	if backFresh {
 		// Back in a chat no message has reached: the next press of
 		// Terminal takes the fresh way again (before the move's end, while
-		// nothing can be appended).
+		// nothing can be appended). The starts it was made again with are
+		// the chat's from now on, for every later way back of it (the one
+		// it takes by itself among them): its terminal resumes it, by the
+		// conversation it was made on.
 		s.mu.Lock()
 		s.freshUnused = true
+		s.movedWith = back
 		s.mu.Unlock()
 	}
 	why = first
