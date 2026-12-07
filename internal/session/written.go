@@ -159,13 +159,26 @@ func oneDialogKey(data []byte) bool {
 // words; question the question a reply names ("" for a person's keys) and
 // own whether the reply is to the question shown, its still-on-screen
 // check and its claim passed by its guard; barrier the barrier after an
-// answer (startupKeyAnswered), read with shown. A person's keys are exempt
-// only as exactly one dialog key while such a question is drawn and no key
-// has answered one since a startup question was last asked anew; a reply
-// only as exactly one of the shown startup question's own choices while
-// that question is the one drawn. Anything uncertain is a write.
-func exemptWrite(shown Attention, shownDrawn, drawn, barrier bool, question string, own bool, data []byte) bool {
+// answer (startupKeyAnswered), read with shown; routed that a person's keys
+// to a session that opens in Chat are judged by obs, the observation of a
+// startup question's form (observeForm), alone. A person's keys are exempt,
+// routed, only while there is an observation, as exactly one dialog key or
+// one key of its own the form offers (Space); otherwise only as exactly one
+// dialog key while such a question is drawn and no key has answered one
+// since a startup question was last asked anew; a reply only as exactly one
+// of the shown startup question's own choices while that question is the
+// one drawn. Anything uncertain is a write.
+func exemptWrite(shown Attention, shownDrawn, drawn, barrier, routed bool, obs *formSeen, question string, own bool, data []byte) bool {
 	if question == "" {
+		if routed {
+			if obs == nil {
+				return false
+			}
+			if len(data) == 1 && data[0] == ' ' {
+				return obs.form.Space
+			}
+			return oneDialogKey(data)
+		}
 		return !barrier && drawn && oneDialogKey(data)
 	}
 	return own && shownDrawn && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && isChoice(shown, data)

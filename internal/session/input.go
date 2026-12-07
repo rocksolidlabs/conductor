@@ -318,6 +318,9 @@ func (s *Local) newWrite(ctx context.Context, data []byte, deadline time.Time, o
 					return err
 				}
 			}
+			if hook := s.beforeAccount.Load(); hook != nil {
+				(*hook)()
+			}
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if s.moveDone != nil {

@@ -620,6 +620,10 @@ type Local struct {
 	writeGate       writeGate
 	beforeWriteGate atomic.Pointer[func()]
 	inWriteGate     atomic.Pointer[func()]
+	// beforeAccount, a test's seam, runs on the writer's goroutine for a
+	// session that opens in Chat just before a write is accounted under
+	// the session's lock (its commit).
+	beforeAccount atomic.Pointer[func()]
 	// promptReads counts the readings ReadPrompt has taken (a test's).
 	promptReads atomic.Uint64
 	// inTerminalAsked is the attention id a startup question answered in
@@ -1890,10 +1894,26 @@ func (s *Local) missAsked(text string) {
 // heading still on the screen (and may leave the tail unable to say which
 // question was drawn), and an erased dialog stays in it.
 func (s *Local) startupMayShow() bool {
-	if s.trust == nil || !s.trust.Watching() || s.asked == nil {
-		return false
+	may, _, _ := s.startupMayShowOn()
+	return may
+}
+
+// startupMayShowOn is startupMayShow with the one reading of the screen it
+// was judged on (Seen: its text, whether it is uncut, its revision) and
+// whether the startup questions' watch lasts, as it read that: what the
+// observation of a startup question's form is made from (observeForm), no
+// reading or lock more than startupMayShow's own.
+func (s *Local) startupMayShowOn() (may bool, v Sight, watching bool) {
+	if s.trust == nil || s.asked == nil || !s.trust.Watching() {
+		return false, v, false
 	}
-	whole, _, uncut, _, _ := s.asked.Frame()
+	v = s.asked.Seen()
+	return s.startupMayShowIn(v.Text, v.Uncut), v, true
+}
+
+// startupMayShowIn is startupMayShow's judgement of one reading of the
+// screen: whole its text, uncut whether it shows everything drawn.
+func (s *Local) startupMayShowIn(whole string, uncut bool) bool {
 	if !uncut {
 		// Half a frame, or one cut by a window made smaller: what it shows
 		// is not known. A startup question the output's tail saw drawn may
@@ -1908,6 +1928,86 @@ func (s *Local) startupMayShow() bool {
 		return true
 	}
 	return startupChoiceShown(whole)
+}
+
+// formSeen is the observation of a startup question's form (observeForm):
+// the attention instance it was asked as (id), the form, and the revision
+// of the screen it was read on (rev). A write whose exemption rests on it
+// is exempt only if, at its commit, the same instance is still asked and
+// unanswered and the screen's revision has not moved (formStillLocked).
+type formSeen struct {
+	id   string
+	form ActiveForm
+	rev  uint64
+}
+
+// observeForm is the observation a key written to a session that opens in
+// Chat is judged by while a startup question with forms (ActiveForms) is
+// drawn: routed says the write is judged by it alone, never by the rule of
+// the output's tail (exemptWrite), because an occurrence on the screen v,
+// or the tail's question tailQ, names a question with forms; obs is the
+// observation, nil when there is none. There is one only when all hold:
+// the question shown (shown, taken and barrier read with it) is a startup
+// question asked, its instance neither answered in the terminal nor
+// claimed, and no key has answered one since a question was last asked
+// anew; v shows everything drawn (uncut); exactly one occurrence of any
+// startup question's pattern is on it, of a question with forms, its words
+// the question shown's; exactly one of that question's forms' feet is on
+// it, below that occurrence; and v is not the agent's prompt by its shape
+// (no shape, no observation). A pure function of what the caller read.
+func (s *Local) observeForm(shown Attention, taken, barrier bool, v Sight, tailQ *StartupQuestion) (routed bool, obs *formSeen) {
+	routed = tailQ != nil && len(tailQ.ActiveForms) > 0
+	text := plainSpaces(v.Text)
+	var q *StartupQuestion
+	at, hits := []int(nil), 0
+	for i := range s.questions {
+		m := s.questions[i].Pattern.FindAllStringIndex(text, -1)
+		if len(m) == 0 {
+			continue
+		}
+		if len(s.questions[i].ActiveForms) > 0 {
+			routed = true
+		}
+		hits += len(m)
+		q, at = &s.questions[i], m[0]
+	}
+	if !routed || hits != 1 || len(q.ActiveForms) == 0 || barrier || taken || !v.Uncut ||
+		shown.State != AttentionNeedsInput || shown.Source != SourceTrust || shown.ID == "" ||
+		!sameWords(q.words(text), shown.words()) ||
+		s.opts.PromptShape == nil || s.opts.PromptShape.MatchString(text) {
+		return routed, nil
+	}
+	var form *ActiveForm
+	feet := 0
+	for i := range q.ActiveForms {
+		for _, m := range q.ActiveForms[i].Foot.FindAllStringIndex(text, -1) {
+			feet++
+			if m[0] >= at[1] && strings.Contains(text[at[1]:m[0]], "\n") {
+				form = &q.ActiveForms[i]
+			}
+		}
+	}
+	if feet != 1 || form == nil {
+		return routed, nil
+	}
+	return true, &formSeen{id: shown.ID, form: *form, rev: v.Rev}
+}
+
+// formStillLocked says the observation f still holds at a write's commit:
+// the instance it was asked as is the one shown, not answered or claimed
+// meanwhile (unless by this write's own key, answered: an Enter that
+// answers, consuming it as the writer took it), no key has answered one
+// since (the same), and the screen's revision has not moved, a change begun
+// and not yet finished included. The caller holds s.mu.
+func (s *Local) formStillLocked(f *formSeen, answered bool) bool {
+	att := s.info.Attention
+	if att.ID != f.id || att.State != AttentionNeedsInput || att.Source != SourceTrust {
+		return false
+	}
+	if !answered && (s.consumed == f.id || s.claimedLocked(f.id) || s.startupKeyAnswered) {
+		return false
+	}
+	return s.asked.Rev() == f.rev
 }
 
 // choiceRow is a dialog's numbered choice as a row of the screen shows it:
@@ -4171,7 +4271,15 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 	// exempt says the keys, as the writer takes them, are the one
 	// exemption from the terminal's written fact (before sets it).
 	exempt := false
-	o.exempt = func() bool { return exempt }
+	// obs is the observation of a startup question's form the exemption
+	// rests on (observeForm), nil for none; answered says the keys answered
+	// a startup question as the writer took them (before sets both).
+	var obs *formSeen
+	answered := false
+	// Asked at the commit, under the session's lock for a session that
+	// opens in Chat (the only one an observation is made for): an exemption
+	// that rests on an observation holds only if it still does then.
+	o.exempt = func() bool { return exempt && (obs == nil || s.formStillLocked(obs, answered)) }
 	// Keys are withdrawn as the connection ends, and, as a submission is,
 	// once its credential no longer stands (a link's: revoked or expired,
 	// or on a host its server not heard from lately), asked as they are
@@ -4296,8 +4404,10 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		quiet = unkeyed || allReports(keys) && !held
 		s.mu.Lock()
 		shown := s.info.Attention
-		// The barrier after an answer, read in the same hold.
+		// The barrier after an answer, and whether the question shown is
+		// answered in the terminal or claimed, read in the same hold.
 		barrier := s.startupKeyAnswered
+		taken := shown.ID != "" && (s.consumed == shown.ID || s.claimedLocked(shown.ID))
 		s.mu.Unlock()
 		if !own {
 			typedEnter = anyKey(keys, func(k []byte) bool {
@@ -4348,7 +4458,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// Whether the keys may reach a startup question at all, asked or
 		// not yet, read off the screen (startupMayShow): then they did not
 		// enter a stranded line's text, and its hold is kept (rawKeys, #224).
-		startup := s.startupMayShow()
+		startup, seen, watching := s.startupMayShowOn()
 		if typed && !quiet && !isTerminalReport(data) {
 			// A person's key: a first message left typed is theirs now.
 			s.firstMessageKeys()
@@ -4410,9 +4520,12 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		startupOnScreen, onScreenHeld := false, false
 		startupDrawn := false
 		var startupWords string
+		// tailQ is the question the output's tail shows (startupShownOn).
+		var tailQ *StartupQuestion
 		if s.trust != nil && !quiet && !isTerminalReport(data) && s.trust.Watching() {
 			text := s.trust.Text()
 			q, words, on := s.startupShownOn(text)
+			tailQ = q
 			// A startup question the session recognises on the screen now,
 			// in this reading, whether or not it is asked yet: the present
 			// evidence a raw dialog key's exemption from the written fact
@@ -4427,7 +4540,14 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 				}
 			}
 		}
-		exempt = exemptWrite(shown, drawnNow, startupDrawn, barrier, question, ownAnswer, data)
+		// A person's keys to a session that opens in Chat, while a startup
+		// question with forms is drawn: judged by the observation of its
+		// form alone (observeForm), made from what was read above.
+		routed := false
+		if s.opts.Opens && watching && question == "" && !quiet && !isTerminalReport(data) {
+			routed, obs = s.observeForm(shown, taken, barrier, seen, tailQ)
+		}
+		exempt = exemptWrite(shown, drawnNow, startupDrawn, barrier, routed, obs, question, ownAnswer, data)
 		if startupOnScreen && !startupAnswer && !ownAnswer {
 			s.mu.Lock()
 			att := s.info.Attention
@@ -4449,6 +4569,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// showing (or, not asked yet, the one the screen shows, by its
 			// words) is held answered, nothing else done.
 			s.holdStartupAnswered(startupWords, who.id(), who.displayName())
+			answered = true
 		}
 		if (ownAnswer || startupAnswer || startupOnScreen) && s.trust != nil {
 			// The answered screen behind, a look that took its text before
@@ -4476,6 +4597,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			if question == "" {
 				s.holdStartupAnswered(startupWords, who.id(), who.displayName())
 			}
+			answered = true
 			s.trust.Reset()
 		}
 		if typedEnter {

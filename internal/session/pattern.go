@@ -289,7 +289,21 @@ type PatternWatcher struct {
 	// reads counts the readings of the text taken (Reads): a test proves
 	// by it how many a path takes.
 	reads atomic.Uint64
+	// rev is the revision of what the watcher reads (Rev): moved BEFORE
+	// every change of it (a feed's write to the tracker, a resize, a reset,
+	// a renewal), under mu, so that a reading taken under mu carries the
+	// revision of what it read (Sight.Rev), and one compared after it with
+	// no lock (a write's commit, the observation of a startup question's
+	// form) sees any change begun since, finished or not. Feeds keeps its
+	// own meaning and users.
+	rev atomic.Uint64
+	// afterWrite, when set (a test's), runs inside Feed once the tracker
+	// has been written and before the feed's own bookkeeping, under mu.
+	afterWrite func()
 }
+
+// Rev is the revision of what the watcher reads (rev), with no lock.
+func (w *PatternWatcher) Rev() uint64 { return w.rev.Load() }
 
 // Reads is how many readings of the watcher's text have been taken (Text,
 // TextAt, TextSettled, Whole, Frame, Seen, Rows, CheckNow).
@@ -330,6 +344,7 @@ func (w *PatternWatcher) Resize(cols, rows int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if sc, ok := w.tracker.(*Screen); ok {
+		w.rev.Add(1)
 		sc.Resize(cols, rows)
 	}
 }
@@ -511,12 +526,13 @@ func (w *PatternWatcher) Frame() (text string, settled, uncut bool, cols, rows i
 
 // Sight is a screen as one reading of it (PatternWatcher.Seen): its text
 // (Whole's), whether it shows everything the program drew as it drew it
-// (DrawnAt's uncut), how many Feeds it had seen (Fed), its size and the
-// size what it shows was laid out for.
+// (DrawnAt's uncut), how many Feeds it had seen (Fed), the revision of what
+// it read (Rev), its size and the size what it shows was laid out for.
 type Sight struct {
 	Text                 string
 	Uncut                bool
 	Fed                  uint64
+	Rev                  uint64
 	Cols, Rows           int
 	DrawnCols, DrawnRows int
 }
@@ -530,12 +546,12 @@ func (w *PatternWatcher) Seen() Sight {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if sc, ok := w.tracker.(*Screen); ok {
-		v := Sight{Text: sc.Lines(), Fed: w.feeds}
+		v := Sight{Text: sc.Lines(), Fed: w.feeds, Rev: w.rev.Load()}
 		v.Cols, v.Rows = sc.Size()
 		v.Uncut, v.DrawnCols, v.DrawnRows = sc.DrawnAt()
 		return v
 	}
-	return Sight{Text: w.tracker.Last(), Uncut: true, Fed: w.feeds}
+	return Sight{Text: w.tracker.Last(), Uncut: true, Fed: w.feeds, Rev: w.rev.Load()}
 }
 
 // Rows returns a screen watcher's screen as its rows (Screen.Rows) and
@@ -571,7 +587,13 @@ func (w *PatternWatcher) Feed(chunk []byte) {
 	if w.stopped {
 		return
 	}
+	if len(chunk) > 0 {
+		w.rev.Add(1)
+	}
 	w.tracker.Write(chunk)
+	if len(chunk) > 0 && w.afterWrite != nil {
+		w.afterWrite()
+	}
 	if len(chunk) > 0 {
 		w.held = false
 	}
@@ -618,6 +640,7 @@ func (w *PatternWatcher) expire() {
 func (w *PatternWatcher) Reset() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.rev.Add(1)
 	w.tracker.Reset()
 	w.checked = w.feeds
 }
@@ -629,6 +652,7 @@ func (w *PatternWatcher) Reset() {
 func (w *PatternWatcher) Renew(cols, rows int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.rev.Add(1)
 	switch w.tracker.(type) {
 	case *Screen:
 		w.tracker = NewScreen(cols, rows)
