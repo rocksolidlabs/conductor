@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
-import { budget, dayPage, expect, test, type Session } from './fixtures'
+import { atRest, budget, dayPage, expect, test, type Session } from './fixtures'
 import { LONG_MS, STEP_MS } from './chat-fixtures'
 import { ownServer, type OwnServer } from './own-server'
 
@@ -534,6 +534,85 @@ test("a control link's viewer: its line is not sent by itself, it comes back to 
   } finally {
     release()
     for (const l of links) await l.ctx.close()
+    await page.context().close()
+  }
+})
+
+/**
+ * The seam that keeps a page from hearing the owner's word on its submits (`submit_entry` and `submit_ok` taken out before the page
+ * reads them), as with an owner that names no entry and a word that never comes: the first line's row stays the conversation's last.
+ */
+function hideSubmitWords() {
+  const Native = window.WebSocket
+  window.WebSocket = class extends Native {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(url, protocols)
+      this.addEventListener('message', (e: MessageEvent) => {
+        if (!(e.data instanceof ArrayBuffer)) return
+        const b = new Uint8Array(e.data)
+        if (b[0] !== 0x03) return
+        const text = new TextDecoder().decode(b.subarray(1))
+        if (text.includes('"t":"submit_entry"') || text.includes('"t":"submit_ok"')) e.stopImmediatePropagation()
+      })
+    }
+  } as typeof Native
+}
+
+/**
+ * How far above the box the conversation ends under its last row `mark`, at rest: what stands between what that row draws (`drawn`,
+ * a part of it: an unshaded row's words, as chat-box.spec.ts measures a last reply's body; else the row's own box, a shaded row) and
+ * the box once the conversation fills its pane (the row's own space under it, the rows' and the scroller's foot). A conversation this
+ * short does not reach the box, so the empty pane above it is not counted.
+ */
+async function endAbove(page: Page, mark: string, drawn = ''): Promise<number> {
+  const chat = page.locator('[data-chat-view]')
+  await atRest(chat)
+  return chat.evaluate(
+    (el, [sel, part]) => {
+      const s = el.querySelector<HTMLElement>('[data-chat-scroll]')!
+      const rows = el.querySelector<HTMLElement>('[data-chat-rows]')!
+      const last = rows.lastElementChild as HTMLElement
+      if (!last.matches(sel!)) throw new Error(`the last row is not ${sel}: ${last.outerHTML.slice(0, 120)}`)
+      const end = part ? last.querySelector<HTMLElement>(part)! : last
+      return rows.getBoundingClientRect().bottom - end.getBoundingClientRect().bottom + Number.parseFloat(getComputedStyle(s).paddingBottom)
+    },
+    [mark, drawn],
+  )
+}
+
+test('the conversation ends 12 px above the box under the agent\'s starting row and under the page\'s own first line, at 1440 and 390', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  await page.addInitScript(hideSubmitWords)
+  const task = 'Add a /health route to the API, and a test for it.'
+  holdStart()
+  try {
+    await page.reload()
+    await expect(page.locator('#dashboard-sidebar-main')).toBeVisible({ timeout: LONG_MS })
+    const { s } = await launchAsChat(page, 'Claude Code (open)', task)
+    await welcomed(page)
+    budget(8 * STEP_MS + 3 * LONG_MS)
+    await expect(page.locator('[data-chat-starting]')).toBeVisible({ timeout: LONG_MS })
+    // While it starts: the agent's starting row is the last.
+    for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(size)
+      const under = await endAbove(page, '[data-chat-starting]', ':scope > div')
+      expect(under, `under the starting row at ${size.width}: ${under}`).toBeGreaterThan(10)
+      expect(under, `under the starting row at ${size.width}: ${under}`).toBeLessThan(14)
+    }
+    // Ready, its words not heard: the page's own first line stays, the last row, unconfirmed once the page's wait has passed.
+    release()
+    await expect(page.locator('[data-chat-starting]')).toHaveCount(0, { timeout: LONG_MS })
+    await turnDone(page, `stub chat: ${task}`)
+    await expect(page.locator('[data-chat-pending]')).toHaveAttribute('data-pending-state', 'uncertain', { timeout: LONG_MS })
+    for (const size of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+      await page.setViewportSize(size)
+      const under = await endAbove(page, '[data-chat-pending]')
+      expect(under, `under the first line's row at ${size.width}: ${under}`).toBeGreaterThan(10)
+      expect(under, `under the first line's row at ${size.width}: ${under}`).toBeLessThan(14)
+    }
+    await own.api.stopSession(s.id)
+  } finally {
+    release()
     await page.context().close()
   }
 })

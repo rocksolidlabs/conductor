@@ -459,8 +459,10 @@ watch(
             <span v-if="firstLine.state === 'uncertain'" class="text-[11px] text-muted" data-chat-prompt-line>{{ UNCONFIRMED_LINE }}</span>
           </div>
         </article>
-        <!-- The agent's row while it starts: its picture and name, a spinner and the one line. -->
-        <article v-if="opening" class="relative flex gap-3 px-2.5 py-3" data-chat-starting>
+        <!-- The agent's row while it starts: its picture and name, a spinner and the one line. Always the conversation's last row, it
+             gives up the space under it as a last reply does (lastKey): the conversation ends 12 px above the box whatever its last
+             row is, so nothing moves by 12 px when the chat is ready. -->
+        <article v-if="opening" class="relative flex gap-3 px-2.5 pt-3" data-chat-starting>
           <SessionAvatar :agent-id="agentId || ''" class="max-sm:absolute max-sm:top-3 max-sm:left-2.5" aria-hidden="true" />
           <div class="flex min-w-0 flex-1 flex-col gap-0.5">
             <span class="text-xs font-semibold text-muted max-sm:flex max-sm:min-h-6 max-sm:items-center max-sm:pl-8">{{ agentName || 'The agent' }}</span>

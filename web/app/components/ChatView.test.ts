@@ -299,7 +299,8 @@ describe('a session that opens in Chat: the chat drawn starting (boards 1 and 2)
   it('reads no transcript while it starts, and draws the agent starting, through the move that began from there', () => {
     expect(view).toContain('if (props.starting) return []')
     expect(view).toContain('const opening = computed(() => props.starting)')
-    expect(template(view)).toContain('<article v-if="opening" class="relative flex gap-3 px-2.5 py-3" data-chat-starting>')
+    // Always the last row: no space of its own under it, so the conversation ends 12 px above the box, as under a last reply.
+    expect(template(view)).toContain('<article v-if="opening" class="relative flex gap-3 px-2.5 pt-3" data-chat-starting>')
     expect(template(view)).toContain("<span data-chat-starting-words>Starting {{ agentName || 'the agent' }}…</span>")
   })
   it("draws this window's first line as the person's row, signed with the name its lines are signed with, unconfirmed in the existing words", () => {
