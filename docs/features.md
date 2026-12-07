@@ -1095,10 +1095,12 @@ not take stays in its terminal, the switch saying which.
   in the box until the first has gone. When the agent's own program asks
   first (trusting a new folder, its question about a folder's tool servers),
   its terminal shows with "Moves to Chat once Claude Code is ready." above it:
-  answer there, by the question's choices or its own keys, and the chat opens
-  by itself with your task sent. Typing anything else into that terminal
-  keeps the session in its terminal: it then moves after the agent's first
-  reply, as below, and your task waits in the chat's box, never typed.
+  answer there, by the question's choices in the app or, in its terminal,
+  with Enter, the arrows, a digit, or Space where the question offers it
+  (its form for several tool servers), and the chat opens by itself with
+  your task sent. Escape, or anything else typed into that terminal, keeps
+  the session in its terminal: it then moves after the agent's first reply,
+  as below, and your task waits in the chat's box, never typed.
   Pressing Terminal there keeps it in its terminal too, with nothing noted, and
   your task waits in the chat's box. A session that ends while it starts shows
   its terminal and what its program printed. A task whose sending may have

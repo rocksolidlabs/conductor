@@ -35,6 +35,10 @@
 #                   colours), its echo off, and reads until each reply has
 #                   come; the kinds answered go into <id>.queries, one a
 #                   line (da1 cpr focus fg bg), and the replies are dropped
+#   STUB_CLAUDE_TOOLS=1  Claude Code's question about a folder's tool servers,
+#                   its form for several servers, is drawn after any trust
+#                   question: Space ticks, Enter confirms, Esc rejects
+#                   (claude_tools);
 #   STUB_CLAUDE_TRUST=1  Claude Code's folder trust question is drawn first,
 #                   its two choices unnumbered, "No, exit" highlighted:
 #                   Down moves to "Yes, I trust this folder", Up back, Enter
@@ -1844,6 +1848,57 @@ claude_trust() {
 	fi
 }
 
+# claude_tools draws Claude Code's question about a folder's tool servers in
+# its form for several servers (STUB_CLAUDE_TOOLS), after its trust: Space
+# ticks the box the highlight is on, Down and Up move the highlight (a
+# key's sequence read after its Escape), Enter confirms and a lone Escape
+# rejects them all; anything else is ignored. What became of it goes into
+# the transcript ("tools: confirm 1 0 0", "tools: reject 0 0 0").
+claude_tools() {
+	local sel=0 seq verdict='' i
+	local -a names=(tools search files) ticked=(0 0 0)
+	claude_tools_now() {
+		local t m b
+		t=$' New MCP servers found in .mcp.json\n\n Select any you wish to enable.\n\n'
+		for i in 0 1 2; do
+			if ((i == sel)); then m='❯'; else m=' '; fi
+			if ((ticked[i])); then b='[x]'; else b='[ ]'; fi
+			t+=" $m $b ${names[i]}"$'\n'
+		done
+		t+=$'\n Space to select · Enter to confirm · Esc to reject\n'
+		dialog_draw "$t"
+	}
+	dialog_begin claude_tools_now
+	while dialog_key claude_tools_now; do
+		case $key in
+		$'\n' | $'\r')
+			verdict=confirm
+			break
+			;;
+		' ')
+			ticked[sel]=$((1 - ticked[sel]))
+			claude_tools_now
+			;;
+		$'\e')
+			seq=''
+			IFS= read -rsn2 -t 0.2 seq || true
+			case $seq in
+			'[B') ((sel < 2)) && sel=$((sel + 1)) ;;
+			'[A') ((sel > 0)) && sel=$((sel - 1)) ;;
+			'')
+				verdict=reject
+				break
+				;;
+			esac
+			claude_tools_now
+			;;
+		esac
+	done
+	dialog_end claude_tools_now
+	printf '\e[1;1H\e[J'
+	printf 'tools: %s %s\n' "$verdict" "${ticked[*]}" >>"$transcript"
+}
+
 # terminal_queries asks what an agent's TUI asks its terminal as it starts
 # (STUB_QUERIES): DA1, the cursor's place (CPR), focus reports on (the
 # terminal reports where its focus is at once), and the foreground and
@@ -2378,6 +2433,9 @@ if [[ -n ${STUB_SIGNIN:-} ]]; then
 fi
 if [[ ${STUB_CLAUDE_TRUST:-} == 1 && -z $trusted ]]; then
 	claude_trust
+fi
+if [[ ${STUB_CLAUDE_TOOLS:-} == 1 && -z $trusted ]]; then
+	claude_tools
 fi
 if [[ ${STUB_TRUST_DIALOG:-} == 1 && -z $trusted ]]; then
 	trust_dialog

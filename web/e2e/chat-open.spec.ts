@@ -36,6 +36,8 @@ test.beforeAll(async () => {
       { id: 'claude-gated', from: 'claude', name: 'Claude Code (gated)', env: { ...ENV, STUB_START_GATE: '1' }, promptShape: STUB_PROMPT, protocol: { name: 'claude-stream-json' } },
       // Behind the gate, the queries an agent's TUI asks its terminal as it starts.
       { id: 'claude-asks', from: 'claude', name: 'Claude Code (asks)', env: { ...ENV, STUB_START_GATE: '1', STUB_QUERIES: '1' }, promptShape: STUB_PROMPT, protocol: { name: 'claude-stream-json' } },
+      // Claude Code's question about a folder's tool servers, its form for several, first.
+      { id: 'claude-tools', from: 'claude', name: 'Claude Code (tools)', env: { ...ENV, STUB_CLAUDE_TOOLS: '1' }, promptShape: STUB_PROMPT, protocol: { name: 'claude-stream-json' } },
       // Claude Code's folder trust question first.
       { id: 'claude-trust', from: 'claude', name: 'Claude Code (trust)', env: { ...ENV, STUB_CLAUDE_TRUST: '1' }, promptShape: STUB_PROMPT, protocol: { name: 'claude-stream-json' }, trustPrompt: TRUST, trustAnswers: TRUST_ANSWERS },
     ],
@@ -254,11 +256,11 @@ test('board 2: no task; a line sent while the agent starts goes when the chat is
 })
 
 /** The terminal of a session whose agent asks first, shown with the line above it; the question's own choices offered. */
-async function asksFirst(page: Page): Promise<Locator> {
+async function asksFirst(page: Page, agent = 'claude-trust'): Promise<Locator> {
   budget(4 * STEP_MS + LONG_MS)
   const view = await welcomed(page)
   await expect(view).toHaveAttribute('data-session-way', 'terminal')
-  await expect(page.locator('[data-way-line]')).toHaveText('Moves to Chat once claude-trust is ready.', { timeout: LONG_MS })
+  await expect(page.locator('[data-way-line]')).toHaveText(`Moves to Chat once ${agent} is ready.`, { timeout: LONG_MS })
   await expect(page.locator('[data-way-switch]')).toHaveAttribute('data-way', 'terminal')
   await expect(page.locator('[data-chat-view]')).toHaveCount(0)
   await expect(page.locator('.terminal-host')).toBeVisible()
@@ -300,6 +302,54 @@ test('board 3, answered by single keys in its terminal: the chat opens by itself
     await turnDone(page, `stub chat: ${task}`)
     expect(stubText(conv, 'txt').split('\n')).toContain('trust: yes')
     expect(chatLines(fresh)).toEqual([`chat: ${task}`])
+  } finally {
+    await page.context().close()
+  }
+})
+
+test('the tool servers\' question answered with Space and Enter in its terminal: the chat opens by itself and the task is sent', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  const task = 'Use the search server.'
+  try {
+    const { s, conv } = await launchAsChat(page, 'Claude Code (tools)', task)
+    const view = await asksFirst(page, 'claude-tools')
+    budget(5 * STEP_MS + 3 * LONG_MS)
+    await page.locator('.terminal-host .xterm-screen').first().click()
+    // One key a write: Space ticks the first server, Enter confirms.
+    await page.keyboard.press('Space')
+    await page.keyboard.press('Enter')
+    await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
+    const fresh = await chatConv(s.id, conv)
+    await turnDone(page, `stub chat: ${task}`)
+    expect(stubText(conv, 'txt').split('\n')).toContain('tools: confirm 1 0 0')
+    expect(chatLines(fresh)).toEqual([`chat: ${task}`])
+  } finally {
+    await page.context().close()
+  }
+})
+
+test('the tool servers\' question answered with Escape: the session stays in its terminal, and the task is in the chat\'s box once it moves', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  const task = 'Never typed either.'
+  try {
+    const { s, conv } = await launchAsChat(page, 'Claude Code (tools)', task)
+    const view = await asksFirst(page, 'claude-tools')
+    budget(10 * STEP_MS + 4 * LONG_MS)
+    await page.locator('.terminal-host .xterm-screen').first().click()
+    await page.keyboard.press('Escape')
+    await expect.poll(() => stubText(conv, 'txt').split('\n'), { timeout: LONG_MS }).toContain('tools: reject 0 0 0')
+    // Escape is no answer Conductor can tell from a report's start: the opening ends, its move noted for after the first reply.
+    await expect(view).toHaveAttribute('data-way-noted', 'protocol', { timeout: LONG_MS })
+    await expect(page.locator('[data-way-line]')).toHaveText("Moves to Chat after the agent's first reply.")
+    await expect(view).toHaveAttribute('data-session-way', 'terminal')
+    // A first turn in the terminal: the noted move takes the session to its chat, whose box holds the line.
+    await page.keyboard.type('hello')
+    await page.keyboard.press('Enter')
+    await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
+    await expect(page.locator('[data-chat-view] [data-chat-box] textarea')).toHaveValue(task, { timeout: LONG_MS })
+    expect(stubText(conv, 'txt')).not.toContain(task)
+    const now = (await own.api.session(s.id)).agentSession?.id ?? ''
+    expect(chatLines(now).filter((l) => l.includes(task))).toEqual([])
   } finally {
     await page.context().close()
   }
