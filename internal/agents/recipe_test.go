@@ -133,7 +133,7 @@ func TestTheRecipeCarriesTheToolServersQuestionsMark(t *testing.T) {
 				continue
 			}
 			marked++
-			if sq.Anytime || len(sq.Answers) != 0 || sq.FromScreen || !sq.Pattern.MatchString("New MCP servers found in .mcp.json") || !sq.Pattern.MatchString("New MCP server found in .mcp.json: tools") {
+			if sq.Anytime || len(sq.Answers) != 0 || sq.FromScreen || !sq.Pattern.MatchString("2 new MCP servers found in this project") || !sq.Pattern.MatchString("New MCP server found in this project: tools") {
 				t.Fatalf("%s: the marked question %+v", name, sq)
 			}
 		}

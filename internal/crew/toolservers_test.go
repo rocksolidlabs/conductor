@@ -29,8 +29,8 @@ func claudeWatch(t *testing.T) agents.Watch {
 // toolsHeldLine is the run's log line of member lead held at the question,
 // and toolsMoveHeldLine that of a member of a Chat run, whose move waits.
 const (
-	toolsHeldLine     = `lead asks "New MCP server found in": answer it in lead's terminal; its prompt waits`
-	toolsMoveHeldLine = `lead asks "New MCP server found in": answer it in lead's terminal; once answered, it moves to a chat at its prompt`
+	toolsHeldLine     = `lead asks "New MCP server found in this project": answer it in lead's terminal; its prompt waits`
+	toolsMoveHeldLine = `lead asks "New MCP server found in this project": answer it in lead's terminal; once answered, it moves to a chat at its prompt`
 )
 
 // A member whose agent opens on Claude Code's question about a folder's

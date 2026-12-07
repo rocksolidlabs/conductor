@@ -36,9 +36,8 @@
 #                   come; the kinds answered go into <id>.queries, one a
 #                   line (da1 cpr focus fg bg), and the replies are dropped
 #   STUB_CLAUDE_TOOLS=1  Claude Code's question about a folder's tool servers,
-#                   its form for several servers, is drawn after any trust
-#                   question: Space ticks, Enter confirms, Esc rejects
-#                   (claude_tools);
+#                   its form for one server, is drawn after any trust
+#                   question; =2 its form for several (claude_tools);
 #   STUB_CLAUDE_TRUST=1  Claude Code's folder trust question is drawn first,
 #                   its two choices unnumbered, "No, exit" highlighted:
 #                   Down moves to "Yes, I trust this folder", Up back, Enter
@@ -1848,36 +1847,70 @@ claude_trust() {
 	fi
 }
 
-# claude_tools draws Claude Code's question about a folder's tool servers in
-# its form for several servers (STUB_CLAUDE_TOOLS), after its trust: Space
-# ticks the box the highlight is on, Down and Up move the highlight (a
-# key's sequence read after its Escape), Enter confirms and a lone Escape
-# rejects them all; anything else is ignored. What became of it goes into
-# the transcript ("tools: confirm 1 0 0", "tools: reject 0 0 0").
+# claude_tools draws Claude Code's question about a folder's tool servers
+# (STUB_CLAUDE_TOOLS), after its trust, under a rule the window's width:
+# with 1 its form for one server, with 2 its form for several. One server:
+# three choices, the third highlighted as first drawn; Down and Up move the
+# highlight (a key's sequence read after its Escape), Enter picks it and a
+# lone Escape rejects; anything else is ignored ("tools: confirm use",
+# "tools: confirm use-all", "tools: confirm without", "tools: reject").
+# Several: two servers, both ticked and the first highlighted as first
+# drawn, and "Enable selected" under them; Down and Up move the highlight,
+# Space ticks or unticks the server highlighted, Enter on "Enable selected"
+# confirms ("tools: confirm 1 0": the ticks), a lone Escape rejects them all
+# ("tools: reject"). The stub's own guesses, not the program's: Enter on a
+# server's row ticks or unticks it as Space does, and Space on "Enable
+# selected" does nothing.
 claude_tools() {
-	local sel=0 seq verdict='' i
-	local -a names=(tools search files) ticked=(0 0 0)
+	local sel=0 seq verdict='' i rule='' cols
+	local -a names=(tools search) ticked=(1 1) choices=(use use-all without)
+	cols=$(stty size 2>/dev/null | cut -d' ' -f2)
+	[[ $cols =~ ^[0-9]+$ ]] || cols=80
+	for ((i = 0; i < cols; i++)); do rule+='─'; done
+	if [[ ${STUB_CLAUDE_TOOLS:-} == 1 ]]; then
+		sel=2
+	fi
 	claude_tools_now() {
 		local t m b
-		t=$' New MCP servers found in .mcp.json\n\n Select any you wish to enable.\n\n'
-		for i in 0 1 2; do
-			if ((i == sel)); then m='❯'; else m=' '; fi
-			if ((ticked[i])); then b='[x]'; else b='[ ]'; fi
-			t+=" $m $b ${names[i]}"$'\n'
-		done
-		t+=$'\n Space to select · Enter to confirm · Esc to reject\n'
+		if [[ ${STUB_CLAUDE_TOOLS:-} == 1 ]]; then
+			t="$rule"$'\n  New MCP server found in this project: tools\n\n  MCP servers may execute code or access system resources.\n\n'
+			local -a rows=('Use this MCP server' 'Use this and all future MCP servers in this project' 'Continue without using this MCP server')
+			for i in 0 1 2; do
+				if ((i == sel)); then m='❯'; else m=' '; fi
+				t+="  $m ${rows[i]}"$'\n'
+			done
+			t+=$'\n  Enter to confirm · Esc to reject\n'
+		else
+			t="$rule"$'\n  2 new MCP servers found in this project\n  Select any you wish to enable.\n\n  MCP servers may execute code or access system resources.\n\n'
+			for i in 0 1; do
+				if ((i == sel)); then m='❯'; else m=' '; fi
+				if ((ticked[i])); then b='[✔]'; else b='[ ]'; fi
+				t+="  $m $b ${names[i]}"$'\n'
+			done
+			t+=$'       Enable selected\n Space to select · Esc to reject all\n'
+		fi
 		dialog_draw "$t"
 	}
 	dialog_begin claude_tools_now
 	while dialog_key claude_tools_now; do
 		case $key in
 		$'\n' | $'\r')
-			verdict=confirm
-			break
-			;;
-		' ')
+			if [[ ${STUB_CLAUDE_TOOLS:-} == 1 ]]; then
+				verdict="confirm ${choices[sel]}"
+				break
+			fi
+			if ((sel == 2)); then
+				verdict="confirm ${ticked[*]}"
+				break
+			fi
 			ticked[sel]=$((1 - ticked[sel]))
 			claude_tools_now
+			;;
+		' ')
+			if [[ ${STUB_CLAUDE_TOOLS:-} != 1 ]] && ((sel < 2)); then
+				ticked[sel]=$((1 - ticked[sel]))
+				claude_tools_now
+			fi
 			;;
 		$'\e')
 			seq=''
@@ -1896,7 +1929,7 @@ claude_tools() {
 	done
 	dialog_end claude_tools_now
 	printf '\e[1;1H\e[J'
-	printf 'tools: %s %s\n' "$verdict" "${ticked[*]}" >>"$transcript"
+	printf 'tools: %s\n' "$verdict" >>"$transcript"
 }
 
 # terminal_queries asks what an agent's TUI asks its terminal as it starts
@@ -2434,7 +2467,7 @@ fi
 if [[ ${STUB_CLAUDE_TRUST:-} == 1 && -z $trusted ]]; then
 	claude_trust
 fi
-if [[ ${STUB_CLAUDE_TOOLS:-} == 1 && -z $trusted ]]; then
+if [[ -n ${STUB_CLAUDE_TOOLS:-} && -z $trusted ]]; then
 	claude_tools
 fi
 if [[ ${STUB_TRUST_DIALOG:-} == 1 && -z $trusted ]]; then

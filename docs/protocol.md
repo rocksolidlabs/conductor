@@ -2186,8 +2186,9 @@ answered in its terminal by the program's own keys: it is raised with no
 `options`, nothing of Conductor's answers it, and a Brakeman turn that meets
 it is not ended as at a screen no answer passes: its line waits there, as at
 any startup question, until the turn's start bound. Claude Code's built-in
-entry has its question about a folder's tool servers (`New MCP server(s)
-found in`) so marked. Codex's built-in entry has
+entry has its question about a folder's tool servers (`New MCP server found
+in this project` for one server, `<count> new MCP servers found in this
+project` for several; its words are that heading) so marked. Codex's built-in entry has
 "Hooks need review" (round 13), which Codex 0.161 draws when its hooks are
 new or changed: Trust all and continue is `2` then Enter, Continue without
 trusting `3` then Enter; the highlighted Review hooks is what a bare Enter

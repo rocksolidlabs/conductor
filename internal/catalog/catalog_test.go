@@ -1560,10 +1560,11 @@ func TestClaudeCodesFirstRunScreensAreStartupQuestionsWithNoAnswers(t *testing.T
 func TestClaudeCodesToolServersQuestionIsMarkedAnsweredInItsTerminal(t *testing.T) {
 	claude, _ := Default().Get("claude")
 	screens := map[string]string{
-		"one server":       " New MCP server found in .mcp.json: tools\n\n ❯ Use this and all future MCP servers in this project\n   Use this MCP server\n   Continue without using this MCP server",
-		"several servers":  " New MCP servers found in .mcp.json\n\n Select any you wish to enable.\n\n ❯ [ ] tools\n   [ ] search",
-		"its words spaced": " New  MCP\r\n server found\tin .mcp.json: tools",
-		"its words run on": "NewMCPserverfoundin",
+		"one server":       "  New MCP server found in this project: tools\n\n  MCP servers may execute code or access system resources.\n\n    Use this MCP server\n  ❯ Continue without using this MCP server\n\n  Enter to confirm · Esc to reject",
+		"several servers":  "  2 new MCP servers found in this project\n  Select any you wish to enable.\n\n  ❯ [✔] tools\n    [✔] search\n       Enable selected\n Space to select · Esc to reject all",
+		"twelve servers":   "  12 new MCP servers found in this project",
+		"its words spaced": " New  MCP\r\n server found\tin  this\r\nproject: tools",
+		"its words run on": "NewMCPserverfoundinthisproject",
 	}
 	prompt := "Welcome to Claude Code v2.1.319\n────────\n❯ Try \"create a util logging.py that...\"\n────────\n  ? for shortcuts"
 	trust := " Do you trust the files in this folder?\n\n Is this a project you created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit"
@@ -1674,6 +1675,37 @@ func TestThePromptShape(t *testing.T) {
 		a.PromptShape = bad
 		if err := validate(a); err == nil || !strings.Contains(err.Error(), "promptShape") {
 			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
+// The tool servers' question's words are its heading whole, through "this
+// project": "New MCP server found in this project" for one server, "<count>
+// new MCP servers found in this project" for several; the capital "New" of
+// one server's heading is not asked of several's.
+func TestTheToolServersQuestionsWordsAreItsWholeHeading(t *testing.T) {
+	claude, _ := Default().Get("claude")
+	var re *regexp.Regexp
+	for _, q := range claude.Questions {
+		if q.InTerminal {
+			var err error
+			if re, err = CompilePattern(q.Prompt); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for screen, want := range map[string]string{
+		"──────\n  New MCP server found in this project: tools\n\n  Enter to confirm · Esc to reject": "New MCP server found in this project",
+		"──────\n  2 new MCP servers found in this project\n  Select any you wish to enable.":         "2 new MCP servers found in this project",
+		"──────\n  12 new MCP servers found in this project\n Space to select · Esc to reject all":    "12 new MCP servers found in this project",
+	} {
+		if got := re.FindString(screen); got != want {
+			t.Fatalf("the words on %q: %q, want %q", screen, got, want)
+		}
+	}
+	for _, screen := range []string{"new MCP server found in this project", "2 New MCP servers found in .mcp.json"} {
+		if re.MatchString(screen) {
+			t.Fatalf("%q read as the question", screen)
 		}
 	}
 }

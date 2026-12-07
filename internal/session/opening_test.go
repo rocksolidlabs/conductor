@@ -272,7 +272,7 @@ func TestOneKeyOrOneChoiceExempt(t *testing.T) {
 		draw(t, s, p, memberTrustFrame)
 		att := trustShown(t, s)
 		sub, _ := openController(t, s)
-		draw(t, s, p, " New MCP server found in .mcp.json: tools\r\n\r\n ❯ Use this and all future MCP servers in this project\r\n   Use this MCP server\r\n\r\n Enter to confirm · Esc to reject")
+		draw(t, s, p, toolsOneFrame)
 		err := s.AnswerInput(context.Background(), sub, att.ID, []byte(memberTrustAnswers[0].Input))
 		untilIdle(t, s)
 		if err == nil && !s.Written() || s.Exempted() != 0 {

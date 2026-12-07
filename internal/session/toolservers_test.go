@@ -21,8 +21,8 @@ import (
 
 // The question as the session's tests draw it: one server, and several.
 const (
-	toolServersOne     = " New MCP server found in .mcp.json: tools\r\n\r\n ❯ Use this and all future MCP servers in this project\r\n   Use this MCP server\r\n   Continue without using this MCP server\r\n\r\n Enter to confirm · Esc to reject"
-	toolServersSeveral = " New MCP servers found in .mcp.json\r\n\r\n Select any you wish to enable.\r\n\r\n ❯ [ ] tools\r\n   [ ] search\r\n   [ ] files\r\n\r\n Space to select · Enter to confirm · Esc to reject"
+	toolServersOne     = session.ToolsOneFrame
+	toolServersSeveral = session.ToolsSeveralFrame
 )
 
 // toolServersAsked draws screen on ts and waits for the question it asks:
@@ -61,7 +61,7 @@ func TestTheToolServersQuestionIsAskedAndIsNoPrompt(t *testing.T) {
 				told, unmarked := 0, 0
 				opts.OnChange = func(info session.Info) {
 					att := info.Attention
-					if att.State != session.AttentionNeedsInput || att.Source != session.SourceTrust || !strings.HasPrefix(att.Message, "New MCP server") {
+					if att.State != session.AttentionNeedsInput || att.Source != session.SourceTrust || !strings.Contains(att.Message, "MCP server") {
 						return
 					}
 					mu.Lock()
@@ -73,9 +73,9 @@ func TestTheToolServersQuestionIsAskedAndIsNoPrompt(t *testing.T) {
 				}
 				ts = session.NewTestSession(t, opts, 80, 24)
 				att := toolServersAsked(t, ts, screen)
-				want := "New MCP server found in"
+				want := "New MCP server found in this project"
 				if form == "several servers" {
-					want = "New MCP servers found in"
+					want = "2 new MCP servers found in this project"
 				}
 				if att.Message != want || len(att.Options) != 0 || att.Kind != session.KindPrompt {
 					t.Fatalf("the attention %+v", att)
@@ -178,7 +178,7 @@ func TestAHostThatDoesNotKnowTheMarkIgnoresIt(t *testing.T) {
 	}
 	found := false
 	for _, q := range w.Questions {
-		if q.Pattern.MatchString("New MCP server found in .mcp.json") {
+		if q.Pattern.MatchString("New MCP server found in this project: tools") {
 			found = true
 			if q.InTerminal || len(q.Answers) != 0 || q.Anytime {
 				t.Fatalf("the older host's question %+v", q)
