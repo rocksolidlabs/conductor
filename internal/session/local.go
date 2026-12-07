@@ -463,6 +463,11 @@ type Local struct {
 	// again meanwhile (the program draws it again before it moves on), it
 	// is asked answered, with an id no reply is taken for. Guarded by mu.
 	startupAnsweredWords string
+	// startupAnsweredQ is the catalog's question startupAnsweredWords are
+	// of, nil when it was not known: a question asked again is asked
+	// answered only if it is that question (or either is not known).
+	// Guarded by mu.
+	startupAnsweredQ *StartupQuestion
 	// startupAnsweredFed is how many Feeds the screen the questions asked
 	// during the work are read from had seen when a startup question was
 	// last answered: asked again answered (startupAnsweredWords), it is held
@@ -1776,7 +1781,7 @@ func (s *Local) firePattern(line string) {
 func (s *Local) fireTrust(text string) {
 	s.escGone()
 	if q, words, seen, shown := s.startupSeen(text); q != nil {
-		if s.heldGone(words) {
+		if s.heldGone(words, q) {
 			// An Escape typed at it before it was asked took it away.
 			return
 		}
@@ -3007,7 +3012,12 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	// read as one) waits on nothing either: the question the screen shows
 	// takes its place, with an id of its own, and a reply naming the one
 	// left is refused.
-	movedOn := rules&startupLook != 0 && waiting && cur.Source == SourceTrust && state == AttentionNeedsInput && source == SourceTrust && !sameWords(words, cur.words())
+	//
+	// So does one that is another catalog question than the one shown,
+	// whatever its words (otherQuestion): a question of its own, with an id
+	// of its own.
+	otherQuestion := opt.startupQ != nil && cur.State == AttentionNeedsInput && cur.Source == SourceTrust && !sameQuestion(s.startupQLocked(cur), opt.startupQ)
+	movedOn := rules&startupLook != 0 && waiting && cur.Source == SourceTrust && state == AttentionNeedsInput && source == SourceTrust && (!sameWords(words, cur.words()) || otherQuestion)
 	if (rules&unlessWaiting != 0 && waiting && !answeredStartup && !movedOn) || (rules&unlessChoices != 0 && answerable) || keepAsked || turnsOwn || startup || paced || lastTurns || staleLook ||
 		held || onScreen || fresh || working || ended || notSettling || worded {
 		// The report of an approval that names its plan, while the dialog
@@ -3166,13 +3176,13 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	// and held so until the screen shows it gone (escGone).
 	heldAsked, startupStill := false, false
 	if rules&startupLook != 0 && state == AttentionNeedsInput {
-		if s.startupAnsweredWords != "" && sameWords(s.startupAnsweredWords, words) {
+		if s.startupAnsweredWords != "" && sameWords(s.startupAnsweredWords, words) && sameQuestion(s.startupAnsweredQ, opt.startupQ) {
 			stillAnswered, startupStill = true, true
 		} else {
-			s.startupAnsweredWords = ""
+			s.startupAnsweredWords, s.startupAnsweredQ = "", nil
 		}
 		if s.heldAnswer.words != "" {
-			if sameWords(s.heldAnswer.words, words) {
+			if sameWords(s.heldAnswer.words, words) && sameQuestion(s.heldAnswer.q, opt.startupQ) {
 				stillAnswered, heldAsked = true, true
 			} else {
 				s.heldAnswer.words = ""
@@ -3186,7 +3196,7 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	// screen, its whole list (a choice changed past what its label shows is
 	// another question, whose reply is weighed against the list now).
 	if !doneOverDone && cur.State == state && sameWords(cur.words(), words) && cur.Source == source && cur.Kind == kind && sameOptions(cur.Options, options) && cur.list == list &&
-		opt.decision == "" && cur.Decision == "" {
+		opt.decision == "" && cur.Decision == "" && !otherQuestion {
 		if rows != "" && rows != cur.rows {
 			// The same question read at another width (the window
 			// resized, its rows broken elsewhere): it is told by its rows
@@ -4632,7 +4642,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// Only the Escape held may answer it: the startup question
 			// showing (or, not asked yet, the one the screen shows, by its
 			// words) is held answered, nothing else done.
-			s.holdStartupAnswered(startupWords, who.id(), who.displayName())
+			s.holdStartupAnswered(startupWords, tailQ, who.id(), who.displayName())
 			answered = true
 		}
 		if (ownAnswer || startupAnswer || startupOnScreen) && s.trust != nil {
@@ -4655,11 +4665,17 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 				startupWords = shown.words()
 			}
 			if startupWords != "" {
-				s.startupAnsweredWords = startupWords
+				// The catalog's question answered: the one shown that the
+				// keys answer, else the one the screen shows.
+				aq := tailQ
+				if k := s.startupQLocked(shown); k != nil && (startupAnswer || ownAnswer) {
+					aq = k
+				}
+				s.startupAnsweredWords, s.startupAnsweredQ = startupWords, aq
 			}
 			s.mu.Unlock()
 			if question == "" {
-				s.holdStartupAnswered(startupWords, who.id(), who.displayName())
+				s.holdStartupAnswered(startupWords, tailQ, who.id(), who.displayName())
 			}
 			answered = true
 			s.trust.Reset()
@@ -4936,7 +4952,7 @@ func (s *Local) claimLocked(id, decision string) (uint64, error) {
 	case SourceQuestion:
 		s.noteDialogAnswered(att.words(), att.form)
 	case SourceTrust:
-		s.startupAnsweredWords = att.words()
+		s.startupAnsweredWords, s.startupAnsweredQ = att.words(), s.startupQLocked(att)
 	}
 	return c.token, nil
 }
@@ -6411,7 +6427,11 @@ func (s *Local) holdAskedAgain(id, words string, heldAsked, startupStill bool) {
 // read from had seen as it was written (fed).
 type heldStartup struct {
 	id, words, by, name string
-	fed                 uint64
+	// q is the catalog's question held by its words (not asked yet), nil
+	// when not known: asked, it is asked answered only if it is that
+	// question (or either is not known).
+	q   *StartupQuestion
+	fed uint64
 	// cols and rows are that screen's size then, drawnCols and drawnRows
 	// the size what it showed was laid out for (Screen.DrawnAt): on a
 	// smaller one, or laid out for a smaller one, the question may not
@@ -6427,7 +6447,7 @@ type heldStartup struct {
 // with). Consumed (a reply to it refused), not cleared, until the screen
 // shows it gone (escGone: withdrawn) or the next startup question takes
 // its place.
-func (s *Local) holdStartupAnswered(words, by, name string) {
+func (s *Local) holdStartupAnswered(words string, q *StartupQuestion, by, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// A key that answers, by the question's id or by its words before it
@@ -6456,8 +6476,8 @@ func (s *Local) holdStartupAnswered(words, by, name string) {
 		return
 	}
 	if words != "" {
-		held.words = words
-		if prev := s.heldAnswer; sameWords(prev.words, held.words) {
+		held.words, held.q = words, q
+		if prev := s.heldAnswer; sameWords(prev.words, held.words) && sameQuestion(prev.q, q) {
 			held.by, held.name = prev.by, prev.name
 			held.cols, held.rows = max(held.cols, prev.cols), max(held.rows, prev.rows)
 			held.drawnCols, held.drawnRows = max(held.drawnCols, prev.drawnCols), max(held.drawnRows, prev.drawnRows)
@@ -6495,7 +6515,7 @@ func (s *Local) escapeAnsweredLocked(f *formSeen, by, name string) {
 		s.trust.Reset()
 	}
 	if att.ID == f.id {
-		s.startupAnsweredWords = att.words()
+		s.startupAnsweredWords, s.startupAnsweredQ = att.words(), s.startupQLocked(att)
 	}
 }
 
@@ -6556,7 +6576,7 @@ func (s *Local) escGone() {
 		s.feedMu.Unlock()
 		return
 	}
-	s.startupGone(att.words())
+	s.startupGone(att.words(), q)
 	s.mu.Unlock()
 	s.trust.Reset()
 	s.feedMu.Unlock()
@@ -6579,6 +6599,12 @@ func (s *Local) startupScreenGone(held heldStartup, q *StartupQuestion) bool {
 	text, _, cols, rows := s.asked.Whole()
 	uncut, drawnCols, drawnRows := s.asked.DrawnAt()
 	return uncut && cols >= held.cols && rows >= held.rows && drawnCols >= held.drawnCols && drawnRows >= held.drawnRows && !q.formOn(plainSpaces(text))
+}
+
+// sameQuestion reports whether a and b may be one catalog question: the
+// same, or either not known (nil).
+func sameQuestion(a, b *StartupQuestion) bool {
+	return a == nil || b == nil || a == b
 }
 
 // startupQLocked is the catalog's startup question att, the attention
@@ -6626,7 +6652,7 @@ func (s *Local) screenShowsNoStartup(held heldStartup) bool {
 // program took the Escape and moved on, and it is not asked; the startup
 // output is put behind (startupGone). Made as escGone's is, with no output
 // fed meanwhile.
-func (s *Local) heldGone(words string) bool {
+func (s *Local) heldGone(words string, q *StartupQuestion) bool {
 	if s.asked == nil {
 		return false
 	}
@@ -6636,7 +6662,7 @@ func (s *Local) heldGone(words string) bool {
 	s.mu.Lock()
 	held := s.heldAnswer
 	s.mu.Unlock()
-	if held.words == "" || !sameWords(held.words, words) || fed <= held.fed || !s.screenShowsNoStartup(held) {
+	if held.words == "" || !sameWords(held.words, words) || !sameQuestion(held.q, q) || fed <= held.fed || !s.screenShowsNoStartup(held) {
 		return false
 	}
 	s.mu.Lock()
@@ -6644,7 +6670,7 @@ func (s *Local) heldGone(words string) bool {
 		s.mu.Unlock()
 		return false
 	}
-	s.startupGone(held.words)
+	s.startupGone(held.words, held.q)
 	s.mu.Unlock()
 	s.trust.Reset()
 	return true
@@ -6656,10 +6682,10 @@ func (s *Local) heldGone(words string) bool {
 // and the question asked again before another takes its place is asked
 // answered (as a key that surely answers one does in input). The caller
 // holds s.mu, and resets the watcher's text once it has let go.
-func (s *Local) startupGone(words string) {
+func (s *Local) startupGone(words string, q *StartupQuestion) {
 	s.heldAnswer = heldStartup{}
 	s.startupAnswered, s.startupAnsweredAt = true, s.trust.Fed()
-	s.startupAnsweredWords = words
+	s.startupAnsweredWords, s.startupAnsweredQ = words, q
 	if s.asked != nil {
 		s.startupAnsweredFed = s.asked.Fed()
 	}

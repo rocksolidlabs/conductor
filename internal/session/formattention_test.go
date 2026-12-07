@@ -1,10 +1,13 @@
 package session
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
 )
 
 // The attention of a startup question with forms follows its form, in
@@ -92,4 +95,56 @@ func TestTheQuestionAskedIsKeptWithItsAttention(t *testing.T) {
 			t.Fatalf("written %v, exempted %d", s.Written(), s.Exempted())
 		}
 	})
+}
+
+// Two catalog questions with different patterns, the same words and the
+// same foot line: B drawn in place of A, A unanswered, is a question of its
+// own, asked with an id of its own and kept as B; B's Space and Down are
+// exempt by its observation, its Enter consumes B, and the fresh move is
+// admitted at the prompt.
+func TestAnotherCatalogQuestionWithTheSameWordsIsANewInstance(t *testing.T) {
+	foot := regexp.MustCompile(`(?m)^[ \t]*Space to select[ \t]*\S[ \t]*Esc to reject all[ \t]*$`)
+	words := regexp.MustCompile(`(servers\s*found)`)
+	a := StartupQuestion{Pattern: regexp.MustCompile(`Alpha\s*servers\s*found`), Words: words, InTerminal: true, ActiveForms: []ActiveForm{{Foot: foot, Space: true, Escape: true}}}
+	b := StartupQuestion{Pattern: regexp.MustCompile(`Beta\s*servers\s*found`), Words: words, InTerminal: true, ActiveForms: []ActiveForm{{Foot: foot, Space: true, Escape: true}}}
+	form := func(name string) string {
+		return rule80 + "\r\n  " + name + " servers found\r\n\r\n  ❯ [✔] tools\r\n    [✔] search\r\n       Enable selected\r\n Space to select · Esc to reject all"
+	}
+	p := newFakeProc()
+	info := Info{ID: "opening", Kind: KindServer, Cwd: realDir(t, t.TempDir()), Cols: 80, Rows: 24,
+		AgentSession: &AgentSession{ID: "11111111-2222-4333-8444-555555555555", Source: AgentSessionSet}}
+	s := NewLocal(info, p, quiet(Options{ScrollbackBytes: 4096, PromptShape: builtInShape(t, "claude"), Opens: true, Questions: []StartupQuestion{a, b}}))
+	t.Cleanup(func() {
+		_ = s.Stop(context.Background())
+		p.exit()
+	})
+	sub, _ := openController(t, s)
+	draw(t, s, p, form("Alpha"))
+	first := askedWith(t, s, "servers found")
+	draw(t, s, p, form("Beta"))
+	moveWaitFor(t, "B asked as an instance of its own", func() bool {
+		a := s.Info().Attention
+		return startupAsked(s) && a.ID != "" && a.ID != first.ID
+	})
+	second := s.Info().Attention
+	s.mu.Lock()
+	kept := s.startupQLocked(second)
+	s.mu.Unlock()
+	if kept == nil || kept.Pattern != b.Pattern {
+		t.Fatalf("the question kept: %+v", kept)
+	}
+	writeKeys(t, s, sub, " ", "\x1b[B", "\r")
+	s.mu.Lock()
+	consumed := s.consumed == second.ID
+	s.mu.Unlock()
+	if s.Written() || s.Exempted() != 3 || !consumed {
+		t.Fatalf("written %v, exempted %d, B consumed %v", s.Written(), s.Exempted(), consumed)
+	}
+	draw(t, s, p, claudePromptRow(""))
+	moveWaitFor(t, "the question withdrawn", func() bool { return !startupAsked(s) })
+	f, ts := sessiontest.NewFakeProtocol(), &terminals{}
+	ts.cleanup(t)
+	if err := s.OpenFresh(s.ReadPrompt(), freshStarts(f, ts, nil)); err != nil {
+		t.Fatalf("the fresh move: %v", err)
+	}
 }
