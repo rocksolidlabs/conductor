@@ -1800,7 +1800,7 @@ func (s *Local) fireTrust(text string) {
 			if hook := s.afterAsked.Load(); hook != nil {
 				(*hook)()
 			}
-			s.holdAnswerless(words, seen)
+			s.holdAnswerless(words, q, seen)
 		}
 		// One held answered that the screen no longer shows (the program
 		// took the Escape) is cleared.
@@ -6469,7 +6469,7 @@ func (s *Local) holdStartupAnswered(words string, q *StartupQuestion, by, name s
 	// and is asked answered already (setAttentionLooked).
 	if att.State == AttentionNeedsInput && att.Source == SourceTrust && att.ID != "" && (words == "" || sameWords(att.words(), words)) && sameQuestion(s.startupQLocked(att), q) {
 		s.consumeLocked(att.ID)
-		held.id = att.ID
+		held.id, held.q = att.ID, s.startupQLocked(att)
 		if prev := s.heldAnswer; prev.id == att.ID {
 			// Held already: by who held it first, the screen at least as
 			// large as either asked for (a key typed at a smaller size
@@ -6507,7 +6507,7 @@ func (s *Local) escapeAnsweredLocked(f *formSeen, by, name string) {
 	s.startupKeyAnswered = true
 	att := s.info.Attention
 	s.consumeLocked(f.id)
-	held := heldStartup{id: f.id, by: by, name: name}
+	held := heldStartup{id: f.id, q: s.startupQLocked(s.info.Attention), by: by, name: name}
 	if s.asked != nil {
 		held.fed = s.asked.Fed()
 		held.cols, held.rows = s.asked.Size()
@@ -6537,17 +6537,27 @@ func (s *Local) escapeAnsweredLocked(f *formSeen, by, name string) {
 // the screen cleared while the question was being asked, counts as after
 // it. Nothing is consumed: the question reads as waiting, not as
 // answered in the terminal.
-func (s *Local) holdAnswerless(words string, seen heldStartup) {
+func (s *Local) holdAnswerless(words string, q *StartupQuestion, seen heldStartup) {
 	if s.asked == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	att := s.info.Attention
-	if att.State != AttentionNeedsInput || att.Source != SourceTrust || att.ID == "" || len(att.Options) != 0 || !sameWords(att.words(), words) || s.heldAnswer.id == att.ID {
+	if att.State != AttentionNeedsInput || att.Source != SourceTrust || att.ID == "" || len(att.Options) != 0 || !sameWords(att.words(), words) || s.heldAnswer.id == att.ID ||
+		!sameQuestion(s.startupQLocked(att), q) {
+		// Only for the catalog question it runs for, shown as it asked it.
 		return
 	}
-	seen.id = att.ID
+	if h := s.heldAnswer; h.id == "" && h.words != "" && h.q != nil && h.q != q {
+		// Never over an answer held, not yet asked, for another catalog
+		// question (a key that reached it while this ask was under way):
+		// its own ask finds it and is asked answered already. A hold of an
+		// instance asked before (by its id) is no longer pending and gives
+		// way, as before.
+		return
+	}
+	seen.id, seen.q = att.ID, q
 	s.heldAnswer = seen
 }
 

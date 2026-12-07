@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -241,4 +242,48 @@ func TestAnEnterReachesTheCatalogQuestionDrawn(t *testing.T) {
 			t.Fatal("Down after the answer was taken as an answer")
 		}
 	})
+}
+
+// An answer held for one catalog question is never overwritten by another
+// question's ask still under way: A asked and its ask paused before it
+// holds itself (afterAsked); B, another catalog question with the same
+// words, drawn and an Enter held against it; A's ask resumes; B, asked and
+// drawn again, is consumed as answered already, the barrier still set, and
+// a Down after it is a write.
+func TestAnAnswerHeldForAQuestionOutlivesAnotherQuestionsAsk(t *testing.T) {
+	for _, opens := range []bool{true, false} {
+		t.Run(map[bool]string{true: "a session that opens in Chat", false: "a session in its terminal"}[opens], func(t *testing.T) {
+			s, p, _, b, form := twoQuestionsSession(t, opens)
+			sub, _ := openController(t, s)
+			reached, gate := make(chan struct{}), make(chan struct{})
+			var once, release sync.Once
+			hook := func() { once.Do(func() { close(reached); <-gate }) }
+			s.afterAsked.Store(&hook)
+			t.Cleanup(func() { release.Do(func() { close(gate) }) })
+			draw(t, s, p, form("Alpha"))
+			<-reached
+			first := s.Info().Attention
+			// A asked, its ask paused before it holds itself: B drawn, Enter.
+			draw(t, s, p, form("Beta"))
+			writeKeys(t, s, sub, "\r")
+			release.Do(func() { close(gate) })
+			moveWaitFor(t, "B asked", func() bool {
+				a := s.Info().Attention
+				return startupAsked(s) && a.ID != first.ID
+			})
+			draw(t, s, p, form("Beta"))
+			quietWatchers(t, s)
+			att := s.Info().Attention
+			s.mu.Lock()
+			consumed, barrier, kept := s.consumed == att.ID, s.startupKeyAnswered, s.startupQLocked(att)
+			s.mu.Unlock()
+			if !consumed || !barrier || kept == nil || kept.Pattern != b.Pattern {
+				t.Fatalf("B: consumed %v, barrier %v, kept %v", consumed, barrier, kept)
+			}
+			writeKeys(t, s, sub, "\x1b[B")
+			if !s.Written() {
+				t.Fatal("Down after the answer was taken as an answer")
+			}
+		})
+	}
 }
