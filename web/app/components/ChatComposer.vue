@@ -7,6 +7,7 @@ import { OwnLines, RowDrafts } from '~/utils/rowDrafts'
 import { afterPick, expandsLine, freeHeld, listsOpen, markInput } from '~/utils/boxLine'
 import { boxKey, commandAt, commandRows, fileRows, mentionAt, offeredCommands, outsideMention, pickCommand, pickMention, type CommandWord, type Mention, type MenuRow } from '~/utils/chatBoxMenu'
 import type { AgentCommand } from '~/utils/protocol'
+import { onWidthChange } from '~/utils/widthChange'
 
 /**
  * Where a message is written (design 2a, 2c, 2e): Enter sends, Shift+Enter is
@@ -166,7 +167,19 @@ watch(
 const scopeMenu = computed(() => [(props.scopeItems ?? []).map((s) => ({ label: s.label, member: s.to, detail: s.detail, disabled: s.disabled, onSelect: () => (scope.value = s.to) }))])
 
 const form = useTemplateRef<HTMLFormElement>('form')
-const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
+const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement; autoResize?: () => void }>('input')
+/**
+ * The agent's field takes its height again for the text it holds whenever its width changes (onWidthChange): on a phone its buttons
+ * go under it while Stop turn shows and beside it otherwise, so a line that fit one row can need two with nothing typed; a window
+ * resized or a side panel opened does the same. Only the rows change: the focus and the selection stay where they are.
+ */
+watch(
+  () => (props.agent ? input.value?.textareaRef : undefined),
+  (el, _was, onCleanup) => {
+    if (el) onCleanup(onWidthChange(el, () => input.value?.autoResize?.()))
+  },
+  { flush: 'post' },
+)
 function focus() {
   input.value?.textareaRef?.focus()
 }

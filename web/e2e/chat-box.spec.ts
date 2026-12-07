@@ -8,7 +8,7 @@ import type { OwnServer } from './own-server'
 // one agent is there again after opening another and coming back, and gone after a reload; the field is one row until its text needs a
 // second, the conversation ends 12 px under its last reply, and a phone's Send sits beside the field while nothing runs; `Stop turn`,
 // with its word, sits left of Send while a turn is held at the stub's gate (both under the field on a phone), and goes at the turn's
-// end. Each session is found by its id.
+// end, a phone's draft then taking the rows it needs with the caret kept. Each session is found by its id.
 test.describe.configure({ mode: 'serial' })
 
 let own: OwnServer
@@ -166,6 +166,53 @@ test('Stop turn, with its word, sits left of Send while a turn is held, at each 
     release(own, conv)
     await expect(turnWith(page, 'stub chat: hold the box')).toHaveAttribute('data-turn-outcome', 'done', { timeout: LONG_MS })
     await expect(stop).toHaveCount(0)
+  } finally {
+    await page.context().close()
+  }
+})
+
+/** A draft for the phone's box: one row while Stop turn puts the buttons under the field, two once Send stands beside it. */
+const DRAFT = 'check the build log, then run all the tests'
+
+test("on a phone a draft typed while a turn runs takes the rows it needs when the turn ends and Send moves beside the field, the caret where it was", async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 390, height: 844, touch: true })
+  try {
+    const { conv } = await aChat(page, 'e2e box width')
+    const chat = page.locator('[data-chat-view]')
+    const field = chat.locator('[data-chat-box] textarea')
+    await say(page, 'hold the box')
+    budget(2 * LONG_MS + 6 * STEP_MS)
+    await expect.poll(() => readStub(own, conv, 'held'), { timeout: LONG_MS }).toContain('held')
+    await expect(chat.locator('[data-chat-stop]')).toBeVisible({ timeout: LONG_MS })
+    await atRest(chat.locator('[data-chat-box]'))
+    // The draft's own width, in the field's font, lies well inside the gap between the field's two widths.
+    const running = (await field.boundingBox())!.width
+    await field.fill(DRAFT)
+    await expect(field).toHaveValue(DRAFT)
+    const textWidth = await field.evaluate((el, t) => {
+      const ctx = document.createElement('canvas').getContext('2d')!
+      ctx.font = getComputedStyle(el).font
+      return ctx.measureText(t).width
+    }, DRAFT)
+    expect(textWidth, `the draft (${textWidth}) fits the running field (${running})`).toBeLessThan(running - 30)
+    // One row while the turn runs; the caret set inside the draft.
+    await expect.poll(async () => (await field.boundingBox())!.height, { timeout: STEP_MS }).toBeLessThan(34)
+    await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(12, 12))
+    await expect(field).toBeFocused()
+    // The turn ends: Stop turn goes and Send moves beside the field, which is now narrower than the draft.
+    release(own, conv)
+    await expect(turnWith(page, 'stub chat: hold the box')).toHaveAttribute('data-turn-outcome', 'done', { timeout: LONG_MS })
+    await expect(chat.locator('[data-chat-stop]')).toHaveCount(0)
+    await atRest(chat.locator('[data-chat-box]'))
+    const rest = (await field.boundingBox())!.width
+    expect(textWidth, `the draft (${textWidth}) wider than the field at rest (${rest})`).toBeGreaterThan(rest + 20)
+    // Nothing typed since: the field is two rows high, its whole text shown, and the caret and the focus where they were.
+    await expect.poll(async () => (await field.boundingBox())!.height, { timeout: STEP_MS }).toBeGreaterThan(34)
+    const after = await field.evaluate((el: HTMLTextAreaElement) => ({ hidden: el.scrollHeight - el.clientHeight, start: el.selectionStart, end: el.selectionEnd, value: el.value }))
+    expect(after.hidden, 'no line hidden inside the field').toBeLessThanOrEqual(1)
+    expect(after.value).toBe(DRAFT)
+    expect([after.start, after.end]).toEqual([12, 12])
+    await expect(field).toBeFocused()
   } finally {
     await page.context().close()
   }
