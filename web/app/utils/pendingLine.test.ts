@@ -1,0 +1,157 @@
+import { describe, expect, it } from 'vitest'
+import { messageRefusal, PendingLines, pendingStep, returnLine, sendOutcome, type PendingView } from './pendingLine'
+import { ReplyError } from './reply'
+import { OwnLines, RowDrafts } from './rowDrafts'
+
+// A session's first line (the opening in Chat): its four states, and what moves it from one to the next.
+
+describe('PendingLines: one line a session, four states', () => {
+  it('keeps one line never dispatched; a second is not taken', () => {
+    const p = new PendingLines()
+    expect(p.put('s', 'add a health route', true)).toBe(true)
+    expect(p.holds('s')).toBe(true)
+    expect(p.put('s', 'and another', true)).toBe(false)
+    expect(p.get('s')).toMatchObject({ text: 'add a health route', own: true, state: 'pending' })
+    // Blank text is no line; another session has a line of its own.
+    expect(p.put('t', '   ', true)).toBe(false)
+    expect(p.put('t', 'other', false)).toBe(true)
+  })
+  it('is dispatched once: a second dispatch returns nothing, so no line is sent twice', () => {
+    const p = new PendingLines()
+    p.put('s', 'x', true)
+    expect(p.dispatch('s', 4)).toMatchObject({ text: 'x', state: 'dispatched', after: 4 })
+    expect(p.dispatch('s', 4)).toBeNull()
+    expect(p.holds('s')).toBe(false)
+    // A dispatched line is not taken back to the box.
+    expect(p.takeBack('s')).toBeNull()
+  })
+  it('acknowledged: retired', () => {
+    const p = new PendingLines()
+    p.put('s', 'x', true)
+    p.dispatch('s', 0)
+    expect(p.settle('s', 'sent')).toBeNull()
+    expect(p.get('s')).toBeUndefined()
+  })
+  it('no word in time: uncertain, kept drawn, never dispatched again, retired by its entry', () => {
+    const p = new PendingLines()
+    p.put('s', 'x', true)
+    p.dispatch('s', 0)
+    expect(p.settle('s', 'uncertain')).toBeNull()
+    expect(p.get('s')?.state).toBe('uncertain')
+    expect(p.dispatch('s', 0)).toBeNull()
+    expect(p.holds('s')).toBe(false)
+    p.retire('s')
+    expect(p.get('s')).toBeUndefined()
+  })
+  it('definitely refused: leaves with the server\'s words, returned to go back to the box', () => {
+    const p = new PendingLines()
+    p.put('s', 'x', true)
+    p.dispatch('s', 0)
+    expect(p.settle('s', 'refused', 'the agent asks a question')).toMatchObject({ text: 'x', own: true })
+    expect(p.get('s')).toBeUndefined()
+    expect(p.said('s')).toBe('the agent asks a question')
+    p.unsay('s')
+    expect(p.said('s')).toBe('')
+  })
+  it('a line never dispatched is neither settled nor retired: only taken back', () => {
+    const p = new PendingLines()
+    p.put('s', 'x', false)
+    expect(p.settle('s', 'refused', 'no')).toBeNull()
+    p.retire('s')
+    expect(p.holds('s')).toBe(true)
+    expect(p.takeBack('s')).toMatchObject({ text: 'x', own: false })
+    expect(p.get('s')).toBeUndefined()
+  })
+  it('drops what sessions the list once named and no longer names; a session not yet listed keeps its line', () => {
+    const p = new PendingLines()
+    p.put('new', 'x', true)
+    p.put('old', 'y', true)
+    p.open('old')
+    p.keep(['old'])
+    expect(p.get('new')).toBeDefined()
+    p.keep(['new'])
+    expect(p.get('old')).toBeUndefined()
+    expect(p.opening('old')).toBe(false)
+    expect(p.get('new')).toBeDefined()
+  })
+  it('a launch with no task asks for its box to take the cursor once', () => {
+    const p = new PendingLines()
+    expect(p.takeCursor('s')).toBe(false)
+    p.wantCursor('s')
+    expect(p.takeCursor('s')).toBe(true)
+    expect(p.takeCursor('s')).toBe(false)
+  })
+  it('knows which sessions open in Chat here until the opening is over, a line or none', () => {
+    const p = new PendingLines()
+    expect(p.opening('s')).toBe(false)
+    p.open('s')
+    expect(p.opening('s')).toBe(true)
+    expect(p.get('s')).toBeUndefined()
+    p.close('s')
+    expect(p.opening('s')).toBe(false)
+  })
+})
+
+describe('sendOutcome: what a refusal of the send says of the line', () => {
+  it('no word, unconfirmed or the connection closed under it: uncertain; any refusal the owner or the page made: refused', () => {
+    for (const c of ['no_word', 'unconfirmed', 'closed']) expect(sendOutcome(new ReplyError(c, 'x'))).toBe('uncertain')
+    for (const c of ['not_sent', 'moving', 'too_many_requests', 'read_only', 'not_connected', 'too_long']) expect(sendOutcome(new ReplyError(c, 'x'))).toBe('refused')
+    expect(sendOutcome(new Error('x'))).toBe('refused')
+  })
+  it('a refusal comes back in the owner\'s words, else the chat\'s for its code', () => {
+    expect(messageRefusal(new ReplyError('not_sent', 'the agent asks a question on its screen'))).toBe('the agent asks a question on its screen')
+    expect(messageRefusal(new ReplyError('moving', 'x'))).toBe('The session is moving; try again in a moment.')
+    expect(messageRefusal(new Error('x'))).toBe('The message was not sent.')
+  })
+})
+
+describe('returnLine: a returned line goes back to its box', () => {
+  it('into an empty box at once, the person\'s own still', () => {
+    const drafts = new RowDrafts()
+    const own = new OwnLines()
+    returnLine(drafts, own, 's', { text: 'mine', own: true })
+    expect(drafts.text('s')).toBe('mine')
+    expect(own.is('s', 'mine')).toBe(true)
+    // The page's line stays the page's.
+    returnLine(drafts, own, 't', { text: 'pasted by code', own: false })
+    expect(drafts.text('t')).toBe('pasted by code')
+    expect(own.is('t', 'pasted by code')).toBe(false)
+  })
+  it('never over another draft: it waits until the box is emptied, and comes back still the person\'s own', () => {
+    const drafts = new RowDrafts()
+    const own = new OwnLines()
+    drafts.edit('s', 'a newer line', undefined)
+    returnLine(drafts, own, 's', { text: 'the first line', own: true })
+    expect(drafts.text('s')).toBe('a newer line')
+    expect(drafts.waiting('s')).toBe(1)
+    expect(drafts.edit('s', '', undefined)).toEqual({ text: 'the first line', own: true })
+    expect(drafts.text('s')).toBe('the first line')
+  })
+})
+
+describe('pendingStep: what to do with a line never dispatched, now', () => {
+  const v = (f: Partial<PendingView>): PendingView => ({ welcomed: true, way: 'terminal', moving: false, opens: true, mayExpand: false, ...f })
+  const line = { state: 'pending' as const, own: true }
+  it('waits while the session opens, its terminal shown or not, and while any move runs', () => {
+    expect(pendingStep(line, v({}))).toBe('wait')
+    expect(pendingStep(line, v({ moving: true }))).toBe('wait')
+    expect(pendingStep(line, v({ way: 'protocol', moving: true, opens: false, mayExpand: true }))).toBe('wait')
+    // Nothing is judged before a welcome.
+    expect(pendingStep(line, v({ welcomed: false, opens: false }))).toBe('wait')
+  })
+  it('sends once the move completed, where the connection may send its own line for the agent to expand and the line is the person\'s own', () => {
+    expect(pendingStep(line, v({ way: 'protocol', opens: false, mayExpand: true }))).toBe('send')
+  })
+  it('goes back to the box where it may not (a control link\'s viewer), or the line is not the person\'s own', () => {
+    expect(pendingStep(line, v({ way: 'protocol', opens: false, mayExpand: false }))).toBe('back')
+    expect(pendingStep({ state: 'pending', own: false }, v({ way: 'protocol', opens: false, mayExpand: true }))).toBe('back')
+  })
+  it('goes back to the draft when the opening ended in its terminal: never typed there', () => {
+    expect(pendingStep(line, v({ opens: false }))).toBe('back')
+    expect(pendingStep(line, v({ opens: false, mayExpand: true }))).toBe('back')
+  })
+  it('does nothing with a line on its way, uncertain, or none', () => {
+    for (const state of ['dispatched', 'uncertain'] as const) expect(pendingStep({ state, own: true }, v({ way: 'protocol', opens: false, mayExpand: true }))).toBe('wait')
+    expect(pendingStep(undefined, v({ way: 'protocol', opens: false, mayExpand: true }))).toBe('wait')
+  })
+})

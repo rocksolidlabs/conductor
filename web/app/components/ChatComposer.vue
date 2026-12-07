@@ -3,7 +3,7 @@ import type { ScopeItem } from '~/utils/chat'
 import { chatBytes, chatCounter, chatTooLong, cleanChatText } from '~/utils/chat'
 import { MAX_SUBMIT, OPERATOR_ONLY_LINE } from '~/utils/protocol'
 import { giveFocusBack, type ReplyTaken } from '~/utils/reply'
-import { OwnLines, RowDrafts } from '~/utils/rowDrafts'
+import { BOX_LINES, OwnLines, RowDrafts } from '~/utils/rowDrafts'
 import { afterPick, expandsLine, freeHeld, listsOpen, markInput } from '~/utils/boxLine'
 import { boxKey, commandAt, commandRows, fileRows, mentionAt, offeredCommands, outsideMention, pickCommand, pickMention, type CommandWord, type Mention, type MenuRow } from '~/utils/chatBoxMenu'
 import type { AgentCommand } from '~/utils/protocol'
@@ -44,8 +44,11 @@ const props = withDefaults(
      *
      * `noMessage` is the server's word that this connection's lines cannot reach the chat: no field and no Send, OPERATOR_ONLY_LINE in
      * their place; Stop turn and the owner's words stay. A line kept for this session stays kept, for a box drawn again.
+     *
+     * `holdsOne` says the session's first line waits to be sent (the opening in Chat: utils/pendingLine.ts): Send takes no second line,
+     * and what is written stays in the box.
      */
-    agent?: { verbatim?: boolean; running: boolean; canStop: boolean; said?: string; name?: string; draftKey?: string; asked?: { id?: string; choices: boolean; reply: boolean } | null; expand?: boolean; folder?: string; noMessage?: boolean }
+    agent?: { verbatim?: boolean; running: boolean; canStop: boolean; said?: string; name?: string; draftKey?: string; asked?: { id?: string; choices: boolean; reply: boolean } | null; expand?: boolean; folder?: string; noMessage?: boolean; holdsOne?: boolean }
     /**
      * The agent's box's files for `@` (UX3 R6): the words typed after it ('' for the files the agent touched) to the paths from the
      * folder, and whether more match than came; rejected when the read was refused. None where this connection may not read files:
@@ -73,11 +76,15 @@ const props = withDefaults(
 /** `to` is '' for the chat alone, `agent` for this session's agent, else a run member's name. */
 const emit = defineEmits<{ send: [text: string, to: string, how?: { own: boolean; back: (text: string) => void }]; stop: []; answer: [text: string, question: string | undefined, taken: ReplyTaken] }>()
 
-/** The agent's box keeps its line by session in the app's store; the people's chat keeps its own. */
-const lines: RowDrafts = props.agent?.draftKey ? useBoxDrafts() : (reactive(new RowDrafts()) as RowDrafts)
+/**
+ * The agent's box keeps its line by session in the app's store; without one, in its terminal view's own (BOX_LINES, a link's page);
+ * the people's chat keeps its own.
+ */
+const viewLines = props.agent && !props.agent.draftKey ? inject(BOX_LINES, null) : null
+const lines: RowDrafts = props.agent?.draftKey ? useBoxDrafts() : (viewLines?.drafts ?? (reactive(new RowDrafts()) as RowDrafts))
 const lineKey = computed(() => props.agent?.draftKey ?? '')
 /** Whose the line in the box is: the person's own typing or pasting (utils/boxLine.ts), or their own pick; else the page's. */
-const own: OwnLines = props.agent?.draftKey ? useOwnLines() : (reactive(new OwnLines()) as OwnLines)
+const own: OwnLines = props.agent?.draftKey ? useOwnLines() : (viewLines?.own ?? (reactive(new OwnLines()) as OwnLines))
 function onInput(e: Event) {
   markInput(own, lineKey.value, e as InputEvent, (e.target as HTMLTextAreaElement | null)?.value ?? '')
   noteCaret()
@@ -99,7 +106,9 @@ const draft = computed({
     // its own and goes nowhere until the person empties the box (UX3 R5: what was typed as an answer never becomes a message).
     const d = lines.get(lineKey.value)
     const now = asking()
-    lines.edit(lineKey.value, v, d?.kept && now === undefined ? d.question : now)
+    const back = lines.edit(lineKey.value, v, d?.kept && now === undefined ? d.question : now)
+    // A line that comes back into the emptied box is the person's own again when they wrote it.
+    if (back?.own) own.typed(lineKey.value, back.text)
   },
 })
 /** Why the line in the box goes nowhere, or goes otherwise than it was begun, said under it until the next edit. */
@@ -181,6 +190,8 @@ function send(to: string) {
   // A box whose lines cannot reach the chat is not drawn: nothing goes from it.
   if (props.disabled || props.agent?.noMessage || empty.value || tooLong.value) return
   if (answering.value) return answer()
+  // The session's first line waits to be sent: this one is not taken, and stays in the box.
+  if (props.agent?.holdsOne) return
   const key = lineKey.value
   const mine = expandsLine(true, own, key, draft.value)
   // A line the owner refused (`not_sent`) comes back into its own session's box, as a message bound to no question: at once if that
@@ -433,7 +444,7 @@ function keepTyping(e: Event) {
       <UTooltip v-if="agent.running && agent.canStop" :text="`Stops what ${who} is doing now. The conversation stays.`">
         <UButton label="Stop turn" icon="i-lucide-square" color="neutral" variant="outline" class="flex-none" data-chat-stop @click="emit('stop')" />
       </UTooltip>
-      <UButton v-if="!agent.noMessage" type="submit" :label="answering ? 'Answer' : 'Send'" icon="i-lucide-send" class="flex-none" :disabled="disabled || empty || tooLong" :data-chat-answering="answering || undefined" data-chat-send />
+      <UButton v-if="!agent.noMessage" type="submit" :label="answering ? 'Answer' : 'Send'" icon="i-lucide-send" class="flex-none" :disabled="disabled || empty || tooLong || (!answering && !!agent.holdsOne)" :data-chat-answering="answering || undefined" data-chat-send />
     </div>
     <!-- The keys, each a chip: @ and / where the box offers files and commands, Enter and Shift Enter where a keyboard has them. -->
     <div v-if="keysShown" class="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-muted" data-chat-keys>

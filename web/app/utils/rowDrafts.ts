@@ -8,6 +8,12 @@ export interface RowDraft {
   kept?: boolean
 }
 
+/** A line waiting for its box to be emptied (RowDrafts.putBack), and whether the person wrote it. */
+export interface BackLine {
+  text: string
+  own: boolean
+}
+
 /**
  * The sidebar rows' reply lines, by session (#654): kept by the sidebar rather than by the field that draws one, so that a line and
  * the question it was typed for outlive the field going (its prompt cleared as answered, the row moving between the sidebar's
@@ -33,21 +39,24 @@ export class RowDrafts {
    * The person's edit of the session's line, `current` the question the row shows: bound as bindDraft binds (to the question shown
    * as the line is begun, or at the first change of a line that came back refused); an emptied field drops the line.
    */
-  edit(id: string, after: string, current: string | undefined): void {
+  edit(id: string, after: string, current: string | undefined): BackLine | undefined {
     const d = this.drafts.get(id)
     if (after === '') {
       this.drafts.delete(id)
-      // A message the owner refused while the person wrote another comes back once the box is empty (putBack).
+      // A message the owner refused while the person wrote another comes back once the box is empty (putBack): returned, with whether
+      // the person wrote it, for the box's record of whose its line is.
       const back = this.back.get(id)
       if (back?.length) {
         const [first, ...rest] = back
         if (rest.length) this.back.set(id, rest)
         else this.back.delete(id)
-        this.drafts.set(id, { text: first! })
+        this.drafts.set(id, { text: first!.text })
+        return first
       }
-      return
+      return undefined
     }
     this.drafts.set(id, { text: after, question: bindDraft(d?.text ?? '', after, d?.question, current, d?.kept) })
+    return undefined
   }
 
   /**
@@ -75,17 +84,22 @@ export class RowDrafts {
   }
 
   /** Messages the owner refused (`not_sent`) while the person had begun another line in that box, by session, in order. */
-  private readonly back = new Map<string, string[]>()
+  private readonly back = new Map<string, BackLine[]>()
 
   /**
-   * A message the owner refused (`not_sent`) comes back into its own session's box, as a message bound to no question (UX3 R10): at
-   * once when that box is empty, else as soon as the person empties it, one at a time in the order they were refused. None is
-   * dropped for a line typed meanwhile, nor for another refused after it.
+   * A message the owner refused (`not_sent`), or a line that never left the page (a session's first line, returned), comes back into
+   * its own session's box, as a message bound to no question (UX3 R10): at once when that box is empty (true), else as soon as the
+   * person empties it, one at a time in the order they came back. None is dropped for a line typed meanwhile, nor for another after
+   * it. `own` says the person wrote it, handed back with it (edit) when it comes in later.
    */
-  putBack(id: string, text: string): void {
-    if (!text) return
-    if (this.text(id) === '') this.drafts.set(id, { text })
-    else this.back.set(id, [...(this.back.get(id) ?? []), text])
+  putBack(id: string, text: string, own = false): boolean {
+    if (!text) return false
+    if (this.text(id) === '') {
+      this.drafts.set(id, { text })
+      return true
+    }
+    this.back.set(id, [...(this.back.get(id) ?? []), { text, own }])
+    return false
   }
 
   /** How many refused messages wait for the session's box to be emptied. */
@@ -122,6 +136,12 @@ export type RowDraftsView = Pick<RowDrafts, 'get' | 'text' | 'edit' | 'settle'>
 
 /** The sidebar's row drafts, provided by SessionSidebar to the row fields it draws (SidebarPrompt). */
 export const ROW_DRAFTS: InjectionKey<RowDraftsView> = Symbol('rowDrafts')
+
+/**
+ * The chat box's lines and its record of whose they are, where the page keeps no session's line in the app's store (a link's page): its
+ * terminal view's own, given to its chat's box, so that a line the view hands back (a session's first line) reaches that box.
+ */
+export const BOX_LINES: InjectionKey<{ drafts: RowDrafts; own: OwnLines }> = Symbol('boxLines')
 
 /**
  * Which boxes hold a line the person typed or pasted themselves (UX3 R10, I19): only such a line may go for the agent to expand. It

@@ -203,7 +203,8 @@ describe('the chat', () => {
   it('givesAPhonesBodyTheRowsWidth: below sm a row\'s picture sits on its name\'s line and the body starts at the row\'s left', () => {
     const t = template(view)
     // Both rows place their picture over the name's line, which leaves it room, so the body takes the row's whole width.
-    expect(t.match(/max-sm:absolute max-sm:top-3 max-sm:left-2\.5/g) ?? []).toHaveLength(3)
+    // (Three more for the first line's row and the agent's row while it starts, drawn alike.)
+    expect(t.match(/max-sm:absolute max-sm:top-3 max-sm:left-2\.5/g) ?? []).toHaveLength(6)
     expect(t).toContain('class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-prompt')
     expect(t).toContain('class="relative flex gap-3 px-2.5 py-3" data-chat-reply>')
     expect(t).toContain('data-chat-prompt-by>')
@@ -272,5 +273,36 @@ describe('the chat', () => {
     expect(sw).toContain('const p = sidePress(state.value, way)')
     // The first-time note is drawn in the conversation no more.
     expect(view).not.toMatch(/ChatNote|dismissNote|noteAfter/)
+  })
+})
+
+describe('a session that opens in Chat: the chat drawn starting (boards 1 and 2)', () => {
+  it('is drawn over the attached terminal while the session opens and its terminal is not shown; the terminal stays mounted, inert under it', () => {
+    // Carried through the move to the chat where this window knows the session opens in Chat (launched so here, or told so).
+    expect(terminal).toContain("const starting = computed(() => !props.compact && ((conn.opens.value && !conn.opensShown.value) || (pendingLines.opening(pendingKey.value) && conn.way.value === 'protocol' && conn.moving.value)))")
+    expect(terminal).toContain("const chatShown = computed(() => conn.way.value === 'protocol' || starting.value)")
+    expect(terminal).toContain('invisible: chatShown }" :inert="chatShown || undefined"')
+    expect(terminal).toContain(':starting="starting" :pending="pendingLines" :pending-key="pendingKey"')
+    // The full view sends the first line; a tile never does.
+    expect(terminal).toMatch(/if \(!props\.compact\)\n\s+usePendingLine\(conn, \{/)
+  })
+  it('reads no transcript while it starts, and draws the agent starting, through the move that began from there', () => {
+    expect(view).toContain('if (props.starting) return []')
+    expect(view).toContain('const opening = computed(() => props.starting)')
+    expect(template(view)).toContain('<article v-if="opening" class="relative flex gap-3 px-2.5 py-3" data-chat-starting>')
+    expect(template(view)).toContain("<span data-chat-starting-words>Starting {{ agentName || 'the agent' }}…</span>")
+  })
+  it("draws this window's first line as the person's row, signed with the name its lines are signed with, unconfirmed in the existing words", () => {
+    expect(template(view)).toContain('<article v-if="firstLine" class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-pending :data-pending-state="firstLine.state">')
+    expect(view).toContain('const you = useIdentity().name')
+    expect(template(view)).toContain(`<span v-if="firstLine.state === 'uncertain'" class="text-[11px] text-muted" data-chat-prompt-line>{{ UNCONFIRMED_LINE }}</span>`)
+  })
+  it('a line sent while it starts is the session\'s first, kept to go once the chat is ready; the box keeps the cursor only with no first line', () => {
+    const send = view.slice(view.indexOf('async function send('), view.indexOf('async function stop()'))
+    expect(send).toContain('if (opening.value) {\n    props.pending?.put(props.pendingKey, text, how?.own === true)\n    return\n  }')
+    expect(send.indexOf('if (opening.value)')).toBeLessThan(send.indexOf('conn.submitAcked'))
+    expect(view).toContain("|| props.pending?.holds(props.pendingKey)) return")
+    // The server's words on a refused first line are the box's.
+    expect(view).toContain("said: said || pending?.said(pendingKey) || ''")
   })
 })

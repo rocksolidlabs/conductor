@@ -299,4 +299,37 @@ describe("useSessionConnection, the agent's commands (UX3 R11)", () => {
     f.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol' } as unknown as Welcome)
     expect(conn.commands.value).toBeNull()
   })
+
+})
+
+describe('useSessionConnection, a session that opens in Chat', () => {
+  it('opens in Chat: the welcome\'s opens and opensShown on a terminal, each way message\'s, kept across a reconnect until its welcome', async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'terminal', opens: true } as unknown as Welcome)
+    expect([conn.opens.value, conn.opensShown.value]).toEqual([true, false])
+    made[0]!.owner.control({ t: 'way', way: 'terminal', opens: true, opensShown: true })
+    expect([conn.opens.value, conn.opensShown.value]).toEqual([true, true])
+    // A reconnect keeps what it was told until the new welcome: the terminal does not flash while the chat starts.
+    await conn.connect({ cols: 80, rows: 24 })
+    expect([conn.opens.value, conn.opensShown.value]).toEqual([true, true])
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'terminal', opens: true } as unknown as Welcome)
+    expect([conn.opens.value, conn.opensShown.value]).toEqual([true, false])
+    // A way message without it: the opening is over.
+    made[1]!.owner.control({ t: 'way', way: 'protocol', moving: true })
+    expect(conn.opens.value).toBe(false)
+    // A chat's welcome never says it opens, nor opensShown without opens.
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', opens: true, opensShown: true } as unknown as Welcome)
+    expect([conn.opens.value, conn.opensShown.value]).toEqual([false, false])
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'terminal', opensShown: true } as unknown as Welcome)
+    expect([conn.opens.value, conn.opensShown.value]).toEqual([false, false])
+    // A way message past its bounds is not acted on.
+    made[1]!.owner.control({ t: 'way', way: 'protocol', opens: true })
+    expect(conn.opens.value).toBe(false)
+  })
 })

@@ -63,3 +63,16 @@ export function writeRunAs(storage: Pick<Storage, 'getItem' | 'setItem'> | null,
     // The browser may refuse storage; the next opening then starts at Terminal.
   }
 }
+
+/**
+ * What a launch does with the dialog's task (`What should it do?`): sent with the launch as its first message (`message`), as every
+ * launch has; or, for a launch as Chat (`way` protocol) of an agent whose catalog listing says it opens in Chat (`opensChat`, absent
+ * from an older server and for an agent that cannot), withheld from the launch and kept as the session's first line (`firstLine`), which
+ * the page sends as an ordinary chat line once the chat is ready. Nothing is inferred: without the listing's word the task goes as
+ * today. An empty task is neither. `opens` says the session opens in Chat, task or none.
+ */
+export function launchTask(o: { takesMessage: boolean; message: string; way: SessionWay; opensChat?: boolean }): { message?: string; firstLine?: string; opens: boolean } {
+  const opens = o.way === 'protocol' && o.opensChat === true
+  if (!o.takesMessage || !o.message.trim()) return { opens }
+  return opens ? { firstLine: o.message, opens } : { message: o.message, opens }
+}

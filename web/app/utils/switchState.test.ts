@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AFTER_FIRST_REPLY, AFTER_NEXT_REPLY, ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, FIRST_REPLY, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING, MOVING_TO_CHAT, MOVING_TO_TERMINAL, NOT_QUALIFIED, firstReplyOf, pressFor, refusalStands, sidePress, switchState, type Refusal, type SwitchFacts } from './switchState'
+import { AFTER_FIRST_REPLY, AFTER_NEXT_REPLY, ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING, MOVING_TO_CHAT, MOVING_TO_TERMINAL, NOT_QUALIFIED, firstReplyOf, movesOnceReady, pressFor, refusalStands, sidePress, switchState, wayLineOf, type Refusal, type SwitchFacts } from './switchState'
 
 const at = (f: Partial<SwitchFacts>): SwitchFacts => ({
   hasProtocol: true, way: 'terminal', noted: '', why: '', canMove: true, firstReply: true, qualified: true, inTurn: false, moving: false, ...f,
@@ -9,14 +9,20 @@ describe('switchState: which sentence the switch shows', () => {
   it('shows no switch for an agent with no protocol', () => {
     expect(switchState(at({ hasProtocol: false })).shown).toBe(false)
   })
-  it('before the first reply: Chat waits for it, not pressable, with no line at rest: the sentence is the dimmed side\'s (UX3 R15)', () => {
+  it('before the first reply: Chat is not dimmed and may be pressed (the route answers: a fresh move, a refusal, or the move noted)', () => {
     const s = switchState(at({ firstReply: false }))
-    expect(s).toMatchObject({ shown: true, selected: 'terminal', pressable: false, line: '', held: FIRST_REPLY })
-    // During its first turn too.
-    expect(switchState(at({ firstReply: false, inTurn: true }))).toMatchObject({ pressable: false, line: '', held: FIRST_REPLY })
+    expect(s).toMatchObject({ shown: true, selected: 'terminal', pressable: true, held: '' })
+    expect(pressFor(s, 'protocol')).toBe('protocol')
+    expect(sidePress(s, 'protocol')).toEqual({ move: 'protocol' })
+    // During its first turn too, with nothing said until a press.
+    expect(switchState(at({ firstReply: false, inTurn: true }))).toMatchObject({ pressable: true, line: '', held: '' })
     // A move to Chat noted at the launch says it moves, and Terminal may be pressed to take it back: nothing held.
     expect(switchState(at({ firstReply: false, noted: 'protocol' }))).toMatchObject({ pressable: true, held: '' })
-    expect(FIRST_REPLY).toBe("Chat opens after the agent's first reply.")
+    // The old refusal's words are said in no state.
+    for (const f of [{ firstReply: false }, { firstReply: false, inTurn: true }, { firstReply: false, way: 'protocol' as const }]) {
+      const st = switchState(at(f))
+      expect([st.line, st.held, st.restTip].join(' ')).not.toContain("Chat opens after the agent's first reply.")
+    }
   })
   it('an unqualified version stays in its terminal', () => {
     expect(switchState(at({ qualified: false })).line).toBe(NOT_QUALIFIED)
@@ -123,28 +129,28 @@ describe('pressFor: what a press of each side sends', () => {
     expect(pressFor(s, 'terminal')).toBe('terminal')
     expect(pressFor(switchState(at({ way: 'protocol', noted: 'terminal' })), 'protocol')).toBe('protocol')
   })
-  it('nothing while moving, before the first reply, or for a link viewer', () => {
+  it('nothing while moving, or for a link viewer; before the first reply Chat is sent', () => {
     expect(pressFor(switchState(at({ moving: true, noted: 'protocol' })), 'terminal')).toBeNull()
-    expect(pressFor(switchState(at({ firstReply: false })), 'protocol')).toBeNull()
+    expect(pressFor(switchState(at({ firstReply: false })), 'protocol')).toBe('protocol')
     expect(pressFor(switchState(at({ canMove: false })), 'protocol')).toBeNull()
   })
 })
 
 describe('firstReplyOf: the offer is the route\'s own fact', () => {
-  it('a first line entered (the conversation resumable) is not the first reply ended: no Chat, the sentence stays', () => {
+  it('a first line entered (the conversation resumable) is not the first reply ended; Chat may be pressed all the same', () => {
     const entered = { agentSession: { resumable: true } }
     expect(firstReplyOf(entered, 'terminal')).toBe(false)
-    expect(switchState(at({ firstReply: firstReplyOf(entered, 'terminal'), inTurn: true }))).toMatchObject({ pressable: false, line: '', held: FIRST_REPLY })
+    expect(switchState(at({ firstReply: firstReplyOf(entered, 'terminal'), inTurn: true }))).toMatchObject({ pressable: true, line: '', held: '' })
   })
   it('the first turn ended: Chat offered at rest, the sentence gone', () => {
     const ended = { firstTurn: true, agentSession: { resumable: true } }
     expect(firstReplyOf(ended, 'terminal')).toBe(true)
     expect(switchState(at({ firstReply: firstReplyOf(ended, 'terminal') }))).toMatchObject({ pressable: true, line: ENDS_TERMINAL_WORK, held: '' })
   })
-  it('an older server sends no firstTurn: no move offered, nothing worse', () => {
+  it('an older server sends no firstTurn: a press is sent, and its route answers it', () => {
     expect(firstReplyOf({}, 'terminal')).toBe(false)
     expect(firstReplyOf(undefined, 'terminal')).toBe(false)
-    expect(switchState(at({ firstReply: firstReplyOf({}, 'terminal') }))).toMatchObject({ shown: true, pressable: false, line: '', held: FIRST_REPLY })
+    expect(switchState(at({ firstReply: firstReplyOf({}, 'terminal') }))).toMatchObject({ shown: true, pressable: true, held: '' })
   })
   it('a chat is past its first reply', () => {
     expect(firstReplyOf({}, 'protocol')).toBe(true)
@@ -153,7 +159,7 @@ describe('firstReplyOf: the offer is the route\'s own fact', () => {
 
 describe('refusalStands: a refusal says what is true now', () => {
   const basis = { way: 'terminal' as const, firstReply: false, resumable: true }
-  const first: Refusal = { words: FIRST_REPLY, basis }
+  const first: Refusal = { words: "Its terminal does not show the agent's prompt.", basis }
   it('stands while what it was judged on stands', () => {
     expect(refusalStands(first, { ...basis })).toBe(true)
     expect(refusalStands(null, basis)).toBe(false)
@@ -183,5 +189,50 @@ describe("sidePress: what a press of a side does, the switch's and a chat's Open
   it("says why a held side cannot be taken (a crew's member runs as its crew runs it), and does nothing while a move is under way", () => {
     expect(sidePress(switchState(at({ way: 'protocol', member: true, memberChat: true })), 'terminal')).toEqual({ held: switchState(at({ way: 'protocol', member: true, memberChat: true })).held })
     expect(sidePress(switchState(at({ way: 'protocol', moving: true, movingTo: 'protocol' })), 'terminal')).toBeNull()
+  })
+})
+
+describe('switchState: a session that opens in Chat', () => {
+  const opening = (f: Partial<SwitchFacts> = {}) => at({ firstReply: false, opens: true, agent: 'Claude Code', ...f })
+  it('the chat drawn starting: Chat selected, no line, Terminal may be pressed (it ends the opening)', () => {
+    const s = switchState(opening({ starting: true }))
+    expect(s).toMatchObject({ shown: true, selected: 'protocol', pressable: true, line: '', held: '', noted: '' })
+    expect(pressFor(s, 'terminal')).toBe('terminal')
+    expect(pressFor(s, 'protocol')).toBeNull()
+    // A link's viewer sees Chat too, with no action.
+    expect(switchState(opening({ starting: true, canMove: false }))).toMatchObject({ selected: 'protocol', pressable: false, line: '' })
+    // Its own move under way, the chat's way told already: nothing to press, and no line (the move's own line is not drawn).
+    expect(switchState(opening({ starting: true, moving: true }))).toMatchObject({ pressable: false, line: '' })
+    expect(switchState(at({ starting: true, way: 'protocol', moving: true, movingTo: 'protocol' }))).toMatchObject({ selected: 'protocol', pressable: false, line: '' })
+  })
+  it('its terminal shown: Terminal selected, and the line says the move to come over every other', () => {
+    const line = movesOnceReady('Claude Code')
+    expect(line).toBe('Moves to Chat once Claude Code is ready.')
+    for (const f of [{}, { refused: "Its terminal does not show the agent's prompt." }, { why: 'Claude Code did not start a chat.' }, { inTurn: true }, { moving: true, movingTo: 'protocol' as const }]) {
+      const s = switchState(opening({ opensShown: true, ...f }))
+      expect(s).toMatchObject({ selected: 'terminal', line, held: '', noted: '' })
+    }
+    // Chat may be pressed; the route answers it (nothing, while the session still opens).
+    expect(pressFor(switchState(opening({ opensShown: true })), 'protocol')).toBe('protocol')
+  })
+  it('the opening over (the way message without opens): the switch as on any terminal, the noted move said', () => {
+    expect(switchState(at({ firstReply: false, noted: 'protocol' })).line).toBe(AFTER_FIRST_REPLY)
+    expect(switchState(at({ way: 'protocol' })).selected).toBe('protocol')
+  })
+})
+
+describe('wayLineOf: the line above the pane', () => {
+  it('the move to come stands over a press held a moment and over a refusal', () => {
+    const f = at({ firstReply: false, opens: true, opensShown: true, agent: 'Claude Code', refused: "Its terminal does not show the agent's prompt." })
+    expect(wayLineOf(f, switchState(f), "This crew's members run in their terminals.")).toBe('Moves to Chat once Claude Code is ready.')
+  })
+  it('otherwise a press held a moment, else the switch\'s line, the at-rest line never drawn', () => {
+    const f = at({ refused: 'No.' })
+    expect(wayLineOf(f, switchState(f), 'Held.')).toBe('Held.')
+    expect(wayLineOf(f, switchState(f), '')).toBe('No.')
+    expect(wayLineOf(at({}), switchState(at({})), '')).toBe('')
+    // The chat drawn starting draws no line.
+    const starting = at({ starting: true, opens: true, firstReply: false })
+    expect(wayLineOf(starting, switchState(starting), '')).toBe('')
   })
 })

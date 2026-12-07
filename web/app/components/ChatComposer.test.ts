@@ -69,7 +69,7 @@ describe("the agent's box", () => {
     expect(agentForm).toContain('<span v-if="counter && !agent.noMessage"')
     // Nothing goes from a box that is not drawn; the chat hands the box the connection's word.
     expect(src).toContain('if (props.disabled || props.agent?.noMessage || empty.value || tooLong.value) return')
-    expect(view).toContain('noMessage: conn.noMessage.value }"')
+    expect(view).toContain('noMessage: conn.noMessage.value, holdsOne: !!pending?.holds(pendingKey) }"')
   })
 
   it('Escape leaves the field, so that the page\'s keys work again', () => {
@@ -77,8 +77,10 @@ describe("the agent's box", () => {
   })
 
   it('keeps its line by session in the app\'s store, and takes the cursor only when nothing else holds it', () => {
-    expect(src).toContain('const lines: RowDrafts = props.agent?.draftKey ? useBoxDrafts() : (reactive(new RowDrafts()) as RowDrafts)')
-    expect(view).toContain('name: agentName, draftKey, asked, expand: canExpand, folder: conn.welcome.value?.cwd, noMessage: conn.noMessage.value }"')
+    expect(src).toContain('const lines: RowDrafts = props.agent?.draftKey ? useBoxDrafts() : (viewLines?.drafts ?? (reactive(new RowDrafts()) as RowDrafts))')
+    // Without a session's key, a link's page: its terminal view's own lines, where the view hands back a session's first line.
+    expect(src).toContain('const viewLines = props.agent && !props.agent.draftKey ? inject(BOX_LINES, null) : null')
+    expect(view).toContain('name: agentName, draftKey, asked, expand: canExpand, folder: conn.welcome.value?.cwd, noMessage: conn.noMessage.value, holdsOne: !!pending?.holds(pendingKey) }"')
     expect(view).toMatch(/function takeCursor\(\) \{\s*if \(!controls\.value \|\| keysAnswer\.value/)
     expect(view).toContain('const keysAnswer = computed(() => !!props.asked && (props.asked.choices || !props.asked.reply))')
     expect(view).toContain('if (!el || el === document.body) composer.value?.focus()')
@@ -171,8 +173,12 @@ describe("the agent's box", () => {
       }
     }
     walk(root)
-    // The chat, the connection that passes its word on, and the transport's own signatures.
-    expect(asking.sort()).toEqual(['components/ChatView.vue', 'composables/useSessionConnection.ts', 'utils/transport/base.ts', 'utils/transport/types.ts'])
+    // The chat, a session's first line (the opening in Chat: sent so only on the server's word, for the person's own line, at the chat's
+    // ready way: pendingStep, whose tests prove it), the connection that passes its word on, and the transport's own signatures.
+    expect(asking.sort()).toEqual(['components/ChatView.vue', 'composables/usePendingLine.ts', 'composables/useSessionConnection.ts', 'utils/transport/base.ts', 'utils/transport/types.ts'])
+    const pending = readFileSync(new URL('../composables/usePendingLine.ts', import.meta.url), 'utf8')
+    expect(pending).toContain('mayExpand: d.mayWrite() && conn.expand.value,')
+    expect(pending).toContain("if (step !== 'send') return")
   })
 
   it("keepsAnAnswerAnAnswer (UX3 R5's read): what was typed for one purpose is never sent for another", () => {
@@ -227,5 +233,22 @@ describe('To agent', () => {
     expect(join).toMatch(/<ChatPanel [^>]*:no-message="chatNoMessage"/)
     expect(join).toMatch(/<ChatSheet [^>]*:no-message="chatNoMessage"/)
     expect(join).toContain(':can-ask="canSendToAgent(info.role, ended, chatNoMessage)"')
+  })
+})
+
+describe("the agent's box while a session's first line waits (the opening in Chat)", () => {
+  it('takes no second line: Send is held and the text stays in the box, which a send would clear', () => {
+    const send = src.slice(src.indexOf('function send(to: string)'), src.indexOf('/** The line as the question'))
+    // The hold comes before the line is emitted and before the box is emptied.
+    expect(send.indexOf('if (props.agent?.holdsOne) return')).toBeGreaterThan(-1)
+    expect(send.indexOf('if (props.agent?.holdsOne) return')).toBeLessThan(send.indexOf("emit('send'"))
+    expect(send.indexOf('if (props.agent?.holdsOne) return')).toBeLessThan(send.indexOf("draft.value = ''"))
+    expect(agentForm).toContain(':disabled="disabled || empty || tooLong || (!answering && !!agent.holdsOne)"')
+    // The chat tells it so from the window's own store.
+    expect(view).toContain('holdsOne: !!pending?.holds(pendingKey)')
+  })
+  it('a line that comes back into an emptied box is the person\'s own again when they wrote it', () => {
+    expect(src).toContain('const back = lines.edit(lineKey.value, v, d?.kept && now === undefined ? d.question : now)')
+    expect(src).toContain('if (back?.own) own.typed(lineKey.value, back.text)')
   })
 })

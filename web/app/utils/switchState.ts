@@ -3,7 +3,6 @@ import type { SessionWay } from './protocol'
 // The header's switch, Chat | Terminal (docs/plans/chat-or-terminal.md, designs 9, 11 and 13): which side is selected, whether it
 // may be pressed, and the one line it shows. Its words are the plan's, exactly. The page mounts it in row 7; this is its state.
 
-export const FIRST_REPLY = "Chat opens after the agent's first reply."
 export const NOT_QUALIFIED = 'This version of Claude Code can only run in its terminal.'
 export const MOVES_TO_CHAT = 'Moves to Chat when this turn ends.'
 export const MOVES_TO_TERMINAL = 'Moves to the terminal when this turn ends.'
@@ -20,6 +19,10 @@ export const MOVING = 'Moving…'
 export const ENDS_TERMINAL_WORK = 'Moving to Chat stops what the agent left running in its terminal.'
 /** A move to the terminal at rest ends the chat's process and what the agent left running in it: the Terminal side's tooltip. */
 export const ENDS_CHAT_WORK = 'Moving to the terminal stops what the agent left running in Chat.'
+/** The line above the pane while a session that opens in Chat shows its terminal, its agent's own program asking first. */
+export function movesOnceReady(agent: string): string {
+  return `Moves to Chat once ${agent || 'the agent'} is ready.`
+}
 /** A member of a crew whose members run in their terminals (UX3 R13): its Chat side is drawn dimmed, and says this on hover, on focus and at a press. */
 export const MEMBER_TERMINAL = "This crew's members run in their terminals."
 /** A member of a crew whose members run as Chat, in its chat (UX3 R13b): its Terminal side is drawn dimmed, and says this. */
@@ -56,6 +59,15 @@ export interface SwitchFacts {
   member?: boolean
   /** The member's run runs its members as chats (its crew reference's `way`), whichever way the member itself runs now. */
   memberChat?: boolean
+  /**
+   * The session opens in Chat: its chat is drawn starting (TerminalView's `starting`, through the move to the chat that began from
+   * there), or its terminal is shown meanwhile (the connection's `opens` and `opensShown`). Chat is selected while the chat is drawn
+   * starting, with no line; Terminal while the terminal is shown, its line saying the move to come (`agent`, the agent's name).
+   */
+  starting?: boolean
+  opens?: boolean
+  opensShown?: boolean
+  agent?: string
 }
 
 export interface SwitchState {
@@ -97,25 +109,38 @@ export function notedWords(to: SessionWay, firstReply: boolean, inTurn: boolean)
 export function switchState(f: SwitchFacts): SwitchState {
   const off: SwitchState = { shown: false, selected: f.way, pressable: false, line: '', noted: '', held: '', restTip: '' }
   if (!f.hasProtocol) return off
-  const s: SwitchState = { shown: true, selected: f.way, pressable: f.canMove && !f.moving, line: '', noted: f.noted, held: '', restTip: '' }
+  // Opening in Chat, the chat drawn starting: Chat is the side shown, for a link's viewer too.
+  const s: SwitchState = { shown: true, selected: f.starting ? 'protocol' : f.way, pressable: f.canMove && !f.moving, line: '', noted: f.noted, held: '', restTip: '' }
   if (!f.canMove) return { ...s, noted: '' }
   // A crew's member: both sides drawn as on any agent, the other dimmed with why; no line stands, and no press is sent.
   if (f.member) return { ...s, pressable: false, noted: '', held: f.way !== 'terminal' ? MEMBER_CHAT : f.memberChat ? MEMBER_IN_TERMINAL : MEMBER_TERMINAL }
+  // Opening in Chat: the chat drawn starting selects Chat, no line (Terminal ends the opening; nothing while its move runs); the
+  // terminal shown selects Terminal, its line the move to come, over every other line.
+  if (f.starting) return { ...s, noted: '' }
+  if (f.opens && f.opensShown && f.way === 'terminal') return { ...s, noted: '', line: movesOnceReady(f.agent ?? '') }
   const other: SessionWay = f.way === 'terminal' ? 'protocol' : 'terminal'
   if (f.moving) s.line = f.movingTo === 'terminal' ? MOVING_TO_TERMINAL : f.movingTo === 'protocol' ? MOVING_TO_CHAT : MOVING
   else if (f.refused) s.line = f.refused
   else if (f.noted) s.line = f.why || notedWords(f.noted, f.firstReply, f.inTurn)
   else if (f.why) s.line = f.why
-  // Before the agent's first reply Chat cannot be taken: no line stands above the terminal; the dimmed Chat side says why (UX3 R15).
-  else if (other === 'protocol' && !f.firstReply) s.held = FIRST_REPLY
   else if (other === 'protocol' && !f.qualified) s.line = NOT_QUALIFIED
   // During a turn nothing is said until a move is pressed (its `way` message says it is noted, with its sentence); at rest, what a
   // move to Chat ends.
   else if (other === 'protocol' && !f.inTurn) s.line = ENDS_TERMINAL_WORK
   // A chat at rest: what a move to the terminal ends, on the Terminal side alone.
   else if (other === 'terminal' && !f.inTurn) s.restTip = ENDS_CHAT_WORK
-  if (other === 'protocol' && (!f.firstReply || !f.qualified) && !f.noted) s.pressable = false
+  if (other === 'protocol' && !f.qualified && !f.noted) s.pressable = false
   return s
+}
+
+/**
+ * The line above the pane: while the terminal of a session that opens in Chat is shown, the move to come, which no other words hide;
+ * else the words of a press of a side that cannot be taken (`held`, shown a moment), else the switch's own line, the at-rest line
+ * being the Chat side's tooltip alone.
+ */
+export function wayLineOf(f: SwitchFacts, s: SwitchState, held: string): string {
+  if (s.shown && !f.starting && f.opens && f.opensShown && f.way === 'terminal') return s.line
+  return held || (s.shown && s.line !== ENDS_TERMINAL_WORK ? s.line : '')
 }
 
 /**

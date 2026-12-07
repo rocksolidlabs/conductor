@@ -7,9 +7,11 @@ import { joinArgv, splitArgs } from '~/utils/argv'
 import { ATTEMPT_WARNING, SHARED_TREE_WARNING, cloneArgsShown, cloneCwd, cloneLaunchArgs, cloneLaunchCwd, cloneName, cloneNameError, cloneRefusal, inRunWorktree, missingSourceAgent, yoloStored } from '~/utils/clone'
 import { hostAdapter, hostCommand } from '~/utils/hostCommand'
 import { accountChoices, accountOfLaunch, capacityKey, faceWords, modelProblem, type CapacityQuery } from '~/utils/capacity'
-import { argsNameModel, chipStep, launchKey, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, noTaskLine, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage, type LaunchRefusal } from '~/utils/launch'
+import { argsNameModel, chipStep, launchKey, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, namePreview, noTaskLine, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage, type LaunchRefusal } from '~/utils/launch'
 import { effectiveYolo, hasYoloRecipe, yoloSummary, yoloUnavailable } from '~/utils/yolo'
-import { offersRunAs, readRunAs, writeRunAs } from '~/utils/launchWay'
+import { launchTask, offersRunAs, readRunAs, writeRunAs } from '~/utils/launchWay'
+import { markInput } from '~/utils/boxLine'
+import { OwnLines } from '~/utils/rowDrafts'
 import { afterLaunch, launchStorage, readLast, recordWays, recordWithin, withRecord, writeLast, type LastLaunch } from '~/utils/lastLaunch'
 import type { AllowWay } from '~/utils/folderAllow'
 import type { SessionWay } from '~/utils/protocol'
@@ -43,6 +45,13 @@ const state = reactive<{ agentId: string; runsOn: 'server' | 'local'; name: stri
 // The first message (P19): typed into the agent once it is ready; a launch on this server only, never a clone. Past its bound the
 // field says so and Launch waits; with no name given, the name it makes is the Name field's placeholder.
 const message = ref('')
+/** Whether the task is the person's own typing or pasting (utils/boxLine.ts): a session's first line goes for the agent to expand only then. */
+const ownTask = new OwnLines()
+function onTaskInput(e: Event) {
+  markInput(ownTask, '', e as InputEvent, (e.target as HTMLTextAreaElement | null)?.value ?? '')
+}
+/** The app's store of sessions' first lines: a launch that opens in Chat leaves its task there (usePendingLines). */
+const firstLines = usePendingLines()
 const messageError = computed(() => (takesMessage.value ? messageProblem(message.value) : ''))
 const namePlaceholder = computed(() => namePlaceholderFor(selected.value, takesMessage.value, message.value))
 
@@ -467,6 +476,12 @@ function placeFocus(): boolean {
   target.focus()
   return true
 }
+/** The dialog launched a session whose box takes the cursor: closing, it does not hand the cursor back to what opened it. */
+let keepCursorAway = false
+function onCloseFocus(e: Event) {
+  if (keepCursorAway) e.preventDefault()
+  keepCursorAway = false
+}
 function onOpenFocus(e: Event) {
   e.preventDefault()
   // Until the field is drawn the focus waits on the dialog itself, never on its close button, where Enter would close it.
@@ -537,21 +552,25 @@ async function submit() {
   const onServer = state.runsOn === 'server'
   const asRunAs = showsRunAs.value
   const way: SessionWay = asRunAs ? runAs.value : 'terminal'
+  // A launch as Chat of an agent the listing says opens in Chat carries no task: the task is the session's first line, kept in this
+  // window and sent by itself once its chat is ready (launchTask). Its name is still made from the task, as the server would make it.
+  const task = launchTask({ takesMessage: takesMessage.value, message: message.value, way, opensChat: selected.value?.opensChat })
   const body: Parameters<typeof api.create>[0] = {
     agentId: state.agentId,
-    name: state.name || undefined,
+    name: state.name || (task.firstLine ? namePreview(task.firstLine) || undefined : undefined),
     cwd: folderSent.value || undefined,
     args: selected.value?.allowArgs && state.args.trim() ? splitArgs(state.args) : undefined,
     yolo: state.yolo,
     // The account the person picked, else none: the route resolves it (its refusal of a pick is shown in its words).
     account: decided.value.sent,
     model: takesAccount.value && model.value.trim() ? model.value.trim() : undefined,
-    message: takesMessage.value && message.value.trim() ? message.value : undefined,
+    message: task.message,
     // Only a launch as a chat says its way: one as a terminal sends none, as before, so an older server takes it.
     way: way === 'protocol' ? 'protocol' : undefined,
   }
   // Remembered only once the server took the launch: never the arguments, the task, the name, the account or Yolo.
   const remembered = { agent: state.agentId, folder: state.cwd, model: takesAccount.value ? model.value : '', moreOpen: moreOpen.value }
+  const ownFirst = !!task.firstLine && ownTask.is('', message.value)
   const back = holdFocus()
   if (onServer) {
     // The folder checked first (R30): one agents cannot use is not sent. Held as sending meanwhile, so a second press waits.
@@ -571,6 +590,14 @@ async function submit() {
   errorCode.value = ''
   try {
     const session = await api.create(body)
+    // Kept before the page goes to the session, so that its chat draws it at once.
+    if (task.opens) firstLines.open(session.id)
+    if (task.firstLine) firstLines.put(session.id, task.firstLine, ownFirst)
+    // An empty chat: its box takes the cursor as it is drawn, and the dialog does not hand the cursor back to what opened it.
+    else if (task.opens) {
+      firstLines.wantCursor(session.id)
+      keepCursorAway = true
+    }
     if (asRunAs) writeRunAs(browserStorage(), body.agentId, way)
     keptWays.set(body.agentId, way)
     const kept = launchStorage()
@@ -583,6 +610,7 @@ async function submit() {
     state.args = ''
     model.value = ''
     message.value = ''
+    ownTask.set('')
     perAgent.delete(body.agentId)
   } catch (e) {
     if (!current()) return
@@ -611,7 +639,7 @@ async function submit() {
     :title="cloning ? `Clone ${cloning.name}` : 'Launch agent'"
     :description="cloning ? undefined : 'Start an agent in a folder.'"
     :ui="{ content: 'max-w-xl', body: 'p-0 sm:p-0' }"
-    :content="{ onOpenAutoFocus: onOpenFocus }"
+    :content="{ onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus }"
   >
     <template #body>
       <form ref="form" class="flex flex-col gap-4 p-5" :aria-busy="submitting || undefined" :data-launch-clone="cloning ? cloning.id : undefined" @submit.prevent="submit" @keydown.capture="onKeydown" @focusin="onFocusIn">
@@ -694,7 +722,7 @@ async function submit() {
               </div>
             </div>
             <UFormField v-if="takesMessage" label="What should it do?" name="message" hint="optional" :error="messageError || undefined" data-launch-message>
-              <UTextarea v-model="message" autoresize :rows="2" :maxrows="6" placeholder="Typed to the agent once it starts." class="w-full" enterkeyhint="go" data-launch-message-input />
+              <UTextarea v-model="message" autoresize :rows="2" :maxrows="6" placeholder="Typed to the agent once it starts." class="w-full" enterkeyhint="go" data-launch-message-input @input="onTaskInput" />
             </UFormField>
             <p v-else-if="offersMessage && selected" class="text-sm text-muted" data-launch-no-message>{{ noTaskLine(selected) }}</p>
           </template>

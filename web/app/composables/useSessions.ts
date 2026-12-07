@@ -193,6 +193,11 @@ export interface AgentInfo {
    * one only there. Missing for an agent without one, and from an older server for every agent: then no message is offered.
    */
   firstMessage?: boolean
+  /**
+   * A launch of the agent as Chat that carries no first message opens in Chat (the listing's `opensChat`): true, or absent (an agent
+   * that cannot, and every agent of an older server), never false. The Launch dialog then keeps the task as the session's first line.
+   */
+  opensChat?: boolean
   /** That question's answers, as the choices a page offers. */
   trustAnswers?: AgentAnswer[]
   /** Its other startup questions (round 13: Codex's "Hooks need review"), held like the trust question. */

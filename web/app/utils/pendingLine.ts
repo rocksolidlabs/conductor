@@ -1,0 +1,201 @@
+import { ReplyError } from './reply'
+import type { OwnLines, RowDrafts } from './rowDrafts'
+
+/**
+ * The first line of a session that opens in Chat (docs/plans/chat-or-terminal.md, the opening in Chat): the Launch dialog's task, or a
+ * line written in the box while the agent starts. The server delivers no message to the chat it opens; the line is the page's, kept by
+ * the window that has it, one a session, and sent by itself as an ordinary chat line once this window's connection has seen the move
+ * completed. Its four states:
+ *   - never dispatched (`pending`): drawn as the person's row; a second line is not taken;
+ *   - dispatched: on its way, drawn until the transcript's entry or the acknowledgement comes;
+ *   - definitely refused: it leaves this store and comes back to the box, in the server's words (`settle`);
+ *   - uncertain (no word in time, or the connection closed under it): drawn with the words for an unconfirmed message until its entry
+ *     comes, and never sent again.
+ * Pure: what sends it is `pendingStep`'s caller.
+ */
+export type PendingState = 'pending' | 'dispatched' | 'uncertain'
+
+export interface PendingLine {
+  text: string
+  /** The person typed or pasted it themselves (OwnLines): only such a line goes by itself, for the agent to expand. */
+  own: boolean
+  state: PendingState
+  /** The transcript's highest entry as the line was dispatched: its own entry comes after. */
+  after: number
+}
+
+export class PendingLines {
+  private readonly lines = new Map<string, PendingLine>()
+  /** The server's words on a line it refused, by session, until the next line is sent from that box. */
+  private readonly words = new Map<string, string>()
+  /** Sessions the list has named at least once: only those are dropped when the list no longer names them (`keep`). */
+  private readonly listed = new Set<string>()
+  /**
+   * Sessions this window knows open in Chat, until the opening is over: launched so from here, or told so by the connection. The chat
+   * is drawn starting while the move to it that began from there runs, whenever this window was welcomed.
+   */
+  private readonly opened = new Set<string>()
+
+  /** Sessions launched from here to open in Chat with no task: their box takes the cursor once, as their chat is drawn. */
+  private readonly cursor = new Set<string>()
+
+  /** The session's box is to take the cursor when its chat is drawn (a launch with no task, from this window). */
+  wantCursor(id: string): void {
+    this.cursor.add(id)
+  }
+
+  /** Whether the session's box was to take the cursor: true once, then the wish is spent. */
+  takeCursor(id: string): boolean {
+    return this.cursor.delete(id)
+  }
+
+  /** This window knows the session opens in Chat, and the opening is not yet over here. */
+  opening(id: string): boolean {
+    return this.opened.has(id)
+  }
+
+  open(id: string): void {
+    this.opened.add(id)
+  }
+
+  /** The opening is over, as this window's connection shows it: in a chat, or in its terminal. */
+  close(id: string): void {
+    this.opened.delete(id)
+  }
+
+  get(id: string): PendingLine | undefined {
+    return this.lines.get(id)
+  }
+
+  /** A line never dispatched is held for the session: the box does not take a second one. */
+  holds(id: string): boolean {
+    return this.lines.get(id)?.state === 'pending'
+  }
+
+  /** Keeps `text` as the session's line, never dispatched; false when the session holds one already (the second is not taken). */
+  put(id: string, text: string, own: boolean): boolean {
+    if (!text.trim() || this.lines.has(id)) return false
+    this.lines.set(id, { text, own, state: 'pending', after: 0 })
+    this.words.delete(id)
+    return true
+  }
+
+  /**
+   * The line goes: a line never dispatched becomes dispatched, `after` the transcript's highest entry now, and is returned to be sent
+   * once; anything else returns null, so that no line is sent twice.
+   */
+  dispatch(id: string, after: number): PendingLine | null {
+    const l = this.lines.get(id)
+    if (!l || l.state !== 'pending') return null
+    const sent = { ...l, state: 'dispatched' as const, after }
+    this.lines.set(id, sent)
+    return sent
+  }
+
+  /**
+   * What became of a dispatched line: `sent` (acknowledged) retires it; `uncertain` keeps it drawn as unconfirmed; `refused` takes it
+   * out with the server's words and returns it, to go back to the box. A line in any other state is left as it is (null).
+   */
+  settle(id: string, outcome: 'sent' | 'uncertain' | 'refused', words = ''): PendingLine | null {
+    const l = this.lines.get(id)
+    if (!l || l.state === 'pending') return null
+    if (outcome === 'sent') {
+      this.lines.delete(id)
+      return null
+    }
+    if (outcome === 'uncertain') {
+      if (l.state === 'dispatched') this.lines.set(id, { ...l, state: 'uncertain' })
+      return null
+    }
+    this.lines.delete(id)
+    if (words) this.words.set(id, words)
+    return l
+  }
+
+  /** The transcript's entry of a dispatched or uncertain line came: its row retires, the entry drawn in its place. */
+  retire(id: string): void {
+    const l = this.lines.get(id)
+    if (l && l.state !== 'pending') this.lines.delete(id)
+  }
+
+  /** A line never dispatched leaves, to go back to the box: the opening ended without a chat, or this connection may not send it. */
+  takeBack(id: string): PendingLine | null {
+    const l = this.lines.get(id)
+    if (!l || l.state !== 'pending') return null
+    this.lines.delete(id)
+    return l
+  }
+
+  /** The server's words on the session's last line it refused, '' for none. */
+  said(id: string): string {
+    return this.words.get(id) ?? ''
+  }
+
+  unsay(id: string): void {
+    this.words.delete(id)
+  }
+
+  /** Drops what is kept for sessions the list once named and no longer does: a session just launched is kept until it is listed. */
+  keep(ids: Iterable<string>): void {
+    const now = new Set(ids)
+    for (const id of now) this.listed.add(id)
+    for (const id of [...this.listed]) {
+      if (now.has(id)) continue
+      this.listed.delete(id)
+      this.lines.delete(id)
+      this.words.delete(id)
+      this.opened.delete(id)
+      this.cursor.delete(id)
+    }
+  }
+}
+
+/** The chat's refusals of a message in the plan's words (design 13), the connection's own in plain ones: never the transport's. */
+export const MESSAGE_FAILED: Record<string, string> = {
+  too_many_requests: 'Too many messages are waiting.',
+  moving: 'The session is moving; try again in a moment.',
+  no_turn: 'The agent is not working on anything.',
+  not_protocol: "Stop is for a chat; use the agent's own key in its terminal.",
+  read_only: 'This link is view-only.',
+  not_connected: 'Not sent: the connection is down.',
+  closed: 'Not sent: the connection is down.',
+}
+
+/** The words a refused message comes back with: the owner's own for `not_sent`, else the chat's for its code. */
+export function messageRefusal(e: unknown): string {
+  if (e instanceof ReplyError && e.code === 'not_sent') return e.message || 'Not sent.'
+  return (e instanceof ReplyError && MESSAGE_FAILED[e.code]) || 'The message was not sent.'
+}
+
+/** What a refusal of a line's send says of it: `uncertain` when it may have reached the session (no word, the connection's end). */
+export function sendOutcome(e: unknown): 'uncertain' | 'refused' {
+  return e instanceof ReplyError && (e.code === 'no_word' || e.code === 'unconfirmed' || e.code === 'closed') ? 'uncertain' : 'refused'
+}
+
+/** A returned line goes back into its session's box, never over another line there (RowDrafts.putBack), still the person's own when it was. */
+export function returnLine(drafts: RowDrafts, own: OwnLines, id: string, line: Pick<PendingLine, 'text' | 'own'>): void {
+  if (drafts.putBack(id, line.text, line.own) && line.own) own.typed(id, line.text)
+}
+
+/** What the connection shows of the session, as a pending line's next step reads it. */
+export interface PendingView {
+  /** A welcome was read on the connection made last. */
+  welcomed: boolean
+  way: 'terminal' | 'protocol'
+  moving: boolean
+  opens: boolean
+  /** This connection may send its own line for the agent to expand (the server's `expand`), and is a controller's that may write. */
+  mayExpand: boolean
+}
+
+/**
+ * What to do with the session's line, never dispatched, now: `send` once the move to its chat has completed (the way the chat's, no
+ * move under way) where the connection may send it for the agent to expand and it is the person's own; `back` to the box when it may
+ * not, and when the opening ended in its terminal (no longer opening, no move under way); `wait` otherwise, the opening's terminal shown
+ * or not.
+ */
+export function pendingStep(line: Pick<PendingLine, 'state' | 'own'> | undefined, v: PendingView): 'send' | 'back' | 'wait' {
+  if (!line || line.state !== 'pending' || !v.welcomed || v.moving) return 'wait'
+  if (v.way === 'protocol') return v.mayExpand && line.own ? 'send' : 'back'
+  return v.opens ? 'wait' : 'back'
+}
