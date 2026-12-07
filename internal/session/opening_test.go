@@ -3,8 +3,10 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
@@ -820,5 +822,195 @@ func TestOrdinaryWriteAddsNoLockOrScreenRead(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A write and a person's fresh move never cross on an ordinary terminal
+// (not opening in Chat), in either order: a write held inside the write
+// gate as Chat is pressed is accounted before the press reads the fact,
+// and the press is noted, not moved; a write held before the gate while
+// the press is admitted is refused, nothing of it in the terminal the move
+// stops. Never both a write in the terminal and a fresh conversation.
+func TestAWriteAndAFreshPressNeverCross(t *testing.T) {
+	hold := func(t *testing.T, seam *atomic.Pointer[func()]) (reached, release chan struct{}) {
+		t.Helper()
+		reached, release = make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		hook := func() { once.Do(func() { close(reached); <-release }) }
+		seam.Store(&hook)
+		t.Cleanup(func() {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+		})
+		return reached, release
+	}
+	press := func(s *Local, f *sessiontest.FakeProtocol, ts *terminals) (MoveState, error) {
+		fresh := freshStarts(f, ts, nil)
+		return s.SwapWay(WayProtocol, MoveStarts{Protocol: sessiontest.NewFakeProtocol().Start(), Terminal: ts.start, Gone: GroupGone, Fresh: &fresh})
+	}
+	t.Run("the write registered first", func(t *testing.T) {
+		s, p := openingSession(t, false, false)
+		f, ts := sessiontest.NewFakeProtocol(), &terminals{}
+		ts.cleanup(t)
+		draw(t, s, p, claudePromptRow(""))
+		sub, _ := openController(t, s)
+		reached, release := hold(t, &s.inWriteGate)
+		typed := make(chan error, 1)
+		go func() { typed <- s.Input(sub, []byte("x")) }()
+		<-reached
+		pressed := make(chan struct{})
+		var st MoveState
+		var err error
+		go func() {
+			defer close(pressed)
+			st, err = press(s, f, ts)
+		}()
+		// The press has closed the gate and waits for the write inside it.
+		moveWaitFor(t, "the gate closed", s.writeGate.closed.Load)
+		close(release)
+		<-pressed
+		if err := <-typed; err != nil {
+			t.Fatal(err)
+		}
+		if err != nil || st.Moving || st.Noted != WayProtocol || len(f.Calls()) != 0 || !s.Written() {
+			t.Fatalf("the press: %+v %v, calls %v, written %v", st, err, f.Calls(), s.Written())
+		}
+	})
+	t.Run("the gate closed first", func(t *testing.T) {
+		s, p := openingSession(t, false, false)
+		f, ts := sessiontest.NewFakeProtocol(), &terminals{}
+		ts.cleanup(t)
+		draw(t, s, p, claudePromptRow(""))
+		sub, _ := openController(t, s)
+		reached, release := hold(t, &s.beforeWriteGate)
+		typed := make(chan error, 1)
+		go func() { typed <- s.Input(sub, []byte("x")) }()
+		<-reached
+		if st, err := press(s, f, ts); err != nil || !st.Moving {
+			t.Fatalf("the press: %+v %v", st, err)
+		}
+		close(release)
+		if err := <-typed; !errors.Is(err, ErrMoving) {
+			t.Fatalf("the write: %v, want refused as moving", err)
+		}
+		settled(t, s)
+		for len(p.input) > 0 {
+			if b := <-p.input; strings.Contains(string(b), "x") {
+				t.Fatalf("the write reached the terminal the move stopped: %q", b)
+			}
+		}
+		if s.Way() != WayProtocol || s.Written() {
+			t.Fatalf("way %s, written %v", s.Way(), s.Written())
+		}
+	})
+}
+
+// The end of an opening and its note are one step: the note a launch as
+// Chat makes is owed from the end, ended by the opening's look or by its
+// fresh move's fall back, and a press of Terminal made before the note
+// (its callback held) withdraws it: nothing is noted after. Without the
+// press it is noted once.
+func TestTheOpeningsNoteIsWithdrawnByTerminal(t *testing.T) {
+	noChat := ProtocolStart(func(context.Context, string) (Child, Protocol, error) {
+		return nil, nil, errors.New("the chat's child did not start")
+	})
+	ends := map[string]func(t *testing.T, s *Local, p *fakeProc, ts *terminals){
+		"ended by its look": func(t *testing.T, s *Local, _ *fakeProc, _ *terminals) {
+			if !s.EndOpening() {
+				t.Fatal("the opening did not end")
+			}
+		},
+		"ended by its fall back": func(t *testing.T, s *Local, p *fakeProc, ts *terminals) {
+			draw(t, s, p, claudePromptRow(""))
+			if err := s.OpenFresh(s.ReadPrompt(), MoveStarts{Protocol: noChat, Terminal: ts.start, Gone: GroupGone}); !errors.Is(err, ErrMoveFellBack) {
+				t.Fatalf("OpenFresh = %v, want the fall back", err)
+			}
+		},
+	}
+	for name, end := range ends {
+		for _, pressed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, Terminal pressed %v", name, pressed), func(t *testing.T) {
+				s, p := openingSession(t, true, false)
+				f, ts := sessiontest.NewFakeProtocol(), &terminals{}
+				ts.cleanup(t)
+				end(t, s, p, ts)
+				m := MoveStarts{Protocol: f.Start(), Terminal: ts.start, Gone: GroupGone}
+				if pressed {
+					if _, err := s.SwapWay(WayTerminal, m); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// The note's callback, held until now.
+				_, err := s.NoteOpeningEnd(m)
+				to, _ := s.Noted()
+				switch {
+				case pressed && (!errors.Is(err, ErrOpeningNoteWithdrawn) || to != ""):
+					t.Fatalf("after a press of Terminal: %v, noted %q", err, to)
+				case !pressed && (err != nil || to != WayProtocol):
+					t.Fatalf("with no press: %v, noted %q", err, to)
+				}
+				if _, err := s.NoteOpeningEnd(m); !errors.Is(err, ErrOpeningNoteWithdrawn) {
+					t.Fatalf("a second note: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// An unused chat whose fresh terminal did not start goes back to its chat
+// started afresh, on a new conversation, and is unused still: the next
+// press of Terminal takes the fresh way again. The unused conversation is
+// never resumed.
+func TestAnUnusedChatThatCouldNotGoBackIsStillUnused(t *testing.T) {
+	s, p := openingSession(t, true, false)
+	f, ts, fresh := sessiontest.NewFakeProtocol(), &terminals{}, &terminals{}
+	ts.cleanup(t)
+	fresh.cleanup(t)
+	draw(t, s, p, claudePromptRow(""))
+	if err := s.OpenFresh(s.ReadPrompt(), MoveStarts{Protocol: f.Start(), Terminal: ts.start, Gone: GroupGone}); err != nil {
+		t.Fatalf("OpenFresh = %v", err)
+	}
+	unused := s.Info().AgentSession.ID
+	var resumed []string
+	var mu sync.Mutex
+	resume := ProtocolStart(func(_ context.Context, conv string) (Child, Protocol, error) {
+		mu.Lock()
+		resumed = append(resumed, conv)
+		mu.Unlock()
+		return nil, nil, errors.New("a resume")
+	})
+	var tries atomic.Int32
+	failOnce := func(ctx context.Context, conv string, cols, rows uint16) (Process, error) {
+		if tries.Add(1) == 1 {
+			return nil, errors.New("the terminal did not start")
+		}
+		return fresh.start(ctx, conv, cols, rows)
+	}
+	again := sessiontest.NewFakeProtocol()
+	m := MoveStarts{Protocol: resume, Terminal: ts.start, FreshTerminal: failOnce, FreshProtocol: again.Start(), Gone: GroupGone}
+	if st, err := s.SwapWay(WayTerminal, m); err != nil || !st.Moving {
+		t.Fatalf("the first press: %+v %v", st, err)
+	}
+	settled(t, s)
+	back := s.Info().AgentSession.ID
+	if s.Way() != WayProtocol || s.Info().Status.Ended() || again.StartedOn() != back || back == unused || !s.unusedNow() {
+		t.Fatalf("after the failed fresh terminal: way %s, ended %v, chat afresh on %q (the session's %q, the unused %q), unused %v",
+			s.Way(), s.Info().Status.Ended(), again.StartedOn(), back, unused, s.unusedNow())
+	}
+	if st, err := s.SwapWay(WayTerminal, m); err != nil || !st.Moving {
+		t.Fatalf("the second press: %+v %v", st, err)
+	}
+	settled(t, s)
+	got := fresh.started()
+	if s.Way() != WayTerminal || len(got) != 1 || got[0] == unused || got[0] == back || len(ts.started()) != 0 {
+		t.Fatalf("the second press: way %s, fresh terminals %v, resumed terminals %v", s.Way(), got, ts.started())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(resumed) != 0 {
+		t.Fatalf("a chat resumed: %v", resumed)
 	}
 }

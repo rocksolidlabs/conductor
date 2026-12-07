@@ -328,9 +328,43 @@ func (s *Local) newWrite(ctx context.Context, data []byte, deadline time.Time, o
 			return nil
 		}
 	}
+	// gated says the write is inside the write gate (writeGate.enter):
+	// every other session's write registers there as the last thing
+	// before it is committed, and is accounted before it leaves, so that a
+	// fresh move's admission, which closes the gate and lets registered
+	// writes finish, reads the fact of every write it does not refuse.
+	// Atomic state alone: no lock, no screen read.
+	gated := false
+	if !s.opts.Opens {
+		prior := w.last
+		w.last = func() error {
+			if prior != nil {
+				if err := prior(); err != nil {
+					return err
+				}
+			}
+			if hook := s.beforeWriteGate.Load(); hook != nil {
+				(*hook)()
+			}
+			if !s.writeGate.enter() {
+				// A fresh move was admitted: the write is refused, never
+				// written into a terminal about to be stopped.
+				return ErrMoving
+			}
+			gated = true
+			return nil
+		}
+	}
 	w.made = func() func() {
 		if !accounted {
 			s.account(w.data, o)
+		}
+		if gated {
+			if hook := s.inWriteGate.Load(); hook != nil {
+				(*hook)()
+			}
+			gated = false
+			s.writeGate.leave()
 		}
 		return s.boxWrote(w.data, o)
 	}

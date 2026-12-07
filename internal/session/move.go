@@ -111,6 +111,12 @@ type MoveStarts struct {
 	// nothing of to resume (Local.freshUnused). Nil, and such a chat goes
 	// back as any other does.
 	FreshTerminal func(ctx context.Context, conversation string, cols, rows uint16) (Process, error)
+	// FreshProtocol, when set, starts a chat's child afresh on a new
+	// conversation (the recipe's start, every later start on it resuming
+	// it): the way back to such a chat when its fresh terminal did not
+	// start, the chat started as it was, never a resume of the conversation
+	// that holds nothing. Nil, and that way back resumes it.
+	FreshProtocol ProtocolStart
 }
 
 // Grouped is a process that knows its process group, as its Runtime
@@ -200,8 +206,12 @@ func (s *Local) swapWay(to string, m MoveStarts, r Reading, last bool) (MoveStat
 		return st, ErrMoving
 	case to == from:
 		// Pressed away: the noted move goes; a press of Terminal ends an
-		// opening in Chat, and nothing is noted for it.
+		// opening in Chat, and nothing is noted for it, nor for an opening
+		// that ended just before it (its note withdrawn: NoteOpeningEnd).
 		told := to == WayTerminal && s.endOpeningLocked()
+		if to == WayTerminal {
+			s.openNoteOwed = false
+		}
 		if s.noted != "" {
 			s.clearNotedLocked()
 			told = true
@@ -288,10 +298,46 @@ func (s *Local) swapWay(to string, m MoveStarts, r Reading, last bool) (MoveStat
 // session and starts missing, as SwapWay refuses them; ErrMoving;
 // ErrSessionEnded.
 func (s *Local) NoteWay(to string, m MoveStarts) (MoveState, error) {
+	return s.noteWay(to, m, false)
+}
+
+// ErrOpeningNoteWithdrawn is NoteOpeningEnd on a session whose opening's
+// note is not owed: a press of Terminal withdrew it, or it was made.
+var ErrOpeningNoteWithdrawn = errors.New("session: the opening's note was withdrawn")
+
+// NoteOpeningEnd is NoteWay to Chat for an opening in Chat that ended
+// without its chat (EndOpening, or its fresh move's fall back): the note
+// the end left owed, under the lock that ends the opening and that a press
+// of Terminal takes, so that a press made between the end and this call
+// withdraws it (ErrOpeningNoteWithdrawn, nothing noted). Made once.
+func (s *Local) NoteOpeningEnd(m MoveStarts) (MoveState, error) {
+	return s.noteWay(WayProtocol, m, true)
+}
+
+// DropOpeningNote takes the note an opening's end left owed without
+// making it (its starts were refused): true when one was owed.
+func (s *Local) DropOpeningNote() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owed := s.openNoteOwed
+	s.openNoteOwed = false
+	return owed
+}
+
+// noteWay is NoteWay; opening, NoteOpeningEnd's, made only while the note
+// an opening's end left is owed, which it takes.
+func (s *Local) noteWay(to string, m MoveStarts, opening bool) (MoveState, error) {
 	if to != WayTerminal && to != WayProtocol {
 		return MoveState{}, errors.New("session: no such way")
 	}
 	s.mu.Lock()
+	if opening {
+		if !s.openNoteOwed {
+			s.mu.Unlock()
+			return MoveState{Way: s.wayLocked()}, ErrOpeningNoteWithdrawn
+		}
+		s.openNoteOwed = false
+	}
 	from := s.wayLocked()
 	st := MoveState{Way: from, Noted: s.noted, Why: s.notedWhy}
 	var err error
@@ -692,11 +738,19 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 		endStopped()
 		return
 	}
-	if freshBack {
+	back, backFresh := m, false
+	switch {
+	case freshBack && m.FreshProtocol != nil:
+		// The chat's conversation holds nothing: the way back starts the
+		// chat afresh, as it was started, on a new conversation, never a
+		// resume of the one that holds nothing; and it is unused still.
+		s.freshConversation()
+		back.Protocol, backFresh = m.FreshProtocol, true
+	case freshBack:
 		// The way back is the chat's own conversation.
 		s.setConversation(kept)
 	}
-	if _, err := s.startWay(ctx, from, m, false, first); err != nil {
+	if _, err := s.startWay(ctx, from, back, false, first); err != nil {
 		s.log.Warn("the way back did not start either", "to", from, "err", err)
 		if stopped() {
 			endStopped()
@@ -704,6 +758,18 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 		}
 		s.endMove(first, moveWords(m, from, err))
 		return
+	}
+	if backFresh {
+		// Back in a chat no message has reached: the next press of
+		// Terminal takes the fresh way again (before the move's end, while
+		// nothing can be appended). The starts it was made again with are
+		// the chat's from now on, for every later way back of it (the one
+		// it takes by itself among them): its terminal resumes it, by the
+		// conversation it was made on.
+		s.mu.Lock()
+		s.freshUnused = true
+		s.movedWith = back
+		s.mu.Unlock()
 	}
 	why = first
 	s.moved(from, first)
@@ -729,9 +795,14 @@ func (s *Local) finishMove(why, refused string) {
 	done := s.moveDone
 	retry := refused != "" && s.keepNoteLocked(refused)
 	s.moveDone, s.moveCancel, s.moveNote = nil, nil, nil
+	// A fresh move's write gate opens again with its end (admitFreshLocked).
+	s.writeGate.open()
 	// A move's end ends an opening in Chat, whichever way it went: a chat,
-	// or a terminal again (its fresh start failed).
-	s.endOpeningLocked()
+	// or a terminal again (its fresh start failed), which owes the note of
+	// a launch as Chat (NoteOpeningEnd) from this moment.
+	if s.endOpeningLocked() && s.way.Load() == nil && !s.info.Status.Ended() {
+		s.openNoteOwed = true
+	}
 	if s.info.Status.Ended() {
 		// The session's end says why (its activity and transcript).
 		why = ""

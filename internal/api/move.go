@@ -131,14 +131,15 @@ func (s *Server) startsOf(local *session.Local, l *chatLaunch) (session.MoveStar
 	}
 	if opensChat(l.agent) {
 		// A chat a fresh move began that never took a message goes back to
-		// a fresh terminal; a press of Chat before the first reply is a
-		// fresh move where the session's admission takes it.
-		m.FreshTerminal = s.freshTerminalStart(l)
+		// a fresh terminal (and, should that not start, to its chat started
+		// afresh); a press of Chat before the first reply is a fresh move
+		// where the session's admission takes it.
+		fresh, err := s.freshMoveStarts(local, l)
+		if err != nil {
+			return session.MoveStarts{}, err
+		}
+		m.FreshTerminal, m.FreshProtocol = fresh.FreshTerminal, fresh.FreshProtocol
 		if !info.FirstTurn {
-			fresh, err := s.freshMoveStarts(local, l)
-			if err != nil {
-				return session.MoveStarts{}, err
-			}
 			m.Fresh = &fresh
 		}
 	}
@@ -151,7 +152,8 @@ func (s *Server) startsOf(local *session.Local, l *chatLaunch) (session.MoveStar
 // start, its permission mode a person's chat's, every later start on it
 // resuming it; the terminal afresh on another should the chat not start;
 // and, for a chat that never took a message, a fresh terminal on the way
-// back.
+// back, and that chat started afresh again should the fresh terminal not
+// start (FreshProtocol).
 func (s *Server) freshMoveStarts(local *session.Local, l *chatLaunch) (session.MoveStarts, error) {
 	resumeChat, err := s.chatStart(local)
 	if err != nil {
@@ -161,7 +163,7 @@ func (s *Server) freshMoveStarts(local *session.Local, l *chatLaunch) (session.M
 	if err != nil {
 		return session.MoveStarts{}, err
 	}
-	m := session.MoveStarts{Protocol: chat, Terminal: term, FreshTerminal: s.freshTerminalStart(l), Gone: session.GroupGone, Words: moveWordsFor(l.agent.Protocol.Name)}
+	m := session.MoveStarts{Protocol: chat, Terminal: term, FreshTerminal: s.freshTerminalStart(l), FreshProtocol: chat, Gone: session.GroupGone, Words: moveWordsFor(l.agent.Protocol.Name)}
 	if seam := s.moveSeam; seam != nil {
 		id := local.Info().ID
 		m.AfterOldExit = func() { seam(id) }

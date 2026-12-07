@@ -99,9 +99,30 @@ func (s *Server) openInChat(local *session.Local) {
 	s.track(func() {
 		crew.OpenInChat(ctx, local, crew.Opening{
 			Starts: func(ctx context.Context) (session.MoveStarts, error) { return s.openStarts(ctx, local) },
-			Note:   func() { s.noteChatAtLaunch(ctx, local) },
+			Note:   func() { s.noteOpeningEnd(ctx, local) },
 		})
 	})
+}
+
+// noteOpeningEnd notes local's move to Chat as noteChatAtLaunch does, for
+// an opening that ended without its chat: only while the note its end left
+// is owed (session.Local.NoteOpeningEnd), so that a press of Terminal made
+// since withdraws it, nothing noted and nothing said.
+func (s *Server) noteOpeningEnd(ctx context.Context, local *session.Local) {
+	starts, words := s.moveStarts(ctx, local, session.WayProtocol)
+	if words == "" {
+		_, err := local.NoteOpeningEnd(starts)
+		var refusal *session.MoveRefusal
+		if !errors.As(err, &refusal) {
+			// Noted; withdrawn; or the session ended or moves: nothing to say.
+			return
+		}
+		words = refusal.Words
+	} else if !local.DropOpeningNote() {
+		return
+	}
+	s.log.Info("a launch as a chat stays in its terminal", "session", local.Info().ID, "why", words)
+	local.Record(session.ActivityEntry{Type: session.ActivityStatus, Message: words})
 }
 
 // refuseLaunchWay answers a launch whose way is not one, or one the agent

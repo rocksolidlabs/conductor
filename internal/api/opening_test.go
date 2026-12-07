@@ -260,3 +260,120 @@ func TestListingSaysOpensChat(t *testing.T) {
 		t.Fatal("the built-in Claude Code does not open a chat")
 	}
 }
+
+// The note of an opening that ended without its chat is the server's
+// noteOpeningEnd: held until a press of Terminal has been made through the
+// route, it notes nothing and says nothing; with no press it notes the
+// move once.
+func TestAPressOfTerminalWithdrawsTheOpeningsNote(t *testing.T) {
+	for _, pressed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "pressed", false: "not pressed"}[pressed], func(t *testing.T) {
+			c := newMoveEnv(t, nil, nil)
+			openingTerminals(c)
+			code, out := c.launchAs(t, map[string]any{"way": session.WayProtocol})
+			if code != http.StatusCreated {
+				t.Fatalf("the launch: %d %v", code, out)
+			}
+			l := c.local(out["id"].(string))
+			// The opening's look ends it (something written), its note's
+			// callback not yet run.
+			if !l.EndOpening() {
+				t.Fatal("the opening did not end")
+			}
+			if pressed {
+				if code, out := c.move(t, l.Info().ID, session.WayTerminal); code != http.StatusOK || out["noted"] != nil {
+					t.Fatalf("Terminal: %d %v", code, out)
+				}
+			}
+			c.srv.noteOpeningEnd(t.Context(), l)
+			to, why := l.Noted()
+			switch {
+			case pressed && to != "":
+				t.Fatalf("noted %q after a press of Terminal", to)
+			case !pressed && (to != session.WayProtocol || why != session.AfterFirstReplyWords):
+				t.Fatalf("not noted: %q %q", to, why)
+			}
+		})
+	}
+}
+
+// A press of Terminal on a chat an opening began is given the fresh way
+// back and the chat's fresh start for that way back's failure.
+func TestAPressOfTerminalOnAnOpenedChatHasTheFreshStarts(t *testing.T) {
+	c := newMoveEnv(t, nil, nil)
+	terms := openingTerminals(c)
+	l := openedAsChat(t, c, terms)
+	until(t, "the chat", func() bool { return l.Way() == session.WayProtocol && !l.Moving() })
+	m, words := c.srv.moveStarts(t.Context(), l, session.WayTerminal)
+	if words != "" || m.FreshTerminal == nil || m.FreshProtocol == nil || m.Terminal == nil {
+		t.Fatalf("the starts: %q, fresh terminal %v, fresh chat %v", words, m.FreshTerminal != nil, m.FreshProtocol != nil)
+	}
+}
+
+// A chat made again after its fresh terminal failed is that chat from then
+// on: once it takes a message, its own way back (its agent not signed in)
+// and a press of Terminal resume it in the terminal, by the conversation it
+// was made again on, never a fresh start on that id.
+func TestAChatMadeAgainGoesBackByItsOwnStarts(t *testing.T) {
+	for _, how := range []string{"its own way back", "a press of Terminal"} {
+		t.Run(how, func(t *testing.T) {
+			env := map[string]string{}
+			if how == "its own way back" {
+				env["STUB_PROTOCOL_SIGNED_OUT"] = "1"
+			}
+			c := newMoveEnv(t, env, nil)
+			var mu sync.Mutex
+			var procs []*sessiontest.FakeProc
+			starts := 0
+			c.rt.Terminal = func(ext.TerminalSpec) (*sessiontest.FakeProc, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				starts++
+				if starts == 2 {
+					// The fresh terminal of the first press of Terminal.
+					return nil, errors.New("the terminal did not start")
+				}
+				p := sessiontest.NewFakeProc()
+				procs = append(procs, p)
+				return p, nil
+			}
+			terms := func() []*sessiontest.FakeProc {
+				mu.Lock()
+				defer mu.Unlock()
+				return append([]*sessiontest.FakeProc(nil), procs...)
+			}
+			l := openedAsChat(t, c, terms)
+			until(t, "the chat", func() bool { return l.Way() == session.WayProtocol && !l.Moving() })
+			first := l.Info().AgentSession.ID
+			if code, out := c.move(t, l.Info().ID, session.WayTerminal); code != http.StatusOK || out["moving"] != true {
+				t.Fatalf("the first press: %d %v", code, out)
+			}
+			until(t, "the chat made again", func() bool { return len(c.pipeSpecs()) == 2 && l.Way() == session.WayProtocol && !l.Moving() })
+			again := l.Info().AgentSession.ID
+			if again == first || indexOf(c.pipeSpecs()[1].Argv, "--session-id") < 0 || c.pipeSpecs()[1].Argv[indexOf(c.pipeSpecs()[1].Argv, "--session-id")+1] != again {
+				t.Fatalf("the chat made again: %q on %q (the first on %q)", c.pipeSpecs()[1].Argv, again, first)
+			}
+			if _, err := l.Submit(context.Background(), session.Submission{Text: "hello"}); err != nil && !errors.Is(err, session.ErrSubmitPending) {
+				t.Fatal(err)
+			}
+			if how == "a press of Terminal" {
+				entriesWhen(t, l, "the message answered", func(es []session.TranscriptEntry) bool {
+					return hasEntry(es, func(e session.TranscriptEntry) bool { return e.Kind == session.EntryText && e.Final })
+				})
+				until(t, "the turn's end", func() bool {
+					code, out := c.move(t, l.Info().ID, session.WayTerminal)
+					return code == http.StatusOK && out["moving"] == true
+				})
+			}
+			until(t, "the terminal", func() bool { return l.Way() == session.WayTerminal && !l.Moving() })
+			asked := c.rt.Asked("StartTerminal")
+			argv := asked[len(asked)-1].Spec.(ext.TerminalSpec).Argv
+			if i := indexOf(argv, "--resume"); i < 0 || argv[i+1] != again || indexOf(argv, "--session-id") >= 0 {
+				t.Fatalf("the terminal: %q, want --resume %s", argv, again)
+			}
+			if l.Info().Status.Ended() {
+				t.Fatal("the session ended")
+			}
+		})
+	}
+}
