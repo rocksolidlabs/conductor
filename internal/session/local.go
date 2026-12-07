@@ -4313,14 +4313,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// exemption from the written fact needs (exemptWrite).
 		drawnNow := false
 		if s.trust != nil && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && s.trust.Watching() {
-			_, drawn, on := s.startupShownOn(s.trust.Text())
-			if drawn == "" && s.asked != nil {
-				// The tail finds none: the screen may still show the question,
-				// its heading pushed out of the tail by a redraw in place.
-				whole, _, _, _ := s.asked.Whole()
-				_, drawn, on = s.startupDrawnOn(whole)
-			}
-			if drawn != "" && !sameWords(drawn, shown.words()) {
+			if _, drawn, on := s.startupShownOn(s.trust.Text()); drawn != "" && !sameWords(drawn, shown.words()) {
 				shownDrawn = false
 			} else {
 				drawnNow = on
@@ -4392,37 +4385,16 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		startupDrawn, spaceDrawn := false, false
 		var startupWords string
 		if s.trust != nil && !quiet && !isTerminalReport(data) && s.trust.Watching() {
-			// Which startup question the session recognises is drawn now,
-			// asked or not yet, is read off the screen (startupDrawnOn), never
-			// off the output's tail alone: a dialog redrawn in place (a box
-			// ticked, its foot line drawn again) pushes its heading out of the
-			// tail while the screen still shows it, and the screen is what a
-			// person answers. The screen is the one reading the write takes
-			// here; the tail is read only once the screen shows a question.
-			var q *StartupQuestion
-			var words, text string
-			if s.asked != nil {
-				whole, _, _, _ := s.asked.Whole()
-				var on bool
-				q, words, on = s.startupDrawnOn(whole)
-				// The present evidence a raw dialog key's exemption from the
-				// written fact needs (exemptWrite), and from the same reading,
-				// whether that question offers Space (StartupQuestion.Space).
-				startupDrawn = on
-				spaceDrawn = on && q.Space
-				if q != nil {
-					// The items its keys pick are counted on the tail as they
-					// were, or on the screen where the tail no longer holds
-					// the heading.
-					text = s.trust.Text()
-					if !q.Pattern.MatchString(text) {
-						text = whole
-					}
-				}
-			} else {
-				text = s.trust.Text()
-				q, words, _ = s.startupShownOn(text)
-			}
+			text := s.trust.Text()
+			q, words, on := s.startupShownOn(text)
+			// A startup question the session recognises on the screen now,
+			// in this reading, whether or not it is asked yet: the present
+			// evidence a raw dialog key's exemption from the written fact
+			// needs (exemptWrite).
+			startupDrawn = on
+			// Which question it is, from the same reading: one whose screen
+			// offers Space (StartupQuestion.Space) exempts a single Space too.
+			spaceDrawn = on && q != nil && q.Space
 			if q != nil && picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, maybe) {
 				startupWords = words
 				if picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, keys) {
@@ -5643,22 +5615,6 @@ func (s *Local) startupSeen(text string) (q *StartupQuestion, words string, seen
 func (s *Local) startupShown(text string) (*StartupQuestion, string) {
 	q, words, _ := s.startupShownOn(text)
 	return q, words
-}
-
-// startupDrawnOn is the startup question the screen whole shows (one reading
-// of the screen model the questions are read from, asked), as lastStartupQ
-// tells it on that text, read as it is or with every horizontal space a plain
-// one, with its words off that same text: nil, "" and false for none, or for
-// one whose words that text does not show.
-func (s *Local) startupDrawnOn(whole string) (*StartupQuestion, string, bool) {
-	for _, text := range []string{whole, plainSpaces(whole)} {
-		if q, _ := s.lastStartupQ(text); q != nil {
-			if w := q.words(text); w != "" {
-				return q, w, true
-			}
-		}
-	}
-	return nil, "", false
 }
 
 // startupShownOn is startupShown with whether the question's words are on
