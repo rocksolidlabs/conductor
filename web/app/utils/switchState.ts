@@ -138,13 +138,18 @@ export function switchState(f: SwitchFacts): SwitchState {
   return s
 }
 
+/** The terminal of a session that opens in Chat is shown, the line above it saying the move to come (movesOnceReady). */
+export function opensLineShown(f: SwitchFacts, s: SwitchState): boolean {
+  return s.shown && !f.starting && !!f.opens && !!f.opensShown && f.way === 'terminal'
+}
+
 /**
  * The line above the pane: while the terminal of a session that opens in Chat is shown, the move to come, which no other words hide;
  * else the words of a press of a side that cannot be taken (`held`, shown a moment), else the switch's own line, the at-rest line
  * being the Chat side's tooltip alone.
  */
 export function wayLineOf(f: SwitchFacts, s: SwitchState, held: string): string {
-  if (s.shown && !f.starting && f.opens && f.opensShown && f.way === 'terminal') return s.line
+  if (opensLineShown(f, s)) return s.line
   return held || (s.shown && s.line !== ENDS_TERMINAL_WORK ? s.line : '')
 }
 

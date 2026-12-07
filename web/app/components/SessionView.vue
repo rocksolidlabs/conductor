@@ -22,7 +22,8 @@ import type { ChangeRow } from '~/utils/changes'
 import type { CommitRow } from '~/utils/commits'
 import type { FileHeader, SessionWay, TranscriptEntry } from '~/utils/protocol'
 import type { SessionConnection } from '~/composables/useSessionConnection'
-import { ENDS_TERMINAL_WORK, firstReplyOf, refusalStands, sidePress, switchState, wayLineOf, type Refusal, type RefusalBasis, type SwitchFacts } from '~/utils/switchState'
+import { ENDS_TERMINAL_WORK, firstReplyOf, opensLineShown, refusalStands, sidePress, switchState, wayLineOf, type Refusal, type RefusalBasis, type SwitchFacts } from '~/utils/switchState'
+import { waitingTask } from '~/utils/pendingLine'
 import { joinTop } from '~/utils/changes'
 import { canSendToAgent } from '~/utils/chat'
 import { ApiError } from '~/composables/useApi'
@@ -449,6 +450,9 @@ onBeforeUnmount(() => clearTimeout(heldTimer))
 watch(id, () => (heldLine.value = ''))
 /** The switch's line above the terminal: what a press did or why it waits; the at-rest line is the Chat side's own tooltip. */
 const wayLine = computed(() => wayLineOf(switchFacts.value, switched.value, heldLine.value))
+// The task this window holds while the agent's own program asks first: the person's own row under the line that says the move to come.
+const firstLines = usePendingLines()
+const waiting = computed(() => waitingTask(firstLines, id.value, opensLineShown(switchFacts.value, switched.value)))
 // Every `way` message takes away the refusal of the last press: the session's way, its noted move and whether it moves are told anew.
 watch(
   conn,
@@ -1159,6 +1163,7 @@ palette.registerPage(() => {
               <UIcon name="i-lucide-arrow-left-right" class="size-3.5 flex-none" aria-hidden="true" />
               <span class="min-w-0">{{ wayLine }}</span>
             </p>
+            <OwnLineRow v-if="waiting" :text="waiting" clamp mark="waiting-task" class="flex-none" />
             <p v-if="firstLine" class="flex flex-none items-center gap-2 rounded-md border border-default bg-elevated/60 px-3 py-1.5 text-xs text-muted" data-first-message>
               <UIcon name="i-lucide-message-square-text" class="size-3.5 flex-none" aria-hidden="true" />
               <span class="min-w-0 truncate" :title="firstLine">{{ firstLine }}</span>

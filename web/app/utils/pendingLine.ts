@@ -247,6 +247,17 @@ export function pendingStep(line: Pick<PendingLine, 'state' | 'own'> | undefined
 }
 
 /**
+ * The task this window holds for a session that opens in Chat, drawn as the person's row under the line that says the move to come
+ * while the terminal is shown (`lineShown`): its text while it was never sent; nothing once it is sent (dispatched, whatever its
+ * word), gone back to the box, or the opening's line gone.
+ */
+export function waitingTask(lines: PendingLines, id: string, lineShown: boolean): string | undefined {
+  if (!lineShown) return undefined
+  const l = lines.get(id)
+  return l?.state === 'pending' ? l.text : undefined
+}
+
+/**
  * The session's first line as its row is drawn: its record, until the entry the owner named for it (`entry`, sawEntry) is among the
  * page's entries, `seqs`, so that the redraw that draws the entry stops drawing the row; and from then on never (`entryDrawn`).
  * Nothing else hides the row: no text and no name is compared, and where the owner names no entry (an owner whose welcome lacks

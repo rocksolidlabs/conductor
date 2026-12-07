@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AFTER_FIRST_REPLY, AFTER_NEXT_REPLY, ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING, MOVING_TO_CHAT, MOVING_TO_TERMINAL, NOT_QUALIFIED, firstReplyOf, movesOnceReady, pressFor, refusalStands, sidePress, switchState, wayLineOf, type Refusal, type SwitchFacts } from './switchState'
+import { AFTER_FIRST_REPLY, AFTER_NEXT_REPLY, ENDS_CHAT_WORK, ENDS_TERMINAL_WORK, MEMBER_CHAT, MEMBER_IN_TERMINAL, MEMBER_TERMINAL, MOVES_TO_CHAT, MOVES_TO_TERMINAL, MOVING, MOVING_TO_CHAT, MOVING_TO_TERMINAL, NOT_QUALIFIED, firstReplyOf, movesOnceReady, opensLineShown, pressFor, refusalStands, sidePress, switchState, wayLineOf, type Refusal, type SwitchFacts } from './switchState'
 
 const at = (f: Partial<SwitchFacts>): SwitchFacts => ({
   hasProtocol: true, way: 'terminal', noted: '', why: '', canMove: true, firstReply: true, qualified: true, inTurn: false, moving: false, ...f,
@@ -243,5 +243,18 @@ describe('wayLineOf: the line above the pane', () => {
     // The chat drawn starting draws no line.
     const starting = at({ starting: true, opens: true, firstReply: false })
     expect(wayLineOf(starting, switchState(starting), '')).toBe('')
+  })
+  it('opensLineShown: true exactly while the line says the move to come, the task drawn under it', () => {
+    const shown = at({ firstReply: false, opens: true, opensShown: true, agent: 'Claude Code' })
+    expect(opensLineShown(shown, switchState(shown))).toBe(true)
+    // Its move to the chat under way: still the terminal, the line and the task with it.
+    const moving = { ...shown, moving: true, movingTo: 'protocol' as const }
+    expect(opensLineShown(moving, switchState(moving))).toBe(true)
+    for (const f of [
+      { ...shown, starting: true },
+      { ...shown, opensShown: false },
+      { ...shown, opens: false },
+      { ...shown, way: 'protocol' as const },
+    ]) expect(opensLineShown(f, switchState(f))).toBe(false)
   })
 })

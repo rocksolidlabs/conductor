@@ -14,6 +14,7 @@ const diff = readFileSync(new URL('./InlineDiff.vue', import.meta.url), 'utf8')
 const words = readFileSync(new URL('./ChatWords.vue', import.meta.url), 'utf8')
 const question = readFileSync(new URL('./PermissionQuestion.vue', import.meta.url), 'utf8')
 const terminal = readFileSync(new URL('./TerminalView.vue', import.meta.url), 'utf8')
+const own = readFileSync(new URL('./OwnLineRow.vue', import.meta.url), 'utf8')
 const tile = readFileSync(new URL('./SessionTile.vue', import.meta.url), 'utf8')
 const wall = readFileSync(new URL('./RunWall.vue', import.meta.url), 'utf8')
 const template = (src: string) => src.slice(src.indexOf('<template>'))
@@ -203,8 +204,10 @@ describe('the chat', () => {
   it('givesAPhonesBodyTheRowsWidth: below sm a row\'s picture sits on its name\'s line and the body starts at the row\'s left', () => {
     const t = template(view)
     // Both rows place their picture over the name's line, which leaves it room, so the body takes the row's whole width.
-    // (Three more for the first line's row and the agent's row while it starts, drawn alike.)
-    expect(t.match(/max-sm:absolute max-sm:top-3 max-sm:left-2\.5/g) ?? []).toHaveLength(6)
+    // (One more for the agent's row while it starts, drawn alike; the first line's row is the person's own row, OwnLineRow.)
+    expect(t.match(/max-sm:absolute max-sm:top-3 max-sm:left-2\.5/g) ?? []).toHaveLength(4)
+    expect(template(own).match(/max-sm:absolute max-sm:top-3 max-sm:left-2\.5/g) ?? []).toHaveLength(2)
+    expect(template(own)).toMatch(/max-sm:min-h-6 max-sm:pl-8"><bdi/)
     expect(t).toContain('class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-prompt')
     expect(t).toContain('class="relative flex gap-3 px-2.5 pt-3" :class="b.key === lastKey ? \'pb-0\' : \'pb-3\'" data-chat-reply>')
     expect(t).toContain('data-chat-prompt-by>')
@@ -306,11 +309,13 @@ describe('a session that opens in Chat: the chat drawn starting (boards 1 and 2)
     expect(template(view)).toContain("<span data-chat-starting-words>Starting {{ agentName || 'the agent' }}…</span>")
   })
   it("draws this window's first line as the person's row, signed with the name its lines are signed with, unconfirmed in the existing words", () => {
-    expect(template(view)).toContain('<article v-if="firstLine" class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-pending :data-pending-state="firstLine.state">')
-    expect(view).toContain('const you = useIdentity().name')
+    // The row is the person's own row (OwnLineRow), its text whole in the chat.
+    expect(template(view)).toContain('<OwnLineRow v-if="firstLine" :text="firstLine.text" :state="firstLine.state" mark="chat-pending" :data-pending-state="firstLine.state" />')
+    expect(own).toContain('<article class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" v-bind="marks.row">')
+    expect(own).toContain('const you = useIdentity().name')
     // Drawn while its record lasts and until the entry the owner named is among the drawn entries (shownLine): no text, no name.
     expect(view).toContain('const firstLine = computed(() => (props.pending && !props.tile ? shownLine(props.pending, props.pendingKey, entries.value) : undefined))')
-    expect(template(view)).toContain(`<span v-if="firstLine.state === 'uncertain'" class="text-[11px] text-muted" data-chat-prompt-line>{{ UNCONFIRMED_LINE }}</span>`)
+    expect(template(own)).toContain(`<span v-if="state === 'uncertain'" class="text-[11px] text-muted" data-chat-prompt-line>{{ UNCONFIRMED_LINE }}</span>`)
   })
   it('a line sent while it starts is the session\'s first, kept to go once the chat is ready; the box keeps the cursor only with no first line', () => {
     const send = view.slice(view.indexOf('async function send('), view.indexOf('async function stop()'))

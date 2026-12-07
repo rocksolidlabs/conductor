@@ -13,7 +13,6 @@ import { initials } from '~/utils/sessions'
 import { askAgainText, CODE_COLOURS, CodeColours, replyText, replyTurn } from '~/utils/chatCode'
 import { chatWidthClasses } from '~/utils/chatWidth'
 import { MESSAGE_FAILED, shownLine, type PendingLines } from '~/utils/pendingLine'
-import { UNCONFIRMED_LINE } from '~/utils/transcript'
 
 /**
  * A session run as a chat (docs/plans/chat-or-terminal.md, design 11), where its terminal is drawn otherwise: quiet by design. What
@@ -88,8 +87,6 @@ const entries = computed(() => {
 })
 /** The session opens in Chat: its chat drawn starting (TerminalView's word, through the move to the chat that began from there). */
 const opening = computed(() => props.starting)
-/** The name this page signs its lines with (its hello's), for the first line's row. */
-const you = useIdentity().name
 /**
  * The session's first line, as this window keeps it, drawn as the person's row while its record lasts (until its connection's word)
  * and until the entry the owner named for it is drawn (shownLine: the same redraw draws that entry and drops the row).
@@ -451,16 +448,7 @@ watch(
         </template>
         <!-- The session's first line, this window's own, as the person's row until the transcript's entry or the acknowledgement comes;
              a line with no word in time says so, in the words of an unconfirmed message. -->
-        <article v-if="firstLine" class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-pending :data-pending-state="firstLine.state">
-          <span v-if="you" class="grid size-6 flex-none place-items-center rounded-full text-[10px] font-semibold select-none max-sm:absolute max-sm:top-3 max-sm:left-2.5" :class="avatarTone(you)" aria-hidden="true">{{ initials(you) }}</span>
-          <span v-else class="grid size-6 flex-none place-items-center rounded-full bg-accented text-muted max-sm:absolute max-sm:top-3 max-sm:left-2.5" aria-hidden="true"><UIcon name="i-lucide-user" class="size-3.5" /></span>
-          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span v-if="you" class="flex items-center gap-1 text-xs font-semibold text-muted max-sm:min-h-6 max-sm:pl-8"><bdi class="min-w-0 truncate" data-chat-pending-name>{{ you }}</bdi></span>
-            <span v-else class="min-h-6 sm:hidden" aria-hidden="true" />
-            <p class="max-w-[76ch] text-sm whitespace-pre-wrap break-words text-highlighted" data-chat-pending-text>{{ firstLine.text }}</p>
-            <span v-if="firstLine.state === 'uncertain'" class="text-[11px] text-muted" data-chat-prompt-line>{{ UNCONFIRMED_LINE }}</span>
-          </div>
-        </article>
+        <OwnLineRow v-if="firstLine" :text="firstLine.text" :state="firstLine.state" mark="chat-pending" :data-pending-state="firstLine.state" />
         <!-- The agent's row while it starts: its picture and name, a spinner and the one line. Always the conversation's last row, it
              gives up the space under it as a last reply does (lastKey): the conversation ends 12 px above the box whatever its last
              row is, so nothing moves by 12 px when the chat is ready. -->

@@ -942,3 +942,105 @@ test('a press of Chat on a fresh terminal session moves it at once; a press at a
     await page.context().close()
   }
 })
+
+/**
+ * Whether the session view's terminal shows its startup question whole: its first and last lines in the terminal's rows on screen,
+ * and those rows inside the window.
+ */
+async function questionWhole(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    type Term = { element?: HTMLElement; rows: number; buffer: { active: { viewportY: number; length: number; getLine(i: number): { translateToString(trim?: boolean): string } | undefined } } }
+    const t = (window as unknown as { __terms: Term[] }).__terms.filter((x) => x.element?.isConnected && x.element.closest('[data-session-way]')).at(-1)
+    if (!t?.element) return false
+    const lines: string[] = []
+    for (let i = 0; i < t.buffer.active.length; i++) lines.push(t.buffer.active.getLine(i)?.translateToString(true) ?? '')
+    const first = lines.findIndex((l) => l.includes('Accessing workspace'))
+    const last = lines.findIndex((l) => l.includes('Enter to confirm'))
+    if (first < 0 || last < first) return false
+    const top = t.buffer.active.viewportY
+    if (first < top || last >= top + t.rows) return false
+    const screen = t.element.querySelector('.xterm-screen')?.getBoundingClientRect()
+    if (!screen || screen.height === 0) return false
+    const row = screen.height / t.rows
+    const firstTop = screen.top + (first - top) * row
+    const lastBottom = screen.top + (last - top + 1) * row
+    return firstTop >= 0 && lastBottom <= window.innerHeight + 0.5
+  })
+}
+
+/** The task's row under the line: drawn there, before the terminal, its text cut to two lines with the whole text its title. */
+async function rowUnderTheLine(page: Page, task: string) {
+  const line = page.locator('[data-way-line]')
+  const row = page.locator('[data-waiting-task]')
+  await expect(row).toBeVisible()
+  await expect(row.locator('[data-waiting-task-text]')).toHaveText(task)
+  await expect(row.locator('[data-waiting-task-text]')).toHaveAttribute('title', task)
+  const [l, r, t] = await Promise.all([line.boundingBox(), row.boundingBox(), page.locator('.terminal-host').first().boundingBox()])
+  expect(r!.y).toBeGreaterThanOrEqual(l!.y + l!.height)
+  expect(r!.y + r!.height).toBeLessThanOrEqual(t!.y)
+  const cut = await row.locator('[data-waiting-task-text]').evaluate((el) => {
+    const lh = parseFloat(getComputedStyle(el).lineHeight)
+    return { lines: Math.round(el.clientHeight / lh), cut: el.scrollHeight > el.clientHeight + 1 }
+  })
+  expect(cut).toEqual({ lines: 2, cut: true })
+  // Text alone: nothing in it takes the focus or a key.
+  await expect(row.locator('a, button, input, textarea, select, [tabindex]')).toHaveCount(0)
+  await expect(row).not.toHaveAttribute('tabindex', /./)
+}
+
+test("the task that waits is the person's own row under the line, the terminal's question whole at 1440 and 390; the chat's row once it opens", async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  await seeTerminals(page)
+  const task = 'Rename the billing job to invoices, keep its schedule and its alerts, move its tests beside it, update every caller in the API and the worker, and say in the changelog what changed and why it was renamed.'
+  try {
+    await page.reload()
+    await expect(page.locator('#dashboard-sidebar-main')).toBeVisible({ timeout: LONG_MS })
+    // From the session page's first paint until the chat's turn is done, at every frame and every change: the task drawn once, as
+    // the chat's row while it starts, the row under the line, the chat's row again, then its entry.
+    await page.evaluate((task) => {
+      const w = window as unknown as { __taskDrawn: Array<{ n: number; path: string }> }
+      w.__taskDrawn = []
+      const look = () => {
+        if (!document.querySelector('[data-session-agent]')) return
+        const all = document.querySelectorAll('[data-waiting-task-text], [data-chat-pending-text], [data-chat-prompt-text]')
+        w.__taskDrawn.push({ n: Array.from(all).filter((el) => el.textContent?.trim() === task).length, path: location.pathname })
+      }
+      new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
+      const frame = () => {
+        look()
+        requestAnimationFrame(frame)
+      }
+      requestAnimationFrame(frame)
+    }, task)
+    const { s, conv } = await launchAsChat(page, 'Claude Code (trust)', task)
+    const view = await asksFirst(page)
+    budget(10 * STEP_MS + 5 * LONG_MS)
+    await expect.poll(() => questionWhole(page), { timeout: LONG_MS }).toBe(true)
+    await rowUnderTheLine(page, task)
+    // The row named as the chat's: the person's picture and name.
+    await expect(page.locator('[data-waiting-task-name]')).toHaveText('Nate')
+    // A phone: the row stays, and the question is still whole in view.
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(() => questionWhole(page), { timeout: LONG_MS }).toBe(true)
+    await rowUnderTheLine(page, task)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect.poll(() => questionWhole(page), { timeout: LONG_MS }).toBe(true)
+
+    // Answered with the terminal's own keys: the row took none of them.
+    await page.locator('.terminal-host .xterm-screen').first().click()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
+    const fresh = await chatConv(s.id, conv)
+    await turnDone(page, 'stub chat: ')
+    // Sent once (the stub keeps a line's first 200 characters).
+    expect(chatLines(fresh)).toEqual([`chat: ${task.slice(0, 200)}`])
+    await expect(page.locator('[data-waiting-task]')).toHaveCount(0)
+    // The launched session's page alone: the page may show another session first.
+    const drawn = (await page.evaluate(() => (window as unknown as { __taskDrawn: Array<{ n: number; path: string }> }).__taskDrawn)).filter((x) => x.path === `/sessions/${s.id}`)
+    expect(drawn.length).toBeGreaterThan(20)
+    expect(drawn.filter((x) => x.n !== 1)).toEqual([])
+  } finally {
+    await page.context().close()
+  }
+})

@@ -1094,8 +1094,9 @@ not take stays in its terminal, the switch saying which.
   while the agent starts goes as soon as it is ready, and a second one waits
   in the box until the first has gone. When the agent's own program asks
   first (trusting a new folder, its question about a folder's tool servers),
-  its terminal shows with "Moves to Chat once Claude Code is ready." above it:
-  answer there, by the question's choices in the app or, in its terminal,
+  its terminal shows with "Moves to Chat once Claude Code is ready." above it,
+  and your task under that line as your own message, two lines of it at
+  most (the whole text on hover): answer there, by the question's choices in the app or, in its terminal,
   with Enter, the arrows or a digit, and the chat opens by itself with your
   task sent. Escape, Space or anything else typed into that terminal keeps
   the session in its terminal: it then moves after the agent's first reply,

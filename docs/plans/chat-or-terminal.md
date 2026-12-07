@@ -1363,6 +1363,14 @@ never typed. A press of Terminal ends it with nothing noted. A launch
 with a first message (an API client, the CLI), and an agent the listing
 does not mark, are the older shape, unchanged.
 
+While the terminal is shown with the line that says the move to come,
+the window that holds the task draws it under that line as the person's
+own row, the row the chat draws for a first line (picture, name, text):
+two lines of its text at most, the rest cut with an ellipsis, the whole
+text in the row for a screen reader and as its title on hover. The row
+is text alone and takes no focus and no key; it goes when the task is
+sent, goes back to the box, or the opening ends.
+
 **Made only when all hold at the moment of the move**, else it stays
 noted and the line says why in one sentence:
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { messageRefusal, PendingLines, pendingStep, returnLine, sendOutcome, shownLine, type PendingView } from './pendingLine'
+import { messageRefusal, PendingLines, pendingStep, returnLine, sendOutcome, shownLine, waitingTask, type PendingView } from './pendingLine'
 import { ReplyError } from './reply'
 import { OwnLines, RowDrafts } from './rowDrafts'
 
@@ -202,5 +202,23 @@ describe('sawEntry, entryShown and shownLine: the row gives way to the entry the
     expect(shownLine(p, 's', [{ seq: 1 }, { seq: 2 }])?.state).toBe('uncertain')
     p.settle('s', 'sent')
     expect(shownLine(p, 's', [])).toBeUndefined()
+  })
+})
+
+describe('waitingTask: the task drawn under the line while the agent\'s own program asks first', () => {
+  it('is the line never sent, while the line shows; nothing once it is sent, back in the box, or the line gone', () => {
+    const p = new PendingLines()
+    expect(waitingTask(p, 's', true)).toBeUndefined()
+    p.put('s', 'Rename the billing job.', true)
+    expect(waitingTask(p, 's', true)).toBe('Rename the billing job.')
+    expect(waitingTask(p, 's', false)).toBeUndefined()
+    expect(waitingTask(p, 'other', true)).toBeUndefined()
+    p.dispatch('s', 0)
+    expect(waitingTask(p, 's', true)).toBeUndefined()
+    p.settle('s', 'uncertain')
+    expect(waitingTask(p, 's', true)).toBeUndefined()
+    p.put('t', 'Add a route', false)
+    p.takeBack('t')
+    expect(waitingTask(p, 't', true)).toBeUndefined()
   })
 })
