@@ -1371,6 +1371,14 @@ text in the row for a screen reader and as its title on hover. The row
 is text alone and takes no focus and no key; it goes when the task is
 sent, goes back to the box, or the opening ends.
 
+A session that ends, or is stopped, while it opens, its task never sent,
+leaves that task to the window that held it, in its memory only: the
+next opening of the Launch dialog there puts it into an empty task
+field, once (the opening takes it; a launch or a cleared field ends it).
+A reload loses it, as a draft's. A task that may have been delivered
+(dispatched, with or without a word) is never brought back this way;
+the last such task alone is kept.
+
 **Made only when all hold at the moment of the move**, else it stays
 noted and the line says why in one sentence:
 

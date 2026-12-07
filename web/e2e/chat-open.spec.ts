@@ -1044,3 +1044,39 @@ test("the task that waits is the person's own row under the line, the terminal's
     await page.context().close()
   }
 })
+
+test('a task never sent is not lost when its session ends while it opens: the Launch dialog holds it once', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  const task = 'Rename the billing job, and keep its schedule.'
+  try {
+    const { s } = await launchAsChat(page, 'Claude Code (trust)', task)
+    const view = await asksFirst(page)
+    budget(10 * STEP_MS + 3 * LONG_MS)
+    await expect(page.locator('[data-waiting-task-text]')).toHaveText(task)
+    // "No, exit": the agent ends at its question, the task never sent.
+    await page.locator('.terminal-host .xterm-screen').first().click()
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => (await own.api.session(s.id)).status, { timeout: LONG_MS }).not.toBe('running')
+    await expect(view).not.toHaveAttribute('data-opening', /./, { timeout: LONG_MS })
+    await expect(page.locator('[data-waiting-task]')).toHaveCount(0)
+    // The Launch dialog opened again holds the task.
+    await page.getByRole('button', { name: 'Launch agent' }).first().click()
+    const dialog = page.getByRole('dialog')
+    const field = dialog.locator('[data-launch-message] textarea')
+    await expect(field).toHaveValue(task)
+    // Launched with it: the next opening's field is empty.
+    const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/sessions')
+    await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
+    const answer = await created
+    const again = (await answer.json()) as Session
+    if (again.id) made.push(again.id)
+    expect(answer.status()).toBe(201)
+    await expect(page).toHaveURL(new RegExp(`/sessions/${again.id}$`), { timeout: STEP_MS })
+    await expect(page.locator('[data-waiting-task-text]')).toHaveText(task, { timeout: LONG_MS })
+    await page.getByRole('button', { name: 'Launch agent' }).first().click()
+    await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
+    await expect(field).toHaveValue('')
+  } finally {
+    await page.context().close()
+  }
+})

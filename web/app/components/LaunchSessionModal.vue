@@ -148,6 +148,16 @@ watch([open, launchModal.asked], async ([v]) => {
   const opening = ++openings
   const p = launchModal.prefill.value
   launchModal.prefill.value = null
+  // The task of a session that ended or was stopped here while it opened, never sent: this opening's task field holds it, once (it
+  // is taken from the store now; a launch or a cleared field ends it), into an empty field and never for a clone.
+  if (!p?.clone && !message.value) {
+    const left = firstLines.takeLeft()
+    if (left) {
+      message.value = left.text
+      if (left.own) ownTask.typed('', left.text)
+      else ownTask.set('')
+    }
+  }
   // A clone's opening, or the first one after it: nothing of another opening's typing is kept.
   if (p?.clone || cloning.value) Object.assign(state, { agentId: '', name: '', cwd: '', args: '', runsOn: 'server' })
   cloning.value = p?.clone ?? null

@@ -86,7 +86,8 @@ export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): voi
       if (v.welcomed && (v.ended || (!v.moving && !v.opens))) d.lines.close(id)
       const step = pendingStep(line, v)
       if (step === 'back') {
-        const l = d.lines.takeBack(id)
+        // A session that ended while it opened leaves its task for the Launch dialog's next opening here, besides its box.
+        const l = v.ended ? d.lines.leave(id) : d.lines.takeBack(id)
         if (l) returnLine(d.drafts, d.own, id, l)
         return
       }

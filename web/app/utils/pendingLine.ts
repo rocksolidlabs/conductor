@@ -52,6 +52,29 @@ export class PendingLines {
   /** Sessions launched from here to open in Chat with no task: their box takes the cursor once, as their chat is drawn. */
   private readonly cursor = new Set<string>()
 
+  /**
+   * The task of a session that ended or was stopped while it opened, never sent: the Launch dialog's next opening in this window takes
+   * it into its task field, once (`takeLeft`). The last such task alone; in this window's memory only, so a reload loses it.
+   */
+  private left: { text: string; own: boolean } | undefined
+
+  /** The task left by a session that ended while it opened, taken once: the next call returns nothing. */
+  takeLeft(): { text: string; own: boolean } | undefined {
+    const l = this.left
+    this.left = undefined
+    return l
+  }
+
+  /**
+   * The session ended while it opened: its line never dispatched leaves, as `takeBack`, and is kept as the task left for the Launch
+   * dialog. A line dispatched (sent, or not known to be) stays as it is and is never left: it may have been delivered.
+   */
+  leave(id: string): PendingLine | null {
+    const l = this.takeBack(id)
+    if (l) this.left = { text: l.text, own: l.own }
+    return l
+  }
+
   /** The session's box is to take the cursor when its chat is drawn (a launch with no task, from this window). */
   wantCursor(id: string): void {
     this.cursor.add(id)
@@ -165,6 +188,8 @@ export class PendingLines {
     for (const id of [...this.listed]) {
       if (now.has(id)) continue
       this.listed.delete(id)
+      // A session gone from the list while it opened: its task never sent is left for the Launch dialog, as at its end.
+      this.leave(id)
       this.lines.delete(id)
       this.words.delete(id)
       this.opened.delete(id)

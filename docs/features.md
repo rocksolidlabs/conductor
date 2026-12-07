@@ -1103,7 +1103,9 @@ not take stays in its terminal, the switch saying which.
   as below, and your task waits in the chat's box, never typed.
   Pressing Terminal there keeps it in its terminal too, with nothing noted, and
   your task waits in the chat's box. A session that ends while it starts shows
-  its terminal and what its program printed. A task whose sending may have
+  its terminal and what its program printed, and a task it never sent is
+  not lost: the next time you open the Launch dialog in that window, its
+  task field holds it, once. A task whose sending may have
   reached the agent (no word in time, a write that failed) stays shown as "Sent,
   not yet confirmed." and is never offered again as unsent; once the
   server says which message in the chat is yours it is shown once, and a
