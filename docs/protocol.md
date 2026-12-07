@@ -10209,9 +10209,12 @@ text back; every other end (`input_failed`, `unconfirmed`,
 `session_ended`, no word in time, the connection's end) may have
 delivered it, and the page never sends it again. No field names the
 entry a `submit` made (`submit_ok` carries the request alone, a prompt
-entry no reference): a page that matches its line to the entry compares
-the entry's text with the line as the server stores it (normalised as a
-chat line is, then cut to the entry's bound at a character's start). A
+entry no reference): a page that matches its line to the entry takes
+only a person's prompt (`by: "person"`) signed with the name its hello
+gave, whose text is the line as the server stores it (normalised as a
+chat line is), whole: a line of `MAX_ENTRY_TEXT` - 3 bytes or more as
+stored may share its text with another line cut at the entry's bound,
+and is matched by its acknowledgement alone. A
 press of Terminal while the session opens ends the opening, its terminal
 shown or not; the session's end (its `status`, with no `way` message)
 ends it too. Two

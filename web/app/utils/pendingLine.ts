@@ -1,5 +1,6 @@
 import { TOO_LONG } from './protocol'
 import { MAX_ENTRY_TEXT } from './transcript'
+import type { TranscriptEntry } from './protocol'
 import { ReplyError } from './reply'
 import type { OwnLines, RowDrafts } from './rowDrafts'
 
@@ -231,11 +232,9 @@ function trimmed(c: number): boolean {
 }
 
 /**
- * The text of the transcript's entry for a chat line, as the server stores it: its `ProtocolLine` (`internal/session/protocol.go`: a
- * lone surrogate as U+FFFD, as its JSON decoder reads one; CR LF as LF, a CR as LF, a tab as a space, every other control character
- * dropped, Unicode spaces trimmed at both ends), then cut to MAX_ENTRY_TEXT bytes at a character's start (`cutAt`, MaxEntryText).
- * Nothing on the wire names the entry a `submit` made (the acknowledgement carries the request alone, a prompt entry no reference),
- * so a line's row is matched to its entry by this text.
+ * The text of the transcript's entry for a chat line, as the server stores it before its bound: its `ProtocolLine`
+ * (`internal/session/protocol.go`: a lone surrogate as U+FFFD, as its JSON decoder reads one; CR LF as LF, a CR as LF, a tab as a
+ * space, every other control character dropped, Unicode spaces trimmed at both ends). A byte-order mark is no space to Go: it stays.
  */
 export function storedLine(text: string): string {
   const s = text.split('\r\n').join('\n')
@@ -260,10 +259,36 @@ export function storedLine(text: string): string {
   let b = out.length
   while (a < b && trimmed(out[a]!.charCodeAt(0))) a++
   while (b > a && trimmed(out[b - 1]!.charCodeAt(0))) b--
-  const line = out.slice(a, b).join('')
-  const bytes = new TextEncoder().encode(line)
-  if (bytes.length <= MAX_ENTRY_TEXT) return line
-  let n = MAX_ENTRY_TEXT
-  while (n > 0 && (bytes[n]! & 0xc0) === 0x80) n--
-  return new TextDecoder().decode(bytes.subarray(0, n))
+  return out.slice(a, b).join('')
+}
+
+/**
+ * The bytes from which an entry's text may be another, longer line cut: the server cuts a line past MAX_ENTRY_TEXT bytes there, back
+ * to a character's start (`cutAt`, at most three bytes back), so an entry of MAX_ENTRY_TEXT - 3 bytes or more may be the start of a
+ * line that went on.
+ */
+const MAY_BE_CUT = MAX_ENTRY_TEXT - 3
+
+/**
+ * The text the line's own entry holds, where that text can be no other line's: the line as the server stores it, whole and shorter
+ * than any line the server cut (MAY_BE_CUT). Null for a longer line: two lines alike up to the bound are stored alike, so its text
+ * says nothing of whose an entry is.
+ */
+export function wholeLine(text: string): string | null {
+  const line = storedLine(text)
+  return new TextEncoder().encode(line).length < MAY_BE_CUT ? line : null
+}
+
+/**
+ * The transcript's entry is the line's own, by what the page can read of it (nothing on the wire names the entry a `submit` made: the
+ * acknowledgement carries the request alone, a prompt entry no reference): a prompt newer than the line's dispatch, a person's own
+ * line (`by` `person`, as a connection's own submit is signed), whose text is the line whole (wholeLine), signed by this window's
+ * person, `me`, the name its connections give in their hello, where the page has one. A line too long to be told by its text is never
+ * retired by an entry: only its acknowledgement retires it.
+ */
+export function ownEntry(e: Pick<TranscriptEntry, 'kind' | 'seq' | 'text' | 'by' | 'byName'>, line: Pick<PendingLine, 'text' | 'after'>, me: string): boolean {
+  const text = wholeLine(line.text)
+  if (text === null || e.kind !== 'prompt' || e.seq <= line.after || e.by !== 'person' || e.text !== text) return false
+  const name = me.trim()
+  return !name || e.byName === name
 }

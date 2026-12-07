@@ -1,6 +1,6 @@
 import { computed, watch } from 'vue'
 import type { SessionConnection } from '~/composables/useSessionConnection'
-import { messageRefusal, pendingStep, returnLine, sendOutcome, storedLine, type PendingLines, type PendingView } from '~/utils/pendingLine'
+import { messageRefusal, ownEntry, pendingStep, returnLine, sendOutcome, type PendingLines, type PendingView } from '~/utils/pendingLine'
 import type { OwnLines, RowDrafts } from '~/utils/rowDrafts'
 
 /** Where a session's first line goes back to, and whether this window may write to the session at all. */
@@ -14,6 +14,8 @@ export interface PendingLineDeps {
   ended?: () => boolean
   drafts: RowDrafts
   own: OwnLines
+  /** The name this window's connections give in their hello (useIdentity), that the server signs this person's lines with; '' for none. */
+  me?: () => string
 }
 
 /**
@@ -22,7 +24,8 @@ export interface PendingLineDeps {
  * server's `expand`), and the line is the person's own; it then goes SO, as the chat's box sends such a line (`submitAcked` with
  * `expand`), never into a terminal. Where the connection may not, or the opening ended in its terminal, the line goes back to the box.
  * A refused line comes back to the box in the owner's words; a line with no word in time stays drawn as unconfirmed and is never sent
- * again. Its row is retired when the transcript's entry for it, or the acknowledgement, comes.
+ * again. Its row is retired by the acknowledgement, or by the transcript's entry for it where the entry's text and signer say it is
+ * this line's (ownEntry): a line too long to be told by its text is retired by its acknowledgement alone.
  */
 export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): void {
   const view = computed<PendingView>(() => ({
@@ -83,9 +86,9 @@ export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): voi
       const id = d.key()
       const l = d.lines.get(id)
       if (!l || l.state === 'pending') return
-      // Its own entry, newer than its dispatch, its text as the server stores the line (storedLine: nothing on the wire names it).
-      const text = storedLine(l.text)
-      if (conn.transcript.list().some((e) => e.kind === 'prompt' && e.seq > l.after && e.text === text)) d.lines.retire(id)
+      // Its own entry, as far as its text and signer can say (ownEntry: nothing on the wire names it).
+      const me = d.me?.() ?? ''
+      if (conn.transcript.list().some((e) => ownEntry(e, l, me))) d.lines.retire(id)
     },
   )
 }

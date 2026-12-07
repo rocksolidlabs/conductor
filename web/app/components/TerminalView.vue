@@ -394,6 +394,8 @@ const pendingKey = computed(() => props.draftKey ?? '')
 const pendingLines: PendingLines = props.draftKey ? usePendingLines() : (reactive(new PendingLines()) as PendingLines)
 const viewLines = props.draftKey ? null : { drafts: reactive(new RowDrafts()) as RowDrafts, own: reactive(new OwnLines()) as OwnLines }
 if (viewLines) provide(BOX_LINES, viewLines)
+/** The name this page's connections give in their hello (useTerminalTransport's), which the server signs this person's lines with. */
+const identity = useIdentity()
 if (!props.compact)
   usePendingLine(conn, {
     lines: pendingLines,
@@ -402,6 +404,7 @@ if (!props.compact)
     ended: () => ended.value,
     drafts: viewLines?.drafts ?? useBoxDrafts(),
     own: viewLines?.own ?? useOwnLines(),
+    me: () => identity.name.value,
   })
 /**
  * A session that opens in Chat (the connection's `opens`), while its terminal is not shown (`opensShown`): the full view draws the chat

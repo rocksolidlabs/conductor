@@ -42,7 +42,7 @@ class Wire extends BaseTransport {
 }
 
 /** The connection as the driver reads it: the session's way and opening, the server's expand, the transcript, the sender. */
-function rig(o: { own?: boolean; mayWrite?: boolean; text?: string } = {}) {
+function rig(o: { own?: boolean; mayWrite?: boolean; text?: string; me?: string } = {}) {
   const ended = ref(false)
   const wire = new Wire()
   const entries = shallowRef<TranscriptEntry[]>([])
@@ -63,7 +63,7 @@ function rig(o: { own?: boolean; mayWrite?: boolean; text?: string } = {}) {
   const own = reactive(new OwnLines()) as OwnLines
   lines.put('s', o.text ?? 'Add a /health route', o.own ?? true)
   const scope = effectScope()
-  scope.run(() => usePendingLine(conn as unknown as SessionConnection, { lines, key: () => 's', mayWrite: () => o.mayWrite ?? true, drafts, own, ended: () => ended.value }))
+  scope.run(() => usePendingLine(conn as unknown as SessionConnection, { lines, key: () => 's', mayWrite: () => o.mayWrite ?? true, drafts, own, ended: () => ended.value, me: () => o.me ?? 'Ada' }))
   /** The move to the chat completed, as the operator's own chat connection is told it (`expand` with it). */
   async function chatReady(expand = true) {
     conn.way.value = 'protocol'
@@ -72,8 +72,8 @@ function rig(o: { own?: boolean; mayWrite?: boolean; text?: string } = {}) {
     conn.expand.value = expand
     await nextTick()
   }
-  function entry(seq: number, text: string) {
-    entries.value = [...entries.value, { seq, mark: seq, rev: 1, at: '', kind: 'prompt', turn: 1, by: 'person', byName: 'Ada', text, state: 'sent' }]
+  function entry(seq: number, text: string, byName = 'Ada', by: 'person' | 'conductor' = 'person') {
+    entries.value = [...entries.value, { seq, mark: seq, rev: 1, at: '', kind: 'prompt', turn: 1, by, byName, text, state: 'sent' }]
     conn.transcriptVersion.value++
   }
   return { wire, conn, lines, drafts, own, scope, chatReady, entry, ended }
@@ -301,12 +301,11 @@ describe('usePendingLine', () => {
     r.scope.stop()
   })
 
-  // Lines whose entry the server keeps otherwise than they were sent: normalised (a trailing newline, a trailing tab) or cut (past the
-  // entry's bound). The entry carries what the server kept (protocol.go's ProtocolLine and cutAt), written here as the server makes it.
+  // Lines whose entry the server keeps otherwise than they were sent: normalised (a trailing newline, a trailing tab). The entry
+  // carries what the server kept (protocol.go's ProtocolLine), written here as the server makes it.
   const kept = [
     ['a trailing newline', 'Add a /health route\n', 'Add a /health route'],
     ['a trailing tab', 'Add a /health route\t', 'Add a /health route'],
-    ['a byte past the entry\'s bound', 'y'.repeat(MAX_ENTRY_TEXT + 1), 'y'.repeat(MAX_ENTRY_TEXT)],
   ] as const
   for (const [what, text, stored] of kept) {
     it(`a line with ${what}: its entry retires its row after a late acknowledgement, and nothing is sent twice`, async () => {
@@ -345,6 +344,98 @@ describe('usePendingLine', () => {
       await nextTick()
       expect(r.lines.get('s')).toBeUndefined()
       expect(r.wire.controls()).toHaveLength(1)
+      r.scope.stop()
+    })
+  }
+
+  /** The line sent, its acknowledgement lost (no word in time, then a late one no longer waited for): unconfirmed. */
+  async function lostAck(r: ReturnType<typeof rig>) {
+    await r.chatReady()
+    const sent = r.wire.controls()
+    expect(sent).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS + 1)
+    r.wire.receive(encodeControl({ t: 'submit_ok', requestId: sent[0]!.reqId as string }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.lines.get('s')?.state).toBe('uncertain')
+  }
+
+  it('two people\'s lines alike for their first 4,096 bytes: the other\'s entry leaves this window\'s unconfirmed row as it is', async () => {
+    const shared = 'z'.repeat(MAX_ENTRY_TEXT)
+    for (const me of ['Ada', '']) {
+      const r = rig({ text: `${shared} then run the tests`, me })
+      await lostAck(r)
+      // Another window's line, `${shared} and deploy`, stored cut at the bound; signed by the same name, as two windows of one person.
+      r.entry(7, shared)
+      await nextTick()
+      expect(r.lines.get('s')?.state, me).toBe('uncertain')
+      expect(r.lines.get('s')?.text, me).toBe(`${shared} then run the tests`)
+      expect(r.wire.controls(), me).toHaveLength(1)
+      r.scope.stop()
+    }
+  })
+
+  it('a whole line equal to this person\'s own entry retires its unconfirmed row, once', async () => {
+    const r = rig()
+    await lostAck(r)
+    r.entry(7, 'Add a /health route')
+    await nextTick()
+    expect(r.lines.get('s')).toBeUndefined()
+    // A second equal entry later finds no row, and nothing is sent again.
+    r.entry(8, 'Add a /health route')
+    await nextTick()
+    expect(r.lines.get('s')).toBeUndefined()
+    expect(r.wire.controls()).toHaveLength(1)
+    expect(r.drafts.text('s')).toBe('')
+    r.scope.stop()
+  })
+
+  it('an equal text signed by another person, or written by Conductor, does not retire the row', async () => {
+    const r = rig()
+    await lostAck(r)
+    r.entry(7, 'Add a /health route', 'Bob')
+    r.entry(8, 'Add a /health route', 'Ada', 'conductor')
+    await nextTick()
+    expect(r.lines.get('s')?.state).toBe('uncertain')
+    expect(r.wire.controls()).toHaveLength(1)
+    // Where the page has no name of its own, the text rule alone retires it.
+    const anon = rig({ me: '' })
+    await lostAck(anon)
+    anon.entry(7, 'Add a /health route', 'Bob')
+    await nextTick()
+    expect(anon.lines.get('s')).toBeUndefined()
+    for (const x of [r, anon]) x.scope.stop()
+  })
+
+  // A line the server cuts at the entry's bound: its entry's text, as the server makes it (cutAt), is never what retires its row.
+  const cut = [
+    ['a byte past the entry\'s bound', 'y'.repeat(MAX_ENTRY_TEXT + 1), 'y'.repeat(MAX_ENTRY_TEXT)],
+    ['a leading byte-order mark and past the bound', `${String.fromCharCode(0xfeff)}${'y'.repeat(MAX_ENTRY_TEXT)}`, `${String.fromCharCode(0xfeff)}${'y'.repeat(MAX_ENTRY_TEXT - 3)}`],
+  ] as const
+  for (const [what, text, stored] of cut) {
+    it(`a line with ${what}, its acknowledgement lost: stays unconfirmed, its entry retires nothing, and it is never sent again`, async () => {
+      const r = rig({ text })
+      await lostAck(r)
+      expect(r.wire.controls()[0]!.text).toBe(text)
+      r.entry(7, stored)
+      await nextTick()
+      expect(r.lines.get('s')?.state).toBe('uncertain')
+      // A reconnect: still unconfirmed, still sent once.
+      r.conn.welcome.value = undefined
+      await nextTick()
+      r.conn.welcome.value = { t: 'welcome' } as Welcome
+      r.conn.transcriptVersion.value++
+      await nextTick()
+      expect(r.lines.get('s')?.state).toBe('uncertain')
+      expect(r.wire.controls()).toHaveLength(1)
+      expect(r.drafts.text('s')).toBe('')
+      r.scope.stop()
+    })
+    it(`a line with ${what}: its acknowledgement retires its row`, async () => {
+      const r = rig({ text })
+      await r.chatReady()
+      r.wire.receive(encodeControl({ t: 'submit_ok', requestId: r.wire.controls()[0]!.reqId as string }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(r.lines.get('s')).toBeUndefined()
       r.scope.stop()
     })
   }

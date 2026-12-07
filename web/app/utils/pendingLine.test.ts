@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { messageRefusal, PendingLines, pendingStep, returnLine, sendOutcome, storedLine, type PendingView } from './pendingLine'
+import { messageRefusal, ownEntry, PendingLines, pendingStep, returnLine, sendOutcome, storedLine, wholeLine, type PendingView } from './pendingLine'
 import { MAX_ENTRY_TEXT } from './transcript'
 import { ReplyError } from './reply'
 import { OwnLines, RowDrafts } from './rowDrafts'
@@ -162,7 +162,7 @@ describe('pendingStep: what to do with a line never dispatched, now', () => {
   })
 })
 
-describe('storedLine: a line as the server keeps it in its entry (ProtocolLine, then the entry\'s bound)', () => {
+describe('storedLine: a line as the server keeps it in its entry, before the entry\'s bound (ProtocolLine)', () => {
   it('trims white space at its ends, a trailing newline and a trailing tab among it', () => {
     expect(storedLine('Add a route\n')).toBe('Add a route')
     expect(storedLine('Add a route\t')).toBe('Add a route')
@@ -177,12 +177,46 @@ describe('storedLine: a line as the server keeps it in its entry (ProtocolLine, 
     // A lone surrogate is read as U+FFFD.
     expect(storedLine(`a${String.fromCharCode(0xd800)}b`)).toBe(`a${String.fromCharCode(0xfffd)}b`)
   })
-  it('keeps at most the entry\'s bound of bytes, cut at a character\'s start', () => {
-    expect(storedLine('x'.repeat(MAX_ENTRY_TEXT))).toBe('x'.repeat(MAX_ENTRY_TEXT))
-    expect(storedLine('x'.repeat(MAX_ENTRY_TEXT + 1))).toBe('x'.repeat(MAX_ENTRY_TEXT))
-    // Two-byte characters: 4,098 bytes cut to 4,096, never half a character.
-    const e = String.fromCharCode(0xe9)
-    expect(storedLine(e.repeat(MAX_ENTRY_TEXT / 2 + 1))).toBe(e.repeat(MAX_ENTRY_TEXT / 2))
-    expect(storedLine(`x${e.repeat(MAX_ENTRY_TEXT / 2)}`)).toBe(`x${e.repeat(MAX_ENTRY_TEXT / 2 - 1)}`)
+  it('cuts nothing and keeps a leading byte-order mark, past the entry\'s bound too', () => {
+    const bom = String.fromCharCode(0xfeff)
+    expect(storedLine('x'.repeat(MAX_ENTRY_TEXT + 1))).toBe('x'.repeat(MAX_ENTRY_TEXT + 1))
+    expect(storedLine(`${bom}${'y'.repeat(MAX_ENTRY_TEXT)}`)).toBe(`${bom}${'y'.repeat(MAX_ENTRY_TEXT)}`)
+  })
+})
+
+describe('wholeLine: the text only the line\'s own entry can hold', () => {
+  it('is the stored line while it is shorter than any line the server cut, and none from there', () => {
+    // The server cuts a longer line at MAX_ENTRY_TEXT bytes, back to a character's start: 4,093 bytes and more may be a cut line.
+    expect(wholeLine('x'.repeat(MAX_ENTRY_TEXT - 4))).toBe('x'.repeat(MAX_ENTRY_TEXT - 4))
+    expect(wholeLine('x'.repeat(MAX_ENTRY_TEXT - 3))).toBeNull()
+    expect(wholeLine('x'.repeat(MAX_ENTRY_TEXT))).toBeNull()
+    expect(wholeLine('x'.repeat(MAX_ENTRY_TEXT + 1))).toBeNull()
+    expect(wholeLine(`${String.fromCharCode(0xfeff)}${'y'.repeat(MAX_ENTRY_TEXT)}`)).toBeNull()
+    // Measured as stored: white space trimmed first, bytes counted in UTF-8.
+    expect(wholeLine(`Add a route\n${' '.repeat(MAX_ENTRY_TEXT)}`)).toBe('Add a route')
+    expect(wholeLine(String.fromCharCode(0xe9).repeat((MAX_ENTRY_TEXT - 4) / 2))).not.toBeNull()
+    expect(wholeLine(String.fromCharCode(0xe9).repeat((MAX_ENTRY_TEXT - 2) / 2))).toBeNull()
+  })
+})
+
+describe('ownEntry: an entry is the line\'s own only where its text and signer say so', () => {
+  const line = { text: 'Add a /health route\n', after: 4 }
+  const entry = (o: Partial<{ seq: number; text: string; by: 'person' | 'conductor'; byName: string; kind: 'prompt' | 'text' }> = {}) => ({ kind: 'prompt' as const, seq: 5, text: 'Add a /health route', by: 'person' as const, byName: 'Ada', ...o })
+  it('a person\'s prompt after the dispatch, the line whole as stored, signed by this window\'s person', () => {
+    expect(ownEntry(entry(), line, 'Ada')).toBe(true)
+    expect(ownEntry(entry({ seq: 4 }), line, 'Ada')).toBe(false)
+    expect(ownEntry(entry({ kind: 'text' }), line, 'Ada')).toBe(false)
+    expect(ownEntry(entry({ text: 'Add a /health route too' }), line, 'Ada')).toBe(false)
+  })
+  it('an equal text signed by another person, or written by Conductor, is not this window\'s', () => {
+    expect(ownEntry(entry({ byName: 'Bob' }), line, 'Ada')).toBe(false)
+    expect(ownEntry(entry({ by: 'conductor' }), line, 'Ada')).toBe(false)
+    // Where the page has no name of its own, the text rule alone.
+    expect(ownEntry(entry({ byName: 'Bob' }), line, '')).toBe(true)
+  })
+  it('a line too long to be told by its text is never its entry\'s, whoever signed it', () => {
+    const long = { text: 'y'.repeat(MAX_ENTRY_TEXT + 1), after: 4 }
+    expect(ownEntry(entry({ text: 'y'.repeat(MAX_ENTRY_TEXT) }), long, 'Ada')).toBe(false)
+    expect(ownEntry(entry({ text: 'y'.repeat(MAX_ENTRY_TEXT + 1) }), long, 'Ada')).toBe(false)
   })
 })
