@@ -76,7 +76,10 @@ func TestOpeningThroughTheToolServersQuestion(t *testing.T) {
 		{"one server, Enter", []string{toolsScreen}, [][]string{{"\r"}}},
 		{"one server, Up, Up, Enter", []string{toolsScreen}, [][]string{{"\x1b[A", "\x1b[A", "\r"}}},
 		{"one server, Escape", []string{toolsScreen}, [][]string{{"named escape"}}},
-		{"several, Space, Enter on a server's row, Down, Down, Enter", []string{toolsSeveral, toolsSeveralConfirm}, [][]string{{" ", "\r", "\x1b[B", "\x1b[B"}, {"\r"}}},
+		// Each key on the frame the one before it drew: Space, the form drawn
+		// again, Enter on a server's row (acting within the form), Down, Down,
+		// the form drawn with "Enable selected" highlighted, Enter there.
+		{"several, Space, Enter on a server's row, Down, Down, Enter", []string{toolsSeveral, toolsSeveral, toolsSeveralConfirm}, [][]string{{" "}, {"\r", "\x1b[B", "\x1b[B"}, {"\r"}}},
 		{"several, Escape", []string{toolsSeveral}, [][]string{{"named escape"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

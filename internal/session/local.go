@@ -485,6 +485,16 @@ type Local struct {
 	// question the key answered, and what is typed next reaches whatever it
 	// shows now. Guarded by mu.
 	startupKeyAnswered bool
+	// formKey is the last key the observation of a startup question's
+	// form exempted (formStillLocked), as it was committed: the attention
+	// instance it was taken for and the revision of the screen then. An
+	// Enter on a frame whose revision has not moved since is judged on a
+	// frame that does not yet show what that key did (enterActs): it is
+	// taken as an Enter that answers. Guarded by mu.
+	formKey struct {
+		id  string
+		rev uint64
+	}
 	// syncCut is how much of a synchronized update's end (syncEnd) the
 	// output fed to the screen the questions asked during the work are read
 	// from last ended with: a read that cut it off (feedAsked). Guarded by
@@ -2007,7 +2017,13 @@ func (s *Local) formStillLocked(f *formSeen, answered bool) bool {
 	if !answered && (s.consumed == f.id || s.claimedLocked(f.id) || s.startupKeyAnswered) {
 		return false
 	}
-	return s.asked.Rev() == f.rev
+	if s.asked.Rev() != f.rev {
+		return false
+	}
+	// Exempt: noted as the last key committed to this instance, with the
+	// revision of the screen it was judged on (formKey).
+	s.formKey.id, s.formKey.rev = f.id, f.rev
+	return true
 }
 
 // choiceRow is a dialog's numbered choice as a row of the screen shows it:
@@ -4454,6 +4470,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// answered in the terminal or claimed, read in the same hold.
 		barrier := s.startupKeyAnswered
 		taken := shown.ID != "" && (s.consumed == shown.ID || s.claimedLocked(shown.ID))
+		lastKey := s.formKey
 		s.mu.Unlock()
 		if !own {
 			typedEnter = anyKey(keys, func(k []byte) bool {
@@ -4509,7 +4526,14 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// drawn without that row highlighted, acts within the form (a
 		// server's row ticked or unticked) and answers nothing: nothing is
 		// consumed, and the question stays (enterActsIn).
-		enterActs := watching && seen.Uncut && string(data) == "\r" && s.enterActsIn(plainSpaces(seen.Text))
+		//
+		// Only on a frame that shows what the keys before it did: when a key
+		// the observation exempted was committed to this instance and the
+		// screen's revision has not moved since, what the program made of
+		// that key is not on the frame (its form may have moved to its
+		// confirming row), and the Enter is taken as one that answers.
+		freshFrame := lastKey.id == "" || lastKey.id != shown.ID || lastKey.rev != seen.Rev
+		enterActs := freshFrame && watching && seen.Uncut && string(data) == "\r" && s.enterActsIn(plainSpaces(seen.Text))
 		if typed && !quiet && !isTerminalReport(data) {
 			// A person's key: a first message left typed is theirs now.
 			s.firstMessageKeys()
