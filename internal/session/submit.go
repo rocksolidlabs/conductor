@@ -325,12 +325,14 @@ type Submission struct {
 	// of who may answer anything.
 	ByPerson bool
 	// Entry, when set, is called once with the seq of the transcript entry
-	// the line made, after the step that makes the entry and queues the
-	// line has handed the entry's frame to every viewer (submitProtocol):
-	// a socket tells its sender which entry its line made
-	// (proto.SubmitEntry). Never in a terminal, which makes no entry, nor
+	// the line made, in the step that makes the entry and queues the line,
+	// before the entry's frame goes to any viewer (submitProtocol, under
+	// the session's lock): a socket tells its sender which entry its line
+	// made (proto.SubmitEntry), so the word comes before the entry on the
+	// sender's connection. Never in a terminal, which makes no entry, nor
 	// for a line refused or not queued. Only the sockets that read a
-	// submit asking wantEntry set it.
+	// submit asking wantEntry set it. Entry must not call the session and
+	// must not wait: it only queues a frame (Local.Send).
 	Entry func(seq uint64)
 }
 

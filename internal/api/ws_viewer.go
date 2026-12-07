@@ -962,7 +962,8 @@ const nvimOpenTimeout = 15 * time.Second
 
 // entryWord is a viewer's submit's Entry: a submit naming its request and
 // asking wantEntry is told, on its own connection alone, which transcript
-// entry its line made (proto.SubmitEntry); any other is told nothing.
+// entry its line made (proto.SubmitEntry), before that entry's frame; any
+// other is told nothing. Called under the session's lock: it only queues.
 func entryWord(local *session.Local, sub *session.Subscription, m proto.Submit) func(uint64) {
 	if !m.WantEntry || m.ReqID == "" {
 		return nil

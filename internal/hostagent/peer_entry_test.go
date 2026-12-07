@@ -12,7 +12,7 @@ import (
 
 // Through the host link a viewer's submit asking wantEntry is passed on as
 // it came: the peer alone is told submit_entry naming its request and its
-// entry's seq, after the entry's own frame; the owner's welcome says
+// entry's seq, before the entry's own frame; the owner's welcome says
 // submitEntry. A submit not asking is told nothing of its entry.
 func TestAPeersSubmitIsToldItsEntry(t *testing.T) {
 	a, s, _, viewer := relayCredHost(t)
@@ -55,14 +55,12 @@ func TestAPeersSubmitIsToldItsEntry(t *testing.T) {
 	first := relayedTo(t, s, id, func(f proto.Frame) bool {
 		return promptSeq(f, "Add a route") > 0 || control(f)["t"] == proto.CtlSubmitEntry
 	})
-	seq := promptSeq(first, "Add a route")
-	if seq == 0 {
-		t.Fatalf("the word came before its entry: %s", first.Payload)
+	m := control(first)
+	if m["t"] != proto.CtlSubmitEntry || m["reqId"] != "p1" {
+		t.Fatalf("the entry came before its word: %s", first.Payload)
 	}
-	word := relayedTo(t, s, id, func(f proto.Frame) bool { return control(f)["t"] == proto.CtlSubmitEntry })
-	if m := control(word); m["reqId"] != "p1" || uint64(m["seq"].(float64)) != seq {
-		t.Fatalf("the word %v for the entry %d", m, seq)
-	}
+	seq := uint64(m["seq"].(float64))
+	relayedTo(t, s, id, func(f proto.Frame) bool { return promptSeq(f, "Add a route") == seq })
 	// Not asking: its entry comes, and its pong after it with no word between.
 	p.handleFrame(proto.Frame{Type: proto.TypeControl, Payload: []byte(`{"t":"submit","text":"And a test","reqId":"p2"}`)})
 	relayedTo(t, s, id, func(f proto.Frame) bool {

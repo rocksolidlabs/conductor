@@ -145,7 +145,7 @@ export interface SubmitMsg {
 /**
  * Which transcript entry a `submit` asking `wantEntry` made (`submit_entry`, owner → that connection alone): `reqId` the request (1 to
  * MAX_ANSWER_REQ_ID bytes of printable ASCII, no space), `seq` the entry's (a whole number above zero). Sent once the chat took the
- * line, after the entry's own TRANSCRIPT frame, before or after the request's own word; never in a terminal, nor for a line refused.
+ * line, before the entry's own TRANSCRIPT frame, before or after the request's own word; never in a terminal, nor for a line refused.
  */
 export interface SubmitEntryMsg {
   t: 'submit_entry'

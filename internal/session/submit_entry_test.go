@@ -11,8 +11,9 @@ import (
 )
 
 // A chat's submit with Entry (a socket's for a submit asking wantEntry):
-// called once with the seq of the entry the line made, after that entry's
-// frame is queued to the sender's own subscription; never for a line
+// called once with the seq of the entry the line made, before that entry's
+// frame is queued to any subscription, so the sender's own has the word
+// first; never for a line
 // refused, nor for a submit without it; the welcome says submitEntry.
 func TestASubmitIsToldTheEntryItMade(t *testing.T) {
 	s, f := markedChat(t)
@@ -47,25 +48,29 @@ func TestASubmitIsToldTheEntryItMade(t *testing.T) {
 		}
 		return -1
 	}
-	if !waitFor(30*time.Second, func() bool { return wordAt() >= 0 }) {
-		t.Fatal("the sender was never handed its word")
-	}
-	at, entryAt := wordAt(), -1
-	for i := range at {
-		if fr, err := proto.Decode(sink.frame(i)); err == nil && fr.Type == proto.TypeTranscript {
-			var m struct {
-				T     string `json:"t"`
-				Entry struct {
-					Seq uint64 `json:"seq"`
-				} `json:"entry"`
-			}
-			if json.Unmarshal(fr.Payload, &m) == nil && m.T == proto.TranscriptEntryT && m.Entry.Seq == told[0] {
-				entryAt = i
+	// The sink records the sender's frames in the order its queue hands
+	// them over: the word, then the entry's frame.
+	entryAt := func() int {
+		for i := range sink.count() {
+			if fr, err := proto.Decode(sink.frame(i)); err == nil && fr.Type == proto.TypeTranscript {
+				var m struct {
+					T     string `json:"t"`
+					Entry struct {
+						Seq uint64 `json:"seq"`
+					} `json:"entry"`
+				}
+				if json.Unmarshal(fr.Payload, &m) == nil && m.T == proto.TranscriptEntryT && m.Entry.Seq == told[0] {
+					return i
+				}
 			}
 		}
+		return -1
 	}
-	if entryAt < 0 {
-		t.Fatalf("the word (frame %d) came before its entry's frame", at)
+	if !waitFor(30*time.Second, func() bool { return wordAt() >= 0 && entryAt() >= 0 }) {
+		t.Fatalf("the sender was never handed its word (%d) and its entry (%d)", wordAt(), entryAt())
+	}
+	if w, e := wordAt(), entryAt(); w > e {
+		t.Fatalf("the entry's frame (frame %d) came before its word (frame %d)", e, w)
 	}
 	// Refused before it is queued (a guest asking for the word): never told.
 	guest, _ := attachAs(t, s, AttachOptions{Role: RoleControl, LinkID: "link-1", Name: "Guest", ViewerSocket: true})

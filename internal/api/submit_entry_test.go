@@ -27,7 +27,7 @@ func isEntryWord(c chatFrame) bool { return controlOf(proto.CtlSubmitEntry)(c) }
 
 // A submit asking wantEntry over real sockets: the owner's welcome says
 // submitEntry; the sender alone is told submit_entry naming its request
-// and its entry's seq, after the entry's own frame on its connection, and
+// and its entry's seq, before the entry's own frame on its connection, and
 // beside the request's own word; a second viewer is never told; a submit
 // not asking, and one refused, are told nothing.
 func TestASubmitIsToldItsEntryOverTheSocket(t *testing.T) {
@@ -48,11 +48,12 @@ func TestASubmitIsToldItsEntryOverTheSocket(t *testing.T) {
 	other.until("ready", controlOf(proto.CtlReady), nil)
 
 	op.send(proto.MustControl(proto.Submit{T: proto.CtlSubmit, Text: "Add a route", ReqID: "s1", WantEntry: true}))
-	var seq uint64
-	op.until("its entry", func(c chatFrame) bool { seq = promptSeqOf(c, "Add a route"); return seq > 0 }, isEntryWord)
-	if w := op.until("its word", isEntryWord, nil); w.m["reqId"] != "s1" || uint64(w.m["seq"].(float64)) != seq {
-		t.Fatalf("the word %v for the entry %d", w.m, seq)
+	w := op.until("its word", isEntryWord, func(c chatFrame) bool { return promptSeqOf(c, "Add a route") > 0 })
+	seq := uint64(w.m["seq"].(float64))
+	if w.m["reqId"] != "s1" || seq == 0 {
+		t.Fatalf("the word %v", w.m)
 	}
+	op.until("its entry, after the word", func(c chatFrame) bool { return promptSeqOf(c, "Add a route") == seq }, nil)
 	// The second viewer has the entry, and no word: what it is sent after
 	// its own pong was queued after anything the submit queued to it.
 	other.until("the entry", func(c chatFrame) bool { return promptSeqOf(c, "Add a route") == seq }, isEntryWord)

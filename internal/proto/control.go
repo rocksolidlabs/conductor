@@ -221,7 +221,7 @@ type Submit struct {
 	// which transcript entry the line made: when a chat takes the line
 	// (makes its entry and queues it), the connection that sent it, and
 	// no other, is sent SubmitEntry naming the request and the entry's
-	// seq, after the entry's own TRANSCRIPT frame. It is no acknowledgement:
+	// seq, before the entry's own TRANSCRIPT frame. It is no acknowledgement:
 	// the request's own word (submit_ok or an error) still comes, before
 	// or after it. A terminal makes no entry, and a line refused or not
 	// queued none either: no such word comes. Without ReqID it asks
