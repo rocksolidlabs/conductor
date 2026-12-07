@@ -300,6 +300,38 @@ describe('BaseTransport.submitAcked (#322)', () => {
     expect((held.error as ReplyError).code).toBe('closed')
   })
 
+  it('entry asks wantEntry only of an owner whose welcome said submitEntry, and is handed submit_entry without settling the request', async () => {
+    const t = new TestTransport()
+    t.receive(encodeControl({ t: 'welcome', proto: 1, sessionId: 's', role: 'control', cols: 80, rows: 24, status: 'running', scrollbackBytes: 0, transport: 'ws', fileView: true, submitAck: true, submitEntry: true }))
+    const seen = vi.fn()
+    t.onControl(seen)
+    const entries: number[] = []
+    const sent = track(t.submitAcked('first', { expand: true, untilClosed: true, entry: (seq) => entries.push(seq) }))
+    expect(control(t, 0)).toMatchObject({ t: 'submit', text: 'first', expand: true, wantEntry: true })
+    const reqId = control(t, 0).reqId as string
+    // Not as ruled, or for another request: dropped.
+    t.receive(encodeControl({ t: 'submit_entry', reqId, seq: 0 }))
+    t.receive(encodeControl({ t: 'submit_entry', reqId: 'other', seq: 3 }))
+    t.receive(encodeControl({ t: 'submit_entry', reqId, seq: 9 }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(entries).toEqual([9])
+    expect(sent).toEqual({})
+    // The request's own word still settles it; a word after it, for a request that no longer waits, is dropped.
+    t.receive(encodeControl({ t: 'submit_ok', requestId: reqId }))
+    t.receive(encodeControl({ t: 'submit_entry', reqId, seq: 10 }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent.value).toBe(true)
+    expect(entries).toEqual([9])
+    // The page's other listeners never see it.
+    expect(seen.mock.calls.some(([m]) => (m as { t: string }).t === 'submit_entry')).toBe(false)
+    // Without entry, or to an owner whose welcome did not say submitEntry, nothing is asked.
+    track(t.submitAcked('box'))
+    expect(control(t, 1).wantEntry).toBeUndefined()
+    const older = welcomedBy(true)
+    track(older.submitAcked('first', { entry: () => {} }))
+    expect(control(older, 0).wantEntry).toBeUndefined()
+  })
+
   it('to an older owner goes as a plain submit and settles false at once', async () => {
     const old = welcomedBy(false)
     const sent = track(old.submitAcked('plain', { unlessWaiting: true }))

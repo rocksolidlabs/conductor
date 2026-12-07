@@ -1058,6 +1058,13 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 	out.kick = true
 	s.mu.Unlock()
 	s.sendApplied(out)
+	// The sender is told which entry its line made (Submission.Entry) once
+	// the entry's frame is queued to every viewer (sendApplied, sendEntries),
+	// so on its own connection the frame comes first: told inside the step
+	// it could overtake the frame, which is queued after the lock.
+	if sub.Entry != nil {
+		sub.Entry(q.seq)
+	}
 	return res, ErrSubmitPending
 }
 

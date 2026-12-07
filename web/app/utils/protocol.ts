@@ -135,6 +135,32 @@ export interface SubmitMsg {
    * Absent means the mark.
    */
   expand?: boolean
+  /**
+   * With `reqId`, asks to be told which transcript entry the line made (`submit_entry`), sent only where the owner's welcome said
+   * `submitEntry`: the session's first line alone asks it (usePendingLine). It is no acknowledgement: the request's word still comes.
+   */
+  wantEntry?: boolean
+}
+
+/**
+ * Which transcript entry a `submit` asking `wantEntry` made (`submit_entry`, owner → that connection alone): `reqId` the request (1 to
+ * MAX_ANSWER_REQ_ID bytes of printable ASCII, no space), `seq` the entry's (a whole number above zero). Sent once the chat took the
+ * line, after the entry's own TRANSCRIPT frame, before or after the request's own word; never in a terminal, nor for a line refused.
+ */
+export interface SubmitEntryMsg {
+  t: 'submit_entry'
+  reqId: string
+  seq: number
+}
+
+/** A `submit_entry` read strictly: its request and its entry as ruled, else null (it is dropped). */
+export function decodeSubmitEntry(m: unknown): SubmitEntryMsg | null {
+  if (!m || typeof m !== 'object') return null
+  const x = m as Record<string, unknown>
+  if (x.t !== 'submit_entry' || typeof x.reqId !== 'string' || typeof x.seq !== 'number') return null
+  if (x.reqId.length === 0 || byteLength(x.reqId) > MAX_ANSWER_REQ_ID || !printableASCII(x.reqId)) return null
+  if (!Number.isSafeInteger(x.seq) || x.seq <= 0) return null
+  return { t: 'submit_entry', reqId: x.reqId, seq: x.seq }
 }
 
 /** A chat message's text, in bytes after cleaning (proto.MaxChatText); the composer counts from CHAT_COUNTER_FROM. */
@@ -593,6 +619,8 @@ export interface Welcome {
   answer?: boolean
   /** The owner answers a `submit` naming a `reqId` with `submit_ok` or an `error` naming it, and takes `unlessWaiting` (#322); absent from an older owner, which types the line and says nothing. */
   submitAck?: boolean
+  /** The owner takes a `submit`'s `wantEntry` and tells its sender which entry the line made (`submit_entry`); absent from an older owner, which is asked nothing. */
+  submitEntry?: boolean
   /** This connection is a decision link's: it takes the lane's reads and `Decide` frames (see Decision links). Absent otherwise and from an older owner, which is sent none. */
   decisions?: boolean
   /** The session's working directory, from the owner itself, to a role that may read files (at most 4096 bytes; absent from an older owner): a guest's Files root. */
@@ -649,6 +677,8 @@ export type ControlMessage =
   | { t: 'answer_ok'; requestId: string }
   /** The owner entered the line of the submit `requestId` (#322): its text typed and its Enter written. */
   | { t: 'submit_ok'; requestId: string }
+  /** Which entry the submit `reqId` made (SubmitEntryMsg): handed to its waiter, never settling it. */
+  | SubmitEntryMsg
   | { t: 'viewers'; count: number; list?: ViewerInfo[] }
   | { t: 'activity'; at: string; type: ActivityEntry['type']; by?: string; byName?: string; message?: string; url?: string; to?: string; tool?: string; op?: ActivityEntry['op']; path?: string }
   | { t: 'error'; code: string; message: string; requestId?: string }

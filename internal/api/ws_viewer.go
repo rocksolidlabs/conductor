@@ -460,7 +460,7 @@ func (s *Server) handleLocalControl(sub *session.Subscription, local *session.Lo
 			// Expand is the one word that may send a chat's line without the
 			// as-written mark; the session honours it for the operator's own
 			// chat connection alone (I19). Set here alone (expand_walk_test.go).
-			res, err := local.Submit(ctx, session.Submission{Text: m.Text, By: sub, UnlessWaiting: m.UnlessWaiting, Finished: word, Expand: m.Expand})
+			res, err := local.Submit(ctx, session.Submission{Text: m.Text, By: sub, UnlessWaiting: m.UnlessWaiting, Finished: word, Expand: m.Expand, Entry: entryWord(local, sub, m)})
 			// A line the program takes slowly is accepted, and entered as it
 			// reads (ErrSubmitPending); its word comes then.
 			if !errors.Is(err, session.ErrSubmitPending) {
@@ -959,3 +959,13 @@ const drainTimeout = 2 * time.Second
 
 // nvimOpenTimeout bounds the start of an editor (Neovim loading a config).
 const nvimOpenTimeout = 15 * time.Second
+
+// entryWord is a viewer's submit's Entry: a submit naming its request and
+// asking wantEntry is told, on its own connection alone, which transcript
+// entry its line made (proto.SubmitEntry); any other is told nothing.
+func entryWord(local *session.Local, sub *session.Subscription, m proto.Submit) func(uint64) {
+	if !m.WantEntry || m.ReqID == "" {
+		return nil
+	}
+	return func(seq uint64) { local.Send(sub, session.SubmitEntryWord(m.ReqID, seq)) }
+}

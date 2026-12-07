@@ -39,6 +39,9 @@ const (
 	CtlAnswerOK = "answer_ok"
 	// CtlSubmitOK says the owner entered a submit that named a request id (SubmitOK, #322).
 	CtlSubmitOK = "submit_ok"
+	// CtlSubmitEntry tells the connection that sent a submit asking
+	// wantEntry which transcript entry it made (SubmitEntry).
+	CtlSubmitEntry = "submit_entry"
 )
 
 // Error codes carried by CtlError.
@@ -214,6 +217,16 @@ type Submit struct {
 	// session, the line is refused (not_sent), nothing written. Absent
 	// means the mark; an older owner ignores it.
 	Expand bool `json:"expand,omitempty"`
+	// WantEntry, on a submit naming a request (ReqID), asks to be told
+	// which transcript entry the line made: when a chat takes the line
+	// (makes its entry and queues it), the connection that sent it, and
+	// no other, is sent SubmitEntry naming the request and the entry's
+	// seq, after the entry's own TRANSCRIPT frame. It is no acknowledgement:
+	// the request's own word (submit_ok or an error) still comes, before
+	// or after it. A terminal makes no entry, and a line refused or not
+	// queued none either: no such word comes. Without ReqID it asks
+	// nothing. Sent only to an owner whose welcome says SubmitEntry.
+	WantEntry bool `json:"wantEntry,omitempty"`
 }
 
 // MaxSubmit bounds the text of a submit message, in bytes: a reply box's line.
@@ -239,6 +252,22 @@ func (m Submit) Valid() bool {
 type SubmitOK struct {
 	T         string `json:"t"`
 	RequestID string `json:"requestId"`
+}
+
+// SubmitEntry tells the connection that sent the submit ReqID, which
+// asked WantEntry, the seq of the transcript entry its line made (owner ->
+// that client alone). It says which entry, and nothing of the line's
+// fate: the request's own word still comes.
+type SubmitEntry struct {
+	T     string `json:"t"`
+	ReqID string `json:"reqId"`
+	Seq   uint64 `json:"seq"`
+}
+
+// Valid reports whether m names a request (1 to MaxAnswerReqID bytes of
+// printable ASCII, no space) and an entry (Seq above zero).
+func (m SubmitEntry) Valid() bool {
+	return m.T == CtlSubmitEntry && m.ReqID != "" && ValidAnswerReqID(m.ReqID) && m.Seq > 0
 }
 
 // Answer replies to the question the client was shown (client -> owner,
@@ -550,6 +579,10 @@ type Welcome struct {
 	// submit_ok or an error naming it, and takes unlessWaiting (#322):
 	// absent from an older owner, which types the line and says nothing.
 	SubmitAck bool `json:"submitAck,omitempty"`
+	// SubmitEntry says the owner takes a submit's wantEntry and tells the
+	// sending connection which entry the line made (proto.SubmitEntry): a
+	// client asks nothing of an owner whose welcome lacks it.
+	SubmitEntry bool `json:"submitEntry,omitempty"`
 	// Decisions says this connection is a decision link's (decisions.go):
 	// it takes the lane's reads and TypeDecide frames. Absent otherwise and
 	// from an older owner, to whom a client sends none.

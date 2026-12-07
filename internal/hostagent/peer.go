@@ -423,7 +423,13 @@ func (p *peer) handle(f proto.Frame, via *dcSink) {
 				// refuses it from a viewer through the host link or a switchyard,
 				// which is never the operator's own chat connection (I19,
 				// docs/plans/chat-or-terminal.md; TestAPeersSubmitIsNeverExpanded).
-				res, err := p.a.local.Submit(ctx, session.Submission{Text: m.Text, By: sub, UnlessWaiting: m.UnlessWaiting, Finished: word, Expand: m.Expand})
+				// m.WantEntry too: the sender alone is told which entry its line
+				// made (TestAPeersSubmitIsToldItsEntry).
+				var entry func(uint64)
+				if m.WantEntry && m.ReqID != "" {
+					entry = func(seq uint64) { p.a.local.Send(sub, session.SubmitEntryWord(m.ReqID, seq)) }
+				}
+				res, err := p.a.local.Submit(ctx, session.Submission{Text: m.Text, By: sub, UnlessWaiting: m.UnlessWaiting, Finished: word, Expand: m.Expand, Entry: entry})
 				if !errors.Is(err, session.ErrSubmitPending) {
 					// Accepted while the program takes it slowly: entered as
 					// it reads, its word then.

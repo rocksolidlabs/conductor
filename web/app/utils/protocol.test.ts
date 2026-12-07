@@ -761,3 +761,25 @@ describe("the agent's own commands (row 12)", () => {
     expect(chat.decodeTranscript(enc({ t: 'commands', rev: 1, commands: [{ name: 'compact', description: 'x' }] }))).toBeNull()
   })
 })
+
+describe('submit_entry', () => {
+  it('is read strictly: a request of 1 to 32 bytes of printable ASCII and no space, an entry\'s seq a whole number above zero', () => {
+    expect(chat.decodeSubmitEntry({ t: 'submit_entry', reqId: 's1', seq: 7 })).toEqual({ t: 'submit_entry', reqId: 's1', seq: 7 })
+    expect(chat.decodeSubmitEntry({ t: 'submit_entry', reqId: 'r'.repeat(chat.MAX_ANSWER_REQ_ID), seq: 1 })).not.toBeNull()
+    for (const bad of [
+      { t: 'submit_entry', reqId: '', seq: 1 },
+      { t: 'submit_entry', reqId: 'r'.repeat(chat.MAX_ANSWER_REQ_ID + 1), seq: 1 },
+      { t: 'submit_entry', reqId: 'a b', seq: 1 },
+      { t: 'submit_entry', reqId: 'aé', seq: 1 },
+      { t: 'submit_entry', reqId: 's1', seq: 0 },
+      { t: 'submit_entry', reqId: 's1', seq: -1 },
+      { t: 'submit_entry', reqId: 's1', seq: 1.5 },
+      { t: 'submit_entry', reqId: 's1', seq: '7' },
+      { t: 'submit_entry', reqId: 7, seq: 7 },
+      { t: 'submit_ok', reqId: 's1', seq: 7 },
+      null,
+      'submit_entry',
+    ])
+      expect(chat.decodeSubmitEntry(bad), JSON.stringify(bad)).toBeNull()
+  })
+})

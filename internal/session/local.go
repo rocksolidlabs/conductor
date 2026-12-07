@@ -3715,6 +3715,7 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 		RunChat:         room != nil,
 		Answer:          true,
 		SubmitAck:       true,
+		SubmitEntry:     true,
 		Decisions:       o.Decisions,
 		Cwd:             welcomeCwd(s.info.Cwd, s.fileAllowed(role)),
 	}

@@ -324,6 +324,14 @@ type Submission struct {
 	// Only the call sites whose name is a person's set it; it says nothing
 	// of who may answer anything.
 	ByPerson bool
+	// Entry, when set, is called once with the seq of the transcript entry
+	// the line made, after the step that makes the entry and queues the
+	// line has handed the entry's frame to every viewer (submitProtocol):
+	// a socket tells its sender which entry its line made
+	// (proto.SubmitEntry). Never in a terminal, which makes no entry, nor
+	// for a line refused or not queued. Only the sockets that read a
+	// submit asking wantEntry set it.
+	Entry func(seq uint64)
 }
 
 // promptOnly reports whether sub is typed only at the agent's prompt: its
@@ -2168,6 +2176,16 @@ func (s *Local) BracketedPaste() (seen, on bool) {
 // program is seen to be quiet. A title sequence cut between two reads is
 // output like any other.
 var titleOnly = regexp.MustCompile(`^(?:\x1b\][02];[^\x07\x1b]*(?:\x07|\x1b\\))+$`)
+
+// SubmitEntryWord tells the connection that sent the submit reqID which
+// transcript entry its line made (proto.SubmitEntry): nil for a submit
+// that named no request, which asked nothing.
+func SubmitEntryWord(reqID string, seq uint64) []byte {
+	if reqID == "" || seq == 0 {
+		return nil
+	}
+	return proto.MustControl(proto.SubmitEntry{T: proto.CtlSubmitEntry, ReqID: reqID, Seq: seq})
+}
 
 // SubmitWord is the owner's word on a submit that named a request id
 // (#322, proto.Submit.ReqID): nil for one that named none (nothing is
