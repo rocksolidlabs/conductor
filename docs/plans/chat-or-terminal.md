@@ -3586,10 +3586,10 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   to the box with the server's words), and uncertain: no word in time, or
   any end that may have delivered it, a failed write among them (shown as
   "Sent, not yet confirmed." and never sent again); its row gives way to
-  the acknowledgement or to its transcript entry, matched by the text the
-  server stores, whole, and the person's own name (no field names it): a
-  line too long to be told by its text gives way to its acknowledgement
-  alone.
+  its transcript entry, matched by the text the server stores and the
+  person's own name (no field names it), and the line is kept until its
+  connection's own word: the acknowledgement, or a refusal that returns
+  its text, however late it comes while the connection lives.
 - A press of Terminal ends the opening also while the terminal is shown
   (from the switch, and from More on a phone); a session that ends while it
   opens shows its terminal; either way the first line goes back to the
