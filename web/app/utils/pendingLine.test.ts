@@ -70,17 +70,18 @@ describe('PendingLines: one line a session, four states', () => {
     expect(p.takeBack('s')).toMatchObject({ text: 'x', own: false })
     expect(p.get('s')).toBeUndefined()
   })
-  it('drops what sessions the list once named and no longer names; a session not yet listed keeps its line', () => {
+  it('drops what a session the server removed held; every other session keeps its line', () => {
     const p = new PendingLines()
     p.put('new', 'x', true)
     p.put('old', 'y', true)
+    p.dispatch('old', 0)
     p.open('old')
-    p.keep(['old'])
-    expect(p.get('new')).toBeDefined()
-    p.keep(['new'])
+    p.removed('old')
     expect(p.get('old')).toBeUndefined()
     expect(p.opening('old')).toBe(false)
     expect(p.get('new')).toBeDefined()
+    // Its line was dispatched (it may have been delivered): nothing is left for the Launch dialog.
+    expect(p.takeLeft()).toBeUndefined()
   })
   it('a launch with no task asks for its box to take the cursor once', () => {
     const p = new PendingLines()
@@ -247,7 +248,7 @@ describe('the task left by a session that ended while it opened', () => {
     expect(p.leave('s')).toBeNull()
     p.settle('s', 'uncertain')
     expect(p.leave('s')).toBeNull()
-    p.keep([])
+    p.removed('s')
     expect(p.takeLeft()).toBeUndefined()
     p.put('t', 'Add a route', true)
     p.dispatch('t', 0)
@@ -255,22 +256,19 @@ describe('the task left by a session that ended while it opened', () => {
     expect(p.leave('t')).toBeNull()
     expect(p.takeLeft()).toBeUndefined()
   })
-  it('a session gone from the list while it opened leaves its line never sent; one still listed leaves nothing', () => {
+  it('a session the server removed while it opened leaves its line never sent; another session leaves nothing', () => {
     const p = new PendingLines()
     p.put('s', 'Rename the billing job.', true)
     p.put('t', 'Add a route', true)
-    p.keep(['s', 't'])
-    expect(p.takeLeft()).toBeUndefined()
-    p.keep(['t'])
+    p.removed('s')
     expect(p.takeLeft()).toEqual({ text: 'Rename the billing job.', own: true })
     expect(p.get('t')?.state).toBe('pending')
   })
 })
 
 describe("forget: the window's credentials changed", () => {
-  it('every line, word, mark, wish and kept task goes, and the era moves on; a list emptied after it makes nothing recoverable', () => {
+  it('every line, word, mark, wish and kept task goes, and the era moves on', () => {
     const p = new PendingLines()
-    p.keep(['s', 'e', 'w'])
     p.open('s')
     p.wantCursor('w')
     p.put('s', 'Rename the billing job.', true)
@@ -282,7 +280,6 @@ describe("forget: the window's credentials changed", () => {
     const era = p.era
     p.forget()
     expect(p.era).toBe(era + 1)
-    p.keep([])
     expect(p.takeLeft()).toBeUndefined()
     expect(p.get('s')).toBeUndefined()
     expect(p.opening('s')).toBe(false)

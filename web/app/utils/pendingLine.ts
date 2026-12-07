@@ -41,8 +41,6 @@ export class PendingLines {
   private readonly lines = new Map<string, PendingLine>()
   /** The server's words on a line it refused, by session, until the next line is sent from that box. */
   private readonly words = new Map<string, string>()
-  /** Sessions the list has named at least once: only those are dropped when the list no longer names them (`keep`). */
-  private readonly listed = new Set<string>()
   /**
    * Sessions this window knows open in Chat, until the opening is over: launched so from here, or told so by the connection. The chat
    * is drawn starting while the move to it that began from there runs, whenever this window was welcomed.
@@ -72,7 +70,6 @@ export class PendingLines {
   forget(): void {
     this.lines.clear()
     this.words.clear()
-    this.listed.clear()
     this.opened.clear()
     this.cursor.clear()
     this.left = undefined
@@ -202,7 +199,6 @@ export class PendingLines {
     this.words.delete(id)
   }
 
-  /** Drops what is kept for sessions the list once named and no longer does: a session just launched is kept until it is listed. */
   /**
    * The list says these sessions have ended (stopped or exited): a line never sent of one of them is left for the Launch dialog, as
    * at an end its own view sees, whether or not its page is open. A line dispatched (it may have been delivered) stays as it is.
@@ -211,19 +207,17 @@ export class PendingLines {
     for (const id of ids) this.leave(id)
   }
 
-  keep(ids: Iterable<string>): void {
-    const now = new Set(ids)
-    for (const id of now) this.listed.add(id)
-    for (const id of [...this.listed]) {
-      if (now.has(id)) continue
-      this.listed.delete(id)
-      // A session gone from the list while it opened: its task never sent is left for the Launch dialog, as at its end.
-      this.leave(id)
-      this.lines.delete(id)
-      this.words.delete(id)
-      this.opened.delete(id)
-      this.cursor.delete(id)
-    }
+  /**
+   * The server removed the session (the events stream's `removed`, a confirmed removal): its line never sent is left for the Launch
+   * dialog, as at an end, and the rest kept for it goes. A list that merely does not name a session (a snapshot or a poll answered
+   * from before it was launched) removes nothing: only an end or a removal takes a line away from a running opening.
+   */
+  removed(id: string): void {
+    this.leave(id)
+    this.lines.delete(id)
+    this.words.delete(id)
+    this.opened.delete(id)
+    this.cursor.delete(id)
   }
 }
 

@@ -10,6 +10,11 @@ let sessions: vue.Ref<Listed[]>
 let loaded: vue.Ref<boolean>
 let token: vue.Ref<string>
 let changes: vue.Ref<number>
+/** What is told of the sessions the server removes (useAttention's onSessionRemoved). */
+let removedTo: Set<(id: string) => void>
+const removedByServer = (id: string) => {
+  for (const f of removedTo) f(id)
+}
 
 /** The token changed as the workbench token's store changes it: its count first, then the attention store empties its list, still loaded. */
 function changeToken(to: string) {
@@ -25,6 +30,11 @@ beforeEach(() => {
   changes = vue.ref(0)
   vi.stubGlobal('useAttention', () => ({ sessions, loaded }))
   vi.stubGlobal('useWorkbenchToken', () => ({ token, changes }))
+  removedTo = new Set()
+  vi.stubGlobal('onSessionRemoved', (f: (id: string) => void) => {
+    removedTo.add(f)
+    return () => removedTo.delete(f)
+  })
   pendingLinesForTest()
 })
 afterEach(() => {
@@ -90,5 +100,42 @@ describe('the store keeps the task of a session the list says has ended, its pag
     await vue.nextTick()
     expect(lines.takeLeft()).toBeUndefined()
     expect(lines.get('s')?.state).toBe('pending')
+  })
+})
+
+describe('a list that omits a session is not a session that ended', () => {
+  it('a session the stream added, then a snapshot answered from before it: its line stays, never sent, and goes when the chat is ready', async () => {
+    const lines = usePendingLines()
+    sessions.value = [{ id: 'a', status: 'running' }]
+    await vue.nextTick()
+    // Launched: the stream adds it, its line kept.
+    lines.open('s')
+    lines.put('s', 'Rename the billing job.', true)
+    sessions.value = [{ id: 'a', status: 'running' }, { id: 's', status: 'starting' }]
+    await vue.nextTick()
+    // A poll answered from before the launch: the list names it no more.
+    sessions.value = [{ id: 'a', status: 'running' }]
+    await vue.nextTick()
+    expect(lines.get('s')?.state).toBe('pending')
+    expect(lines.opening('s')).toBe(true)
+    expect(lines.takeLeft()).toBeUndefined()
+    // An empty snapshot, loaded, takes nothing either.
+    sessions.value = []
+    await vue.nextTick()
+    expect(lines.get('s')?.state).toBe('pending')
+    // The chat ready: the line is dispatched once.
+    expect(lines.dispatch('s', 0)?.text).toBe('Rename the billing job.')
+    expect(lines.dispatch('s', 0)).toBeNull()
+  })
+  it('the server removed it (the stream\'s removed): its line never sent is kept for the Launch dialog, and nothing else of it', async () => {
+    const lines = usePendingLines()
+    sessions.value = [{ id: 's', status: 'running' }]
+    await vue.nextTick()
+    lines.open('s')
+    lines.put('s', 'Rename the billing job.', true)
+    removedByServer('s')
+    expect(lines.get('s')).toBeUndefined()
+    expect(lines.opening('s')).toBe(false)
+    expect(lines.takeLeft()).toEqual({ text: 'Rename the billing job.', own: true })
   })
 })
