@@ -18,6 +18,7 @@ function fakeTransport() {
     decisions: false,
     connect: async () => ({ t: 'welcome' }) as Welcome,
     sendInput: (d: Uint8Array) => void sent.push(`input ${new TextDecoder().decode(d)}`),
+    sendKey: (k: string) => void sent.push(`key ${k}`),
     submit: (text: string) => (sent.push(`submit ${text}`), true),
     ping: () => {},
     resize: (cols: number, rows: number, take?: boolean) => void sent.push(`resize ${cols}x${rows}${take ? ' take' : ''}`),
@@ -42,6 +43,28 @@ function fakeTransport() {
 }
 
 describe('useSessionConnection', () => {
+  it('sends a key naming Escape only to an owner whose welcome says escapeKey, and only while the session takes keys, in order with INPUT', async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    const f = made[0]!
+    const input = (s: string) => conn.sendInput(new TextEncoder().encode(s))
+    // An owner that does not say it: nothing sent.
+    f.owner.control({ t: 'welcome', role: 'control', fileView: true, opens: true } as unknown as Welcome)
+    expect(conn.sendKey('escape')).toBe(false)
+    f.owner.control({ t: 'welcome', role: 'control', fileView: true, opens: true, escapeKey: true } as unknown as Welcome)
+    expect([input('a'), conn.sendKey('escape'), input('b')]).toEqual([true, true, true])
+    // A move under way takes no keys: neither INPUT nor a key.
+    f.owner.control({ t: 'way', way: 'terminal', moving: true, opens: true })
+    expect([input('c'), conn.sendKey('escape')]).toEqual([false, false])
+    expect(f.sent).toEqual(['input a', 'key escape', 'input b'])
+  })
+
+
   it('passes a submit\'s expand, untilClosed and entry to its transport, and nothing it was not asked', async () => {
     const asked: Array<Record<string, unknown>> = []
     const conn = useSessionConnection(() => {

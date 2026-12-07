@@ -10,8 +10,8 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { findFileLocations } from '~/utils/links'
 import { openWebLink, terminalLinkHandler, type LinkTip } from '~/utils/terminalLinks'
 import { ALT_PASSTHROUGH_CODES, usePageAltCodes } from '~/composables/useShortcuts'
-import { NEWLINE_IN_PROMPT, newlineChord } from '~/utils/terminalKeys'
-import { closeReason, encodeText, type ActivityEntry, type Attention, type ChatHistory, type ChatMessage, type ChatPost, type ChatRoster, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimSwapChoice, type Role, type TranscriptEntry, type TransportKind, type ViewerInfo, type Welcome } from '~/utils/protocol'
+import { escapeEmission, namedEscape, NEWLINE_IN_PROMPT, newlineChord } from '~/utils/terminalKeys'
+import { closeReason, encodeText, KEY_ESCAPE, type ActivityEntry, type Attention, type ChatHistory, type ChatMessage, type ChatPost, type ChatRoster, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimSwapChoice, type Role, type TranscriptEntry, type TransportKind, type ViewerInfo, type Welcome } from '~/utils/protocol'
 import type { CloseInfo, TerminalTransport, TransportState } from '~/utils/transport/types'
 import type { LaneWire } from '~/utils/transport/decide'
 import type { QuestionReply, ReplyTaken } from '~/utils/reply'
@@ -111,6 +111,11 @@ function tell(text: string, move = false) {
 }
 /** The role the server gave this connection: a view-only one never sizes the session, whatever the page asked for. */
 const role = ref<Role | ''>('')
+/**
+ * A standalone Escape keydown seen by the terminal's key handler (namedEscape), until the terminal's next emission or the end of the
+ * keydown's task: its byte, emitted then, goes as a `key` naming it.
+ */
+let escapeMarked = false
 // Who sizes the session (round 14). An owner whose welcome says `sizer` sizes it by one viewer: this view fills its pane and sizes the
 // session only while it holds the size; otherwise it shows the session's grid scaled to its pane, and a control viewer gets Fit to my
 // window to take the size. An older owner (no `sizer`) takes every controller's size, as before.
@@ -1033,6 +1038,12 @@ onMounted(() => {
   // shortcut> is for the page, not the agent: xterm skips it and the keydown
   // bubbles to the shortcut handlers. Everything else reaches the PTY.
   term.attachCustomKeyEventHandler((e) => {
+    // A standalone Escape on a session that opens in Chat is marked here and named as it is emitted (onData); xterm handles the key as
+    // always, its composition flushed first and the event's propagation its own.
+    if (namedEscape(e, { escapeKey: conn.welcome.value?.escapeKey === true, opens: conn.opens.value, controls: conn.role.value === 'control', readOnly: props.readOnly })) {
+      escapeMarked = true
+      setTimeout(() => (escapeMarked = false), 0)
+    }
     // Copy and paste (round 15): the page copies; a paste is the browser's own, which reaches xterm's text area.
     const clip = clipboardKey(e, { hasSelection: !!term?.hasSelection(), canPaste: canPaste(), mac: isMac })
     if (clip) {
@@ -1093,7 +1104,11 @@ onMounted(() => {
   // A chat takes no keys, nor a session whose move is under way: what the hidden terminal would send (a key, a paste, a report it
   // answers) is sent nothing (the connection's takesTerminal).
   term.onData((data) => {
-    void conn.sendInput(encodeText(data))
+    // Every emission ends the mark of a standalone Escape; its own byte goes as a `key` naming it, in its turn, anything else as INPUT.
+    const emission = escapeEmission(escapeMarked, data)
+    escapeMarked = false
+    if (emission === 'key') void conn.sendKey(KEY_ESCAPE)
+    else void conn.sendInput(encodeText(data))
   })
   term.onBinary((data) => {
     if (!conn.takesTerminal()) return

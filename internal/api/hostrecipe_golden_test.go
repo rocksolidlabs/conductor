@@ -47,7 +47,9 @@ func hostRecipes(t *testing.T) []byte {
 // this file copied into a checkout of it, and written again with Claude
 // Code's question about a folder's tool servers added, marked inTerminal
 // (#1252), its only change; a host that does not know the mark ignores it
-// (proto's TestARecipeQuestionAnsweredInItsTerminal):
+// (proto's TestARecipeQuestionAnsweredInItsTerminal); and written again
+// with that question's two active forms (#1252), which a host that does not
+// know the field ignores as well (proto's TestARecipeQuestionsActiveForms):
 //
 //	CONDUCTOR_HOST_RECIPES=$PWD/internal/api/testdata/host-recipes.json go test ./internal/api -run '^TestTheRecipeAHostIsSentIsMains$'
 func TestTheRecipeAHostIsSentIsMains(t *testing.T) {

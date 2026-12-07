@@ -1073,7 +1073,7 @@ func (s *Local) startWay(mctx context.Context, to string, m MoveStarts, fresh bo
 			s.trust.Renew(int(s.info.Cols), int(s.info.Rows))
 		}
 		s.startupAnswered, s.startupAnsweredAt = false, 0
-		s.startupAnsweredWords, s.startupAnsweredFed = "", 0
+		s.startupAnsweredWords, s.startupAnsweredFed, s.startupAnsweredQ = "", 0, nil
 		s.heldAnswer = heldStartup{}
 	}
 	s.way.Store(nil)

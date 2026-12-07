@@ -1,5 +1,5 @@
 import type { Ref } from 'vue'
-import type { ChatPost, ChatSend, ControlMessage, FileGetExtra, FileResponse, FileWriteOptions, NvimEvent, NvimSwapChoice, PermissionAnswer, StateAsk, TranscriptMessage, TranscriptReply, TranscriptRequest, TransportKind, Welcome } from '../protocol'
+import type { ChatPost, KEY_ESCAPE, ChatSend, ControlMessage, FileGetExtra, FileResponse, FileWriteOptions, NvimEvent, NvimSwapChoice, PermissionAnswer, StateAsk, TranscriptMessage, TranscriptReply, TranscriptRequest, TransportKind, Welcome } from '../protocol'
 import type { QuestionReply } from '../reply'
 import type { LaneWire } from './decide'
 
@@ -27,6 +27,8 @@ export interface TerminalTransport extends LaneWire {
   /** `hello` 0 × 0 (FOLLOW_SIZE) follows the session's size; a controller's other size sets it. */
   connect(hello: HelloAsk): Promise<Welcome>
   sendInput(data: Uint8Array): void
+  /** A `key` message naming a standalone Escape, to an owner whose welcome says `escapeKey`; nothing when not open. */
+  sendKey(key: typeof KEY_ESCAPE): void
   /**
    * Submits a line as a reply box does: the owner types it (as a paste when the program asks for one) and presses
    * Enter 250 ms later, so that a TUI takes the Enter as Enter. Controllers only; at most MAX_SUBMIT bytes. False when nothing was

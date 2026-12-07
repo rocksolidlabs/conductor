@@ -1097,10 +1097,27 @@ not take stays in its terminal, the switch saying which.
   its terminal shows with "Moves to Chat once Claude Code is ready." above it,
   and your task under that line as your own message, two lines of it at
   most (the whole text on hover): answer there, by the question's choices in the app or, in its terminal,
-  with Enter, the arrows or a digit, and the chat opens by itself with your
-  task sent. Escape, Space or anything else typed into that terminal keeps
-  the session in its terminal: it then moves after the agent's first reply,
-  as below, and your task waits in the chat's box, never typed.
+  with the keys the question offers, and the chat opens by itself with your
+  task sent. At the trust question those are Enter, the arrows and a digit.
+  At the question about a folder's tool servers they are its own keys too:
+  for one server, Enter, the arrows, or Escape to reject it; for several,
+  Space and the arrows to choose and one Enter on "Enable selected", or
+  Escape to reject them all. An Enter on a server's row (which the program
+  takes as ticking it, its question staying up) is taken as your answer:
+  what you type after it keeps the session in its terminal. Any other key
+  typed into that terminal
+  keeps the session in its terminal: it then moves after the agent's first
+  reply, as below, and your task waits in the chat's box, never typed. So
+  does a key typed in the moment before the question is taken as asked
+  (about half a second after it is drawn), a key typed right after an
+  answer and before the program shows its next screen (an Escape and
+  another key at once, which the program itself reads as one key it
+  ignores), a key typed while the window is made too small for the
+  question, and Escape from an app or a page older than this one. A
+  question the program keeps redrawing while it waits is never taken as
+  asked, and every answer to it keeps the session in its terminal. On a
+  phone, Space and Enter come from its keyboard; Escape needs a keyboard
+  attached.
   Pressing Terminal there keeps it in its terminal too, with nothing noted, and
   your task waits in the chat's box. A session that ends while it starts shows
   its terminal and what its program printed. A task whose sending may have

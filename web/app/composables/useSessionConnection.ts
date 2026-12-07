@@ -1,5 +1,5 @@
 import { shallowRef, ref, type Ref, type ShallowRef } from 'vue'
-import { validWay, type AgentCommand, type ChatPost, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimEvent, type NvimSwapChoice, type PermissionAnswer, type Role, type SessionWay, type TranscriptMessage, type TranscriptReply, type TranscriptRequest, type Welcome } from '~/utils/protocol'
+import { validWay, type AgentCommand, type KEY_ESCAPE, type ChatPost, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimEvent, type NvimSwapChoice, type PermissionAnswer, type Role, type SessionWay, type TranscriptMessage, type TranscriptReply, type TranscriptRequest, type Welcome } from '~/utils/protocol'
 import type { CloseInfo, HelloAsk, TerminalTransport } from '~/utils/transport/types'
 import type { LaneWire } from '~/utils/transport/decide'
 import { ReplyError, type QuestionReply } from '~/utils/reply'
@@ -90,6 +90,11 @@ export interface SessionConnection {
   takesTerminal(): boolean
   /** Keys to the terminal; false when not sent (not open, a chat, a move under way: takesTerminal). */
   sendInput(data: Uint8Array): boolean
+  /**
+   * A standalone Escape named as that key (`key`), in its turn among the keys sendInput sends; false when not sent: as sendInput (not
+   * open, a chat, a move under way: takesTerminal), or an owner whose welcome does not say `escapeKey`.
+   */
+  sendKey(key: typeof KEY_ESCAPE): boolean
   submit(text: string): boolean
   /** A message with the owner's word on it (a chat's: `submit_ok` once the agent took it, or the owner's refusal in its words). */
   submitAcked(text: string, opts?: { expand?: boolean; untilClosed?: boolean; entry?: (seq: number) => void }): Promise<boolean>
@@ -269,6 +274,11 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
     sendInput(data) {
       if (!takesTerminal()) return false
       transport.value!.sendInput(data)
+      return true
+    },
+    sendKey(key) {
+      if (!takesTerminal() || welcome.value?.escapeKey !== true) return false
+      transport.value!.sendKey(key)
       return true
     },
     submit: (text) => open() && transport.value!.submit(text),

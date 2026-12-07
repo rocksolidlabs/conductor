@@ -622,6 +622,12 @@ type Welcome struct {
 	// older owner, whose page shows the terminal.
 	Opens      bool `json:"opens,omitempty"`
 	OpensShown bool `json:"opensShown,omitempty"`
+	// EscapeKey says the owner takes this connection's key (Key) naming a
+	// standalone Escape: on a session that opens in Chat alone, to a
+	// connection the owner reads it from (absent otherwise, and from an
+	// older owner, to which a client sends none: an older one closes on
+	// it). A client sends it only while the session opens in Chat.
+	EscapeKey bool `json:"escapeKey,omitempty"`
 	// PermissionAnswer says the owner takes this connection's
 	// permission_answer: a chat's welcome to the operator's own connection
 	// alone (absent to every other, and from an older owner), so that only
@@ -823,4 +829,42 @@ func HelloSize(cols, rows uint16) bool {
 // NewError builds an encoded error control frame.
 func NewError(code, message string) []byte {
 	return MustControl(ErrorMsg{T: CtlError, Code: code, Message: message})
+}
+
+// CtlKey names one key a person pressed, which the page tells as a whole
+// key apart from the bytes it writes (Key): client -> owner, controllers
+// only, sent only to an owner whose welcome says EscapeKey.
+const CtlKey = "key"
+
+// KeyEscape is the one key a key message names: a standalone Escape, the
+// key itself and nothing after it.
+const KeyEscape = "escape"
+
+// MaxKeyMessage bounds a key message's payload, in bytes: one past it is
+// refused (bad_frame), nothing written.
+const MaxKeyMessage = 64
+
+// Key is a key message (CtlKey): the key a person pressed, written to the
+// program as the bytes its terminal writes for it (0x1b for Escape), in its
+// turn among the connection's keys, and told to the session as that whole
+// key, never as the start of a longer sequence.
+type Key struct {
+	T   string `json:"t"`
+	Key string `json:"key"`
+}
+
+// DecodeKey reads a key message strictly (no field it does not know),
+// within MaxKeyMessage bytes, naming KeyEscape; anything else is refused.
+func DecodeKey(payload []byte) (Key, error) {
+	var m Key
+	if len(payload) > MaxKeyMessage {
+		return m, fmt.Errorf("proto: a key message past %d bytes", MaxKeyMessage)
+	}
+	if err := decodeStrict(payload, &m); err != nil {
+		return m, fmt.Errorf("proto: bad key message: %w", err)
+	}
+	if m.T != CtlKey || m.Key != KeyEscape {
+		return m, fmt.Errorf("proto: a key message naming %q", m.Key)
+	}
+	return m, nil
 }

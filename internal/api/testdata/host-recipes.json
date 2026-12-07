@@ -40,8 +40,23 @@
 					"prompt": "(?i)opening\\s*browser\\s*to\\s*sign\\s*in"
 				},
 				{
-					"prompt": "New\\s*MCP\\s*servers?\\s*found\\s*in",
-					"inTerminal": true
+					"prompt": "(?:New|\\d+\\s*new)\\s*MCP\\s*servers?\\s*found\\s*in\\s*this\\s*project",
+					"inTerminal": true,
+					"activeForms": [
+						{
+							"foot": "(?m)^[ \\t]*Enter to confirm[ \\t]*\\S[ \\t]*Esc to reject[ \\t]*$",
+							"keys": [
+								"escape"
+							]
+						},
+						{
+							"foot": "(?m)^[ \\t]*Space to select[ \\t]*\\S[ \\t]*Esc to reject all[ \\t]*$",
+							"keys": [
+								"space",
+								"escape"
+							]
+						}
+					]
 				}
 			],
 			"confirmSubmit": true

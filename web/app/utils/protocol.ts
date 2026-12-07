@@ -646,6 +646,11 @@ export interface Welcome {
    */
   opens?: boolean
   opensShown?: boolean
+  /**
+   * The owner takes this connection's `key` naming a standalone Escape (proto.Key): on a session that opens in Chat alone; absent
+   * otherwise and from an older owner, to which a page sends no `key` (an older one closes on it).
+   */
+  escapeKey?: boolean
   /** The owner takes this connection's `permission_answer`: a chat's welcome to the operator's own connection alone, so only it is drawn a request's buttons. */
   permissionAnswer?: boolean
   /** The owner sends this connection's `submit` with `expand` for the agent to expand (I19): the operator's own chat connection alone, on a chat whose agent has an as-written mark. After a move, the `way` message says it again. */
@@ -818,6 +823,19 @@ export function controlFits(frame: Uint8Array): boolean {
 
 export function encodeInput(data: Uint8Array): Uint8Array<ArrayBuffer> {
   return encodeFrame(FrameType.Input, data)
+}
+
+/** The one key a `key` message names (proto.KeyEscape): a standalone Escape. */
+export const KEY_ESCAPE = 'escape'
+/** A `key` message's payload bound, in bytes (proto.MaxKeyMessage). */
+export const MAX_KEY_MESSAGE = 64
+
+/**
+ * A `key` message (proto.Key): the key a person pressed, told as that whole key apart from the bytes the terminal writes for it, to an
+ * owner whose welcome says `escapeKey`. The owner writes its bytes (0x1b) in their turn among the connection's keys.
+ */
+export function encodeKey(key: typeof KEY_ESCAPE): Uint8Array<ArrayBuffer> {
+  return encodeControl({ t: 'key', key })
 }
 
 export function encodeText(text: string): Uint8Array {

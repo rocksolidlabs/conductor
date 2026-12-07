@@ -120,6 +120,15 @@ type writeWait struct {
 	// true says it is the one exemption from the written fact while a
 	// startup question the session recognises is drawn (exemptWrite).
 	exempt func() bool
+	// named says the write is a key the page named as a whole key
+	// (InputKey: a standalone Escape), not bytes it wrote: the written
+	// fact's account takes it as that key, never as the start of a longer
+	// sequence (account). Only on a session that opens in Chat.
+	named bool
+	// answer, when set, runs in the account of a named key the exemption
+	// took, under the session's lock: the key answers the question it was
+	// taken for (it consumes it).
+	answer func()
 }
 
 // Held is a credential held while one write is under way (writeWait.hold):
@@ -317,6 +326,9 @@ func (s *Local) newWrite(ctx context.Context, data []byte, deadline time.Time, o
 				if err := prior(); err != nil {
 					return err
 				}
+			}
+			if hook := s.beforeAccount.Load(); hook != nil {
+				(*hook)()
 			}
 			s.mu.Lock()
 			defer s.mu.Unlock()

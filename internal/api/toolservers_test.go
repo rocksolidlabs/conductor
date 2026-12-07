@@ -24,7 +24,8 @@ import (
 // session asks it, and nothing of Conductor's types into it.
 
 // toolServersDraw is the question as the scripted agents draw it.
-const toolServersDraw = `printf "\033[2J\033[H New MCP server found in .mcp.json: tools\r\n\r\n ❯ Use this and all future MCP servers in this project\r\n   Use this MCP server\r\n   Continue without using this MCP server\r\n\r\n Enter to confirm · Esc to reject"; `
+const toolServersDraw = `printf "\033[2J\033[H────────────────────────────────────────────────────────────────────────────────\r\n  New MCP server found in this project: tools\r\n\r\n  MCP servers may execute code or access system resources.\r\n\r\n    Use this MCP server\r\n    Use this and all future MCP servers in this project\r\n  ❯ Continue without using this MCP server\r\n\r\n  Enter to confirm · Esc to reject"
+`
 
 // bkToolsScript is a Brakeman agent at the question, its terminal kept as
 // bkSignInScript's is.
@@ -66,7 +67,7 @@ func TestNoAnsweringPathTypesIntoTheToolServersQuestion(t *testing.T) {
 	id := e.createSession("tools")
 	l := e.local(id)
 	att := toolServersAsked(t, l)
-	if len(att.Options) != 0 || att.Message != "New MCP server found in" {
+	if len(att.Options) != 0 || att.Message != "New MCP server found in this project" {
 		t.Fatalf("the question %+v", att)
 	}
 
@@ -117,7 +118,7 @@ func TestNoAnsweringPathTypesIntoTheToolServersQuestion(t *testing.T) {
 
 // toolServersHeldLine is the run's log line of a Brakeman turn's member
 // held at the question: it asks the question, answered in its terminal.
-const toolServersHeldLine = `brakeman asks "New MCP server found in": answer it in brakeman's terminal; its prompt waits`
+const toolServersHeldLine = `brakeman asks "New MCP server found in this project": answer it in brakeman's terminal; its prompt waits`
 
 // A Brakeman turn whose agent opens on Claude Code's question about a
 // folder's tool servers is not ended as at a screen no answer passes (no
@@ -177,7 +178,7 @@ func TestABrakemanTurnAtTheToolServersQuestion(t *testing.T) {
 			if want := head + ": sign it in or answer it in a session of that agent; Brakeman tries again by itself, or ask it now"; q.Why != want {
 				t.Fatalf("the turn's words:\n%q\nwant\n%q", q.Why, want)
 			}
-			if !strings.Contains(q.Why, "New MCP server found in .mcp.json: tools") || strings.Contains(q.Why, "its login refused") {
+			if !strings.Contains(q.Why, "Continue without using this MCP server") || strings.Contains(q.Why, "its login refused") {
 				t.Fatalf("the turn's words: %q", q.Why)
 			}
 			b.slotFree(t)

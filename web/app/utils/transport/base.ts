@@ -20,6 +20,8 @@ import {
   encodeDecide,
   encodeFileWrite,
   encodeInput,
+  encodeKey,
+  type KEY_ESCAPE,
   encodeText,
   decodeSubmitEntry,
   MAX_WRITE_BYTES,
@@ -132,6 +134,11 @@ export abstract class BaseTransport implements TerminalTransport {
   sendInput(data: Uint8Array): void {
     if (this.state.value !== 'open') return
     this.send(encodeInput(data))
+  }
+
+  sendKey(key: typeof KEY_ESCAPE): void {
+    if (this.state.value !== 'open') return
+    this.send(encodeKey(key))
   }
 
   submit(text: string): boolean {
