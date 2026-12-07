@@ -941,10 +941,13 @@ func (s *Local) leaveProtocol(ctx context.Context) (int, error) {
 			t.timer.Stop()
 		}
 	}
-	// Nothing waits on the way that is left: a message queued or written
-	// and not yet acknowledged (one that came as the move began) is told
-	// the session is moving, its claim on a question let go, and none of
-	// it is written to the child that ends.
+	// Nothing waits on the way that is left: a message queued and never
+	// written (one that came as the move began) is told the session is
+	// moving, which says nothing of it was delivered; one already written
+	// and not yet acknowledged is told unconfirmed, as the
+	// acknowledgement's timeout tells it (unconfirmLocked), since the agent
+	// may have it. Each claim on a question is let go, and nothing more is
+	// written to the child that ends.
 	var out applied
 	out.event = "left"
 	pending := append([]*queuedMessage(nil), p.queue...)
@@ -956,8 +959,9 @@ func (s *Local) leaveProtocol(ctx context.Context) (int, error) {
 		if q.timer != nil {
 			q.timer.Stop()
 		}
+		written := q.state == PromptWritten
 		state := PromptWithdrawn
-		if q.state == PromptWritten {
+		if written {
 			state = PromptUnconfirmed
 		}
 		q.state = state
@@ -965,7 +969,11 @@ func (s *Local) leaveProtocol(ctx context.Context) (int, error) {
 		if q.claim != 0 {
 			out.release = append(out.release, questionClaim{id: q.sub.Question, token: q.claim})
 		}
-		out.finish(q, SubmitResult{}, ErrMoving)
+		if written {
+			out.finish(q, SubmitResult{Unconfirmed: true}, ErrUnconfirmed)
+		} else {
+			out.finish(q, SubmitResult{}, ErrMoving)
+		}
 	}
 	s.mu.Unlock()
 	s.sendApplied(out)
