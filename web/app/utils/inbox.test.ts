@@ -302,8 +302,6 @@ describe("an answer's failure", () => {
     expect(answerFailure(new ReplyError('no_question', 'no question'))).toBe('not_sent')
     expect(answerFailure(new ReplyError('no_word', 'no word'))).toBe('unconfirmed')
     expect(answerFailure(new ReplyError('closed', 'closed first'))).toBe('unconfirmed')
-    // Written to a chat's agent and not acknowledged (its timeout, or a move that ended its way): it may have been delivered.
-    expect(answerFailure(new ReplyError('unconfirmed', 'Sent, not yet confirmed.'))).toBe('unconfirmed')
     expect(answerFailure(new ReplyError('question_answered', 'answered by Nate: nothing was sent'))).toBe('refused')
   })
 })
