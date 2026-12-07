@@ -5,7 +5,7 @@ import { budget, chatServer, firstTurn, launch, LONG_MS, openSession, readStub, 
 import type { OwnServer } from './own-server'
 
 // A session run as a chat on its page (docs/plans/chat-or-terminal.md, row 7, design 11), against the chat's stub on a server of
-// the spec's own: before the first reply the switch says why Chat waits; after a first turn in the terminal, the switch's Chat side
+// the spec's own: before the first reply Chat is not dimmed; after a first turn in the terminal, the switch's Chat side
 // moves it; in the chat a turn's words, its steps folded into one line that opens to a step and its output, a file change's diff and
 // its editor tab, the turn's end; Stop on a turn held at the stub's gate ends it as interrupted; a message during a turn waits and is
 // sent at its end; the box's help line is the session's verbatim's; the chat draws no first-Chat note; a move
@@ -33,16 +33,15 @@ test("a terminal session's switch moves it to its chat, whose turn shows its wor
   try {
     const view = await openSession(page, s.id)
     budget(3 * STEP_MS)
-    // Before the first reply: Chat waits, in the plan's words on its dimmed side (no line above the terminal: UX3 R15), and cannot
-    // be pressed.
+    // Before the first reply: Chat is not dimmed, held by nothing, and nothing is said above the terminal.
     const sw = page.locator('[data-way-switch]')
     await expect(sw).toHaveAttribute('data-way', 'terminal')
-    await expect(sw.locator('[data-way-side="protocol"]')).toHaveAttribute('aria-description', "Chat opens after the agent's first reply.")
+    await expect(sw.locator('[data-way-side="protocol"]')).toBeEnabled()
+    await expect(sw.locator('[data-way-side="protocol"]')).not.toHaveAttribute('data-way-held', /./)
     await expect(page.locator('[data-way-line]')).toHaveCount(0)
-    await expect(sw.locator('[data-way-side="protocol"]')).toBeDisabled()
     await firstTurn(page, api, s.id, 'remember PINEAPPLE')
     budget(12 * STEP_MS + LONG_MS)
-    await expect(sw.locator('[data-way-side="protocol"]')).not.toHaveAttribute('aria-description', "Chat opens after the agent's first reply.")
+    await expect(sw.locator('[data-way-side="protocol"]')).toBeEnabled()
     await expect(page.locator('[data-way-line]')).toHaveCount(0)
     // The switch moves it. The chat opens on the move's notice, one line with Open the terminal; no note is drawn in the
     // conversation (its sentences are the Session view's, About Chat) and no toast is shown.

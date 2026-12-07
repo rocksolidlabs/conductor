@@ -4,15 +4,15 @@ import { dayPage, expect, test } from './fixtures'
 import { budget, chatServer, launch, LONG_MS, openSession, readStub, STEP_MS, stubFile, typeLine } from './chat-fixtures'
 import type { OwnServer } from './own-server'
 
-// The switch's offer of Chat and its marks (issue 1136), on a server of the spec's own with the chat's stub: the page offers Chat by
-// the session's firstTurn, the one fact the move's route judges by. A first turn held at the stub's gate (its conversation already
-// resumable, as the agent's prompt hook makes it) keeps Chat unpressable and its sentence shown for the whole of it, through a redraw
-// the test causes; the turn's end offers Chat and takes the sentence away with no reload. The sentence stands nowhere above the
-// terminal (UX3 R15): it is the dimmed Chat side's own, its tooltip and description, and a press of it shows it for a moment. Moves to Chat, the terminal and Chat again
-// on the page's one connection mark each move once, in order, the terminal's among them, as a reload's replay draws them.
+// The switch's offer of Chat and its marks (issue 1136), on a server of the spec's own with the chat's stub: before the agent's first
+// reply Chat is not dimmed (the opening in Chat, issue 1252): a press is sent, and the page shows what the move's route answers. For
+// this stub, whose prompt the server does not know, it notes the move for after the first reply, said above the terminal through a
+// first turn held at the stub's gate (its conversation already resumable, as the agent's prompt hook makes it) and through a redraw
+// the test causes; the turn's end makes the move with no reload. Moves to Chat, the terminal and Chat again on the page's one
+// connection mark each move once, in order, the terminal's among them, as a reload's replay draws them.
 test.describe.configure({ mode: 'serial' })
 
-const FIRST_REPLY = "Chat opens after the agent's first reply."
+const AFTER_FIRST_REPLY = "Moves to Chat after the agent's first reply."
 const TO_CHAT = 'Moved to Chat. Earlier terminal messages are not shown here, and commands left running in the terminal were stopped.'
 const TO_TERMINAL = 'Moved to the terminal.'
 
@@ -31,21 +31,24 @@ test.afterAll(async () => {
 
 const side = (page: Page, way: 'terminal' | 'protocol'): Locator => page.locator(`[data-way-switch] [data-way-side="${way}"]`)
 
-test('a first turn held at the gate keeps Chat waiting with its sentence; its end offers Chat, the sentence gone, with no reload', async ({ browser }) => {
+test("before the first reply Chat is pressed and the route's answer shown: the move noted, through a held first turn and a redraw; its end moves it", async ({ browser }) => {
   const api = own.api
   const { s, conv } = await launch(api, sessions, 'e2e chat gate')
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
   try {
-    await openSession(page, s.id)
+    const view = await openSession(page, s.id)
     const line = page.locator('[data-way-line]')
-    budget(4 * STEP_MS)
-    await expect(side(page, 'protocol')).toHaveAttribute('aria-description', FIRST_REPLY)
-    await expect(side(page, 'protocol')).toBeDisabled()
+    budget(6 * STEP_MS)
+    // Not dimmed, not held, and nothing said above the terminal at rest; the old refusal's words are said nowhere.
+    await expect(side(page, 'protocol')).toBeEnabled()
+    await expect(side(page, 'protocol')).not.toHaveAttribute('data-way-held', /./)
     await expect(line).toHaveCount(0)
-    // A press of the dimmed side (by key: Playwright's click waits for it to be enabled) says why, and moves nothing.
-    await side(page, 'protocol').focus()
-    await page.keyboard.press('Enter')
-    await expect(line).toHaveText(FIRST_REPLY)
+    await expect(page.getByText("Chat opens after the agent's first reply.")).toHaveCount(0)
+    const pressed = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/sessions/${s.id}/way`)
+    await side(page, 'protocol').click()
+    expect((await pressed).status()).toBe(200)
+    await expect(view).toHaveAttribute('data-way-noted', 'protocol')
+    await expect(line).toHaveText(AFTER_FIRST_REPLY)
     await expect(page.locator('[data-way-switch]')).toHaveAttribute('data-way', 'terminal')
     await expect(page.locator(`[data-session-status="${s.id}"]`)).not.toHaveAttribute('data-status-mark', 'working')
     // The first line, its turn held at the stub's gate: the agent at work, its conversation resumable (the prompt hook's word), its
@@ -59,22 +62,19 @@ test('a first turn held at the gate keeps Chat waiting with its sentence; its en
         return `${info.attention?.state} ${!!info.agentSession?.resumable} ${!!info.firstTurn}`
       }, { timeout: 30_000 })
       .toBe('working true false')
-    // Judged only once the page has drawn the held turn's own update (Chat is disabled before the turn too, a starting value): the
-    // header's status says working, drawn from the attention the turn's report set.
+    // Judged only once the page has drawn the held turn's own update: the header's status says working, drawn from the attention the
+    // turn's report set. The move still noted, and again after a redraw the test causes (a narrower window).
     budget(5 * STEP_MS)
     await expect(page.locator(`[data-session-status="${s.id}"]`)).toHaveAttribute('data-status-mark', 'working')
-    await expect(side(page, 'protocol')).toBeDisabled()
-    await expect(side(page, 'protocol')).toHaveAttribute('aria-description', FIRST_REPLY)
-    // Again after a redraw the test causes (a narrower window): still waiting.
+    await expect(line).toHaveText(AFTER_FIRST_REPLY)
     await page.setViewportSize({ width: 1280, height: 860 })
-    await expect(side(page, 'protocol')).toBeDisabled()
-    await expect(side(page, 'protocol')).toHaveAttribute('aria-description', FIRST_REPLY)
-    // The gate opened, the turn ended: Chat offered, the sentence gone, no reload.
+    await expect(line).toHaveText(AFTER_FIRST_REPLY)
+    await expect(view).toHaveAttribute('data-session-way', 'terminal')
+    // The gate opened, the turn ended: the noted move is made, no reload.
     writeFileSync(stubFile(own, conv, 'hold'), 'stop\n')
-    budget(LONG_MS + 2 * STEP_MS)
+    budget(2 * LONG_MS + 2 * STEP_MS)
     await expect.poll(async () => !!(await api.session(s.id)).firstTurn, { timeout: 30_000 }).toBe(true)
-    await expect(side(page, 'protocol')).toBeEnabled()
-    await expect(side(page, 'protocol')).not.toHaveAttribute('aria-description', FIRST_REPLY)
+    await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: 30_000 })
     await expect(line).toHaveCount(0)
   } finally {
     await page.context().close()

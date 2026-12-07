@@ -24,6 +24,21 @@
 #                   $HOME/.codex/config.toml; Down then Enter, or Esc,
 #                   quits; a launch with -c projects=… (the yolo trust
 #                   override) asks nothing
+#   STUB_START_GATE=1  before its startup questions and its prompt the
+#                   stub waits until $HOME/.stub-sessions/<id>.start exists
+#                   (a test's gate: a page attached first)
+#   STUB_QUERIES=1  then it asks the terminal what an agent's TUI asks as it
+#                   starts (the device attributes, the cursor's place, focus
+#                   reports turned on, the foreground and background
+#                   colours), its echo off, and reads until each reply has
+#                   come; the kinds answered go into <id>.queries, one a
+#                   line (da1 cpr focus fg bg), and the replies are dropped
+#   STUB_CLAUDE_TRUST=1  Claude Code's folder trust question is drawn first,
+#                   its two choices unnumbered, "No, exit" highlighted:
+#                   Down moves to "Yes, I trust this folder", Up back, Enter
+#                   picks, any other key is ignored; the answer goes into the
+#                   transcript ("trust: yes", or "trust: no" and the stub
+#                   exits), and the screen is erased before the prompt
 #   STUB_TUI=1      the prompt reads keys one by one from the start, the
 #                   terminal's line editing and echo off, and draws what is
 #                   typed in its own row (a paste's markers not shown), as
@@ -1788,6 +1803,73 @@ trust_dialog() {
 	fi
 }
 
+# claude_trust draws Claude Code's folder trust question (STUB_CLAUDE_TRUST),
+# its choices unnumbered as the current program draws them (the folder
+# named by its last part alone, under ~/code), and waits for
+# Enter; Down and Up move the highlight (a key's sequence read after its
+# Escape), anything else is ignored. Yes goes on, the screen erased; No
+# exits, as Claude Code does.
+claude_trust() {
+	local sel=0 seq
+	claude_trust_now() {
+		local n y t
+		if ((sel == 0)); then n='❯' y=' '; else n=' ' y='❯'; fi
+		printf -v t ' Accessing workspace:\n\n %s\n\n Quick safety check: Is this a project you created or one you trust?\n\n %s No, exit\n %s Yes, I trust this folder\n\n Enter to confirm · Esc to cancel\n' "~/code/${PWD##*/}" "$n" "$y"
+		dialog_draw "$t"
+	}
+	dialog_begin claude_trust_now
+	while dialog_key claude_trust_now; do
+		if [[ $key == $'\n' || $key == $'\r' ]]; then
+			break
+		fi
+		if [[ $key == $'\e' ]]; then
+			seq=''
+			IFS= read -rsn2 -t 0.2 seq || true
+			case $seq in
+			'[B') sel=1 ;;
+			'[A') sel=0 ;;
+			esac
+			claude_trust_now
+		fi
+	done
+	dialog_end claude_trust_now
+	printf '\e[1;1H\e[J'
+	if ((sel == 1)); then
+		printf 'trust: yes\n' >>"$transcript"
+	else
+		printf 'trust: no\n' >>"$transcript"
+		exit 0
+	fi
+}
+
+# terminal_queries asks what an agent's TUI asks its terminal as it starts
+# (STUB_QUERIES): DA1, the cursor's place (CPR), focus reports on (the
+# terminal reports where its focus is at once), and the foreground and
+# background colours (OSC 10, 11), with its echo off, and reads until each
+# reply has come or its input ends. What was answered goes into
+# <id>.queries, one kind a line; the replies themselves are dropped.
+terminal_queries() {
+	local saved b buf='' e=$'\e' got
+	saved=$(stty -g 2>/dev/null) || saved=
+	stty -echo -icanon min 1 time 0 2>/dev/null
+	printf '\e[c\e[6n\e[?1004h\e]10;?\e\\\e]11;?\e\\'
+	local re_da="${e}\\[\\?[0-9;]*c" re_cpr="${e}\\[[0-9]+;[0-9]+R" re_focus="${e}\\[[IO]" re_fg="${e}\\]10;rgb:" re_bg="${e}\\]11;rgb:"
+	while :; do
+		got=''
+		[[ $buf =~ $re_da ]] && got+='da1 '
+		[[ $buf =~ $re_cpr ]] && got+='cpr '
+		[[ $buf =~ $re_focus ]] && got+='focus '
+		[[ $buf =~ $re_fg ]] && got+='fg '
+		[[ $buf =~ $re_bg ]] && got+='bg '
+		[[ $got == 'da1 cpr focus fg bg ' ]] && break
+		b=''
+		IFS= read -rsn1 -d '' b || break
+		buf+=$b
+	done
+	[[ -n $saved ]] && stty "$saved" 2>/dev/null
+	put "$transcripts/$id.queries" "${got// /$'\n'}"
+}
+
 # erase_dialog erases a startup dialog's $1 lines above the cursor's, and
 # the cursor's, as Codex takes a dialog away once it is answered (its TUI
 # redraws without it), the screen not erased whole.
@@ -2279,8 +2361,17 @@ else
 fi
 # Its pid, for a test that stops it while a startup question is drawn.
 put "$transcripts/$id.pid" "$$"$'\n'
+if [[ ${STUB_START_GATE:-} == 1 ]]; then
+	until [[ -e $transcripts/$id.start ]]; do sleep 0.05; done
+fi
+if [[ ${STUB_QUERIES:-} == 1 ]]; then
+	terminal_queries
+fi
 if [[ -n ${STUB_SIGNIN:-} ]]; then
 	claude_sign_in
+fi
+if [[ ${STUB_CLAUDE_TRUST:-} == 1 && -z $trusted ]]; then
+	claude_trust
 fi
 if [[ ${STUB_TRUST_DIALOG:-} == 1 && -z $trusted ]]; then
 	trust_dialog
