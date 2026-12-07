@@ -1,6 +1,6 @@
 import { computed, watch } from 'vue'
 import type { SessionConnection } from '~/composables/useSessionConnection'
-import { messageRefusal, pendingStep, returnLine, sendOutcome, type PendingLines, type PendingView } from '~/utils/pendingLine'
+import { messageRefusal, pendingStep, returnLine, sendOutcome, storedLine, type PendingLines, type PendingView } from '~/utils/pendingLine'
 import type { OwnLines, RowDrafts } from '~/utils/rowDrafts'
 
 /** Where a session's first line goes back to, and whether this window may write to the session at all. */
@@ -83,7 +83,9 @@ export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): voi
       const id = d.key()
       const l = d.lines.get(id)
       if (!l || l.state === 'pending') return
-      if (conn.transcript.list().some((e) => e.kind === 'prompt' && e.seq > l.after && e.text === l.text)) d.lines.retire(id)
+      // Its own entry, newer than its dispatch, its text as the server stores the line (storedLine: nothing on the wire names it).
+      const text = storedLine(l.text)
+      if (conn.transcript.list().some((e) => e.kind === 'prompt' && e.seq > l.after && e.text === text)) d.lines.retire(id)
     },
   )
 }

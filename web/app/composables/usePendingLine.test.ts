@@ -3,6 +3,7 @@ import { effectScope, nextTick, reactive, ref, shallowRef } from 'vue'
 import { usePendingLine } from './usePendingLine'
 import type { SessionConnection } from './useSessionConnection'
 import { encodeControl, FrameType, parseJSON, type TranscriptEntry, type Welcome } from '~/utils/protocol'
+import { MAX_ENTRY_TEXT } from '~/utils/transcript'
 import { PendingLines } from '~/utils/pendingLine'
 import { OwnLines, RowDrafts } from '~/utils/rowDrafts'
 import { ANSWER_TIMEOUT_MS, BaseTransport } from '~/utils/transport/base'
@@ -41,7 +42,7 @@ class Wire extends BaseTransport {
 }
 
 /** The connection as the driver reads it: the session's way and opening, the server's expand, the transcript, the sender. */
-function rig(o: { own?: boolean; mayWrite?: boolean } = {}) {
+function rig(o: { own?: boolean; mayWrite?: boolean; text?: string } = {}) {
   const ended = ref(false)
   const wire = new Wire()
   const entries = shallowRef<TranscriptEntry[]>([])
@@ -60,7 +61,7 @@ function rig(o: { own?: boolean; mayWrite?: boolean } = {}) {
   const lines = reactive(new PendingLines()) as PendingLines
   const drafts = reactive(new RowDrafts()) as RowDrafts
   const own = reactive(new OwnLines()) as OwnLines
-  lines.put('s', 'Add a /health route', o.own ?? true)
+  lines.put('s', o.text ?? 'Add a /health route', o.own ?? true)
   const scope = effectScope()
   scope.run(() => usePendingLine(conn as unknown as SessionConnection, { lines, key: () => 's', mayWrite: () => o.mayWrite ?? true, drafts, own, ended: () => ended.value }))
   /** The move to the chat completed, as the operator's own chat connection is told it (`expand` with it). */
@@ -299,4 +300,52 @@ describe('usePendingLine', () => {
     expect(r.wire.sent).toHaveLength(0)
     r.scope.stop()
   })
+
+  // Lines whose entry the server keeps otherwise than they were sent: normalised (a trailing newline, a trailing tab) or cut (past the
+  // entry's bound). The entry carries what the server kept (protocol.go's ProtocolLine and cutAt), written here as the server makes it.
+  const kept = [
+    ['a trailing newline', 'Add a /health route\n', 'Add a /health route'],
+    ['a trailing tab', 'Add a /health route\t', 'Add a /health route'],
+    ['a byte past the entry\'s bound', 'y'.repeat(MAX_ENTRY_TEXT + 1), 'y'.repeat(MAX_ENTRY_TEXT)],
+  ] as const
+  for (const [what, text, stored] of kept) {
+    it(`a line with ${what}: its entry retires its row after a late acknowledgement, and nothing is sent twice`, async () => {
+      const r = rig({ text })
+      await r.chatReady()
+      const sent = r.wire.controls()
+      expect(sent).toHaveLength(1)
+      expect(sent[0]!.text).toBe(text)
+      // No word in time: uncertain; the acknowledgement that comes after is no longer waited for.
+      await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS + 1)
+      expect(r.lines.get('s')?.state).toBe('uncertain')
+      r.wire.receive(encodeControl({ t: 'submit_ok', requestId: sent[0]!.reqId as string }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(r.lines.get('s')?.state).toBe('uncertain')
+      // Its entry, as the server stored the line: the row gives way, once.
+      r.entry(7, stored)
+      await nextTick()
+      expect(r.lines.get('s')).toBeUndefined()
+      expect(r.wire.controls()).toHaveLength(1)
+      expect(r.drafts.text('s')).toBe('')
+      r.scope.stop()
+    })
+    it(`a line with ${what}: across a reconnect, its entry read back retires its row, and nothing is sent twice`, async () => {
+      const r = rig({ text })
+      await r.chatReady()
+      // The connection ends under it: uncertain; a new welcome, the chat's way, no move.
+      r.wire.close()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(r.lines.get('s')?.state).toBe('uncertain')
+      r.conn.welcome.value = undefined
+      await nextTick()
+      r.conn.welcome.value = { t: 'welcome' } as Welcome
+      await nextTick()
+      expect(r.wire.controls()).toHaveLength(1)
+      r.entry(9, stored)
+      await nextTick()
+      expect(r.lines.get('s')).toBeUndefined()
+      expect(r.wire.controls()).toHaveLength(1)
+      r.scope.stop()
+    })
+  }
 })

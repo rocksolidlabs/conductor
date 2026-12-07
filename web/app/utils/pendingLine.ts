@@ -1,4 +1,5 @@
 import { TOO_LONG } from './protocol'
+import { MAX_ENTRY_TEXT } from './transcript'
 import { ReplyError } from './reply'
 import type { OwnLines, RowDrafts } from './rowDrafts'
 
@@ -222,4 +223,47 @@ export function pendingStep(line: Pick<PendingLine, 'state' | 'own'> | undefined
   if (v.moving) return 'wait'
   if (v.way === 'protocol') return v.mayExpand && line.own ? 'send' : 'back'
   return v.opens ? 'wait' : 'back'
+}
+
+/** A rune Go's strings.TrimSpace trims (unicode.IsSpace) that ProtocolLine's map leaves in place (it drops the other controls). */
+function trimmed(c: number): boolean {
+  return c === 0x20 || c === 0x0a || c === 0xa0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000
+}
+
+/**
+ * The text of the transcript's entry for a chat line, as the server stores it: its `ProtocolLine` (`internal/session/protocol.go`: a
+ * lone surrogate as U+FFFD, as its JSON decoder reads one; CR LF as LF, a CR as LF, a tab as a space, every other control character
+ * dropped, Unicode spaces trimmed at both ends), then cut to MAX_ENTRY_TEXT bytes at a character's start (`cutAt`, MaxEntryText).
+ * Nothing on the wire names the entry a `submit` made (the acknowledgement carries the request alone, a prompt entry no reference),
+ * so a line's row is matched to its entry by this text.
+ */
+export function storedLine(text: string): string {
+  const s = text.split('\r\n').join('\n')
+  const out: string[] = []
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const d = s.charCodeAt(i + 1)
+      if (d >= 0xdc00 && d <= 0xdfff) {
+        out.push(s.slice(i, i + 2))
+        i++
+      } else out.push(String.fromCharCode(0xfffd))
+      continue
+    }
+    if (c >= 0xdc00 && c <= 0xdfff) out.push(String.fromCharCode(0xfffd))
+    else if (c === 0x0a || c === 0x0d) out.push('\n')
+    else if (c === 0x09) out.push(' ')
+    else if (c < 0x20 || (c >= 0x7f && c <= 0x9f)) continue
+    else out.push(s[i]!)
+  }
+  let a = 0
+  let b = out.length
+  while (a < b && trimmed(out[a]!.charCodeAt(0))) a++
+  while (b > a && trimmed(out[b - 1]!.charCodeAt(0))) b--
+  const line = out.slice(a, b).join('')
+  const bytes = new TextEncoder().encode(line)
+  if (bytes.length <= MAX_ENTRY_TEXT) return line
+  let n = MAX_ENTRY_TEXT
+  while (n > 0 && (bytes[n]! & 0xc0) === 0x80) n--
+  return new TextDecoder().decode(bytes.subarray(0, n))
 }

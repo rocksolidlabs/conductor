@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { messageRefusal, PendingLines, pendingStep, returnLine, sendOutcome, type PendingView } from './pendingLine'
+import { messageRefusal, PendingLines, pendingStep, returnLine, sendOutcome, storedLine, type PendingView } from './pendingLine'
+import { MAX_ENTRY_TEXT } from './transcript'
 import { ReplyError } from './reply'
 import { OwnLines, RowDrafts } from './rowDrafts'
 
@@ -158,5 +159,30 @@ describe('pendingStep: what to do with a line never dispatched, now', () => {
   it('does nothing with a line on its way, uncertain, or none', () => {
     for (const state of ['dispatched', 'uncertain'] as const) expect(pendingStep({ state, own: true }, v({ way: 'protocol', opens: false, mayExpand: true }))).toBe('wait')
     expect(pendingStep(undefined, v({ way: 'protocol', opens: false, mayExpand: true }))).toBe('wait')
+  })
+})
+
+describe('storedLine: a line as the server keeps it in its entry (ProtocolLine, then the entry\'s bound)', () => {
+  it('trims white space at its ends, a trailing newline and a trailing tab among it', () => {
+    expect(storedLine('Add a route\n')).toBe('Add a route')
+    expect(storedLine('Add a route\t')).toBe('Add a route')
+    expect(storedLine('  Add a route \r\n\n')).toBe('Add a route')
+    expect(storedLine(`Add a route${String.fromCharCode(0xa0, 0x3000)}`)).toBe('Add a route')
+  })
+  it('keeps line breaks inside as LF, a tab inside as a space, and drops every other control character', () => {
+    expect(storedLine('one\r\ntwo\rthree\tfour')).toBe('one\ntwo\nthree four')
+    expect(storedLine(`a${String.fromCharCode(0x07)}b${String.fromCharCode(0x1b)}c${String.fromCharCode(0x85)}d`)).toBe('abcd')
+    // A byte-order mark is no space to Go: it stays.
+    expect(storedLine(`${String.fromCharCode(0xfeff)}x`)).toBe(`${String.fromCharCode(0xfeff)}x`)
+    // A lone surrogate is read as U+FFFD.
+    expect(storedLine(`a${String.fromCharCode(0xd800)}b`)).toBe(`a${String.fromCharCode(0xfffd)}b`)
+  })
+  it('keeps at most the entry\'s bound of bytes, cut at a character\'s start', () => {
+    expect(storedLine('x'.repeat(MAX_ENTRY_TEXT))).toBe('x'.repeat(MAX_ENTRY_TEXT))
+    expect(storedLine('x'.repeat(MAX_ENTRY_TEXT + 1))).toBe('x'.repeat(MAX_ENTRY_TEXT))
+    // Two-byte characters: 4,098 bytes cut to 4,096, never half a character.
+    const e = String.fromCharCode(0xe9)
+    expect(storedLine(e.repeat(MAX_ENTRY_TEXT / 2 + 1))).toBe(e.repeat(MAX_ENTRY_TEXT / 2))
+    expect(storedLine(`x${e.repeat(MAX_ENTRY_TEXT / 2)}`)).toBe(`x${e.repeat(MAX_ENTRY_TEXT / 2 - 1)}`)
   })
 })
