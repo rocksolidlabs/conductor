@@ -64,3 +64,31 @@ describe("the window's credentials change: nothing of the person before is kept"
     expect(lines.takeLeft()).toBeUndefined()
   })
 })
+
+describe('the store keeps the task of a session the list says has ended, its page mounted or not', () => {
+  it('a line never sent of a session stopped while it opened is kept once; a dispatched one never', async () => {
+    const lines = usePendingLines()
+    sessions.value = [{ id: 's', status: 'running' }, { id: 't', status: 'running' }]
+    await vue.nextTick()
+    lines.put('s', 'Rename the billing job.', true)
+    lines.put('t', 'Add a route', true)
+    lines.dispatch('t', 0)
+    // Nothing yet: both live.
+    expect(lines.takeLeft()).toBeUndefined()
+    sessions.value = [{ id: 't', status: 'exited' }, { id: 's', status: 'stopped' }]
+    await vue.nextTick()
+    expect(lines.takeLeft()).toEqual({ text: 'Rename the billing job.', own: true })
+    expect(lines.takeLeft()).toBeUndefined()
+    expect(lines.get('t')?.state).toBe('dispatched')
+  })
+  it('a session away from its host is not ended: its line waits', async () => {
+    const lines = usePendingLines()
+    sessions.value = [{ id: 's', status: 'running' }]
+    await vue.nextTick()
+    lines.put('s', 'Rename the billing job.', true)
+    sessions.value = [{ id: 's', status: 'host_disconnected' }]
+    await vue.nextTick()
+    expect(lines.takeLeft()).toBeUndefined()
+    expect(lines.get('s')?.state).toBe('pending')
+  })
+})

@@ -1112,3 +1112,36 @@ test("a change of who the window is keeps nothing: the token changed while a tas
     await page.context().close()
   }
 })
+
+test("a task never sent is kept when its session is stopped while its page is not open: the Launch dialog holds it", async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  const task = 'Rename the billing job, while I look elsewhere.'
+  try {
+    const { s } = await launchAsChat(page, 'Claude Code (trust)', task)
+    await asksFirst(page)
+    budget(10 * STEP_MS + 3 * LONG_MS)
+    await expect(page.locator('[data-waiting-task-text]')).toHaveText(task)
+    // Another page, in the app (no load: the task lives in this window's memory), then the session stopped from elsewhere.
+    await page.locator('#dashboard-sidebar-main').getByRole('link', { name: 'Crews', exact: true }).click()
+    await expect(page).toHaveURL(/\/crews$/, { timeout: STEP_MS })
+    await expect(page.locator('[data-session-way]')).toHaveCount(0)
+    await own.api.stopSession(s.id)
+    await expect.poll(async () => (await own.api.session(s.id)).status, { timeout: LONG_MS }).toBe('stopped')
+    // The list tells this window the session ended (its event stream): the Launch dialog opened then holds the task. An opening
+    // before the list has it holds nothing and takes nothing, so the dialog is opened again until the list's word has come.
+    const dialog = page.getByRole('dialog')
+    const field = dialog.locator('[data-launch-message] textarea')
+    await expect.poll(async () => {
+      await page.getByRole('button', { name: 'Launch agent' }).first().click()
+      await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
+      const v = await field.inputValue()
+      if (v !== task) {
+        await page.keyboard.press('Escape')
+        await expect(dialog).toHaveCount(0)
+      }
+      return v
+    }, { timeout: LONG_MS }).toBe(task)
+  } finally {
+    await page.context().close()
+  }
+})

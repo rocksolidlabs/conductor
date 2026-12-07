@@ -1372,7 +1372,8 @@ is text alone and takes no focus and no key; it goes when the task is
 sent, goes back to the box, or the opening ends.
 
 A session that ends, or is stopped, while it opens, its task never sent,
-leaves that task to the window that held it, in its memory only: the
+leaves that task to the window that held it, in its memory only, whether
+or not its page is open there (the sessions' list says it ended): the
 next opening of the Launch dialog there puts it into an empty task
 field, once (the opening takes it; a launch or a cleared field ends it).
 A reload loses it, as a draft's. A task that may have been delivered

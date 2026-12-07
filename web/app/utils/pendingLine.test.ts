@@ -290,3 +290,20 @@ describe("forget: the window's credentials changed", () => {
     expect(p.said('w')).toBe('')
   })
 })
+
+describe('ended: the list says the sessions have ended', () => {
+  it('leaves a line never sent; a dispatched or unconfirmed one stays and is never left', () => {
+    const p = new PendingLines()
+    p.put('s', 'Rename the billing job.', true)
+    p.put('t', 'Add a route', true)
+    p.dispatch('t', 0)
+    p.ended(['t'])
+    expect(p.takeLeft()).toBeUndefined()
+    p.settle('t', 'uncertain')
+    p.ended(['t', 'none'])
+    expect(p.takeLeft()).toBeUndefined()
+    p.ended(['s'])
+    expect(p.takeLeft()).toEqual({ text: 'Rename the billing job.', own: true })
+    expect(p.get('t')?.state).toBe('uncertain')
+  })
+})

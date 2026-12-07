@@ -203,6 +203,14 @@ export class PendingLines {
   }
 
   /** Drops what is kept for sessions the list once named and no longer does: a session just launched is kept until it is listed. */
+  /**
+   * The list says these sessions have ended (stopped or exited): a line never sent of one of them is left for the Launch dialog, as
+   * at an end its own view sees, whether or not its page is open. A line dispatched (it may have been delivered) stays as it is.
+   */
+  ended(ids: Iterable<string>): void {
+    for (const id of ids) this.leave(id)
+  }
+
   keep(ids: Iterable<string>): void {
     const now = new Set(ids)
     for (const id of now) this.listed.add(id)
