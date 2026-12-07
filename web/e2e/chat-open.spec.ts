@@ -307,22 +307,54 @@ test('board 3, answered by single keys in its terminal: the chat opens by itself
   }
 })
 
-test('the tool servers\' question answered with Space and Enter in its terminal: the chat opens by itself and the task is sent', async ({ browser }) => {
+for (const [how, keys] of [
+  ['Enter', ['Enter']],
+  ['an arrow then Enter', ['ArrowDown', 'Enter']],
+] as const) {
+  test(`the tool servers' question answered with ${how} in its terminal: the chat opens by itself and the task is sent`, async ({ browser }) => {
+    const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+    const task = `Use the servers (${how}).`
+    try {
+      const { s, conv } = await launchAsChat(page, 'Claude Code (tools)', task)
+      const view = await asksFirst(page, 'claude-tools')
+      budget(5 * STEP_MS + 3 * LONG_MS)
+      await page.locator('.terminal-host .xterm-screen').first().click()
+      // One key a write, each a dialog's own key.
+      for (const key of keys) await page.keyboard.press(key)
+      await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
+      const fresh = await chatConv(s.id, conv)
+      await turnDone(page, `stub chat: ${task}`)
+      expect(stubText(conv, 'txt').split('\n')).toContain('tools: confirm 0 0 0')
+      expect(chatLines(fresh)).toEqual([`chat: ${task}`])
+    } finally {
+      await page.context().close()
+    }
+  })
+}
+
+test('the tool servers\' question answered with Space: the session stays in its terminal, as with Escape, and the task is in the chat\'s box once it moves', async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
-  const task = 'Use the search server.'
+  const task = 'Never typed with Space.'
   try {
     const { s, conv } = await launchAsChat(page, 'Claude Code (tools)', task)
     const view = await asksFirst(page, 'claude-tools')
-    budget(5 * STEP_MS + 3 * LONG_MS)
+    budget(10 * STEP_MS + 4 * LONG_MS)
     await page.locator('.terminal-host .xterm-screen').first().click()
-    // One key a write: Space ticks the first server, Enter confirms.
+    // Space is no key Conductor takes as an answer: it is a write, the opening ends, its move noted for after the first reply.
     await page.keyboard.press('Space')
+    await expect(view).toHaveAttribute('data-way-noted', 'protocol', { timeout: LONG_MS })
+    await expect(page.locator('[data-way-line]')).toHaveText("Moves to Chat after the agent's first reply.")
+    await expect(view).toHaveAttribute('data-session-way', 'terminal')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => stubText(conv, 'txt').split('\n'), { timeout: LONG_MS }).toContain('tools: confirm 1 0 0')
+    // A first turn in the terminal: the noted move takes the session to its chat, whose box holds the line.
+    await page.keyboard.type('hello')
     await page.keyboard.press('Enter')
     await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
-    const fresh = await chatConv(s.id, conv)
-    await turnDone(page, `stub chat: ${task}`)
-    expect(stubText(conv, 'txt').split('\n')).toContain('tools: confirm 1 0 0')
-    expect(chatLines(fresh)).toEqual([`chat: ${task}`])
+    await expect(page.locator('[data-chat-view] [data-chat-box] textarea')).toHaveValue(task, { timeout: LONG_MS })
+    expect(stubText(conv, 'txt')).not.toContain(task)
+    const now = (await own.api.session(s.id)).agentSession?.id ?? ''
+    expect(chatLines(now).filter((l) => l.includes(task))).toEqual([])
   } finally {
     await page.context().close()
   }

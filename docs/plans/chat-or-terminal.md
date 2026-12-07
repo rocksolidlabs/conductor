@@ -3606,11 +3606,11 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   question.
 - Which keys keep the session on its way to Chat: the question's own
   choices in the app, or in its terminal one key at a time, Enter, an
-  arrow, a digit, and Space where the question names it (the catalog's
-  `keys`: Claude Code's question about a folder's tool servers). Escape,
-  Tab or anything else typed there keeps it in its terminal: it then
-  moves after the agent's first reply and the task waits in the chat's
-  box. A report's prefix that nothing completes (a lone Escape) does not
+  arrow or a digit. Escape, Space, Tab or anything else typed there keeps
+  it in its terminal: it then moves after the agent's first reply and the
+  task waits in the chat's box (Claude Code's form for several tool
+  servers selects with Space: a person who ticks a server there gets that
+  path). A report's prefix that nothing completes (a lone Escape) does not
   hold the opening for good: the same prefix unresolved at eight looks in
   a row ends it, noted as a launch as Chat of the older shape, the written
   fact and the prefix left as they are.
