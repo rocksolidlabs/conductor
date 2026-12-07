@@ -459,9 +459,12 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   When a command makes the agent forget the conversation (Claude Code's
   `/clear`), the chat says so where it happened: "Cleared. The agent no longer
   remembers what is above."
-- **Before the agent's first reply the Chat side is dimmed** (UX3 R15). Its
-  tooltip says "Chat opens after the agent's first reply.", and a press shows
-  the same words for a moment. No line stands above the terminal.
+- **Before the agent's first reply Chat can be pressed** (#1252). Where the
+  terminal shows the agent's own prompt and nothing was typed into it, the
+  session moves at once to a fresh chat; at a startup question the press is
+  refused, "Its terminal does not show the agent's prompt."; otherwise the
+  move is noted, "Moves to Chat after the agent's first reply.", and made
+  after it. No line stands above the terminal before a press.
 - **The session page's More** (UX3 R14). Stop session… asks first, with the
   same question as the sidebar's row, the palette and X ("Stop <name>?",
   Cancel or Stop). Mark as holds the three marks: Needs you, Working, Clear
@@ -1044,8 +1047,8 @@ not take stays in its terminal, the switch saying which.
   with nothing pressed, in every window.
 
 - **The switch.** The session's header has **Terminal | Chat** after its name
-  (below `sm`, two items of More). Before the agent's first reply it says "Chat
-  opens after the agent's first reply."; pressed during a turn, the move is made
+  (below `sm`, two items of More). Before the agent's first reply a press is
+  sent and the line says what the server answered; pressed during a turn, the move is made
   at the turn's end, with a line saying so; pressed, or noted, on a terminal
   that shows no turn and no turn's end reported (a Codex terminal back at rest
   after its start or an interrupted turn), the line says "Moves to Chat after
@@ -1072,8 +1075,26 @@ not take stays in its terminal, the switch saying which.
   nothing and keeps the session's grid, scaled.
 - **Run as, at launch.** The Launch agent dialog offers **Run as: Terminal |
   Chat** for an agent that can run as a chat: the choice alone, nothing of
-  how it is carried out. With Chat, the session starts in its terminal, its
-  switch says "Moves to Chat after the agent's first reply.", and it moves to Chat
+  how it is carried out. For Claude Code, Chat opens the session in Chat
+  (#1252): the chat shows at once, the task you typed as your first message
+  and the agent's row saying "Starting Claude Code…", while the agent starts
+  in its terminal under it; once the agent's own program shows its prompt, the
+  session moves to a fresh chat by itself and your task is sent, as your own
+  line. With no task the chat is empty and the box has the cursor: a line sent
+  while the agent starts goes as soon as it is ready, and a second one waits
+  in the box until the first has gone. When the agent's own program asks
+  first (trusting a new folder, its question about a folder's tool servers),
+  its terminal shows with "Moves to Chat once Claude Code is ready." above it:
+  answer there, by the question's choices or its own keys, and the chat opens
+  by itself with your task sent. Typing anything else into that terminal
+  keeps the session in its terminal: it then moves after the agent's first
+  reply, as below, and your task waits in the chat's box, never typed. The
+  limits: only the window that launched the session holds the task and sends
+  it; a page closed or reloaded before the chat is ready leaves the chat
+  empty; in a window whose connection may not send a line as your own (a
+  control link's), the line goes back to the box for you to send. For an
+  agent that cannot open in Chat (Codex), the session starts in its terminal,
+  its switch says "Moves to Chat after the agent's first reply.", and it moves to Chat
   by itself once that reply has ended and the move can be made; what was
   typed as its task is typed into the terminal once. Pressing Terminal
   before then keeps it there. A move that cannot be made leaves it in its
