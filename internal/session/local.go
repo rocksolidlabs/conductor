@@ -475,6 +475,16 @@ type Local struct {
 	// screen had been fed then. Held answered, it is cleared once the
 	// screen shows no startup question (escGone). Guarded by mu.
 	heldAnswer heldStartup
+	// startupKeyAnswered is the barrier after an answer: set once a key
+	// answers a startup question (holdStartupAnswered: by its id, or by its
+	// words before it is asked; a reply's choice), and cleared only when a
+	// startup question is asked as a newly established attention instance
+	// that is not consumed as answered already (setAttentionLooked). While
+	// it is set, no raw key is exempt from the written fact (exemptWrite),
+	// whatever the screen shows: the program may have moved on from the
+	// question the key answered, and what is typed next reaches whatever it
+	// shows now. Guarded by mu.
+	startupKeyAnswered bool
 	// syncCut is how much of a synchronized update's end (syncEnd) the
 	// output fed to the screen the questions asked during the work are read
 	// from last ended with: a read that cut it off (feedAsked). Guarded by
@@ -3184,6 +3194,11 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 			// the program drew what follows: consumed, no answer taken.
 			s.consumeLocked(att.ID)
 			s.holdAskedAgain(att.ID, words, heldAsked, startupStill)
+		} else if state == AttentionNeedsInput && source == SourceTrust {
+			// A startup question asked as a newly established instance,
+			// not answered already: the barrier after an answer is lifted
+			// (startupKeyAnswered).
+			s.startupKeyAnswered = false
 		}
 	}
 	if state == AttentionDone {
@@ -4267,6 +4282,8 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		quiet = unkeyed || allReports(keys) && !held
 		s.mu.Lock()
 		shown := s.info.Attention
+		// The barrier after an answer, read in the same hold.
+		barrier := s.startupKeyAnswered
 		s.mu.Unlock()
 		if !own {
 			typedEnter = anyKey(keys, func(k []byte) bool {
@@ -4396,7 +4413,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 				}
 			}
 		}
-		exempt = exemptWrite(shown, drawnNow, startupDrawn, question, ownAnswer, data)
+		exempt = exemptWrite(shown, drawnNow, startupDrawn, barrier, question, ownAnswer, data)
 		if startupOnScreen && !startupAnswer && !ownAnswer {
 			s.mu.Lock()
 			att := s.info.Attention
@@ -4428,6 +4445,9 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// (shown) is the one they reach, consumed (a person's keys) or
 			// claimed (a reply's, by its guard).
 			s.mu.Lock()
+			// A reply's choice answers too (a person's keys set it again in
+			// holdStartupAnswered below): the barrier after an answer.
+			s.startupKeyAnswered = true
 			s.startupAnswered, s.startupAnsweredAt = true, s.trust.Fed()
 			if s.asked != nil {
 				s.startupAnsweredFed = s.asked.Fed()
@@ -6204,6 +6224,10 @@ type heldStartup struct {
 func (s *Local) holdStartupAnswered(words, by, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A key that answers, by the question's id or by its words before it
+	// is asked: no raw key is exempt after it until a startup question is
+	// asked anew (startupKeyAnswered).
+	s.startupKeyAnswered = true
 	held := heldStartup{by: by, name: name}
 	if s.asked != nil {
 		held.fed = s.asked.Fed()

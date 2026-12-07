@@ -21,7 +21,8 @@ import (
 // question the session recognises is drawn, a reply naming it whose bytes
 // are exactly one of its own choices, or a write that is exactly one key
 // of a dialog (a digit, Enter, one arrow), with nothing unresolved before
-// it.
+// it, unless a key has answered a startup question since one was last
+// asked anew (the barrier after an answer, startupKeyAnswered).
 
 // account notes what the write data, committed to the terminal now, is
 // to the written fact (o: a submission's line, the exemption). It runs on
@@ -157,13 +158,15 @@ func oneDialogKey(data []byte) bool {
 // shownDrawn whether that output shows its question drawn now, by its
 // words; question the question a reply names ("" for a person's keys) and
 // own whether the reply is to the question shown, its still-on-screen
-// check and its claim passed by its guard. A person's keys are exempt only
-// as exactly one dialog key while such a question is drawn; a reply only
-// as exactly one of the shown startup question's own choices while that
-// question is the one drawn. Anything uncertain is a write.
-func exemptWrite(shown Attention, shownDrawn, drawn bool, question string, own bool, data []byte) bool {
+// check and its claim passed by its guard; barrier the barrier after an
+// answer (startupKeyAnswered), read with shown. A person's keys are exempt
+// only as exactly one dialog key while such a question is drawn and no key
+// has answered one since a startup question was last asked anew; a reply
+// only as exactly one of the shown startup question's own choices while
+// that question is the one drawn. Anything uncertain is a write.
+func exemptWrite(shown Attention, shownDrawn, drawn, barrier bool, question string, own bool, data []byte) bool {
 	if question == "" {
-		return drawn && oneDialogKey(data)
+		return !barrier && drawn && oneDialogKey(data)
 	}
 	return own && shownDrawn && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && isChoice(shown, data)
 }
