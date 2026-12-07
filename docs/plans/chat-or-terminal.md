@@ -3590,8 +3590,9 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
   (`submit_entry`, asked with `wantEntry`; no text or name is compared),
   and the line is kept until its connection's own word: the
   acknowledgement, or a refusal that returns its text, however late it
-  comes while the connection lives. A line written to the agent when a
-  move ends the chat is told `unconfirmed`, never `moving`.
+  comes while the connection lives. A viewer's line written to the agent
+  when a move ends the chat is told `unconfirmed`, never `moving`; inside
+  the server every caller still hears that the session moved.
 - A press of Terminal ends the opening also while the terminal is shown
   (from the switch, and from More on a phone); a session that ends while it
   opens shows its terminal; either way the first line goes back to the

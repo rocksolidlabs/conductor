@@ -562,6 +562,13 @@ type SubmitResult struct {
 	// because its turn is under way or lines wait before it, no question
 	// showing: the skip's reason is the turn (NotSentInTurn), not a prompt.
 	InTurn bool
+	// Written is set, with ErrMoving, on a chat's message that a move
+	// found already written to the agent and not yet acknowledged (the
+	// move's leaving the chat finishes it, as every message it finds, with
+	// ErrMoving): the agent may have it. Only a viewer's submit word reads
+	// it (SubmitWord: the code unconfirmed); every other caller hears
+	// ErrMoving, as from any move.
+	Written bool
 	// landed, when set, is the Enter's write begun and not finished when
 	// its time ran out: the program has not taken it yet, and it gives the
 	// write's result once it has (landEnter).
@@ -2199,10 +2206,15 @@ func SubmitEntryWord(reqID string, seq uint64) []byte {
 // nothing, no error), with ErrNotAtPrompt's when it held it back because
 // the screen was not the agent's prompt (NotAtPrompt), input_failed when the line was typed and not entered
 // (the session's turn is held), too_many_requests, session_ended,
-// read_only, bad_frame.
+// read_only, bad_frame; moving, or unconfirmed for a chat's message a
+// move found already written (Written: the agent may have it, so its
+// sender never takes it for a line nothing of was delivered).
 func SubmitWord(reqID string, res SubmitResult, err error) []byte {
 	if reqID == "" || errors.Is(err, ErrSubmitPending) {
 		return nil
+	}
+	if res.Written && errors.Is(err, ErrMoving) {
+		err = ErrUnconfirmed
 	}
 	if err == nil && !res.Typed && !res.Entered {
 		// The guard held it: the session was asking, or the screen was not

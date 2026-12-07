@@ -121,10 +121,11 @@ Moving between ways): `moving` (a `submit`, an `answer`, keys or an
 `interrupt` while the session moves: `The session is moving; try again
 in a moment.`; nothing of it was written, and a chat's message the move
 finds queued and never written is told it too, its entry `withdrawn`;
-one the move finds already written to the agent and not yet
-acknowledged is told `unconfirmed` instead, its entry `unconfirmed`,
-since the agent may have it) and `move_refused` (the route's, its words
-saying why).
+a `submit` naming a request that the move finds already written to the
+agent and not yet acknowledged is told `unconfirmed` instead, its entry
+`unconfirmed`, since the agent may have it; an `answer` is told
+`moving` either way) and `move_refused` (the route's, its words saying
+why).
 
 A CONTROL frame past its 8 KiB is not read. A line within the 4096 bytes
 of a `submit` or an `answer` can pass it once JSON encodes it: a quotation

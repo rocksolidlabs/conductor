@@ -20,8 +20,8 @@ import (
 // before the move began) is refused moving under the lock, never queued on
 // the way that ends; one queued there all the same is told moving, its
 // claim let go, and nothing of it reaches the child that ends; one already
-// written and not acknowledged is told unconfirmed, with the result the
-// acknowledgement's timeout gives (Unconfirmed), never moving.
+// written and not acknowledged is told moving too, never Unconfirmed (no
+// turn of this chat will come), its result saying it was written.
 func TestMoveRefusesAMessageAsItBegins(t *testing.T) {
 	t.Run("refused under the lock", func(t *testing.T) {
 		s, _ := movable(t, 0)
@@ -80,9 +80,12 @@ func TestMoveRefusesAMessageAsItBegins(t *testing.T) {
 		if !errors.Is(w.err, ErrMoving) || w.res.Unconfirmed {
 			t.Fatalf("the queued message's word: %v %+v, want ErrMoving", w.err, w.res)
 		}
+		if w.res.Written {
+			t.Fatalf("the queued message's result says written: %+v", w.res)
+		}
 		ww := takeWord(t, wrote)
-		if !errors.Is(ww.err, ErrUnconfirmed) || errors.Is(ww.err, ErrMoving) || !ww.res.Unconfirmed {
-			t.Fatalf("the written message's word: %v %+v, want ErrUnconfirmed with Unconfirmed", ww.err, ww.res)
+		if !errors.Is(ww.err, ErrMoving) || ww.res.Unconfirmed || !ww.res.Written {
+			t.Fatalf("the written message's word: %v %+v, want ErrMoving, Written and not Unconfirmed", ww.err, ww.res)
 		}
 		settled(t, s)
 		if n := len(f.Sent()); n != 0 {
