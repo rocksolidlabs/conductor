@@ -272,6 +272,34 @@ describe('BaseTransport.submitAcked (#322)', () => {
     expect((late.error as ReplyError).code).toBe('no_word')
   })
 
+  it('untilClosed waits past ANSWER_TIMEOUT_MS: a late submit_ok settles it true, a late refusal with the owner\'s code', async () => {
+    const t = welcomedBy(true)
+    const ok = track(t.submitAcked('first', { expand: true, untilClosed: true }))
+    const refused = track(t.submitAcked('second', { expand: true, untilClosed: true }))
+    expect(control(t, 0)).toMatchObject({ t: 'submit', text: 'first', expand: true })
+    expect(control(t, 0).untilClosed).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS * 3)
+    expect(ok).toEqual({})
+    expect(refused).toEqual({})
+    t.receive(encodeControl({ t: 'submit_ok', requestId: control(t, 0).reqId as string }))
+    t.receive(encodeControl({ t: 'error', code: 'too_many_requests', message: 'Too many messages are waiting.', requestId: control(t, 1).reqId as string }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ok.value).toBe(true)
+    expect((refused.error as ReplyError).code).toBe('too_many_requests')
+  })
+
+  it('untilClosed ends at the connection\'s end, closed; without it the wait still ends at ANSWER_TIMEOUT_MS', async () => {
+    const t = welcomedBy(true)
+    const held = track(t.submitAcked('first', { untilClosed: true }))
+    const timed = track(t.submitAcked('second'))
+    await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS + 1)
+    expect((timed.error as ReplyError).code).toBe('no_word')
+    expect(held).toEqual({})
+    t.close()
+    await vi.advanceTimersByTimeAsync(0)
+    expect((held.error as ReplyError).code).toBe('closed')
+  })
+
   it('to an older owner goes as a plain submit and settles false at once', async () => {
     const old = welcomedBy(false)
     const sent = track(old.submitAcked('plain', { unlessWaiting: true }))

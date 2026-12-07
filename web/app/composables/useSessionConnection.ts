@@ -92,7 +92,7 @@ export interface SessionConnection {
   sendInput(data: Uint8Array): boolean
   submit(text: string): boolean
   /** A message with the owner's word on it (a chat's: `submit_ok` once the agent took it, or the owner's refusal in its words). */
-  submitAcked(text: string, opts?: { expand?: boolean }): Promise<boolean>
+  submitAcked(text: string, opts?: { expand?: boolean; untilClosed?: boolean }): Promise<boolean>
   answer(reply: QuestionReply, opts?: { sent?: () => void }): Promise<boolean>
   chat(post: ChatPost): boolean
   chatSend(send: ChatSend): boolean
@@ -272,7 +272,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       return true
     },
     submit: (text) => open() && transport.value!.submit(text),
-    submitAcked: (text, opts = {}) => (open() ? transport.value!.submitAcked(text, opts.expand ? { expand: true } : {}) : Promise.reject(new ReplyError('not_connected', 'not connected'))),
+    submitAcked: (text, opts = {}) => (open() ? transport.value!.submitAcked(text, { ...(opts.expand ? { expand: true } : {}), ...(opts.untilClosed ? { untilClosed: true } : {}) }) : Promise.reject(new ReplyError('not_connected', 'not connected'))),
     answer(reply, opts = {}) {
       if (!open()) return Promise.reject(new ReplyError('not_connected', 'not connected'))
       return transport.value!.answer(reply, opts)

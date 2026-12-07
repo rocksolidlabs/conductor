@@ -149,8 +149,13 @@ export abstract class BaseTransport implements TerminalTransport {
    * a session that asks, nothing typed; `input_failed`: typed and not entered), the connection's end, or no word in
    * ANSWER_TIMEOUT_MS. To an older owner it goes as a plain `submit` and settles false at once. A line whose frame would pass
    * MAX_CONTROL as encoded is not sent: a ReplyError coded TOO_LONG, in CONTROL_TOO_LARGE's words.
+   *
+   * `untilClosed` waits for the owner's word as long as the connection lives, with no timer of the page's: the owner's
+   * `submit_ok` comes at the agent's acknowledgement, up to its AcceptWait (30 s) after the write, later than ANSWER_TIMEOUT_MS. Its
+   * waiter leaves at that word or at the connection's end (`closed`), as every waiter does at a close. Only a caller that says
+   * the wait itself (a session's first line, usePendingLine) passes it.
    */
-  submitAcked(text: string, opts: { unlessWaiting?: boolean; expand?: boolean } = {}): Promise<boolean> {
+  submitAcked(text: string, opts: { unlessWaiting?: boolean; expand?: boolean; untilClosed?: boolean } = {}): Promise<boolean> {
     if (this.state.value !== 'open') return Promise.reject(new ReplyError('not_connected', 'not connected'))
     if (!this.acksSubmits) {
       if (!this.submit(text)) return Promise.reject(new ReplyError(TOO_LONG, CONTROL_TOO_LARGE))
@@ -161,10 +166,12 @@ export abstract class BaseTransport implements TerminalTransport {
     const frame = encodeControl({ t: 'submit', text, reqId, ...(opts.unlessWaiting ? { unlessWaiting: true } : {}), ...(opts.expand ? { expand: true } : {}) })
     if (!controlFits(frame)) return Promise.reject(new ReplyError(TOO_LONG, CONTROL_TOO_LARGE))
     return new Promise((resolve, reject) => {
-      const timer = window.setTimeout(() => {
-        this.answers.delete(reqId)
-        reject(new ReplyError('no_word', 'the session did not say whether it typed the line'))
-      }, ANSWER_TIMEOUT_MS)
+      const timer = opts.untilClosed
+        ? 0
+        : window.setTimeout(() => {
+            this.answers.delete(reqId)
+            reject(new ReplyError('no_word', 'the session did not say whether it typed the line'))
+          }, ANSWER_TIMEOUT_MS)
       this.answers.set(reqId, { resolve, reject, timer })
       this.send(frame)
     })

@@ -42,6 +42,19 @@ function fakeTransport() {
 }
 
 describe('useSessionConnection', () => {
+  it('passes a submit\'s expand and untilClosed to its transport, and nothing it was not asked', async () => {
+    const asked: Array<Record<string, unknown>> = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      ;(f.transport as unknown as { submitAcked: (text: string, opts: Record<string, unknown>) => Promise<boolean> }).submitAcked = async (_text, opts) => (asked.push(opts), true)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    await conn.submitAcked('first', { expand: true, untilClosed: true })
+    await conn.submitAcked('box')
+    expect(asked).toEqual([{ expand: true, untilClosed: true }, {}])
+  })
+
   it('oneConnectionForBothViews: a move between ways keeps the one connection, the terminal and the chat its consumers', async () => {
     const made: ReturnType<typeof fakeTransport>[] = []
     const conn = useSessionConnection(() => {
