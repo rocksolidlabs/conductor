@@ -231,6 +231,27 @@ func (s *Local) ShowOpening() {
 func (s *Local) EndOpening() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.endOpeningByLookLocked()
+}
+
+// EndOpeningUnresolved ends the opening, as EndOpening does, because the
+// report's prefix gen (UnresolvedGen) has waited unresolved for too long:
+// only if, under the lock the writes of an opening session are accounted
+// under, that same prefix still waits, the opening lives and no move has
+// begun. Otherwise it ends nothing (a rest that came meanwhile may have
+// made the prompt admissible) and says false. The written fact and the
+// prefix are left as they are.
+func (s *Local) EndOpeningUnresolved(gen uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.carryGen.Load() != gen || !s.unresolved() {
+		return false
+	}
+	return s.endOpeningByLookLocked()
+}
+
+// endOpeningByLookLocked is EndOpening's end, under s.mu.
+func (s *Local) endOpeningByLookLocked() bool {
 	if !s.opens || s.moveDone != nil || s.info.Status.Ended() {
 		return false
 	}

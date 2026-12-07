@@ -48,6 +48,13 @@ type opening struct {
 // refusal, and chatErr what its chat's start answers.
 func openIn(t *testing.T, l *session.Local, refuse error, chatErr error) *opening {
 	t.Helper()
+	return openInWith(t, l, refuse, chatErr, nil)
+}
+
+// openInWith is openIn with the opening's seam before an end on a prefix
+// left unresolved (Opening.BeforeUnresolvedEnd).
+func openInWith(t *testing.T, l *session.Local, refuse error, chatErr error, beforeUnresolvedEnd func()) *opening {
+	t.Helper()
 	o := &opening{ticks: make(chan time.Time), looked: make(chan int, 1), done: make(chan struct{}), chat: sessiontest.NewFakeProtocol()}
 	o.chat.BeginErr = chatErr
 	ctx, cancel := context.WithCancel(context.Background())
@@ -58,9 +65,10 @@ func openIn(t *testing.T, l *session.Local, refuse error, chatErr error) *openin
 	go func() {
 		defer close(o.done)
 		OpenInChat(ctx, l, Opening{
-			Ticks:  o.ticks,
-			Looked: func(n int) { o.looked <- n },
-			Note:   func() { o.notes.Add(1) },
+			Ticks:               o.ticks,
+			Looked:              func(n int) { o.looked <- n },
+			BeforeUnresolvedEnd: beforeUnresolvedEnd,
+			Note:                func() { o.notes.Add(1) },
 			Starts: func(context.Context) (session.MoveStarts, error) {
 				o.asked.Add(1)
 				if refuse != nil {

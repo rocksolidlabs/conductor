@@ -576,10 +576,14 @@ type Local struct {
 	// the terminal since it started; reportCarry the prefix of an automatic
 	// report the last committed write left unresolved (nil for none), both
 	// the writer's alone but for a terminal started anew (renewWritten);
-	// exempted counts the writes the one exemption took.
+	// exempted counts the writes the one exemption took; carryGen moves
+	// with every change of reportCarry (replaced, completed, dropped, the
+	// terminal started anew), so that the same unresolved prefix is told
+	// from another with the same bytes (UnresolvedGen).
 	written     atomic.Bool
 	reportCarry atomic.Pointer[[]byte]
 	exempted    atomic.Uint64
+	carryGen    atomic.Uint64
 	// opens says the session opens in Chat (Options.Opens) and the opening
 	// lives; opensShown that its terminal is shown meanwhile, never cleared
 	// while it lives (opening.go). Guarded by mu.

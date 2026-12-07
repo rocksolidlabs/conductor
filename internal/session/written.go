@@ -49,8 +49,10 @@ func (s *Local) account(data []byte, o writeWait) {
 	switch {
 	case rest != nil:
 		s.reportCarry.Store(&rest)
+		s.carryGen.Add(1)
 	case carry != nil:
 		s.reportCarry.Store(nil)
+		s.carryGen.Add(1)
 	}
 }
 
@@ -76,6 +78,18 @@ func (s *Local) unresolved() bool {
 func (s *Local) renewWritten() {
 	s.written.Store(false)
 	s.reportCarry.Store(nil)
+	s.carryGen.Add(1)
+}
+
+// UnresolvedGen says whether a report's prefix waits unresolved, and which
+// one by identity (carryGen: every change of the carry moves it, so a
+// prefix completed and another begun with the same bytes is another), read
+// under the session's lock, which a session that opens in Chat accounts
+// its writes under: an opening's look counts how long the same one waits.
+func (s *Local) UnresolvedGen() (gen uint64, unresolved bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.carryGen.Load(), s.unresolved()
 }
 
 // automaticReports reports whether data, committed after carry (the

@@ -73,7 +73,15 @@ type Opening struct {
 	Ticks <-chan time.Time
 	// Looked, a test's, is called after each look with its number.
 	Looked func(n int)
+	// BeforeUnresolvedEnd, a test's, runs at the look that ends the opening
+	// on a prefix left unresolved, just before the end is tried.
+	BeforeUnresolvedEnd func()
 }
+
+// unresolvedLooks is how many looks in a row the same report's prefix may
+// wait unresolved before the opening ends (OpenInChat): nothing waits for
+// good on a prefix nobody completes (a lone Escape).
+const unresolvedLooks = 8
 
 // The opening's histories (OpenInChat): only these move by themselves.
 const (
@@ -100,7 +108,12 @@ const (
 //     row: the terminal shown, nothing ended;
 //   - something written that the exemption did not take, or an attention
 //     that asks a person from any other source (a question's among them):
-//     the opening ends.
+//     the opening ends;
+//   - the same report's prefix unresolved (session.Local.UnresolvedGen, by
+//     identity) at unresolvedLooks looks in a row, counted before any of
+//     the above but the first two: the opening ends, if that same prefix
+//     still waits as it ends (EndOpeningUnresolved), the written fact and
+//     the prefix left as they are.
 //
 // An opening ended by its look, or by its chat's failed start, is noted
 // as a launch as Chat of the older shape (o.Note). It returns once the
@@ -108,6 +121,9 @@ const (
 // ctx ends; it looks no more after any of them.
 func OpenInChat(ctx context.Context, local *session.Local, o Opening) {
 	state, others, looks := openStart, 0, 0
+	// stuck counts the looks in a row that found the report's prefix
+	// stuckGen unresolved.
+	stuck, stuckGen := 0, uint64(0)
 	// prev is the exemption's count as of the look before, asked its count
 	// as the question was first seen: a write it took while the question
 	// was drawn and not yet seen by a look counts.
@@ -134,6 +150,28 @@ func OpenInChat(ctx context.Context, local *session.Local, o Opening) {
 		att := local.AgentAttention()
 		if att.State == session.AttentionNeedsInput && att.Source != session.SourceTrust {
 			return end()
+		}
+		// Before the early returns below: a prefix waits whatever the screen.
+		switch gen, unresolved := local.UnresolvedGen(); {
+		case !unresolved:
+			stuck = 0
+		case stuck == 0 || gen != stuckGen:
+			stuck, stuckGen = 1, gen
+		default:
+			stuck++
+		}
+		if stuck >= unresolvedLooks {
+			if o.BeforeUnresolvedEnd != nil {
+				o.BeforeUnresolvedEnd()
+			}
+			if local.EndOpeningUnresolved(stuckGen) {
+				if o.Note != nil {
+					o.Note()
+				}
+				return lookDone, nil
+			}
+			// It came complete, or was replaced, meanwhile: this look goes on.
+			stuck = 0
 		}
 		r := local.ReadPrompt()
 		if r.Question() || att.State == session.AttentionNeedsInput {
