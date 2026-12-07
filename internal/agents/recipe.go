@@ -33,6 +33,7 @@ func Recipe(a catalog.Agent) *proto.HostRecipe {
 		r.Questions = append(r.Questions, proto.RecipeQuestion{
 			Prompt: q.Prompt, Words: q.Words, Anytime: q.Anytime, Answers: recipeAnswers(q.Answers),
 			AnswersFromScreen: q.AnswersFromScreen, ModeAnswers: q.ModeAnswers, TypedAnswers: q.TypedAnswers, InTerminal: q.InTerminal,
+			ActiveForms: recipeForms(q.ActiveForms),
 		})
 	}
 	if r.Empty() {
@@ -155,6 +156,14 @@ func CompileRecipe(r *proto.HostRecipe) (Watch, error) {
 				return Watch{}, ErrRecipeQuestion
 			}
 		}
+		for _, f := range q.ActiveForms {
+			foot, err := catalog.CompilePattern(f.Foot)
+			if err != nil {
+				return Watch{}, ErrRecipeQuestion
+			}
+			sq.ActiveForms = append(sq.ActiveForms, session.ActiveForm{Foot: foot,
+				Space: slices.Contains(f.Keys, proto.RecipeKeySpace), Escape: slices.Contains(f.Keys, proto.RecipeKeyEscape)})
+		}
 		w.Questions = append(w.Questions, sq)
 	}
 	w.ConfirmSubmit = r.ConfirmSubmit
@@ -165,6 +174,18 @@ func sessionOptions(in []proto.RecipeAnswer) []session.Option {
 	out := make([]session.Option, 0, len(in))
 	for _, a := range in {
 		out = append(out, session.Option{Label: a.Label, Input: a.Input})
+	}
+	return out
+}
+
+// recipeForms is the catalog's active forms as a recipe carries them.
+func recipeForms(in []catalog.ActiveForm) []proto.RecipeForm {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]proto.RecipeForm, len(in))
+	for i, f := range in {
+		out[i] = proto.RecipeForm{Foot: f.Foot, Keys: slices.Clone(f.Keys)}
 	}
 	return out
 }

@@ -1995,6 +1995,20 @@ type StartupQuestion struct {
 	// program's own keys (the catalog's inTerminal): it offers no choices,
 	// and StartupInTerminal says it is the one shown.
 	InTerminal bool
+	// ActiveForms are the forms in which the question waits for an answer
+	// (the catalog's activeForms): each told by its foot line, and the keys
+	// of its own it offers. A question with forms is judged, as a key is
+	// written to a session that opens in Chat, by the observation of one
+	// of them alone (observeForm).
+	ActiveForms []ActiveForm
+}
+
+// ActiveForm is one form of a startup question (StartupQuestion.ActiveForms):
+// the pattern of its own foot line, and whether it offers Space and Escape
+// as keys of its own.
+type ActiveForm struct {
+	Foot          *regexp.Regexp
+	Space, Escape bool
 }
 
 // read returns what text, the screen the questions asked during the work

@@ -2171,7 +2171,7 @@ keys that pick it, the trusting answer first (Claude Code highlights "No,
 exit", so its trusting answer is Down then Enter; Codex highlights the trusting
 answer, so Enter). While it shows, the owner refuses a person's `submit`, a
 `chat` to the agent and a `chat_send` with `not_sent`. The agent's other
-startup questions, the catalog's `questions` (`[{prompt, words?, anytime?, answers, answersFromScreen?, modeAnswers?, typedAnswers?, inTerminal?}]`,
+startup questions, the catalog's `questions` (`[{prompt, words?, anytime?, answers, answersFromScreen?, modeAnswers?, typedAnswers?, inTerminal?, activeForms?}]`,
 at most 8, each prompt and its answers bounded as `trustPrompt` and
 `trustAnswers` are; a saved agent that leaves them out keeps the replaced
 agent's), are held the same way, with `source` `trust`, the words of the one
@@ -2188,7 +2188,19 @@ it is not ended as at a screen no answer passes: its line waits there, as at
 any startup question, until the turn's start bound. Claude Code's built-in
 entry has its question about a folder's tool servers (`New MCP server found
 in this project` for one server, `<count> new MCP servers found in this
-project` for several; its words are that heading) so marked. Codex's built-in entry has
+project` for several; its words are that heading) so marked. A question's
+`activeForms` (optional, at most 2, only on a startup question with no
+answers, not asked at any time: an entry or a recipe that sets it otherwise
+is refused) are the forms in which it waits: `[{foot, keys?}]`, `foot` a
+pattern bounded as its prompt that finds the form's own foot line, `keys`
+the keys of its own the form offers, only `space` and `escape`, each at most
+once (any other value is refused, never ignored); a host that does not know
+the field ignores it. Claude Code's question about a folder's tool servers
+has two: its form for one server (foot `Enter to confirm · Esc to reject`,
+keys `escape`) and its form for several (foot `Space to select · Esc to
+reject all`, keys `space` and `escape`), the separator between their words
+any one character. What a session that opens in Chat makes of them is in
+Chat sessions (the opening in Chat). Codex's built-in entry has
 "Hooks need review" (round 13), which Codex 0.161 draws when its hooks are
 new or changed: Trust all and continue is `2` then Enter, Continue without
 trusting `3` then Enter; the highlighted Review hooks is what a bare Enter

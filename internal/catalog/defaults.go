@@ -214,6 +214,15 @@ func defaults() []Agent {
 				// that meets it waits as at any startup question.
 				Prompt:     `(?:New|\d+\s*new)\s*MCP\s*servers?\s*found\s*in\s*this\s*project`,
 				InTerminal: true,
+				// Its two forms, each told by its foot line (the separator
+				// any one character): for one server, Enter picks the
+				// highlighted choice and Escape rejects; for several, Space
+				// ticks a server, Enter on "Enable selected" confirms and
+				// Escape rejects them all.
+				ActiveForms: []ActiveForm{
+					{Foot: `(?m)^[ \t]*Enter to confirm[ \t]*\S[ \t]*Esc to reject[ \t]*$`, Keys: []string{KeyEscape}},
+					{Foot: `(?m)^[ \t]*Space to select[ \t]*\S[ \t]*Esc to reject all[ \t]*$`, Keys: []string{KeySpace, KeyEscape}},
+				},
 			}},
 		},
 		{
