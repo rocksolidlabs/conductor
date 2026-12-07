@@ -87,6 +87,11 @@ export interface SwitchState {
   held: string
   /** What a press of the other side at rest ends, said as that side's tooltip alone (never a line), '' for none. */
   restTip: string
+  /**
+   * A press of the selected side is sent too: a session that opens in Chat, its terminal shown, selects Terminal, and a press of it
+   * ends the opening (the route's press of the way the session runs), so that it stays in its terminal.
+   */
+  withdraws?: boolean
 }
 
 /** The words of a move to `to` pressed during a turn. */
@@ -117,7 +122,7 @@ export function switchState(f: SwitchFacts): SwitchState {
   // Opening in Chat: the chat drawn starting selects Chat, no line (Terminal ends the opening; nothing while its move runs); the
   // terminal shown selects Terminal, its line the move to come, over every other line.
   if (f.starting) return { ...s, noted: '' }
-  if (f.opens && f.opensShown && f.way === 'terminal') return { ...s, noted: '', line: movesOnceReady(f.agent ?? '') }
+  if (f.opens && f.opensShown && f.way === 'terminal') return { ...s, noted: '', line: movesOnceReady(f.agent ?? ''), withdraws: s.pressable }
   const other: SessionWay = f.way === 'terminal' ? 'protocol' : 'terminal'
   if (f.moving) s.line = f.movingTo === 'terminal' ? MOVING_TO_TERMINAL : f.movingTo === 'protocol' ? MOVING_TO_CHAT : MOVING
   else if (f.refused) s.line = f.refused
@@ -145,12 +150,13 @@ export function wayLineOf(f: SwitchFacts, s: SwitchState, held: string): string 
 
 /**
  * What a press of `side` sends (the way to move to), or null for none: the other side while it may be pressed; the selected side while
- * a move is noted, which takes the noted move back (the route's press of the way the session runs).
+ * a move is noted, which takes the noted move back, or while a session opens in Chat with its terminal shown, which ends the opening
+ * (the route's press of the way the session runs).
  */
 export function pressFor(s: SwitchState, side: SessionWay): SessionWay | null {
   if (!s.shown || !s.pressable) return null
   if (side !== s.selected) return side
-  return s.noted ? side : null
+  return s.noted || s.withdraws ? side : null
 }
 
 /** What a press of a side does (the switch's, and a chat's Open the terminal): say why it is held, move the session, or nothing. */

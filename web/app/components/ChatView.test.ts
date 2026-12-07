@@ -306,3 +306,12 @@ describe('a session that opens in Chat: the chat drawn starting (boards 1 and 2)
     expect(view).toContain("said: said || pending?.said(pendingKey) || ''")
   })
 })
+
+describe("the page's More, a phone's switch", () => {
+  const session = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+  it("presses a side as the switch does: the selected Terminal of a session that opens in Chat ends the opening", () => {
+    expect(session).toContain('onSelect: () => pressSide(w),')
+    expect(session).toMatch(/function pressSide\(side: SessionWay\) \{\n\s+const p = sidePress\(switched\.value, side\)/)
+    expect(session).not.toContain('onSelect: () => w !== switched.value.selected && void moveTo(w),')
+  })
+})

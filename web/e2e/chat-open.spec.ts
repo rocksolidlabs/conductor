@@ -284,6 +284,52 @@ test('board 3, answered by single keys in its terminal: the chat opens by itself
   }
 })
 
+test('board 3, Terminal pressed while the terminal is shown: the opening ends, the session stays in its terminal, the line goes to the draft', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  await seeTerminals(page)
+  const task = 'Stay in the terminal.'
+  try {
+    await page.reload()
+    await expect(page.locator('#dashboard-sidebar-main')).toBeVisible({ timeout: LONG_MS })
+    const { s, conv } = await launchAsChat(page, 'Claude Code (trust)', task)
+    const view = await asksFirst(page)
+    budget(12 * STEP_MS + 5 * LONG_MS)
+    // Terminal, drawn selected, is pressed: the press is sent, and the opening is over (nothing noted).
+    const pressed = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/sessions/${s.id}/way`)
+    await page.locator('[data-way-switch] [data-way-side="terminal"]').click()
+    const answer = await pressed
+    expect(answer.status()).toBe(200)
+    expect(JSON.parse(answer.request().postData() ?? '{}')).toEqual({ to: 'terminal' })
+    await expect(view).not.toHaveAttribute('data-opening', /./, { timeout: LONG_MS })
+    await expect(page.locator('[data-way-line]')).toHaveCount(0)
+    await expect(view).not.toHaveAttribute('data-way-noted', /./)
+    // The question answered, the prompt drawn: still its terminal, nothing sent to any chat.
+    await page.locator('.terminal-host .xterm-screen').first().click()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => stubText(conv, 'txt').split('\n'), { timeout: LONG_MS }).toContain('trust: yes')
+    await expect.poll(() => draws(page, '> '), { timeout: LONG_MS }).toBe(true)
+    await expect(view).toHaveAttribute('data-session-way', 'terminal')
+    expect((await own.api.session(s.id)).way ?? 'terminal').toBe('terminal')
+    expect(stubText(conv, 'txt')).not.toContain(task)
+    // A first turn in the terminal, then Chat pressed: the chat's box holds the line, which was never sent.
+    await page.keyboard.type('hello')
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => {
+      const info = await own.api.session(s.id)
+      return info.attention?.state === 'done' && !!info.firstTurn
+    }, { timeout: LONG_MS }).toBe(true)
+    await page.locator('[data-way-switch] [data-way-side="protocol"]').click()
+    await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
+    await expect(page.locator('[data-chat-view] [data-chat-box] textarea')).toHaveValue(task, { timeout: LONG_MS })
+    await expect(page.locator('[data-chat-pending]')).toHaveCount(0)
+    const now = (await own.api.session(s.id)).agentSession?.id ?? ''
+    expect(chatLines(now).filter((l) => l.includes(task))).toEqual([])
+  } finally {
+    await page.context().close()
+  }
+})
+
 test('text typed into the terminal while it opens: it stays in its terminal, the move noted, and the line is back in the chat\'s draft, never typed', async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
   const task = 'the first line'

@@ -472,6 +472,12 @@ function openTerminal() {
   if (p && 'held' in p) showHeld(p.held)
   else if (p) void moveTo(p.move)
 }
+/** A press of a side, as the switch presses it (sidePress): held says why for a moment, a side it lets be pressed moves the session. */
+function pressSide(side: SessionWay) {
+  const p = sidePress(switched.value, side)
+  if (p && 'held' in p) showHeld(p.held)
+  else if (p) void moveTo(p.move)
+}
 async function moveTo(to: SessionWay) {
   if (!current.value) return
   refusal.value = null
@@ -496,7 +502,8 @@ const wayItems = computed(() =>
           type: 'checkbox' as const,
           checked: switched.value.selected === w,
           disabled: !switchFacts.value.canMove || !!switched.value.held || (w !== switched.value.selected && !switched.value.pressable),
-          onSelect: () => w !== switched.value.selected && void moveTo(w),
+          // What the switch's side does: the other side moves; the selected side takes a noted move back or ends an opening in Chat.
+          onSelect: () => pressSide(w),
         })),
       ]
     : [],

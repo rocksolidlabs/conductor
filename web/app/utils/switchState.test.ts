@@ -214,6 +214,15 @@ describe('switchState: a session that opens in Chat', () => {
     }
     // Chat may be pressed; the route answers it (nothing, while the session still opens).
     expect(pressFor(switchState(opening({ opensShown: true })), 'protocol')).toBe('protocol')
+    // Terminal, selected, is sent all the same: it ends the opening, and the session stays in its terminal.
+    const shown = switchState(opening({ opensShown: true }))
+    expect(pressFor(shown, 'terminal')).toBe('terminal')
+    expect(sidePress(shown, 'terminal')).toEqual({ move: 'terminal' })
+    // Not while its move runs, and not for a link's viewer.
+    expect(pressFor(switchState(opening({ opensShown: true, moving: true })), 'terminal')).toBeNull()
+    expect(pressFor(switchState(opening({ opensShown: true, canMove: false })), 'terminal')).toBeNull()
+    // A terminal that does not open in Chat sends nothing for its selected side.
+    expect(pressFor(switchState(at({})), 'terminal')).toBeNull()
   })
   it('the opening over (the way message without opens): the switch as on any terminal, the noted move said', () => {
     expect(switchState(at({ firstReply: false, noted: 'protocol' })).line).toBe(AFTER_FIRST_REPLY)
