@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { messageRefusal, ownEntry, PendingLines, pendingStep, returnLine, sendOutcome, storedLine, wholeLine, type PendingView } from './pendingLine'
+import { entryText, looksLikeOwn, messageRefusal, PendingLines, pendingStep, returnLine, sendOutcome, shownLine, storedLine, type PendingView } from './pendingLine'
 import { MAX_ENTRY_TEXT } from './transcript'
 import { ReplyError } from './reply'
 import { OwnLines, RowDrafts } from './rowDrafts'
@@ -33,7 +33,7 @@ describe('PendingLines: one line a session, four states', () => {
     expect(p.settle('s', 'sent')).toBeNull()
     expect(p.get('s')).toBeUndefined()
   })
-  it('no word in time: uncertain, kept drawn, never dispatched again, retired by its entry', () => {
+  it('no word in time: uncertain, kept, never dispatched again; a later word still settles it', () => {
     const p = new PendingLines()
     p.put('s', 'x', true)
     p.dispatch('s', 0)
@@ -41,8 +41,17 @@ describe('PendingLines: one line a session, four states', () => {
     expect(p.get('s')?.state).toBe('uncertain')
     expect(p.dispatch('s', 0)).toBeNull()
     expect(p.holds('s')).toBe(false)
-    p.retire('s')
+    expect(p.settle('s', 'sent')).toBeNull()
     expect(p.get('s')).toBeUndefined()
+    // A refusal that comes after it was uncertain returns its text.
+    p.put('t', 'y', true)
+    p.dispatch('t', 0)
+    p.settle('t', 'uncertain')
+    expect(p.settle('t', 'refused', 'Too many messages are waiting.')).toMatchObject({ text: 'y' })
+    expect(p.get('t')).toBeUndefined()
+  })
+  it('has no way for a transcript entry to remove a line: only its connection\'s word, or its session leaving the list', () => {
+    expect('retire' in PendingLines.prototype).toBe(false)
   })
   it('definitely refused: leaves with the server\'s words, returned to go back to the box', () => {
     const p = new PendingLines()
@@ -54,11 +63,10 @@ describe('PendingLines: one line a session, four states', () => {
     p.unsay('s')
     expect(p.said('s')).toBe('')
   })
-  it('a line never dispatched is neither settled nor retired: only taken back', () => {
+  it('a line never dispatched is not settled: only taken back', () => {
     const p = new PendingLines()
     p.put('s', 'x', false)
     expect(p.settle('s', 'refused', 'no')).toBeNull()
-    p.retire('s')
     expect(p.holds('s')).toBe(true)
     expect(p.takeBack('s')).toMatchObject({ text: 'x', own: false })
     expect(p.get('s')).toBeUndefined()
@@ -184,39 +192,64 @@ describe('storedLine: a line as the server keeps it in its entry, before the ent
   })
 })
 
-describe('wholeLine: the text only the line\'s own entry can hold', () => {
-  it('is the stored line while it is shorter than any line the server cut, and none from there', () => {
-    // The server cuts a longer line at MAX_ENTRY_TEXT bytes, back to a character's start: 4,093 bytes and more may be a cut line.
-    expect(wholeLine('x'.repeat(MAX_ENTRY_TEXT - 4))).toBe('x'.repeat(MAX_ENTRY_TEXT - 4))
-    expect(wholeLine('x'.repeat(MAX_ENTRY_TEXT - 3))).toBeNull()
-    expect(wholeLine('x'.repeat(MAX_ENTRY_TEXT))).toBeNull()
-    expect(wholeLine('x'.repeat(MAX_ENTRY_TEXT + 1))).toBeNull()
-    expect(wholeLine(`${String.fromCharCode(0xfeff)}${'y'.repeat(MAX_ENTRY_TEXT)}`)).toBeNull()
-    // Measured as stored: white space trimmed first, bytes counted in UTF-8.
-    expect(wholeLine(`Add a route\n${' '.repeat(MAX_ENTRY_TEXT)}`)).toBe('Add a route')
-    expect(wholeLine(String.fromCharCode(0xe9).repeat((MAX_ENTRY_TEXT - 4) / 2))).not.toBeNull()
-    expect(wholeLine(String.fromCharCode(0xe9).repeat((MAX_ENTRY_TEXT - 2) / 2))).toBeNull()
-  })
+// What the server keeps in an entry, written out by hand from its rule (internal/session: ProtocolLine, then cutAt at MaxEntryText
+// 4,096: the longest prefix of at most that many bytes that ends at a character's start), never from the function under test.
+describe('entryText: the line as the server stores it and cuts it', () => {
+  const x = (n: number) => 'x'.repeat(n)
+  const cases: Array<[string, string, string]> = [
+    ['4,095 bytes', x(4095), x(4095)],
+    ['4,096 bytes', x(4096), x(4096)],
+    ['4,097 bytes', x(4097), x(4096)],
+    ['a 2-byte character across the bound', `${x(4095)}é`, x(4095)],
+    ['a 3-byte character across the bound', `${x(4094)}€`, x(4094)],
+    ['a 4-byte character across the bound', `${x(4093)}😀`, x(4093)],
+    ['a 4-byte character ending at the bound', `${x(4092)}😀y`, `${x(4092)}😀`],
+    ['a leading byte-order mark', `\uFEFF${'y'.repeat(4094)}`, `\uFEFF${'y'.repeat(4093)}`],
+    ['a lone surrogate before the bound', `${x(4093)}\uD800zz`, `${x(4093)}\uFFFD`],
+    ['a lone surrogate across the bound', `${x(4095)}\uD800`, x(4095)],
+    ['white space at its ends, then the bound', `  ${x(4097)}\n`, x(4096)],
+  ]
+  for (const [what, line, kept] of cases)
+    it(what, () => {
+      expect(entryText(line)).toBe(kept)
+    })
 })
 
-describe('ownEntry: an entry is the line\'s own only where its text and signer say so', () => {
-  const line = { text: 'Add a /health route\n', after: 4 }
+describe('looksLikeOwn and shownLine: an entry stands in for the row, for drawing only', () => {
   const entry = (o: Partial<{ seq: number; text: string; by: 'person' | 'conductor'; byName: string; kind: 'prompt' | 'text' }> = {}) => ({ kind: 'prompt' as const, seq: 5, text: 'Add a /health route', by: 'person' as const, byName: 'Ada', ...o })
-  it('a person\'s prompt after the dispatch, the line whole as stored, signed by this window\'s person', () => {
-    expect(ownEntry(entry(), line, 'Ada')).toBe(true)
-    expect(ownEntry(entry({ seq: 4 }), line, 'Ada')).toBe(false)
-    expect(ownEntry(entry({ kind: 'text' }), line, 'Ada')).toBe(false)
-    expect(ownEntry(entry({ text: 'Add a /health route too' }), line, 'Ada')).toBe(false)
+  const dispatched = (text: string) => {
+    const p = new PendingLines()
+    p.put('s', text, true)
+    p.dispatch('s', 4)
+    return p
+  }
+  it('a person\'s prompt after the dispatch, signed by this window\'s person, holding what the server keeps of the line', () => {
+    const l = { state: 'dispatched' as const, after: 4 }
+    const text = entryText('Add a /health route\n')
+    expect(looksLikeOwn(entry(), l, 'Ada', text)).toBe(true)
+    expect(looksLikeOwn(entry({ seq: 4 }), l, 'Ada', text)).toBe(false)
+    expect(looksLikeOwn(entry({ kind: 'text' }), l, 'Ada', text)).toBe(false)
+    expect(looksLikeOwn(entry({ text: 'Add a /health route too' }), l, 'Ada', text)).toBe(false)
+    expect(looksLikeOwn(entry({ byName: 'Bob' }), l, 'Ada', text)).toBe(false)
+    expect(looksLikeOwn(entry({ by: 'conductor' }), l, 'Ada', text)).toBe(false)
+    // Where the page has no name of its own, any person's.
+    expect(looksLikeOwn(entry({ byName: 'Bob' }), l, '', text)).toBe(true)
+    // A line never dispatched has no entry.
+    expect(looksLikeOwn(entry(), { state: 'pending', after: 0 }, 'Ada', text)).toBe(false)
   })
-  it('an equal text signed by another person, or written by Conductor, is not this window\'s', () => {
-    expect(ownEntry(entry({ byName: 'Bob' }), line, 'Ada')).toBe(false)
-    expect(ownEntry(entry({ by: 'conductor' }), line, 'Ada')).toBe(false)
-    // Where the page has no name of its own, the text rule alone.
-    expect(ownEntry(entry({ byName: 'Bob' }), line, '')).toBe(true)
-  })
-  it('a line too long to be told by its text is never its entry\'s, whoever signed it', () => {
-    const long = { text: 'y'.repeat(MAX_ENTRY_TEXT + 1), after: 4 }
-    expect(ownEntry(entry({ text: 'y'.repeat(MAX_ENTRY_TEXT) }), long, 'Ada')).toBe(false)
-    expect(ownEntry(entry({ text: 'y'.repeat(MAX_ENTRY_TEXT + 1) }), long, 'Ada')).toBe(false)
+  it('the row is drawn while no entry looks like its own; a long line\'s row gives way to its cut entry like any other', () => {
+    const p = dispatched('Add a /health route')
+    expect(shownLine(p, 's', [], 'Ada')?.text).toBe('Add a /health route')
+    expect(shownLine(p, 's', [entry({ byName: 'Bob' })], 'Ada')).toBeDefined()
+    expect(shownLine(p, 's', [entry()], 'Ada')).toBeUndefined()
+    // Drawing only: the record stays.
+    expect(p.get('s')?.state).toBe('dispatched')
+    const long = dispatched('y'.repeat(MAX_ENTRY_TEXT + 1))
+    expect(shownLine(long, 's', [entry({ text: 'y'.repeat(MAX_ENTRY_TEXT) })], 'Ada')).toBeUndefined()
+    // A line never dispatched is always drawn.
+    const held = new PendingLines()
+    held.put('s', 'Add a /health route', true)
+    expect(shownLine(held, 's', [entry({ seq: 1 })], 'Ada')).toBeDefined()
+    expect(shownLine(new PendingLines(), 's', [], 'Ada')).toBeUndefined()
   })
 })

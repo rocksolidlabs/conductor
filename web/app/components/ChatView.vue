@@ -12,7 +12,7 @@ import { avatarTone } from '~/utils/avatar'
 import { initials } from '~/utils/sessions'
 import { askAgainText, CODE_COLOURS, CodeColours, replyText, replyTurn } from '~/utils/chatCode'
 import { chatWidthClasses } from '~/utils/chatWidth'
-import { MESSAGE_FAILED, type PendingLines } from '~/utils/pendingLine'
+import { MESSAGE_FAILED, shownLine, type PendingLines } from '~/utils/pendingLine'
 import { UNCONFIRMED_LINE } from '~/utils/transcript'
 
 /**
@@ -88,10 +88,13 @@ const entries = computed(() => {
 })
 /** The session opens in Chat: its chat drawn starting (TerminalView's word, through the move to the chat that began from there). */
 const opening = computed(() => props.starting)
-/** The session's first line, as this window keeps it, drawn as the person's row until its entry or acknowledgement comes. */
-const firstLine = computed(() => (props.pending && !props.tile ? props.pending.get(props.pendingKey) : undefined))
 /** The name this page signs its lines with (its hello's), for the first line's row. */
 const you = useIdentity().name
+/**
+ * The session's first line, as this window keeps it, drawn as the person's row while its record lasts (until its connection's word)
+ * and no entry of the transcript looks like its own (shownLine: the entry then stands in for it).
+ */
+const firstLine = computed(() => (props.pending && !props.tile ? shownLine(props.pending, props.pendingKey, entries.value, you.value) : undefined))
 const blocks = computed(() => chatBlocks(entries.value))
 /** How wide the conversation's rows and its foot run, as the person chose in Settings: the same choice for every chat. */
 const chatWidth = useChatWidth()

@@ -305,6 +305,8 @@ describe('a session that opens in Chat: the chat drawn starting (boards 1 and 2)
   it("draws this window's first line as the person's row, signed with the name its lines are signed with, unconfirmed in the existing words", () => {
     expect(template(view)).toContain('<article v-if="firstLine" class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-pending :data-pending-state="firstLine.state">')
     expect(view).toContain('const you = useIdentity().name')
+    // Drawn while its record lasts and no entry looks like its own: the entry stands in for it (shownLine), signed as this page signs.
+    expect(view).toContain('const firstLine = computed(() => (props.pending && !props.tile ? shownLine(props.pending, props.pendingKey, entries.value, you.value) : undefined))')
     expect(template(view)).toContain(`<span v-if="firstLine.state === 'uncertain'" class="text-[11px] text-muted" data-chat-prompt-line>{{ UNCONFIRMED_LINE }}</span>`)
   })
   it('a line sent while it starts is the session\'s first, kept to go once the chat is ready; the box keeps the cursor only with no first line', () => {
