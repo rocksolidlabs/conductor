@@ -169,36 +169,38 @@ describe('pendingStep: what to do with a line never dispatched, now', () => {
   })
 })
 
-describe('sawEntry and shownLine: the row gives way to the entry the owner names, and to nothing else', () => {
-  it('a dispatched or uncertain line\'s row is drawn until the owner names its entry; the record stays until its own word', () => {
+describe('sawEntry, entryShown and shownLine: the row gives way to the entry the owner names, once it is drawn, and to nothing else', () => {
+  it('a dispatched line\'s row is drawn until the named entry is among the page\'s entries, then never again; the record stays until its word', () => {
     const p = new PendingLines()
     p.put('s', 'Add a route', true)
-    expect(shownLine(p, 's')?.state).toBe('pending')
+    expect(shownLine(p, 's', [])?.state).toBe('pending')
     // A line never dispatched has no entry to be named.
     p.sawEntry('s', 9)
-    expect(shownLine(p, 's')?.state).toBe('pending')
+    expect(shownLine(p, 's', [{ seq: 9 }])?.state).toBe('pending')
     p.dispatch('s', 4)
-    expect(shownLine(p, 's')?.state).toBe('dispatched')
     p.sawEntry('s', 9)
-    expect(shownLine(p, 's')).toBeUndefined()
     expect(p.get('s')).toMatchObject({ state: 'dispatched', entry: 9 })
-    // Uncertain later: still drawn no more; a second word changes nothing.
-    p.settle('s', 'uncertain')
+    // Named, not yet on the page: drawn; another entry hides nothing.
+    expect(shownLine(p, 's', [{ seq: 8 }])?.state).toBe('dispatched')
+    expect(shownLine(p, 's', [{ seq: 8 }, { seq: 9 }])).toBeUndefined()
+    // Once drawn and remembered, gone for good, whatever the page holds.
+    p.entryShown('s')
+    expect(shownLine(p, 's', [])).toBeUndefined()
+    // A second word changes nothing; uncertain later, still gone; a refusal still returns the text.
     p.sawEntry('s', 11)
-    expect(shownLine(p, 's')).toBeUndefined()
-    expect(p.get('s')).toMatchObject({ state: 'uncertain', entry: 9 })
-    // A refusal still returns the text.
+    p.settle('s', 'uncertain')
+    expect(p.get('s')).toMatchObject({ state: 'uncertain', entry: 9, entryDrawn: true })
     expect(p.settle('s', 'refused', 'Too many messages are waiting.')).toMatchObject({ text: 'Add a route' })
-    expect(shownLine(p, 's')).toBeUndefined()
     expect(p.get('s')).toBeUndefined()
   })
-  it('an uncertain line no entry was named for is drawn until its word', () => {
+  it('entryShown does nothing before a word names an entry; an unnamed line is drawn until its word', () => {
     const p = new PendingLines()
     p.put('s', 'Add a route', true)
     p.dispatch('s', 0)
+    p.entryShown('s')
     p.settle('s', 'uncertain')
-    expect(shownLine(p, 's')?.state).toBe('uncertain')
+    expect(shownLine(p, 's', [{ seq: 1 }, { seq: 2 }])?.state).toBe('uncertain')
     p.settle('s', 'sent')
-    expect(shownLine(p, 's')).toBeUndefined()
+    expect(shownLine(p, 's', [])).toBeUndefined()
   })
 })

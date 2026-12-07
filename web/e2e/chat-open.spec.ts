@@ -173,6 +173,24 @@ test('board 1: the task is drawn at once as the person\'s row, then is the chat\
     await expect(page.locator('[data-way-line]')).toHaveCount(0)
     expect(stubText(conv, 'txt')).not.toContain(task)
 
+    // From here on, at every change of the page and every frame it draws, the task is drawn exactly once: the person's row until the
+    // owner names its entry (submit_entry), then that entry; never two, never none.
+    await page.evaluate((text) => {
+      const w = window as unknown as { __taskCounts: number[] }
+      w.__taskCounts = []
+      const count = () => {
+        let n = 0
+        for (const el of Array.from(document.querySelectorAll('[data-chat-view] [data-chat-pending-text], [data-chat-view] [data-chat-prompt-text]'))) if (el.textContent === text) n++
+        w.__taskCounts.push(n)
+      }
+      count()
+      new MutationObserver(count).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
+      const frame = () => {
+        count()
+        requestAnimationFrame(frame)
+      }
+      requestAnimationFrame(frame)
+    }, task)
     // The chat ready: the task goes once, as the person's own line for the agent to expand, and the row gives way to the chat's entry.
     release()
     const fresh = await chatConv(s.id, conv)
@@ -180,6 +198,9 @@ test('board 1: the task is drawn at once as the person\'s row, then is the chat\
     await expect(turn.locator('[data-chat-prompt-name]')).toHaveText('Nate')
     await expect(chat.locator('[data-chat-pending]')).toHaveCount(0)
     await expect(chat.locator('[data-chat-starting]')).toHaveCount(0)
+    const counts = await page.evaluate(() => (window as unknown as { __taskCounts: number[] }).__taskCounts)
+    expect(counts.length).toBeGreaterThan(1)
+    expect([...new Set(counts)]).toEqual([1])
     expect(chatLines(fresh)).toEqual([`chat: ${task}`])
     expect(stubText(fresh, 'marks').split('\n').filter(Boolean)).toEqual(['unmarked'])
     // Never typed into the terminal.

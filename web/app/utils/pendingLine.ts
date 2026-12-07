@@ -28,8 +28,13 @@ export interface PendingLine {
   state: PendingState
   /** The transcript's highest entry as the line was dispatched: its own entry comes after. */
   after: number
-  /** The seq of the line's own entry, as the owner named it to this window's connection (`submit_entry`): its row is drawn no more. */
+  /**
+   * The seq of the line's own entry, as the owner named it to this window's connection (`submit_entry`): the row gives way once the
+   * page's transcript holds that entry.
+   */
   entry?: number
+  /** The named entry has been on the page: the row is drawn no more, whatever later becomes of the entry there or of the view. */
+  entryDrawn?: boolean
 }
 
 export class PendingLines {
@@ -121,12 +126,19 @@ export class PendingLines {
   }
 
   /**
-   * The owner named the entry the dispatched line made (`submit_entry`, on this window's connection): remembered on its record, so
-   * that its row is drawn no more (shownLine), whatever later becomes of the entry on the page. The record stays until its own word.
+   * The owner named the entry the dispatched line made (`submit_entry`, on this window's connection, before the entry's own frame):
+   * remembered on its record; nothing is hidden yet (shownLine hides the row once the page holds that entry). The record stays until
+   * its own word.
    */
   sawEntry(id: string, seq: number): void {
     const l = this.lines.get(id)
     if (l && l.state !== 'pending' && l.entry === undefined) this.lines.set(id, { ...l, entry: seq })
+  }
+
+  /** The named entry is on the page: remembered, so that its row stays gone after the entry leaves the page or the view comes back. */
+  entryShown(id: string): void {
+    const l = this.lines.get(id)
+    if (l && l.entry !== undefined && !l.entryDrawn) this.lines.set(id, { ...l, entryDrawn: true })
   }
 
   /** A line never dispatched leaves, to go back to the box: the opening ended without a chat, or this connection may not send it. */
@@ -235,11 +247,14 @@ export function pendingStep(line: Pick<PendingLine, 'state' | 'own'> | undefined
 }
 
 /**
- * The session's first line as its row is drawn: its record, until the owner has named the entry it made (`entry`, sawEntry), which
- * then stands in for it. Nothing else hides the row: no text and no name is compared, and where the owner names no entry (an owner
- * whose welcome lacks `submitEntry`) the row is drawn until the record's own word.
+ * The session's first line as its row is drawn: its record, until the entry the owner named for it (`entry`, sawEntry) is among the
+ * page's entries, `seqs`, so that the redraw that draws the entry stops drawing the row; and from then on never (`entryDrawn`).
+ * Nothing else hides the row: no text and no name is compared, and where the owner names no entry (an owner whose welcome lacks
+ * `submitEntry`) the row is drawn until the record's own word.
  */
-export function shownLine(lines: PendingLines, id: string): PendingLine | undefined {
+export function shownLine(lines: PendingLines, id: string, entries: readonly { seq: number }[]): PendingLine | undefined {
   const l = lines.get(id)
-  return l && l.entry === undefined ? l : undefined
+  if (!l || l.entryDrawn) return undefined
+  if (l.entry !== undefined && entries.some((e) => e.seq === l.entry)) return undefined
+  return l
 }

@@ -57,6 +57,18 @@ export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): voi
     return n
   }
 
+  // The entry the owner named for the line is on the page: remembered on the record, so that its row stays gone after the entry
+  // leaves the page's window or the view comes back (shownLine hides it in the redraw that draws the entry, before this runs).
+  watch(
+    [() => conn.transcriptVersion.value, () => d.lines.get(d.key())?.entry],
+    () => {
+      const id = d.key()
+      const seq = d.lines.get(id)?.entry
+      if (seq !== undefined && conn.transcript.list().some((e) => e.seq === seq)) d.lines.entryShown(id)
+    },
+    { immediate: true },
+  )
+
   // A connection that sees the session open in Chat marks it so, for the chat drawn starting through the move that follows.
   watch(
     () => conn.opens.value,
@@ -90,8 +102,9 @@ export function usePendingLine(conn: SessionConnection, d: PendingLineDeps): voi
         wait = undefined
         if (sends === mine) d.lines.settle(id, 'uncertain')
       }, ANSWER_TIMEOUT_MS)
-      // Where the owner's welcome says submitEntry, it names the entry the line made (submit_entry), to this connection alone:
-      // its row gives way to that entry, and to nothing else; the record stays until the line's own word.
+      // Where the owner's welcome says submitEntry, it names the entry the line made (submit_entry), to this connection alone and
+      // before the entry's own frame: its row gives way to that entry once it is drawn, and to nothing else; the record stays until
+      // the line's own word.
       const entry = (seq: number) => {
         if (sends === mine) d.lines.sawEntry(id, seq)
       }

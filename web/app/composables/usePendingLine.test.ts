@@ -76,8 +76,10 @@ function rig(o: { own?: boolean; mayWrite?: boolean; text?: string; submitEntry?
     entries.value = [...entries.value, { seq, mark: seq, rev: 1, at: '', kind: 'prompt', turn: 1, by, byName, text, state: 'sent' }]
     conn.transcriptVersion.value++
   }
-  /** The line's row as the chat draws it (shownLine). */
-  const shown = () => shownLine(lines, 's')
+  /** The line's row as the chat draws it (shownLine), beside the page's entries. */
+  const shown = () => shownLine(lines, 's', entries.value)
+  /** How many times the chat draws text: its own row, and every prompt entry holding it. */
+  const drawn = (text: string) => (shown()?.text === text ? 1 : 0) + entries.value.filter((e) => e.kind === 'prompt' && e.text === text).length
   /** The owner's submit_entry for the first submit sent, naming the entry seq. */
   function namesEntry(seq: number) {
     wire.receive(encodeControl({ t: 'submit_entry', reqId: wire.controls()[0]!.reqId as string, seq }))
@@ -86,7 +88,7 @@ function rig(o: { own?: boolean; mayWrite?: boolean; text?: string; submitEntry?
   function acked() {
     wire.receive(encodeControl({ t: 'submit_ok', requestId: wire.controls()[0]!.reqId as string }))
   }
-  return { wire, conn, lines, drafts, own, scope, chatReady, entry, ended, shown, namesEntry, acked, entries }
+  return { wire, conn, lines, drafts, own, scope, chatReady, entry, ended, shown, drawn, namesEntry, acked, entries }
 }
 
 describe('usePendingLine', () => {
@@ -136,26 +138,71 @@ describe('usePendingLine', () => {
     r.scope.stop()
   })
 
-  it('the row gives way at submit_entry and at nothing else; the record stays until the acknowledgement', async () => {
+  it('word, then entry: the row gives way in the step that draws the entry, one row at every step; the record stays until its word', async () => {
     const r = rig()
+    const task = 'Add a /health route'
     await r.chatReady()
     expect(r.wire.controls()[0]).toMatchObject({ t: 'submit', expand: true, wantEntry: true })
+    expect(r.drawn(task)).toBe(1)
     // An entry with the same text and the same signer, and no word: the row stays.
+    r.entry(4, task)
+    await nextTick()
+    expect(r.shown()?.state).toBe('dispatched')
+    r.entries.value = []
+    // The owner's word comes first: nothing is hidden yet.
+    r.namesEntry(5)
+    await nextTick()
+    expect(r.lines.get('s')?.entry).toBe(5)
+    expect(r.drawn(task)).toBe(1)
+    expect(r.shown()?.state).toBe('dispatched')
+    // The entry: drawn, and the row gone, in the same step.
+    r.entry(5, task)
+    expect(r.drawn(task)).toBe(1)
+    expect(r.shown()).toBeUndefined()
+    await nextTick()
+    expect(r.lines.get('s')).toMatchObject({ state: 'dispatched', entry: 5, entryDrawn: true })
+    r.acked()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.lines.get('s')).toBeUndefined()
+    expect(r.drawn(task)).toBe(1)
+    expect(r.wire.controls()).toHaveLength(1)
+    r.scope.stop()
+  })
+
+  it('entry, then word: the row goes at the word', async () => {
+    const r = rig()
+    await r.chatReady()
     r.entry(5, 'Add a /health route')
     await nextTick()
     expect(r.shown()?.state).toBe('dispatched')
     r.namesEntry(5)
     await nextTick()
     expect(r.shown()).toBeUndefined()
-    expect(r.lines.get('s')).toMatchObject({ state: 'dispatched', entry: 5 })
-    r.acked()
+    expect(r.drawn('Add a /health route')).toBe(1)
+    r.scope.stop()
+  })
+
+  it('the word, then the connection ends before the entry: the entry in the new connection\'s reading takes the row\'s place', async () => {
+    const r = rig()
+    await r.chatReady()
+    r.namesEntry(5)
+    await nextTick()
+    r.wire.close()
     await vi.advanceTimersByTimeAsync(0)
-    expect(r.lines.get('s')).toBeUndefined()
+    expect(r.shown()).toMatchObject({ state: 'uncertain', entry: 5 })
+    r.conn.welcome.value = undefined
+    await nextTick()
+    r.conn.welcome.value = { t: 'welcome' } as Welcome
+    await nextTick()
+    // The new connection's reading holds the entry (a page read back, not the live entry frame).
+    r.entry(5, 'Add a /health route')
+    expect(r.shown()).toBeUndefined()
+    expect(r.drawn('Add a /health route')).toBe(1)
     expect(r.wire.controls()).toHaveLength(1)
     r.scope.stop()
   })
 
-  it('no word in time: drawn unconfirmed, never sent again; an entry alone changes nothing; a late submit_entry stops the row', async () => {
+  it('no word in time: drawn unconfirmed, never sent again; an entry alone changes nothing; a late submit_entry for it stops the row', async () => {
     const r = rig()
     await r.chatReady()
     await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS + 1)
@@ -189,6 +236,7 @@ describe('usePendingLine', () => {
     const r = rig()
     await r.chatReady()
     r.namesEntry(5)
+    r.entry(5, 'Add a /health route')
     await nextTick()
     expect(r.shown()).toBeUndefined()
     r.wire.receive(encodeControl({ t: 'error', code: 'moving', message: 'The session is moving; try again in a moment.', requestId: r.wire.controls()[0]!.reqId as string }))
@@ -202,8 +250,8 @@ describe('usePendingLine', () => {
   it('once named, the row stays gone after the entry has left the page and after a remount; nothing is sent again', async () => {
     const r = rig()
     await r.chatReady()
-    r.entry(5, 'Add a /health route')
     r.namesEntry(5)
+    r.entry(5, 'Add a /health route')
     await nextTick()
     expect(r.shown()).toBeUndefined()
     // The entry leaves the page's window.
