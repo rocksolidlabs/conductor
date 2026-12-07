@@ -7,6 +7,7 @@ import { BOX_LINES, OwnLines, RowDrafts } from '~/utils/rowDrafts'
 import { afterPick, expandsLine, freeHeld, listsOpen, markInput } from '~/utils/boxLine'
 import { boxKey, commandAt, commandRows, fileRows, mentionAt, offeredCommands, outsideMention, pickCommand, pickMention, type CommandWord, type Mention, type MenuRow } from '~/utils/chatBoxMenu'
 import type { AgentCommand } from '~/utils/protocol'
+import { onWidthChange } from '~/utils/widthChange'
 
 /**
  * Where a message is written (design 2a, 2c, 2e): Enter sends, Shift+Enter is
@@ -175,7 +176,19 @@ watch(
 const scopeMenu = computed(() => [(props.scopeItems ?? []).map((s) => ({ label: s.label, member: s.to, detail: s.detail, disabled: s.disabled, onSelect: () => (scope.value = s.to) }))])
 
 const form = useTemplateRef<HTMLFormElement>('form')
-const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
+const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement; autoResize?: () => void }>('input')
+/**
+ * The agent's field takes its height again for the text it holds whenever its width changes (onWidthChange): on a phone its buttons
+ * go under it while Stop turn shows and beside it otherwise, so a line that fit one row can need two with nothing typed; a window
+ * resized or a side panel opened does the same. Only the rows change: the focus and the selection stay where they are.
+ */
+watch(
+  () => (props.agent ? input.value?.textareaRef : undefined),
+  (el, _was, onCleanup) => {
+    if (el) onCleanup(onWidthChange(el, () => input.value?.autoResize?.()))
+  },
+  { flush: 'post' },
+)
 function focus() {
   input.value?.textareaRef?.focus()
 }
@@ -397,6 +410,8 @@ defineExpose({ focus })
 const offersCommands = computed(() => !!props.agent?.expand && !!props.commands)
 const isPhone = useIsPhone()
 const keysShown = computed(() => !!props.agent && !props.agent.noMessage && (!!props.files || offersCommands.value || !isPhone.value))
+/** Stop turn is drawn beside Send: while a turn runs and this viewer may stop it. Only then does a phone's box put its buttons under the field. */
+const stopShown = computed(() => !!props.agent?.running && !!props.agent?.canStop)
 
 /** A choice made, the person goes on typing: the menu would hand focus back to its button. */
 function keepTyping(e: Event) {
@@ -406,12 +421,13 @@ function keepTyping(e: Event) {
 </script>
 
 <template>
-  <!-- The agent's box: one framed box, the field with Stop turn while a turn runs and Send at its right foot, ringed in the app's focus
-       colour while it holds the keyboard; below sm the field has the frame's width and the buttons wrap to a line under it. Under the
-       frame the line of keys, then only what the person must know now. -->
+  <!-- The agent's box: one framed box, the field (one row until the text needs a second) with Stop turn while a turn runs and Send at
+       its right foot, ringed in the app's focus colour while it holds the keyboard; below sm, while Stop turn is shown, the field has the
+       frame's width and the buttons wrap to a line under it, and otherwise Send stays beside it. Under the frame the line of keys, then
+       only what the person must know now. -->
   <form v-if="agent" ref="form" class="relative flex flex-col gap-2 px-5 pt-3 pb-4 max-sm:px-3" data-chat-composer @submit.prevent="(e: Event) => e.isTrusted && send('')">
     <ChatBoxMenu v-if="menuOpen" :id="menuId" :kind="menuKind" :rows="menuRows" :active="active" :foot="menuFoot" @pick="(i, trusted) => pick(i, trusted)" @hover="(i) => (active = i)" />
-    <div class="flex items-end gap-2 rounded-lg bg-elevated py-2 pr-2 pl-3 ring ring-inset ring-accented focus-within:ring-2 focus-within:ring-primary max-sm:flex-wrap max-sm:justify-end" data-chat-box-frame>
+    <div class="flex items-end gap-2 rounded-lg bg-elevated py-2 pr-2 pl-3 ring ring-inset ring-accented focus-within:ring-2 focus-within:ring-primary" :class="stopShown && 'max-sm:flex-wrap max-sm:justify-end'" data-chat-box-frame>
       <!-- A connection whose lines cannot reach this chat is told so before it types: no field and no Send. -->
       <p v-if="agent.noMessage" class="min-w-0 flex-1 self-center text-sm text-muted" data-chat-no-message>{{ OPERATOR_ONLY_LINE }}</p>
       <UTextarea
@@ -419,14 +435,15 @@ function keepTyping(e: Event) {
         ref="input"
         v-model="draft"
         :placeholder="boxPlaceholder"
-        :rows="2"
+        :rows="1"
         autoresize
         :maxrows="6"
         :disabled="disabled"
         :aria-label="boxPlaceholder"
         :enterkeyhint="phone ? 'send' : undefined"
         variant="none"
-        class="min-w-0 flex-1 max-sm:basis-full"
+        class="min-w-0 flex-1"
+        :class="stopShown && 'max-sm:basis-full'"
         :ui="{ base: 'px-0 py-0.5 text-sm' }"
         :aria-controls="menuOpen && menuRows.length ? menuId : undefined"
         :aria-activedescendant="activeId"
@@ -441,7 +458,7 @@ function keepTyping(e: Event) {
         @click="noteCaret"
         @select="noteCaret"
       />
-      <UTooltip v-if="agent.running && agent.canStop" :text="`Stops what ${who} is doing now. The conversation stays.`">
+      <UTooltip v-if="stopShown" :text="`Stops what ${who} is doing now. The conversation stays.`">
         <UButton label="Stop turn" icon="i-lucide-square" color="neutral" variant="outline" class="flex-none" data-chat-stop @click="emit('stop')" />
       </UTooltip>
       <UButton v-if="!agent.noMessage" type="submit" :label="answering ? 'Answer' : 'Send'" icon="i-lucide-send" class="flex-none" :disabled="disabled || empty || tooLong || (!answering && !!agent.holdsOne)" :data-chat-answering="answering || undefined" data-chat-send />

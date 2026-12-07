@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { copyrightLine, CREDIT, LICENSE, LICENSE_URL, NOTICES_PATH, SOURCE_URL, SPONSOR_HOST, SPONSOR_URL, versionOn } from '~/utils/about'
 import { syncKeptLines, syncLine } from '~/utils/syncStatus'
+import { CHAT_WIDTHS } from '~/utils/chatWidth'
+import { SETTINGS_FIELD_UI } from '~/utils/settingsSections'
 
 /**
  * Settings → The app (the Sponsor Kit's 1c): what runs, where its source is, the copyright, and the sponsor credit as the
@@ -14,6 +16,8 @@ const capabilities = useCapabilities()
 /** The sync store's state (GET /api/sync), read only while one is registered (docs/plans/sync-seams.md, OS-4). */
 const sync = useSyncStatus()
 const syncKept = computed(() => syncKeptLines(sync.report.value))
+/** How wide a chat's conversation runs (Settings, The app): kept in this browser. */
+const chatWidth = useChatWidth()
 
 const rows = computed(() => {
   const v = props.versions
@@ -36,6 +40,11 @@ const rows = computed(() => {
   <UCard :ui="{ header: 'px-4 py-3 sm:px-5', body: 'p-4 sm:p-5' }" data-about-card>
     <template #header><SettingsCardTitle title="The app" :description="$slots.server ? 'Versions, the tray and Conductor\'s server.' : 'Versions, license and the window.'" /></template>
     <div class="flex flex-col gap-4">
+      <!-- How wide a chat's conversation runs: this browser's own choice, applied at once and kept as the theme is, never saved by the
+           page's Save. -->
+      <UFormField label="Chat width" :ui="SETTINGS_FIELD_UI" data-chat-width-setting>
+        <USelect v-model="chatWidth" :items="CHAT_WIDTHS" class="w-full" aria-label="Chat width" data-chat-width-select />
+      </UFormField>
       <slot />
       <!-- The desktop app's: Conductor's server, its state and its three buttons (UX3 R57). -->
       <slot name="server" />

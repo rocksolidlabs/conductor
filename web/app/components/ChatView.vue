@@ -11,6 +11,7 @@ import { fromFolder } from '~/utils/chatBoxMenu'
 import { avatarTone } from '~/utils/avatar'
 import { initials } from '~/utils/sessions'
 import { askAgainText, CODE_COLOURS, CodeColours, replyText, replyTurn } from '~/utils/chatCode'
+import { chatWidthClasses } from '~/utils/chatWidth'
 import { MESSAGE_FAILED, type PendingLines } from '~/utils/pendingLine'
 import { UNCONFIRMED_LINE } from '~/utils/transcript'
 
@@ -92,6 +93,11 @@ const firstLine = computed(() => (props.pending && !props.tile ? props.pending.g
 /** The name this page signs its lines with (its hello's), for the first line's row. */
 const you = useIdentity().name
 const blocks = computed(() => chatBlocks(entries.value))
+/** How wide the conversation's rows and its foot run, as the person chose in Settings: the same choice for every chat. */
+const chatWidth = useChatWidth()
+const widthClasses = computed(() => chatWidthClasses(chatWidth.value))
+/** The conversation's last block: its reply row gives up the space under it, so the conversation ends 12 px under it. */
+const lastKey = computed(() => blocks.value.at(-1)?.key)
 const running = computed(() => blocks.value.some((b) => b.kind === 'turn' && b.running))
 const controls = computed(() => !props.tile && !props.readOnly && conn.role.value === 'control')
 /** The chat's own welcome says both; after a move on this connection the page's word stands in for it. */
@@ -336,8 +342,10 @@ watch(
     :data-turn-running="running || undefined"
     :inert="tile || undefined"
   >
-    <div ref="scroller" class="min-h-0 flex-1 overflow-x-hidden" @scroll.passive="measureAway" :class="tile ? 'overflow-y-hidden px-2.5 py-2 text-xs' : 'overflow-y-auto px-5 pt-3 pb-6 max-sm:px-3'" data-chat-scroll>
-      <div class="flex flex-col" :class="tile && 'gap-2'">
+    <!-- The conversation ends 12 px under its last row: the scroller's foot, the last reply giving up its own (lastKey). -->
+    <div ref="scroller" class="min-h-0 flex-1 overflow-x-hidden" @scroll.passive="measureAway" :class="tile ? 'overflow-y-hidden px-2.5 py-2 text-xs' : 'overflow-y-auto px-5 pt-3 pb-3 max-sm:px-3'" data-chat-scroll>
+      <!-- The rows run as wide as the person chose in Settings (utils/chatWidth.ts); a tile's are never bounded. -->
+      <div class="flex flex-col" :class="tile ? 'gap-2' : widthClasses.rows" data-chat-rows>
         <template v-for="b in blocks" :key="b.key">
           <p v-if="b.kind === 'notice' && tile" class="text-center text-xs text-muted" data-chat-notice :data-notice-code="b.entry.code">{{ b.entry.words }}</p>
           <!-- A notice, every code alike: one quiet line at the left, its words as the session made them. -->
@@ -407,7 +415,7 @@ watch(
                 <span v-if="promptLine(p)" class="text-[11px] text-muted" data-chat-prompt-line>{{ promptLine(p) }}</span>
               </div>
             </article>
-            <article v-if="stepsLine(b) || b.items.length || b.outcome === 'interrupted' || actionTurn?.key === b.key" class="relative flex gap-3 px-2.5 py-3" data-chat-reply>
+            <article v-if="stepsLine(b) || b.items.length || b.outcome === 'interrupted' || actionTurn?.key === b.key" class="relative flex gap-3 px-2.5 pt-3" :class="b.key === lastKey ? 'pb-0' : 'pb-3'" data-chat-reply>
               <SessionAvatar :agent-id="agentId || ''" class="max-sm:absolute max-sm:top-3 max-sm:left-2.5" aria-hidden="true" data-chat-reply-picture />
               <div class="flex min-w-0 flex-1 flex-col gap-3" data-chat-reply-body>
                 <span class="-mb-2 text-xs font-semibold text-muted max-sm:flex max-sm:min-h-6 max-sm:items-center max-sm:pl-8" data-chat-reply-name>{{ agentName || 'The agent' }}</span>
@@ -461,25 +469,28 @@ watch(
     <!-- The chat's foot, in the conversation's column: the card for the agent's question (the page's `ask`) just above the box, so
          that what it asks and where to answer sit together. The card draws nothing while nothing is asked. -->
     <div v-if="$slots.ask || controls" class="w-full border-t border-default" data-chat-foot>
-      <div v-if="askAway && openAsk" class="px-5 pt-2.5 max-sm:px-3" data-chat-permission-away>
-        <div class="flex items-center gap-3 rounded-lg border border-warning bg-warning/10 px-3.5 py-2">
-          <span class="size-2 flex-none rounded-full bg-warning" aria-hidden="true" />
-          <p class="min-w-0 flex-1 break-words text-sm text-default"><span class="font-semibold">{{ agentName || 'The agent' }} asks:</span> {{ plainWords(openAsk.plain) }}</p>
-          <UButton label="Show it" size="sm" color="neutral" variant="outline" class="flex-none" data-chat-permission-show @click="showQuestion" />
+      <!-- The foot runs as wide as the rows: the same width, its parts' own sides added. -->
+      <div :class="widthClasses.foot" data-chat-foot-width>
+        <div v-if="askAway && openAsk" class="px-5 pt-2.5 max-sm:px-3" data-chat-permission-away>
+          <div class="flex items-center gap-3 rounded-lg border border-warning bg-warning/10 px-3.5 py-2">
+            <span class="size-2 flex-none rounded-full bg-warning" aria-hidden="true" />
+            <p class="min-w-0 flex-1 break-words text-sm text-default"><span class="font-semibold">{{ agentName || 'The agent' }} asks:</span> {{ plainWords(openAsk.plain) }}</p>
+            <UButton label="Show it" size="sm" color="neutral" variant="outline" class="flex-none" data-chat-permission-show @click="showQuestion" />
+          </div>
         </div>
+        <div v-if="$slots.ask" class="px-5 max-sm:px-3 [&_[data-quick-reply]]:mt-2.5" data-chat-ask><slot name="ask" /></div>
+        <ChatComposer
+          v-if="controls"
+          ref="composer"
+          :files="canExpand && conn.fileView.value ? files : undefined"
+          :commands="canExpand && conn.commands.value ? conn.commands.value : null"
+          :agent="{ verbatim, running, canStop: controls && (chatWelcome ? !!conn.welcome.value?.interrupt : true), said: said || pending?.said(pendingKey) || '', name: agentName, draftKey, asked, expand: canExpand, folder: conn.welcome.value?.cwd, noMessage: conn.noMessage.value, holdsOne: !!pending?.holds(pendingKey) }"
+          data-chat-box
+          @send="(text, _to, how) => send(text, how)"
+          @stop="stop"
+          @answer="(text, question, taken) => emit('reply', text, question, taken)"
+        />
       </div>
-      <div v-if="$slots.ask" class="px-5 max-sm:px-3 [&_[data-quick-reply]]:mt-2.5" data-chat-ask><slot name="ask" /></div>
-      <ChatComposer
-        v-if="controls"
-        ref="composer"
-        :files="canExpand && conn.fileView.value ? files : undefined"
-        :commands="canExpand && conn.commands.value ? conn.commands.value : null"
-        :agent="{ verbatim, running, canStop: controls && (chatWelcome ? !!conn.welcome.value?.interrupt : true), said: said || pending?.said(pendingKey) || '', name: agentName, draftKey, asked, expand: canExpand, folder: conn.welcome.value?.cwd, noMessage: conn.noMessage.value, holdsOne: !!pending?.holds(pendingKey) }"
-        data-chat-box
-        @send="(text, _to, how) => send(text, how)"
-        @stop="stop"
-        @answer="(text, question, taken) => emit('reply', text, question, taken)"
-      />
     </div>
   </div>
 </template>

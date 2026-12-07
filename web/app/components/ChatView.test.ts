@@ -206,19 +206,29 @@ describe('the chat', () => {
     // (Three more for the first line's row and the agent's row while it starts, drawn alike.)
     expect(t.match(/max-sm:absolute max-sm:top-3 max-sm:left-2\.5/g) ?? []).toHaveLength(6)
     expect(t).toContain('class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-prompt')
-    expect(t).toContain('class="relative flex gap-3 px-2.5 py-3" data-chat-reply>')
+    expect(t).toContain('class="relative flex gap-3 px-2.5 pt-3" :class="b.key === lastKey ? \'pb-0\' : \'pb-3\'" data-chat-reply>')
     expect(t).toContain('data-chat-prompt-by>')
     expect(t).toMatch(/max-sm:min-h-6 max-sm:pl-8" data-chat-prompt-by>/)
     expect(t).toMatch(/max-sm:min-h-6 max-sm:items-center max-sm:pl-8" data-chat-reply-name>/)
     // The column's sides are 12 px below sm, the conversation's and the foot's alike.
-    expect(t).toContain("'overflow-y-auto px-5 pt-3 pb-6 max-sm:px-3'")
+    expect(t).toContain("'overflow-y-auto px-5 pt-3 pb-3 max-sm:px-3'")
     expect(t).toContain('class="px-5 pt-2.5 max-sm:px-3" data-chat-permission-away')
     expect(t).toContain('class="px-5 max-sm:px-3 [&_[data-quick-reply]]:mt-2.5" data-chat-ask')
     // A message no name signs keeps the picture's line all the same.
     expect(t).toContain('<span v-else class="min-h-6 sm:hidden" aria-hidden="true" />')
   })
 
-  it('givesAFingerTheAppsMeasure: Copy reply, Ask again and Open the terminal at least 44 px high under a coarse pointer; so is a block\'s Copy', () => {
+  it('endsTwelvePixelsUnderTheLastReply: the scroller\'s foot is 12 px and the last block\'s reply row gives up its own; every other reply keeps 12 px under it', () => {
+    const t = template(view)
+    // The scroller's own foot: 12 px (it was 24, and the last reply's 12 px under it made 36).
+    expect(t).toContain("'overflow-y-auto px-5 pt-3 pb-3 max-sm:px-3'")
+    expect(t).not.toContain('pb-6')
+    // The reply row: 12 px over it always, 12 px under it unless it is the conversation's last.
+    expect(t).toMatch(/<article v-if="stepsLine\(b\)[^>]*class="relative flex gap-3 px-2\.5 pt-3" :class="b\.key === lastKey \? 'pb-0' : 'pb-3'" data-chat-reply>/)
+    expect(view).toContain('const lastKey = computed(() => blocks.value.at(-1)?.key)')
+  })
+
+  it('givesAFingerTheAppsMeasure:Copy reply, Ask again and Open the terminal at least 44 px high under a coarse pointer; so is a block\'s Copy', () => {
     const t = template(view)
     for (const mark of ['data-chat-copy-reply', 'data-chat-ask-again', 'data-chat-open-terminal']) expect(t).toMatch(new RegExp(`pointer-coarse:min-h-11"[^>]*${mark}`))
     expect(words).toMatch(/@media \(pointer: coarse\) \{\s*\.chat-words\.rows :deep\(\.chat-code-copy\) \{\s*min-height: 44px;/)
