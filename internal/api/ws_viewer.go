@@ -142,6 +142,9 @@ func (s *Server) serveLocalViewer(ctx context.Context, c *websocket.Conn, raw ne
 		Owner:      owner,
 		Decisions:  decides,
 		Hold:       hold,
+		// Its key messages (proto.Key) are read in the read loop, in their
+		// turn among its keys.
+		NamedKeys: true,
 		// A chat's resume point: the entries changed after it follow the ready.
 		TranscriptAfter: hello.TranscriptAfter,
 		// The window's ask for the terminal's state, as its hello said it.
@@ -565,6 +568,18 @@ func (s *Server) handleLocalControl(sub *session.Subscription, local *session.Lo
 		err = local.AnswerPermission(ctx, sub, m)
 		cancel()
 		local.Send(sub, session.PermissionAnswerWord(m.ReqID, err))
+	case proto.CtlKey:
+		// A key the page named (a standalone Escape), written as INPUT is,
+		// in the read loop: in its turn among this connection's keys. One
+		// past its bounds is refused, nothing written, the connection kept.
+		m, err := proto.DecodeKey(payload)
+		if err != nil {
+			local.Send(sub, proto.NewError(proto.ErrCodeBadFrame, "bad key message"))
+			return true
+		}
+		if err := local.InputKey(sub, m.Key); err != nil {
+			s.sendKeysError(sub, local, err)
+		}
 	case proto.CtlHello:
 		// duplicate hello is harmless
 	default:

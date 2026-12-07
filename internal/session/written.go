@@ -33,6 +33,25 @@ func (s *Local) account(data []byte, o writeWait) {
 	if c := s.reportCarry.Load(); c != nil {
 		carry = *c
 	}
+	if o.named {
+		// A key the page named (InputKey): a whole key by declaration,
+		// never a report's prefix. Exempt with nothing unresolved before
+		// it, and then it answers the question it was taken for; else a
+		// write, and whatever was unresolved before it goes with it.
+		if len(carry) == 0 && o.exempt != nil && o.exempt() {
+			s.exempted.Add(1)
+			if o.answer != nil {
+				o.answer()
+			}
+			return
+		}
+		s.written.Store(true)
+		if carry != nil {
+			s.reportCarry.Store(nil)
+			s.carryGen.Add(1)
+		}
+		return
+	}
 	if !o.line && len(carry) == 0 && o.exempt != nil && o.exempt() {
 		// The one exemption: nothing unresolved before it, so nothing it
 		// could hide.
@@ -161,25 +180,29 @@ func oneDialogKey(data []byte) bool {
 // check and its claim passed by its guard; barrier the barrier after an
 // answer (startupKeyAnswered), read with shown; routed that a person's keys
 // to a session that opens in Chat are judged by obs, the observation of a
-// startup question's form (observeForm), alone. A person's keys are exempt,
+// startup question's form (observeForm), alone; named that the keys are a
+// standalone Escape the page named (InputKey). A person's keys are exempt,
 // routed, only while there is an observation, as exactly one dialog key or
-// one key of its own the form offers (Space); otherwise only as exactly one
+// one key of its own the form offers (Space, a named Escape); a named
+// Escape never otherwise; otherwise only as exactly one
 // dialog key while such a question is drawn and no key has answered one
 // since a startup question was last asked anew; a reply only as exactly one
 // of the shown startup question's own choices while that question is the
 // one drawn. Anything uncertain is a write.
-func exemptWrite(shown Attention, shownDrawn, drawn, barrier, routed bool, obs *formSeen, question string, own bool, data []byte) bool {
+func exemptWrite(shown Attention, shownDrawn, drawn, barrier, routed bool, obs *formSeen, named bool, question string, own bool, data []byte) bool {
 	if question == "" {
 		if routed {
-			if obs == nil {
+			switch {
+			case obs == nil:
 				return false
-			}
-			if len(data) == 1 && data[0] == ' ' {
+			case named:
+				return obs.form.Escape
+			case len(data) == 1 && data[0] == ' ':
 				return obs.form.Space
 			}
 			return oneDialogKey(data)
 		}
-		return !barrier && drawn && oneDialogKey(data)
+		return !named && !barrier && drawn && oneDialogKey(data)
 	}
 	return own && shownDrawn && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && isChoice(shown, data)
 }

@@ -3613,6 +3613,10 @@ type AttachOptions struct {
 	// PR-5): its welcome says decisions, so it sends the lane's reads and
 	// decides, which its caller serves.
 	Decisions bool
+	// NamedKeys says the client's caller reads its key messages (proto.Key)
+	// and hands them to InputKey in their turn among its keys: its welcome
+	// says EscapeKey on a session that opens in Chat.
+	NamedKeys bool
 	// Hold, when set, is the client's credential held while one of its
 	// writes is under way (writeWait.hold): a decision link's, whose answer
 	// is begun only while the link stands, checked with the write and held
@@ -3874,6 +3878,9 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 	// An opening in Chat (opening.go): another window or a reload shows
 	// what the window that launched it shows.
 	welcome.Opens, welcome.OpensShown = s.openingLocked()
+	// A standalone Escape the page names (proto.Key), only on a session
+	// that opens in Chat, to a client whose caller reads it.
+	welcome.EscapeKey = s.opts.Opens && o.NamedKeys && chat == nil
 	if o.State != nil {
 		// What follows the welcome, said only to a client that asked.
 		switch {
@@ -4123,6 +4130,36 @@ func (s *Local) AnswerInputReq(ctx context.Context, sub *Subscription, question,
 	return s.input(ctx, who, question, data, writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait}, finished)
 }
 
+// ErrNotAKey refuses a key a person named that is not one the session
+// takes as a whole key (InputKey): only proto.KeyEscape.
+var ErrNotAKey = errors.New("session: not a key the session takes by its name")
+
+// InputKey writes the key a person pressed and the page named as a whole
+// key (proto.Key: a standalone Escape), as Input writes its bytes (0x1b),
+// in its turn among the session's writes: the same bytes, the same order.
+// On a session that opens in Chat its written fact's account takes it as
+// that whole key, never as the start of a longer sequence (writeWait.named):
+// exempt only as a key of its own that the form of the startup question
+// asked now offers (observeForm), answering it, and otherwise a write. On
+// any other session it is Input of its bytes.
+func (s *Local) InputKey(sub *Subscription, key string) error {
+	return s.inputKey(context.Background(), sub, key, writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait})
+}
+
+// InputKeyContext is InputKey waiting until ctx ends, as InputContext is
+// Input: a host hands a viewer's keys on from its frame loop.
+func (s *Local) InputKeyContext(ctx context.Context, sub *Subscription, key string) error {
+	return s.inputKey(ctx, sub, key, writeWait{stall: s.opts.InputWait})
+}
+
+func (s *Local) inputKey(ctx context.Context, sub *Subscription, key string, o writeWait) error {
+	if key != proto.KeyEscape {
+		return ErrNotAKey
+	}
+	o.named = s.opts.Opens
+	return s.input(ctx, viewer(sub), "", []byte{0x1b}, o, nil)
+}
+
 // InputContext is Input waiting until ctx ends in place of
 // Options.InputWait (ctx's error then), and refused at once, as Input is,
 // while the program is known not to read: a host hands a viewer's
@@ -4280,6 +4317,11 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 	// opens in Chat (the only one an observation is made for): an exemption
 	// that rests on an observation holds only if it still does then.
 	o.exempt = func() bool { return exempt && (obs == nil || s.formStillLocked(obs, answered)) }
+	// A named Escape the exemption took answers the question it was taken
+	// for (rejects it): consumed in the account, under the session's lock.
+	if o.named {
+		o.answer = func() { s.escapeAnsweredLocked(obs, who.id(), who.displayName()) }
+	}
 	// Keys are withdrawn as the connection ends, and, as a submission is,
 	// once its credential no longer stands (a link's: revoked or expired,
 	// or on a host its server not heard from lately), asked as they are
@@ -4547,7 +4589,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		if s.opts.Opens && watching && question == "" && !quiet && !isTerminalReport(data) {
 			routed, obs = s.observeForm(shown, taken, barrier, seen, tailQ)
 		}
-		exempt = exemptWrite(shown, drawnNow, startupDrawn, barrier, routed, obs, question, ownAnswer, data)
+		exempt = exemptWrite(shown, drawnNow, startupDrawn, barrier, routed, obs, o.named, question, ownAnswer, data)
 		if startupOnScreen && !startupAnswer && !ownAnswer {
 			s.mu.Lock()
 			att := s.info.Attention
@@ -6393,6 +6435,39 @@ func (s *Local) holdStartupAnswered(words, by, name string) {
 			held.drawnCols, held.drawnRows = max(held.drawnCols, prev.drawnCols), max(held.drawnRows, prev.drawnRows)
 		}
 		s.heldAnswer = held
+	}
+}
+
+// escapeAnsweredLocked notes the startup question the observation f was
+// made of answered by a person's named Escape (InputKey) the exemption
+// took: the barrier after an answer set, the instance consumed and held
+// answered by who typed it until the screen shows it gone (escGone), and
+// noted as the startup question last answered (startupAnswered and the
+// rest), its screen put behind (the watcher's tail reset), as a sure
+// answer's is. The caller holds s.mu, at the write's commit; the watchers'
+// own locks are taken under it, as a sure answer takes them.
+func (s *Local) escapeAnsweredLocked(f *formSeen, by, name string) {
+	if f == nil {
+		return
+	}
+	s.startupKeyAnswered = true
+	att := s.info.Attention
+	s.consumeLocked(f.id)
+	held := heldStartup{id: f.id, by: by, name: name}
+	if s.asked != nil {
+		held.fed = s.asked.Fed()
+		held.cols, held.rows = s.asked.Size()
+		_, held.drawnCols, held.drawnRows = s.asked.DrawnAt()
+		s.startupAnsweredFed = held.fed
+	}
+	s.heldAnswer = held
+	s.startupAnswered = true
+	if s.trust != nil {
+		s.startupAnsweredAt = s.trust.Fed()
+		s.trust.Reset()
+	}
+	if att.ID == f.id {
+		s.startupAnsweredWords = att.words()
 	}
 }
 

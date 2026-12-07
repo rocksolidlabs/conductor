@@ -783,3 +783,19 @@ describe('submit_entry', () => {
       expect(chat.decodeSubmitEntry(bad), JSON.stringify(bad)).toBeNull()
   })
 })
+
+// key (internal/proto Key, DecodeKey; docs/protocol.md, Control messages): the page's message names a standalone Escape, as the owner
+// reads it, within the owner's bound.
+describe('the key message', () => {
+  it('is the owner’s shape, its one key and its bound', () => {
+    const control = readFileSync(fileURLToPath(new URL('../../../internal/proto/control.go', import.meta.url)), 'utf8')
+    expect(/\bMaxKeyMessage = 64\b/.test(control)).toBe(true)
+    expect(/\bKeyEscape = "escape"/.test(control)).toBe(true)
+    expect(chat.MAX_KEY_MESSAGE).toBe(64)
+    const frame = chat.encodeKey(chat.KEY_ESCAPE)
+    expect(frame[0]).toBe(FrameType.Control)
+    const payload = frame.subarray(1)
+    expect(new TextDecoder().decode(payload)).toBe('{"t":"key","key":"escape"}')
+    expect(payload.length).toBeLessThanOrEqual(chat.MAX_KEY_MESSAGE)
+  })
+})

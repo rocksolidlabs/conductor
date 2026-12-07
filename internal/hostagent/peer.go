@@ -534,6 +534,19 @@ func (p *peer) handle(f proto.Frame, via *dcSink) {
 				return
 			}
 			p.transcriptGetIn(sub, m)
+		case proto.CtlKey:
+			// A key the viewer's page named (a standalone Escape): on the
+			// viewer's keys queue, in its turn among its keys (keyIn).
+			m, err := proto.DecodeKey(f.Payload)
+			if err != nil {
+				p.a.local.Send(sub, proto.NewError(proto.ErrCodeBadFrame, "bad key message"))
+				return
+			}
+			if sub.Role != session.RoleControl {
+				p.a.local.Send(sub, inputError(session.ErrReadOnly))
+				return
+			}
+			p.namedKeyIn(sub, m.Key)
 		case proto.CtlInterrupt:
 			// A chat's Stop (controllers), off the frame loop.
 			m, err := proto.DecodeInterrupt(f.Payload)
@@ -604,6 +617,31 @@ func (p *peer) keyIn(sub *session.Subscription, data []byte) {
 				return
 			}
 			if err := p.a.local.InputContext(ctx, sub, data); err != nil {
+				p.a.local.Send(sub, inputError(err))
+			}
+		},
+		live: p.attached(sub),
+	}) {
+		p.a.local.Send(sub, queueFull(""))
+	}
+}
+
+// namedKeyIn queues a key the viewer's page named (proto.Key) on the
+// viewer's keys queue as keyIn queues keystrokes: in its turn among them,
+// within the same deadline, after the same wait for the host to vouch for
+// its server, while the viewer is attached; a full queue refuses it.
+func (p *peer) namedKeyIn(sub *session.Subscription, key string) {
+	deadline := p.a.inputDeadline()
+	if !p.keys.add(request{
+		size: 1,
+		run: func() {
+			ctx, cancel := context.WithDeadline(context.Background(), deadline)
+			defer cancel()
+			if err := p.awaitVouch(ctx); err != nil {
+				p.a.local.Send(sub, inputError(err))
+				return
+			}
+			if err := p.a.local.InputKeyContext(ctx, sub, key); err != nil {
 				p.a.local.Send(sub, inputError(err))
 			}
 		},
@@ -980,6 +1018,8 @@ func (p *peer) attach(hello proto.Hello, via *dcSink) {
 	sub, err := p.a.local.AttachWith(session.AttachOptions{
 		ID: p.id, Role: p.role, LinkID: p.linkID, LinkLabel: p.linkLabel, Name: hello.Name, Cols: hello.Cols, Rows: hello.Rows,
 		Owner: p.owner, Replaces: replaces, Fresh: p.fresh, Decisions: decides,
+		// Its key messages (proto.Key) go on its keys queue (namedKeyIn).
+		NamedKeys: true,
 		Authorize: func() (session.Grant, error) { return p.authorizeAs(&ended) },
 		// A chat's resume point, as the server's own viewers give it.
 		TranscriptAfter: hello.TranscriptAfter,
