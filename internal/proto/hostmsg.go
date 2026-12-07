@@ -460,6 +460,9 @@ type RecipeQuestion struct {
 type RecipeForm struct {
 	Foot string   `json:"foot"`
 	Keys []string `json:"keys,omitempty"`
+	// Confirm is the catalog's confirm: the row whose Enter answers the
+	// form, as it reads highlighted.
+	Confirm string `json:"confirm,omitempty"`
 }
 
 // The keys a recipe question's form may name (RecipeForm.Keys).
@@ -543,8 +546,8 @@ func checkRecipeForms(q RecipeQuestion) error {
 		return fmt.Errorf("more than %d active forms", MaxRecipeForms)
 	}
 	for _, f := range q.ActiveForms {
-		if f.Foot == "" || len(f.Foot) > MaxRecipePattern {
-			return errors.New("an active form's foot missing or past its bound")
+		if f.Foot == "" || len(f.Foot) > MaxRecipePattern || len(f.Confirm) > MaxRecipePattern {
+			return errors.New("an active form's foot missing, or a pattern of it past its bound")
 		}
 		for j, k := range f.Keys {
 			if k != RecipeKeySpace && k != RecipeKeyEscape || slices.Index(f.Keys, k) != j {

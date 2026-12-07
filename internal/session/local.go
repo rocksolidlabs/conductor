@@ -2109,6 +2109,10 @@ type StartupQuestion struct {
 type ActiveForm struct {
 	Foot          *regexp.Regexp
 	Space, Escape bool
+	// Confirm, when set, is the pattern of the row whose Enter answers the
+	// form, as it reads highlighted: while the form is drawn without it,
+	// an Enter answers nothing (it acts within the form).
+	Confirm *regexp.Regexp
 }
 
 // read returns what text, the screen the questions asked during the work
@@ -4501,6 +4505,11 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// not yet, read off the screen (startupMayShow): then they did not
 		// enter a stranded line's text, and its hold is kept (rawKeys, #224).
 		startup, seen, watching := s.startupMayShowOn()
+		// An Enter alone at a form that names the row its Enter confirms,
+		// drawn without that row highlighted, acts within the form (a
+		// server's row ticked or unticked) and answers nothing: nothing is
+		// consumed, and the question stays (enterActsIn).
+		enterActs := watching && seen.Uncut && string(data) == "\r" && s.enterActsIn(plainSpaces(seen.Text))
 		if typed && !quiet && !isTerminalReport(data) {
 			// A person's key: a first message left typed is theirs now.
 			s.firstMessageKeys()
@@ -4546,7 +4555,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// arrow then its digit; keys typed before it showed), is
 			// consumed as its choice alone answers it: its screen behind
 			// now, the question withdrawn once the screen shows it gone.
-			if shownDrawn && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && s.startupPicks(shown, data, maybe) {
+			if !enterActs && shownDrawn && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && s.startupPicks(shown, data, maybe) {
 				if s.startupPicks(shown, data, keys) {
 					startupAnswer = true
 				} else {
@@ -4573,7 +4582,7 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// evidence a raw dialog key's exemption from the written fact
 			// needs (exemptWrite).
 			startupDrawn = on
-			if q != nil && picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, maybe) {
+			if !enterActs && q != nil && picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, maybe) {
 				startupWords = words
 				if picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, keys) {
 					startupOnScreen = true
@@ -6566,6 +6575,26 @@ func (s *Local) formsQuestion(words string) *StartupQuestion {
 		}
 	}
 	return nil
+}
+
+// enterActsIn reports whether an Enter written now acts within the form of
+// a startup question text shows and answers nothing: text shows a question
+// with forms, one of its forms by its foot line, and that form names the
+// row its Enter confirms (ActiveForm.Confirm), which text does not show
+// highlighted.
+func (s *Local) enterActsIn(text string) bool {
+	for i := range s.questions {
+		q := &s.questions[i]
+		if len(q.ActiveForms) == 0 || !q.Pattern.MatchString(text) {
+			continue
+		}
+		for _, f := range q.ActiveForms {
+			if f.Foot.MatchString(text) {
+				return f.Confirm != nil && !f.Confirm.MatchString(text)
+			}
+		}
+	}
+	return false
 }
 
 // formOn reports whether text shows one of q's forms: its foot line.

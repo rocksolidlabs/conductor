@@ -21,7 +21,7 @@
           { "prompt": "(?i)choose\\s*the\\s*text\\s*style\\s*that\\s*looks\\s*best\\s*with\\s*your\\s*terminal" },
           { "prompt": "(?i)select\\s*login\\s*method:" },
           { "prompt": "(?i)opening\\s*browser\\s*to\\s*sign\\s*in" },
-          { "prompt": "(?:New|\\d+\\s*new)\\s*MCP\\s*servers?\\s*found\\s*in\\s*this\\s*project", "inTerminal": true, "activeForms": [{ "foot": "(?m)^[ \\t]*Enter to confirm[ \\t]*\\S[ \\t]*Esc to reject[ \\t]*$", "keys": ["escape"] }, { "foot": "(?m)^[ \\t]*Space to select[ \\t]*\\S[ \\t]*Esc to reject all[ \\t]*$", "keys": ["space", "escape"] }] }
+          { "prompt": "(?:New|\\d+\\s*new)\\s*MCP\\s*servers?\\s*found\\s*in\\s*this\\s*project", "inTerminal": true, "activeForms": [{ "foot": "(?m)^[ \\t]*Enter to confirm[ \\t]*\\S[ \\t]*Esc to reject[ \\t]*$", "keys": ["escape"] }, { "foot": "(?m)^[ \\t]*Space to select[ \\t]*\\S[ \\t]*Esc to reject all[ \\t]*$", "keys": ["space", "escape"], "confirm": "(?m)^[ \\t]*❯[ \\t]*Enable selected[ \\t]*$" }] }
         ],
         "session": { "startArgs": ["--session-id", "{id}"], "idFrom": "hook", "resumeArgs": ["--resume", "{id}"], "idPattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }
       },

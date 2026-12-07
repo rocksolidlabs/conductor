@@ -36,7 +36,13 @@ func toolsFormsQuestion(t *testing.T) StartupQuestion {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sq.ActiveForms = append(sq.ActiveForms, ActiveForm{Foot: foot, Space: slices.Contains(f.Keys, catalog.KeySpace), Escape: slices.Contains(f.Keys, catalog.KeyEscape)})
+			form := ActiveForm{Foot: foot, Space: slices.Contains(f.Keys, catalog.KeySpace), Escape: slices.Contains(f.Keys, catalog.KeyEscape)}
+			if f.Confirm != "" {
+				if form.Confirm, err = catalog.CompilePattern(f.Confirm); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sq.ActiveForms = append(sq.ActiveForms, form)
 		}
 		if len(sq.ActiveForms) != 2 {
 			t.Fatalf("the question's forms: %+v", q.ActiveForms)
@@ -112,11 +118,12 @@ func TestSpaceOnTheFormForOneServerIsAWrite(t *testing.T) {
 	}
 }
 
-// An Enter on a server's row of the form for several answers the question
-// as far as the session can tell (it consumes it), whether or not the form
-// closes: the key after it is a write.
+// An Enter on "Enable selected" of the form for several answers the
+// question (it consumes it): the key after it, the form drawn again and not
+// asked anew, is a write.
 func TestAKeyAfterAnEnterOnTheFormIsAWrite(t *testing.T) {
 	s, p, sub := formsAsked(t, true, toolsSeveralFrame)
+	draw(t, s, p, toolsSeveralConfirm)
 	writeKeys(t, s, sub, "\r")
 	if s.Written() {
 		t.Fatal("the Enter was a write")
@@ -326,6 +333,40 @@ func TestTheFormsKeysAddNoLockOrScreenRead(t *testing.T) {
 			locks, reads := writeCost(t, s, sub, c.keys)
 			if locks != c.locks || reads != c.reads {
 				t.Fatalf("%d holds of the lock and %d readings, want %d and %d", locks, reads, c.locks, c.reads)
+			}
+		})
+	}
+}
+
+// An Enter on a server's row of the form for several acts within the form
+// and answers nothing, in every session: exempt where it opens in Chat,
+// nothing consumed, the question still shown; the keys after it are judged
+// as before. Down to "Enable selected" and Enter there answers it.
+func TestAnEnterOnAServersRowAnswersNothing(t *testing.T) {
+	for _, opens := range []bool{true, false} {
+		t.Run(map[bool]string{true: "a session that opens in Chat", false: "a session in its terminal"}[opens], func(t *testing.T) {
+			s, p, sub := formsAsked(t, opens, toolsSeveralFrame)
+			att := s.Info().Attention
+			writeKeys(t, s, sub, "\r")
+			draw(t, s, p, toolsSeveralFrame)
+			quietWatchers(t, s)
+			s.mu.Lock()
+			consumed, barrier := s.consumed == att.ID, s.startupKeyAnswered
+			s.mu.Unlock()
+			if consumed || barrier || s.Info().Attention.ID != att.ID || !startupAsked(s) {
+				t.Fatalf("after Enter on a server's row: consumed %v, barrier %v, attention %+v", consumed, barrier, s.Info().Attention)
+			}
+			if opens && s.Written() {
+				t.Fatal("the Enter on a server's row was a write")
+			}
+			writeKeys(t, s, sub, "\x1b[B", "\x1b[B")
+			draw(t, s, p, toolsSeveralConfirm)
+			writeKeys(t, s, sub, "\r")
+			s.mu.Lock()
+			consumed = s.consumed == att.ID
+			s.mu.Unlock()
+			if !consumed || opens && s.Written() {
+				t.Fatalf("the confirming Enter: consumed %v, written %v", consumed, s.Written())
 			}
 		})
 	}

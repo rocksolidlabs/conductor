@@ -30,8 +30,10 @@ const (
 	claudeTrustScreen = "\x1b[2J\x1b[H Do you trust the files in this folder?\r\n\r\n Is this a project you created or one you trust?\r\n\r\n ❯ 1. No, exit\r\n   2. Yes, I trust this folder\r\n\r\n Enter to confirm · Esc to exit"
 	toolsScreen       = "\x1b[2J\x1b[H────────────────────────────────────────────────────────────────────────────────\r\n  New MCP server found in this project: tools\r\n\r\n  MCP servers may execute code or access system resources.\r\n\r\n    Use this MCP server\r\n    Use this and all future MCP servers in this project\r\n  ❯ Continue without using this MCP server\r\n\r\n  Enter to confirm · Esc to reject"
 	toolsSeveral      = "\x1b[2J\x1b[H────────────────────────────────────────────────────────────────────────────────\r\n  2 new MCP servers found in this project\r\n  Select any you wish to enable.\r\n\r\n  MCP servers may execute code or access system resources.\r\n\r\n  ❯ [✔] tools\r\n    [✔] search\r\n       Enable selected\r\n Space to select · Esc to reject all"
-	loadingScreen     = "\x1b[2J\x1b[H ▐▛███▜▌   Claude Code\r\n\r\n   Loading…"
-	trustAnswerKeys   = "\x1b[B\r"
+	// The form for several, its highlight on "Enable selected".
+	toolsSeveralConfirm = "\x1b[2J\x1b[H────────────────────────────────────────────────────────────────────────────────\r\n  2 new MCP servers found in this project\r\n  Select any you wish to enable.\r\n\r\n  MCP servers may execute code or access system resources.\r\n\r\n    [✔] tools\r\n    [✔] search\r\n  ❯    Enable selected\r\n Space to select · Esc to reject all"
+	loadingScreen       = "\x1b[2J\x1b[H ▐▛███▜▌   Claude Code\r\n\r\n   Loading…"
+	trustAnswerKeys     = "\x1b[B\r"
 )
 
 // claudeTrust is the catalog's trust question's pattern; trustChoices its
