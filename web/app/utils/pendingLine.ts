@@ -58,6 +58,27 @@ export class PendingLines {
    */
   private left: { text: string; own: boolean } | undefined
 
+  /**
+   * How many times the window's credentials have changed (`forget`): a launch answered after a change keeps nothing for the session it
+   * made (its answer is the old credentials'), and the Launch dialog empties a field it filled from a kept task.
+   */
+  era = 0
+
+  /**
+   * The window's credentials changed (the workbench token set, changed or forgotten): another person may hold the window now. Every
+   * line, every refusal's words, every opening's mark, the cursor's wishes and the kept task go at once, before any list read with
+   * the new credentials, so that nothing of the person before is sent, shown or brought back.
+   */
+  forget(): void {
+    this.lines.clear()
+    this.words.clear()
+    this.listed.clear()
+    this.opened.clear()
+    this.cursor.clear()
+    this.left = undefined
+    this.era++
+  }
+
   /** The task left by a session that ended while it opened, taken once: the next call returns nothing. */
   takeLeft(): { text: string; own: boolean } | undefined {
     const l = this.left

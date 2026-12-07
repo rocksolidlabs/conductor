@@ -52,6 +52,19 @@ function onTaskInput(e: Event) {
 }
 /** The app's store of sessions' first lines: a launch that opens in Chat leaves its task there (usePendingLines). */
 const firstLines = usePendingLines()
+/** The text a kept task put into the task field at this opening, '' for none: the window's credentials changing takes it out again. */
+let recovered = ''
+watch(
+  () => firstLines.era,
+  () => {
+    if (recovered && message.value === recovered) {
+      message.value = ''
+      ownTask.set('')
+    }
+    recovered = ''
+  },
+  { flush: 'sync' },
+)
 const messageError = computed(() => (takesMessage.value ? messageProblem(message.value) : ''))
 const namePlaceholder = computed(() => namePlaceholderFor(selected.value, takesMessage.value, message.value))
 
@@ -153,7 +166,7 @@ watch([open, launchModal.asked], async ([v]) => {
   if (!p?.clone && !message.value) {
     const left = firstLines.takeLeft()
     if (left) {
-      message.value = left.text
+      message.value = recovered = left.text
       if (left.own) ownTask.typed('', left.text)
       else ownTask.set('')
     }
@@ -598,14 +611,19 @@ async function submit() {
   submitting.value = true
   error.value = ''
   errorCode.value = ''
+  // The window's credentials as the launch is sent: an answer that comes after they changed keeps nothing for the session it made.
+  const era = firstLines.era
   try {
     const session = await api.create(body)
     // Kept before the page goes to the session, so that its chat draws it at once.
-    if (task.opens) firstLines.open(session.id)
-    if (task.firstLine) firstLines.put(session.id, task.firstLine, ownFirst)
+    const same = firstLines.era === era
+    if (task.opens && same) firstLines.open(session.id)
+    if (task.firstLine) {
+      if (same) firstLines.put(session.id, task.firstLine, ownFirst)
+    }
     // An empty chat: its box takes the cursor as it is drawn, and the dialog does not hand the cursor back to what opened it.
     else if (task.opens) {
-      firstLines.wantCursor(session.id)
+      if (same) firstLines.wantCursor(session.id)
       keepCursorAway = true
     }
     if (asRunAs) writeRunAs(browserStorage(), body.agentId, way)

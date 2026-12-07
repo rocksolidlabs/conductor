@@ -1377,7 +1377,12 @@ next opening of the Launch dialog there puts it into an empty task
 field, once (the opening takes it; a launch or a cleared field ends it).
 A reload loses it, as a draft's. A task that may have been delivered
 (dispatched, with or without a word) is never brought back this way;
-the last such task alone is kept.
+the last such task alone is kept. A change of the window's workbench
+token (set, changed or forgotten: another person may hold the window)
+clears every first line, every opening's mark and the kept task at once,
+before the sessions' list read with the new token, and empties a task
+field the kept task filled; a launch answered after the change keeps
+nothing for the session it made.
 
 **Made only when all hold at the moment of the move**, else it stays
 noted and the line says why in one sentence:

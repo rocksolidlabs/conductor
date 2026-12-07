@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
-import { atRest, budget, dayPage, expect, test, type Session } from './fixtures'
+import { atRest, budget, dayPage, expect, test, tokenAsk, type Session } from './fixtures'
 import { LONG_MS, STEP_MS } from './chat-fixtures'
 import { ownServer, type OwnServer } from './own-server'
 
@@ -1076,6 +1076,38 @@ test('a task never sent is not lost when its session ends while it opens: the La
     await page.getByRole('button', { name: 'Launch agent' }).first().click()
     await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
     await expect(field).toHaveValue('')
+  } finally {
+    await page.context().close()
+  }
+})
+
+test("a change of who the window is keeps nothing: the token changed while a task waits, the Launch dialog's field is empty", async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  const task = 'Rename the billing job, the first person\'s task.'
+  try {
+    const { s } = await launchAsChat(page, 'Claude Code (trust)', task)
+    await asksFirst(page)
+    budget(12 * STEP_MS + 3 * LONG_MS)
+    await expect(page.locator('[data-waiting-task-text]')).toHaveText(task)
+    // Another token, from your menu: the server refuses it, and the page to connect stands in for the app.
+    await page.locator('#dashboard-sidebar-main [data-slot="header"] [data-header-account]').click()
+    await page.getByRole('menuitem', { name: /Workbench token/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Workbench token' })
+    await dialog.getByPlaceholder('paste the workbench token').fill('not-the-workbench-token')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    const ask = tokenAsk(page)
+    await expect(ask).toBeVisible({ timeout: LONG_MS })
+    // Another person connects in this window, with the server's token.
+    await ask.getByPlaceholder('paste the workbench token').fill(own.started.token)
+    await ask.getByRole('button', { name: 'Connect' }).click()
+    await expect(ask).toHaveCount(0, { timeout: LONG_MS })
+    await expect(page.locator('#dashboard-sidebar-main')).toBeVisible({ timeout: LONG_MS })
+    // The session still runs, its task never sent; the Launch dialog holds nothing of it.
+    expect((await own.api.session(s.id)).status).toBe('running')
+    await page.getByRole('button', { name: 'Launch agent' }).first().click()
+    const launch = page.getByRole('dialog')
+    await expect(launch.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
+    await expect(launch.locator('[data-launch-message] textarea')).toHaveValue('')
   } finally {
     await page.context().close()
   }

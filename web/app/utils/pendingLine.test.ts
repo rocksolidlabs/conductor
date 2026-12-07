@@ -266,3 +266,27 @@ describe('the task left by a session that ended while it opened', () => {
     expect(p.get('t')?.state).toBe('pending')
   })
 })
+
+describe("forget: the window's credentials changed", () => {
+  it('every line, word, mark, wish and kept task goes, and the era moves on; a list emptied after it makes nothing recoverable', () => {
+    const p = new PendingLines()
+    p.keep(['s', 'e', 'w'])
+    p.open('s')
+    p.wantCursor('w')
+    p.put('s', 'Rename the billing job.', true)
+    p.put('e', 'Add a route', true)
+    p.leave('e')
+    p.put('w', 'refused line', true)
+    p.dispatch('w', 0)
+    p.settle('w', 'refused', 'Too many messages are waiting.')
+    const era = p.era
+    p.forget()
+    expect(p.era).toBe(era + 1)
+    p.keep([])
+    expect(p.takeLeft()).toBeUndefined()
+    expect(p.get('s')).toBeUndefined()
+    expect(p.opening('s')).toBe(false)
+    expect(p.takeCursor('w')).toBe(false)
+    expect(p.said('w')).toBe('')
+  })
+})
