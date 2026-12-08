@@ -955,6 +955,18 @@ add its rule here.
   letter no id holds), and run the case on the unlucky draw too (an id of
   digits alone), so the old code fails every run and not once in a
   thousand.
+- A size the test never changes is a size the page changes on its own.
+  The page opens a panel under a session's terminal when the agent's
+  startup question is asked, and the terminal is shorter from then: on a
+  machine where the question is asked only after the page has drawn, that
+  resize falls at the answer, and a session judged an answered question
+  gone only on a screen at least its own size, so the question asked on
+  for good and the session never opened its chat (`chat-open.spec.ts`,
+  the tool servers' question answered with Enter, CI, 2026-12-07, #1252).
+  A check that compares the screen's size with an earlier one gets a test
+  of its own that resizes at that step (`setViewportSize` at the answer,
+  `Resize` in the Go test), so that it fails every run, not only where
+  the panel lands late.
 - Prove a flake fix the way it failed: `go test -race -count=30` (on the
   Mac too when it flaked there), `npx playwright test <spec> --repeat-each
   10`, and once more under load.
