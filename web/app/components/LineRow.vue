@@ -135,9 +135,6 @@ function hover(on: boolean) {
     :data-line-narrow="narrow ? '' : undefined"
     :data-line-pane="underPane ? '' : undefined"
   >
-    <span class="sr-only" role="alert" data-line-alert><span v-if="alertSaid" :key="alertSaid.n">{{ alertSaid.text }}</span></span>
-    <span class="sr-only" role="status" data-line-status><span v-if="statusSaid" :key="statusSaid.n">{{ statusSaid.text }}</span></span>
-
     <div v-if="left" class="flex min-w-0 items-center gap-2.5 ps-4 pe-3 sm:ps-6" :class="failure && 'bg-warning/10'" :data-line-left="left.kind">
       <UIcon v-if="mark(left)" :name="mark(left)!" class="size-3.5 flex-none" :class="markClass(left)" aria-hidden="true" />
       <span v-if="coarse" class="flex min-w-0 flex-col" :title="whole(left)" data-line-text>
@@ -199,5 +196,9 @@ function hover(on: boolean) {
         </UDrawer>
       </template>
     </template>
+
+    <!-- The live parts, there from the start and empty, after what the row draws: a failure's words, and anything else's. -->
+    <span class="sr-only" role="alert" data-line-alert><span v-if="alertSaid" :key="alertSaid.n">{{ alertSaid.text }}</span></span>
+    <span class="sr-only" role="status" data-line-status><span v-if="statusSaid" :key="statusSaid.n">{{ statusSaid.text }}</span></span>
   </div>
 </template>
