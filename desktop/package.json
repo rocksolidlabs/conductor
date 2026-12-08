@@ -16,12 +16,12 @@
     "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.44.1",
     "@types/node": "22.20.5",
     "electron": "44.5.1",
     "electron-builder": "26.15.3",
     "typescript": "5.9.3",
-    "vitest": "3.2.4",
-    "@playwright/test": "1.44.1"
+    "vitest": "4.1.12"
   },
   "author": "the Conductor Authors and RockSolid Labs, Inc.",
   "homepage": "https://github.com/rocksolidlabs/conductor",
