@@ -249,17 +249,26 @@ that order.
   line's end once something was said, lists what was said in this window
   (the last 50, a failure not yet dismissed never leaving), each with its
   time, its words whole and its buttons. What it holds is bounded: a
-  message's words are kept to 2,000 characters (its title to 200), and
-  past fifty failures waiting at once the oldest is taken as dismissed.
+  message's words are kept to 2,000 characters (its title to 200), and a
+  far backstop (a thousand failures waiting at once) bounds memory alone.
   **\\** opens it (**Alt+\\** from a
   terminal or a field), a sheet on a phone. While a dialog, a slideover or
   a sheet is open, what is said is drawn at its own foot as its last row.
-  The line and Earlier are emptied when the window's credentials change,
-  and a reload empties them. A screen reader hears a failure as an alert
-  and anything else as a status; a message never moves the focus.
+  The line and Earlier are emptied when the window's credentials change
+  or the window enters, leaves or changes a share link's page, and a
+  reload empties them. What a part of the page made before such a change
+  says after it (an answer that came late) is shown and never kept behind
+  Earlier. With dialogs stacked, each open one has the row, so the one
+  under a closing dialog shows what still stands. A screen reader hears a
+  failure as an alert and anything else as a status; a message never
+  moves the focus.
 - **What a screen already shows is not said again.** Launch, Clone, Stop,
   Resume, Save, Delete and the other actions whose result is in view say
-  nothing (31 messages gone). What only they said is said where it belongs:
+  nothing (30 kinds of message gone). An action taken away from its result
+  still says it: the command palette's ticket and crew rows (a field set,
+  a ticket assigned, a crew copied, the examples loaded), Brakeman's
+  proposal card, and what a resume's route noted of how it resumed. What
+  only the removed messages said is said where it belongs:
   the question Stop asks says the worktrees and their branches stay, and
   the two Stops that do not ask carry it as their tooltip. A batch's "2
   sessions resumed", an approval's "launching is a separate step", a crew
