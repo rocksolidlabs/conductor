@@ -41,5 +41,11 @@
     "vitest": "4.1.12",
     "vue-tsc": "^3.0.0"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "overrides": {
+    "dompurify": "3.5.0",
+    "esbuild": "0.28.2",
+    "minimatch@^10.2.2": "11.0.9",
+    "tar": "8.0.0"
+  }
 }
