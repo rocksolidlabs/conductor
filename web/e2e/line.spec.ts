@@ -303,7 +303,8 @@ test("a failed Copy in the Share dialog is said at the dialog's foot; closed, th
     reached = await dismiss.evaluate((el) => el === document.activeElement)
   }
   expect(reached, "Tab reaches the dialog's Dismiss").toBe(true)
-  await page.keyboard.press('Escape')
+  // Closed by its own close button: an Escape after the walk can meet a tooltip a button the walk passed still holds open.
+  await dialog.locator('[data-slot="close"]').click()
   await expect(dialog).toHaveCount(0)
   await expect(lineRow(page).locator('[data-line-left="failure"]')).toContainText('Copy failed')
   await openEarlier(page)
