@@ -149,16 +149,16 @@ function hover(on: boolean) {
         <span v-if="left.description" :class="[left.title && 'ms-2.5', failure ? 'text-default' : 'text-muted']"><template v-for="(p, i) in evidenceParts(oneLine(left.description))" :key="i"><span v-if="p.mono" class="font-mono text-[11.5px]" data-mono="path">{{ p.text }}</span><template v-else>{{ p.text }}</template></template></span>
       </span>
       <template v-for="(a, i) in rowActions" :key="i">
-        <UButton v-if="coarse" :to="a.to" variant="link" color="neutral" class="flex-none self-stretch px-1" :aria-label="a.label" data-line-action @click="(ev: Event) => press(left!, a, ev)">
+        <UButton v-if="coarse" :to="a.to" variant="link" color="neutral" class="-mt-px h-11 flex-none self-start px-1" :aria-label="a.label" data-line-action @click="(ev: Event) => press(left!, a, ev)">
           <span class="rounded-md px-3 py-[7px] text-[13px] font-medium text-default ring ring-accented ring-inset">{{ a.label }}</span>
         </UButton>
-        <UButton v-else :label="a.label" :icon="a.icon" :to="a.to" color="neutral" variant="outline" size="xs" class="flex-none py-0.5" data-line-action @click="(ev: Event) => press(left!, a, ev)" />
+        <UButton v-else :label="a.label" :icon="a.icon" :to="a.to" color="neutral" variant="outline" size="xs" class="flex-none bg-transparent py-0.5" data-line-action @click="(ev: Event) => press(left!, a, ev)" />
       </template>
       <template v-if="failure">
-        <UButton v-if="coarse" variant="link" color="neutral" class="flex-none self-stretch px-1" aria-label="Dismiss" data-line-dismiss @click="dismiss(left.key)">
+        <UButton v-if="coarse" variant="link" color="neutral" class="-mt-px h-11 flex-none self-start px-1" aria-label="Dismiss" data-line-dismiss @click="dismiss(left.key)">
           <span class="rounded-md px-3 py-[7px] text-[13px] font-medium text-default ring ring-warning/60 ring-inset">Dismiss</span>
         </UButton>
-        <UButton v-else label="Dismiss" color="neutral" variant="outline" size="xs" class="flex-none py-0.5 text-default ring-warning/60" data-line-dismiss @click="dismiss(left.key)" />
+        <UButton v-else label="Dismiss" color="neutral" variant="outline" size="xs" class="flex-none bg-transparent py-0.5 text-default ring-warning/60!" data-line-dismiss @click="dismiss(left.key)" />
       </template>
     </div>
 

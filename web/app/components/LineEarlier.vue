@@ -88,7 +88,7 @@ void props
           color="neutral"
           variant="outline"
           size="xs"
-          class="text-default ring-warning/60"
+          class="bg-transparent text-default ring-warning/60!"
           :class="coarse ? 'min-h-11 text-[13px]' : 'py-0.5'"
           data-line-dismiss
           @click="emit('dismiss', e.key)"
