@@ -36,7 +36,11 @@ test('a reply line past the control bound is refused with words, and a line that
     const before = sockets
     await field.press('Enter')
     const toast = onLine(page, 'Not sent')
-    await expect(toast).toContainText(CONTROL_TOO_LARGE, { timeout: 15_000 })
+    // The owner's words from after the "not sent: " they begin with, which the title says once: the description is the rest, as a
+    // sentence.
+    expect(CONTROL_TOO_LARGE.startsWith('not sent: the '), "the owner's words begin as the page expects").toBe(true)
+    await expect(toast).toContainText(`The${CONTROL_TOO_LARGE.slice('not sent: the'.length)}`, { timeout: 15_000 })
+    await expect(toast).not.toContainText('not sent:')
     // The line not sent stays in the field, whole, to shorten (#654).
     await expect(field).toHaveValue('"'.repeat(MAX_SUBMIT))
     expect(sent.filter((n) => n > 1 + MAX_CONTROL), 'no frame past the bound left the page').toEqual([])

@@ -156,11 +156,13 @@ function hover(on: boolean) {
     <span class="min-w-0 flex-1" />
 
     <!-- A word comes at once and is replaced in place; when its time ends it leaves by its opacity alone (0 ms under reduced motion). -->
+    <!-- Beside what stands it keeps its width, and the standing message's description is cut first; on a narrow row (a phone, a
+         dialog) it gives way too, never under 80 px: its mark and a short word ("Copied") whole, a longer one cut at its end. -->
     <Transition leave-active-class="transition-opacity duration-200 motion-reduce:duration-0" leave-to-class="opacity-0">
       <span
         v-if="word"
         class="flex items-center gap-1.5 px-2.5"
-        :class="left ? (narrow ? 'min-w-0 max-w-[480px]' : 'max-w-[480px] flex-none') : 'min-w-0'"
+        :class="left ? (narrow ? 'max-w-[480px] min-w-20' : 'max-w-[480px] flex-none') : 'min-w-0'"
         data-line-word
         @pointerenter="hover(true)"
         @pointerleave="hover(false)"

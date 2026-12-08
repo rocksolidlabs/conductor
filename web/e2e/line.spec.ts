@@ -111,6 +111,12 @@ for (const size of SIZES) {
       await copySessionId(page)
       await expect(row.locator('[data-line-word]')).toContainText('Session id copied')
       await expect(failure).toContainText('Not sent')
+      // Beside the failure the word keeps room for its mark and a short word, on a phone's narrow row too, and the failure's title
+      // stays whole: the description is what gives way.
+      const beside = (await row.locator('[data-line-word]').boundingBox())!
+      expect(beside.width, 'the word beside a failure keeps 80 px at the least').toBeGreaterThanOrEqual(80 - BOX_SLACK)
+      const title = failure.locator('[data-line-text] span').first()
+      expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "the failure's title is not cut").toBe(true)
       await failure.getByRole('button', { name: 'Dismiss' }).click()
       await expect(failure).toHaveCount(0)
       await expect(row).not.toHaveClass(/\bborder-warning\b/)
