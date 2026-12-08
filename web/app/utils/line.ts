@@ -106,10 +106,11 @@ export const EARLIER_MAX = 50
 export const TITLE_MAX = 200
 export const DESCRIPTION_MAX = 2000
 /**
- * At most this many failures wait on the row at once: past it the oldest is taken as dismissed (Earlier keeps it, muted, while it
- * lists it). A bound for a loop of failing requests, whose words may differ each time; nobody dismisses fifty.
+ * A far backstop on the failures waiting on the row at once, for memory alone: up to it no failure leaves before a person
+ * dismisses it (rule 7.5); past it the oldest is let go, as nothing else bounds a loop of failing requests whose words differ each
+ * time.
  */
-export const FAILURES_MAX = 50
+export const FAILURES_MAX = 1000
 
 /** `text` within `max` UTF-16 units: cut at its end with an ellipsis, never through a surrogate pair. */
 export function keptWords(text: string, max: number): string {
@@ -221,7 +222,8 @@ export class LineStore {
   get earlier(): LineEntry[] {
     const listed = this.entries.filter((e) => e.listed)
     const left = this.left
-    if (!left) return listed
+    // One Earlier does not list (a late answer to the holder before) stands on the row alone.
+    if (!left || !left.listed) return listed
     return [...listed.filter((e) => e !== left), left]
   }
 
@@ -262,7 +264,7 @@ export class LineStore {
     if (kind === 'failure') {
       if (this.standing !== null && buttonGivesWayTo('failure')) this.standing = null
       this.failures = [...this.failures, key]
-      // Past the bound the oldest waiting failure is taken as dismissed: the row and Earlier stay bounded whatever keeps failing.
+      // Past the backstop the oldest waiting failure is let go: the row and Earlier stay bounded whatever keeps failing.
       while (this.failures.length > FAILURES_MAX) {
         const oldest = this.entry(this.failures[0])
         if (oldest) oldest.dismissed = true

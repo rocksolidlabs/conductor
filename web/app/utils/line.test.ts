@@ -263,15 +263,26 @@ describe('what the line holds is bounded', () => {
     s.add({ title: 'w'.repeat(TITLE_MAX + 1) }, 2)
     expect(s.word!.title.length).toBe(TITLE_MAX)
   })
-  it('past the bound of failures waiting at once, the oldest is taken as dismissed and the row holds the newest', () => {
+  it('no failure leaves before it is dismissed, up to a far backstop; past it the oldest is let go and the row holds the newest', () => {
     const s = new LineStore()
-    for (let i = 0; i < FAILURES_MAX + 30; i++) s.add(failure(`Failed ${i}`, `why ${i}`), i)
+    // Far more than Earlier lists of anything else: every one waits.
+    for (let i = 0; i < EARLIER_MAX * 3; i++) s.add(failure(`Failed ${i}`, `why ${i}`), i)
+    expect(s.failures).toHaveLength(EARLIER_MAX * 3)
+    expect(s.entry(s.failures[0])!.title).toBe('Failed 0')
+    for (let i = EARLIER_MAX * 3; i < FAILURES_MAX + 30; i++) s.add(failure(`Failed ${i}`, `why ${i}`), i)
     expect(s.failures).toHaveLength(FAILURES_MAX)
     expect(s.left!.title).toBe(`Failed ${FAILURES_MAX + 29}`)
-    // Those let go are dismissed, so Earlier's own bound takes them: nothing grows with what keeps failing.
-    expect(s.entries.length).toBeLessThanOrEqual(EARLIER_MAX)
-    expect(s.entries.filter((e) => e.kind === 'failure' && !e.dismissed)).toHaveLength(FAILURES_MAX)
     expect(s.entry(s.failures[0])!.title).toBe('Failed 30')
+    // Those let go are gone from Earlier too: nothing grows with what keeps failing.
+    expect(s.entries).toHaveLength(FAILURES_MAX)
+  })
+  it('one Earlier does not list stands on the row alone, a failure too, and is gone once it leaves the row', () => {
+    const s = new LineStore()
+    s.add({ title: 'Late', description: 'an answer to the holder before', color: 'error', earlier: false }, 0)
+    expect(s.left?.title).toBe('Late')
+    expect(s.earlier).toEqual([])
+    s.dismiss(s.left!.key)
+    expect(s.entries).toEqual([])
   })
   it('what is said is counted across an emptying, so that the next thing said is a new one to hear', () => {
     const s = new LineStore()

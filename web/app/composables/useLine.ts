@@ -25,6 +25,11 @@ interface LineShared {
   settle: () => void
   /** The pages that end in a framed pane standing on the row (a terminal, a chat): the row draws no hairline under them (rule 3.3). */
   panes: Ref<ReadonlySet<symbol>>
+  /**
+   * Counts the times the window passed from one holder to another: its token changed from one to another or to none, or it entered,
+   * left or changed a share link's page. A caller made before the last one may be answering the holder before (useLine's add).
+   */
+  handoffs: Ref<number>
 }
 
 let shared: LineShared | undefined
@@ -56,19 +61,38 @@ function lineShared(): LineShared {
       onScopeDispose(lineSeam.onVisibility(onVisibility))
       onScopeDispose(() => timer !== undefined && clearTimeout(timer))
       const open = ref<string | null>(null)
+      const handoffs = ref(0)
+      function emptied() {
+        store.clear()
+        open.value = null
+        settle()
+      }
       // The window's credentials changed (the workbench token set, changed or forgotten): another person may hold the window now,
-      // and what was said to the one before (its words, addresses and buttons) is never shown to the next. Emptied at once.
+      // and what was said to the one before (its words, addresses and buttons) is not kept for the next. Emptied at once.
       const admin = useWorkbenchToken()
+      watch(() => admin.changes.value, emptied, { flush: 'sync' })
+      // A handoff: from one holder's token to another's or to none. A first token over none is not one: nobody held the window.
       watch(
-        () => admin.changes.value,
-        () => {
-          store.clear()
-          open.value = null
-          settle()
+        () => admin.token.value,
+        (now, before) => {
+          if (before && now !== before) handoffs.value++
         },
         { flush: 'sync' },
       )
-      return { store, open, focusNewest: ref(0), settle, panes: ref<ReadonlySet<symbol>>(new Set()) }
+      // A share link's page is a holder of its own, by its link: entering one, leaving one or changing to another is a handoff too.
+      const router = useRouter()
+      watch(
+        () => {
+          const r = router.currentRoute.value
+          return r.path.startsWith('/join/') ? String(r.params.token ?? '') : ''
+        },
+        () => {
+          handoffs.value++
+          emptied()
+        },
+        { flush: 'sync' },
+      )
+      return { store, open, focusNewest: ref(0), settle, panes: ref<ReadonlySet<symbol>>(new Set()), handoffs }
     })!
   }
   return shared
@@ -87,15 +111,25 @@ export function lineForTest(): void {
 export function useLine() {
   const s = lineShared()
   const mine: number[] = []
+  /** The handoffs this caller was made after. */
+  const born = s.handoffs.value
+  let gone = false
   if (getCurrentScope()) {
     onScopeDispose(() => {
+      gone = true
       if (mine.length) s.store.pageLeft(mine)
     })
   }
   return {
     add(m: LineMessage): { id: number } {
-      const key = s.store.add(m, Date.now())
-      if (m.actions?.some((a) => a.page)) mine.push(key)
+      let said = m
+      // A page that is gone still says what it has to say, without the buttons that act on it (rule 6.4, at the saying).
+      if (gone && said.actions?.some((a) => a.page)) said = { ...said, actions: said.actions.filter((a) => !a.page) }
+      // Made before the window passed to another holder: this may be an answer to the holder before. It is said as a toast was,
+      // shown and never kept behind Earlier, until the part of the page that says it is made anew.
+      if (born !== s.handoffs.value) said = { ...said, earlier: false }
+      const key = s.store.add(said, Date.now())
+      if (said.actions?.some((a) => a.page)) mine.push(key)
       s.settle()
       return { id: key }
     },

@@ -65,8 +65,10 @@ watch(
     scan()
     // The line was emptied (the window's credentials changed): nothing was said, and no dialog gains a row for it.
     if (n === undefined) return
-    const t = top.value
-    if (t && !saidIn.value.has(t.el)) saidIn.value = new Set([...saidIn.value, t.el])
+    // Every open dialog gains the row, the top one's in view: when the top one closes, the one under it has its row already, and
+    // a failure said meanwhile is not left behind its dimmed ground.
+    const fresh = hosts.value.map((h) => h.el).filter((el) => !saidIn.value.has(el))
+    if (fresh.length) saidIn.value = new Set([...saidIn.value, ...fresh])
   },
 )
 const rows = computed(() => hosts.value.filter((h) => saidIn.value.has(h.el)))

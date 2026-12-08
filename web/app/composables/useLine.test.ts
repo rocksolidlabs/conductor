@@ -7,6 +7,13 @@ import { lineForTest, lineSeam, useLine, useLineRow } from './useLine'
 // window's visibility read through its seam, and everything gone when the window's credentials change.
 
 let changes: vue.Ref<number>
+let token: vue.Ref<string>
+let route: vue.ShallowRef<{ path: string; params: Record<string, string> }>
+/** The window's token changes as the app changes it: the count first, then the value (useWorkbenchToken's send). */
+function holds(value: string) {
+  if (value !== token.value) changes.value++
+  token.value = value
+}
 let hidden = false
 const realSeam = { ...lineSeam }
 let shown: Array<() => void> = []
@@ -15,6 +22,8 @@ const visibilityChanges = () => shown.forEach((f) => f())
 beforeEach(() => {
   vi.useFakeTimers()
   changes = vue.ref(0)
+  token = vue.ref('token-a')
+  route = vue.shallowRef({ path: '/yard', params: {} })
   hidden = false
   shown = []
   lineSeam.hidden = () => hidden
@@ -22,7 +31,8 @@ beforeEach(() => {
     shown.push(f)
     return () => (shown = shown.filter((g) => g !== f))
   }
-  vi.stubGlobal('useWorkbenchToken', () => ({ changes }))
+  vi.stubGlobal('useWorkbenchToken', () => ({ changes, token }))
+  vi.stubGlobal('useRouter', () => ({ currentRoute: route }))
   lineForTest()
 })
 afterEach(() => {
@@ -80,6 +90,65 @@ describe('what was said to one person is never shown to the next', () => {
     expect(row.store.earlier).toEqual([])
     expect(row.open.value).toBeNull()
   })
+  it('a caller made before the window passed to another holder is said as a toast was: shown, never kept behind Earlier', () => {
+    const before = useLine()
+    const row = useLineRow()
+    holds('token-b')
+    // A reply to a request the holder before sent lands now: its failure shows and holds, and Earlier does not list it.
+    before.add({ title: 'Install failed', description: 'the holder before asked for it', color: 'error' })
+    expect(row.store.left?.title).toBe('Install failed')
+    expect(row.store.earlier).toEqual([])
+    row.dismiss(row.store.left!.key)
+    expect(row.store.entries).toEqual([])
+    // A message with a button and a word alike: on the row, and gone with it.
+    before.add({ title: 'opened a link', actions: [{ label: 'Open', onClick: () => {} }] })
+    expect(row.store.left?.title).toBe('opened a link')
+    expect(row.store.earlier).toEqual([])
+    before.add({ title: 'Saved', description: 'somewhere', color: 'success' })
+    expect(row.store.left).toBeUndefined()
+    expect(row.store.earlier).toEqual([])
+    vi.advanceTimersByTime(5000)
+    expect(row.store.entries).toEqual([])
+    // A caller made after the handoff is the new holder's: kept as always.
+    useLine().add({ title: 'Not sent', description: 'why', color: 'warning' })
+    expect(row.store.earlier.map((e) => e.title)).toEqual(['Not sent'])
+  })
+  it('a first token over none is no handoff, and forgetting the token is one', () => {
+    token.value = ''
+    const line = useLine()
+    const row = useLineRow()
+    holds('token-a')
+    line.add({ title: 'Kept', description: 'x', color: 'warning' })
+    expect(row.store.earlier.map((e) => e.title)).toEqual(['Kept'])
+    holds('')
+    expect(row.store.earlier).toEqual([])
+    line.add({ title: 'Late', description: 'y', color: 'warning' })
+    expect(row.store.left?.title).toBe('Late')
+    expect(row.store.earlier).toEqual([])
+  })
+  it("a share link's page is a holder of its own: entering it, changing it or leaving it empties the line and is a handoff", () => {
+    const line = useLine()
+    const row = useLineRow()
+    line.add({ title: 'Already answered', description: 'by Sam', color: 'warning' })
+    route.value = { path: '/join/link-one', params: { token: 'link-one' } }
+    expect(row.store.left).toBeUndefined()
+    expect(row.store.earlier).toEqual([])
+    const guest = useLine()
+    guest.add({ title: 'Copy failed', description: 'Select the text and copy it by hand.', color: 'error' })
+    expect(row.store.earlier.map((e) => e.title)).toEqual(['Copy failed'])
+    route.value = { path: '/join/link-two', params: { token: 'link-two' } }
+    expect(row.store.earlier).toEqual([])
+    guest.add({ title: 'Late', description: 'from the link before', color: 'error' })
+    expect(row.store.left?.title).toBe('Late')
+    expect(row.store.earlier).toEqual([])
+    row.dismiss(row.store.left!.key)
+    route.value = { path: '/yard', params: {} }
+    // Another page of the workbench is no handoff.
+    const back = useLine()
+    route.value = { path: '/crews', params: {} }
+    back.add({ title: 'Not sent', description: 'why', color: 'warning' })
+    expect(row.store.earlier.map((e) => e.title)).toEqual(['Not sent'])
+  })
 })
 
 describe("a page's own button", () => {
@@ -92,6 +161,19 @@ describe("a page's own button", () => {
     scope.stop()
     expect(row.store.left).toBeUndefined()
     expect(row.store.earlier[0]!.actions).toEqual([])
+  })
+  it('a page that is gone says what it still has to say without the buttons that act on it', () => {
+    const scope = vue.effectScope()
+    const line = scope.run(() => useLine())!
+    scope.stop()
+    const preview = vi.fn()
+    const open = vi.fn()
+    line.add({ title: 'Opened example.com', actions: [{ label: 'Open in new tab', onClick: open }, { label: 'Preview in pane', onClick: preview, page: true }] })
+    const row = useLineRow()
+    expect(row.store.left?.actions.map((a) => a.label)).toEqual(['Open in new tab'])
+    // With its one button its page's own, it is a word.
+    line.add({ title: 'Opened example.org', actions: [{ label: 'Preview in pane', onClick: preview, page: true }] })
+    expect(row.store.word?.title).toBe('Opened example.org')
   })
   it("a press runs the button's own call, and the message leaves the row", () => {
     const open = vi.fn()
