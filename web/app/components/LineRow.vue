@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { LineAction, LineEntry } from '~/utils/line'
-import { evidenceParts, lineRowHeight, NARROW_ROW_PX, oneLine } from '~/utils/line'
+import { lineRowHeight, NARROW_ROW_PX, oneLine } from '~/utils/line'
 
 /**
  * One line at the foot of the page (docs/design/system.md, Saying what happened, #1270): a row of its own whose height is kept all
@@ -141,12 +141,12 @@ function hover(on: boolean) {
     <div v-if="left" class="flex min-w-0 items-center gap-2.5 ps-4 pe-3 sm:ps-6" :class="failure && 'bg-warning/10'" :data-line-left="left.kind">
       <UIcon v-if="mark(left)" :name="mark(left)!" class="size-3.5 flex-none" :class="markClass(left)" aria-hidden="true" />
       <span v-if="coarse" class="flex min-w-0 flex-col" :title="whole(left)" data-line-text>
-        <span class="truncate text-highlighted" :class="failure ? 'font-semibold' : 'font-medium'">{{ left.title }}</span>
-        <span v-if="left.description" class="truncate" :class="failure ? 'text-default' : 'text-muted'">{{ oneLine(left.description) }}</span>
+        <span class="truncate text-highlighted" :class="failure ? 'font-semibold' : 'font-medium'"><LineWords :text="left.title" /></span>
+        <span v-if="left.description" class="truncate" :class="failure ? 'text-default' : 'text-muted'"><LineWords :text="oneLine(left.description)" /></span>
       </span>
       <span v-else class="min-w-0 truncate" :title="whole(left)" data-line-text>
-        <span v-if="left.title" class="text-highlighted" :class="failure ? 'font-semibold' : 'font-medium'">{{ left.title }}</span>
-        <span v-if="left.description" :class="[left.title && 'ms-2.5', failure ? 'text-default' : 'text-muted']"><template v-for="(p, i) in evidenceParts(oneLine(left.description))" :key="i"><span v-if="p.mono" class="font-mono text-[11.5px]" data-mono="path">{{ p.text }}</span><template v-else>{{ p.text }}</template></template></span>
+        <span v-if="left.title" class="text-highlighted" :class="failure ? 'font-semibold' : 'font-medium'"><LineWords :text="left.title" /></span>
+        <span v-if="left.description" :class="[left.title && 'ms-2.5', failure ? 'text-default' : 'text-muted']"><LineWords :text="oneLine(left.description)" /></span>
       </span>
       <template v-for="(a, i) in rowActions" :key="i">
         <UButton v-if="coarse" :to="a.to" variant="link" color="neutral" class="-mt-px h-11 flex-none self-start px-1" :aria-label="a.label" data-line-action @click="(ev: Event) => press(left!, a, ev)">
@@ -175,7 +175,7 @@ function hover(on: boolean) {
         @pointerleave="hover(false)"
       >
         <UIcon v-if="mark(word)" :name="mark(word)!" class="size-3.5 flex-none" :class="markClass(word)" aria-hidden="true" />
-        <span class="min-w-0 truncate text-default" :title="whole(word)"><template v-if="word.title">{{ word.title }}</template><span v-if="word.description" class="text-muted" :class="word.title && 'ms-1.5'">{{ oneLine(word.description) }}</span></span>
+        <span class="min-w-0 truncate text-default" :title="whole(word)"><LineWords v-if="word.title" :text="word.title" /><span v-if="word.description" class="text-muted" :class="word.title && 'ms-1.5'"><LineWords :text="oneLine(word.description)" /></span></span>
       </span>
     </Transition>
 

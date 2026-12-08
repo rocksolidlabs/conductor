@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { LineAction, LineEntry } from '~/utils/line'
 import { clockTime } from '~/utils/crewWords'
-import { earlierActions, evidenceParts } from '~/utils/line'
+import { earlierActions } from '~/utils/line'
 
 /**
  * Earlier's list (docs/design/system.md, Saying what happened, #1270): everything said in this window since it was opened, the oldest
@@ -62,11 +62,11 @@ void props
       <div class="flex items-center gap-2">
         <UIcon v-if="mark(e)" :name="mark(e)!" class="size-3.5 flex-none" :class="markClass(e)" aria-hidden="true" />
         <span v-else class="size-3.5 flex-none" aria-hidden="true" />
-        <span class="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]" :class="e.kind === 'failure' && e.dismissed ? 'text-muted' : 'text-highlighted'">{{ e.title }}</span>
+        <span class="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]" :class="e.kind === 'failure' && e.dismissed ? 'text-muted' : 'text-highlighted'"><LineWords :text="e.title" /></span>
         <time class="flex-none text-[11.5px] tabular-nums" :class="waiting(e) ? 'text-default' : 'text-muted'" :datetime="new Date(e.at).toISOString()">{{ when(e.at) }}</time>
       </div>
       <p v-if="e.description" class="ps-[22px] whitespace-pre-line [overflow-wrap:anywhere]" :class="waiting(e) ? 'text-default' : 'text-muted'">
-        <template v-for="(p, i) in evidenceParts(e.description)" :key="i"><span v-if="p.mono" class="font-mono text-[11.5px]" data-mono="path">{{ p.text }}</span><template v-else>{{ p.text }}</template></template>
+        <LineWords :text="e.description" />
       </p>
       <div v-if="earlierActions(e).length || waiting(e)" class="flex flex-wrap gap-1.5 ps-[22px] pt-0.5">
         <UButton
