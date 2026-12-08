@@ -24,14 +24,14 @@ func TestAShorterRedrawOfAHeldQuestionKeepsIt(t *testing.T) {
 				opts.PromptShape = builtInShape(t, "codex")
 			}
 			s, p := newLocalWith(t, quiet(opts))
-			nater, _ := s.AttachWith(AttachOptions{Role: RoleControl, Name: "nater", Cols: 80, Rows: 24}, newChanSink(false))
+			ada, _ := s.AttachWith(AttachOptions{Role: RoleControl, Name: "Ada", Cols: 80, Rows: 24}, newChanSink(false))
 			p.outW.Write([]byte(codexUpdateScreen))
 			update := waitAttention(t, s, func(a Attention) bool { return a.Source == SourceTrust })
-			if err := s.InputWaiting(t.Context(), nater, []byte("\x1b")); err != nil {
+			if err := s.InputWaiting(t.Context(), ada, []byte("\x1b")); err != nil {
 				t.Fatal(err)
 			}
 			nextWrite(t, p)
-			if err := s.Resize(nater, 80, 4); err != nil {
+			if err := s.Resize(ada, 80, 4); err != nil {
 				t.Fatal(err)
 			}
 			// The same question drawn again on the short window: its heading
