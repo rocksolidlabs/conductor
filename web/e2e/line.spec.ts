@@ -149,15 +149,18 @@ for (const size of SIZES) {
   }
 }
 
-/** The boxes that must not move, read at rest: Send, the terminal's pane and the page's header. */
+/**
+ * The boxes that must not move, read at rest: Send, the terminal's pane and the page's header. A box not drawn at the moment of the
+ * read (the reply bar drawn again for a question that came back) reads null, for a poll to read again.
+ */
 async function boxes(page: Page) {
   const send = page.locator('[data-quick-reply] button[type="submit"]')
   const pane = page.locator('[data-session-agent]')
   const header = page.locator('[data-session-bar]').first()
   await atRest(send)
   const read = async (l: Locator) => {
-    const b = (await l.boundingBox())!
-    return { x: b.x, y: b.y, width: b.width, height: b.height }
+    const b = await l.boundingBox()
+    return b && { x: b.x, y: b.y, width: b.width, height: b.height }
   }
   return { send: await read(send), pane: await read(pane), header: await read(header) }
 }
@@ -171,11 +174,12 @@ test('nothing on the page moves and nothing covers Send while a word, a failure 
   const bar = await asking(page, api, s)
   const row = lineRow(page)
   const before = await boxes(page)
+  expect(Object.values(before).every(Boolean), 'Send, the pane and the header are drawn').toBe(true)
   const covers = async () => {
     const r = (await row.boundingBox())!
-    const send = before.send
+    const send = before.send!
     expect(r.y, 'the row starts under Send').toBeGreaterThanOrEqual(send.y + send.height - BOX_SLACK)
-    expect(r.y, "the row starts under the terminal's pane").toBeGreaterThanOrEqual(before.pane.y + before.pane.height - BOX_SLACK)
+    expect(r.y, "the row starts under the terminal's pane").toBeGreaterThanOrEqual(before.pane!.y + before.pane!.height - BOX_SLACK)
     const atSend = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-quick-reply] button[type="submit"]'), { x: send.x + send.width / 2, y: send.y + send.height / 2 })
     expect(atSend, "Send is the element at Send's centre").toBe(true)
   }
@@ -184,17 +188,17 @@ test('nothing on the page moves and nothing covers Send while a word, a failure 
   await expect(row.locator('[data-line-word]')).toBeVisible()
   expect(await boxes(page)).toEqual(before)
   await covers()
-  // A failure.
-  await replyNotSent(page, bar)
-  expect(await boxes(page)).toEqual(before)
-  await covers()
-  // A message with a button, once the failure is dismissed (a message with a button said while a failure stands passes as a word).
-  await row.locator('[data-line-dismiss]').click()
+  // A message with a button. The line typed into the terminal for it ends the question, which takes the reply bar away: asked
+  // again, the bar and its Send are drawn again, where they were (the column's own layout, not the line's).
   await typeLine(page, 'stub open https://example.test/line-still')
   await expect(row.locator('[data-line-left="button"]')).toBeVisible({ timeout: 30_000 })
-  // The line typed into the terminal ended the question: asked again, the reply bar and its Send are back where they were.
   await asking(page, api, s)
   await expect.poll(() => boxes(page), { timeout: 15_000, message: 'the column laid out again for the question come back' }).toEqual(before)
+  await covers()
+  // A failure, over the message with a button.
+  await replyNotSent(page, bar)
+  await expect(row.locator('[data-line-left="failure"]')).toBeVisible()
+  expect(await boxes(page)).toEqual(before)
   await covers()
   await expect(row.locator('[data-line-word]')).toHaveCount(0, { timeout: WORD_GONE_MS })
   expect(await boxes(page)).toEqual(before)
