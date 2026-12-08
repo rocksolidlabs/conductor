@@ -97,15 +97,15 @@ The workbench, embedded in the binary: npm packages in the web bundle
   @shikijs/vscode-textmate 10.0.2                          MIT
   @tanstack/virtual-core 3.17.11                           MIT
   @tanstack/vue-virtual 3.13.39                            MIT
-  @unhead/vue 3.4.1                                        MIT
+  @unhead/vue 3.5.2                                        MIT
   @upsetjs/venn.js 2.0.0                                   MIT
   @vue-flow/background 1.3.2                               MIT
   @vue-flow/controls 1.1.3                                 MIT
   @vue-flow/core 1.48.2                                    MIT
-  @vue/reactivity 3.5.43                                   MIT
-  @vue/runtime-core 3.5.43                                 MIT
-  @vue/runtime-dom 3.5.43                                  MIT
-  @vue/shared 3.5.43                                       MIT
+  @vue/reactivity 3.5.46                                   MIT
+  @vue/runtime-core 3.5.46                                 MIT
+  @vue/runtime-dom 3.5.46                                  MIT
+  @vue/shared 3.5.46                                       MIT
   @vueuse/core 14.4.0                                      MIT
   @vueuse/shared 14.4.0                                    MIT
   @xterm/addon-fit 0.11.0                                  MIT
@@ -163,7 +163,7 @@ The workbench, embedded in the binary: npm packages in the web bundle
   dayjs 1.11.23                                            MIT
   defu 6.1.7                                               MIT
   destr 2.0.5                                              MIT
-  dompurify 3.4.15                                         (MPL-2.0 OR Apache-2.0)
+  dompurify 3.5.0                                          (MPL-2.0 OR Apache-2.0)
   elkjs 0.9.3                                              EPL-2.0
   embla-carousel 8.6.0                                     MIT
   embla-carousel-auto-height 8.6.0                         MIT
@@ -194,8 +194,8 @@ The workbench, embedded in the binary: npm packages in the web bundle
   mdurl 2.1.0                                              MIT
   mermaid 12.2.0                                           MIT
   monaco-editor 0.57.0                                     MIT; see its notice files, printed below
-  nostics 1.3.0                                            MIT
-  nuxt 4.5.2                                               MIT
+  nostics 1.4.0                                            MIT
+  nuxt 4.7.0                                               MIT
   ofetch 1.5.1                                             MIT
   ohash 2.0.12                                             MIT
   oniguruma-parser 0.12.2                                  MIT
@@ -216,12 +216,10 @@ The workbench, embedded in the binary: npm packages in the web bundle
   ts-dedent 2.3.0                                          MIT
   uc.micro 3.0.0                                           MIT
   ufo 1.6.4                                                MIT
-  unctx 3.0.1                                              MIT
-  unhead 3.4.1                                             MIT
+  unhead 3.5.2                                             MIT
   uuid 14.0.3                                              MIT
   vaul-vue 0.4.1                                           MIT
-  vue 3.5.43                                               MIT
-  vue-router 5.3.1                                         MIT
+  vue-router 5.5.1                                         MIT
   wheel-gestures 2.3.0                                     MIT
   zwitch 2.0.4                                             MIT
   Inter (font)                                             OFL-1.1
@@ -232,7 +230,7 @@ The desktop app: Electron and its packages
   argparse 2.0.1                                           Python-2.0
   builder-util-runtime 9.7.0                               MIT
   debug 4.4.3                                              MIT
-  electron 44.5.1                                          MIT
+  electron 44.11.5                                         MIT
     (Chromium's and Node.js's own notices ship in the app's resources as LICENSES.chromium.html)
   electron-updater 6.8.9                                   MIT
   fs-extra 10.1.0                                          MIT
@@ -23174,7 +23172,7 @@ SOFTWARE.
 The same text as @tanstack/virtual-core 3.17.11's above.
 
 ==============================================================================
-@unhead/vue 3.4.1
+@unhead/vue 3.5.2
 ==============================================================================
 
 --- LICENSE
@@ -23293,7 +23291,7 @@ SOFTWARE.
 The same text as @vue-flow/controls 1.1.3's above.
 
 ==============================================================================
-@vue/reactivity 3.5.43
+@vue/reactivity 3.5.46
 ==============================================================================
 
 --- LICENSE
@@ -23321,28 +23319,28 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-@vue/runtime-core 3.5.43
+@vue/runtime-core 3.5.46
 ==============================================================================
 
 --- LICENSE
 
-The same text as @vue/reactivity 3.5.43's above.
+The same text as @vue/reactivity 3.5.46's above.
 
 ==============================================================================
-@vue/runtime-dom 3.5.43
-==============================================================================
-
---- LICENSE
-
-The same text as @vue/reactivity 3.5.43's above.
-
-==============================================================================
-@vue/shared 3.5.43
+@vue/runtime-dom 3.5.46
 ==============================================================================
 
 --- LICENSE
 
-The same text as @vue/reactivity 3.5.43's above.
+The same text as @vue/reactivity 3.5.46's above.
+
+==============================================================================
+@vue/shared 3.5.46
+==============================================================================
+
+--- LICENSE
+
+The same text as @vue/reactivity 3.5.46's above.
 
 ==============================================================================
 @vueuse/core 14.4.0
@@ -24444,7 +24442,7 @@ destr 2.0.5
 The same text as defu 6.1.7's above.
 
 ==============================================================================
-dompurify 3.4.15
+dompurify 3.5.0
 ==============================================================================
 
 --- LICENSE
@@ -24829,7 +24827,11 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 --- dist/purify.es.mjs (the file's own notice)
 
-! @license DOMPurify 3.4.15 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.4.15/LICENSE
+! @license DOMPurify 3.5.0 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.0/LICENSE
+
+--- dist/purify.es.mjs (the file's own notice)
+
+! regenerator-runtime -- Copyright (c) 2014-present, Facebook, Inc. -- license (MIT): https://github.com/babel/babel/blob/main/packages/babel-helpers/LICENSE
 
 ==============================================================================
 elkjs 0.9.3
@@ -26676,7 +26678,7 @@ Git Logo by [Jason Long](https://bsky.app/profile/jasonlong.me) is licensed unde
 
 --- esm/vs/base/browser/dompurify/dompurify.js (the file's own notice)
 
-The same text as dompurify 3.4.15's above.
+! @license DOMPurify 3.4.15 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.4.15/LICENSE
 
 --- esm/vs/base/common/marked/marked.js (the file's own notice)
 
@@ -26691,7 +26693,7 @@ https://github.com/markedjs/marked
 --------------------------------------------------------------------------------------------
 
 ==============================================================================
-nostics 1.3.0
+nostics 1.4.0
 ==============================================================================
 
 --- LICENSE
@@ -26719,7 +26721,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-nuxt 4.5.2
+nuxt 4.7.0
 ==============================================================================
 
 --- LICENSE
@@ -27168,40 +27170,12 @@ ufo 1.6.4
 The same text as defu 6.1.7's above.
 
 ==============================================================================
-unctx 3.0.1
+unhead 3.5.2
 ==============================================================================
 
 --- LICENSE
 
-MIT License
-
-Copyright (c) 2022 - Pooya Parsa <pooya@pi0.io>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-==============================================================================
-unhead 3.4.1
-==============================================================================
-
---- LICENSE
-
-The same text as @unhead/vue 3.4.1's above.
+The same text as @unhead/vue 3.5.2's above.
 
 ==============================================================================
 uuid 14.0.3
@@ -27248,15 +27222,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-vue 3.5.43
-==============================================================================
-
---- LICENSE
-
-The same text as @vue/reactivity 3.5.43's above.
-
-==============================================================================
-vue-router 5.3.1
+vue-router 5.5.1
 ==============================================================================
 
 --- LICENSE
@@ -27714,7 +27680,7 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN 
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-electron 44.5.1
+electron 44.11.5
 ==============================================================================
 
 --- LICENSE
