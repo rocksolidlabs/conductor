@@ -132,7 +132,7 @@ func (s *Server) MemberMove(_ context.Context, local *session.Local, fresh bool)
 	}
 	term := s.terminalStart(l)
 	if fresh {
-		if chat, term, err = s.freshMemberStarts(local, l, chat, term); err != nil {
+		if chat, term, err = s.freshStarts(local, l, false, chat, term); err != nil {
 			return session.MoveStarts{}, memberReason(err)
 		}
 	}
@@ -144,16 +144,23 @@ func (s *Server) MemberMove(_ context.Context, local *session.Local, fresh bool)
 	return m, nil
 }
 
-// freshMemberStarts are the starts of a fresh member's move (MoveFresh):
-// only a conversation's FIRST start is fresh. The chat's child starts a
+// freshStarts are the starts of a fresh move (a member's MoveFresh, a
+// person's opening in Chat or press of Chat before the first reply):
+// person says whose, a person's chat keeping its permission mode
+// (personChatArgv) where a member's takes none of Conductor's
+// (memberChatArgv). Only a conversation's FIRST start is fresh. The chat's child starts a
 // new conversation by the session recipe's start, and the terminal the move
 // falls back to starts afresh on another; once a chat's child has started
 // on a conversation, every later start on it (the chat's restart past its
 // input bound, the way back to its terminal) resumes it, as any other
 // conversation is resumed, for the recipe's start on an id in use is
 // refused. resumeChat and resumeTerm are those resuming starts.
-func (s *Server) freshMemberStarts(local *session.Local, l *chatLaunch, resumeChat session.ProtocolStart, resumeTerm func(context.Context, string, uint16, uint16) (session.Process, error)) (session.ProtocolStart, func(context.Context, string, uint16, uint16) (session.Process, error), error) {
-	freshChat, err := s.chatStartWith(local, memberChatArgv(true))
+func (s *Server) freshStarts(local *session.Local, l *chatLaunch, person bool, resumeChat session.ProtocolStart, resumeTerm func(context.Context, string, uint16, uint16) (session.Process, error)) (session.ProtocolStart, func(context.Context, string, uint16, uint16) (session.Process, error), error) {
+	argv := memberChatArgv(true)
+	if person {
+		argv = personChatArgv(true)
+	}
+	freshChat, err := s.chatStartWith(local, argv)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -198,6 +205,26 @@ func memberChatArgv(fresh bool) func(l *chatLaunch, conversation, hooks string, 
 			cl.Fresh = catalog.Expand(l.agent.Session.StartArgs, conversation)
 		}
 		argv, err := agentproto.ClaudeArgs(cl)
+		return argv, agentproto.CodexResume{}, err
+	}
+}
+
+// personChatArgv is the argv of a person's chat's child (chatArgv) and,
+// fresh, of Claude Code's on a new conversation by the session recipe's
+// start in place of --resume, its permission mode the person's chat's.
+func personChatArgv(fresh bool) func(l *chatLaunch, conversation, hooks string, mcp bool) ([]string, agentproto.CodexResume, error) {
+	if !fresh {
+		return chatArgv
+	}
+	return func(l *chatLaunch, conversation, hooks string, mcp bool) ([]string, agentproto.CodexResume, error) {
+		if l.agent.Protocol.Name != agentproto.ClaudeStreamJSON || l.agent.Session == nil || len(l.agent.Session.StartArgs) == 0 {
+			return nil, agentproto.CodexResume{}, errNoChat
+		}
+		argv, err := agentproto.ClaudeArgs(agentproto.ClaudeLaunch{
+			Command: l.agent.Command, Protocol: l.agent.Protocol.Args, Conversation: conversation,
+			Model: l.model, Yolo: l.yolo, YoloArgs: recipeYolo(l.agent), LaunchArgs: l.args, HooksDir: hooks, NoMCP: !mcp,
+			PermissionHost: true, Fresh: catalog.Expand(l.agent.Session.StartArgs, conversation),
+		})
 		return argv, agentproto.CodexResume{}, err
 	}
 }

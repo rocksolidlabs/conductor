@@ -99,3 +99,54 @@ func TestNoMessageIsSaidOnAChatAlone(t *testing.T) {
 		}
 	}
 }
+
+// A session that opens in Chat is told by the way message's and the
+// welcome's two booleans: each round-trips, absent unless set; opens and
+// opensShown are said on a terminal way alone, and opensShown only beside
+// opens (a way message otherwise is refused, never sent).
+func TestWayOpensValid(t *testing.T) {
+	for _, m := range []Way{
+		{T: CtlWay, Way: WayTerminal, Opens: true},
+		{T: CtlWay, Way: WayTerminal, Opens: true, OpensShown: true},
+		{T: CtlWay, Way: WayTerminal, Opens: true, Moving: true},
+	} {
+		f, err := EncodeWay(m)
+		if err != nil {
+			t.Fatalf("%+v: %v", m, err)
+		}
+		var back Way
+		if err := json.Unmarshal(f[1:], &back); err != nil || back != m {
+			t.Fatalf("read back %+v (%v), want %+v", back, err, m)
+		}
+	}
+	f, _ := EncodeWay(Way{Way: WayTerminal, Opens: true, OpensShown: true})
+	if fr, _ := Decode(f); string(fr.Payload) != `{"t":"way","way":"terminal","opens":true,"opensShown":true}` {
+		t.Fatalf("a way message with both: %s", fr.Payload)
+	}
+	f, _ = EncodeWay(Way{Way: WayTerminal})
+	if strings.Contains(string(f), "opens") {
+		t.Fatalf("a way message without them: %s", f)
+	}
+	for _, m := range []Way{
+		{T: CtlWay, Way: WayProtocol, Opens: true},
+		{T: CtlWay, Way: WayProtocol, Opens: true, OpensShown: true},
+		{T: CtlWay, Way: WayProtocol, OpensShown: true},
+		{T: CtlWay, Way: WayTerminal, OpensShown: true},
+	} {
+		if m.Valid() {
+			t.Errorf("%+v taken", m)
+		}
+		if _, err := EncodeWay(m); err == nil {
+			t.Errorf("%+v encoded", m)
+		}
+	}
+	w, _ := json.Marshal(Welcome{T: CtlWelcome, Way: ""})
+	if strings.Contains(string(w), "opens") {
+		t.Fatalf("a welcome without them: %s", w)
+	}
+	var back Welcome
+	w, _ = json.Marshal(Welcome{T: CtlWelcome, Opens: true, OpensShown: true})
+	if err := json.Unmarshal(w, &back); err != nil || !back.Opens || !back.OpensShown || !strings.Contains(string(w), `"opens":true,"opensShown":true`) {
+		t.Fatalf("a welcome with both: %s (%v)", w, err)
+	}
+}

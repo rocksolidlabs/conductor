@@ -699,6 +699,19 @@ describe("the operator's own typed line (I19, row 12)", () => {
     expect(chat.OPERATOR_ONLY_LINE).toBe('Only the person who runs this server, signed in to it directly, can message a Codex chat.')
   })
 
+  it('reads an opening on the way message: two booleans, on a terminal way alone, opensShown only beside opens', () => {
+    expect(chat.validWay({ t: 'way', way: 'terminal', opens: true })).toBe(true)
+    expect(chat.validWay({ t: 'way', way: 'terminal', opens: true, opensShown: true })).toBe(true)
+    expect(chat.validWay({ t: 'way', way: 'terminal', opens: true, moving: true })).toBe(true)
+    expect(chat.validWay({ t: 'way', way: 'terminal', opens: false })).toBe(true)
+    // Where it does not belong the message is not acted on.
+    expect(chat.validWay({ t: 'way', way: 'protocol', opens: true })).toBe(false)
+    expect(chat.validWay({ t: 'way', way: 'protocol', opensShown: true })).toBe(false)
+    expect(chat.validWay({ t: 'way', way: 'terminal', opensShown: true })).toBe(false)
+    expect(chat.validWay({ t: 'way', way: 'terminal', opens: 'true' })).toBe(false)
+    expect(chat.validWay({ t: 'way', way: 'terminal', opens: true, opensShown: 1 })).toBe(false)
+  })
+
   it('reads a move under way on the way message, a boolean, never beside a noted move', () => {
     expect(chat.validWay({ t: 'way', way: 'terminal', moving: true })).toBe(true)
     expect(chat.validWay({ t: 'way', way: 'protocol', protocol: 'codex-app-server', moving: true })).toBe(true)
@@ -746,5 +759,43 @@ describe("the agent's own commands (row 12)", () => {
     // A field it does not read refuses the whole message, never taken without it.
     expect(chat.decodeTranscript(enc({ t: 'commands', rev: 1, commands: [], account: {} }))).toBeNull()
     expect(chat.decodeTranscript(enc({ t: 'commands', rev: 1, commands: [{ name: 'compact', description: 'x' }] }))).toBeNull()
+  })
+})
+
+describe('submit_entry', () => {
+  it('is read strictly: a request of 1 to 32 bytes of printable ASCII and no space, an entry\'s seq a whole number above zero', () => {
+    expect(chat.decodeSubmitEntry({ t: 'submit_entry', reqId: 's1', seq: 7 })).toEqual({ t: 'submit_entry', reqId: 's1', seq: 7 })
+    expect(chat.decodeSubmitEntry({ t: 'submit_entry', reqId: 'r'.repeat(chat.MAX_ANSWER_REQ_ID), seq: 1 })).not.toBeNull()
+    for (const bad of [
+      { t: 'submit_entry', reqId: '', seq: 1 },
+      { t: 'submit_entry', reqId: 'r'.repeat(chat.MAX_ANSWER_REQ_ID + 1), seq: 1 },
+      { t: 'submit_entry', reqId: 'a b', seq: 1 },
+      { t: 'submit_entry', reqId: 'aé', seq: 1 },
+      { t: 'submit_entry', reqId: 's1', seq: 0 },
+      { t: 'submit_entry', reqId: 's1', seq: -1 },
+      { t: 'submit_entry', reqId: 's1', seq: 1.5 },
+      { t: 'submit_entry', reqId: 's1', seq: '7' },
+      { t: 'submit_entry', reqId: 7, seq: 7 },
+      { t: 'submit_ok', reqId: 's1', seq: 7 },
+      null,
+      'submit_entry',
+    ])
+      expect(chat.decodeSubmitEntry(bad), JSON.stringify(bad)).toBeNull()
+  })
+})
+
+// key (internal/proto Key, DecodeKey; docs/protocol.md, Control messages): the page's message names a standalone Escape, as the owner
+// reads it, within the owner's bound.
+describe('the key message', () => {
+  it('is the owner’s shape, its one key and its bound', () => {
+    const control = readFileSync(fileURLToPath(new URL('../../../internal/proto/control.go', import.meta.url)), 'utf8')
+    expect(/\bMaxKeyMessage = 64\b/.test(control)).toBe(true)
+    expect(/\bKeyEscape = "escape"/.test(control)).toBe(true)
+    expect(chat.MAX_KEY_MESSAGE).toBe(64)
+    const frame = chat.encodeKey(chat.KEY_ESCAPE)
+    expect(frame[0]).toBe(FrameType.Control)
+    const payload = frame.subarray(1)
+    expect(new TextDecoder().decode(payload)).toBe('{"t":"key","key":"escape"}')
+    expect(payload.length).toBeLessThanOrEqual(chat.MAX_KEY_MESSAGE)
   })
 })

@@ -352,7 +352,7 @@ func TestMoveFreshRefusedAfterInput(t *testing.T) {
 		}
 		// A dialog Conductor does not know (Claude Code's question about a
 		// folder's tool servers): its keys move and answer within it.
-		draw(t, s, p, " New MCP server found in .mcp.json: tools\r\n\r\n ❯ Use this and all future MCP servers in this project\r\n   Use this MCP server\r\n\r\n Enter to confirm · Esc to reject")
+		draw(t, s, p, toolsOneFrame)
 		moveWaitFor(t, "the trust question gone", func() bool {
 			att := s.Info().Attention
 			return !(att.State == AttentionNeedsInput && att.Source == SourceTrust) && !s.startupMayShow()

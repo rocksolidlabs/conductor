@@ -10,12 +10,15 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { findFileLocations } from '~/utils/links'
 import { openWebLink, terminalLinkHandler, type LinkTip } from '~/utils/terminalLinks'
 import { ALT_PASSTHROUGH_CODES, usePageAltCodes } from '~/composables/useShortcuts'
-import { NEWLINE_IN_PROMPT, newlineChord } from '~/utils/terminalKeys'
-import { closeReason, encodeText, type ActivityEntry, type Attention, type ChatHistory, type ChatMessage, type ChatPost, type ChatRoster, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimSwapChoice, type Role, type TranscriptEntry, type TransportKind, type ViewerInfo, type Welcome } from '~/utils/protocol'
+import { escapeEmission, namedEscape, NEWLINE_IN_PROMPT, newlineChord } from '~/utils/terminalKeys'
+import { closeReason, encodeText, KEY_ESCAPE, type ActivityEntry, type Attention, type ChatHistory, type ChatMessage, type ChatPost, type ChatRoster, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimSwapChoice, type Role, type TranscriptEntry, type TransportKind, type ViewerInfo, type Welcome } from '~/utils/protocol'
 import type { CloseInfo, TerminalTransport, TransportState } from '~/utils/transport/types'
 import type { LaneWire } from '~/utils/transport/decide'
 import type { QuestionReply, ReplyTaken } from '~/utils/reply'
 import { useSessionConnection } from '~/composables/useSessionConnection'
+import { usePendingLine } from '~/composables/usePendingLine'
+import { PendingLines } from '~/utils/pendingLine'
+import { BOX_LINES, OwnLines, RowDrafts } from '~/utils/rowDrafts'
 import { FIT_DEBOUNCE_MS, helloSize, tileFit, tileScale } from '~/utils/tile'
 import { noticeAfterMove, noticeAfterWay, type WayNotice } from '~/utils/wayNotice'
 import { TerminalStream } from '~/utils/terminalStream'
@@ -108,6 +111,11 @@ function tell(text: string, move = false) {
 }
 /** The role the server gave this connection: a view-only one never sizes the session, whatever the page asked for. */
 const role = ref<Role | ''>('')
+/**
+ * A standalone Escape keydown seen by the terminal's key handler (namedEscape), until the terminal's next emission or the end of the
+ * keydown's task: its byte, emitted then, goes as a `key` naming it.
+ */
+let escapeMarked = false
 // Who sizes the session (round 14). An owner whose welcome says `sizer` sizes it by one viewer: this view fills its pane and sizes the
 // session only while it holds the size; otherwise it shows the session's grid scaled to its pane, and a control viewer gets Fit to my
 // window to take the size. An older owner (no `sizer`) takes every controller's size, as before.
@@ -383,11 +391,39 @@ conn.onOutput((data) => term?.write(data))
 conn.onControl(handleControl)
 conn.onTranscript(() => transcriptFrames.value++)
 /**
+ * The session's first line (utils/pendingLine.ts), kept by this window: in the app's store beside the box drafts where the page keeps
+ * the session's line (`draftKey`), else in this view's own (a link's page), which its chat's box then keeps its line in too. The full
+ * view sends it by itself, once, when the chat is ready, or hands it back to the box (usePendingLine).
+ */
+const pendingKey = computed(() => props.draftKey ?? '')
+const pendingLines: PendingLines = props.draftKey ? usePendingLines() : (reactive(new PendingLines()) as PendingLines)
+const viewLines = props.draftKey ? null : { drafts: reactive(new RowDrafts()) as RowDrafts, own: reactive(new OwnLines()) as OwnLines }
+if (viewLines) provide(BOX_LINES, viewLines)
+if (!props.compact)
+  usePendingLine(conn, {
+    lines: pendingLines,
+    key: () => pendingKey.value,
+    mayWrite: () => conn.role.value === 'control' && !props.readOnly && !ended.value,
+    ended: () => ended.value,
+    drafts: viewLines?.drafts ?? useBoxDrafts(),
+    own: viewLines?.own ?? useOwnLines(),
+  })
+/**
+ * A session that opens in Chat (the connection's `opens`), while its terminal is not shown (`opensShown`): the full view draws the chat
+ * starting over the terminal's pane, which stays attached, sized as any terminal and inert under it (ChatView's `starting`); and,
+ * where this window knows the session opens in Chat (it launched it so, or its connection said so, its terminal shown or not), while
+ * the move to its chat that began from there runs, and before its connection's welcome: the window that launched the session so draws
+ * the chat from its first paint, never a terminal and its connecting card first (a welcome that says otherwise ends the mark,
+ * usePendingLine). A tile shows its terminal meanwhile. A session that ended (its status) is not starting: its terminal, and what its
+ * program printed as it ended, is drawn.
+ */
+const starting = computed(() => !props.compact && !ended.value && ((conn.opens.value && !conn.opensShown.value) || (pendingLines.opening(pendingKey.value) && (!conn.welcome.value || (conn.way.value === 'protocol' && conn.moving.value)))))
+/**
  * A chat (the session's way `protocol`) is drawn by ChatView over the terminal's pane, from the same connection (design 11); the
  * terminal stays mounted under it, hidden, with its marks, for the move back. A tile shows the end of the conversation, read-only
  * (ChatView's tile form), never an empty terminal.
  */
-const chatShown = computed(() => conn.way.value === 'protocol')
+const chatShown = computed(() => conn.way.value === 'protocol' || starting.value)
 // A move that ended where it began (its chat did not start) leaves the terminal at the size it had: the fit skipped meanwhile is
 // asked again. What the move's own refusal told goes with the move.
 watch(
@@ -955,7 +991,7 @@ function snapshot(): string[] | null {
   for (let y = 0; y < term.rows; y++) lines.push(b.getLine(b.viewportY + y)?.translateToString(true) ?? '')
   return lines
 }
-defineExpose({ connection: conn, showQuestion: () => chatView.value?.showQuestion(), showCode: (id: string) => chatView.value?.showCode(id), connect, disconnect, requestFile, writeFile, nvimOpen, nvimInput, nvimClose, nvimSwap, sendInput, submit, answer, chat, chatSend, lane, focus: () => term?.focus(), scrollToBottom: () => term?.scrollToBottom(), takeSize, sizerShown: () => !!sizerChip.value && !chatShown.value, snapshot, openPaste })
+defineExpose({ connection: conn, starting, showQuestion: () => chatView.value?.showQuestion(), showCode: (id: string) => chatView.value?.showCode(id), connect, disconnect, requestFile, writeFile, nvimOpen, nvimInput, nvimClose, nvimSwap, sendInput, submit, answer, chat, chatSend, lane, focus: () => term?.focus(), scrollToBottom: () => term?.scrollToBottom(), takeSize, sizerShown: () => !!sizerChip.value && !chatShown.value, snapshot, openPaste })
 
 onMounted(() => {
   // One handler for the terminal's web links of both kinds, the hyperlinks an agent prints (OSC 8, xterm's linkHandler: without it
@@ -1002,6 +1038,12 @@ onMounted(() => {
   // shortcut> is for the page, not the agent: xterm skips it and the keydown
   // bubbles to the shortcut handlers. Everything else reaches the PTY.
   term.attachCustomKeyEventHandler((e) => {
+    // A standalone Escape on a session that opens in Chat is marked here and named as it is emitted (onData); xterm handles the key as
+    // always, its composition flushed first and the event's propagation its own.
+    if (namedEscape(e, { escapeKey: conn.welcome.value?.escapeKey === true, opens: conn.opens.value, controls: conn.role.value === 'control', readOnly: props.readOnly })) {
+      escapeMarked = true
+      setTimeout(() => (escapeMarked = false), 0)
+    }
     // Copy and paste (round 15): the page copies; a paste is the browser's own, which reaches xterm's text area.
     const clip = clipboardKey(e, { hasSelection: !!term?.hasSelection(), canPaste: canPaste(), mac: isMac })
     if (clip) {
@@ -1062,7 +1104,11 @@ onMounted(() => {
   // A chat takes no keys, nor a session whose move is under way: what the hidden terminal would send (a key, a paste, a report it
   // answers) is sent nothing (the connection's takesTerminal).
   term.onData((data) => {
-    void conn.sendInput(encodeText(data))
+    // Every emission ends the mark of a standalone Escape; its own byte goes as a `key` naming it, in its turn, anything else as INPUT.
+    const emission = escapeEmission(escapeMarked, data)
+    escapeMarked = false
+    if (emission === 'key') void conn.sendKey(KEY_ESCAPE)
+    else void conn.sendInput(encodeText(data))
   })
   term.onBinary((data) => {
     if (!conn.takesTerminal()) return
@@ -1110,14 +1156,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="relative h-full w-full overflow-hidden" :class="compact ? '' : 'rounded-lg border border-default'" :data-session-way="conn.way.value" :data-way-noted="conn.noted.value || undefined" :data-welcomed="welcomed || undefined" :data-transcript-frames="transcriptFrames">
+  <div class="relative h-full w-full overflow-hidden" :class="compact ? '' : 'rounded-lg border border-default'" :data-session-way="conn.way.value" :data-way-noted="conn.noted.value || undefined" :data-opening="starting ? 'starting' : conn.opens.value && !ended ? 'shown' : undefined" :data-welcomed="welcomed || undefined" :data-transcript-frames="transcriptFrames">
     <UContextMenu :items="terminalMenu" :disabled="compact">
-      <div ref="host" class="terminal-host" :class="{ 'terminal-compact': compact, 'terminal-scale': scaledView, 'terminal-tile': props.fit === 'tile', invisible: chatShown }" :data-ended="ended ? 'true' : undefined" :data-renderer="renderer" :data-cols="grid.cols || undefined" :data-rows="grid.rows || undefined" :data-scaled-font="scaledAt" :data-scale-changes="scaleChanges" :data-scale-tries="scaleTries" :data-fit-passes="fitPasses" :data-fit-resizes="fitResizes" :aria-label="readOnly ? 'terminal (read-only)' : 'terminal'" role="region" />
+      <div ref="host" class="terminal-host" :class="{ 'terminal-compact': compact, 'terminal-scale': scaledView, 'terminal-tile': props.fit === 'tile', invisible: chatShown }" :inert="chatShown || undefined" :data-ended="ended ? 'true' : undefined" :data-renderer="renderer" :data-cols="grid.cols || undefined" :data-rows="grid.rows || undefined" :data-scaled-font="scaledAt" :data-scale-changes="scaleChanges" :data-scale-tries="scaleTries" :data-fit-passes="fitPasses" :data-fit-resizes="fitResizes" :aria-label="readOnly ? 'terminal (read-only)' : 'terminal'" role="region" />
     </UContextMenu>
 
     <!-- A chat, over the terminal's pane: the whole view, or a tile's form (the end of the conversation, read-only). The page's `ask` (the card for a question) goes to the chat,
          which draws it just above its box. -->
-    <ChatView v-if="chatShown && !compact" ref="chatView" :connection="conn" :read-only="readOnly || ended" :operator="operator" :verbatim="verbatim" :opens-changes="opensChanges" :open-terminal="openTerminal" :agent-name="agentName" :agent-id="agentId" :draft-key="draftKey" :asked="asked" class="absolute inset-0 z-10" @open-diff="emit('openChange', $event)" @reply="(text, question, taken) => emit('reply', text, question, taken)">
+    <ChatView v-if="chatShown && !compact" ref="chatView" :connection="conn" :starting="starting" :pending="pendingLines" :pending-key="pendingKey" :read-only="readOnly || ended" :operator="operator" :verbatim="verbatim" :opens-changes="opensChanges" :open-terminal="openTerminal" :agent-name="agentName" :agent-id="agentId" :draft-key="draftKey" :asked="asked" class="absolute inset-0 z-10" @open-diff="emit('openChange', $event)" @reply="(text, question, taken) => emit('reply', text, question, taken)">
       <template v-if="$slots.ask" #ask><slot name="ask" /></template>
     </ChatView>
     <ChatView v-else-if="chatShown" tile :connection="conn" read-only :operator="operator" class="absolute inset-0 z-10" />
@@ -1162,7 +1208,9 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="compact && overlay" class="absolute inset-0 z-20 flex items-center justify-center bg-black/60 text-[10px] text-white">{{ overlay.title }}</div>
-    <div v-else-if="overlay || connecting" class="absolute inset-0 z-20 flex items-center justify-center bg-black/60 backdrop-blur-[1px]">
+    <!-- While the chat is drawn starting the connection is made under it: no connecting card over it (a failure's card still shows);
+         nor once the welcome is read, while the connect's last step ends. -->
+    <div v-else-if="overlay || (connecting && !welcomed && !starting)" class="absolute inset-0 z-20 flex items-center justify-center bg-black/60 backdrop-blur-[1px]">
       <div class="flex flex-col items-center gap-3 rounded-lg bg-default/95 px-6 py-5 text-center shadow-lg border border-default max-w-sm">
         <template v-if="connecting && !overlay">
           <UIcon name="i-lucide-loader-circle" class="size-6 animate-spin text-primary" />

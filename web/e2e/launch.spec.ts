@@ -33,6 +33,45 @@ test('on a workbench at this computer the launch dialog has one answer and launc
   await expect.poll(async () => (await list()).map((s) => s.id).filter((id) => !before.has(id)), { timeout: 15_000 }).toEqual([launched])
 })
 
+// A launch takes the person to the new session's page and raises no "Session started" toast over it (#1255): the page says it, and
+// the toast covered the box's Send for its five seconds. Every frame and every change of the page is looked at from the press for
+// five seconds: a toast drawn for one frame fails.
+test('a launch opens the session\'s page and no toast says it started, at any moment of its first five seconds', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Launch agent' }).first().click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: 'Launch' })).toBeVisible()
+  await page.evaluate(() => {
+    const w = window as unknown as { __toastLooks: Array<{ toast: boolean; path: string; at: number }>; __toastDone?: boolean; __toastFrom?: number }
+    w.__toastLooks = []
+    const look = () => {
+      if (w.__toastDone) return
+      const at = w.__toastFrom === undefined ? 0 : performance.now() - w.__toastFrom
+      w.__toastLooks.push({ toast: (document.body.textContent ?? '').includes('Session started'), path: location.pathname, at })
+      if (w.__toastFrom !== undefined && at >= 5000) w.__toastDone = true
+    }
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
+    const frame = () => {
+      look()
+      if (!w.__toastDone) requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/sessions')
+  await page.evaluate(() => ((window as unknown as { __toastFrom?: number }).__toastFrom = performance.now()))
+  await dialog.getByRole('button', { name: 'Launch' }).click()
+  const answer = await created
+  const launched = answer.ok() ? ((await answer.json()) as Session).id : ''
+  if (launched) sessions.push(launched)
+  expect(answer.status(), 'the launch made a session').toBe(201)
+  await expect(page).toHaveURL(new RegExp(`/sessions/${launched}$`), { timeout: 15_000 })
+  await expect(page.locator('[data-session-way]').first()).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => page.evaluate(() => !!(window as unknown as { __toastDone?: boolean }).__toastDone), { timeout: 20_000 }).toBe(true)
+  const looks = await page.evaluate(() => (window as unknown as { __toastLooks: Array<{ toast: boolean; path: string; at: number }> }).__toastLooks)
+  expect(looks.filter((l) => l.path === `/sessions/${launched}`).length).toBeGreaterThan(20)
+  expect(looks.filter((l) => l.toast)).toEqual([])
+})
+
 // The dialog's first open on a page says it is checking while the catalog is
 // under way, never a blank grid or "no agents" (round 14: on the Windows
 // app's first open the list stayed empty for a long while); opened again it

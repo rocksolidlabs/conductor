@@ -20,7 +20,10 @@ import {
   encodeDecide,
   encodeFileWrite,
   encodeInput,
+  encodeKey,
+  type KEY_ESCAPE,
   encodeText,
+  decodeSubmitEntry,
   MAX_WRITE_BYTES,
   MAX_WRITE_HEADER,
   parseJSON,
@@ -83,11 +86,13 @@ export abstract class BaseTransport implements TerminalTransport {
   /** nvim_open requests waiting for their `opened` or `error` event, by reqId (design round 12, F8). */
   protected nvimOpens = new Map<string, { resolve: (ev: NvimEvent) => void; reject: (e: Error) => void; timer: number }>()
   /** Answers waiting for the owner's word (`answer_ok`, or an `error` naming them), by reqId. */
-  protected answers = new Map<string, { resolve: (taken: boolean) => void; reject: (e: Error) => void; timer: number }>()
+  protected answers = new Map<string, { resolve: (taken: boolean) => void; reject: (e: Error) => void; timer: number; entry?: (seq: number) => void }>()
   /** The owner's welcome said `answer`: it takes replies that name their question. */
   protected takesAnswers = false
   /** The owner's welcome said `submitAck`: it answers a submit that names its request (#322). */
   protected acksSubmits = false
+  /** The owner's welcome said `submitEntry`: a submit may ask which entry it made. */
+  protected givesEntries = false
   /** The owner's welcome said `decisions`: this connection is a decision link's, and takes the lane (decide.ts). */
   protected takesDecisions = false
   /** Lane reads waiting for their DECISION frame and decides for their `decide_ok`, by reqId; a `decide_refused` settles either. */
@@ -131,6 +136,11 @@ export abstract class BaseTransport implements TerminalTransport {
     this.send(encodeInput(data))
   }
 
+  sendKey(key: typeof KEY_ESCAPE): void {
+    if (this.state.value !== 'open') return
+    this.send(encodeKey(key))
+  }
+
   submit(text: string): boolean {
     if (this.state.value !== 'open') return false
     return this.sendFitting(encodeControl({ t: 'submit', text }))
@@ -149,8 +159,16 @@ export abstract class BaseTransport implements TerminalTransport {
    * a session that asks, nothing typed; `input_failed`: typed and not entered), the connection's end, or no word in
    * ANSWER_TIMEOUT_MS. To an older owner it goes as a plain `submit` and settles false at once. A line whose frame would pass
    * MAX_CONTROL as encoded is not sent: a ReplyError coded TOO_LONG, in CONTROL_TOO_LARGE's words.
+   *
+   * `untilClosed` waits for the owner's word as long as the connection lives, with no timer of the page's: the owner's
+   * `submit_ok` comes at the agent's acknowledgement, up to its AcceptWait (30 s) after the write, later than ANSWER_TIMEOUT_MS. Its
+   * waiter leaves at that word or at the connection's end (`closed`), as every waiter does at a close. Only a caller that says
+   * the wait itself (a session's first line, usePendingLine) passes it.
+   *
+   * `entry`, where the owner's welcome said `submitEntry`, asks `wantEntry`: the owner's `submit_entry` for this request is handed to
+   * it with the entry's seq, without settling the request, whose own word still comes, before or after it.
    */
-  submitAcked(text: string, opts: { unlessWaiting?: boolean; expand?: boolean } = {}): Promise<boolean> {
+  submitAcked(text: string, opts: { unlessWaiting?: boolean; expand?: boolean; untilClosed?: boolean; entry?: (seq: number) => void } = {}): Promise<boolean> {
     if (this.state.value !== 'open') return Promise.reject(new ReplyError('not_connected', 'not connected'))
     if (!this.acksSubmits) {
       if (!this.submit(text)) return Promise.reject(new ReplyError(TOO_LONG, CONTROL_TOO_LARGE))
@@ -158,14 +176,17 @@ export abstract class BaseTransport implements TerminalTransport {
     }
     const reqId = `s${(++this.reqCounter).toString(36)}`
     // `expand` (I19) only where the caller asks for it; an older owner, which acknowledges nothing, is sent the plain submit above.
-    const frame = encodeControl({ t: 'submit', text, reqId, ...(opts.unlessWaiting ? { unlessWaiting: true } : {}), ...(opts.expand ? { expand: true } : {}) })
+    const asksEntry = !!opts.entry && this.givesEntries
+    const frame = encodeControl({ t: 'submit', text, reqId, ...(opts.unlessWaiting ? { unlessWaiting: true } : {}), ...(opts.expand ? { expand: true } : {}), ...(asksEntry ? { wantEntry: true } : {}) })
     if (!controlFits(frame)) return Promise.reject(new ReplyError(TOO_LONG, CONTROL_TOO_LARGE))
     return new Promise((resolve, reject) => {
-      const timer = window.setTimeout(() => {
-        this.answers.delete(reqId)
-        reject(new ReplyError('no_word', 'the session did not say whether it typed the line'))
-      }, ANSWER_TIMEOUT_MS)
-      this.answers.set(reqId, { resolve, reject, timer })
+      const timer = opts.untilClosed
+        ? 0
+        : window.setTimeout(() => {
+            this.answers.delete(reqId)
+            reject(new ReplyError('no_word', 'the session did not say whether it typed the line'))
+          }, ANSWER_TIMEOUT_MS)
+      this.answers.set(reqId, { resolve, reject, timer, ...(asksEntry ? { entry: opts.entry } : {}) })
       this.send(frame)
     })
   }
@@ -516,6 +537,13 @@ export abstract class BaseTransport implements TerminalTransport {
   }
 
   protected handleControl(msg: ControlMessage): void {
+    // Which entry a submit made: handed to its waiter, which it does not settle; one for a request that no longer waits, or not as
+    // ruled, is dropped. It goes no further.
+    if (msg.t === 'submit_entry') {
+      const w = decodeSubmitEntry(msg)
+      if (w) this.answers.get(w.reqId)?.entry?.(w.seq)
+      return
+    }
     // The owner's word on an answer or a submit is that request's own, not the page's: it settles the reply and goes no further.
     if ((msg.t === 'answer_ok' || msg.t === 'submit_ok' || msg.t === 'interrupt_ok' || msg.t === 'error') && msg.requestId) {
       const waiting = this.answers.get(msg.requestId)
@@ -541,6 +569,7 @@ export abstract class BaseTransport implements TerminalTransport {
       this.state.value = 'open'
       this.takesAnswers = !!msg.answer
       this.acksSubmits = !!msg.submitAck
+      this.givesEntries = !!msg.submitEntry
       this.takesDecisions = !!msg.decisions
       this.takesInterrupt = msg.way === 'protocol' && !!msg.interrupt
       this.takesPermissionAnswer = msg.way === 'protocol' && !!msg.permissionAnswer

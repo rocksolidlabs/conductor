@@ -9,7 +9,10 @@ import { renderConfig, scratchRepo, startServer, stopServer, type Started } from
 // directory and scratch repository under one temporary root, the e2e catalog with copies of its agents added, its log copied into
 // test-results when it stops. The seeded day (day.ts) runs on one; decisions-helpers.ts's decisionServer is a call of it.
 
-/** A copy of the catalog's agent `from` under the id `id`, with `env` over the copied agent's own and, when given, a prompt shape. */
+/**
+ * A copy of the catalog's agent `from` under the id `id`, with `env` over the copied agent's own and, when given, a prompt shape; a copy
+ * whose `id` is `from` replaces the agent it copies.
+ */
 export interface AgentCopy {
   id: string
   from: string
@@ -134,7 +137,10 @@ async function startOwn(o: OwnServerOptions, root: string, log: string, remove: 
       writeFileSync(wrap, `#!/bin/sh\nexec ${base.command.map((w) => `'${w.replaceAll("'", "'\\''")}'`).join(' ')} "$@"\n`, { mode: 0o755 })
       command = [wrap]
     }
-    cfg.catalog.agents.push({ ...JSON.parse(JSON.stringify(base)), id: a.id, name: a.name ?? `${base.name}, ${a.id}`, command, env: { ...base.env, ...a.env }, ...(a.promptShape ? { promptShape: a.promptShape } : {}), ...(a.protocol ? { protocol: a.protocol } : {}), ...(a.trustPrompt ? { trustPrompt: a.trustPrompt, trustAnswers: a.trustAnswers } : {}), ...(a.allowArgs !== undefined ? { allowArgs: a.allowArgs } : {}) })
+    const copy = { ...JSON.parse(JSON.stringify(base)), id: a.id, name: a.name ?? `${base.name}, ${a.id}`, command, env: { ...base.env, ...a.env }, ...(a.promptShape ? { promptShape: a.promptShape } : {}), ...(a.protocol ? { protocol: a.protocol } : {}), ...(a.trustPrompt ? { trustPrompt: a.trustPrompt, trustAnswers: a.trustAnswers } : {}), ...(a.allowArgs !== undefined ? { allowArgs: a.allowArgs } : {}) }
+    // A copy under the copied agent's own id takes its place (the page then names it as it names that agent).
+    if (a.id === a.from) cfg.catalog.agents[cfg.catalog.agents.indexOf(base)] = copy
+    else cfg.catalog.agents.push(copy)
   }
   if (o.keep) {
     const copies = new Set((o.agents ?? []).map((a) => a.id))

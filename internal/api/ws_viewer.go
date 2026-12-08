@@ -142,6 +142,9 @@ func (s *Server) serveLocalViewer(ctx context.Context, c *websocket.Conn, raw ne
 		Owner:      owner,
 		Decisions:  decides,
 		Hold:       hold,
+		// Its key messages (proto.Key) are read in the read loop, in their
+		// turn among its keys.
+		NamedKeys: true,
 		// A chat's resume point: the entries changed after it follow the ready.
 		TranscriptAfter: hello.TranscriptAfter,
 		// The window's ask for the terminal's state, as its hello said it.
@@ -460,7 +463,7 @@ func (s *Server) handleLocalControl(sub *session.Subscription, local *session.Lo
 			// Expand is the one word that may send a chat's line without the
 			// as-written mark; the session honours it for the operator's own
 			// chat connection alone (I19). Set here alone (expand_walk_test.go).
-			res, err := local.Submit(ctx, session.Submission{Text: m.Text, By: sub, UnlessWaiting: m.UnlessWaiting, Finished: word, Expand: m.Expand})
+			res, err := local.Submit(ctx, session.Submission{Text: m.Text, By: sub, UnlessWaiting: m.UnlessWaiting, Finished: word, Expand: m.Expand, Entry: entryWord(local, sub, m)})
 			// A line the program takes slowly is accepted, and entered as it
 			// reads (ErrSubmitPending); its word comes then.
 			if !errors.Is(err, session.ErrSubmitPending) {
@@ -565,6 +568,18 @@ func (s *Server) handleLocalControl(sub *session.Subscription, local *session.Lo
 		err = local.AnswerPermission(ctx, sub, m)
 		cancel()
 		local.Send(sub, session.PermissionAnswerWord(m.ReqID, err))
+	case proto.CtlKey:
+		// A key the page named (a standalone Escape), written as INPUT is,
+		// in the read loop: in its turn among this connection's keys. One
+		// past its bounds is refused, nothing written, the connection kept.
+		m, err := proto.DecodeKey(payload)
+		if err != nil {
+			local.Send(sub, proto.NewError(proto.ErrCodeBadFrame, "bad key message"))
+			return true
+		}
+		if err := local.InputKey(sub, m.Key); err != nil {
+			s.sendKeysError(sub, local, err)
+		}
 	case proto.CtlHello:
 		// duplicate hello is harmless
 	default:
@@ -959,3 +974,14 @@ const drainTimeout = 2 * time.Second
 
 // nvimOpenTimeout bounds the start of an editor (Neovim loading a config).
 const nvimOpenTimeout = 15 * time.Second
+
+// entryWord is a viewer's submit's Entry: a submit naming its request and
+// asking wantEntry is told, on its own connection alone, which transcript
+// entry its line made (proto.SubmitEntry), before that entry's frame; any
+// other is told nothing. Called under the session's lock: it only queues.
+func entryWord(local *session.Local, sub *session.Subscription, m proto.Submit) func(uint64) {
+	if !m.WantEntry || m.ReqID == "" {
+		return nil
+	}
+	return func(seq uint64) { local.Send(sub, session.SubmitEntryWord(m.ReqID, seq)) }
+}

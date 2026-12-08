@@ -18,6 +18,7 @@ function fakeTransport() {
     decisions: false,
     connect: async () => ({ t: 'welcome' }) as Welcome,
     sendInput: (d: Uint8Array) => void sent.push(`input ${new TextDecoder().decode(d)}`),
+    sendKey: (k: string) => void sent.push(`key ${k}`),
     submit: (text: string) => (sent.push(`submit ${text}`), true),
     ping: () => {},
     resize: (cols: number, rows: number, take?: boolean) => void sent.push(`resize ${cols}x${rows}${take ? ' take' : ''}`),
@@ -42,6 +43,42 @@ function fakeTransport() {
 }
 
 describe('useSessionConnection', () => {
+  it('sends a key naming Escape only to an owner whose welcome says escapeKey, and only while the session takes keys, in order with INPUT', async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    const f = made[0]!
+    const input = (s: string) => conn.sendInput(new TextEncoder().encode(s))
+    // An owner that does not say it: nothing sent.
+    f.owner.control({ t: 'welcome', role: 'control', fileView: true, opens: true } as unknown as Welcome)
+    expect(conn.sendKey('escape')).toBe(false)
+    f.owner.control({ t: 'welcome', role: 'control', fileView: true, opens: true, escapeKey: true } as unknown as Welcome)
+    expect([input('a'), conn.sendKey('escape'), input('b')]).toEqual([true, true, true])
+    // A move under way takes no keys: neither INPUT nor a key.
+    f.owner.control({ t: 'way', way: 'terminal', moving: true, opens: true })
+    expect([input('c'), conn.sendKey('escape')]).toEqual([false, false])
+    expect(f.sent).toEqual(['input a', 'key escape', 'input b'])
+  })
+
+
+  it('passes a submit\'s expand, untilClosed and entry to its transport, and nothing it was not asked', async () => {
+    const asked: Array<Record<string, unknown>> = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      ;(f.transport as unknown as { submitAcked: (text: string, opts: Record<string, unknown>) => Promise<boolean> }).submitAcked = async (_text, opts) => (asked.push(opts), true)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    const entry = () => {}
+    await conn.submitAcked('first', { expand: true, untilClosed: true, entry })
+    await conn.submitAcked('box')
+    expect(asked).toEqual([{ expand: true, untilClosed: true, entry }, {}])
+  })
+
   it('oneConnectionForBothViews: a move between ways keeps the one connection, the terminal and the chat its consumers', async () => {
     const made: ReturnType<typeof fakeTransport>[] = []
     const conn = useSessionConnection(() => {
@@ -298,5 +335,38 @@ describe("useSessionConnection, the agent's commands (UX3 R11)", () => {
     f.owner.transcript({ t: 'commands', rev: 5, commands: [{ name: 'model' }] })
     f.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol' } as unknown as Welcome)
     expect(conn.commands.value).toBeNull()
+  })
+
+})
+
+describe('useSessionConnection, a session that opens in Chat', () => {
+  it('opens in Chat: the welcome\'s opens and opensShown on a terminal, each way message\'s, kept across a reconnect until its welcome', async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    made[0]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'terminal', opens: true } as unknown as Welcome)
+    expect([conn.opens.value, conn.opensShown.value]).toEqual([true, false])
+    made[0]!.owner.control({ t: 'way', way: 'terminal', opens: true, opensShown: true })
+    expect([conn.opens.value, conn.opensShown.value]).toEqual([true, true])
+    // A reconnect keeps what it was told until the new welcome: the terminal does not flash while the chat starts.
+    await conn.connect({ cols: 80, rows: 24 })
+    expect([conn.opens.value, conn.opensShown.value]).toEqual([true, true])
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'terminal', opens: true } as unknown as Welcome)
+    expect([conn.opens.value, conn.opensShown.value]).toEqual([true, false])
+    // A way message without it: the opening is over.
+    made[1]!.owner.control({ t: 'way', way: 'protocol', moving: true })
+    expect(conn.opens.value).toBe(false)
+    // A chat's welcome never says it opens, nor opensShown without opens.
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'protocol', opens: true, opensShown: true } as unknown as Welcome)
+    expect([conn.opens.value, conn.opensShown.value]).toEqual([false, false])
+    made[1]!.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'terminal', opensShown: true } as unknown as Welcome)
+    expect([conn.opens.value, conn.opensShown.value]).toEqual([false, false])
+    // A way message past its bounds is not acted on.
+    made[1]!.owner.control({ t: 'way', way: 'protocol', opens: true })
+    expect(conn.opens.value).toBe(false)
   })
 })

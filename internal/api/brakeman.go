@@ -806,9 +806,13 @@ func (d *brakemanDesk) tend(t *deskTurn) time.Duration {
 // submission, so the agent would wait there until the turn's minutes
 // end. One with no answers is a screen no answer of Conductor's passes
 // (Claude Code's sign-in, waiting for a browser or a pasted code): every
-// turn ends at it. One with answers (a trust question, an update dialog)
-// ends a background turn, whose questions page no one; a person's own
-// turn shows it under Needs you, to be answered there. No key is typed
+// turn ends at it; but one the catalog marks as answered in its terminal
+// by the program's own keys (Local.StartupInTerminal: Claude Code's
+// question about a folder's tool servers) ends no turn here, and the
+// turn's line waits at it until the start bound (notStarted). One with
+// answers (a trust question, an update dialog) ends a background turn,
+// whose questions page no one; a person's own turn shows it under Needs
+// you, to be answered there. No key is typed
 // into either: the turn ends and its run is stopped. "" for a turn that
 // read its request, or whose agent shows no such question.
 func (d *brakemanDesk) heldAtStartup(t *deskTurn, req brakeman.Request) string {
@@ -821,7 +825,11 @@ func (d *brakemanDesk) heldAtStartup(t *deskTurn, req brakeman.Request) string {
 	}
 	for _, l := range locals {
 		att := l.Info().Attention
-		if att.State != session.AttentionNeedsInput || att.Source != session.SourceTrust {
+		if att.State != session.AttentionNeedsInput || att.Source != session.SourceTrust || l.StartupInTerminal() {
+			// A startup question answered in its terminal by the program's
+			// own keys (Claude Code's about a folder's tool servers) is no
+			// screen no answer passes: the turn meets it as any other
+			// screen it waits at.
 			continue
 		}
 		words := att.Message

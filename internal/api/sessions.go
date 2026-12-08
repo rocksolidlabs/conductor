@@ -115,6 +115,10 @@ type createSessionRequest struct {
 	// MemberWay), and the version its launch's check qualified is the
 	// chat's gate, never probed again.
 	memberWay string
+	// opens says the launch opens in Chat (session.Options.Opens), and
+	// launchMessage that it carried a first message (Options.LaunchMessage):
+	// set by a person's launch before the session is made.
+	opens, launchMessage bool
 	// spawned, set by Launch for a Brakeman turn's member, is handed the
 	// session as soon as its process exists, before it is registered: the
 	// desk keeps it for its process (memberStarted) even when the
@@ -162,10 +166,20 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.ctx = context.WithoutCancel(r.Context())
+	// Fixed in the session's options before it is published: whether this
+	// launch carried a first message, and whether it opens in Chat (a launch
+	// as Chat with none, of an agent the listing says opens one).
+	req.launchMessage = req.Message != ""
+	if a, ok := s.Catalog().Get(req.AgentID); ok && req.Way == session.WayProtocol && req.Message == "" && opensChat(a) {
+		req.opens = true
+	}
 	local, aerr := s.createLocalSession(req, nil)
 	if aerr != nil {
 		writeAPIError(w, aerr)
 		return
+	}
+	if seam := s.createdSeam; seam != nil {
+		seam(local)
 	}
 	agent, known := s.Catalog().Get(req.AgentID)
 	if known {
@@ -174,7 +188,12 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	// Kept for the next opening of Launch agent and the welcome, after a
 	// restart too (last_launch.go): never its arguments, name or task.
 	s.noteLaunch(req.AgentID, req.Cwd, req.Model, req.Way)
-	if req.Way == session.WayProtocol {
+	switch {
+	case req.opens:
+		// It opens in Chat: its first welcome said so (Options.Opens), and
+		// its operation moves it once its prompt shows.
+		s.openInChat(local)
+	case req.Way == session.WayProtocol:
 		// Noted before the reply, so the page's first welcome says it.
 		s.noteChatAtLaunch(req.ctx, local)
 	}
@@ -597,6 +616,9 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		// A crew member launched to run as a chat (design 14).
 		MemberWay:     req.memberWay,
 		MemberResumes: req.memberWay != "" && req.resume != "",
+		// A person's launch as Chat with no first message (launch_way.go).
+		Opens:         req.opens,
+		LaunchMessage: req.launchMessage,
 		// The Shell agent's session, whatever shell its entry starts, ends
 		// as a closed terminal ends: its shell is hung up first, so that
 		// its jobs end with it (session.Options.HangUpFirst). Decided by

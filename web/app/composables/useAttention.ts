@@ -24,6 +24,17 @@ let lastChime = 0
 let stopEvents: (() => void) | undefined
 /** The runs of the live store: one per app, made by the first useAttention. */
 let runStore: RunStore | undefined
+/** What is told of each session the server removed (the events stream's `removed`): `onSessionRemoved`. */
+const removedListeners = new Set<(id: string) => void>()
+
+/**
+ * Calls `f` with the id of each session the server removes, as the events stream says it (a confirmed removal; a list that merely no
+ * longer names a session is not one). Returns the function that stops it.
+ */
+export function onSessionRemoved(f: (id: string) => void): () => void {
+  removedListeners.add(f)
+  return () => removedListeners.delete(f)
+}
 
 export interface AttentionSettings {
   notifications: boolean
@@ -216,6 +227,7 @@ export function useAttention() {
     bump()
     events.forget(id)
     unread.forget(`session:${id}`)
+    for (const f of removedListeners) f(id)
   }
 
   /**

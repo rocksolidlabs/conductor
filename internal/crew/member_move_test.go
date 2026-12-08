@@ -28,10 +28,12 @@ import (
 // its several-server form, boxes to tick; a screen while it loads.
 const (
 	claudeTrustScreen = "\x1b[2J\x1b[H Do you trust the files in this folder?\r\n\r\n Is this a project you created or one you trust?\r\n\r\n ❯ 1. No, exit\r\n   2. Yes, I trust this folder\r\n\r\n Enter to confirm · Esc to exit"
-	toolsScreen       = "\x1b[2J\x1b[H New MCP server found in .mcp.json: tools\r\n\r\n ❯ Use this and all future MCP servers in this project\r\n   Use this MCP server\r\n   Continue without using this MCP server\r\n\r\n Enter to confirm · Esc to reject"
-	toolsSeveral      = "\x1b[2J\x1b[H New MCP servers found in .mcp.json\r\n\r\n Select any you wish to enable.\r\n\r\n ❯ [ ] tools\r\n   [ ] search\r\n   [ ] files\r\n\r\n Space to select · Enter to confirm · Esc to reject"
-	loadingScreen     = "\x1b[2J\x1b[H ▐▛███▜▌   Claude Code\r\n\r\n   Loading…"
-	trustAnswerKeys   = "\x1b[B\r"
+	toolsScreen       = "\x1b[2J\x1b[H────────────────────────────────────────────────────────────────────────────────\r\n  New MCP server found in this project: tools\r\n\r\n  MCP servers may execute code or access system resources.\r\n\r\n    Use this MCP server\r\n    Use this and all future MCP servers in this project\r\n  ❯ Continue without using this MCP server\r\n\r\n  Enter to confirm · Esc to reject"
+	toolsSeveral      = "\x1b[2J\x1b[H────────────────────────────────────────────────────────────────────────────────\r\n  2 new MCP servers found in this project\r\n  Select any you wish to enable.\r\n\r\n  MCP servers may execute code or access system resources.\r\n\r\n  ❯ [✔] tools\r\n    [✔] search\r\n       Enable selected\r\n Space to select · Esc to reject all"
+	// The form for several, its highlight on "Enable selected".
+	toolsSeveralConfirm = "\x1b[2J\x1b[H────────────────────────────────────────────────────────────────────────────────\r\n  2 new MCP servers found in this project\r\n  Select any you wish to enable.\r\n\r\n  MCP servers may execute code or access system resources.\r\n\r\n    [✔] tools\r\n    [✔] search\r\n  ❯    Enable selected\r\n Space to select · Esc to reject all"
+	loadingScreen       = "\x1b[2J\x1b[H ▐▛███▜▌   Claude Code\r\n\r\n   Loading…"
+	trustAnswerKeys     = "\x1b[B\r"
 )
 
 // claudeTrust is the catalog's trust question's pattern; trustChoices its
@@ -209,7 +211,7 @@ func TestMemberMoveNeedsThePromptShape(t *testing.T) {
 			// said once.
 			_ = p.Print(screen)
 			local.SetAttention(session.AttentionWorking, "", session.SourceAPI)
-			waitTrue(t, "the screen drawn again", func() bool { return strings.Contains(strings.Join(local.ScreenLines(24), "\n"), "Enter to confirm") })
+			waitTrue(t, "the screen drawn again", func() bool { return strings.Contains(strings.Join(local.ScreenLines(24), "\n"), "Esc to reject") })
 			if local.AtPrompt() || len(fl.movesAsked()) != 0 || fl.chatsStarted() != 0 {
 				t.Fatalf("moved at the question about the folder's tool servers: %d moves", len(fl.movesAsked()))
 			}

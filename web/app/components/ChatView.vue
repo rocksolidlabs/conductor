@@ -12,6 +12,7 @@ import { avatarTone } from '~/utils/avatar'
 import { initials } from '~/utils/sessions'
 import { askAgainText, CODE_COLOURS, CodeColours, replyText, replyTurn } from '~/utils/chatCode'
 import { chatWidthClasses } from '~/utils/chatWidth'
+import { MESSAGE_FAILED, shownLine, type PendingLines } from '~/utils/pendingLine'
 
 /**
  * A session run as a chat (docs/plans/chat-or-terminal.md, design 11), where its terminal is drawn otherwise: quiet by design. What
@@ -57,8 +58,17 @@ const props = withDefaults(
      * turn's steps one line ("Working." while it runs), always following the end. A tile's question is answered on the tile.
      */
     tile?: boolean
+    /**
+     * The session opens in Chat and its terminal is not shown, or the move to its chat that began from there runs (TerminalView's
+     * `starting`): the chat is drawn starting, over the attached terminal: no transcript is read, the agent's row says it starts, and a
+     * line sent from the box is the session's first line, sent once the chat is ready.
+     */
+    starting?: boolean
+    /** The session's first line as this window keeps it (utils/pendingLine.ts), by `pendingKey`: drawn as the person's row. */
+    pending?: PendingLines | null
+    pendingKey?: string
   }>(),
-  { readOnly: false, operator: false, verbatim: undefined, opensChanges: false, openTerminal: null, agentName: undefined, agentId: undefined, draftKey: undefined, asked: null, tile: false },
+  { readOnly: false, operator: false, verbatim: undefined, opensChanges: false, openTerminal: null, agentName: undefined, agentId: undefined, draftKey: undefined, asked: null, tile: false, starting: false, pending: null, pendingKey: '' },
 )
 /** `reply`: a line typed in the box as the answer to the question the page shows (`asked`), for the page's answer. */
 const emit = defineEmits<{ openDiff: [entry: TranscriptEntry]; reply: [text: string, question: string | undefined, taken: ReplyTaken] }>()
@@ -70,9 +80,18 @@ const conn = props.connection
 const typedAnswers = useTypedAnswers()
 const answered = (p: TranscriptEntry) => answerOf(p, typedAnswers.of)
 const entries = computed(() => {
+  // A chat still starting reads nothing: its session runs in its terminal, which keeps no transcript.
+  if (props.starting) return []
   void conn.transcriptVersion.value
   return conn.transcript.list()
 })
+/** The session opens in Chat: its chat drawn starting (TerminalView's word, through the move to the chat that began from there). */
+const opening = computed(() => props.starting)
+/**
+ * The session's first line, as this window keeps it, drawn as the person's row while its record lasts (until its connection's word)
+ * and until the entry the owner named for it is drawn (shownLine: the same redraw draws that entry and drops the row).
+ */
+const firstLine = computed(() => (props.pending && !props.tile ? shownLine(props.pending, props.pendingKey, entries.value) : undefined))
 const blocks = computed(() => chatBlocks(entries.value))
 /** How wide the conversation's rows and its foot run, as the person chose in Settings: the same choice for every chat. */
 const chatWidth = useChatWidth()
@@ -80,7 +99,9 @@ const widthClasses = computed(() => chatWidthClasses(chatWidth.value))
 /** The conversation's last block: its reply row gives up the space under it, so the conversation ends 12 px under it. */
 const lastKey = computed(() => blocks.value.at(-1)?.key)
 const running = computed(() => blocks.value.some((b) => b.kind === 'turn' && b.running))
-const controls = computed(() => !props.tile && !props.readOnly && conn.role.value === 'control')
+// A chat drawn starting before its connection's welcome (the window that launched it so) has its box from the first paint: a line
+// written there is the session's first, kept by this window (send), whatever the connection's role turns out to be.
+const controls = computed(() => !props.tile && !props.readOnly && (conn.role.value === 'control' || (props.starting && !conn.welcome.value)))
 /** The chat's own welcome says both; after a move on this connection the page's word stands in for it. */
 const chatWelcome = computed(() => conn.welcome.value?.way === 'protocol')
 /** This page's connection is the operator's own: the chat's welcome says so, or, after a move on it, the page's word. */
@@ -111,17 +132,6 @@ watch(() => conn.welcome.value, () => epoch.value++)
 /** The newest notice of a move (while the chat shows, the move to Chat): it carries Open the terminal where the page gives one. */
 const moveNotice = computed(() => [...blocks.value].reverse().find((b) => b.kind === 'notice' && b.entry.code === 'moved')?.key ?? '')
 
-/** The chat's refusals in the plan's words (design 13), the connection's own in plain ones: never the transport's. */
-const MESSAGE_FAILED: Record<string, string> = {
-  too_many_requests: 'Too many messages are waiting.',
-  moving: 'The session is moving; try again in a moment.',
-  no_turn: 'The agent is not working on anything.',
-  not_protocol: 'Stop is for a chat; use the agent\'s own key in its terminal.',
-  read_only: 'This link is view-only.',
-  not_connected: 'Not sent: the connection is down.',
-  closed: 'Not sent: the connection is down.',
-}
-
 /**
  * The chat's requests on their way (a message, Stop, an answer). A refusal that names no request (a relay refuses a control it does not
  * pass with no request id) is drawn in its own words while any is on its way, and a request is never waited on for an id it will not get.
@@ -148,6 +158,12 @@ const canExpand = computed(() => controls.value && conn.expand.value)
 
 async function send(text: string, how?: { own: boolean; back: (text: string) => void }) {
   said.value = ''
+  props.pending?.unsay(props.pendingKey)
+  // While the chat starts, a line is the session's first: kept to go once the chat is ready (a second is held in the box).
+  if (opening.value) {
+    props.pending?.put(props.pendingKey, text, how?.own === true)
+    return
+  }
   // Only the person's own line, and only where the server said so: anything else goes as written.
   const expand = canExpand.value && how?.own === true
   try {
@@ -293,8 +309,9 @@ onBeforeUnmount(() => letCopyGo?.())
  */
 const composer = useTemplateRef<{ focus: () => void }>('composer')
 const keysAnswer = computed(() => !!props.asked && (props.asked.choices || !props.asked.reply))
+// A first line already written (the launch's task) leaves the cursor where it is.
 function takeCursor() {
-  if (!controls.value || keysAnswer.value || typeof document === 'undefined') return
+  if (!controls.value || keysAnswer.value || typeof document === 'undefined' || props.pending?.holds(props.pendingKey)) return
   const el = document.activeElement
   if (!el || el === document.body) composer.value?.focus()
 }
@@ -302,8 +319,13 @@ onMounted(() =>
   void nextTick(() => {
     if (props.tile && scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
     takeCursor()
+    launchedCursor()
   }),
 )
+/** A chat this window launched with no task (board 2): its box takes the cursor once, as it is drawn, wherever the launch left it. */
+function launchedCursor() {
+  if (controls.value && props.pending?.takeCursor(props.pendingKey)) composer.value?.focus()
+}
 watch(
   keysAnswer,
   (now, was) => {
@@ -424,6 +446,19 @@ watch(
             </article>
           </section>
         </template>
+        <!-- The session's first line, this window's own, as the person's row until the transcript's entry or the acknowledgement comes;
+             a line with no word in time says so, in the words of an unconfirmed message. -->
+        <OwnLineRow v-if="firstLine" :text="firstLine.text" :state="firstLine.state" mark="chat-pending" :data-pending-state="firstLine.state" />
+        <!-- The agent's row while it starts: its picture and name, a spinner and the one line. Always the conversation's last row, it
+             gives up the space under it as a last reply does (lastKey): the conversation ends 12 px above the box whatever its last
+             row is, so nothing moves by 12 px when the chat is ready. -->
+        <article v-if="opening" class="relative flex gap-3 px-2.5 pt-3" data-chat-starting>
+          <SessionAvatar :agent-id="agentId || ''" class="max-sm:absolute max-sm:top-3 max-sm:left-2.5" aria-hidden="true" />
+          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span class="text-xs font-semibold text-muted max-sm:flex max-sm:min-h-6 max-sm:items-center max-sm:pl-8">{{ agentName || 'The agent' }}</span>
+            <p class="flex items-center gap-1.5 text-sm text-muted" role="status"><UIcon name="i-lucide-loader-circle" class="size-3.5 flex-none animate-spin" aria-hidden="true" /><span data-chat-starting-words>Starting {{ agentName || 'the agent' }}…</span></p>
+          </div>
+        </article>
       </div>
     </div>
     <!-- The chat's foot, in the conversation's column: the card for the agent's question (the page's `ask`) just above the box, so
@@ -444,7 +479,7 @@ watch(
           ref="composer"
           :files="canExpand && conn.fileView.value ? files : undefined"
           :commands="canExpand && conn.commands.value ? conn.commands.value : null"
-          :agent="{ verbatim, running, canStop: controls && (chatWelcome ? !!conn.welcome.value?.interrupt : true), said, name: agentName, draftKey, asked, expand: canExpand, folder: conn.welcome.value?.cwd, noMessage: conn.noMessage.value }"
+          :agent="{ verbatim, running, canStop: controls && (chatWelcome ? !!conn.welcome.value?.interrupt : true), said: said || pending?.said(pendingKey) || '', name: agentName, draftKey, asked, expand: canExpand, folder: conn.welcome.value?.cwd, noMessage: conn.noMessage.value, holdsOne: !!pending?.holds(pendingKey) }"
           data-chat-box
           @send="(text, _to, how) => send(text, how)"
           @stop="stop"

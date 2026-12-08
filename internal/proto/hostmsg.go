@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -445,7 +446,30 @@ type RecipeQuestion struct {
 	AnswersFromScreen bool           `json:"answersFromScreen,omitempty"`
 	ModeAnswers       string         `json:"modeAnswers,omitempty"`
 	TypedAnswers      string         `json:"typedAnswers,omitempty"`
+	// InTerminal is the catalog's inTerminal: a startup question answered
+	// in its terminal by the program's own keys, with no answers, never
+	// one asked at any time.
+	InTerminal bool `json:"inTerminal,omitempty"`
+	// ActiveForms are the catalog's activeForms: the forms in which the
+	// startup question waits, each told by its foot line and naming the
+	// keys of its own it offers (RecipeKeySpace, RecipeKeyEscape).
+	ActiveForms []RecipeForm `json:"activeForms,omitempty"`
 }
+
+// RecipeForm is one of a recipe question's ActiveForms.
+type RecipeForm struct {
+	Foot string   `json:"foot"`
+	Keys []string `json:"keys,omitempty"`
+}
+
+// The keys a recipe question's form may name (RecipeForm.Keys).
+const (
+	RecipeKeySpace  = "space"
+	RecipeKeyEscape = "escape"
+)
+
+// MaxRecipeForms bounds RecipeQuestion.ActiveForms.
+const MaxRecipeForms = 2
 
 // Bounds of a HostRecipe: the catalog's own (catalog.MaxQuestions,
 // MaxTrustAnswers and the rest, a pattern's 200 bytes), and MaxHostRecipe
@@ -493,6 +517,39 @@ func (r HostRecipe) Check() error {
 		}
 		if err := checkRecipeAnswers(q.Answers); err != nil {
 			return fmt.Errorf("recipe: question %d: %w", i+1, err)
+		}
+		if q.InTerminal && (q.Anytime || q.AnswersFromScreen || len(q.Answers) > 0) {
+			return fmt.Errorf("recipe: question %d: inTerminal only for a startup question with no answers", i+1)
+		}
+		if err := checkRecipeForms(q); err != nil {
+			return fmt.Errorf("recipe: question %d: %w", i+1, err)
+		}
+	}
+	return nil
+}
+
+// checkRecipeForms checks q's ActiveForms as the catalog does: only on a
+// startup question with no answers, at most MaxRecipeForms, each with a
+// foot within MaxRecipePattern bytes and keys only RecipeKeySpace and
+// RecipeKeyEscape, each at most once.
+func checkRecipeForms(q RecipeQuestion) error {
+	if len(q.ActiveForms) == 0 {
+		return nil
+	}
+	if q.Anytime || q.AnswersFromScreen || len(q.Answers) > 0 {
+		return errors.New("activeForms only for a startup question with no answers")
+	}
+	if len(q.ActiveForms) > MaxRecipeForms {
+		return fmt.Errorf("more than %d active forms", MaxRecipeForms)
+	}
+	for _, f := range q.ActiveForms {
+		if f.Foot == "" || len(f.Foot) > MaxRecipePattern {
+			return errors.New("an active form's foot missing or past its bound")
+		}
+		for j, k := range f.Keys {
+			if k != RecipeKeySpace && k != RecipeKeyEscape || slices.Index(f.Keys, k) != j {
+				return fmt.Errorf("an active form's key %q is not one a form can name", k)
+			}
 		}
 	}
 	return nil

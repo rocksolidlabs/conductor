@@ -143,6 +143,10 @@ type Server struct {
 	// moveSeam, a test's, runs in a move once the old process is proven
 	// gone, before the new one starts (session.MoveStarts.AfterOldExit).
 	moveSeam func(id string)
+	// createdSeam, a test's, runs in a person's launch once its session is
+	// made and listed, before the launch goes on (its first message, its
+	// opening or its noted move).
+	createdSeam func(local *session.Local)
 	// selfCrewBodySeam and adoptSeam, a test's, run in a crew formed
 	// around a session (handleSelfCrew): as its body is about to be read,
 	// and once the session is held for it (session.ReserveAdoption).

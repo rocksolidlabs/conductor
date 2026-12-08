@@ -1231,7 +1231,7 @@ func TestStartupQuestions(t *testing.T) {
 // do.
 func TestClaudeCodesDialogQuestion(t *testing.T) {
 	claude, _ := Default().Get("claude")
-	if len(claude.Questions) != 6 {
+	if len(claude.Questions) != 7 {
 		t.Fatalf("claude: %+v", claude.Questions)
 	}
 	q, last := claude.Questions[0], claude.Questions[1]
@@ -1549,6 +1549,103 @@ func TestClaudeCodesFirstRunScreensAreStartupQuestionsWithNoAnswers(t *testing.T
 	}
 }
 
+// Claude Code's question about a folder's tool servers is a startup
+// question of its own, apart from the trust question: found by one pattern
+// with one server or several, white space between its words as loose as
+// the trust question's, never on the prompt or the trust question, with no
+// answers and marked as answered in its terminal by the program's own keys
+// (inTerminal). The mark is refused on a question with answers, one asked
+// at any time and one whose answers are read off the screen, and a saved
+// override keeps it.
+func TestClaudeCodesToolServersQuestionIsMarkedAnsweredInItsTerminal(t *testing.T) {
+	claude, _ := Default().Get("claude")
+	screens := map[string]string{
+		"one server":       "  New MCP server found in this project: tools\n\n  MCP servers may execute code or access system resources.\n\n    Use this MCP server\n  ❯ Continue without using this MCP server\n\n  Enter to confirm · Esc to reject",
+		"several servers":  "  2 new MCP servers found in this project\n  Select any you wish to enable.\n\n  ❯ [✔] tools\n    [✔] search\n       Enable selected\n Space to select · Esc to reject all",
+		"twelve servers":   "  12 new MCP servers found in this project",
+		"its words spaced": " New  MCP\r\n server found\tin  this\r\nproject: tools",
+		"its words run on": "NewMCPserverfoundinthisproject",
+	}
+	prompt := "Welcome to Claude Code v2.1.319\n────────\n❯ Try \"create a util logging.py that...\"\n────────\n  ? for shortcuts"
+	trust := " Do you trust the files in this folder?\n\n Is this a project you created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit"
+	for name, screen := range screens {
+		var marked []Question
+		for _, q := range claude.Questions {
+			re, err := CompilePattern(q.Prompt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if re.MatchString(screen) {
+				marked = append(marked, q)
+			}
+		}
+		if len(marked) != 1 {
+			t.Fatalf("%s: %d questions find the screen", name, len(marked))
+		}
+		q := marked[0]
+		if !q.InTerminal || q.Anytime || q.AnswersFromScreen || len(q.Answers) != 0 || q.Words != "" {
+			t.Fatalf("%s: %+v", name, q)
+		}
+		re, _ := CompilePattern(q.Prompt)
+		if re.MatchString(prompt) || re.MatchString(trust) || re.MatchString(claude.TrustPrompt) {
+			t.Fatalf("the tool servers' pattern %q finds the prompt or the trust question", q.Prompt)
+		}
+	}
+	inTerminal := 0
+	for _, q := range claude.Questions {
+		if q.InTerminal {
+			inTerminal++
+		}
+	}
+	if inTerminal != 1 {
+		t.Fatalf("%d of Claude Code's questions are marked", inTerminal)
+	}
+	for _, a := range Default().List() {
+		if a.ID == "claude" {
+			continue
+		}
+		for _, q := range a.Questions {
+			if q.InTerminal {
+				t.Fatalf("%s's question %q is marked", a.ID, q.Prompt)
+			}
+		}
+	}
+
+	ok := Agent{ID: "x", Name: "X", Command: []string{"x"}}
+	for name, bad := range map[string]Question{
+		"with answers":            {Prompt: "Ready\\?", InTerminal: true, Answers: []Answer{{Label: "Yes", Input: "\r"}}},
+		"asked at any time":       {Prompt: "Ready\\?", InTerminal: true, Anytime: true},
+		"answers read off screen": {Prompt: "Ready\\?", InTerminal: true, Anytime: true, AnswersFromScreen: true},
+	} {
+		a := ok
+		a.Questions = []Question{bad}
+		if err := validate(a); err == nil || !strings.Contains(err.Error(), "inTerminal") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	good := ok
+	good.Questions = []Question{{Prompt: "Ready\\?", InTerminal: true}}
+	if err := validate(good); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(good.Questions[0])
+	if err != nil || string(b) != `{"prompt":"Ready\\?","inTerminal":true}` {
+		t.Fatalf("the question's JSON %s: %v", b, err)
+	}
+	if b, _ := json.Marshal(Question{Prompt: "p"}); strings.Contains(string(b), "inTerminal") {
+		t.Fatalf("an unmarked question names the mark: %s", b)
+	}
+
+	c := Default()
+	if err := c.ApplyOverlay(Overlay{Agents: []Agent{{ID: "claude", Name: "Claude, mine", Command: []string{"claude"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := c.Get("claude")
+	if !reflect.DeepEqual(mine.Questions, claude.Questions) {
+		t.Fatalf("the override's questions %+v", mine.Questions)
+	}
+}
+
 // Claude Code and Codex carry their prompts' shapes (#714; the screens
 // they are read on are the session's tests, TestTheAgentsPromptIsKnownByItsShape):
 // each compiles as a pattern, a saved override that leaves the shape out
@@ -1578,6 +1675,37 @@ func TestThePromptShape(t *testing.T) {
 		a.PromptShape = bad
 		if err := validate(a); err == nil || !strings.Contains(err.Error(), "promptShape") {
 			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
+// The tool servers' question's words are its heading whole, through "this
+// project": "New MCP server found in this project" for one server, "<count>
+// new MCP servers found in this project" for several; the capital "New" of
+// one server's heading is not asked of several's.
+func TestTheToolServersQuestionsWordsAreItsWholeHeading(t *testing.T) {
+	claude, _ := Default().Get("claude")
+	var re *regexp.Regexp
+	for _, q := range claude.Questions {
+		if q.InTerminal {
+			var err error
+			if re, err = CompilePattern(q.Prompt); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for screen, want := range map[string]string{
+		"──────\n  New MCP server found in this project: tools\n\n  Enter to confirm · Esc to reject": "New MCP server found in this project",
+		"──────\n  2 new MCP servers found in this project\n  Select any you wish to enable.":         "2 new MCP servers found in this project",
+		"──────\n  12 new MCP servers found in this project\n Space to select · Esc to reject all":    "12 new MCP servers found in this project",
+	} {
+		if got := re.FindString(screen); got != want {
+			t.Fatalf("the words on %q: %q, want %q", screen, got, want)
+		}
+	}
+	for _, screen := range []string{"new MCP server found in this project", "2 New MCP servers found in .mcp.json"} {
+		if re.MatchString(screen) {
+			t.Fatalf("%q read as the question", screen)
 		}
 	}
 }

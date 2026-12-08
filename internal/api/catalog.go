@@ -51,6 +51,9 @@ type catalogEntry struct {
 	// (POST /api/sessions' message): its entry has a prompt shape, the
 	// one screen a first message is typed into (takesFirstMessage).
 	FirstMessage bool `json:"firstMessage,omitempty"`
+	// OpensChat says a launch of the agent as Chat that carries no first
+	// message opens in Chat (opensChat): true, or absent, never false.
+	OpensChat bool `json:"opensChat,omitempty"`
 }
 
 // takesFirstMessage says a launch of a takes a first message: the server
@@ -62,7 +65,7 @@ func takesFirstMessage(a catalog.Agent) bool { return a.PromptShape != "" }
 // start on this server (the server's lookups), and identity, what its probe
 // found (nil for none).
 func entry(a catalog.Agent, cat, base catalog.Catalog, installed func(program string) bool, identity func(a catalog.Agent) *Identity) catalogEntry {
-	e := catalogEntry{Agent: a.Redacted(), Source: cat.Source(a.ID), FirstMessage: takesFirstMessage(a)}
+	e := catalogEntry{Agent: a.Redacted(), Source: cat.Source(a.ID), FirstMessage: takesFirstMessage(a), OpensChat: opensChat(a)}
 	if e.Source == catalog.SourceSaved {
 		e.Replaces = base.Source(a.ID)
 	}
@@ -114,8 +117,10 @@ type saveAgentRequest struct {
 	Available json.RawMessage `json:"available,omitempty"`
 	Checking  json.RawMessage `json:"checking,omitempty"`
 	Recheck   json.RawMessage `json:"recheck,omitempty"`
-	// FirstMessage, which the listing adds, is taken and ignored too.
+	// FirstMessage and OpensChat, which the listing adds, are taken and
+	// ignored too.
 	FirstMessage json.RawMessage `json:"firstMessage,omitempty"`
+	OpensChat    json.RawMessage `json:"opensChat,omitempty"`
 }
 
 // handleCatalog lists the launchable agents, env values masked, and the IDs

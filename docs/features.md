@@ -128,7 +128,7 @@ that order.
 
 | Agent | Command | Waiting-for-input signal | Turn done | Tool events | Wiring | Verify before shipping | Yolo recipe (what it turns off) | Trust prompt | Session recipe (id; resume) |
 |---|---|---|---|---|---|---|---|---|---|
-| Claude Code | `claude` | `Notification`/`PermissionRequest` hooks (with options); `idle_prompt` (a minute at rest) is done, not a question (round 4) | `Stop` | `PostToolUse`, `PermissionDenied`, `SubagentStop` | launch: `--settings <hooks/claude.json>`; with Conductor's tool server, `--mcp-config <hooks/claude-mcp.json>` and one `--allowedTools` of Conductor's own reporting tools (the guide, reports, state, a question to a person, a task's own tools), so that the agent does not ask for them or its auto mode refuse them; no settings file holds a rule (#1143) | — | `--dangerously-skip-permissions`, `skipDangerousModePermissionPrompt` in the `--settings` file (every permission prompt; `.git`, `.claude` writable; deny rules hold; the trust question stays) — live, 2.1.287 | `Is this a project you created or one you trust?` — live; no per-launch trust: trust the repository once (its worktrees follow) | set `--session-id {uuid}`, then hook `session_id` (latest); `--resume {id}` — live |
+| Claude Code | `claude` | `Notification`/`PermissionRequest` hooks (with options); `idle_prompt` (a minute at rest) is done, not a question (round 4) | `Stop` | `PostToolUse`, `PermissionDenied`, `SubagentStop` | launch: `--settings <hooks/claude.json>`; with Conductor's tool server, `--mcp-config <hooks/claude-mcp.json>` and one `--allowedTools` of Conductor's own reporting tools (the guide, reports, state, a question to a person, a task's own tools), so that the agent does not ask for them or its auto mode refuse them; no settings file holds a rule (#1143) | — | `--dangerously-skip-permissions`, `skipDangerousModePermissionPrompt` in the `--settings` file (every permission prompt; `.git`, `.claude` writable; deny rules hold; the trust question stays) — live, 2.1.287 | `Is this a project you created or one you trust?` — live; no per-launch trust: trust the repository once (its worktrees follow). Claude Code's question about a folder's tool servers is a startup question Conductor recognises and shows; Conductor offers no answer for it: it is answered in the terminal with the program's own keys (#1252) | set `--session-id {uuid}`, then hook `session_id` (latest); `--resume {id}` — live |
 | Codex CLI | `codex` | the bell (`tui.notification_method="bel"`), rung for every notification but `async-question` (`tui.notifications`, 0.161, 2026-10-14: a question Codex asks while its turn goes on rings nothing, #186), and the `PermissionRequest` hook; its window title says it works (`tui.terminal_title=["activity","run-state"]`: "⠋ Working" through a turn, "Ready" at rest, seen with 0.161 on 2026-10-14), read by the catalog's `workingTitle` as `working` (source `title`), and a wait raised while it says so (its own question it goes on from, a bell) gives way a second later (#186); its program status (OSC 7501, 0.163 and later: `working`, `blocked`, from 0.164 with the kind of what blocks it, and `working` while an async question is pending where the title says Action Required) retires the title once read, settles waits as the title did and raises one for a form no pattern knows (source `status`, #197) and one for a turn it says ended in an `error`, "The agent's turn ended in an error; its terminal says why", which stays until it works again, a later done, an Enter in the terminal or the end (#991); the end of a turn is done, not a question (round 4), and the bell it rings after its done is that turn's own, not a question, until the next Enter (2026-10-11); its command approval ("Would you like to run the following command?") read off the screen for the session's whole life, with its words and choices `y`, `p`, Esc (0.161, 2026-10-11), and its form asking to allow a tool of an MCP server ("Allow the conductor MCP server to run tool "guide"?", 0.163.0 to 0.169.0 from Codex's source, #716) read off the screen the same way, its choices read off the form (Allow, Allow for this session and Always allow each its digit, the two that remember it mode answers; Cancel Esc, which cancels the call and closes the form with every form Codex had waiting behind it, a server's own among them, not asked again, their calls still waiting, as Esc typed in the terminal does), the four choices from 53 columns wide and the two at 40 too: narrower, on a screen that is not plainly the one form and on a hosted session whose host did not say it reads forms (an earlier release's, or one published to a switchyard: only a host whose register says `forms` is sent the form, #970, and asks it as a server session does), no choices are offered and it is answered in the terminal; the same form shown right behind an answered one is held as answered, answered in the terminal | `notify` (agent-turn-complete) → done; the hidden title thread's turn is ignored | experimental `hooks.json` (`features.hooks`), not on Windows | launch: `-c notify=[…]`, `-c tui.notification_method="bel"`, `-c tui.notifications=[…]`, `-c tui.terminal_title=["activity","run-state"]`; file: `~/.codex/config.toml` + `~/.codex/hooks.json` | `-c` array syntax; PermissionRequest hook shape | `--dangerously-bypass-approvals-and-sandbox` (every approval and the sandbox) and per launch `-c projects={"<repo>"={trust_level="trusted"}}` — live, 0.159.0 | `Trust this folder?` (Enter accepts and saves it) — live; its other answer is Quit in 0.161 (Down, Enter), which ends Codex, labelled "No, quit" | not settable; notify `thread-id` (lowest: the title thread reports too); `resume {id} -c tui.resume_cwd="session"`, same directory — live |
 | Antigravity | `agy` | bell (no notification event) | `Stop` | `PreToolUse` (working; a `toolCall` without the `error` field) / `PostToolUse` (`toolCall.name`) | file: `~/.gemini/config/hooks.json` (global) or `.agents/hooks.json` (project) | exact global path | `--dangerously-skip-permissions` (tool permission requests; its trust dialog stays, trusted per exact path) — help | — | not settable; hook `conversationId` (installed hooks only); `--conversation {id}`, same directory — live (`-p`) |
 | Copilot CLI | `copilot` | `notification` (`permission_prompt`) | `agentStop` | `userPromptSubmitted`/`preToolUse` (working), `postToolUse`, `errorOccurred` | file: `~/.copilot/hooks/conductor.json` (own file, no merge) | permission prompt key bindings for options | `--yolo`, `COPILOT_ALLOW_ALL=true` (every tool, path and URL; the env var also skips its trust question; deny rules win) — live, 1.0.59 | — (the recipe skips it) | set `--session-id {uuid}`, hook `sessionId`; `--session-id {id}` — live (the hook's `sessionId` not live) |
@@ -461,9 +461,12 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   When a command makes the agent forget the conversation (Claude Code's
   `/clear`), the chat says so where it happened: "Cleared. The agent no longer
   remembers what is above."
-- **Before the agent's first reply the Chat side is dimmed** (UX3 R15). Its
-  tooltip says "Chat opens after the agent's first reply.", and a press shows
-  the same words for a moment. No line stands above the terminal.
+- **Before the agent's first reply Chat can be pressed** (#1252). Where the
+  terminal shows the agent's own prompt and nothing was typed into it, the
+  session moves at once to a fresh chat; at a startup question the press is
+  refused, "Its terminal does not show the agent's prompt."; otherwise the
+  move is noted, "Moves to Chat after the agent's first reply.", and made
+  after it. No line stands above the terminal before a press.
 - **The session page's More** (UX3 R14). Stop session… asks first, with the
   same question as the sidebar's row, the palette and X ("Stop <name>?",
   Cancel or Stop). Mark as holds the three marks: Needs you, Working, Clear
@@ -1054,8 +1057,8 @@ not take stays in its terminal, the switch saying which.
   with nothing pressed, in every window.
 
 - **The switch.** The session's header has **Terminal | Chat** after its name
-  (below `sm`, two items of More). Before the agent's first reply it says "Chat
-  opens after the agent's first reply."; pressed during a turn, the move is made
+  (below `sm`, two items of More). Before the agent's first reply a press is
+  sent and the line says what the server answered; pressed during a turn, the move is made
   at the turn's end, with a line saying so; pressed, or noted, on a terminal
   that shows no turn and no turn's end reported (a Codex terminal back at rest
   after its start or an interrupted turn), the line says "Moves to Chat after
@@ -1082,8 +1085,57 @@ not take stays in its terminal, the switch saying which.
   nothing and keeps the session's grid, scaled.
 - **Run as, at launch.** The Launch agent dialog offers **Run as: Terminal |
   Chat** for an agent that can run as a chat: the choice alone, nothing of
-  how it is carried out. With Chat, the session starts in its terminal, its
-  switch says "Moves to Chat after the agent's first reply.", and it moves to Chat
+  how it is carried out. For Claude Code, Chat opens the session in Chat
+  (#1252): the chat shows at once, the task you typed as your first message
+  and the agent's row saying "Starting Claude Code…", while the agent starts
+  in its terminal under it; once the agent's own program shows its prompt, the
+  session moves to a fresh chat by itself and your task is sent, as your own
+  line. With no task the chat is empty and the box has the cursor: a line sent
+  while the agent starts goes as soon as it is ready, and a second one waits
+  in the box until the first has gone. When the agent's own program asks
+  first (trusting a new folder, its question about a folder's tool servers),
+  its terminal shows with "Moves to Chat once Claude Code is ready." above it,
+  and your task under that line as your own message, two lines of it at
+  most (the whole text on hover): answer there, by the question's choices in the app or, in its terminal,
+  with the keys the question offers, and the chat opens by itself with your
+  task sent. At the trust question those are Enter, the arrows and a digit.
+  At the question about a folder's tool servers they are its own keys too:
+  for one server, Enter, the arrows, or Escape to reject it; for several,
+  Space and the arrows to choose and one Enter on "Enable selected", or
+  Escape to reject them all. An Enter on a server's row (which the program
+  takes as ticking it, its question staying up) is taken as your answer:
+  what you type after it keeps the session in its terminal. Any other key
+  typed into that terminal
+  keeps the session in its terminal: it then moves after the agent's first
+  reply, as below, and your task waits in the chat's box, never typed. So
+  does a key typed in the moment before the question is taken as asked
+  (about half a second after it is drawn), a key typed right after an
+  answer and before the program shows its next screen (an Escape and
+  another key at once, which the program itself reads as one key it
+  ignores), a key typed while the window is made too small for the
+  question, and Escape from an app or a page older than this one. A
+  question the program keeps redrawing while it waits is never taken as
+  asked, and every answer to it keeps the session in its terminal. On a
+  phone, Space and Enter come from its keyboard; Escape needs a keyboard
+  attached.
+  Pressing Terminal there keeps it in its terminal too, with nothing noted, and
+  your task waits in the chat's box. A session that ends while it starts shows
+  its terminal and what its program printed. A task whose sending may have
+  reached the agent (no word in time, a write that failed) stays shown as "Sent,
+  not yet confirmed." and is never offered again as unsent; once the
+  server says which message in the chat is yours it is shown once, and a
+  refusal that comes later still puts the task back in the box. If the
+  connection drops before the server says so, the task stays shown as not
+  yet confirmed, beside the message if it went, until you reload. The
+  limits: only the window that launched the session holds the task and sends
+  it; a page closed or reloaded before the chat is ready leaves the chat
+  empty; a change of the window's workbench token drops every task the
+  window holds unsent; a session removed while the window's live
+  connection to the server was down keeps its unsent task in that
+  window's memory until a reload; in a window whose connection may not send a line as your own (a
+  control link's), the line goes back to the box for you to send. For an
+  agent that cannot open in Chat (Codex), the session starts in its terminal,
+  its switch says "Moves to Chat after the agent's first reply.", and it moves to Chat
   by itself once that reply has ended and the move can be made; what was
   typed as its task is typed into the terminal once. Pressing Terminal
   before then keeps it there. A move that cannot be made leaves it in its

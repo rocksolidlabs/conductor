@@ -288,56 +288,49 @@ func (e *Engine) moveMember(ctx context.Context, r *run, m *member, local *sessi
 		e.mu.Unlock()
 	}
 	// said says the other screen's line is written; looks counts the
-	// looks in a row that found another screen.
+	// looks in a row that found another screen. done is the move's
+	// answer once a look has ended the wait.
 	said, looks := false, 0
-	for {
+	var done error
+	err := awaitLooks(ctx, local, nil, true, func() (lookNext, error) {
 		// The positive sign alone: the agent's prompt by its shape, no
 		// question showing. A dialog's words being gone is never it.
-		for {
-			if local.KeepsTerminal() {
-				// A person's text was typed into it, or its box shows
-				// tracked input (a digit there is no prompt by its shape):
-				// it stays in its terminal at once, no move asked, and its
-				// prompt is typed there by the terminal's rule.
-				note(session.ActivityStatus, "%s: in its terminal: %s", label, typedFirstWords)
-				return nil
+		if local.KeepsTerminal() {
+			// A person's text was typed into it, or its box shows tracked
+			// input (a digit there is no prompt by its shape): it stays in
+			// its terminal at once, no move asked, and its prompt is typed
+			// there by the terminal's rule.
+			note(session.ActivityStatus, "%s: in its terminal: %s", label, typedFirstWords)
+			return lookDone, nil
+		}
+		// The session's own attention: the box's ask says nothing of the
+		// terminal (session.Local.AgentAttention).
+		att := local.AgentAttention()
+		if att.State == session.AttentionNeedsInput {
+			looks = 0
+			if att.Source == session.SourceTrust || att.Source == session.SourceQuestion {
+				lines.held(att.Message)
 			}
-			// The session's own attention: the box's ask says nothing of
-			// the terminal (session.Local.AgentAttention).
-			att := local.AgentAttention()
-			if att.State == session.AttentionNeedsInput {
-				looks = 0
-				if att.Source == session.SourceTrust || att.Source == session.SourceQuestion {
-					lines.held(att.Message)
-				}
-			} else if local.AtPrompt() {
-				break
-			} else {
-				// Another screen: said once it has held for notPromptLooks
-				// looks in a row, never for a moment (the agent drawing its
-				// prompt at its start).
-				looks++
-				if e.lookedOther != nil {
-					e.lookedOther(looks)
-				}
-				if !said && looks >= notPromptLooks {
-					said = true
-					note(session.ActivityStatus, "%s: %s", label, notPromptWords)
-				}
+			return lookTick, nil
+		}
+		if !local.AtPrompt() {
+			// Another screen: said once it has held for notPromptLooks looks
+			// in a row, never for a moment (the agent drawing its prompt at
+			// its start).
+			looks++
+			if e.lookedOther != nil {
+				e.lookedOther(looks)
 			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-local.Ended():
-				e.endedEarly(r, m, local, "before its prompt was typed")
-				return errMemberEnded
-			case <-time.After(readyPoll):
+			if !said && looks >= notPromptLooks {
+				said = true
+				note(session.ActivityStatus, "%s: %s", label, notPromptWords)
 			}
+			return lookTick, nil
 		}
 		starts, err := c.MemberMove(ctx, local, fresh)
 		if err != nil {
 			note(session.ActivityStatus, "%s: in its terminal: %s", label, reasonWords(err))
-			return nil
+			return lookDone, nil
 		}
 		// A stop or a cancel during the move ends it at once: the member's
 		// session is stopped, which ends the move stopped and starts
@@ -351,7 +344,7 @@ func (e *Engine) moveMember(ctx context.Context, r *run, m *member, local *sessi
 		}
 		stopAt()
 		if cerr := ctx.Err(); cerr != nil {
-			return cerr
+			return lookDone, cerr
 		}
 		var refusal *session.MoveRefusal
 		switch {
@@ -359,23 +352,32 @@ func (e *Engine) moveMember(ctx context.Context, r *run, m *member, local *sessi
 			if !fresh {
 				note(session.ActivityStatus, "%s: %s", label, resumedChatWords)
 			}
-			return nil
+			return lookDone, nil
 		case errors.As(err, &refusal) && refusal.Words == session.NotAtPromptYetWords:
 			// The screen moved on between the look and the move: the wait
-			// goes on.
-			continue
+			// goes on, looking again at once.
+			return lookNow, nil
 		case errors.As(err, &refusal):
 			note(session.ActivityStatus, "%s: in its terminal: %s", label, typedFirstWords)
-			return nil
+			return lookDone, nil
 		case errors.Is(err, session.ErrMoveFellBack):
 			note(session.ActivityStatus, "%s: in its terminal: %s", label, notStartedWords)
-			return nil
+			return lookDone, nil
 		case errors.Is(err, session.ErrSessionEnded):
 			e.endedEarly(r, m, local, "before its prompt was typed")
-			return errMemberEnded
+			done = errMemberEnded
+			return lookDone, nil
 		}
-		return fmt.Errorf("its move to a chat: %w", err)
+		return lookDone, fmt.Errorf("its move to a chat: %w", err)
+	})
+	if errors.Is(err, session.ErrSessionEnded) {
+		e.endedEarly(r, m, local, "before its prompt was typed")
+		return errMemberEnded
 	}
+	if err != nil {
+		return err
+	}
+	return done
 }
 
 // resumedToChat moves member m, resumed on its conversation into session

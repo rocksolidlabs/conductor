@@ -2,21 +2,22 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { budget, dayPage, expect, test, type Session } from './fixtures'
+import { typeLine } from './chat-fixtures'
 import { ownServer, type OwnServer } from './own-server'
 
-// A launch as a chat (issue 1174), on a server of the spec's own: the Launch agent dialog's Run as: Terminal | Chat, for a copy of
-// the Claude Code stub with its chat declared and its prompt known (claude-proto: web/e2e/stub-agent.sh in its terminal,
-// web/e2e/stub-protocol.mjs as its chat's child, one transcript under the server's $HOME/.stub-sessions). A launch with Chat starts in
-// its terminal, its switch saying it moves to Chat after the agent's first reply; the task, typed into the terminal as the launch's
-// first message, is a turn held at the stub's gate (`stub hold`), so the page is judged while the move waits, not raced; let go, the
-// turn's end moves the session to Chat, and the task was typed once. The choice comes back as the agent was last launched.
+// A launch as a chat of the older shape (issue 1174), on a server of the spec's own: the Launch agent dialog's Run as: Terminal |
+// Chat, for a copy of the Claude Code stub with its chat declared and no prompt the server knows (claude-proto:
+// web/e2e/stub-agent.sh in its terminal, web/e2e/stub-protocol.mjs as its chat's child, one transcript under the server's
+// $HOME/.stub-sessions), whose listing therefore does not say it opens in Chat (an agent that does, opens in Chat:
+// chat-open.spec.ts). A launch with Chat starts in its terminal, its switch saying it moves to Chat after the agent's first reply; a
+// line typed into the terminal is a turn held at the stub's gate (`stub hold`), so the page is judged while the move waits, not
+// raced; let go, the turn's end moves the session to Chat, and the line was typed once. The choice comes back as the agent was last
+// launched.
 test.describe.configure({ mode: 'serial' })
 
 let own: OwnServer
 const made: string[] = []
 
-/** The stub's own prompt, "> " and what is typed after it as the last row: what the server recognises before it types a first message. */
-const STUB_PROMPT = String.raw`(?m)^> ?[^\n]*\s*\z`
 const CHAT_AGENT = 'Claude Code (e2e stub), claude-proto'
 /** The catalog's own Claude Code stub, with no chat declared. */
 const PLAIN_AGENT = 'Claude Code (e2e stub)'
@@ -32,7 +33,6 @@ test.beforeAll(async () => {
         id: 'claude-proto',
         from: 'claude',
         env: { STUB_CLAUDE_VERSION: '2.1.331', STUB_NODE: process.execPath, STUB_TUI: '1' },
-        promptShape: STUB_PROMPT,
         protocol: { name: 'claude-stream-json' },
       },
     ],
@@ -113,7 +113,7 @@ async function welcomed(page: Page, id: string): Promise<Locator> {
   return view
 }
 
-/** The launch's task, typed into the terminal as its first message and held at the stub's gate: the conversation, once held. */
+/** The line typed into the terminal, held at the stub's gate: the conversation, once held. */
 async function held(own: OwnServer, s: Session): Promise<string> {
   budget(LONG_MS)
   const conv = s.agentSession?.id ?? ''
@@ -122,7 +122,7 @@ async function held(own: OwnServer, s: Session): Promise<string> {
   return conv
 }
 
-test('a launch as Chat starts in its terminal, says it moves, and is a chat after the first reply, its task typed once', async ({ browser }) => {
+test('a launch as Chat of an agent that does not open in Chat starts in its terminal, says it moves, and is a chat after the first reply, its line typed once', async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
   try {
     const dialog = await openLaunch(page)
@@ -145,13 +145,13 @@ test('a launch as Chat starts in its terminal, says it moves, and is a chat afte
     await r.terminal.press('ArrowRight')
     await expect(r.chat).toHaveAttribute('aria-checked', 'true')
     await expect(r.chat).toBeFocused()
-    await dialog.locator('[data-launch-message] textarea').fill('stub hold')
     const s = await launchFrom(page, dialog)
     expect(s.way).toBeUndefined()
 
     // In its terminal, the move noted: the switch says it moves to Chat after the first reply, and Terminal may still be pressed.
     const view = await welcomed(page, s.id)
-    budget(8 * STEP_MS + 3 * LONG_MS)
+    budget(10 * STEP_MS + 3 * LONG_MS)
+    await typeLine(page, 'stub hold')
     await expect(view).toHaveAttribute('data-session-way', 'terminal')
     await expect(view).toHaveAttribute('data-way-noted', 'protocol')
     const conv = await held(own, s)
@@ -213,12 +213,12 @@ test('Run as comes back as the agent was last launched, is not kept by a cancel,
     // Launched as Chat: the next opening comes back at Chat for that agent.
     await pick(dialog, CHAT_AGENT)
     await runAs(dialog).chat.click()
-    await dialog.locator('[data-launch-message] textarea').fill('stub hold')
     const s = await launchFrom(page, dialog)
 
     // Terminal pressed before the move takes the noted move back.
     const view = await welcomed(page, s.id)
-    budget(6 * STEP_MS + LONG_MS)
+    budget(8 * STEP_MS + LONG_MS)
+    await typeLine(page, 'stub hold')
     await expect(view).toHaveAttribute('data-way-noted', 'protocol')
     await held(own, s)
     const moved = page.waitForResponse((res) => res.request().method() === 'POST' && new URL(res.url()).pathname === `/api/sessions/${s.id}/way`)

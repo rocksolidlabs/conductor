@@ -1,5 +1,5 @@
 import { shallowRef, ref, type Ref, type ShallowRef } from 'vue'
-import { validWay, type AgentCommand, type ChatPost, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimEvent, type NvimSwapChoice, type PermissionAnswer, type Role, type SessionWay, type TranscriptMessage, type TranscriptReply, type TranscriptRequest, type Welcome } from '~/utils/protocol'
+import { validWay, type AgentCommand, type KEY_ESCAPE, type ChatPost, type ChatSend, type ControlMessage, type FileGetExtra, type FileResponse, type FileWriteOptions, type NvimEvent, type NvimSwapChoice, type PermissionAnswer, type Role, type SessionWay, type TranscriptMessage, type TranscriptReply, type TranscriptRequest, type Welcome } from '~/utils/protocol'
 import type { CloseInfo, HelloAsk, TerminalTransport } from '~/utils/transport/types'
 import type { LaneWire } from '~/utils/transport/decide'
 import { ReplyError, type QuestionReply } from '~/utils/reply'
@@ -34,6 +34,14 @@ export interface SessionConnection {
    * welcomed while a move runs, told no direction before, is told none: '' until the move's end.
    */
   readonly movingTo: Ref<SessionWay | ''>
+  /**
+   * The session opens in Chat (a launch as Chat that carried no first message): its terminal runs until the agent's own program draws
+   * its prompt, and it then moves to a fresh chat by itself. The welcome's `opens` on a terminal, then each `way` message's (one without
+   * it says the opening is over). `opensShown`: its terminal is shown meanwhile, the agent's own program asking first (only beside
+   * `opens`). Kept across a connection made again until its welcome says otherwise: a reconnect never flashes the terminal.
+   */
+  readonly opens: Ref<boolean>
+  readonly opensShown: Ref<boolean>
   /**
    * Whether this connection may send a line for the agent to expand (I19, UX3 R10): the welcome's `expand`, then each `way`
    * message's (one without it withdraws it). The server's word alone: false at every new connection until its welcome says so.
@@ -82,9 +90,14 @@ export interface SessionConnection {
   takesTerminal(): boolean
   /** Keys to the terminal; false when not sent (not open, a chat, a move under way: takesTerminal). */
   sendInput(data: Uint8Array): boolean
+  /**
+   * A standalone Escape named as that key (`key`), in its turn among the keys sendInput sends; false when not sent: as sendInput (not
+   * open, a chat, a move under way: takesTerminal), or an owner whose welcome does not say `escapeKey`.
+   */
+  sendKey(key: typeof KEY_ESCAPE): boolean
   submit(text: string): boolean
   /** A message with the owner's word on it (a chat's: `submit_ok` once the agent took it, or the owner's refusal in its words). */
-  submitAcked(text: string, opts?: { expand?: boolean }): Promise<boolean>
+  submitAcked(text: string, opts?: { expand?: boolean; untilClosed?: boolean; entry?: (seq: number) => void }): Promise<boolean>
   answer(reply: QuestionReply, opts?: { sent?: () => void }): Promise<boolean>
   chat(post: ChatPost): boolean
   chatSend(send: ChatSend): boolean
@@ -114,6 +127,8 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
   const movingTo = ref<SessionWay | ''>('')
   // A move this connection was welcomed into, told no direction: its way messages until the move's end say none either.
   let movingUntold = false
+  const opens = ref(false)
+  const opensShown = ref(false)
   const expand = ref(false)
   const noMessage = ref(false)
   const commands = shallowRef<{ rev: number; list: AgentCommand[]; more: boolean } | null>(null)
@@ -141,6 +156,9 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       // A connection made again keeps the direction it was told; one welcomed into a move is told none.
       movingUntold = moving.value && !movingTo.value
       if (!moving.value) movingTo.value = ''
+      // Only a terminal's welcome says it opens, and opensShown only beside opens.
+      opens.value = msg.way !== 'protocol' && msg.opens === true
+      opensShown.value = opens.value && msg.opensShown === true
       expand.value = msg.expand === true
       // Only a chat's welcome says it, and never beside expand.
       noMessage.value = msg.way === 'protocol' && msg.noMessage === true && msg.expand !== true
@@ -156,6 +174,8 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       moving.value = msg.moving === true
       if (!moving.value) movingUntold = false
       movingTo.value = moving.value ? movingTo.value || (movingUntold ? '' : otherWay(msg.way)) : ''
+      opens.value = msg.opens === true
+      opensShown.value = msg.opensShown === true
       expand.value = msg.expand === true
       noMessage.value = msg.noMessage === true
       // The owner sends no entry while the session runs in its terminal: what it added meanwhile (the move's notice) is read back as
@@ -230,6 +250,8 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
     why,
     moving,
     movingTo,
+    opens,
+    opensShown,
     expand,
     noMessage,
     commands,
@@ -254,8 +276,13 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       transport.value!.sendInput(data)
       return true
     },
+    sendKey(key) {
+      if (!takesTerminal() || welcome.value?.escapeKey !== true) return false
+      transport.value!.sendKey(key)
+      return true
+    },
     submit: (text) => open() && transport.value!.submit(text),
-    submitAcked: (text, opts = {}) => (open() ? transport.value!.submitAcked(text, opts.expand ? { expand: true } : {}) : Promise.reject(new ReplyError('not_connected', 'not connected'))),
+    submitAcked: (text, opts = {}) => (open() ? transport.value!.submitAcked(text, { ...(opts.expand ? { expand: true } : {}), ...(opts.untilClosed ? { untilClosed: true } : {}), ...(opts.entry ? { entry: opts.entry } : {}) }) : Promise.reject(new ReplyError('not_connected', 'not connected'))),
     answer(reply, opts = {}) {
       if (!open()) return Promise.reject(new ReplyError('not_connected', 'not connected'))
       return transport.value!.answer(reply, opts)

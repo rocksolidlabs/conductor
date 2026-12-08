@@ -7,6 +7,9 @@ import (
 	"slices"
 
 	"github.com/rocksolidlabs/conductor/ext"
+	"github.com/rocksolidlabs/conductor/internal/agentproto"
+	"github.com/rocksolidlabs/conductor/internal/catalog"
+	"github.com/rocksolidlabs/conductor/internal/crew"
 	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/session"
 )
@@ -69,6 +72,54 @@ func (s *Server) noteChatAtLaunch(ctx context.Context, local *session.Local) {
 			return
 		}
 		words = refusal.Words
+	}
+	s.log.Info("a launch as a chat stays in its terminal", "session", local.Info().ID, "why", words)
+	local.Record(session.ActivityEntry{Type: session.ActivityStatus, Message: words})
+}
+
+// opensChat says a person's launch of a as a chat that carries no first
+// message opens in Chat (session.Options.Opens): its agent starts a fresh
+// chat on a new conversation (Claude Code's protocol, a session recipe that
+// starts one on an id and resumes it), moves between its ways, and its
+// prompt's shape is known, which the move waits for. The catalog listing
+// says it (catalogEntry.OpensChat).
+func opensChat(a catalog.Agent) bool {
+	return !a.Protocol.Off() && agentproto.Check(a.Protocol) == nil && a.Protocol.Name == agentproto.ClaudeStreamJSON &&
+		agentproto.MovesFor(a.Protocol.Name, a.Adapter) && !a.Session.Empty() && len(a.Session.StartArgs) > 0 &&
+		len(a.Session.ResumeArgs) > 0 && a.PromptShape != ""
+}
+
+// openInChat runs local's opening in Chat (crew.OpenInChat) on a goroutine
+// of the server's own, stopped as the server stops: its fresh move's starts
+// asked as the prompt shows, and, should the opening end without its chat
+// (something written, an attention that asks, its chat's failed start),
+// the move noted as a launch as Chat of the older shape notes it.
+func (s *Server) openInChat(local *session.Local) {
+	ctx := s.firstCtx
+	s.track(func() {
+		crew.OpenInChat(ctx, local, crew.Opening{
+			Starts: func(ctx context.Context) (session.MoveStarts, error) { return s.openStarts(ctx, local) },
+			Note:   func() { s.noteOpeningEnd(ctx, local) },
+		})
+	})
+}
+
+// noteOpeningEnd notes local's move to Chat as noteChatAtLaunch does, for
+// an opening that ended without its chat: only while the note its end left
+// is owed (session.Local.NoteOpeningEnd), so that a press of Terminal made
+// since withdraws it, nothing noted and nothing said.
+func (s *Server) noteOpeningEnd(ctx context.Context, local *session.Local) {
+	starts, words := s.moveStarts(ctx, local, session.WayProtocol)
+	if words == "" {
+		_, err := local.NoteOpeningEnd(starts)
+		var refusal *session.MoveRefusal
+		if !errors.As(err, &refusal) {
+			// Noted; withdrawn; or the session ended or moves: nothing to say.
+			return
+		}
+		words = refusal.Words
+	} else if !local.DropOpeningNote() {
+		return
 	}
 	s.log.Info("a launch as a chat stays in its terminal", "session", local.Info().ID, "why", words)
 	local.Record(session.ActivityEntry{Type: session.ActivityStatus, Message: words})

@@ -272,6 +272,66 @@ describe('BaseTransport.submitAcked (#322)', () => {
     expect((late.error as ReplyError).code).toBe('no_word')
   })
 
+  it('untilClosed waits past ANSWER_TIMEOUT_MS: a late submit_ok settles it true, a late refusal with the owner\'s code', async () => {
+    const t = welcomedBy(true)
+    const ok = track(t.submitAcked('first', { expand: true, untilClosed: true }))
+    const refused = track(t.submitAcked('second', { expand: true, untilClosed: true }))
+    expect(control(t, 0)).toMatchObject({ t: 'submit', text: 'first', expand: true })
+    expect(control(t, 0).untilClosed).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS * 3)
+    expect(ok).toEqual({})
+    expect(refused).toEqual({})
+    t.receive(encodeControl({ t: 'submit_ok', requestId: control(t, 0).reqId as string }))
+    t.receive(encodeControl({ t: 'error', code: 'too_many_requests', message: 'Too many messages are waiting.', requestId: control(t, 1).reqId as string }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ok.value).toBe(true)
+    expect((refused.error as ReplyError).code).toBe('too_many_requests')
+  })
+
+  it('untilClosed ends at the connection\'s end, closed; without it the wait still ends at ANSWER_TIMEOUT_MS', async () => {
+    const t = welcomedBy(true)
+    const held = track(t.submitAcked('first', { untilClosed: true }))
+    const timed = track(t.submitAcked('second'))
+    await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS + 1)
+    expect((timed.error as ReplyError).code).toBe('no_word')
+    expect(held).toEqual({})
+    t.close()
+    await vi.advanceTimersByTimeAsync(0)
+    expect((held.error as ReplyError).code).toBe('closed')
+  })
+
+  it('entry asks wantEntry only of an owner whose welcome said submitEntry, and is handed submit_entry without settling the request', async () => {
+    const t = new TestTransport()
+    t.receive(encodeControl({ t: 'welcome', proto: 1, sessionId: 's', role: 'control', cols: 80, rows: 24, status: 'running', scrollbackBytes: 0, transport: 'ws', fileView: true, submitAck: true, submitEntry: true }))
+    const seen = vi.fn()
+    t.onControl(seen)
+    const entries: number[] = []
+    const sent = track(t.submitAcked('first', { expand: true, untilClosed: true, entry: (seq) => entries.push(seq) }))
+    expect(control(t, 0)).toMatchObject({ t: 'submit', text: 'first', expand: true, wantEntry: true })
+    const reqId = control(t, 0).reqId as string
+    // Not as ruled, or for another request: dropped.
+    t.receive(encodeControl({ t: 'submit_entry', reqId, seq: 0 }))
+    t.receive(encodeControl({ t: 'submit_entry', reqId: 'other', seq: 3 }))
+    t.receive(encodeControl({ t: 'submit_entry', reqId, seq: 9 }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(entries).toEqual([9])
+    expect(sent).toEqual({})
+    // The request's own word still settles it; a word after it, for a request that no longer waits, is dropped.
+    t.receive(encodeControl({ t: 'submit_ok', requestId: reqId }))
+    t.receive(encodeControl({ t: 'submit_entry', reqId, seq: 10 }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent.value).toBe(true)
+    expect(entries).toEqual([9])
+    // The page's other listeners never see it.
+    expect(seen.mock.calls.some(([m]) => (m as { t: string }).t === 'submit_entry')).toBe(false)
+    // Without entry, or to an owner whose welcome did not say submitEntry, nothing is asked.
+    track(t.submitAcked('box'))
+    expect(control(t, 1).wantEntry).toBeUndefined()
+    const older = welcomedBy(true)
+    track(older.submitAcked('first', { entry: () => {} }))
+    expect(control(older, 0).wantEntry).toBeUndefined()
+  })
+
   it('to an older owner goes as a plain submit and settles false at once', async () => {
     const old = welcomedBy(false)
     const sent = track(old.submitAcked('plain', { unlessWaiting: true }))
