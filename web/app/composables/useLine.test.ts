@@ -8,7 +8,7 @@ import { lineForTest, lineSeam, useLine, useLineRow } from './useLine'
 
 let changes: vue.Ref<number>
 let token: vue.Ref<string>
-let route: vue.ShallowRef<{ path: string; params: Record<string, string> }>
+let route: vue.ShallowRef<{ path: string; params: Record<string, string>; query: Record<string, string> }>
 /** The window's token changes as the app changes it: the count first, then the value (useWorkbenchToken's send). */
 function holds(value: string) {
   if (value !== token.value) changes.value++
@@ -23,7 +23,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   changes = vue.ref(0)
   token = vue.ref('token-a')
-  route = vue.shallowRef({ path: '/yard', params: {} })
+  route = vue.shallowRef({ path: '/yard', params: {}, query: {} })
   hidden = false
   shown = []
   lineSeam.hidden = () => hidden
@@ -130,22 +130,36 @@ describe('what was said to one person is never shown to the next', () => {
     const line = useLine()
     const row = useLineRow()
     line.add({ title: 'Already answered', description: 'by Sam', color: 'warning' })
-    route.value = { path: '/join/link-one', params: { token: 'link-one' } }
+    route.value = { path: '/join/link-one', params: { token: 'link-one' }, query: {} }
     expect(row.store.left).toBeUndefined()
     expect(row.store.earlier).toEqual([])
     const guest = useLine()
     guest.add({ title: 'Copy failed', description: 'Select the text and copy it by hand.', color: 'error' })
     expect(row.store.earlier.map((e) => e.title)).toEqual(['Copy failed'])
-    route.value = { path: '/join/link-two', params: { token: 'link-two' } }
+    route.value = { path: '/join/link-two', params: { token: 'link-two' }, query: {} }
     expect(row.store.earlier).toEqual([])
     guest.add({ title: 'Late', description: 'from the link before', color: 'error' })
     expect(row.store.left?.title).toBe('Late')
     expect(row.store.earlier).toEqual([])
     row.dismiss(row.store.left!.key)
-    route.value = { path: '/yard', params: {} }
+    // The same link on another server is another page with its own session (the page keys itself so): a handoff too.
+    const onTwo = useLine()
+    onTwo.add({ title: 'Copy failed', description: 'by hand', color: 'error' })
+    route.value = { path: '/join/link-two', params: { token: 'link-two' }, query: { server: 'https://example.com' } }
+    expect(row.store.earlier).toEqual([])
+    onTwo.add({ title: 'Late', description: 'from the server before', color: 'error' })
+    expect(row.store.earlier).toEqual([])
+    row.dismiss(row.store.left!.key)
+    // Another query of the same page is not one.
+    const stays = useLine()
+    stays.add({ title: 'Kept', description: 'x', color: 'warning' })
+    route.value = { path: '/join/link-two', params: { token: 'link-two' }, query: { server: 'https://example.com', view: 'files' } }
+    expect(row.store.earlier.map((e) => e.title)).toEqual(['Kept'])
+    route.value = { path: '/yard', params: {}, query: {} }
+    expect(row.store.earlier).toEqual([])
     // Another page of the workbench is no handoff.
     const back = useLine()
-    route.value = { path: '/crews', params: {} }
+    route.value = { path: '/crews', params: {}, query: {} }
     back.add({ title: 'Not sent', description: 'why', color: 'warning' })
     expect(row.store.earlier.map((e) => e.title)).toEqual(['Not sent'])
   })

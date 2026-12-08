@@ -456,6 +456,12 @@ const sheet = computed(() => {
 const listWidth = ref<'narrow' | 'wide' | undefined>(props.page ? 'wide' : undefined)
 const narrow = computed(() => listWidth.value === 'narrow')
 let widthObserver: ResizeObserver | undefined
+// The list is in view while this is drawn: a caller that acts on a session or a run from anywhere says what it did on the line
+// only when it is not (useSessionsListShown).
+const listShown = useSessionsListShown()
+onMounted(listShown.enter)
+onBeforeUnmount(listShown.leave)
+
 onMounted(() => {
   if (props.page) return
   const root = document.getElementById('dashboard-sidebar-main')

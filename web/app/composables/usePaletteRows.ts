@@ -1,3 +1,4 @@
+import { useSessionsListShown } from '~/composables/useSessionsListShown'
 import type { CrewSummary, RunInfo, SessionInfo } from '~/composables/useSessions'
 import type { TicketSummary } from '~/composables/useDispatch'
 import { parseTicketKey, pickEdit, priorityWord, statusWord, ticketPath, ticketSummaryOf, type PickField } from '~/utils/dispatch'
@@ -190,9 +191,18 @@ export function usePaletteRows(ctx: PaletteContext) {
   function fail(name: string) {
     return (e: unknown) => msg.add({ title: `${name} failed`, description: (e as Error).message, color: 'error' })
   }
+  /**
+   * What the palette did to a session or a run, said on the line only while the list that shows it is not in view (a phone away
+   * from its Sessions page, the sidebar folded to its rail): the palette acts from any page.
+   */
+  const list = useSessionsListShown()
+  function did(m: Parameters<typeof msg.add>[0]) {
+    if (!list.shown.value) msg.add(m)
+  }
   async function stopSession(s: SessionInfo) {
     try {
       await api.stop(s.id)
+      did({ title: `Stopping ${s.name}`, icon: 'i-lucide-square', color: 'neutral' })
     } catch (e) {
       fail(`Stop ${s.name}`)(e)
     }
@@ -200,6 +210,7 @@ export function usePaletteRows(ctx: PaletteContext) {
   async function stopRun(r: RunInfo) {
     try {
       attention.applyRun(await api.stopRun(r.id))
+      did({ title: `Stopping ${r.label || r.name}`, description: "Every member's session is stopped.", icon: 'i-lucide-square', color: 'neutral' })
     } catch (e) {
       fail(`Stop ${r.label || r.name}`)(e)
     }
@@ -288,6 +299,7 @@ export function usePaletteRows(ctx: PaletteContext) {
   async function signal(s: SessionInfo, state: 'needs_input' | 'working' | 'clear') {
     try {
       await api.setAttention(s.id, state, undefined)
+      did({ title: state === 'clear' ? `${s.name}: mark cleared` : `${s.name} marked as ${state === 'needs_input' ? 'needs you' : 'working'}`, icon: 'i-lucide-check', color: 'neutral' })
     } catch (e) {
       fail('Signal')(e)
     }
@@ -312,6 +324,7 @@ export function usePaletteRows(ctx: PaletteContext) {
   async function startMember(r: RunInfo, name: string) {
     try {
       attention.applyRun(await api.startRunMember(r.id, name))
+      did({ title: `${name} started`, icon: 'i-lucide-play', color: 'success' })
     } catch (e) {
       fail(`Start ${name}`)(e)
     }
@@ -435,6 +448,7 @@ export function usePaletteRows(ctx: PaletteContext) {
           const o = g.choices[i]
           if (!o) return
           for (const s of g.sessions) quick.choose(s, o, { question: s.attention?.id }).catch((e) => msg.add({ title: `${s.name}: not answered`, description: (e as Error).message, color: 'error' }))
+          did({ title: `Answered ${g.sessions.length}: ${o.label}`, description: names, icon: 'i-lucide-reply-all', color: 'success' })
         },
         run: () => go(placeOf(g.sessions[0]!.id, {}, g.sessions[0])),
       }

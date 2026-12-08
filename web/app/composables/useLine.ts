@@ -84,7 +84,8 @@ function lineShared(): LineShared {
       watch(
         () => {
           const r = router.currentRoute.value
-          return r.path.startsWith('/join/') ? String(r.params.token ?? '') : ''
+          // As the page keys itself (pages/join/[token].vue): the link, and the server it is joined on.
+          return r.path.startsWith('/join/') ? `${String(r.params.token ?? '')}|${String(r.query.server ?? '')}` : ''
         },
         () => {
           handoffs.value++
