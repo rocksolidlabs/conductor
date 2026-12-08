@@ -34,7 +34,7 @@
   },
   "devDependencies": {
     "@iconify-json/lucide": "1.2.137",
-    "@playwright/test": "1.44.1",
+    "@playwright/test": "1.65.1",
     "@types/node": "22.20.5",
     "typescript": "^5.9.0",
     "vite": "8.3.8",

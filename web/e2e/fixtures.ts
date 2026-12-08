@@ -565,12 +565,12 @@ export interface DayPageOptions {
  * page while the page works: the test's own routes then come and go on top of it, and interception is never switched on or off
  * while a page has requests out (AGENTS.md, "Tests that do not flake"; #281). Its address is one the app never asks for, so no
  * request is handed to the test by it: Playwright continues every request no route of the test's takes, as with no route at all. A
- * route that took every request and let it through would hand each one to the test and back, and Playwright 1.44.1 sends a file
+ * route that took every request and let it through would hand each one to the test and back, and Playwright 1.44.1 sent a file
  * picked in the page without its bytes that way (dispatch.spec.ts's attachment upload reached the server as an empty part).
  * A context route, so that a test's page.unrouteAll leaves it, and it reaches every page of the context.
  */
-export function standingRoute(ctx: BrowserContext): Promise<void> {
-  return ctx.route('**/e2e-standing-route-no-request-has', (route) => route.fallback())
+export async function standingRoute(ctx: BrowserContext): Promise<void> {
+  await ctx.route('**/e2e-standing-route-no-request-has', (route) => route.fallback())
 }
 
 /**

@@ -24,7 +24,7 @@ env:
 
 jobs:
   live:
-    # 22.04, as ci.yml's e2e: Playwright 1.44.1's dependency list names libasound2, which 24.04 no longer has.
+    # 22.04, as ci.yml's e2e (its comment says why it stays).
     runs-on: ubuntu-22.04
     environment: live
     # Ten rows of at most five minutes each, after some fifteen minutes of setup: a hang ends here, not at GitHub's six hours.

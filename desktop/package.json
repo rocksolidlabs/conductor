@@ -16,7 +16,7 @@
     "test:e2e": "playwright test"
   },
   "devDependencies": {
-    "@playwright/test": "1.44.1",
+    "@playwright/test": "1.65.1",
     "@types/node": "22.20.5",
     "electron": "44.11.5",
     "electron-builder": "26.15.3",

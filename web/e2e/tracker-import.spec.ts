@@ -68,10 +68,15 @@ test('a GitHub token is saved in Settings by its own Check and save, and never s
   await expect(field).toHaveAttribute('data-form-type', 'other')
   expect(await card.locator('form').count()).toBe(0)
   expect(await field.evaluate((e) => e.closest('form') === null)).toBe(true)
-  // What an assistive tool is given of the field is its bullets, never what was typed.
+  // What an assistive tool is given of the field is its bullets, never what was typed: the browser's own accessibility tree for the
+  // field, every node of it, read over CDP (Playwright 1.65.1 has no page.accessibility, which read the same tree).
   await field.fill(TOKEN)
-  const told = await page.accessibility.snapshot({ root: (await field.elementHandle())!, interestingOnly: false })
-  expect(told, 'the field is in the accessibility tree').toBeTruthy()
+  const cdp = await page.context().newCDPSession(page)
+  const { root } = await cdp.send('DOM.getDocument', { depth: 0 })
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-settings-section="github"] input[data-github-token]' })
+  const { nodes: told } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false })
+  await cdp.detach()
+  expect(told.map((n) => n.role?.value), 'the field is in the accessibility tree').toContain('textbox')
   expect(JSON.stringify(told)).not.toContain(TOKEN)
   await field.fill('')
   await card.locator('input[data-github-host]').fill(gh.host)
