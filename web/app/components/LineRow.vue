@@ -61,17 +61,11 @@ const rowActions = computed<LineAction[]>(() => {
 const whole = (e: { title: string; description: string }) => [e.title, e.description].filter((w) => w).join(' · ')
 
 /** The live parts: there from the start and empty; a failure's words into the alert part, anything else's into the status part. */
-const spoken = ref<{ part: string; text: string; n: number } | null>(null)
-onMounted(() =>
-  // A dialog's row comes with the first thing said in it: its parts are drawn empty first, then given the words, so that they are heard.
-  requestAnimationFrame(() =>
-    watch(
-      () => store.said,
-      (s) => (spoken.value = s ? { ...s } : null),
-      { immediate: true, deep: true },
-    ),
-  ),
-)
+// A dialog's row comes with the first thing said in it: its parts are drawn empty first, then given the words a frame later, so that
+// they are heard.
+const live = ref(false)
+onMounted(() => requestAnimationFrame(() => (live.value = true)))
+const spoken = computed(() => (live.value ? store.said : null))
 const alertSaid = computed(() => (spoken.value?.part === 'alert' && store.failures.length ? spoken.value : null))
 const statusSaid = computed(() => (spoken.value?.part === 'status' && (store.word || store.standing !== null) ? spoken.value : null))
 
