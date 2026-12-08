@@ -267,11 +267,10 @@ that order.
   nothing (30 kinds of message gone). An action taken away from its result
   still says it: the command palette's ticket and crew rows (a field set,
   a ticket assigned, a crew copied, the examples loaded); the palette's
-  Stop, Start now, marks and Answer all while the list of sessions is not
-  in view (a phone away from its Sessions page, the sidebar folded to its
-  rail); Brakeman's proposal card; and what a resume's route noted of how
-  it resumed. What only the removed messages said is said where it
-  belongs:
+  Stop, Start now and marks while the list of sessions is not in view (a
+  phone away from its Sessions page, the sidebar folded to its rail);
+  Brakeman's proposal card; and what a resume's route noted of how it
+  resumed. What only the removed messages said is said where it belongs:
   the question Stop asks says the worktrees and their branches stay, and
   the two Stops that do not ask carry it as their tooltip. A batch's "2
   sessions resumed", an approval's "launching is a separate step", a crew

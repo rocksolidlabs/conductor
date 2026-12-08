@@ -192,8 +192,8 @@ export function usePaletteRows(ctx: PaletteContext) {
     return (e: unknown) => msg.add({ title: `${name} failed`, description: (e as Error).message, color: 'error' })
   }
   /**
-   * What the palette did to a session or a run, said on the line only while the list that shows it is not in view (a phone away
-   * from its Sessions page, the sidebar folded to its rail): the palette acts from any page.
+   * What the palette did to a session or a run (a stop, a start, a mark), said on the line only while the list that shows it is not
+   * in view (a phone away from its Sessions page, the sidebar folded to its rail): the palette acts from any page.
    */
   const list = useSessionsListShown()
   function did(m: Parameters<typeof msg.add>[0]) {
@@ -447,8 +447,9 @@ export function usePaletteRows(ctx: PaletteContext) {
         answerAll: (i: number) => {
           const o = g.choices[i]
           if (!o) return
+          // Each answer that fails says so. What was taken shows in the Needs you count, which every width keeps in view (the
+          // sidebar, its rail, a phone's bottom bar): nothing is said of answers still on their way.
           for (const s of g.sessions) quick.choose(s, o, { question: s.attention?.id }).catch((e) => msg.add({ title: `${s.name}: not answered`, description: (e as Error).message, color: 'error' }))
-          did({ title: `Answered ${g.sessions.length}: ${o.label}`, description: names, icon: 'i-lucide-reply-all', color: 'success' })
         },
         run: () => go(placeOf(g.sessions[0]!.id, {}, g.sessions[0])),
       }
