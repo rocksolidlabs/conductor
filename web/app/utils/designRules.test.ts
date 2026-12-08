@@ -702,3 +702,65 @@ describe('what stays in view, and the words', () => {
     expect(browserWords(sample('<template><p title="Kept in this browser">Watch it from any browser.<!-- a browser --></p><UButton :label="browserLabel" /></template>'))).toEqual({ 'components/Sample.vue': 2 })
   })
 })
+
+// ---- Saying what happened (docs/design/system.md, #1270): one line at the foot of the page, no toasts ----
+
+/**
+ * The functions whose call says something on the line: `useLine` itself, and `useCopy`, whose every Copy says so (a Copy in the phone
+ * shell would say it on a line the shell does not draw). A composable that holds the line for an event the shell never starts (the
+ * workbench's stream, useAttention) is not one: it says nothing there.
+ */
+const LINE_CALLS = ['useLine', 'useCopy']
+
+/** The phone shell's pages and layout, and every component they draw, through the components those draw; by path. */
+function shellDrawn(srcs: Record<string, string>): string[] {
+  const seen = new Set<string>()
+  const todo = Object.keys(srcs).filter((p) => /^pages\/shell\//.test(p) || p === 'layouts/shell.vue')
+  while (todo.length) {
+    const path = todo.pop()!
+    if (seen.has(path)) continue
+    seen.add(path)
+    const template = /<template>[\s\S]*<\/template>/.exec(srcs[path] ?? '')?.[0] ?? ''
+    for (const m of template.matchAll(/<([A-Z][A-Za-z0-9]*)\b/g)) {
+      const own = `components/${m[1]}.vue`
+      if (srcs[own] && !seen.has(own)) todo.push(own)
+    }
+  }
+  return [...seen].sort()
+}
+
+/** The shell's pages, and the components they draw, that say something on the line: by path, the names they call. */
+function shellSays(srcs: Record<string, string>): Record<string, string[]> {
+  const calls = new RegExp(`\\b(${LINE_CALLS.join('|')})\\s*\\(`, 'g')
+  const out: Record<string, string[]> = {}
+  for (const path of shellDrawn(srcs)) {
+    const found = [...new Set([...(srcs[path] ?? '').matchAll(calls)].map((m) => m[1]!))]
+    if (found.length) out[path] = found
+  }
+  return out
+}
+
+describe('the line at the foot of the page', () => {
+  it('is the one way to say what happened: no source calls useToast', () => {
+    expect(breaking(/\buseToast\s*\(/)).toEqual({})
+  })
+
+  it('leaves the app no toaster: app.vue gives UApp none', () => {
+    expect(sources['app.vue']).toMatch(/<UApp :toaster="null">/)
+  })
+
+  it("is not the phone shell's: no shell page, nor a component it draws, says anything on it", () => {
+    expect(shellDrawn(sources).length).toBeGreaterThan(5)
+    expect(shellSays(sources)).toEqual({})
+  })
+
+  it('sees a shell page that draws a component that copies', () => {
+    const srcs = {
+      'pages/shell/sample.vue': '<template><div><SampleCopy /></div></template>',
+      'components/SampleCopy.vue': '<script setup lang="ts">const copy = useCopy()</script><template><button @click="copy(\'x\')">Copy</button></template>',
+      'composables/useCopy.ts': 'export function useCopy() { const msg = useLine() }',
+      'composables/useLine.ts': 'export function useLine() { return {} }',
+    }
+    expect(shellSays(srcs)).toEqual({ 'components/SampleCopy.vue': ['useCopy'] })
+  })
+})
