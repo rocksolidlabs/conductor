@@ -70,8 +70,6 @@ const browserItems = computed(() => [
 
 watch(open, (v) => {
   if (v) {
-    // A toast from the last save sits over the footer buttons of a right-hand slideover.
-    toast.clear()
     reset()
     desktopBridge()
       ?.browsers?.()
