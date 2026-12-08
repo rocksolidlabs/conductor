@@ -1,0 +1,125 @@
+import { effectScope, getCurrentScope, onScopeDispose, reactive, ref, watch, type Ref } from 'vue'
+import { LineStore, type LineAction, type LineMessage, type LinePause } from '~/utils/line'
+
+/**
+ * The window's visibility, read through a seam so that a test can hide the window without the browser's help: a word's time does
+ * not run while it is hidden (rule 6.1).
+ */
+export const lineSeam = {
+  hidden: (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden',
+  /** Calls `f` at each change of the window's visibility; returns what stops it. */
+  onVisibility: (f: () => void): (() => void) => {
+    if (typeof document === 'undefined') return () => {}
+    document.addEventListener('visibilitychange', f)
+    return () => document.removeEventListener('visibilitychange', f)
+  },
+}
+
+interface LineShared {
+  store: LineStore
+  /** Which row's Earlier is open: 'page', a dialog's row by its host's id, or none. */
+  open: Ref<string | null>
+  /** Asked by the `\` key: Earlier opens with the focus on the newest entry's first button. */
+  focusNewest: Ref<number>
+  /** Sets the word's timer after a change. */
+  settle: () => void
+}
+
+let shared: LineShared | undefined
+
+function lineShared(): LineShared {
+  if (!shared) {
+    shared = effectScope(true).run(() => {
+      const store = reactive(new LineStore()) as LineStore
+      let timer: ReturnType<typeof setTimeout> | undefined
+      function settle() {
+        if (timer !== undefined) clearTimeout(timer)
+        timer = undefined
+        const d = store.deadline()
+        if (d === null) return
+        timer = setTimeout(
+          () => {
+            timer = undefined
+            store.expire(Date.now())
+            settle()
+          },
+          Math.max(0, d - Date.now()),
+        )
+      }
+      function onVisibility() {
+        store.pause('hidden', lineSeam.hidden(), Date.now())
+        settle()
+      }
+      store.pause('hidden', lineSeam.hidden(), Date.now())
+      onScopeDispose(lineSeam.onVisibility(onVisibility))
+      onScopeDispose(() => timer !== undefined && clearTimeout(timer))
+      const open = ref<string | null>(null)
+      // The window's credentials changed (the workbench token set, changed or forgotten): another person may hold the window now,
+      // and what was said to the one before (its words, addresses and buttons) is never shown to the next. Emptied at once.
+      const admin = useWorkbenchToken()
+      watch(
+        () => admin.changes.value,
+        () => {
+          store.clear()
+          open.value = null
+          settle()
+        },
+        { flush: 'sync' },
+      )
+      return { store, open, focusNewest: ref(0), settle }
+    })!
+  }
+  return shared
+}
+
+/** Drops the app's line, for a test's next one. */
+export function lineForTest(): void {
+  shared = undefined
+}
+
+/**
+ * Says what happened on the line at the foot of the page (utils/line.ts), in place of a toast: `add` takes what `toast.add` took,
+ * field for field, and `remove` takes a message off the line by its id (it stays behind Earlier). A button marked `page` belongs to
+ * the page that called this: when that page goes, the button goes from its messages (rule 6.4).
+ */
+export function useLine() {
+  const s = lineShared()
+  const mine: number[] = []
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      if (mine.length) s.store.pageLeft(mine)
+    })
+  }
+  return {
+    add(m: LineMessage): { id: number } {
+      const key = s.store.add(m, Date.now())
+      if (m.actions?.some((a) => a.page)) mine.push(key)
+      s.settle()
+      return { id: key }
+    },
+    remove(id: string): void {
+      s.store.remove(id)
+      s.settle()
+    },
+  }
+}
+
+/** The row's own hold on the line: what it draws and what its presses do. */
+export function useLineRow() {
+  const s = lineShared()
+  function dismiss(key: number) {
+    s.store.dismiss(key)
+    s.settle()
+  }
+  /** One of a message's own buttons: the message leaves the row, then the button does what it does. */
+  function press(key: number, a: LineAction, e?: Event) {
+    s.store.pressed(key)
+    s.settle()
+    void a.onClick?.(e)
+  }
+  function pause(reason: LinePause, on: boolean) {
+    s.store.pause(reason, on, Date.now())
+    s.settle()
+  }
+  return { store: s.store, open: s.open, focusNewest: s.focusNewest, dismiss, press, pause }
+}
