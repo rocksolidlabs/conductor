@@ -248,7 +248,10 @@ that order.
   while the window is hidden or the pointer rests on it. **Earlier**, at the
   line's end once something was said, lists what was said in this window
   (the last 50, a failure not yet dismissed never leaving), each with its
-  time, its words whole and its buttons; **\\** opens it (**Alt+\\** from a
+  time, its words whole and its buttons. What it holds is bounded: a
+  message's words are kept to 2,000 characters (its title to 200), and
+  past fifty failures waiting at once the oldest is taken as dismissed.
+  **\\** opens it (**Alt+\\** from a
   terminal or a field), a sheet on a phone. While a dialog, a slideover or
   a sheet is open, what is said is drawn at its own foot as its last row.
   The line and Earlier are emptied when the window's credentials change,

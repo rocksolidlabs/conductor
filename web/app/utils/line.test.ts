@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buttonGivesWayTo, EARLIER_MAX, earlierActions, evidenceParts, LineStore, lineKind, lineRowHeight, oneLine, WORD_MS, type LineMessage } from './line'
+import { buttonGivesWayTo, DESCRIPTION_MAX, EARLIER_MAX, earlierActions, evidenceParts, FAILURES_MAX, keptWords, LineStore, lineKind, lineRowHeight, oneLine, TITLE_MAX, WORD_MS, type LineMessage } from './line'
 
 // The line's store (docs/design/system.md, Saying what happened, #1270): every rule on its own clock, the times passed in.
 
@@ -239,6 +239,48 @@ describe('Earlier', () => {
     expect(s.left).toBeUndefined()
     expect(s.word).toBeNull()
     expect(s.failures).toEqual([])
+  })
+})
+
+describe('what the line holds is bounded', () => {
+  it("a message's words are kept to their lengths, cut at their end with an ellipsis, never through a pair", () => {
+    expect(keptWords('short', 10)).toBe('short')
+    expect(keptWords('x'.repeat(10), 10)).toBe('x'.repeat(10))
+    expect(keptWords('x'.repeat(11), 10)).toBe(`${'x'.repeat(9)}\u2026`)
+    // A pair that the cut would split goes whole.
+    const pair = '\ud83d\ude00'
+    const cut = keptWords(`${'x'.repeat(8)}${pair}yz`, 10)
+    expect(cut).toBe(`${'x'.repeat(8)}\u2026`)
+    expect(cut.length).toBeLessThanOrEqual(10)
+    const s = new LineStore()
+    s.add({ title: 't'.repeat(TITLE_MAX + 50), description: 'd'.repeat(DESCRIPTION_MAX + 5000), color: 'error' }, 0)
+    expect(s.left!.title.length).toBe(TITLE_MAX)
+    expect(s.left!.description.length).toBe(DESCRIPTION_MAX)
+    expect(s.left!.description.endsWith('\u2026')).toBe(true)
+    // The same long failure again is still one entry: it is compared as kept.
+    s.add({ title: 't'.repeat(TITLE_MAX + 50), description: 'd'.repeat(DESCRIPTION_MAX + 5000), color: 'error' }, 1)
+    expect(s.failures).toHaveLength(1)
+    s.add({ title: 'w'.repeat(TITLE_MAX + 1) }, 2)
+    expect(s.word!.title.length).toBe(TITLE_MAX)
+  })
+  it('past the bound of failures waiting at once, the oldest is taken as dismissed and the row holds the newest', () => {
+    const s = new LineStore()
+    for (let i = 0; i < FAILURES_MAX + 30; i++) s.add(failure(`Failed ${i}`, `why ${i}`), i)
+    expect(s.failures).toHaveLength(FAILURES_MAX)
+    expect(s.left!.title).toBe(`Failed ${FAILURES_MAX + 29}`)
+    // Those let go are dismissed, so Earlier's own bound takes them: nothing grows with what keeps failing.
+    expect(s.entries.length).toBeLessThanOrEqual(EARLIER_MAX)
+    expect(s.entries.filter((e) => e.kind === 'failure' && !e.dismissed)).toHaveLength(FAILURES_MAX)
+    expect(s.entry(s.failures[0])!.title).toBe('Failed 30')
+  })
+  it('what is said is counted across an emptying, so that the next thing said is a new one to hear', () => {
+    const s = new LineStore()
+    s.add(word('Copied'), 0)
+    const first = s.said!.n
+    s.clear()
+    expect(s.said).toBeNull()
+    s.add(word('Copied'), 1)
+    expect(s.said!.n).toBeGreaterThan(first)
   })
 })
 

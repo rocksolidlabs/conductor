@@ -99,6 +99,26 @@ export type LinePause = 'hidden' | 'covered' | 'hover'
 export const WORD_MS = 5000
 /** Earlier lists at most this many (rule 7.5). */
 export const EARLIER_MAX = 50
+/**
+ * A message's words are kept to these lengths (UTF-16 units), cut at their end with an ellipsis as they are said: Earlier draws them
+ * whole and keeps them until a reload, and how long a server's or an agent's words are is not the page's to trust.
+ */
+export const TITLE_MAX = 200
+export const DESCRIPTION_MAX = 2000
+/**
+ * At most this many failures wait on the row at once: past it the oldest is taken as dismissed (Earlier keeps it, muted, while it
+ * lists it). A bound for a loop of failing requests, whose words may differ each time; nobody dismisses fifty.
+ */
+export const FAILURES_MAX = 50
+
+/** `text` within `max` UTF-16 units: cut at its end with an ellipsis, never through a surrogate pair. */
+export function keptWords(text: string, max: number): string {
+  if (text.length <= max) return text
+  let end = max - 1
+  const last = text.charCodeAt(end - 1)
+  if (last >= 0xd800 && last <= 0xdbff) end--
+  return `${text.slice(0, end)}\u2026`
+}
 
 /**
  * The row's height: 29 px with a mouse (28 and its 1 px hairline), 44 px on a touch screen (`pointer: coarse`), all day (rule 9.1,
@@ -183,6 +203,8 @@ export class LineStore {
   /** Why the word's time does not run now. */
   paused: LinePause[] = []
   private next = 1
+  /** Counts what was said and never starts again, an emptying or not: the next thing said is always a new one to hear. */
+  private saidCount = 0
 
   /** The entry by its key. */
   entry(key: number | null | undefined): LineEntry | undefined {
@@ -207,8 +229,8 @@ export class LineStore {
   add(m: LineMessage, now: number): number {
     if (m.id) this.drop(m.id)
     const kind = lineKind(m)
-    const title = m.title ?? ''
-    const description = m.description ?? ''
+    const title = keptWords(m.title ?? '', TITLE_MAX)
+    const description = keptWords(m.description ?? '', DESCRIPTION_MAX)
     if (kind === 'failure') {
       const same = this.failures.map((k) => this.entry(k)!).find((e) => e.title === title && e.description === description)
       if (same) {
@@ -240,6 +262,12 @@ export class LineStore {
     if (kind === 'failure') {
       if (this.standing !== null && buttonGivesWayTo('failure')) this.standing = null
       this.failures = [...this.failures, key]
+      // Past the bound the oldest waiting failure is taken as dismissed: the row and Earlier stay bounded whatever keeps failing.
+      while (this.failures.length > FAILURES_MAX) {
+        const oldest = this.entry(this.failures[0])
+        if (oldest) oldest.dismissed = true
+        this.failures = this.failures.slice(1)
+      }
       this.prune()
       this.announce('alert', words(title, description))
       return key
@@ -353,7 +381,7 @@ export class LineStore {
   }
 
   private announce(part: LineSaid['part'], text: string): void {
-    this.said = { part, text, n: (this.said?.n ?? 0) + 1 }
+    this.said = { part, text, n: ++this.saidCount }
   }
 
   /** Kept for Earlier, the last 50: the oldest leaves first, a failure not yet dismissed never; one Earlier does not list, only while on the row. */

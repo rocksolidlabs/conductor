@@ -61,8 +61,10 @@ const top = computed(() => hosts.value[hosts.value.length - 1])
 // From the first thing said while a dialog is open until it closes, the line is drawn inside the top one too.
 watch(
   () => row.store.said?.n,
-  () => {
+  (n) => {
     scan()
+    // The line was emptied (the window's credentials changed): nothing was said, and no dialog gains a row for it.
+    if (n === undefined) return
     const t = top.value
     if (t && !saidIn.value.has(t.el)) saidIn.value = new Set([...saidIn.value, t.el])
   },
