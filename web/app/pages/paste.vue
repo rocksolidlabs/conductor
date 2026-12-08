@@ -26,6 +26,8 @@ const making = ref(false)
 const answer = ref('')
 const error = ref('')
 const joined = ref(false)
+// The terminal's pane stands on the line at the foot of the page, which draws no hairline under it (#1270).
+useLineOnPane(() => joined.value)
 const transport = ref<{ kind: TransportKind; state: TransportState; rtt: number | null }>({ kind: 'webrtc', state: 'idle', rtt: null })
 let pending: PasteTransport | null = null
 
@@ -84,7 +86,7 @@ const answerLooksRight = computed(() => isPasteBlob(answer.value))
 </script>
 
 <template>
-  <div class="flex h-dvh flex-col bg-default text-default" data-paste-page>
+  <div class="flex min-h-0 flex-1 flex-col bg-default text-default" data-paste-page>
     <template v-if="!joined">
       <div class="flex flex-1 items-center justify-center p-4">
         <UCard class="w-full max-w-xl" :ui="{ body: 'flex flex-col gap-5' }">
@@ -134,7 +136,8 @@ const answerLooksRight = computed(() => isPasteBlob(answer.value))
         <span class="text-xs text-muted hidden md:inline">you are <b class="text-default">{{ identity.name.value }}</b></span>
         <FullscreenButton size="sm" />
       </header>
-      <main class="flex-1 min-h-0 p-2 sm:p-3">
+      <!-- The terminal's pane stands on the line at the foot of the page (#1270): no padding under it. -->
+      <main class="flex-1 min-h-0 p-2 pb-0 sm:p-3 sm:pb-0">
         <TerminalView :create-transport="createTransport" auto-connect class="h-full" @transport="onTransport" />
       </main>
     </template>

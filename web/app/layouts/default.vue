@@ -212,6 +212,9 @@ const connect = computed(() =>
 )
 // `?alerts` opens the Alerts panel (mounted below) and leaves the address; while the connect page shows it waits for a token.
 useAlertsFromAddress(() => connect.value)
+// What is said under the connect page waits: a word's five seconds run once the app shows again (the line's rule 6.2).
+const lineRow = useLineRow()
+watch(connect, (c) => lineRow.pause('covered', c), { immediate: true })
 // While the page to connect shows, the app's reads that would go with the missing or refused token wait (useApi, the events stream,
 // a terminal's connection), and go once a token is taken: the hidden app sends nothing the server would refuse.
 onBeforeUnmount(workbench.hold())
@@ -333,8 +336,9 @@ defineShortcuts({
 
 <template>
   <ConnectPage v-if="connect" />
-  <!-- Below lg the bottom bar needs the room; with viewport-fit=cover its padding reads the safe area. -->
-  <UDashboardGroup v-show="!connect" :persistent="false" unit="rem" :data-ui-state="uiState.server.value" class="pb-[calc(3.5rem+env(safe-area-inset-bottom))] lg:pb-0">
+  <!-- Below lg the bottom bar (45 px) needs the room, the line at the foot of the page right above it; with viewport-fit=cover its
+       padding reads the safe area. -->
+  <UDashboardGroup v-show="!connect" :persistent="false" unit="rem" :data-ui-state="uiState.server.value" class="pb-[calc(2.8125rem+env(safe-area-inset-bottom))] lg:pb-0">
     <!-- The rail's classes are lg: only: below lg the slideover gets the same header, body and footer classes, and keeps the full sidebar's. -->
     <UDashboardSidebar
       :id="SIDEBAR_ID"
@@ -406,7 +410,14 @@ defineShortcuts({
       </template>
     </UDashboardSidebar>
 
-    <slot />
+    <!-- The page and, under it, the line at the foot of the page (#1270): a column to the right of the sidebar, so that the sidebar
+         keeps its height and the line starts under what the person is working on. -->
+    <div class="flex min-w-0 flex-1 flex-col lg:border-e lg:border-default" data-page-column>
+      <div class="flex min-h-0 flex-1">
+        <slot />
+      </div>
+      <MessageLine />
+    </div>
 
     <BottomBar @token="showToken = true" />
     <WorkbenchTokenGate v-model:open="showToken" />

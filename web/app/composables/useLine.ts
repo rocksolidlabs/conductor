@@ -23,6 +23,8 @@ interface LineShared {
   focusNewest: Ref<number>
   /** Sets the word's timer after a change. */
   settle: () => void
+  /** The pages that end in a framed pane standing on the row (a terminal, a chat): the row draws no hairline under them (rule 3.3). */
+  panes: Ref<ReadonlySet<symbol>>
 }
 
 let shared: LineShared | undefined
@@ -66,7 +68,7 @@ function lineShared(): LineShared {
         },
         { flush: 'sync' },
       )
-      return { store, open, focusNewest: ref(0), settle }
+      return { store, open, focusNewest: ref(0), settle, panes: ref<ReadonlySet<symbol>>(new Set()) }
     })!
   }
   return shared
@@ -104,6 +106,23 @@ export function useLine() {
   }
 }
 
+/**
+ * A page that ends in a framed pane standing on the row (rule 3.3: the session's terminal or chat, the Yard's focused session, a
+ * guest's session, /paste), while `on` holds: the row draws no hairline there, the pane's frame being the edge.
+ */
+export function useLineOnPane(on: () => boolean) {
+  const s = lineShared()
+  const me = Symbol('pane')
+  const set = (v: boolean) => {
+    const next = new Set(s.panes.value)
+    if (v) next.add(me)
+    else next.delete(me)
+    s.panes.value = next
+  }
+  watch(on, set, { immediate: true })
+  onScopeDispose(() => set(false))
+}
+
 /** The row's own hold on the line: what it draws and what its presses do. */
 export function useLineRow() {
   const s = lineShared()
@@ -121,5 +140,5 @@ export function useLineRow() {
     s.store.pause(reason, on, Date.now())
     s.settle()
   }
-  return { store: s.store, open: s.open, focusNewest: s.focusNewest, dismiss, press, pause }
+  return { store: s.store, open: s.open, focusNewest: s.focusNewest, panes: s.panes, dismiss, press, pause }
 }

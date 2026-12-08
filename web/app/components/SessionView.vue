@@ -617,6 +617,8 @@ const typingLine = computed(() => {
 // A link to a session the server no longer holds (D7): its record's name and a way to the record, read once as the page loads.
 const gone = ref<GonePage | null>(null)
 const history = useHistory()
+// The session's pane (its terminal, its chat) stands on the line at the foot of the page, which draws no hairline under it (#1270).
+useLineOnPane(() => !gone.value && !error.value && ready.value && !!session.value)
 const goneTitle = computed(() => (gone.value?.kind === 'record' ? gone.value.name : 'An ended session'))
 /** The name in the header, live or gone. */
 const headName = computed(() => (gone.value ? goneTitle.value : current.value?.name || 'Session'))
@@ -1157,7 +1159,7 @@ palette.registerPage(() => {
       />
       <UAlert v-else-if="error" color="error" variant="subtle" icon="i-lucide-triangle-alert" :title="error" class="m-4" />
       <div v-else-if="ready && session" class="flex flex-1 min-h-0">
-        <EditorColumn ref="columnRef" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" commenting :can-ask="canSendToAgent('control', ended, chatNoMessage)" :cwd="current?.cwd" :raw-url="rawUrl" :host-away="hostAway" :bar-text="attention.message || agentLabel" :shell-folder="current?.cwd" class="p-3" @comment="onComment" @shell-shown="showShell">
+        <EditorColumn ref="columnRef" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" commenting :can-ask="canSendToAgent('control', ended, chatNoMessage)" :cwd="current?.cwd" :raw-url="rawUrl" :host-away="hostAway" :bar-text="attention.message || agentLabel" :shell-folder="current?.cwd" class="p-3 pb-0" @comment="onComment" @shell-shown="showShell">
           <template v-if="shellOffered" #shell>
             <ShellPane ref="shellPane" :key="id" :session-id="id" @unavailable="shellRefused = id" />
           </template>

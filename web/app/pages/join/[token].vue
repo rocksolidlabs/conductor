@@ -100,6 +100,8 @@ const current = computed<{ id: string; name: string; agentId: string; kind: Sess
   // Crew members run on the server.
   return m?.sessionId ? { id: m.sessionId, name: m.name, agentId: m.agentId, kind: m.kind ?? 'server' } : null
 })
+// The session's pane stands on the line at the foot of the page, which draws no hairline under it (#1270).
+useLineOnPane(() => joined.value && !!info.value && !!current.value)
 
 /** What each member's tile last heard from its session, by member name: kept while a member is open in full, for the tiles on the way back (backToCrew). */
 const tileState = ref<Record<string, { status?: string; attention?: string }>>({})
@@ -590,7 +592,8 @@ function requestFile(path: string, stat?: boolean, extra?: FileGetExtra) {
       <UButton v-for="t in (['decide', 'terminal'] as const)" :key="t" role="tab" :aria-selected="tab === t" :label="t === 'decide' ? 'Needs you' : 'Terminal'" :icon="t === 'decide' ? 'i-lucide-list-checks' : 'i-lucide-square-terminal'" size="md" class="min-h-11 flex-1 justify-center sm:flex-none" :color="tab === t ? 'primary' : 'neutral'" :variant="tab === t ? 'soft' : 'ghost'" :data-join-tab="t" @click="tab = t" />
     </nav>
 
-    <main class="flex-1 min-h-0 p-2 sm:p-3 flex gap-3">
+    <!-- The session's pane stands on the line at the foot of the page (#1270): no padding under it. -->
+    <main class="flex-1 min-h-0 p-2 pb-0 sm:p-3 sm:pb-0 flex gap-3">
       <section v-if="sessionDecides" v-show="tab === 'decide'" class="mx-auto w-full max-w-2xl min-h-0 overflow-y-auto" data-join-session-decide>
         <JoinDecide :state="sessionDecide" @open-session="tab = 'terminal'" />
       </section>
