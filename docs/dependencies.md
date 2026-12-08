@@ -28,6 +28,7 @@
 | @vue-flow/core (+ background, controls) | 1.48.2 (1.3.2, 1.1.3) |
 | @iconify-json/lucide (icon client bundle) | 1.2.137 |
 | monaco-editor (the Files editor, loaded with the first file) | 0.57.0 |
+| cssnano (`web/`, an npm override: the CSS minifier Nuxt runs on the built app, kept at the release Nuxt 4.5.2 used while Nuxt 4.7.0 asks for ^9.9.0, because 9 merges rules differently and moved parts of the app's screens by a pixel; with 8.0.10 the built style sheets are byte for byte what they were) | 8.0.10 |
 | npm `overrides` (in `web/`, `desktop/` and `mobile/` `package.json`): newer releases than a parent's range allows, each checked against what uses it (#1268) and taken out once the parent's own range reaches it: dompurify (`web/`, mermaid's; Monaco vendors a copy of its own, which the override does not reach) / esbuild (`web/`, fontless's) / minimatch where a parent asks for 9 or 10 (`web/` readdir-glob; `desktop/` app-builder-lib and @electron/universal) / tar (`web/` node-pre-gyp; `desktop/` app-builder-lib and node-gyp; `mobile/` @capacitor/cli) | 3.5.0 / 0.28.2 / 11.0.9 / 8.0.0 |
 | @playwright/test (e2e; Chromium revision 1117, 125.0.6422.26) | 1.44.1 |
 | electron / electron-builder (desktop) | 44.11.5 / 26.15.3 |

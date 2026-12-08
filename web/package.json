@@ -43,6 +43,7 @@
   },
   "license": "Apache-2.0",
   "overrides": {
+    "cssnano": "8.0.10",
     "dompurify": "3.5.0",
     "esbuild": "0.28.2",
     "minimatch@^10.2.2": "11.0.9",
