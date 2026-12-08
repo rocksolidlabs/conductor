@@ -6443,8 +6443,8 @@ type heldStartup struct {
 	cols, rows           int
 	drawnCols, drawnRows int
 	// laid is how many times that screen had been laid out then
-	// (Screen.LaidOut): a frame laid out after it, as wide as then, is the
-	// program's own whole picture since the answer (heldReadable).
+	// (Screen.LaidOut): a frame laid out after it, as wide as then, showing
+	// the agent's prompt, shows the program moved on (heldReadable).
 	laid uint64
 }
 
@@ -6621,28 +6621,32 @@ func (s *Local) startupScreenGone(held heldStartup, q *StartupQuestion) bool {
 	}
 	text, _, cols, rows := s.asked.Whole()
 	uncut, drawnCols, drawnRows := s.asked.DrawnAt()
-	return uncut && s.heldReadable(held, cols, rows, drawnCols, drawnRows) && !q.formOn(plainSpaces(text))
+	return uncut && s.heldReadable(held, text, cols, rows, drawnCols, drawnRows) && !q.formOn(plainSpaces(text))
 }
 
 // heldReadable reports whether the screen the questions asked during the
-// work are read from, cols by rows and laid out for drawnCols by drawnRows,
-// reads a question held answered (held) as itself if it still shows: at
-// least the size it was then and laid out for at least that size; or laid
-// out whole again since the hold (Screen.LaidOut) at a width at least the
-// one the question was read at and laid out for then, whatever its height
-// (a window made shorter after the answer, or between the question's
-// drawing and the answer, as a page's panel opening under the terminal
-// makes it; before the frame or after it). The program has then drawn its
-// whole picture since the answer at the question's width, and the caller
-// asks that the screen shows all of it (uncut): a question still asked is
-// on it, its lines whole. A frame laid out narrower may draw the question
-// in lines that do not read as it, and proves nothing gone. The caller
-// holds feedMu.
-func (s *Local) heldReadable(held heldStartup, cols, rows, drawnCols, drawnRows int) bool {
+// work are read from, text as it reads now, cols by rows and laid out for
+// drawnCols by drawnRows, shows a question held answered (held) gone: on a
+// screen at least the size it was then and laid out for at least that
+// size, by showing no question (the caller's reading). On a smaller one
+// the question may not read as itself (cut, drawn narrower, its heading
+// scrolled off the top of a shorter window while its choices stay), and
+// its absence proves nothing; only positive evidence that the program has
+// moved on does: a frame laid out whole again since the hold
+// (Screen.LaidOut) at a width at least the one the question was read at
+// and laid out for then, whatever its height, showing the agent's prompt
+// (its catalog entry's prompt shape) and no startup question's surviving
+// choice (startupChoiceShown). A window made shorter at the answer (a
+// page's panel opening under the terminal as the question is asked) then
+// lets the question go once the program draws its prompt. With no prompt
+// shape known, a smaller screen keeps the question. The caller holds
+// feedMu.
+func (s *Local) heldReadable(held heldStartup, text string, cols, rows, drawnCols, drawnRows int) bool {
 	if cols >= held.cols && rows >= held.rows && drawnCols >= held.drawnCols && drawnRows >= held.drawnRows {
 		return true
 	}
-	return s.asked.LaidOut() > held.laid && drawnCols >= held.cols && drawnCols >= held.drawnCols
+	return s.opts.PromptShape != nil && s.asked.LaidOut() > held.laid && drawnCols >= held.cols && drawnCols >= held.drawnCols &&
+		s.promptRead(text) && !startupChoiceShown(text)
 }
 
 // sameQuestion reports whether a and b may be one catalog question: the
@@ -6685,7 +6689,7 @@ func (q *StartupQuestion) formOn(text string) bool {
 func (s *Local) screenShowsNoStartup(held heldStartup) bool {
 	text, _, cols, rows := s.asked.Whole()
 	uncut, drawnCols, drawnRows := s.asked.DrawnAt()
-	return uncut && s.heldReadable(held, cols, rows, drawnCols, drawnRows) && s.lastStartup(text) == ""
+	return uncut && s.heldReadable(held, text, cols, rows, drawnCols, drawnRows) && s.lastStartup(text) == ""
 }
 
 // heldGone reports whether the startup question with words, about to be
