@@ -18,7 +18,7 @@
 | Neovim (`nvim`, found on PATH at runtime; CI installs it for the bridge's tests) | v0.10.4 in CI; 0.10 or later on a machine |
 | github.com/letsencrypt/pebble/v2 (test CA, `make test-pebble`; not a module dependency) | v2.10.1 |
 | @uxuiprinciples/mcp-server (the design principles' MCP server, a tool a person may add to their own agent, with the pinned command in `docs/design/tools.md`; not checked in, not a module or package dependency, never shipped, so not in `THIRD_PARTY_NOTICES`; its own dependencies come by range) | 1.3.0 |
-| nuxt / @nuxt/ui / vue (vue at the version Nuxt asks for, so that one copy of it is installed: a second copy under nuxt leaves the templates without the auto-imports in the type check) | 4.7.0 / 4.11.2 / 3.5.46 |
+| nuxt / @nuxt/ui / vue (vue at the version Nuxt asks for, so that one copy of it is installed: a second copy under nuxt leaves the templates without the auto-imports in the type check) | 4.6.4 / 4.11.2 / 3.5.46 |
 | reka-ui (declared at the version @nuxt/ui ships: the editor's tab menu closes itself through `injectContextMenuRootContext`, so Escape inside it never reaches the page's shortcuts, #330) | 2.10.4 |
 | @xterm/xterm (+ fit, webgl, web-links; the server's `internal/xterm` follows it, below) | 6.0.0 (0.11.0, 0.19.0, 0.12.0) |
 | shiki | 4.4.3 |
@@ -28,7 +28,9 @@
 | @vue-flow/core (+ background, controls) | 1.48.2 (1.3.2, 1.1.3) |
 | @iconify-json/lucide (icon client bundle) | 1.2.137 |
 | monaco-editor (the Files editor, loaded with the first file) | 0.57.0 |
-| cssnano (`web/`, an npm override: the CSS minifier Nuxt runs on the built app, kept at the release Nuxt 4.5.2 used while Nuxt 4.7.0 asks for ^9.9.0, because 9 merges rules differently and moved parts of the app's screens by a pixel; with 8.0.10 the built style sheets are byte for byte what they were) | 8.0.10 |
+| cssnano (`web/`, an npm override: the CSS minifier Nuxt runs on the built app, kept at the release Nuxt 4.5.2 used while Nuxt 4.6.4 asks for ^9.9.0, because 9 merges rules differently and moved parts of the app's screens by a pixel; with 8.0.10 the built style sheets are byte for byte what they were) | 8.0.10 |
+| vue-router (an npm override in `web/`): held at 5.4.0, the last release that keeps a page's scroll positions in memory; from 5.5.0 the router keeps each visited address with its scroll position in the tab's storage, and the app keeps a link's address out of it (`web/e2e/token-fragment.spec.ts`) | 5.4.0 |
+| @nuxt/kit / @nuxt/schema (npm overrides in `web/`: at the version of nuxt, so that one copy of each is installed; @nuxt/ui asks for ^4.5.2 and npm otherwise keeps a newer copy beside Nuxt's) | 4.6.4 / 4.6.4 |
 | npm `overrides` (in `web/`, `desktop/` and `mobile/` `package.json`): newer releases than a parent's range allows, each checked against what uses it (#1268) and taken out once the parent's own range reaches it: dompurify (`web/`, mermaid's; Monaco vendors a copy of its own, which the override does not reach) / esbuild (`web/`, fontless's) / minimatch (`web/`, every copy: glob's and readdir-glob's; `desktop/` where a parent asks for 9 or 10: app-builder-lib and @electron/universal) / tar (`web/` node-pre-gyp; `desktop/` app-builder-lib and node-gyp; `mobile/` @capacitor/cli) | 3.5.0 / 0.28.2 / 11.0.10 / 8.0.0 |
 | @playwright/test (e2e; Chromium revision 1255, 159.0.8154.6) | 1.65.1 |
 | electron / electron-builder (desktop) | 44.11.5 / 26.15.3 |

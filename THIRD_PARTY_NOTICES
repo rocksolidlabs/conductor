@@ -195,7 +195,7 @@ The workbench, embedded in the binary: npm packages in the web bundle
   mermaid 12.2.0                                           MIT
   monaco-editor 0.57.0                                     MIT; see its notice files, printed below
   nostics 1.4.0                                            MIT
-  nuxt 4.7.0                                               MIT
+  nuxt 4.6.4                                               MIT
   ofetch 1.5.1                                             MIT
   ohash 2.0.12                                             MIT
   oniguruma-parser 0.12.2                                  MIT
@@ -219,7 +219,7 @@ The workbench, embedded in the binary: npm packages in the web bundle
   unhead 3.5.2                                             MIT
   uuid 14.0.3                                              MIT
   vaul-vue 0.4.1                                           MIT
-  vue-router 5.5.1                                         MIT
+  vue-router 5.4.0                                         MIT
   wheel-gestures 2.3.0                                     MIT
   zwitch 2.0.4                                             MIT
   Inter (font)                                             OFL-1.1
@@ -26721,7 +26721,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-nuxt 4.7.0
+nuxt 4.6.4
 ==============================================================================
 
 --- LICENSE
@@ -27222,7 +27222,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-vue-router 5.5.1
+vue-router 5.4.0
 ==============================================================================
 
 --- LICENSE
