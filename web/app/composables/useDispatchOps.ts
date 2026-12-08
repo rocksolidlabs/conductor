@@ -38,6 +38,11 @@ export interface EditsOutcome {
 export interface EditsOptions {
   /** Shows a ticket an edit answered with, once the gate takes it (a list's row patched, a cache's). */
   apply?: (t: DispatchTicket) => void
+  /**
+   * What is said on the line once every edit is done, from the keys: for a caller that acts away from the tickets' own page (the
+   * command palette, from any page). None where the page shows what changed.
+   */
+  done?: (keys: string[]) => string
   /** Called once after the edits when any was refused, for the page to read what the store holds now; the tickets refused are read first. */
   refused?: () => void
   /** Whether the page that made the edits is gone: a ticket's read that fails is not asked again for it. */
@@ -105,7 +110,7 @@ export function useDispatchOps(gate: DispatchOrder) {
    * may follow a commit), are followed by a read of the ticket through the same gate, asked again while it fails, before the next edit is
    * made, so the edits queued behind are made on what the store holds; a page left before it shows that makes none of them. A
    * refusal's read of the page (`refused`) is asked once for the batch. One toast says what was not changed and why, in the refusal's
-   * words (the close policy's own); what was done, the page shows.
+   * words (the close policy's own); what was done, the page shows, or `done` says where the caller is not on it.
    */
   async function editTickets(targets: readonly TicketSummary[], make: (t: TicketSummary) => TicketEdit | null, o: EditsOptions = {}): Promise<EditsOutcome> {
     /** Reads the ticket through the gate: true once taken; a ticket gone (a 404) has nothing more to show, and is taken for read. */
@@ -153,6 +158,7 @@ export function useDispatchOps(gate: DispatchOrder) {
     } else if (out.failed.length) {
       msg.add({ title: `${out.failed.length} of ${targets.length} not changed`, description: out.failed.map((f) => `${f.key}: ${f.words}`).join(' · '), icon: 'i-lucide-triangle-alert', color: 'warning' })
     }
+    if (out.done.length && o.done) msg.add({ title: o.done(out.done), icon: 'i-lucide-check', color: 'success' })
     return out
   }
 

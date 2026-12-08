@@ -23,6 +23,8 @@ export function useRecordResume(o: { go: (to: string) => void }) {
       const r = await history.resumeRecord(id)
       if (batch) return 'started'
       const to = resumeDestination(r)
+      // The new session's page shows that it resumed; what the route noted of how (started anew, without its variables) it does not.
+      if (r.notice) msg.add({ title: `${label} resumed`, description: r.notice, icon: 'i-lucide-history', color: 'neutral' })
       if (to) o.go(to.to)
       return 'started'
     } catch (e) {

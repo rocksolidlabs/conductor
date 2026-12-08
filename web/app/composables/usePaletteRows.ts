@@ -524,7 +524,7 @@ export function usePaletteRows(ctx: PaletteContext) {
     const name = identity.name.value.trim()
     if (!name) return
     // Queued behind the palette's other edits, and made on the ticket as they left it (usePalette's editTicket).
-    void palette.editTicket(t, (x) => ticketOps.editTickets([x], (y) => pickEdit('assignees', y, `person:${name}`, true), { apply: (y) => palette.patchTicket(ticketSummaryOf(y)) }))
+    void palette.editTicket(t, (x) => ticketOps.editTickets([x], (y) => pickEdit('assignees', y, `person:${name}`, true), { apply: (y) => palette.patchTicket(ticketSummaryOf(y)), done: () => `${t.key} assigned to ${name}` }))
   }
 
   function ticketItem(t: TicketSummary): PaletteItem {
@@ -729,7 +729,11 @@ export function usePaletteRows(ctx: PaletteContext) {
             run: () =>
               void api
                 .duplicateCrew(c.id)
-                .then(() => void palette.loadLists(true))
+                .then((d) => {
+                  // Said on the line: the palette is used from any page, and the Crews page may not be in view.
+                  msg.add({ title: `${d.name} made`, icon: 'i-lucide-copy', color: 'success' })
+                  void palette.loadLists(true)
+                })
                 .catch(fail(`Duplicate ${c.name}`)),
           },
         ],
@@ -738,7 +742,7 @@ export function usePaletteRows(ctx: PaletteContext) {
     })
     const more: PaletteItem[] = [
       { key: 'crews:new', label: 'New crew', icon: 'i-lucide-plus', run: () => go('/crews/new') },
-      { key: 'crews:examples', label: 'Load the example crews', detail: EXAMPLES_LINE, icon: 'i-lucide-package-open', run: () => void api.loadExampleCrews().then(() => void palette.loadLists(true)).catch(fail('Load the examples')) },
+      { key: 'crews:examples', label: 'Load the example crews', detail: EXAMPLES_LINE, icon: 'i-lucide-package-open', run: () => void api.loadExampleCrews().then((r) => { msg.add({ title: `${r.added.length} added${r.skipped.length ? `, ${r.skipped.length} already there` : ''}`, icon: 'i-lucide-package-open', color: 'success' }); void palette.loadLists(true) }).catch(fail('Load the examples')) },
     ]
     void now
     return [

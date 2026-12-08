@@ -126,6 +126,10 @@ export function useSessionRecord(id: Ref<string>) {
       if (!holds(t)) return
       step.value = null
       const to = resumeDestination(res)
+      // The page it opens shows that it resumed. Said: what the route noted of how, and why a record opens where a session was meant.
+      const title = `${r.name || 'The session'} resumed`
+      if (to && !to.listed) msg.add({ title, description: [res.notice, 'It is no longer listed: its record opens.'].filter(Boolean).join(' '), icon: 'i-lucide-history', color: 'neutral' })
+      else if (res.notice) msg.add({ title, description: res.notice, icon: 'i-lucide-history', color: 'neutral' })
       if (to) {
         left = true
         await router.push(to.to)
