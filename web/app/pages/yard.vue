@@ -23,7 +23,7 @@ const router = useRouter()
 const attention = useAttention()
 const admin = useWorkbenchToken()
 const api = useSessions()
-const toast = useToast()
+const msg = useLine()
 const quick = useQuickReply()
 // The question bar's Answer on a durable decision's question opens its card (Program item DR1).
 const decisionModal = useDecisionModal()
@@ -137,7 +137,7 @@ function transportFor(s: SessionInfo) {
 }
 
 function fail(title: string) {
-  return (e: unknown) => toast.add({ title, description: (e as Error).message, color: 'error' })
+  return (e: unknown) => msg.add({ title, description: (e as Error).message, color: 'error' })
 }
 
 /**
@@ -148,7 +148,7 @@ function reply(s: SessionInfo, text: string, question?: string, taken?: ReplyTak
   quick.reply(s, text, { question, sent: () => taken?.('left') }).then(
     (sent) => taken?.(sent ? 'sent' : 'held'),
     (e: unknown) => {
-      toast.add(replyFailure(e, s.name, true))
+      msg.add(replyFailure(e, s.name, true))
       taken?.(replyOutcomeOf(e))
     },
   )
@@ -157,13 +157,13 @@ function reply(s: SessionInfo, text: string, question?: string, taken?: ReplyTak
 function option(s: SessionInfo, index: number, question?: string) {
   const o = s.attention?.options?.[index]
   if (!o) return
-  quick.choose(s, o, { question }).catch((e: unknown) => toast.add(replyFailure(e, s.name, false, s.way)))
+  quick.choose(s, o, { question }).catch((e: unknown) => msg.add(replyFailure(e, s.name, false, s.way)))
 }
 
 async function stop(s: SessionInfo) {
   try {
     await api.stop(s.id)
-    toast.add({ title: 'Stop requested', description: s.name, color: 'neutral' })
+    msg.add({ title: 'Stop requested', description: s.name, color: 'neutral' })
   } catch (e) {
     fail('Stop failed')(e)
   }

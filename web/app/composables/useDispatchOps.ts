@@ -71,7 +71,7 @@ export function dispatchFailureWords(e: unknown): string {
  * page sent later wins over it; the outcome in a toast in the task commands' words. `busy` names the thing an operation is under way on.
  */
 export function useDispatchOps(gate: DispatchOrder) {
-  const toast = useToast()
+  const msg = useLine()
   const identity = useIdentity()
   const busy = ref('')
 
@@ -86,12 +86,12 @@ export function useDispatchOps(gate: DispatchOrder) {
     try {
       const reply = await sendCommand<OpBody, R>(send, body)
       if (o.apply && gate.take(o.thing, n, o.rev?.(reply))) o.apply(reply)
-      if (o.done) toast.add({ title: o.done, description: reply.receipt.repeat ? 'It was done already.' : undefined, icon: 'i-lucide-check', color: 'success' })
+      if (o.done) msg.add({ title: o.done, description: reply.receipt.repeat ? 'It was done already.' : undefined, icon: 'i-lucide-check', color: 'success' })
       return reply
     } catch (e) {
       if (e instanceof CommandRefused) o.refused?.(e.receipt as DispatchReceipt)
       if (o.raise) throw e
-      toast.add({ title: `${o.what}: not changed`, description: dispatchFailureWords(e), icon: 'i-lucide-triangle-alert', color: e instanceof CommandRefused ? 'warning' : 'error' })
+      msg.add({ title: `${o.what}: not changed`, description: dispatchFailureWords(e), icon: 'i-lucide-triangle-alert', color: e instanceof CommandRefused ? 'warning' : 'error' })
       return null
     } finally {
       if (busy.value === o.thing) busy.value = ''
@@ -154,11 +154,11 @@ export function useDispatchOps(gate: DispatchOrder) {
     })
     const out: EditsOutcome = { done: each.done.map((t) => t.key), failed: each.failed.map((f) => ({ key: f.t.key, words: dispatchFailureWords(f.error) })), stranded: each.stranded }
     if (out.failed.length === 1 && targets.length === 1) {
-      toast.add({ title: `${out.failed[0]!.key}: not changed`, description: out.failed[0]!.words, icon: 'i-lucide-triangle-alert', color: 'warning' })
+      msg.add({ title: `${out.failed[0]!.key}: not changed`, description: out.failed[0]!.words, icon: 'i-lucide-triangle-alert', color: 'warning' })
     } else if (out.failed.length) {
-      toast.add({ title: `${out.failed.length} of ${targets.length} not changed`, description: out.failed.map((f) => `${f.key}: ${f.words}`).join(' · '), icon: 'i-lucide-triangle-alert', color: 'warning' })
+      msg.add({ title: `${out.failed.length} of ${targets.length} not changed`, description: out.failed.map((f) => `${f.key}: ${f.words}`).join(' · '), icon: 'i-lucide-triangle-alert', color: 'warning' })
     }
-    if (out.done.length && o.done) toast.add({ title: o.done(out.done), icon: 'i-lucide-check', color: 'success' })
+    if (out.done.length && o.done) msg.add({ title: o.done(out.done), icon: 'i-lucide-check', color: 'success' })
     return out
   }
 

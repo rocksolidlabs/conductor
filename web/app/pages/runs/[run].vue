@@ -37,7 +37,7 @@ const api = useSessions()
 const admin = useWorkbenchToken()
 const live = useAttention()
 const events = useEvents()
-const toast = useToast()
+const msg = useLine()
 const { create } = useTerminalTransport()
 const previewOpen = usePreviewOpen()
 const candidatePreview = useCandidatePreview(() => String(route.params.run))
@@ -401,7 +401,7 @@ const runScope = computed(() => scopeItems(run.value?.members ?? [], states.valu
 const runTargets = computed(() => runScope.value.slice(1))
 const runChatDescription = computed(() => (run.value ? `${runTitle(run.value)} · run started ${startedClock(run.value.startedAt)} · kept with the run` : ''))
 function runChatSendTo(ref: string, to: string) {
-  if (!runChat.sendTo(ref, to)) toast.add({ title: 'Not connected', color: 'warning' })
+  if (!runChat.sendTo(ref, to)) msg.add({ title: 'Not connected', color: 'warning' })
 }
 /**
  * A member's question answered from the run's chat (useRunChatAnswer): the choice's keys into the running session of the member
@@ -412,7 +412,7 @@ const runChatAnswers = useRunChatAnswer({
   may: () => !run.value?.stoppedAt,
 })
 watch(runChat.refused, (r) => {
-  if (r) toast.add({ title: 'Not sent to the member', description: skipWords(r.reason), color: 'warning' })
+  if (r) msg.add({ title: 'Not sent to the member', description: skipWords(r.reason), color: 'warning' })
 })
 const handoffs = computed(() => handoffsOf(run.value?.log ?? [], events.entries.value, memberOf.value))
 const selectedMember = ref('')
@@ -432,7 +432,7 @@ async function startMember(name: string) {
   try {
     changed(await api.startRunMember(runId.value, name))
   } catch (e) {
-    toast.add({ title: `${name} did not start`, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: `${name} did not start`, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     starting.value = ''
   }
@@ -467,9 +467,9 @@ async function paletteBroadcast(text: string) {
   try {
     const byName = await broadcastByName(identity.name.value, api.whoami)
     const r = await api.broadcastRun(runId.value, { text: line, members: to, byName })
-    toast.add({ ...messageToast(r), icon: 'i-lucide-megaphone' })
+    msg.add({ ...messageToast(r), icon: 'i-lucide-megaphone' })
   } catch (e) {
-    toast.add({ title: 'Not sent', description: (e as Error).message, color: 'error' })
+    msg.add({ title: 'Not sent', description: (e as Error).message, color: 'error' })
   }
 }
 palette.registerPage(() => {
@@ -511,7 +511,7 @@ palette.registerPage(() => {
         run: async () => {
           const opened = await candidatePreview.open(t.id, n)
           if (opened) await router.push(previewPath({ run: r.id, task: t.id, attempt: n, seq: opened.seq }))
-          else toast.add({ title: 'Not previewed', description: candidatePreview.refused.value[`${t.id}:${n}`], color: 'neutral' })
+          else msg.add({ title: 'Not previewed', description: candidatePreview.refused.value[`${t.id}:${n}`], color: 'neutral' })
         },
       })
     if (a.retry) actions.push({ id: 'retry', kind: 'page', target: t.id, label: 'Retry', icon: 'i-lucide-rotate-ccw', run: () => void taskCommands.send(t, 'retry') })
@@ -552,7 +552,7 @@ palette.registerPage(() => {
         run: () => {
           if (s && !ended) openMember(t.name)
           else if (offer === 'start') void startMember(t.name)
-          else if (offer === 'resume') void api.resumeRunMember(runId.value, t.name).then((res) => openSession(res.session.id, res.session)).catch((e) => toast.add({ title: 'It did not start', description: (e as Error).message, color: 'error' }))
+          else if (offer === 'resume') void api.resumeRunMember(runId.value, t.name).then((res) => openSession(res.session.id, res.session)).catch((e) => msg.add({ title: 'It did not start', description: (e as Error).message, color: 'error' }))
           else if (s) openMember(t.name)
         },
         href: s ? placeOf(s.id, {}, s) : undefined,

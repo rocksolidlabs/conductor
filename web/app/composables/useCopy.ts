@@ -5,14 +5,14 @@
  * text was copied, for words that say so only when it was.
  */
 export function useCopy() {
-  const toast = useToast()
+  const msg = useLine()
   return async function copy(text: string, title = 'Copied', description?: string): Promise<boolean> {
     try {
       await navigator.clipboard.writeText(text)
-      toast.add({ title, description, icon: 'i-lucide-clipboard-check', color: 'success' })
+      msg.add({ title, description, icon: 'i-lucide-clipboard-check', color: 'success' })
       return true
     } catch {
-      toast.add({ title: 'Copy failed', description: 'Select the text and copy it by hand.', icon: 'i-lucide-clipboard-x', color: 'warning' })
+      msg.add({ title: 'Copy failed', description: 'Select the text and copy it by hand.', icon: 'i-lucide-clipboard-x', color: 'warning' })
       return false
     }
   }

@@ -40,7 +40,7 @@ function comment(key: string) {
 const hand = useBrakemanSend()
 const attention = useAttention()
 const identity = useIdentity()
-const toast = useToast()
+const msg = useLine()
 const offered = computed(() => sendOffered(props.request, props.index))
 const preview = ref<HandPreview | null>(null)
 const readFailed = ref('')
@@ -117,14 +117,14 @@ async function sendAgain() {
   if (!p || again.value) return
   const by = handBy(identity.name.value)
   if (by === null) {
-    toast.add({ title: 'Not sent', description: BAD_NAME, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: 'Not sent', description: BAD_NAME, icon: 'i-lucide-triangle-alert', color: 'error' })
     return
   }
   again.value = true
   try {
     sent(await hand.send(props.request!.id, props.index!, p.sha256, by))
   } catch (e) {
-    toast.add({ title: 'Not sent', description: e instanceof ApiError ? handRefusalWords(e.code, { task: p.target?.task, bytes: p.bytes }) : (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: 'Not sent', description: e instanceof ApiError ? handRefusalWords(e.code, { task: p.target?.task, bytes: p.bytes }) : (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     again.value = false
   }
@@ -137,7 +137,7 @@ async function withdraw() {
   try {
     sent(await hand.withdraw(h.id, handBy(identity.name.value) ?? ''))
   } catch (e) {
-    toast.add({ title: 'Not withdrawn', description: e instanceof ApiError ? handRefusalWords(e.code) : (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: 'Not withdrawn', description: e instanceof ApiError ? handRefusalWords(e.code) : (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     withdrawing.value = false
   }

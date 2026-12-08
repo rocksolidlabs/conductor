@@ -18,7 +18,7 @@ const props = defineProps<{ run: RunInfo; sessions: SessionInfo[]; now: number }
 
 const api = useSessions()
 const live = useAttention()
-const toast = useToast()
+const msg = useLine()
 
 const state = computed(() => runState(props.run, props.sessions))
 const members = computed(() => memberLooks(props.run, props.sessions, props.now))
@@ -55,9 +55,9 @@ async function stop() {
   stopping.value = true
   try {
     live.applyRun(await api.stopRun(props.run.id))
-    toast.add({ title: 'Run stopped', description: 'Every member was stopped; the worktrees and branches stay.', icon: 'i-lucide-square', color: 'neutral' })
+    msg.add({ title: 'Run stopped', description: 'Every member was stopped; the worktrees and branches stay.', icon: 'i-lucide-square', color: 'neutral' })
   } catch (e) {
-    toast.add({ title: 'Stop failed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: 'Stop failed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     stopping.value = false
   }

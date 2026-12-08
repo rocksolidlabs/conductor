@@ -137,10 +137,10 @@ watch(
   },
 )
 onBeforeUnmount(() => window.clearTimeout(externalTimer))
-const toast = useToast()
+const msg = useLine()
 /** A ticket made from the palette's dialog, by its key and title (its reply's ticket's, else its receipt's key and the title sent). */
 function ticketMade(t: { key: string; title: string }) {
-  toast.add({ title: `${t.key} made`, description: t.title, icon: 'i-lucide-ticket', color: 'success', actions: [{ label: 'Open', icon: 'i-lucide-arrow-right', onClick: () => void router.push(ticketPath(t.key)) }] })
+  msg.add({ title: `${t.key} made`, description: t.title, icon: 'i-lucide-ticket', color: 'success', actions: [{ label: 'Open', icon: 'i-lucide-arrow-right', onClick: () => void router.push(ticketPath(t.key)) }] })
   palette.staleTickets()
 }
 

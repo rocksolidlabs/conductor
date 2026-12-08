@@ -66,7 +66,7 @@ function refusedBy(e: unknown): boolean {
   if (r) refused.value = r
   return !!r
 }
-const toast = useToast()
+const msg = useLine()
 const copyText = useCopy()
 const links = ref<ShareLink[]>([])
 const loading = ref(false)
@@ -273,7 +273,7 @@ async function copy(url: string) {
 async function revoke(link: ShareLink) {
   try {
     await routes().revoke(link.id)
-    toast.add({ title: 'Link revoked', description: 'Viewers using it were disconnected.', icon: 'i-lucide-ban', color: 'neutral' })
+    msg.add({ title: 'Link revoked', description: 'Viewers using it were disconnected.', icon: 'i-lucide-ban', color: 'neutral' })
     if (created.value && created.value.linkId === link.id) {
       created.value = null
       copied.value = false

@@ -49,7 +49,7 @@ beforeEach(() => {
   vi.stubGlobal('useHistory', useHistory)
   vi.stubGlobal('useWorkbenchToken', () => ({ hasToken: vue.ref(true), needsToken: vue.ref(false), token: vue.ref('t') }))
   vi.stubGlobal('useRouter', () => ({ push }))
-  vi.stubGlobal('useToast', () => ({ add: (t: { title: string; description?: string }) => toasts.push(t) }))
+  vi.stubGlobal('useLine', () => ({ add: (t: { title: string; description?: string }) => toasts.push(t) }))
 })
 afterEach(() => {
   for (const f of unmount) f()

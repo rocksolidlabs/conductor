@@ -25,8 +25,8 @@ export function useCloneModal() {
   const reads = requestOrder(useState<number>('cloneRead', () => 0))
   const launch = useLaunchModal()
   const api = useSessions()
-  const toast = useToast()
-  const refuse = (s: SessionInfo, why: string) => toast.add({ title: `${s.name} cannot be cloned`, description: why, color: 'warning', icon: 'i-lucide-copy' })
+  const msg = useLine()
+  const refuse = (s: SessionInfo, why: string) => msg.add({ title: `${s.name} cannot be cloned`, description: why, color: 'warning', icon: 'i-lucide-copy' })
   return {
     open,
     target,

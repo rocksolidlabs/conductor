@@ -15,7 +15,7 @@ export type RecordResumeEnd = 'started' | 'record' | 'refused'
  */
 export function useRecordResume(o: { go: (to: string) => void }) {
   const history = useHistory()
-  const toast = useToast()
+  const msg = useLine()
 
   async function resume(id: string, label: string, batch = false): Promise<RecordResumeEnd> {
     const record = `/history/sessions/${encodeURIComponent(id)}`
@@ -23,7 +23,7 @@ export function useRecordResume(o: { go: (to: string) => void }) {
       const r = await history.resumeRecord(id)
       if (batch) return 'started'
       const to = resumeDestination(r)
-      toast.add({ title: `${label} resumed`, description: r.notice, icon: 'i-lucide-history', color: 'success' })
+      msg.add({ title: `${label} resumed`, description: r.notice, icon: 'i-lucide-history', color: 'success' })
       if (to) o.go(to.to)
       return 'started'
     } catch (e) {
@@ -32,7 +32,7 @@ export function useRecordResume(o: { go: (to: string) => void }) {
       const f = resumeFailure(e, { unknown: 'its record, opened now, keeps the receipt that says whether it did', pending: 'Its record, opened now, keeps the receipt that says how it ends.' })
       const failed = f.outcome === 'refused' || f.outcome === 'failed'
       const title = failed ? `${label} did not resume` : `${label}: ${f.title.charAt(0).toLowerCase()}${f.title.slice(1)}`
-      toast.add({ title, description: batch && !failed ? undefined : f.description, icon: f.icon, color: f.color })
+      msg.add({ title, description: batch && !failed ? undefined : f.description, icon: f.icon, color: f.color })
       if (!batch && (f.outcome === 'unknown' || f.outcome === 'pending' || f.code === 'env_not_kept' || f.code === 'lost_unconfirmed')) {
         o.go(record)
         return 'record'

@@ -10,7 +10,7 @@ import { resumeAskWords, resumedWords, resumeEach, type SessionSummary } from '~
 const asking = defineModel<SessionSummary[] | null>('asking', { default: null })
 
 const router = useRouter()
-const toast = useToast()
+const msg = useLine()
 const { resume } = useRecordResume({ go: (to) => void router.push(to) })
 
 const busy = ref(false)
@@ -30,7 +30,7 @@ async function yes() {
     else {
       const { started } = await resumeEach(list, (r) => resume(r.id, r.name, true))
       const words = resumedWords(started)
-      if (words) toast.add({ title: words, icon: 'i-lucide-history', color: 'success' })
+      if (words) msg.add({ title: words, icon: 'i-lucide-history', color: 'success' })
     }
   } finally {
     busy.value = false

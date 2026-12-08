@@ -11,7 +11,7 @@ import { SHARED_TREE_WARNING, cloneName, cloneNameError, cloneRefusal, inRunWork
 const clone = useCloneModal()
 const api = useSessions()
 const live = useAttention()
-const toast = useToast()
+const msg = useLine()
 const draft = ref('')
 const saving = ref(false)
 const refused = ref('')
@@ -44,7 +44,7 @@ async function save() {
   saving.value = true
   try {
     const made = await api.clone(t.id, { name: state.value.name })
-    toast.add({ title: `Cloned ${t.name}`, description: `${made.name} is a new session like ${t.name}`, color: 'success', icon: 'i-lucide-copy' })
+    msg.add({ title: `Cloned ${t.name}`, description: `${made.name} is a new session like ${t.name}`, color: 'success', icon: 'i-lucide-copy' })
     if (current()) clone.open.value = false
     await navigateTo(`/sessions/${made.id}`)
   } catch (e) {

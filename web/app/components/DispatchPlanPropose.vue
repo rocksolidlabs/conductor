@@ -29,7 +29,7 @@ const props = defineProps<{
 const open = defineModel<boolean>('open', { default: false })
 
 const sessions = useSessions()
-const toast = useToast()
+const msg = useLine()
 
 const crews = ref<CrewSummary[]>([])
 const crewsError = ref('')
@@ -234,7 +234,7 @@ async function submit() {
   try {
     const p = await props.plans.propose(req)
     open.value = false
-    if (p) toast.add({ title: `${props.ticket.key}: revision ${p.n} proposed`, description: `From commit ${shortCommit(p.base)}`, icon: 'i-lucide-check', color: 'success' })
+    if (p) msg.add({ title: `${props.ticket.key}: revision ${p.n} proposed`, description: `From commit ${shortCommit(p.base)}`, icon: 'i-lucide-check', color: 'success' })
   } catch (e) {
     error.value = props.plans.failureWords(e)
   } finally {

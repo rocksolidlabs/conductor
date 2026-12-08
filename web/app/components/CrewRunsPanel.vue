@@ -17,7 +17,7 @@ const props = defineProps<{ runs: RunInfo[]; sessions: SessionInfo[]; now: numbe
 
 const api = useSessions()
 const live = useAttention()
-const toast = useToast()
+const msg = useLine()
 
 /** How many rows show before "Show N more". */
 const SHOWN = 5
@@ -103,9 +103,9 @@ async function stop(r: RunInfo) {
   stopping.value = r.id
   try {
     live.applyRun(await api.stopRun(r.id))
-    toast.add({ title: 'Run stopped', description: 'Every member was stopped; the worktrees and branches stay.', icon: 'i-lucide-square', color: 'neutral' })
+    msg.add({ title: 'Run stopped', description: 'Every member was stopped; the worktrees and branches stay.', icon: 'i-lucide-square', color: 'neutral' })
   } catch (e) {
-    toast.add({ title: 'Stop failed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: 'Stop failed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     stopping.value = ''
   }
@@ -122,7 +122,7 @@ async function resume(r: RunInfo) {
       await navigateTo(`/runs/${encodeURIComponent(e.details.run)}`)
       return
     }
-    toast.add({ title: 'Resume failed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: 'Resume failed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     resuming.value = ''
   }

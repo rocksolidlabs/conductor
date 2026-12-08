@@ -29,7 +29,7 @@ const fs = useFullscreenToggle()
 fs.listen()
 fs.shortcuts()
 const router = useRouter()
-const toast = useToast()
+const msg = useLine()
 const route = useRoute()
 const list = useTemplateRef<{ focusFilter: () => void }>('list')
 
@@ -124,7 +124,7 @@ onMounted(() => chatUnread.listen())
 // A notice the desktop app owes once (an upgrade that changed what sharing does): one toast with the way to Settings.
 onMounted(async () => {
   const words = noticeWords((await desktop.bridge.value?.notice?.().catch(() => '')) ?? '')
-  if (words) toast.add({ ...words, icon: 'i-lucide-globe', color: 'info', duration: 20000, actions: [{ label: 'Settings', onClick: () => router.push('/settings?section=switchyard') }] })
+  if (words) msg.add({ ...words, icon: 'i-lucide-globe', color: 'info', duration: 20000, actions: [{ label: 'Settings', onClick: () => router.push('/settings?section=switchyard') }] })
 })
 
 // An update the desktop app downloaded (#290): said once per version, in a toast that offers the restart, never in a dialog of
@@ -137,7 +137,7 @@ async function askUpdate() {
   if (!u) return
   update.ready.value = u.ready
   if (u.announce && u.ready) {
-    toast.add({
+    msg.add({
       ...updateReadyWords(u.ready),
       icon: 'i-lucide-circle-arrow-up',
       color: 'info',
@@ -148,7 +148,7 @@ async function askUpdate() {
   // The tray's Restart to update: asked here, in the dialog that says what it ends.
   if (u.restart) update.restartFor.value = u.restart
   if (u.failed) {
-    toast.add({ ...updateFailedWords(u.failed), icon: 'i-lucide-triangle-alert', color: 'warning', duration: 30000, actions: [{ label: 'Show the log', onClick: () => void b?.showLog() }] })
+    msg.add({ ...updateFailedWords(u.failed), icon: 'i-lucide-triangle-alert', color: 'warning', duration: 30000, actions: [{ label: 'Show the log', onClick: () => void b?.showLog() }] })
   }
 }
 // A window hidden in the tray asks nothing: the first to ask is told the update once, and a toast there would go unseen. It

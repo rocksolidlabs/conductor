@@ -12,7 +12,7 @@ import { SETTINGS_FIELD_UI, SETTINGS_SWITCH_UI, changedSections, changedWords, s
 // browser against a server configured by its file, the page says so.
 const desktop = useDesktop()
 const api = useSessions()
-const toast = useToast()
+const msg = useLine()
 const serverHost = useServerHost()
 
 /** The cards' spacing: a title close to its content (#366). */
@@ -275,7 +275,7 @@ async function save() {
         : null,
     })
     const words = saveWords(out)
-    if (words.ok) toast.add({ title: words.title, icon: 'i-lucide-check', color: 'success' })
+    if (words.ok) msg.add({ title: words.title, icon: 'i-lucide-check', color: 'success' })
     // A refusal is said in the bar, beside Save, and the edits stay (UX3 R56).
     else error.value = words.description ?? words.title
     if (out.app === 'saved' || out.app === 'restarted') await load()
@@ -307,7 +307,7 @@ function onPick(dir: string) {
 
 /** The save's toast: the server restarted for it, or it was saved alone. */
 function savedToast(outcome: string) {
-  toast.add({ title: outcome === 'restarted' ? 'Saved; the server restarted' : 'Saved', icon: 'i-lucide-check', color: 'success' })
+  msg.add({ title: outcome === 'restarted' ? 'Saved; the server restarted' : 'Saved', icon: 'i-lucide-check', color: 'success' })
 }
 
 // The sections (#433): a navigation beside them on a wide window, a sticky row of links above them below lg, the section in view

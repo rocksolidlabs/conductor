@@ -10,7 +10,7 @@ import { LINK_OFFER_TOAST, linkHost, linkOfferNote, openWebLink, shownLink } fro
  * focused tile, a guest's join page.
  */
 export function useEditorTabs() {
-  const toast = useToast()
+  const msg = useLine()
   const tabs = ref<TabsState>(emptyTabs())
   const editorOpen = computed(() => tabs.value.tabs.length > 0 && !tabs.value.folded)
 
@@ -29,7 +29,7 @@ export function useEditorTabs() {
    * the area, which opens nothing more.
    */
   function linkOpened(url: string) {
-    toast.add({
+    msg.add({
       title: `Opened ${linkHost(url)}`,
       description: shownLink(url),
       icon: 'i-lucide-external-link',
@@ -43,11 +43,11 @@ export function useEditorTabs() {
    * the terminal always has. Open opens the string offered, once, and the usual note then replaces the offer.
    */
   function linkOffered(url: string) {
-    toast.add(
+    msg.add(
       linkOfferNote(
         url,
         (u) => {
-          toast.remove(LINK_OFFER_TOAST)
+          msg.remove(LINK_OFFER_TOAST)
           openWebLink(u)
           linkOpened(u)
         },

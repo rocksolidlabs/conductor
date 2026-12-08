@@ -24,7 +24,7 @@ const live = useAttention()
 const sessions = useSessions()
 const dispatch = useDispatchApi()
 const identity = useIdentity()
-const toast = useToast()
+const msg = useLine()
 
 // The guide's operations, read once for the app (the admin's guide: every operation with the revision its route checks).
 const ops = useGuideOps()
@@ -56,11 +56,11 @@ async function send() {
   try {
     if (c.target === 'run') {
       const { receipt } = await sendCommand((body) => sessions.pauseRun(c.run!, c.op === 'run_pause', body), commandBody(c.expectedRevision))
-      toast.add({ title: c.op === 'run_pause' ? 'The run is paused' : 'The run dispatches again', description: receipt.repeat ? 'It was done already.' : undefined, icon: 'i-lucide-check', color: 'success' })
+      msg.add({ title: c.op === 'run_pause' ? 'The run is paused' : 'The run dispatches again', description: receipt.repeat ? 'It was done already.' : undefined, icon: 'i-lucide-check', color: 'success' })
     } else if (c.target === 'task') {
       const command = c.op === 'task_retry' ? 'retry' : c.op === 'task_accept' ? 'accept' : 'cancel'
       await sendCommand((body) => sessions.taskCommand(c.run!, c.task!, command, body), commandBody(c.expectedRevision))
-      toast.add({ title: `${c.task}: ${command === 'retry' ? 'one more attempt allowed' : command === 'accept' ? 'the result accepted' : 'cancelled'}`, icon: 'i-lucide-check', color: 'success' })
+      msg.add({ title: `${c.task}: ${command === 'retry' ? 'one more attempt allowed' : command === 'accept' ? 'the result accepted' : 'cancelled'}`, icon: 'i-lucide-check', color: 'success' })
     } else {
       const args = proposalArgs(props.item.args)
       const body = { ...args, opId: mintCommandId(), expectedRev: c.expectedRevision, ...(identity.name.value.trim() ? { byName: identity.name.value.trim() } : {}) }
@@ -68,7 +68,7 @@ async function send() {
       if (c.op === 'ticket_edit') await sendCommand((b) => dispatch.editTicket(key, b as never), body)
       else if (c.op === 'ticket_comment_admin') await sendCommand((b) => dispatch.addComment(key, b as never), body)
       else await sendCommand((b) => dispatch.addLink(key, b as never), body)
-      toast.add({ title: `${key}: done`, icon: 'i-lucide-check', color: 'success' })
+      msg.add({ title: `${key}: done`, icon: 'i-lucide-check', color: 'success' })
     }
   } catch (e) {
     refusal.value = await refusedWords(e)

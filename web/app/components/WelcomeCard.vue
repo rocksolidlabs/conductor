@@ -11,7 +11,7 @@ import { EXAMPLES_FAILED, examplesToast, welcomeTips, welcomeWords } from '~/uti
 withDefaults(defineProps<{ /** Drawn inside a list (the phone's Sessions page): no room of its own around the card. */ inList?: boolean }>(), { inList: false })
 
 const api = useSessions()
-const toast = useToast()
+const msg = useLine()
 const router = useRouter()
 const launch = useLaunchModal()
 
@@ -105,10 +105,10 @@ async function loadExamples() {
   loadingExamples.value = true
   try {
     const r = await api.loadExampleCrews()
-    toast.add({ ...examplesToast(r.added.length), icon: 'i-lucide-package-open' })
+    msg.add({ ...examplesToast(r.added.length), icon: 'i-lucide-package-open' })
     await router.push('/crews')
   } catch (e) {
-    toast.add({ title: EXAMPLES_FAILED, description: (e as Error).message, color: 'error' })
+    msg.add({ title: EXAMPLES_FAILED, description: (e as Error).message, color: 'error' })
   } finally {
     loadingExamples.value = false
   }

@@ -21,7 +21,7 @@ const props = defineProps<{
 const emit = defineEmits<{ changed: [] }>()
 
 const api = useSessions()
-const toast = useToast()
+const msg = useLine()
 const installing = ref('')
 
 /** Conductor's hooks reach the agent, from its own config or through a launch from this server (reportStatus, the one rule). */
@@ -63,14 +63,14 @@ async function install(it: Integration) {
   try {
     const changed = await api.installIntegration(it.id)
     if (changed.length) {
-      toast.add({ title: `Installed ${it.name} hooks`, description: changed.map(shortCwd).join('\n'), icon: 'i-lucide-download', color: 'success', ui: pathsUi })
+      msg.add({ title: `Installed ${it.name} hooks`, description: changed.map(shortCwd).join('\n'), icon: 'i-lucide-download', color: 'success', ui: pathsUi })
     } else {
-      toast.add({ title: 'Nothing to change', description: `${it.name} already has Conductor's hooks on ${props.host}.`, icon: 'i-lucide-check', color: 'neutral' })
+      msg.add({ title: 'Nothing to change', description: `${it.name} already has Conductor's hooks on ${props.host}.`, icon: 'i-lucide-check', color: 'neutral' })
     }
   } catch (e) {
     const byHand = e instanceof ApiError && e.code === 'no_file_route'
     if (e instanceof ApiError && snippetLeft(e)) chosen.value = it.id
-    toast.add({
+    msg.add({
       title: byHand ? `${it.name}: finish by hand` : `Installing ${it.name} failed`,
       description: (e as Error).message,
       icon: 'i-lucide-triangle-alert',

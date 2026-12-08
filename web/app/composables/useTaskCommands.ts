@@ -10,7 +10,7 @@ import { CommandRefused, commandBody, sendCommand, type TaskCommand } from '~/ut
  */
 export function useTaskCommands(runId: () => string) {
   const api = useSessions()
-  const toast = useToast()
+  const msg = useLine()
   const busy = ref('')
 
   const done: Record<TaskCommand, (id: string) => string> = {
@@ -31,14 +31,14 @@ export function useTaskCommands(runId: () => string) {
     try {
       // `commandId`, when given, is the id the caller minted and kept before sending (the decision page's recent list tracks it).
       const { receipt: r } = await sendCommand((body) => api.taskCommand(run, t.id, command, body), commandBody(o.expectedRevision, o.commandId))
-      toast.add({ title: done[command](t.id), description: r.repeat ? 'It was done already.' : undefined, icon: icons[command], color: 'success' })
+      msg.add({ title: done[command](t.id), description: r.repeat ? 'It was done already.' : undefined, icon: icons[command], color: 'success' })
       return true
     } catch (e) {
       if (o.refused) {
         o.refused(e)
         return false
       }
-      toast.add({ title: `${t.id}: not ${command === 'cancel' ? 'cancelled' : command === 'retry' ? 'retried' : 'accepted'}`, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: e instanceof CommandRefused ? 'warning' : 'error' })
+      msg.add({ title: `${t.id}: not ${command === 'cancel' ? 'cancelled' : command === 'retry' ? 'retried' : 'accepted'}`, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: e instanceof CommandRefused ? 'warning' : 'error' })
       return false
     } finally {
       busy.value = ''

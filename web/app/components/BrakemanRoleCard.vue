@@ -13,7 +13,7 @@ import { ROLE_LOG_READ, ReadOrder, nextBriefingWords, pauseAction, retryWords, r
 const props = defineProps<{ windowSeconds?: number; background: boolean; briefings?: string[] }>()
 
 const bk = useBrakeman()
-const toast = useToast()
+const msg = useLine()
 const now = useNow()
 
 const role = ref<BrakemanRole | null>(null)
@@ -70,7 +70,7 @@ async function toggle() {
     if (reads.current(ticket)) role.value = { ...(role.value ?? { state: '' }), ...out }
     await read()
   } catch (e) {
-    toast.add({ title: a === 'pause' ? 'Not paused' : 'Not resumed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: a === 'pause' ? 'Not paused' : 'Not resumed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     busy.value = false
   }
@@ -82,7 +82,7 @@ async function clear() {
     await bk.clearNotes()
     await read()
   } catch (e) {
-    toast.add({ title: 'Notes not cleared', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: 'Notes not cleared', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     busy.value = false
   }

@@ -20,7 +20,7 @@ beforeEach(() => {
   for (const k of ['ref', 'watch'] as const) vi.stubGlobal(k, vue[k])
   vi.stubGlobal('useApi', () => ({ request: () => (asks++, answer()) }))
   vi.stubGlobal('useWorkbenchToken', () => ({ changes }))
-  vi.stubGlobal('useToast', () => ({ add: (t: { title: string; description?: string }) => toasts.push(`${t.title}: ${t.description ?? ''}`) }))
+  vi.stubGlobal('useLine', () => ({ add: (t: { title: string; description?: string }) => toasts.push(`${t.title}: ${t.description ?? ''}`) }))
   vi.stubGlobal('window', { open: (u: string) => void opened.push(u) })
 })
 afterEach(() => vi.unstubAllGlobals())

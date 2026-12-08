@@ -29,7 +29,7 @@ const props = defineProps<{
   now: number
 }>()
 
-const toast = useToast()
+const msg = useLine()
 
 const featured = computed(() => props.plans.featured.value)
 const others = computed(() => props.plans.plans.value.filter((p) => p.id !== featured.value?.id))
@@ -85,7 +85,7 @@ function approve(p: PlanSummary) {
 /** Launch, asked first, from the approved revision (or the one named, when it is it); says why not when Launch is not offered. */
 function launch(p: PlanSummary | null = props.plans.approved.value): boolean {
   if (!p || p.id !== props.plans.approved.value?.id || blockers.value.length) {
-    toast.add({ title: `${props.ticket.key}: not launched`, description: blockers.value[0] ?? 'Only the approved revision launches', icon: 'i-lucide-triangle-alert', color: 'warning' })
+    msg.add({ title: `${props.ticket.key}: not launched`, description: blockers.value[0] ?? 'Only the approved revision launches', icon: 'i-lucide-triangle-alert', color: 'warning' })
     return false
   }
   acting.value = p

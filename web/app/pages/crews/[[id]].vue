@@ -32,7 +32,7 @@ const route = useRoute()
 const router = useRouter()
 const api = useSessions()
 const admin = useWorkbenchToken()
-const toast = useToast()
+const msg = useLine()
 const live = useAttention()
 const serverHost = useServerHost()
 serverHost.load()
@@ -274,7 +274,7 @@ async function loadExamples() {
   let first: string | undefined
   try {
     const r = await api.loadExampleCrews()
-    toast.add({
+    msg.add({
       title: r.added.length ? `${r.added.length} example ${r.added.length === 1 ? 'crew' : 'crews'} added` : 'The examples are here already',
       description: 'Edit or delete them like any crew.',
       icon: 'i-lucide-package-open',
@@ -292,7 +292,7 @@ async function loadExamples() {
 }
 
 function fail(title: string, e: unknown) {
-  toast.add({ title, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+  msg.add({ title, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
 }
 
 /**
@@ -398,11 +398,11 @@ async function saveAnyway() {
   staleChoice.value = undefined
   // The draft's own rules hold as for any save (the Save button's).
   if (invalid.value) return
-  if (await save(true)) toast.add({ title: 'Crew saved', description: 'It replaced the change made elsewhere.', icon: 'i-lucide-check', color: 'success' })
+  if (await save(true)) msg.add({ title: 'Crew saved', description: 'It replaced the change made elsewhere.', icon: 'i-lucide-check', color: 'success' })
 }
 
 async function onSave() {
-  if (await save()) toast.add({ title: 'Crew saved', icon: 'i-lucide-check', color: 'success' })
+  if (await save()) msg.add({ title: 'Crew saved', icon: 'i-lucide-check', color: 'success' })
 }
 
 function discard() {
@@ -423,7 +423,7 @@ async function duplicate() {
     full.value = { ...full.value, [copy.id]: copy }
     crews.value = [...crews.value, summaryOf(copy)].sort((a, b) => a.name.localeCompare(b.name))
     total.value += 1
-    toast.add({ title: 'Crew duplicated', description: isDirty(c.id) ? `${copy.name}, from what ${c.name} has saved` : copy.name, icon: 'i-lucide-copy', color: 'success' })
+    msg.add({ title: 'Crew duplicated', description: isDirty(c.id) ? `${copy.name}, from what ${c.name} has saved` : copy.name, icon: 'i-lucide-copy', color: 'success' })
     router.push(`/crews/${encodeURIComponent(copy.id)}`)
   } catch (e) {
     fail('Duplicate failed', e)
@@ -453,7 +453,7 @@ async function confirmDelete() {
     drafts.value = next
     unreadable.value = ''
     deleteOpen.value = false
-    toast.add({ title: 'Crew deleted', description: name, icon: 'i-lucide-trash-2', color: 'neutral' })
+    msg.add({ title: 'Crew deleted', description: name, icon: 'i-lucide-trash-2', color: 'neutral' })
     router.replace('/crews')
     // A page the delete emptied steps back, and its watcher reads it: the table never shows "No crews yet" while there are crews.
     page.value = pageAfterDelete(page.value, crews.value.length)
@@ -510,7 +510,7 @@ async function startLaunch(label: string) {
     const c = await save()
     if (!c) return
     if (admin.token.value !== token || selectedKey.value !== c.id) {
-      toast.add({ title: 'Crew saved', description: `${c.name} was saved; the page or the workbench token changed meanwhile, so its launch sheet was not opened.`, icon: 'i-lucide-check', color: 'neutral' })
+      msg.add({ title: 'Crew saved', description: `${c.name} was saved; the page or the workbench token changed meanwhile, so its launch sheet was not opened.`, icon: 'i-lucide-check', color: 'neutral' })
       return
     }
     openSheet(c.id, label)
@@ -526,7 +526,7 @@ function sheetGone() {
 }
 /** The page says the crew `id` is no longer saved (a launch refused `not_found` closes its sheet as its launch ends). */
 function crewGone(id: string) {
-  toast.add({ title: 'The crew is gone', description: `${id || 'It'} is no longer saved on the server: nothing was launched.`, icon: 'i-lucide-circle-x', color: 'warning' })
+  msg.add({ title: 'The crew is gone', description: `${id || 'It'} is no longer saved on the server: nothing was launched.`, icon: 'i-lucide-circle-x', color: 'warning' })
 }
 watch(selectedKey, (k) => {
   if (k !== sheet.at) sheet.open = false
@@ -618,7 +618,7 @@ async function launch(t: SheetTarget, read: CrewInfo | null, confirmed: () => bo
     if (viewLink) {
       shownLink.value = { url: viewLink.url, runId: run.id, name: c.name, hours: hours(ttl) }
       if (!mounted) {
-        toast.add({
+        msg.add({
           title: `${c.name}: run started`,
           description: 'Its view link is shown once, on the Crews page.',
           icon: 'i-lucide-link',
@@ -632,7 +632,7 @@ async function launch(t: SheetTarget, read: CrewInfo | null, confirmed: () => bo
     // another page of the app) a toast.
     if (launchSaidIn(mounted && home.value, crews.value, c.id) === 'row') startedNote.value = { crewId: c.id, runId: run.id, label: run.label || `run started ${startedClock(run.startedAt)}` }
     else
-      toast.add({
+      msg.add({
         title: `${c.name}: ${run.label || `run started ${startedClock(run.startedAt)}`}`,
         icon: 'i-lucide-circle-play',
         color: 'success',
@@ -652,7 +652,7 @@ async function launch(t: SheetTarget, read: CrewInfo | null, confirmed: () => bo
 function startedNothing(t: SheetTarget, c: CrewInfo, why: SheetRefusal, confirmed: boolean) {
   const next = afterRefusal(t, c, why, { confirmed, mounted, open: sheet.open, at: sheet.at, selected: selectedKey.value }, confirmation)
   if ('target' in next) return void Object.assign(sheet, next)
-  toast.add({ title: 'The launch was not started', description: next.toast, icon: 'i-lucide-circle-x', color: 'warning' })
+  msg.add({ title: 'The launch was not started', description: next.toast, icon: 'i-lucide-circle-x', color: 'warning' })
 }
 
 let tick: number | undefined

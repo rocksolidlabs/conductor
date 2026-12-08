@@ -17,7 +17,7 @@ const emit = defineEmits<{ resumed: [result: ResumeResult] }>()
 
 const api = useSessions()
 const live = useAttention()
-const toast = useToast()
+const msg = useLine()
 const busy = ref(false)
 const look = computed(() => resumeLabel(props.session ?? live.runOf(props.runId ?? '')?.members.find((m) => m.name === props.member)))
 /** Drawn only where the engine takes it: never for a managed run's member or attempt, nor a Brakeman turn's, nor a run not known yet (memberOffer). */
@@ -27,12 +27,12 @@ async function go() {
   busy.value = true
   try {
     const r = props.session ? await api.resumeSession(props.session.id) : await api.resumeRunMember(props.runId!, props.member!)
-    if (r.notice) toast.add({ title: `${r.session.name} started anew`, description: r.notice, icon: 'i-lucide-rotate-ccw', color: 'neutral' })
-    else toast.add({ title: `${r.session.name} resumed`, icon: 'i-lucide-history', color: 'success' })
+    if (r.notice) msg.add({ title: `${r.session.name} started anew`, description: r.notice, icon: 'i-lucide-rotate-ccw', color: 'neutral' })
+    else msg.add({ title: `${r.session.name} resumed`, icon: 'i-lucide-history', color: 'success' })
     emit('resumed', r)
     if (!props.stay) await navigateTo(sessionPlace(r.session, r.session.id))
   } catch (e) {
-    toast.add({ title: 'It did not start', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: 'It did not start', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     busy.value = false
   }

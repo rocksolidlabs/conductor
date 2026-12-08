@@ -12,7 +12,7 @@ describe('a launch that opens the session raises no toast', () => {
   it('the Launch dialog: no toast says it started; the layout takes the person to the session', () => {
     expect(modal).not.toContain('Session started')
     const launched = modal.slice(modal.indexOf('const session = await api.create(body)'), modal.indexOf("emit('launched', session)", modal.indexOf('const session = await api.create(body)')))
-    expect(launched).not.toContain('toast.add')
+    expect(launched).not.toContain('msg.add')
     expect(layout).toContain('<LaunchSessionModal v-model:open="launch.open.value" @launched="(s) => navigateTo(`/sessions/${s.id}`)" />')
     // A refusal is said in the dialog, as before.
     expect(modal).toContain('error.value = r.words')
@@ -20,7 +20,7 @@ describe('a launch that opens the session raises no toast', () => {
   it("the catalog form's Test launch: no toast, the session's page; a launch refused says so in the form", () => {
     expect(form).not.toContain('Session started')
     const test = form.slice(form.indexOf('async function testLaunch()'), form.indexOf('</script>'))
-    expect(test).not.toContain('toast.add')
+    expect(test).not.toContain('msg.add')
     expect(test).toContain('await navigateTo(`/sessions/${session.id}`)')
     expect(test).toContain("error.value = `Saved to the catalog, but it did not start: ${why}`")
   })

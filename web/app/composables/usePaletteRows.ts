@@ -140,7 +140,7 @@ export function usePaletteRows(ctx: PaletteContext) {
   const api = useSessions()
   // Every row that opens a session opens its place: a crew's member inside its crew (UX3 R72).
   const placeOf = useSessionPlace()
-  const toast = useToast()
+  const msg = useLine()
   const copy = useCopy()
   const quick = useQuickReply()
   const shortcutsModal = useShortcutsModal()
@@ -188,12 +188,12 @@ export function usePaletteRows(ctx: PaletteContext) {
   // History (Program item HS1): the `~` mode's groups and the plain search's History group, from the server per query.
   const historyRows = usePaletteHistory({ go, token: ctx.token })
   function fail(name: string) {
-    return (e: unknown) => toast.add({ title: `${name} failed`, description: (e as Error).message, color: 'error' })
+    return (e: unknown) => msg.add({ title: `${name} failed`, description: (e as Error).message, color: 'error' })
   }
   async function stopSession(s: SessionInfo) {
     try {
       await api.stop(s.id)
-      toast.add({ title: `Stopping ${s.name}`, icon: 'i-lucide-square', color: 'neutral' })
+      msg.add({ title: `Stopping ${s.name}`, icon: 'i-lucide-square', color: 'neutral' })
     } catch (e) {
       fail(`Stop ${s.name}`)(e)
     }
@@ -201,7 +201,7 @@ export function usePaletteRows(ctx: PaletteContext) {
   async function stopRun(r: RunInfo) {
     try {
       attention.applyRun(await api.stopRun(r.id))
-      toast.add({ title: `Stopping ${r.label || r.name}`, description: "Every member's session is stopped.", icon: 'i-lucide-square', color: 'neutral' })
+      msg.add({ title: `Stopping ${r.label || r.name}`, description: "Every member's session is stopped.", icon: 'i-lucide-square', color: 'neutral' })
     } catch (e) {
       fail(`Stop ${r.label || r.name}`)(e)
     }
@@ -209,18 +209,18 @@ export function usePaletteRows(ctx: PaletteContext) {
   async function resumeSession(s: SessionInfo) {
     try {
       const r = s.crew ? await api.resumeRunMember(s.crew.runId, s.crew.member) : await api.resumeSession(s.id)
-      if (r.notice) toast.add({ title: `${r.session.name} started anew`, description: r.notice, icon: 'i-lucide-rotate-ccw', color: 'neutral' })
-      else toast.add({ title: `${r.session.name} resumed`, icon: 'i-lucide-history', color: 'success' })
+      if (r.notice) msg.add({ title: `${r.session.name} started anew`, description: r.notice, icon: 'i-lucide-rotate-ccw', color: 'neutral' })
+      else msg.add({ title: `${r.session.name} resumed`, icon: 'i-lucide-history', color: 'success' })
       go(placeOf(r.session.id, {}, r.session))
     } catch (e) {
-      toast.add({ title: 'It did not start', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+      msg.add({ title: 'It did not start', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
     }
   }
   async function resumeRun(r: RunInfo) {
     try {
       const n = await api.resumeRun(r.id)
       attention.applyRun(n)
-      toast.add({ title: `${n.label || n.name} resumed as a new run`, icon: 'i-lucide-history', color: 'success' })
+      msg.add({ title: `${n.label || n.name} resumed as a new run`, icon: 'i-lucide-history', color: 'success' })
       go(`/runs/${encodeURIComponent(n.id)}`)
     } catch (e) {
       fail(`Resume ${r.label || r.name}`)(e)
@@ -238,7 +238,7 @@ export function usePaletteRows(ctx: PaletteContext) {
   }
   function answer(s: SessionInfo, i: number, question: string | undefined) {
     const o = s.attention?.options?.[i]
-    if (o) quick.choose(s, o, { question }).catch((e) => toast.add({ title: `${s.name}: not answered`, description: (e as Error).message, color: 'error' }))
+    if (o) quick.choose(s, o, { question }).catch((e) => msg.add({ title: `${s.name}: not answered`, description: (e as Error).message, color: 'error' }))
   }
   /**
    * Sends a reply line: what became of it (ReplyOutcome, without `left`; a failure by its code, replyOutcomeOf), `left` called as
@@ -249,7 +249,7 @@ export function usePaletteRows(ctx: PaletteContext) {
       (sent): ReplyOutcome => (sent ? 'sent' : 'held'),
       (e): ReplyOutcome => {
         const answered = (e as { code?: unknown } | null)?.code === QUESTION_ANSWERED
-        toast.add({ title: `${s.name}: not sent`, description: answered ? `${(e as Error).message}. ${LINE_KEPT}` : (e as Error).message, color: 'error' })
+        msg.add({ title: `${s.name}: not sent`, description: answered ? `${(e as Error).message}. ${LINE_KEPT}` : (e as Error).message, color: 'error' })
         return replyOutcomeOf(e)
       },
     )
@@ -267,7 +267,7 @@ export function usePaletteRows(ctx: PaletteContext) {
     // A line already on its way to this session: this one is not sent, said so, and the one on its way keeps its generation,
     // so its own word still settles its draft (second whole-batch round).
     if (quick.sending.value.has(s.id)) {
-      toast.add({ title: `${s.name}: a line is already on its way`, description: 'Its word comes first; type this one again after it.', icon: 'i-lucide-hourglass', color: 'neutral' })
+      msg.add({ title: `${s.name}: a line is already on its way`, description: 'Its word comes first; type this one again after it.', icon: 'i-lucide-hourglass', color: 'neutral' })
       return
     }
     // This send's generation: its outcome settles the draft unless a newer send began since (whole-batch round).
@@ -275,7 +275,7 @@ export function usePaletteRows(ctx: PaletteContext) {
     const said = (outcome: SayOutcome) => {
       const r = sayWords(s.name, line, outcome)
       sayDrafts.settle(s.id, gen, r.keepDraft, line)
-      toast.add({ ...r.toast, icon: r.keepDraft ? 'i-lucide-triangle-alert' : 'i-lucide-keyboard' })
+      msg.add({ ...r.toast, icon: r.keepDraft ? 'i-lucide-triangle-alert' : 'i-lucide-keyboard' })
     }
     const live = attention.sessions.value.find((x) => x.id === s.id) ?? s
     const reason = live.attention?.state === 'needs_input' ? 'needs_input' : sessionLive(live.status) ? null : 'not_running'
@@ -292,7 +292,7 @@ export function usePaletteRows(ctx: PaletteContext) {
   async function signal(s: SessionInfo, state: 'needs_input' | 'working' | 'clear') {
     try {
       await api.setAttention(s.id, state, undefined)
-      toast.add({ title: state === 'clear' ? `${s.name}: mark cleared` : `${s.name} marked as ${state === 'needs_input' ? 'needs you' : 'working'}`, icon: 'i-lucide-check', color: 'neutral' })
+      msg.add({ title: state === 'clear' ? `${s.name}: mark cleared` : `${s.name} marked as ${state === 'needs_input' ? 'needs you' : 'working'}`, icon: 'i-lucide-check', color: 'neutral' })
     } catch (e) {
       fail('Signal')(e)
     }
@@ -302,10 +302,10 @@ export function usePaletteRows(ctx: PaletteContext) {
       const res = await api.broadcastRun(r.id, { text })
       const sent = res.sent?.length ?? 0
       const skipped = res.skipped?.length ?? 0
-      toast.add({ title: `Sent to ${sent}${skipped ? `, ${skipped} skipped` : ''}`, description: skipped ? res.skipped.map((m) => `${m.member}: ${skipWords(m.reason)}`).join(' · ') : undefined, icon: 'i-lucide-megaphone', color: skipped ? 'warning' : 'success' })
+      msg.add({ title: `Sent to ${sent}${skipped ? `, ${skipped} skipped` : ''}`, description: skipped ? res.skipped.map((m) => `${m.member}: ${skipWords(m.reason)}`).join(' · ') : undefined, icon: 'i-lucide-megaphone', color: skipped ? 'warning' : 'success' })
     } catch (e) {
       // The run bar's own word for a line that reached nobody.
-      toast.add({ title: 'Not sent', description: (e as Error).message, color: 'error' })
+      msg.add({ title: 'Not sent', description: (e as Error).message, color: 'error' })
     }
   }
   // A crew's launch opens its sheet on the crew's page (useCrewLaunch): only the sheet's Launch starts the run.
@@ -317,7 +317,7 @@ export function usePaletteRows(ctx: PaletteContext) {
   async function startMember(r: RunInfo, name: string) {
     try {
       attention.applyRun(await api.startRunMember(r.id, name))
-      toast.add({ title: `${name} started`, icon: 'i-lucide-play', color: 'success' })
+      msg.add({ title: `${name} started`, icon: 'i-lucide-play', color: 'success' })
     } catch (e) {
       fail(`Start ${name}`)(e)
     }
@@ -325,7 +325,7 @@ export function usePaletteRows(ctx: PaletteContext) {
   async function installHooks(id: string, name: string) {
     try {
       await api.installIntegration(id)
-      toast.add({ title: `${name}: hooks installed`, icon: 'i-lucide-check', color: 'success' })
+      msg.add({ title: `${name}: hooks installed`, icon: 'i-lucide-check', color: 'success' })
       void loadIntegrations()
     } catch (e) {
       fail(`Install ${name}`)(e)
@@ -335,7 +335,7 @@ export function usePaletteRows(ctx: PaletteContext) {
   function openFile(path: string, line?: number) {
     const page = palette.page.value
     if (!page?.openFile) {
-      toast.add({ title: 'Open a session first', description: 'A path opens in the editor of the session page you are on.', color: 'neutral' })
+      msg.add({ title: 'Open a session first', description: 'A path opens in the editor of the session page you are on.', color: 'neutral' })
       return
     }
     // As the Files box does: a relative path is the session's working directory's.
@@ -440,8 +440,8 @@ export function usePaletteRows(ctx: PaletteContext) {
         answerAll: (i: number) => {
           const o = g.choices[i]
           if (!o) return
-          for (const s of g.sessions) quick.choose(s, o, { question: s.attention?.id }).catch((e) => toast.add({ title: `${s.name}: not answered`, description: (e as Error).message, color: 'error' }))
-          toast.add({ title: `Answered ${g.sessions.length}: ${o.label}`, description: names, icon: 'i-lucide-reply-all', color: 'success' })
+          for (const s of g.sessions) quick.choose(s, o, { question: s.attention?.id }).catch((e) => msg.add({ title: `${s.name}: not answered`, description: (e as Error).message, color: 'error' }))
+          msg.add({ title: `Answered ${g.sessions.length}: ${o.label}`, description: names, icon: 'i-lucide-reply-all', color: 'success' })
         },
         run: () => go(placeOf(g.sessions[0]!.id, {}, g.sessions[0])),
       }
@@ -737,7 +737,7 @@ export function usePaletteRows(ctx: PaletteContext) {
               void api
                 .duplicateCrew(c.id)
                 .then((d) => {
-                  toast.add({ title: `${d.name} made`, icon: 'i-lucide-copy', color: 'success' })
+                  msg.add({ title: `${d.name} made`, icon: 'i-lucide-copy', color: 'success' })
                   void palette.loadLists(true)
                 })
                 .catch(fail(`Duplicate ${c.name}`)),
@@ -748,7 +748,7 @@ export function usePaletteRows(ctx: PaletteContext) {
     })
     const more: PaletteItem[] = [
       { key: 'crews:new', label: 'New crew', icon: 'i-lucide-plus', run: () => go('/crews/new') },
-      { key: 'crews:examples', label: 'Load the example crews', detail: EXAMPLES_LINE, icon: 'i-lucide-package-open', run: () => void api.loadExampleCrews().then((r) => { toast.add({ title: `${r.added.length} added${r.skipped.length ? `, ${r.skipped.length} already there` : ''}`, icon: 'i-lucide-package-open', color: 'success' }); void palette.loadLists(true) }).catch(fail('Load the examples')) },
+      { key: 'crews:examples', label: 'Load the example crews', detail: EXAMPLES_LINE, icon: 'i-lucide-package-open', run: () => void api.loadExampleCrews().then((r) => { msg.add({ title: `${r.added.length} added${r.skipped.length ? `, ${r.skipped.length} already there` : ''}`, icon: 'i-lucide-package-open', color: 'success' }); void palette.loadLists(true) }).catch(fail('Load the examples')) },
     ]
     void now
     return [

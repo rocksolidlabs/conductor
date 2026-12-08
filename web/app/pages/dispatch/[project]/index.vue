@@ -25,7 +25,7 @@ import { serially } from '~/utils/dispatchOrder'
 
 const route = useRoute()
 const router = useRouter()
-const toast = useToast()
+const msg = useLine()
 const admin = useWorkbenchToken()
 const sessions = useSessions()
 const { api, gate, read, readOrAbsent } = useDispatch()
@@ -285,13 +285,13 @@ function more() {
  */
 /** A ticket imported from GitHub: its page, which says what it was imported from. */
 function imported(t: { key: string; title: string }) {
-  toast.add({ title: `${t.key} imported`, description: t.title, icon: 'i-lucide-github', color: 'success' })
+  msg.add({ title: `${t.key} imported`, description: t.title, icon: 'i-lucide-github', color: 'success' })
   void readList().catch(() => {})
   void router.push(ticketPath(t.key))
 }
 
 function created(t: { key: string; title: string }) {
-  toast.add({ title: `${t.key} made`, description: t.title, icon: 'i-lucide-ticket', color: 'success', actions: [{ label: 'Open', icon: 'i-lucide-arrow-right', onClick: () => void router.push(ticketPath(t.key)) }] })
+  msg.add({ title: `${t.key} made`, description: t.title, icon: 'i-lucide-ticket', color: 'success', actions: [{ label: 'Open', icon: 'i-lucide-arrow-right', onClick: () => void router.push(ticketPath(t.key)) }] })
   void readList().catch(() => {})
 }
 
@@ -504,7 +504,7 @@ function pick(field: PickField) {
   if (paused()) return
   const keys = targets()
   if (!keys.length) {
-    toast.add({ title: 'No ticket to set', description: 'J and K move through the list, X selects; on the board, Tab to a card.', icon: 'i-lucide-info', color: 'neutral' })
+    msg.add({ title: 'No ticket to set', description: 'J and K move through the list, X selects; on the board, Tab to a card.', icon: 'i-lucide-info', color: 'neutral' })
     return
   }
   openPicker(field, keys)
