@@ -30,8 +30,8 @@
   },
   "license": "Apache-2.0",
   "overrides": {
-    "minimatch@^9.0.3": "11.0.9",
-    "minimatch@^10.2.5": "11.0.9",
+    "minimatch@^9.0.3": "11.0.10",
+    "minimatch@^10.2.5": "11.0.10",
     "tar": "8.0.0"
   }
 }
