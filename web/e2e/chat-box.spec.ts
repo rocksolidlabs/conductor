@@ -88,6 +88,11 @@ test('the cursor is in the box as Chat opens, and a line typed for one agent wai
  * conversation.
  */
 const ROOM_BEFORE = 579
+/**
+ * What the line at the foot of the page takes from a chat (#1270, docs/design/system.md, Saying what happened): its 29 px row less the
+ * 12 px that were under the chat's frame, which stands on the row now.
+ */
+const LINE_COST = 17
 
 test("the box is one row until its text needs a second, up to six; the conversation ends 12 px under its last reply; a phone's Send sits beside the field while nothing runs", async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started, width: 2000, height: 810 })
@@ -107,10 +112,11 @@ test("the box is one row until its text needs a second, up to six; the conversat
       const under = s.getBoundingClientRect().bottom - bodies[bodies.length - 1]!.getBoundingClientRect().bottom
       return { pane: s.clientHeight, under, room: s.clientHeight - under }
     })
-    // 12 px under the last reply (it was 36); the conversation holds 36 px more of itself than before, where 30 leaves room.
+    // 12 px under the last reply (it was 36); the conversation holds 36 px more of itself than before, where 30 leaves room, less the
+    // 17 px the line at the foot of the page takes.
     expect(m.under, `under the last reply: ${m.under}`).toBeGreaterThan(10)
     expect(m.under, `under the last reply: ${m.under}`).toBeLessThan(14)
-    expect(m.room - ROOM_BEFORE, `room gained: ${m.room - ROOM_BEFORE}`).toBeGreaterThanOrEqual(30)
+    expect(m.room - ROOM_BEFORE, `room gained: ${m.room - ROOM_BEFORE}`).toBeGreaterThanOrEqual(30 - LINE_COST)
     // One row (24 px with its padding) until the text needs a second (44 px); six at most (124 px), however many lines it holds:
     // each judged halfway to the next row's height.
     const height = async () => (await field.boundingBox())!.height
