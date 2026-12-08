@@ -567,9 +567,12 @@ export interface DayPageOptions {
  * request is handed to the test by it: Playwright continues every request no route of the test's takes, as with no route at all. A
  * route that took every request and let it through would hand each one to the test and back, and Playwright 1.44.1 sent a file
  * picked in the page without its bytes that way (dispatch.spec.ts's attachment upload reached the server as an empty part).
- * A context route, so that a test's page.unrouteAll leaves it, and it reaches every page of the context.
+ * On a context by default, so that a test's page.unrouteAll leaves it, and it reaches every page of the context. On a page, for a
+ * test that holds a request in a page route and lets it go after removing that route: from Playwright 1.65 the removal of a page's
+ * last route ends the page's interception and continues every request its routes still hold, so a later continue of one is
+ * refused ("Route is already handled!"); a page route that stays keeps the page's interception on (trial-form.spec.ts).
  */
-export async function standingRoute(ctx: BrowserContext): Promise<void> {
+export async function standingRoute(ctx: BrowserContext | Page): Promise<void> {
   await ctx.route('**/e2e-standing-route-no-request-has', (route) => route.fallback())
 }
 

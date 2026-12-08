@@ -746,7 +746,12 @@ add its rule here.
   request matches (`standingRoute` in `web/e2e/fixtures.ts`): it keeps
   interception on all the same, and a route that takes every request
   to let it through hands each one to the test and back, which sends a
-  file the page uploads without its bytes (`dispatch.spec.ts`).
+  file the page uploads without its bytes (`dispatch.spec.ts`). From
+  Playwright 1.65 the removal of a page's last route also lets go every
+  request that page's routes hold, and the test's own continue of one
+  is then refused ("Route is already handled!", `trial-form.spec.ts`,
+  #1268): a spec that holds a request in a page route and lets it go
+  after removing the route keeps a standing route on the page too.
 - A measure a few pixels from its threshold is a coin another change
   tosses. A session's longest name was 17 px wider than its room in the
   header at 1440: "cut with an ellipsis" passed on one branch and failed
