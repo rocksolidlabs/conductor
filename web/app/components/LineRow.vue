@@ -159,8 +159,8 @@ function hover(on: boolean) {
     <Transition leave-active-class="transition-opacity duration-200 motion-reduce:duration-0" leave-to-class="opacity-0">
       <span
         v-if="word"
-        class="flex min-w-0 items-center gap-1.5 px-2.5"
-        :class="left ? 'max-w-[480px]' : ''"
+        class="flex items-center gap-1.5 px-2.5"
+        :class="left ? (narrow ? 'min-w-0 max-w-[480px]' : 'max-w-[480px] flex-none') : 'min-w-0'"
         data-line-word
         @pointerenter="hover(true)"
         @pointerleave="hover(false)"
@@ -183,7 +183,7 @@ function hover(on: boolean) {
         <IconButton label="Earlier" kbd="\" icon="i-lucide-history" color="neutral" variant="ghost" size="xs" side="top" class="my-auto me-1 flex-none justify-center text-muted" :class="coarse ? 'min-h-11 min-w-11' : 'py-0.5'" data-line-earlier @click="open = !open">
           <span v-if="!narrow">Earlier</span>
         </IconButton>
-        <UDrawer v-model:open="open" title="Earlier" direction="bottom" :content="sheetContent" :ui="{ content: 'animate-none! transition-none!', container: 'p-0 gap-0' }" data-line-earlier-sheet>
+        <UDrawer v-model:open="open" title="Earlier" direction="bottom" :content="sheetContent" :ui="{ content: 'line-sheet animate-none! transition-none!', container: 'p-0 gap-0', header: 'px-4 pt-4 pb-2' }" data-line-earlier-sheet>
           <template #body>
             <LineEarlier ref="list" :entries="earlier" :coarse="coarse" data-line-panel @press="(k, a, ev) => press(store.entry(k)!, a, ev)" @dismiss="(k) => row.dismiss(k)" />
           </template>
