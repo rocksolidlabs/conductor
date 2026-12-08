@@ -504,6 +504,17 @@ func (w *PatternWatcher) DrawnAt() (uncut bool, cols, rows int) {
 	return true, 0, 0
 }
 
+// LaidOut counts a screen watcher's layouts of its screen (Screen.LaidOut);
+// 0 for the others.
+func (w *PatternWatcher) LaidOut() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if sc, ok := w.tracker.(*Screen); ok {
+		return sc.LaidOut()
+	}
+	return 0
+}
+
 // Frame is the screen as one reading, under one lock: its text (Lines, a row
 // autowrap went on from read with the next as one line), whether that is a
 // whole frame (Settled: no synchronized update under way, nothing clipped),
@@ -535,6 +546,9 @@ type Sight struct {
 	Rev                  uint64
 	Cols, Rows           int
 	DrawnCols, DrawnRows int
+	// Laid is how many times the screen had been laid out whole
+	// (Screen.LaidOut).
+	Laid uint64
 }
 
 // Seen is the screen as one reading, under one lock, with how many Feeds
@@ -549,6 +563,7 @@ func (w *PatternWatcher) Seen() Sight {
 		v := Sight{Text: sc.Lines(), Fed: w.feeds, Rev: w.rev.Load()}
 		v.Cols, v.Rows = sc.Size()
 		v.Uncut, v.DrawnCols, v.DrawnRows = sc.DrawnAt()
+		v.Laid = sc.LaidOut()
 		return v
 	}
 	return Sight{Text: w.tracker.Last(), Uncut: true, Fed: w.feeds, Rev: w.rev.Load()}

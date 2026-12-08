@@ -5819,7 +5819,7 @@ func (s *Local) startupSeen(text string) (q *StartupQuestion, words string, seen
 	s.feedMu.Lock()
 	v := s.asked.Seen()
 	s.feedMu.Unlock()
-	seen = heldStartup{fed: v.Fed, cols: v.Cols, rows: v.Rows, drawnCols: v.DrawnCols, drawnRows: v.DrawnRows}
+	seen = heldStartup{fed: v.Fed, cols: v.Cols, rows: v.Rows, drawnCols: v.DrawnCols, drawnRows: v.DrawnRows, laid: v.Laid}
 	if v.Uncut && s.lastStartup(v.Text) == "" {
 		return q, words, seen, false
 	}
@@ -6415,6 +6415,7 @@ func (s *Local) holdAskedAgain(id, words string, heldAsked, startupStill bool) {
 		if s.asked != nil {
 			held.cols, held.rows = s.asked.Size()
 			_, held.drawnCols, held.drawnRows = s.asked.DrawnAt()
+			held.laid = s.asked.LaidOut()
 		}
 		if last := s.info.LastAnswer; last != nil && sameWords(last.Message, words) {
 			held.by, held.name = last.By, last.ByName
@@ -6441,6 +6442,10 @@ type heldStartup struct {
 	// nothing gone.
 	cols, rows           int
 	drawnCols, drawnRows int
+	// laid is how many times that screen had been laid out then
+	// (Screen.LaidOut): a frame laid out after it, as wide as then, is the
+	// program's own whole picture since the answer (heldReadable).
+	laid uint64
 }
 
 // holdStartupAnswered notes the startup question showing, or (words, not
@@ -6461,6 +6466,7 @@ func (s *Local) holdStartupAnswered(words string, q *StartupQuestion, by, name s
 		held.fed = s.asked.Fed()
 		held.cols, held.rows = s.asked.Size()
 		_, held.drawnCols, held.drawnRows = s.asked.DrawnAt()
+		held.laid = s.asked.LaidOut()
 	}
 	att := s.info.Attention
 	// The instance shown is the one the keys reached only if it is that
@@ -6512,6 +6518,7 @@ func (s *Local) escapeAnsweredLocked(f *formSeen, by, name string) {
 		held.fed = s.asked.Fed()
 		held.cols, held.rows = s.asked.Size()
 		_, held.drawnCols, held.drawnRows = s.asked.DrawnAt()
+		held.laid = s.asked.LaidOut()
 		s.startupAnsweredFed = held.fed
 	}
 	s.heldAnswer = held
@@ -6614,7 +6621,28 @@ func (s *Local) startupScreenGone(held heldStartup, q *StartupQuestion) bool {
 	}
 	text, _, cols, rows := s.asked.Whole()
 	uncut, drawnCols, drawnRows := s.asked.DrawnAt()
-	return uncut && cols >= held.cols && rows >= held.rows && drawnCols >= held.drawnCols && drawnRows >= held.drawnRows && !q.formOn(plainSpaces(text))
+	return uncut && s.heldReadable(held, cols, rows, drawnCols, drawnRows) && !q.formOn(plainSpaces(text))
+}
+
+// heldReadable reports whether the screen the questions asked during the
+// work are read from, cols by rows and laid out for drawnCols by drawnRows,
+// reads a question held answered (held) as itself if it still shows: at
+// least the size it was then and laid out for at least that size; or laid
+// out whole again since the hold (Screen.LaidOut) at a width at least the
+// one the question was read at and laid out for then, whatever its height
+// (a window made shorter after the answer, or between the question's
+// drawing and the answer, as a page's panel opening under the terminal
+// makes it; before the frame or after it). The program has then drawn its
+// whole picture since the answer at the question's width, and the caller
+// asks that the screen shows all of it (uncut): a question still asked is
+// on it, its lines whole. A frame laid out narrower may draw the question
+// in lines that do not read as it, and proves nothing gone. The caller
+// holds feedMu.
+func (s *Local) heldReadable(held heldStartup, cols, rows, drawnCols, drawnRows int) bool {
+	if cols >= held.cols && rows >= held.rows && drawnCols >= held.drawnCols && drawnRows >= held.drawnRows {
+		return true
+	}
+	return s.asked.LaidOut() > held.laid && drawnCols >= held.cols && drawnCols >= held.drawnCols
 }
 
 // sameQuestion reports whether a and b may be one catalog question: the
@@ -6657,7 +6685,7 @@ func (q *StartupQuestion) formOn(text string) bool {
 func (s *Local) screenShowsNoStartup(held heldStartup) bool {
 	text, _, cols, rows := s.asked.Whole()
 	uncut, drawnCols, drawnRows := s.asked.DrawnAt()
-	return uncut && cols >= held.cols && rows >= held.rows && drawnCols >= held.drawnCols && drawnRows >= held.drawnRows && s.lastStartup(text) == ""
+	return uncut && s.heldReadable(held, cols, rows, drawnCols, drawnRows) && s.lastStartup(text) == ""
 }
 
 // heldGone reports whether the startup question with words, about to be

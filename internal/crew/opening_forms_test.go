@@ -143,3 +143,84 @@ func TestOpeningThroughTheToolServersQuestion(t *testing.T) {
 		}
 	})
 }
+
+// The window made shorter while the question shows, before its answer or
+// after it (a page's panel opening under the terminal as the question is
+// asked): the program lays out its next frame at the new height, the
+// question answered and gone from it, and the chat opens by itself. The
+// answer's question is judged gone on that frame, laid out after the
+// answer at the question's width (heldReadable): never an attention left
+// asking a question no screen shows, which holds the opening for good.
+func TestOpeningThroughTheToolServersQuestionInAShorterWindow(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		beforeEnter bool
+		redraw      bool
+	}{
+		{"made shorter before the Enter", true, false},
+		{"made shorter before the Enter, the form drawn again as it ends", true, true},
+		{"made shorter after the Enter, the form drawn again as it ends", false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l, p, sub := openFormsSession(t)
+			o := openIn(t, l, nil, nil)
+			screen := toolsScreen[len("\x1b[2J\x1b[H"):]
+			toolsAsked(t, l, p, screen)
+			o.look(t)
+			if c.beforeEnter {
+				if err := l.Resize(sub, 80, 20); err != nil {
+					t.Fatal(err)
+				}
+			}
+			keyed(t, l, sub, "\r")
+			if !c.beforeEnter {
+				if err := l.Resize(sub, 80, 20); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.redraw {
+				// A resize noted while the form was up draws it once more as
+				// the form ends, in one synchronized update.
+				_ = p.Print("\x1b[?2026h\x1b[1;1H\x1b[J" + screen + "\x1b[?2026l")
+			}
+			if l.Written() {
+				t.Fatal("an answer was taken for a write")
+			}
+			// Erased from its first cell, then its prompt: laid out at the new height.
+			_ = p.Print("\x1b[1;1H\x1b[J")
+			drawnAs(t, l, p, claudePrompt, isPrompt)
+			waitTrue(t, "the answered question withdrawn", func() bool { return l.Info().Attention.State != session.AttentionNeedsInput })
+			for o.look(t) {
+			}
+			o.over(t)
+			if l.Way() != session.WayProtocol || o.notes.Load() != 0 {
+				t.Fatalf("way %s, notes %d", l.Way(), o.notes.Load())
+			}
+		})
+	}
+}
+
+// The window made shorter once the program has erased its form and drawn
+// its prompt, which draws nothing for a resize: the frame it laid out
+// after the answer, at the question's width, shows no question, and the
+// chat opens by itself.
+func TestOpeningThroughTheToolServersQuestionMadeShorterAtThePrompt(t *testing.T) {
+	l, p, sub := openFormsSession(t)
+	o := openIn(t, l, nil, nil)
+	toolsAsked(t, l, p, toolsScreen[len("\x1b[2J\x1b[H"):])
+	o.look(t)
+	keyed(t, l, sub, "\r")
+	// Erased from its first cell and its prompt drawn, then the resize at
+	// once, before the screen's quiet look judges the question gone.
+	_ = p.Print("\x1b[1;1H\x1b[J" + claudePrompt)
+	if err := l.Resize(sub, 80, 20); err != nil {
+		t.Fatal(err)
+	}
+	waitTrue(t, "the answered question withdrawn", func() bool { return l.Info().Attention.State != session.AttentionNeedsInput })
+	for o.look(t) {
+	}
+	o.over(t)
+	if l.Way() != session.WayProtocol || o.notes.Load() != 0 {
+		t.Fatalf("way %s, notes %d", l.Way(), o.notes.Load())
+	}
+}

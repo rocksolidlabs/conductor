@@ -349,6 +349,35 @@ for (const [form, agent, how, keys, verdict] of [
   })
 }
 
+// The window made shorter at the moment of the answer, as the panel the page opens under the terminal when the question is asked
+// does: the program redraws its form at the new height as it ends and then its prompt, and the chat still opens by itself (a
+// question answered is judged gone on the program's frame laid out after the answer at the question's width).
+test("the tool servers' question answered with Enter as the window is made shorter: the chat opens by itself and the task is sent", async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  await seeTerminals(page)
+  budget(LONG_MS)
+  await page.reload()
+  await expect(page.locator('#dashboard-sidebar-main')).toBeVisible({ timeout: LONG_MS })
+  const task = 'Use the servers (a shorter window).'
+  try {
+    const { s, conv } = await launchAsChat(page, 'Claude Code (tools)', task)
+    const view = await asksFirst(page, 'claude-tools')
+    budget(5 * STEP_MS + 4 * LONG_MS)
+    await expect.poll(async () => (await own.api.session(s.id)).attention?.source, { timeout: LONG_MS }).toBe('trust')
+    await page.locator('.terminal-host .xterm-screen').first().click()
+    // Some rows fewer, and the Enter at once: the program reads the resize as it leaves its form.
+    await page.setViewportSize({ width: 1440, height: 760 })
+    await page.keyboard.press('Enter')
+    await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
+    const fresh = await chatConv(s.id, conv)
+    await turnDone(page, `stub chat: ${task}`)
+    expect(stubText(conv, 'txt').split('\n')).toContain('tools: confirm without')
+    expect(chatLines(fresh)).toEqual([`chat: ${task}`])
+  } finally {
+    await page.context().close()
+  }
+})
+
 test("the tool servers' question, its form for several, an Enter on a server's row: taken as the answer, the session moves only after the agent's first reply", async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
   await seeTerminals(page)

@@ -115,6 +115,10 @@ type layout struct {
 	clipped, unclipAtEnd bool
 	cut                  bool
 	drawnCols, drawnRows int
+	// laid counts the times the buffer was erased whole and laid out
+	// again (laidOut): a frame laid out after a moment is the program's
+	// own whole picture since then.
+	laid uint64
 }
 
 // resized notes the buffer's rows (old) made cols by rows from oldCols by
@@ -141,6 +145,7 @@ func (l *layout) resized(syncing bool, old [][]rune, shift, oldCols, oldRows, co
 func (l *layout) laidOut(cols, rows int) {
 	l.clipped, l.cut = false, false
 	l.drawnCols, l.drawnRows = cols, rows
+	l.laid++
 }
 
 // hasContent reports whether rows hold a character.
@@ -777,6 +782,10 @@ func (s *Screen) Drawn() bool { return !s.syncing }
 func (s *Screen) DrawnAt() (uncut bool, cols, rows int) {
 	return !s.syncing && !s.lay.cut, s.lay.drawnCols, s.lay.drawnRows
 }
+
+// LaidOut counts the times either buffer was erased whole and laid out
+// again (layout.laid): grown since a moment, a frame was laid out after it.
+func (s *Screen) LaidOut() uint64 { return s.layMain.laid + s.layAlt.laid }
 
 // Size returns the screen's columns and rows.
 func (s *Screen) Size() (cols, rows int) { return s.cols, s.rows }
