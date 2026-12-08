@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { LineAction, LineEntry } from '~/utils/line'
 import { clockTime } from '~/utils/crewWords'
-import { evidenceParts } from '~/utils/line'
+import { earlierActions, evidenceParts } from '~/utils/line'
 
 /**
  * Earlier's list (docs/design/system.md, Saying what happened, #1270): everything said in this window since it was opened, the oldest
@@ -68,9 +68,9 @@ void props
       <p v-if="e.description" class="ps-[22px] whitespace-pre-line [overflow-wrap:anywhere]" :class="waiting(e) ? 'text-default' : 'text-muted'">
         <template v-for="(p, i) in evidenceParts(e.description)" :key="i"><span v-if="p.mono" class="font-mono text-[11.5px]" data-mono="path">{{ p.text }}</span><template v-else>{{ p.text }}</template></template>
       </p>
-      <div v-if="e.actions.length || waiting(e)" class="flex flex-wrap gap-1.5 ps-[22px] pt-0.5">
+      <div v-if="earlierActions(e).length || waiting(e)" class="flex flex-wrap gap-1.5 ps-[22px] pt-0.5">
         <UButton
-          v-for="(a, i) in e.actions"
+          v-for="(a, i) in earlierActions(e)"
           :key="i"
           :label="a.label"
           :icon="a.icon"

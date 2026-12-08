@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buttonGivesWayTo, EARLIER_MAX, evidenceParts, LineStore, lineKind, lineRowHeight, oneLine, WORD_MS, type LineMessage } from './line'
+import { buttonGivesWayTo, EARLIER_MAX, earlierActions, evidenceParts, LineStore, lineKind, lineRowHeight, oneLine, WORD_MS, type LineMessage } from './line'
 
 // The line's store (docs/design/system.md, Saying what happened, #1270): every rule on its own clock, the times passed in.
 
@@ -171,12 +171,16 @@ describe('messages with a button', () => {
     s.pressed(m)
     expect(s.left).toBeUndefined()
   })
-  it('a button that only closes (Later) is not kept for Earlier; the message stands all the same', () => {
+  it('a button that only closes (Later) is on the row, takes its message off it, and is not drawn in Earlier', () => {
     const s = new LineStore()
     const m = s.add({ title: 'Conductor 1.4 is ready', color: 'info', duration: 30_000, actions: [{ label: 'Restart to update', onClick: () => {} }, { label: 'Later', color: 'neutral', variant: 'outline' }] }, 0)
     expect(s.left?.key).toBe(m)
-    expect(s.entry(m)!.actions.map((a) => a.label)).toEqual(['Restart to update'])
+    expect(s.left!.actions.map((a) => a.label)).toEqual(['Restart to update', 'Later'])
+    expect(earlierActions(s.entry(m)!).map((a) => a.label)).toEqual(['Restart to update'])
     expect(s.deadline()).toBeNull()
+    s.pressed(m)
+    expect(s.left).toBeUndefined()
+    expect(s.earlier.map((e) => e.key)).toEqual([m])
   })
   it("a page's own button goes when its page is left, and the message goes behind Earlier", () => {
     const s = new LineStore()

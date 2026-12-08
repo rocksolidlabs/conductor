@@ -61,7 +61,7 @@ export interface LineEntry {
   description: string
   icon?: string
   color?: LineColor
-  /** Its buttons as Earlier draws them: a page's own button goes once the page is left; one that only closes is never drawn. */
+  /** Its buttons: a page's own button goes once the page is left. Earlier draws none that only closes (earlierActions). */
   actions: LineAction[]
   /** When it was said (the later time, for the same failure said again). */
   at: number
@@ -130,6 +130,11 @@ export function buttonGivesWayTo(next: LineKind): boolean {
 /** A button with nothing to do but close (Later): it takes its message off the row and is not drawn in Earlier (rule 5.7). */
 export function onlyCloses(a: LineAction): boolean {
   return !a.onClick && !a.to
+}
+
+/** A message's buttons as Earlier draws them: not one that only closes (rule 7.7). */
+export function earlierActions(e: Pick<LineEntry, 'actions'>): LineAction[] {
+  return e.actions.filter((a) => !onlyCloses(a))
 }
 
 /** A description's line breaks, on the row: " · " between its lines (rule 1.4). Earlier keeps the breaks. */
@@ -229,8 +234,7 @@ export class LineStore {
       return w.key
     }
     const key = this.next++
-    const actions = (m.actions ?? []).filter((a) => !onlyCloses(a))
-    // A message whose only button closes (Later) is kept with no button; it stands as a message with a button all the same.
+    const actions = [...(m.actions ?? [])]
     const entry: LineEntry = { key, id: m.id, kind, title, description, icon: m.icon, color: m.color, actions, at: now, dismissed: false, listed: m.earlier !== false }
     this.entries = [...this.entries, entry]
     if (kind === 'failure') {
