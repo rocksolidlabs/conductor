@@ -740,7 +740,6 @@ async function stop() {
   if (!session.value) return
   try {
     await api.stop(session.value.id)
-    msg.add({ title: 'Stop requested', color: 'neutral' })
     await load()
   } catch (e) {
     msg.add({ title: 'Stop failed', description: (e as Error).message, color: 'error' })
@@ -783,7 +782,6 @@ function rawUrl(path: string) {
 async function revoke(link: ShareLink) {
   try {
     await api.revokeLink(id.value, link.id)
-    msg.add({ title: 'Link revoked', description: 'Viewers using it were disconnected.', icon: 'i-lucide-ban', color: 'neutral' })
   } catch (e) {
     msg.add({ title: 'Revoke failed', description: (e as Error).message, color: 'error' })
   }

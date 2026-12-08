@@ -26,7 +26,8 @@ watch(
 </script>
 
 <template>
-  <UApp>
+  <!-- No toaster: what happened is said on the line at the foot of the page (MessageLine, #1270). -->
+  <UApp :toaster="null">
     <NuxtLayout>
       <NuxtPage />
     </NuxtLayout>

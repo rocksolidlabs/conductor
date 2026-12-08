@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RUN_STOP_WORDS } from '~/utils/actions'
 import { ApiError } from '~/composables/useApi'
 import type { RunInfo, SessionInfo } from '~/composables/useSessions'
 import { barClass, barsSummary, CHART_AT, DEFAULT_RUN_FILTER, filterCounts, filterRuns, memberLooks, minutesLabel, readRunFilter, RUN_FILTER_CHIPS, RUN_FILTER_KEY, runBars, runListName, runLook, runNote, runPhase, runPhaseView, runResumable, runAside, runsSentence, runWhen, shortRunId, tookWords, type RunFilter, type RunFilterSince } from '~/utils/crewWords'
@@ -103,7 +104,6 @@ async function stop(r: RunInfo) {
   stopping.value = r.id
   try {
     live.applyRun(await api.stopRun(r.id))
-    msg.add({ title: 'Run stopped', description: 'Every member was stopped; the worktrees and branches stay.', icon: 'i-lucide-square', color: 'neutral' })
   } catch (e) {
     msg.add({ title: 'Stop failed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
@@ -221,7 +221,9 @@ const cols = 'grid-cols-[minmax(0,1fr)_auto] @min-[64rem]:grid-cols-[minmax(9rem
             >{{ row.note.text }}</span
           >
           <div class="ml-auto flex items-center justify-end gap-1.5 @min-[64rem]:col-start-6 @min-[64rem]:row-start-1 @min-[64rem]:ml-0">
-            <UButton v-if="row.live" label="Stop" icon="i-lucide-square" size="xs" color="error" variant="soft" class="max-sm:min-h-11" :loading="stopping === row.run.id" :aria-label="`Stop the run ${row.run.id}`" data-run-stop @click="stop(row.run)" />
+            <UTooltip v-if="row.live" :text="RUN_STOP_WORDS">
+              <UButton label="Stop" icon="i-lucide-square" size="xs" color="error" variant="soft" class="max-sm:min-h-11" :loading="stopping === row.run.id" :aria-label="`Stop the run ${row.run.id}`" data-run-stop @click="stop(row.run)" />
+            </UTooltip>
             <UButton
               v-else-if="row.resumable"
               label="Resume as new run"

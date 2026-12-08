@@ -511,7 +511,7 @@ palette.registerPage(() => {
         run: async () => {
           const opened = await candidatePreview.open(t.id, n)
           if (opened) await router.push(previewPath({ run: r.id, task: t.id, attempt: n, seq: opened.seq }))
-          else msg.add({ title: 'Not previewed', description: candidatePreview.refused.value[`${t.id}:${n}`], color: 'neutral' })
+          else msg.add({ title: 'Not previewed', description: candidatePreview.refused.value[`${t.id}:${n}`], color: 'warning' })
         },
       })
     if (a.retry) actions.push({ id: 'retry', kind: 'page', target: t.id, label: 'Retry', icon: 'i-lucide-rotate-ccw', run: () => void taskCommands.send(t, 'retry') })

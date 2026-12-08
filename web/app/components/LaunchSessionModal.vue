@@ -324,7 +324,6 @@ const arrived = computed(() => {
 })
 watch(arrived, (s) => {
   if (!s) return
-  msg.add({ title: 'Your machine connected', description: s.name, color: 'success', icon: 'i-lucide-laptop' })
   open.value = false
   emit('launched', s)
 })
@@ -527,7 +526,6 @@ async function submitClone(source: NonNullable<LaunchPrefill['clone']>, body: Pa
   error.value = ''
   try {
     const session = await api.clone(source.id, body)
-    msg.add({ title: `Cloned ${source.name}`, description: `${session.name} is a new session like ${source.name}`, color: 'success', icon: 'i-lucide-copy' })
     if (current()) open.value = false
     emit('launched', session)
   } catch (e) {

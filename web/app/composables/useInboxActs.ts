@@ -349,6 +349,7 @@ export function useInboxActs() {
   const quick = useQuickReply()
   const ops = useDispatchOps(new DispatchOrder())
   const commands = useTaskCommands(() => '')
+  const msg = useLine()
   const feedback = ref<ActsFeedback>({})
 
   const acts = new InboxActs(
@@ -362,16 +363,19 @@ export function useInboxActs() {
         if (!ok) throw failed
       },
       recheck: (run, task, o) => sendRecheck((body) => api.recheckTask(run, task, body), { ...commandBody(o.expectedRevision, o.commandId), attempt: o.attempt, commit: o.commit }),
-      plan: (a, id, o) =>
-        ops.run((body) => (a.name === 'approve' ? dispatch.approvePlan(id, { ...body, ticketRev: a.ticketRev }) : dispatch.withdrawPlan(id, body)), {
+      plan: async (a, id, o) => {
+        const reply = await ops.run((body) => (a.name === 'approve' ? dispatch.approvePlan(id, { ...body, ticketRev: a.ticketRev }) : dispatch.withdrawPlan(id, body)), {
           thing: `plan:${id}`,
           what: o.what,
           expectedRev: o.expectedRev,
           opId: o.opId,
           raise: true,
-          done: a.name === 'approve' ? 'Approved: launching is a separate step on the ticket page' : 'Withdrawn',
-        }),
-      comment: (ticket, body, opId) => ops.run((b) => dispatch.addComment(ticket, { ...b, body }), { thing: `ticket:${ticket}`, what: ticket, opId, raise: true, done: `Commented on ${ticket}` }),
+        })
+        // The one thing the item's leaving does not say: launching is a step of its own (the line's rule 12.2, kept in Earlier).
+        if (reply && a.name === 'approve') msg.add({ title: 'Approved: launching is a separate step on the ticket page', description: reply.receipt.repeat ? 'It was done already.' : undefined, icon: 'i-lucide-check', color: 'success' })
+        return reply
+      },
+      comment: (ticket, body, opId) => ops.run((b) => dispatch.addComment(ticket, { ...b, body }), { thing: `ticket:${ticket}`, what: ticket, opId, raise: true }),
       movedOn: async (it, a, at) => {
         if (it.kind === 'plan') return movedOnWords('plan', await api.inboxItem(it.ref).catch(() => null))
         return taskMovedOn(it, a, { run: (id) => live.refreshRun(id), item: (ref) => api.inboxItem(ref) }, at)

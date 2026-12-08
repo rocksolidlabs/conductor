@@ -23,7 +23,6 @@ export function useRecordResume(o: { go: (to: string) => void }) {
       const r = await history.resumeRecord(id)
       if (batch) return 'started'
       const to = resumeDestination(r)
-      msg.add({ title: `${label} resumed`, description: r.notice, icon: 'i-lucide-history', color: 'success' })
       if (to) o.go(to.to)
       return 'started'
     } catch (e) {

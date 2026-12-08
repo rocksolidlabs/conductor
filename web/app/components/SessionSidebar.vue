@@ -171,7 +171,6 @@ async function stopSession(row: SessionRow) {
   mark(row.id, true)
   try {
     await api.stop(row.session.id)
-    msg.add({ title: `Stopping ${row.session.name}`, icon: 'i-lucide-square', color: 'neutral' })
   } catch (e) {
     msg.add({ title: `Stop ${row.session.name} failed`, description: (e as Error).message, color: 'error' })
   } finally {
@@ -182,7 +181,6 @@ async function stopRun(block: RunBlock) {
   mark(`run:${block.runId}`, true)
   try {
     attention.applyRun(await api.stopRun(block.runId))
-    msg.add({ title: `Stopping ${block.title}`, description: "Every member's session is stopped.", icon: 'i-lucide-square', color: 'neutral' })
   } catch (e) {
     msg.add({ title: `Stop ${block.title} failed`, description: (e as Error).message, color: 'error' })
   } finally {

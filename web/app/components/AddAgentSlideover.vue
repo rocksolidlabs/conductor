@@ -197,7 +197,6 @@ async function save() {
   try {
     const saved = await persist()
     if (!saved) return
-    msg.add({ title: 'Saved to catalog', description: saved.name, icon: 'i-lucide-check', color: 'success' })
     open.value = false
   } finally {
     saving.value = false

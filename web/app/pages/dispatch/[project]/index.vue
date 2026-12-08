@@ -5,7 +5,7 @@ import type { PageGroup } from '~/composables/usePalette'
 import { ApiError } from '~/composables/useApi'
 import { listWatch } from '~/composables/useDispatchLive'
 import { DISPATCH_SHORTCUTS } from '~/composables/useShortcuts'
-import { PICK_KEYS, PICK_WORDS, TRACKERS, listKeepSelected, listToggle, moveEdit, newestRows, patchRows, pickEdit, ticketSummaryOf, targetWords, ticketPath, validProjectKey, withMoves, type CardMove, type PickField } from '~/utils/dispatch'
+import { PICK_KEYS, PICK_WORDS, TRACKERS, listKeepSelected, listToggle, moveEdit, newestRows, patchRows, pickEdit, ticketSummaryOf, ticketPath, validProjectKey, withMoves, type CardMove, type PickField } from '~/utils/dispatch'
 import { apiQuery, filterFromURL, filterNarrows, filterToURL, type DispatchFilter } from '~/utils/dispatchQuery'
 import { descriptionLine } from '~/utils/markdown'
 import { serially } from '~/utils/dispatchOrder'
@@ -285,7 +285,6 @@ function more() {
  */
 /** A ticket imported from GitHub: its page, which says what it was imported from. */
 function imported(t: { key: string; title: string }) {
-  msg.add({ title: `${t.key} imported`, description: t.title, icon: 'i-lucide-github', color: 'success' })
   void readList().catch(() => {})
   void router.push(ticketPath(t.key))
 }
@@ -410,9 +409,9 @@ let stranded = false
  * store, so that a read that fails is asked again. The page left, the edits queued are made while it shows what the ones before did; once
  * it was left before it showed that, none is sent.
  */
-const editQueue = serially(async (keys: readonly string[], make: (t: TicketSummary) => TicketEdit | null, done?: (keys: string[]) => string) => {
+const editQueue = serially(async (keys: readonly string[], make: (t: TicketSummary) => TicketEdit | null) => {
   const targets = keys.map(current).filter((t): t is TicketSummary => !!t)
-  const out = await ops.editTickets(targets, make, { apply: showTicket, refused: () => live.ask(reload), left: () => gone, stranded: () => stranded, done })
+  const out = await ops.editTickets(targets, make, { apply: showTicket, refused: () => live.ask(reload), left: () => gone, stranded: () => stranded })
   if (out.stranded) stranded = true
   return out
 })
@@ -464,11 +463,11 @@ function openPicker(field: PickField, keys: readonly string[]) {
   pickerKeys.value = [...keys]
   pickerOpen.value = true
 }
-/** A pick: one operation per ticket, those already holding it left alone; several tickets say what was set in one toast. */
+/** A pick: one operation per ticket, those already holding it left alone; the rows show what was set. */
 function picked(value: string | number, adds: boolean) {
   const field = pickerField.value
   const keys = [...pickerKeys.value]
-  void editQueue(keys, (t) => pickEdit(field, t, value, adds), keys.length > 1 ? (done) => `${PICK_WORDS[field].title} set on ${targetWords(done)}` : undefined)
+  void editQueue(keys, (t) => pickEdit(field, t, value, adds))
 }
 
 // ---------------------------------------------------------------------------

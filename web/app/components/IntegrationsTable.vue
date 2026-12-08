@@ -55,15 +55,12 @@ function toggle(id: string) {
   chosen.value = openId.value === id ? null : id
 }
 
-const pathsUi = { description: 'whitespace-pre-line break-all' }
-const messageUi = { description: 'whitespace-pre-line [overflow-wrap:anywhere]' }
-
 async function install(it: Integration) {
   installing.value = it.id
   try {
     const changed = await api.installIntegration(it.id)
     if (changed.length) {
-      msg.add({ title: `Installed ${it.name} hooks`, description: changed.map(shortCwd).join('\n'), icon: 'i-lucide-download', color: 'success', ui: pathsUi })
+      msg.add({ title: `Installed ${it.name} hooks`, description: changed.map(shortCwd).join('\n'), icon: 'i-lucide-download', color: 'success' })
     } else {
       msg.add({ title: 'Nothing to change', description: `${it.name} already has Conductor's hooks on ${props.host}.`, icon: 'i-lucide-check', color: 'neutral' })
     }
@@ -75,7 +72,6 @@ async function install(it: Integration) {
       description: (e as Error).message,
       icon: 'i-lucide-triangle-alert',
       color: byHand ? 'warning' : 'error',
-      ui: messageUi,
     })
   } finally {
     installing.value = ''

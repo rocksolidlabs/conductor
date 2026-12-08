@@ -424,8 +424,6 @@ interface Act {
   noRev?: boolean
   /** The operation in the toasts' words: the key, a file's name. */
   what?: string
-  /** A toast's title once it is done. */
-  done?: string
   refused?: (receipt: DispatchReceipt) => void
 }
 
@@ -465,7 +463,6 @@ const operate = serially(async (key: string, make: () => Act | null | false): Pr
       refused = true
       act.refused?.(rc)
     },
-    done: act.done,
   })
   // A refusal (a stale revision: another person's edit came first) shows the page as the store holds it now, read before the next edit
   // is made, so that one expects the revision the store has and is made on what it holds; a read of the ticket that fails, or that the
@@ -710,20 +707,20 @@ async function accept(note: string, seen: AcceptSeen): Promise<string> {
     if (locked.value) return false
     changed = acceptChangedWords(seen, { owner: ticket.value?.owner ?? '', acceptance: ticket.value?.acceptance ?? '' })
     if (changed) return false
-    return { send: (body: OpBody) => api.accept(key, { ...body, ...(n ? { note: n } : {}) }), done: `${key} accepted` }
+    return { send: (body: OpBody) => api.accept(key, { ...body, ...(n ? { note: n } : {}) }) }
   })
   return words && (changed || words)
 }
 /** The acceptance on record taken back; no status moves with it. */
 async function unaccept(): Promise<boolean> {
-  return !(await attempt((key) => (locked.value || !ticket.value?.acceptedAt ? false : { send: (body: OpBody) => api.unaccept(key, body), done: `${key}: acceptance taken back` })))
+  return !(await attempt((key) => (locked.value || !ticket.value?.acceptedAt ? false : { send: (body: OpBody) => api.unaccept(key, body)})))
 }
 /** The ticket moved to Done: the store applies the close policy, its refusal said in the policy's words. */
 function closeTicket(): Promise<string> {
   return attempt((key) => {
     if (locked.value) return false
     if (ticket.value?.status === 'done') return null
-    return { send: (body: OpBody) => api.editTicket(key, { ...body, set: { status: 'done' } }), done: `${key} done` }
+    return { send: (body: OpBody) => api.editTicket(key, { ...body, set: { status: 'done' } })}
   })
 }
 /** A link made outward: a delivery or an external URL, or a run. */
@@ -864,12 +861,12 @@ watch(
 function deleteTicket() {
   deleteOpen.value = false
   const key = props.ticketKey
-  void operate(key, () => (locked.value ? false : { send: (body: OpBody) => api.deleteTicket(key, body), done: `${key} deleted` }))
+  void operate(key, () => (locked.value ? false : { send: (body: OpBody) => api.deleteTicket(key, body)}))
 }
 /** The ticket restored whole, every reference to it with it. */
 function undeleteTicket() {
   const key = props.ticketKey
-  void operate(key, () => ({ deleted: true, send: (body: OpBody) => api.undeleteTicket(key, body), done: `${key} restored` }))
+  void operate(key, () => ({ deleted: true, send: (body: OpBody) => api.undeleteTicket(key, body)}))
 }
 
 const comments = useTemplateRef<{ insert: (text: string) => void }>('comments')

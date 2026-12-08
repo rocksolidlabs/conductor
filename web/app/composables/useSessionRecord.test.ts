@@ -240,7 +240,8 @@ describe('the session record page', () => {
     last('POST', `/api/history/sessions/${ID}/resume`).ok({ receipt: { commandId: 'x', state: 'started', session: NEW, at: '' } })
     await resumed
     expect(push).toHaveBeenCalledWith(`/history/sessions/${NEW}`)
-    expect(toasts).toEqual([expect.objectContaining({ title: 'fix-tests resumed', description: 'It is no longer listed: its record opens.' })])
+    // The page it opens says it: nothing is said on the line (#1270).
+    expect(toasts).toEqual([])
     expect(page.step.value).toBe(null)
   })
 
@@ -252,7 +253,8 @@ describe('the session record page', () => {
     last('POST', `/api/history/sessions/${ID}/resume`).ok({ session: { id: NEW }, resumed: true, receipt: { commandId: 'x', state: 'started', session: NEW, at: '' } })
     await resumed
     expect(push).toHaveBeenCalledWith(`/sessions/${NEW}`)
-    expect(toasts).toEqual([expect.objectContaining({ title: 'fix-tests resumed' })])
+    // The page it opens says it: nothing is said on the line (#1270).
+    expect(toasts).toEqual([])
   })
 
   it("applies only the newest read's answers when two reads of the same record land out of order", async () => {

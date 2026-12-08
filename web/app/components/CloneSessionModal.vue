@@ -44,7 +44,6 @@ async function save() {
   saving.value = true
   try {
     const made = await api.clone(t.id, { name: state.value.name })
-    msg.add({ title: `Cloned ${t.name}`, description: `${made.name} is a new session like ${t.name}`, color: 'success', icon: 'i-lucide-copy' })
     if (current()) clone.open.value = false
     await navigateTo(`/sessions/${made.id}`)
   } catch (e) {

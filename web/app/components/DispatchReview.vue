@@ -415,7 +415,6 @@ async function send(continueRun: boolean): Promise<ContinuationNeeded | string |
   try {
     const reply = await review.submit(props.ticketKey, what, { opId: s.opId, continueRun })
     drafts.sent(s)
-    msg.add({ title: reply.receipt.repeat ? 'The review was sent already' : 'Review sent', icon: 'i-lucide-check', color: 'success' })
     void readReviews()
     return null
   } catch (e) {

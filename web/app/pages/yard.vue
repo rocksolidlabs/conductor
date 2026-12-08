@@ -163,7 +163,6 @@ function option(s: SessionInfo, index: number, question?: string) {
 async function stop(s: SessionInfo) {
   try {
     await api.stop(s.id)
-    msg.add({ title: 'Stop requested', description: s.name, color: 'neutral' })
   } catch (e) {
     fail('Stop failed')(e)
   }

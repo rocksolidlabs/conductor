@@ -171,7 +171,6 @@ async function add() {
     const run = await api.addRunMember(props.runId, m)
     emit('changed', run)
     addOpen.value = false
-    msg.add({ title: `${m.name} joined the run`, icon: 'i-lucide-user-plus', color: 'success' })
   } catch (e) {
     addError.value = (e as Error).message
   } finally {
@@ -188,7 +187,6 @@ async function resumeRun() {
   try {
     const next = await api.resumeRun(props.runId)
     live.applyRun(next)
-    msg.add({ title: next.managed ? 'Run continued' : 'Run resumed', description: next.managed ? `${next.id}: the results kept, the rest taken up.` : `${next.id}: the conversations continue in their worktrees.`, icon: 'i-lucide-play', color: 'success' })
     await router.push(`/runs/${encodeURIComponent(next.id)}`)
   } catch (e) {
     // Resumed already (#126): the continuation the server names is the run to open.
@@ -245,7 +243,6 @@ async function togglePause() {
   pausing.value = true
   try {
     await sendCommand((body) => api.pauseRun(props.runId, paused, body), commandBody())
-    msg.add({ title: paused ? 'Scheduling paused' : 'Scheduling resumed', description: paused ? 'Attempts in flight go on; no task starts until it is resumed.' : undefined, icon: paused ? 'i-lucide-pause' : 'i-lucide-play', color: 'neutral' })
   } catch (e) {
     msg.add({ title: paused ? 'Not paused' : 'Not resumed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
@@ -265,7 +262,6 @@ async function stopAll() {
     const run = await api.stopRun(props.runId)
     emit('changed', run)
     stopOpen.value = false
-    msg.add({ title: 'Run stopped', description: 'Every member was stopped; the worktrees and branches stay.', icon: 'i-lucide-square', color: 'neutral' })
   } catch (e) {
     msg.add({ title: 'Stop failed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {

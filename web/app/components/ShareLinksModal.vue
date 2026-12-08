@@ -267,13 +267,13 @@ async function createAnother() {
 }
 
 async function copy(url: string) {
-  copied.value = await copyText(url, 'Link copied', 'Paste it to whoever should join.')
+  // Said by the dialog's own line ("The link is copied."); a failed copy is still said on the line.
+  copied.value = await copyText(url, 'Link copied', 'Paste it to whoever should join.', { quiet: true })
 }
 
 async function revoke(link: ShareLink) {
   try {
     await routes().revoke(link.id)
-    msg.add({ title: 'Link revoked', description: 'Viewers using it were disconnected.', icon: 'i-lucide-ban', color: 'neutral' })
     if (created.value && created.value.linkId === link.id) {
       created.value = null
       copied.value = false

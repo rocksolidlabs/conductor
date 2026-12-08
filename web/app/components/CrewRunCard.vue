@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RUN_STOP_WORDS } from '~/utils/actions'
 import type { RunInfo, SessionInfo } from '~/composables/useSessions'
 import { memberAsk, memberLooks, runAside, runLook, runSubtitle, shortRunId, startedClock, tookWords } from '~/utils/crewWords'
 import { memberSession } from '~/utils/crews'
@@ -55,7 +56,6 @@ async function stop() {
   stopping.value = true
   try {
     live.applyRun(await api.stopRun(props.run.id))
-    msg.add({ title: 'Run stopped', description: 'Every member was stopped; the worktrees and branches stay.', icon: 'i-lucide-square', color: 'neutral' })
   } catch (e) {
     msg.add({ title: 'Stop failed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
@@ -113,7 +113,9 @@ async function stop() {
     <div class="flex flex-wrap items-center gap-2 text-[11.5px] text-muted">
       <span class="truncate tabular-nums" data-run-meta>{{ meta }}</span>
       <div class="ml-auto flex flex-none items-center gap-1.5">
-        <UButton label="Stop" icon="i-lucide-square" size="xs" color="error" variant="soft" class="max-sm:min-h-11" :loading="stopping" :aria-label="`Stop the run ${run.id}`" data-run-stop @click="stop" />
+        <UTooltip :text="RUN_STOP_WORDS">
+          <UButton label="Stop" icon="i-lucide-square" size="xs" color="error" variant="soft" class="max-sm:min-h-11" :loading="stopping" :aria-label="`Stop the run ${run.id}`" data-run-stop @click="stop" />
+        </UTooltip>
         <UButton :to="`/runs/${encodeURIComponent(run.id)}`" label="Open run" trailing-icon="i-lucide-arrow-right" size="xs" color="neutral" variant="outline" class="max-sm:min-h-11" data-run-open />
       </div>
     </div>

@@ -28,7 +28,6 @@ async function go() {
   try {
     const r = props.session ? await api.resumeSession(props.session.id) : await api.resumeRunMember(props.runId!, props.member!)
     if (r.notice) msg.add({ title: `${r.session.name} started anew`, description: r.notice, icon: 'i-lucide-rotate-ccw', color: 'neutral' })
-    else msg.add({ title: `${r.session.name} resumed`, icon: 'i-lucide-history', color: 'success' })
     emit('resumed', r)
     if (!props.stay) await navigateTo(sessionPlace(r.session, r.session.id))
   } catch (e) {

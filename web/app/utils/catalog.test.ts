@@ -16,8 +16,8 @@ describe('removalOf', () => {
 
 describe('removalText', () => {
   it('says what each removal does', () => {
-    expect(removalText('hide', 'Aider', 'aider')).toMatchObject({ button: 'Hide', toast: { title: 'Hidden' } })
-    expect(removalText('revert', 'Claude Code', 'claude').toast.description).toBe('claude is back to its original definition.')
-    expect(removalText('delete', 'Mine', 'mine')).toMatchObject({ button: 'Delete', title: 'Delete Mine?', toast: { title: 'Removed', description: 'Mine' } })
+    expect(removalText('hide', 'Aider', 'aider')).toMatchObject({ button: 'Hide', title: 'Hide Aider?' })
+    expect(removalText('revert', 'Claude Code', 'claude')).toMatchObject({ button: 'Revert', title: 'Revert Claude Code?' })
+    expect(removalText('delete', 'Mine', 'mine')).toMatchObject({ button: 'Delete', title: 'Delete Mine?' })
   })
 })

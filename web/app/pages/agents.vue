@@ -185,7 +185,6 @@ async function confirmHide() {
   try {
     await requests.live(api.deleteAgent(a.id))
     hideOpen.value = false
-    msg.add({ title: text.toast.title, description: text.toast.description, icon: text.icon, color: 'neutral' })
     await refresh()
   } catch (e) {
     hideError.value = (e as Error).message
@@ -201,8 +200,7 @@ async function restore(id: string) {
   restoring.value = id
   try {
     const a = await requests.live(api.unhideAgent(id))
-    if (a) msg.add({ title: 'Restored', description: a.name, icon: 'i-lucide-eye', color: 'success' })
-    else msg.add({ title: 'Nothing to restore', description: `No agent has the ID ${id} any more; it is off the hidden list.`, icon: 'i-lucide-eye', color: 'neutral' })
+    if (!a) msg.add({ title: 'Nothing to restore', description: `No agent has the ID ${id} any more; it is off the hidden list.`, icon: 'i-lucide-eye', color: 'neutral' })
   } catch (e) {
     msg.add({ title: 'Restore failed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {

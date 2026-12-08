@@ -3,7 +3,7 @@ import type { AgentInfo } from '~/composables/useSessions'
 import { QUICK_START_URL } from '~/utils/about'
 import { lookAgain, onWindowsOnly, pageRequests, programsToLookFor, settleChecks, welcomeOffer } from '~/utils/agents'
 import { launchStorage, readLast, recordWithin, withRecord } from '~/utils/lastLaunch'
-import { EXAMPLES_FAILED, examplesToast, welcomeTips, welcomeWords } from '~/utils/welcome'
+import { EXAMPLES_FAILED, welcomeTips, welcomeWords } from '~/utils/welcome'
 
 // The first-run welcome (#359; the UX review's P17; UX3): one sentence, one button that launches the first agent this machine has, the
 // other agents on one line, and the other ways to start folded. It shows where the server has no session at all: the home, and the
@@ -105,7 +105,6 @@ async function loadExamples() {
   loadingExamples.value = true
   try {
     const r = await api.loadExampleCrews()
-    msg.add({ ...examplesToast(r.added.length), icon: 'i-lucide-package-open' })
     await router.push('/crews')
   } catch (e) {
     msg.add({ title: EXAMPLES_FAILED, description: (e as Error).message, color: 'error' })

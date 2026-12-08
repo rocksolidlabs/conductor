@@ -193,7 +193,6 @@ export function usePaletteRows(ctx: PaletteContext) {
   async function stopSession(s: SessionInfo) {
     try {
       await api.stop(s.id)
-      msg.add({ title: `Stopping ${s.name}`, icon: 'i-lucide-square', color: 'neutral' })
     } catch (e) {
       fail(`Stop ${s.name}`)(e)
     }
@@ -201,7 +200,6 @@ export function usePaletteRows(ctx: PaletteContext) {
   async function stopRun(r: RunInfo) {
     try {
       attention.applyRun(await api.stopRun(r.id))
-      msg.add({ title: `Stopping ${r.label || r.name}`, description: "Every member's session is stopped.", icon: 'i-lucide-square', color: 'neutral' })
     } catch (e) {
       fail(`Stop ${r.label || r.name}`)(e)
     }
@@ -210,7 +208,6 @@ export function usePaletteRows(ctx: PaletteContext) {
     try {
       const r = s.crew ? await api.resumeRunMember(s.crew.runId, s.crew.member) : await api.resumeSession(s.id)
       if (r.notice) msg.add({ title: `${r.session.name} started anew`, description: r.notice, icon: 'i-lucide-rotate-ccw', color: 'neutral' })
-      else msg.add({ title: `${r.session.name} resumed`, icon: 'i-lucide-history', color: 'success' })
       go(placeOf(r.session.id, {}, r.session))
     } catch (e) {
       msg.add({ title: 'It did not start', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
@@ -220,7 +217,6 @@ export function usePaletteRows(ctx: PaletteContext) {
     try {
       const n = await api.resumeRun(r.id)
       attention.applyRun(n)
-      msg.add({ title: `${n.label || n.name} resumed as a new run`, icon: 'i-lucide-history', color: 'success' })
       go(`/runs/${encodeURIComponent(n.id)}`)
     } catch (e) {
       fail(`Resume ${r.label || r.name}`)(e)
@@ -267,7 +263,7 @@ export function usePaletteRows(ctx: PaletteContext) {
     // A line already on its way to this session: this one is not sent, said so, and the one on its way keeps its generation,
     // so its own word still settles its draft (second whole-batch round).
     if (quick.sending.value.has(s.id)) {
-      msg.add({ title: `${s.name}: a line is already on its way`, description: 'Its word comes first; type this one again after it.', icon: 'i-lucide-hourglass', color: 'neutral' })
+      msg.add({ title: `${s.name}: a line is already on its way`, description: 'Its word comes first; type this one again after it.', icon: 'i-lucide-hourglass', color: 'warning' })
       return
     }
     // This send's generation: its outcome settles the draft unless a newer send began since (whole-batch round).
@@ -292,7 +288,6 @@ export function usePaletteRows(ctx: PaletteContext) {
   async function signal(s: SessionInfo, state: 'needs_input' | 'working' | 'clear') {
     try {
       await api.setAttention(s.id, state, undefined)
-      msg.add({ title: state === 'clear' ? `${s.name}: mark cleared` : `${s.name} marked as ${state === 'needs_input' ? 'needs you' : 'working'}`, icon: 'i-lucide-check', color: 'neutral' })
     } catch (e) {
       fail('Signal')(e)
     }
@@ -317,7 +312,6 @@ export function usePaletteRows(ctx: PaletteContext) {
   async function startMember(r: RunInfo, name: string) {
     try {
       attention.applyRun(await api.startRunMember(r.id, name))
-      msg.add({ title: `${name} started`, icon: 'i-lucide-play', color: 'success' })
     } catch (e) {
       fail(`Start ${name}`)(e)
     }
@@ -441,7 +435,6 @@ export function usePaletteRows(ctx: PaletteContext) {
           const o = g.choices[i]
           if (!o) return
           for (const s of g.sessions) quick.choose(s, o, { question: s.attention?.id }).catch((e) => msg.add({ title: `${s.name}: not answered`, description: (e as Error).message, color: 'error' }))
-          msg.add({ title: `Answered ${g.sessions.length}: ${o.label}`, description: names, icon: 'i-lucide-reply-all', color: 'success' })
         },
         run: () => go(placeOf(g.sessions[0]!.id, {}, g.sessions[0])),
       }
@@ -531,7 +524,7 @@ export function usePaletteRows(ctx: PaletteContext) {
     const name = identity.name.value.trim()
     if (!name) return
     // Queued behind the palette's other edits, and made on the ticket as they left it (usePalette's editTicket).
-    void palette.editTicket(t, (x) => ticketOps.editTickets([x], (y) => pickEdit('assignees', y, `person:${name}`, true), { apply: (y) => palette.patchTicket(ticketSummaryOf(y)), done: () => `${t.key} assigned to ${name}` }))
+    void palette.editTicket(t, (x) => ticketOps.editTickets([x], (y) => pickEdit('assignees', y, `person:${name}`, true), { apply: (y) => palette.patchTicket(ticketSummaryOf(y)) }))
   }
 
   function ticketItem(t: TicketSummary): PaletteItem {
@@ -736,10 +729,7 @@ export function usePaletteRows(ctx: PaletteContext) {
             run: () =>
               void api
                 .duplicateCrew(c.id)
-                .then((d) => {
-                  msg.add({ title: `${d.name} made`, icon: 'i-lucide-copy', color: 'success' })
-                  void palette.loadLists(true)
-                })
+                .then(() => void palette.loadLists(true))
                 .catch(fail(`Duplicate ${c.name}`)),
           },
         ],
@@ -748,7 +738,7 @@ export function usePaletteRows(ctx: PaletteContext) {
     })
     const more: PaletteItem[] = [
       { key: 'crews:new', label: 'New crew', icon: 'i-lucide-plus', run: () => go('/crews/new') },
-      { key: 'crews:examples', label: 'Load the example crews', detail: EXAMPLES_LINE, icon: 'i-lucide-package-open', run: () => void api.loadExampleCrews().then((r) => { msg.add({ title: `${r.added.length} added${r.skipped.length ? `, ${r.skipped.length} already there` : ''}`, icon: 'i-lucide-package-open', color: 'success' }); void palette.loadLists(true) }).catch(fail('Load the examples')) },
+      { key: 'crews:examples', label: 'Load the example crews', detail: EXAMPLES_LINE, icon: 'i-lucide-package-open', run: () => void api.loadExampleCrews().then(() => void palette.loadLists(true)).catch(fail('Load the examples')) },
     ]
     void now
     return [

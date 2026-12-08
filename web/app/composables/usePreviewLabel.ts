@@ -192,7 +192,7 @@ export function usePreviewOpen() {
     try {
       url = await read(t, true)
     } catch (e) {
-      msg.add({ title: 'The preview did not open', description: `Its address could not be read: ${(e as Error).message}`, color: 'neutral', icon: 'i-lucide-circle-alert' })
+      msg.add({ title: 'The preview did not open', description: `Its address could not be read: ${(e as Error).message}`, color: 'warning', icon: 'i-lucide-circle-alert' })
       return
     }
     // window.open with noopener answers null whether or not it opened: a tab held back is not told apart, so the words say both.

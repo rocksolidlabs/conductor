@@ -126,10 +126,6 @@ export function useSessionRecord(id: Ref<string>) {
       if (!holds(t)) return
       step.value = null
       const to = resumeDestination(res)
-      const title = `${r.name || 'The session'} resumed`
-      if (to && !to.listed) msg.add({ title, description: [res.notice, 'It is no longer listed: its record opens.'].filter(Boolean).join(' '), icon: 'i-lucide-history', color: 'neutral' })
-      else if (res.notice) msg.add({ title, description: res.notice, icon: 'i-lucide-history', color: 'neutral' })
-      else msg.add({ title, icon: 'i-lucide-history', color: 'success' })
       if (to) {
         left = true
         await router.push(to.to)
@@ -177,7 +173,6 @@ export function useSessionRecord(id: Ref<string>) {
       forgotten.value = true
       reply.value = null
       availability.value = null
-      msg.add({ title: 'Record forgotten', description: `${r.name || r.id}'s record is deleted from this server.`, icon: 'i-lucide-trash-2', color: 'neutral' })
     } catch (e) {
       if (!holds(t)) return
       msg.add({ title: 'Not forgotten', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })

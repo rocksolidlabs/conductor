@@ -274,13 +274,6 @@ async function loadExamples() {
   let first: string | undefined
   try {
     const r = await api.loadExampleCrews()
-    msg.add({
-      title: r.added.length ? `${r.added.length} example ${r.added.length === 1 ? 'crew' : 'crews'} added` : 'The examples are here already',
-      description: 'Edit or delete them like any crew.',
-      icon: 'i-lucide-package-open',
-      // Nothing added: every example's id has a file already, on this empty page one the server cannot use (or another admin's seed).
-      color: r.added.length ? 'success' : 'neutral',
-    })
     first = r.added[0] ?? r.skipped[0]
   } catch (e) {
     fail('Loading the examples failed', e)
@@ -398,11 +391,11 @@ async function saveAnyway() {
   staleChoice.value = undefined
   // The draft's own rules hold as for any save (the Save button's).
   if (invalid.value) return
-  if (await save(true)) msg.add({ title: 'Crew saved', description: 'It replaced the change made elsewhere.', icon: 'i-lucide-check', color: 'success' })
+  await save(true)
 }
 
 async function onSave() {
-  if (await save()) msg.add({ title: 'Crew saved', icon: 'i-lucide-check', color: 'success' })
+  await save()
 }
 
 function discard() {
@@ -423,7 +416,6 @@ async function duplicate() {
     full.value = { ...full.value, [copy.id]: copy }
     crews.value = [...crews.value, summaryOf(copy)].sort((a, b) => a.name.localeCompare(b.name))
     total.value += 1
-    msg.add({ title: 'Crew duplicated', description: isDirty(c.id) ? `${copy.name}, from what ${c.name} has saved` : copy.name, icon: 'i-lucide-copy', color: 'success' })
     router.push(`/crews/${encodeURIComponent(copy.id)}`)
   } catch (e) {
     fail('Duplicate failed', e)
@@ -453,7 +445,6 @@ async function confirmDelete() {
     drafts.value = next
     unreadable.value = ''
     deleteOpen.value = false
-    msg.add({ title: 'Crew deleted', description: name, icon: 'i-lucide-trash-2', color: 'neutral' })
     router.replace('/crews')
     // A page the delete emptied steps back, and its watcher reads it: the table never shows "No crews yet" while there are crews.
     page.value = pageAfterDelete(page.value, crews.value.length)

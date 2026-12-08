@@ -18,8 +18,6 @@ export interface DispatchOpOptions<R> {
   apply?: (reply: R) => void
   /** The revision of the entity the reply carries, for the gate. */
   rev?: (reply: R) => number | undefined
-  /** A toast's title once it is done; none when the page shows what changed. */
-  done?: string
   /** Called after a refusal with its receipt, for the page to read what the store holds now (a stale revision: someone else's edit came first). */
   refused?: (receipt: DispatchReceipt) => void
   /** Throw a failure to the caller (a dialog that shows it in place) instead of a toast. */
@@ -40,8 +38,6 @@ export interface EditsOutcome {
 export interface EditsOptions {
   /** Shows a ticket an edit answered with, once the gate takes it (a list's row patched, a cache's). */
   apply?: (t: DispatchTicket) => void
-  /** The toast's title once every edit is done, from the keys; none when the page shows what changed. */
-  done?: (keys: string[]) => string
   /** Called once after the edits when any was refused, for the page to read what the store holds now; the tickets refused are read first. */
   refused?: () => void
   /** Whether the page that made the edits is gone: a ticket's read that fails is not asked again for it. */
@@ -68,7 +64,7 @@ export function dispatchFailureWords(e: unknown): string {
  * the page shows as its `expectedRev` and the display name as its `byName`; a reply lost to the network asked for once more with the same
  * id (sendCommand of utils/tasks.ts, as a task's commands are sent); a refusal read from its receipt; the reply's entity through the
  * page's ordering gate, numbered as the operation is sent, so its `rev` becomes the `expectedRev` of the next operation and a read the
- * page sent later wins over it; the outcome in a toast in the task commands' words. `busy` names the thing an operation is under way on.
+ * page sent later wins over it; a failure said on the line in the task commands' words (what was done, the page shows). `busy` names the thing an operation is under way on.
  */
 export function useDispatchOps(gate: DispatchOrder) {
   const msg = useLine()
@@ -86,7 +82,6 @@ export function useDispatchOps(gate: DispatchOrder) {
     try {
       const reply = await sendCommand<OpBody, R>(send, body)
       if (o.apply && gate.take(o.thing, n, o.rev?.(reply))) o.apply(reply)
-      if (o.done) msg.add({ title: o.done, description: reply.receipt.repeat ? 'It was done already.' : undefined, icon: 'i-lucide-check', color: 'success' })
       return reply
     } catch (e) {
       if (e instanceof CommandRefused) o.refused?.(e.receipt as DispatchReceipt)
@@ -110,7 +105,7 @@ export function useDispatchOps(gate: DispatchOrder) {
    * may follow a commit), are followed by a read of the ticket through the same gate, asked again while it fails, before the next edit is
    * made, so the edits queued behind are made on what the store holds; a page left before it shows that makes none of them. A
    * refusal's read of the page (`refused`) is asked once for the batch. One toast says what was not changed and why, in the refusal's
-   * words (the close policy's own), and `done`'s title says what was, when given.
+   * words (the close policy's own); what was done, the page shows.
    */
   async function editTickets(targets: readonly TicketSummary[], make: (t: TicketSummary) => TicketEdit | null, o: EditsOptions = {}): Promise<EditsOutcome> {
     /** Reads the ticket through the gate: true once taken; a ticket gone (a 404) has nothing more to show, and is taken for read. */
@@ -158,7 +153,6 @@ export function useDispatchOps(gate: DispatchOrder) {
     } else if (out.failed.length) {
       msg.add({ title: `${out.failed.length} of ${targets.length} not changed`, description: out.failed.map((f) => `${f.key}: ${f.words}`).join(' · '), icon: 'i-lucide-triangle-alert', color: 'warning' })
     }
-    if (out.done.length && o.done) msg.add({ title: o.done(out.done), icon: 'i-lucide-check', color: 'success' })
     return out
   }
 

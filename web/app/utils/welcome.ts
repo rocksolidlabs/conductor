@@ -26,11 +26,5 @@ export const welcomeWords = {
   failed: (words?: string) => `The agents could not be read: ${words?.trim() || 'The server did not answer.'}`,
 } as const
 
-/** The toast after the welcome loaded the example crews, in the words Crews says: how many were added, or that they were there. */
-export function examplesToast(added: number): { title: string; color: 'success' | 'neutral' } {
-  if (!added) return { title: 'The examples are here already', color: 'neutral' }
-  return { title: `${added} example ${added === 1 ? 'crew' : 'crews'} added`, color: 'success' }
-}
-
-/** The toast's title when loading the examples failed; the server's words are its description. */
+/** The line's title when loading the examples failed; the server's words are its description. */
 export const EXAMPLES_FAILED = 'Loading the examples failed'

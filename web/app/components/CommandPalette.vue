@@ -5,7 +5,7 @@ import { MODE_CHOICE, answerDigit, choiceKey } from '~/utils/attention'
 import { bindDraft } from '~/utils/reply'
 import { matchRange, noteUse, writeRecent, type PaletteMode } from '~/utils/palette'
 import type { TicketSummary } from '~/composables/useDispatch'
-import { PICK_WORDS, pickEdit, ticketPath, ticketSummaryOf, type PickField } from '~/utils/dispatch'
+import { pickEdit, ticketPath, ticketSummaryOf, type PickField } from '~/utils/dispatch'
 import type { DispatchWatch } from '~/composables/useDispatchLive'
 import { externalSearchable } from '~/utils/tracker'
 
@@ -87,7 +87,6 @@ function ticketPicked(value: string | number, adds: boolean) {
   void palette.editTicket(t, (x) =>
     ticketOps.editTickets([x], (y) => pickEdit(field, y, value, adds), {
       apply: (y) => palette.patchTicket(ticketSummaryOf(y)),
-      done: (keys) => `${PICK_WORDS[field].title} of ${keys.join(', ')} set`,
     }),
   )
 }
