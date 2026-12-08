@@ -164,10 +164,10 @@ function hover(on: boolean) {
 
     <span class="min-w-0 flex-1" />
 
+    <!-- A word comes at once and is replaced in place; when its time ends it leaves by its opacity alone (0 ms under reduced motion). -->
     <Transition leave-active-class="transition-opacity duration-200 motion-reduce:duration-0" leave-to-class="opacity-0">
       <span
         v-if="word"
-        :key="word.key"
         class="flex min-w-0 items-center gap-1.5 px-2.5"
         :class="left ? 'max-w-[480px]' : ''"
         data-line-word
