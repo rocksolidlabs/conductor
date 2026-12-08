@@ -22,7 +22,7 @@ The conductor binary: Go modules
   github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376 BSD-3-Clause
   github.com/go-git/go-billy/v5 v5.9.2                     Apache-2.0
   github.com/go-git/go-git/v5 v5.19.3                      Apache-2.0
-  github.com/go-jose/go-jose/v4 v4.1.5                     Apache-2.0
+  github.com/go-jose/go-jose/v4 v4.1.9                     Apache-2.0
   github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 Apache-2.0
   github.com/google/uuid v1.6.0                            BSD-3-Clause
   github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 MIT
@@ -32,7 +32,7 @@ The conductor binary: Go modules
   github.com/ncruces/go-strftime v1.1.0                    MIT
   github.com/neovim/go-client v1.2.1                       Apache-2.0
   github.com/pion/datachannel v1.6.3                       MIT
-  github.com/pion/dtls/v3 v3.1.9                           MIT
+  github.com/pion/dtls/v3 v3.1.16                          MIT
   github.com/pion/ice/v4 v4.4.4                            MIT
   github.com/pion/interceptor v0.1.49                      MIT
   github.com/pion/logging v0.2.4                           MIT
@@ -3401,7 +3401,7 @@ documentation, copied below:
 	the whole project or delete it from the project.
 
 ==============================================================================
-github.com/go-jose/go-jose/v4 v4.1.5
+github.com/go-jose/go-jose/v4 v4.1.9
 ==============================================================================
 
 --- LICENSE
@@ -3633,13 +3633,30 @@ license that can be found in the LICENSE file.
 
 --- json/encode.go and 3 more (the file's own notice)
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 --- json/tags.go (the file's own notice)
 
 Copyright 2011 The Go Authors. All rights reserved.
 Use of this source code is governed by a BSD-style
 license that can be found in the LICENSE file.
+
+--- mldsa_stub.go (the file's own notice)
+
+-
+Copyright 2026 The Go JOSE Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
 
 --- opaque.go (the file's own notice)
 
@@ -4076,7 +4093,7 @@ github.com/neovim/go-client v1.2.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 github.com/pion/datachannel v1.6.3
@@ -4095,7 +4112,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-github.com/pion/dtls/v3 v3.1.9
+github.com/pion/dtls/v3 v3.1.16
 ==============================================================================
 
 --- LICENSE
@@ -8328,7 +8345,7 @@ SOFTWARE.
 
 --- LICENSE.txt
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 @chevrotain/regexp-to-ast 13.2.0
@@ -8336,7 +8353,7 @@ The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
 
 --- LICENSE.txt
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 @chevrotain/utils 13.2.0
@@ -8344,7 +8361,7 @@ The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
 
 --- LICENSE.txt
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 @floating-ui/core 1.8.0
@@ -23572,7 +23589,7 @@ chevrotain 13.2.0
 
 --- LICENSE.txt
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 comma-separated-tokens 2.0.3
@@ -24432,7 +24449,7 @@ dompurify 3.4.15
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 --- LICENSE-MPL
 
@@ -26236,7 +26253,7 @@ END OF vscode-swift NOTICES AND INFORMATION
 
 --- DOMPurify 3.4.15's LICENSE (vendored as esm/vs/base/browser/dompurify)
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 --- Codicons (the codicon.ttf icon font, CC BY 4.0)
 
@@ -28264,7 +28281,7 @@ androidx.activity:activity 1.11.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.annotation:annotation 1.8.1
@@ -28272,7 +28289,7 @@ androidx.annotation:annotation 1.8.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.annotation:annotation-experimental 1.4.1
@@ -28280,7 +28297,7 @@ androidx.annotation:annotation-experimental 1.4.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.annotation:annotation-jvm 1.8.1
@@ -28288,7 +28305,7 @@ androidx.annotation:annotation-jvm 1.8.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.appcompat:appcompat 1.7.1
@@ -28296,7 +28313,7 @@ androidx.appcompat:appcompat 1.7.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.appcompat:appcompat-resources 1.7.1
@@ -28304,7 +28321,7 @@ androidx.appcompat:appcompat-resources 1.7.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.arch.core:core-common 2.2.0
@@ -28312,7 +28329,7 @@ androidx.arch.core:core-common 2.2.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.arch.core:core-runtime 2.2.0
@@ -28320,7 +28337,7 @@ androidx.arch.core:core-runtime 2.2.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.biometric:biometric 1.1.0
@@ -28328,7 +28345,7 @@ androidx.biometric:biometric 1.1.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.browser:browser 1.9.0
@@ -28336,7 +28353,7 @@ androidx.browser:browser 1.9.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.collection:collection 1.4.2
@@ -28344,7 +28361,7 @@ androidx.collection:collection 1.4.2
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.collection:collection-jvm 1.4.2
@@ -28352,7 +28369,7 @@ androidx.collection:collection-jvm 1.4.2
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.concurrent:concurrent-futures 1.1.0
@@ -28360,7 +28377,7 @@ androidx.concurrent:concurrent-futures 1.1.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.coordinatorlayout:coordinatorlayout 1.3.0
@@ -28368,7 +28385,7 @@ androidx.coordinatorlayout:coordinatorlayout 1.3.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.core:core 1.17.0
@@ -28376,7 +28393,7 @@ androidx.core:core 1.17.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.core:core-ktx 1.17.0
@@ -28384,7 +28401,7 @@ androidx.core:core-ktx 1.17.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.core:core-splashscreen 1.2.0
@@ -28392,7 +28409,7 @@ androidx.core:core-splashscreen 1.2.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.core:core-viewtree 1.0.0
@@ -28400,7 +28417,7 @@ androidx.core:core-viewtree 1.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.cursoradapter:cursoradapter 1.0.0
@@ -28408,7 +28425,7 @@ androidx.cursoradapter:cursoradapter 1.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.customview:customview 1.0.0
@@ -28416,7 +28433,7 @@ androidx.customview:customview 1.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.datastore:datastore 1.1.7
@@ -28424,7 +28441,7 @@ androidx.datastore:datastore 1.1.7
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.datastore:datastore-android 1.1.7
@@ -28432,7 +28449,7 @@ androidx.datastore:datastore-android 1.1.7
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.datastore:datastore-core 1.1.7
@@ -28440,7 +28457,7 @@ androidx.datastore:datastore-core 1.1.7
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.datastore:datastore-core-android 1.1.7
@@ -28448,7 +28465,7 @@ androidx.datastore:datastore-core-android 1.1.7
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.datastore:datastore-core-okio 1.1.7
@@ -28456,7 +28473,7 @@ androidx.datastore:datastore-core-okio 1.1.7
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.datastore:datastore-core-okio-jvm 1.1.7
@@ -28464,7 +28481,7 @@ androidx.datastore:datastore-core-okio-jvm 1.1.7
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.datastore:datastore-preferences 1.1.7
@@ -28472,7 +28489,7 @@ androidx.datastore:datastore-preferences 1.1.7
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.datastore:datastore-preferences-android 1.1.7
@@ -28480,7 +28497,7 @@ androidx.datastore:datastore-preferences-android 1.1.7
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.datastore:datastore-preferences-core 1.1.7
@@ -28488,7 +28505,7 @@ androidx.datastore:datastore-preferences-core 1.1.7
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.datastore:datastore-preferences-core-android 1.1.7
@@ -28496,7 +28513,7 @@ androidx.datastore:datastore-preferences-core-android 1.1.7
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.datastore:datastore-preferences-external-protobuf 1.1.7
@@ -28543,7 +28560,7 @@ androidx.datastore:datastore-preferences-proto 1.1.7
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.documentfile:documentfile 1.0.0
@@ -28551,7 +28568,7 @@ androidx.documentfile:documentfile 1.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.drawerlayout:drawerlayout 1.0.0
@@ -28559,7 +28576,7 @@ androidx.drawerlayout:drawerlayout 1.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.emoji2:emoji2 1.3.0
@@ -28567,7 +28584,7 @@ androidx.emoji2:emoji2 1.3.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.emoji2:emoji2-views-helper 1.3.0
@@ -28575,7 +28592,7 @@ androidx.emoji2:emoji2-views-helper 1.3.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.fragment:fragment 1.8.9
@@ -28583,7 +28600,7 @@ androidx.fragment:fragment 1.8.9
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.interpolator:interpolator 1.0.0
@@ -28591,7 +28608,7 @@ androidx.interpolator:interpolator 1.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.legacy:legacy-support-core-utils 1.0.0
@@ -28599,7 +28616,7 @@ androidx.legacy:legacy-support-core-utils 1.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.lifecycle:lifecycle-common 2.6.2
@@ -28607,7 +28624,7 @@ androidx.lifecycle:lifecycle-common 2.6.2
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.lifecycle:lifecycle-livedata 2.6.2
@@ -28615,7 +28632,7 @@ androidx.lifecycle:lifecycle-livedata 2.6.2
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.lifecycle:lifecycle-livedata-core 2.6.2
@@ -28623,7 +28640,7 @@ androidx.lifecycle:lifecycle-livedata-core 2.6.2
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.lifecycle:lifecycle-process 2.6.2
@@ -28631,7 +28648,7 @@ androidx.lifecycle:lifecycle-process 2.6.2
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.lifecycle:lifecycle-runtime 2.6.2
@@ -28639,7 +28656,7 @@ androidx.lifecycle:lifecycle-runtime 2.6.2
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.lifecycle:lifecycle-viewmodel 2.6.2
@@ -28647,7 +28664,7 @@ androidx.lifecycle:lifecycle-viewmodel 2.6.2
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.lifecycle:lifecycle-viewmodel-savedstate 2.6.2
@@ -28655,7 +28672,7 @@ androidx.lifecycle:lifecycle-viewmodel-savedstate 2.6.2
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.loader:loader 1.0.0
@@ -28663,7 +28680,7 @@ androidx.loader:loader 1.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.localbroadcastmanager:localbroadcastmanager 1.0.0
@@ -28671,7 +28688,7 @@ androidx.localbroadcastmanager:localbroadcastmanager 1.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.print:print 1.0.0
@@ -28679,7 +28696,7 @@ androidx.print:print 1.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.profileinstaller:profileinstaller 1.4.0
@@ -28687,7 +28704,7 @@ androidx.profileinstaller:profileinstaller 1.4.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.resourceinspection:resourceinspection-annotation 1.0.1
@@ -28695,7 +28712,7 @@ androidx.resourceinspection:resourceinspection-annotation 1.0.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.savedstate:savedstate 1.2.1
@@ -28703,7 +28720,7 @@ androidx.savedstate:savedstate 1.2.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.startup:startup-runtime 1.1.1
@@ -28711,7 +28728,7 @@ androidx.startup:startup-runtime 1.1.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.tracing:tracing 1.2.0
@@ -28719,7 +28736,7 @@ androidx.tracing:tracing 1.2.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.vectordrawable:vectordrawable 1.1.0
@@ -28727,7 +28744,7 @@ androidx.vectordrawable:vectordrawable 1.1.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.vectordrawable:vectordrawable-animated 1.1.0
@@ -28735,7 +28752,7 @@ androidx.vectordrawable:vectordrawable-animated 1.1.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.versionedparcelable:versionedparcelable 1.1.1
@@ -28743,7 +28760,7 @@ androidx.versionedparcelable:versionedparcelable 1.1.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.viewpager:viewpager 1.0.0
@@ -28751,7 +28768,7 @@ androidx.viewpager:viewpager 1.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 androidx.webkit:webkit 1.14.0
@@ -28759,7 +28776,7 @@ androidx.webkit:webkit 1.14.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.android.datatransport:transport-api 3.1.0
@@ -28767,7 +28784,7 @@ com.google.android.datatransport:transport-api 3.1.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.android.datatransport:transport-backend-cct 3.1.9
@@ -28775,7 +28792,7 @@ com.google.android.datatransport:transport-backend-cct 3.1.9
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.android.datatransport:transport-runtime 3.1.9
@@ -28783,7 +28800,7 @@ com.google.android.datatransport:transport-runtime 3.1.9
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.android.gms:play-services-base 18.1.0
@@ -28831,7 +28848,7 @@ com.google.errorprone:error_prone_annotations 2.26.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.firebase:firebase-annotations 17.0.0
@@ -28839,7 +28856,7 @@ com.google.firebase:firebase-annotations 17.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.firebase:firebase-common 22.0.1
@@ -28847,7 +28864,7 @@ com.google.firebase:firebase-common 22.0.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.firebase:firebase-components 19.0.0
@@ -28855,7 +28872,7 @@ com.google.firebase:firebase-components 19.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.firebase:firebase-datatransport 18.2.0
@@ -28863,7 +28880,7 @@ com.google.firebase:firebase-datatransport 18.2.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.firebase:firebase-encoders 17.0.0
@@ -28871,7 +28888,7 @@ com.google.firebase:firebase-encoders 17.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.firebase:firebase-encoders-json 18.0.0
@@ -28879,7 +28896,7 @@ com.google.firebase:firebase-encoders-json 18.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.firebase:firebase-encoders-proto 16.0.0
@@ -28887,7 +28904,7 @@ com.google.firebase:firebase-encoders-proto 16.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.firebase:firebase-iid-interop 17.1.0
@@ -28903,7 +28920,7 @@ com.google.firebase:firebase-installations 18.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.firebase:firebase-installations-interop 17.1.1
@@ -28911,7 +28928,7 @@ com.google.firebase:firebase-installations-interop 17.1.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.firebase:firebase-measurement-connector 19.0.0
@@ -28927,7 +28944,7 @@ com.google.firebase:firebase-messaging 25.0.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.google.guava:listenablefuture 1.0
@@ -28935,7 +28952,7 @@ com.google.guava:listenablefuture 1.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.squareup.okio:okio 3.4.0
@@ -28943,7 +28960,7 @@ com.squareup.okio:okio 3.4.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 com.squareup.okio:okio-jvm 3.4.0
@@ -28951,7 +28968,7 @@ com.squareup.okio:okio-jvm 3.4.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 javax.inject:javax.inject 1
@@ -28959,7 +28976,7 @@ javax.inject:javax.inject 1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 org.apache.cordova:framework 14.0.1
@@ -28967,7 +28984,7 @@ org.apache.cordova:framework 14.0.1
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 --- Apache Cordova's NOTICE (its Android framework, built into the app, Apache-2.0)
 
@@ -28999,7 +29016,7 @@ org.jetbrains.kotlin:kotlin-android-extensions-runtime 1.9.22
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 org.jetbrains.kotlin:kotlin-parcelize-runtime 1.9.22
@@ -29007,7 +29024,7 @@ org.jetbrains.kotlin:kotlin-parcelize-runtime 1.9.22
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 org.jetbrains.kotlin:kotlin-stdlib 2.2.20
@@ -29015,7 +29032,7 @@ org.jetbrains.kotlin:kotlin-stdlib 2.2.20
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 org.jetbrains.kotlin:kotlin-stdlib-jdk7 1.8.0
@@ -29023,7 +29040,7 @@ org.jetbrains.kotlin:kotlin-stdlib-jdk7 1.8.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 org.jetbrains.kotlin:kotlin-stdlib-jdk8 1.8.0
@@ -29031,7 +29048,7 @@ org.jetbrains.kotlin:kotlin-stdlib-jdk8 1.8.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 org.jetbrains.kotlinx:kotlinx-coroutines-android 1.9.0
@@ -29039,7 +29056,7 @@ org.jetbrains.kotlinx:kotlinx-coroutines-android 1.9.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 org.jetbrains.kotlinx:kotlinx-coroutines-bom 1.9.0
@@ -29047,7 +29064,7 @@ org.jetbrains.kotlinx:kotlinx-coroutines-bom 1.9.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 org.jetbrains.kotlinx:kotlinx-coroutines-core 1.9.0
@@ -29055,7 +29072,7 @@ org.jetbrains.kotlinx:kotlinx-coroutines-core 1.9.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm 1.9.0
@@ -29063,7 +29080,7 @@ org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm 1.9.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 org.jetbrains.kotlinx:kotlinx-coroutines-play-services 1.9.0
@@ -29071,7 +29088,7 @@ org.jetbrains.kotlinx:kotlinx-coroutines-play-services 1.9.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 org.jetbrains:annotations 23.0.0
@@ -29079,7 +29096,7 @@ org.jetbrains:annotations 23.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
 
 ==============================================================================
 org.jspecify:jspecify 1.0.0
@@ -29087,4 +29104,4 @@ org.jspecify:jspecify 1.0.0
 
 --- LICENSE
 
-The same text as github.com/go-jose/go-jose/v4 v4.1.5's above.
+The same text as github.com/go-jose/go-jose/v4 v4.1.9's above.
