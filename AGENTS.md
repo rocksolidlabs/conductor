@@ -393,7 +393,13 @@ add its rule here.
   broken. A goroutine that has signalled its end (closed its done
   channel) has not yet returned, so a count of goroutines read once after
   a stop counts it: poll the count
-  (`TestTheFixtureEndsWhatItsServersStarted`).
+  (`TestTheFixtureEndsWhatItsServersStarted`). What a page draws from
+  part of what it reads is passed through too: a run's page drew a
+  member's tile from its session alone and ticked the member's chip,
+  then unticked it when the run's record said the member was still
+  starting, and an Enter sent on the tick met a row that was off
+  (`palette-rows.spec.ts`, CI, #1268). Wait for the record to hold what
+  the step needs (the member running) before the page loads.
 - A starting value is not a result. A threshold the starting state
   already meets (cols above 60 on a session born 80 x 24) passes before
   anything happened, and a settle that compares a read with one made a
