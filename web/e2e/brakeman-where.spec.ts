@@ -3,6 +3,7 @@ import { expect, itemURL, standingRoute, task, test, type Run } from './fixtures
 import { brakemanServer, type BrakemanServer } from './brakeman-server'
 import { noSideways } from './layout'
 import { walk, worst } from './contrast'
+import { onLine } from './line'
 
 // The answer where it was asked (issue 993, F8), on a server of the spec's own with the Brakeman stub (the seeded day holds no
 // Brakeman records). A managed run whose check always fails (brakeman-cards.spec.ts's crew) leaves build failed and docs blocked.
@@ -172,7 +173,7 @@ test("the run palette's Ask Brakeman… asks about the run and shows the Tasks v
   await expect(field).toHaveValue('Why does build keep failing?')
   await page.keyboard.press('Enter')
   // The person's own press: a toast names the request, and the page shows the Tasks view, the panel reading it.
-  const toast = page.locator('li').filter({ hasText: /^Asked as br-\d+/ }).last()
+  const toast = onLine(page, /^Asked as br-\d+/)
   await expect(toast).toBeVisible({ timeout: 15_000 })
   const id = /Asked as (br-\d+)/.exec((await toast.innerText()) ?? '')![1]!
   expect(await srv.request(id)).toMatchObject({ kind: 'ask', subjects: [`run:${runId}`] })
@@ -201,7 +202,7 @@ test("the run panel's Overlapping changes, which names no subject, says where it
   })
   await panel(page, `run:${runId}`).locator('[data-ask-chip="overlaps"]').click()
   // Not about the run: the panel says where it went.
-  const toast = page.locator('li').filter({ hasText: /^Asked as br-\d+/ }).last()
+  const toast = onLine(page, /^Asked as br-\d+/)
   await expect(toast).toBeVisible({ timeout: 15_000 })
   id = /Asked as (br-\d+)/.exec(await toast.innerText())![1]!
   expect(await srv.request(id)).toMatchObject({ kind: 'overlaps' })
@@ -242,7 +243,7 @@ test("Needs you's Ask Brakeman asks Brakeman to explain the item at once, with a
   const ask = page.locator('[data-inbox-ask-brakeman]')
   await expect(ask).toBeVisible({ timeout: 30_000 })
   await ask.click()
-  const toast = page.locator('li').filter({ hasText: /^Asked as br-\d+/ }).last()
+  const toast = onLine(page, /^Asked as br-\d+/)
   await expect(toast).toBeVisible({ timeout: 15_000 })
   const id = /Asked as (br-\d+)/.exec(await toast.innerText())![1]!
   expect(await srv.request(id)).toMatchObject({ kind: 'explain', subjects: [ref] })

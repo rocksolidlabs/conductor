@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, test, type Session } from './fixtures'
+import { onLine } from './line'
 
 // An agent's links open in the browser its settings name (#436). The Agents page's editor saves "Links open in" and a profile, and
 // Clone keeps them; in the desktop app (a stub bridge here, as in settings.spec.ts) a link the stub agent opens with conductor open,
@@ -160,7 +161,7 @@ test("in the desktop app, the agent's conductor open and its own opener reach th
   ])
 })
 
-test('in a plain tab nothing opens on its own, and a toast offers the link', async ({ page, api, state }) => {
+test('in a plain tab nothing opens on its own, and the line offers the link', async ({ page, api, state }) => {
   const s = await api.ok<Session>('POST', '/api/sessions', { agentId: AGENT, name: `e2e links plain ${nonce}` })
   sessions.push(s.id)
   let popups = 0
@@ -172,7 +173,7 @@ test('in a plain tab nothing opens on its own, and a toast offers the link', asy
   await expect.poll(async () => transcript(state.home, await api.session(s.id)), { timeout: 30_000, message: 'conductor open answered' }).toContain(
     'open: offered in the workbench: no desktop app took it\n',
   )
-  const toast = page.locator('li').filter({ hasText: `e2e links plain ${nonce} opened a link` }).last()
+  const toast = onLine(page, `e2e links plain ${nonce} opened a link`)
   await expect(toast).toBeVisible({ timeout: 15_000 })
   await expect(toast).toContainText(link)
   await expect(toast.getByRole('button', { name: 'Open' })).toBeVisible()

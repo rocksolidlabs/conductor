@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, standingRoute, test, type Session } from './fixtures'
 import { freeProjectKey, makeProject, makeTicket, storedTicket } from './dispatch-helpers'
+import { onLine } from './line'
 
 // The command palette (#302): Ctrl+K opens it over the page and Escape
 // closes it; what needs you is the first row and ↓ then a digit answers it
@@ -388,7 +389,7 @@ test("Dispatch's tickets (#409): a key typed puts its ticket first and Enter ope
   await page.keyboard.press('ArrowRight')
   await expect(two.locator('[data-palette-actions]')).toBeVisible()
   await two.locator('[data-palette-action="copy-key"]').click()
-  await expect(page.locator('li').filter({ hasText: `${key}-2 copied` }).last()).toBeVisible({ timeout: 15_000 })
+  await expect(onLine(page, `${key}-2 copied`)).toBeVisible({ timeout: 15_000 })
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${key}-2`)
   // Copy key closes the palette: Control+K goes in once it has gone, never into its closing animation, where CI's press was lost.
   await expect(palette).toBeHidden()
@@ -406,7 +407,7 @@ test("Dispatch's tickets (#409): a key typed puts its ticket first and Enter ope
   await expect(page.getByRole('dialog').filter({ has: dialog })).toContainText(`New ticket in ${key}`)
   await page.locator('[data-new-ticket-title]').fill('Made from the palette')
   await page.locator('[data-new-ticket-submit]').click()
-  await expect(page.locator('li').filter({ hasText: `${key}-3 made` }).last()).toBeVisible({ timeout: 15_000 })
+  await expect(onLine(page, `${key}-3 made`)).toBeVisible({ timeout: 15_000 })
   expect((await storedTicket(api, `${key}-3`)).title).toBe('Made from the palette')
 })
 

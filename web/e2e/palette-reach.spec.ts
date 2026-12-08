@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Session } from './fixtures'
+import { onLine } from './line'
 
 // The palette's reach (#303): ] shows the pill and 1 answers without
 // navigating; ?tab= opens the inspector's view, ?view= the run's view,
@@ -178,7 +179,7 @@ test('on a session page S shares and X asks to stop it in the palette; I types a
   await expect(palette).toBeHidden()
   await expect.poll(() => transcript(state.home, s), { timeout: 15_000, message: 'the line was typed' }).toContain('typed from the palette\n')
   // The owner's word (#322): the line was entered, said as typed.
-  await expect(page.locator('li').filter({ hasText: 'Typed into e2e reach keys' }).last()).toBeVisible({ timeout: 15_000 })
+  await expect(onLine(page, 'Typed into e2e reach keys')).toBeVisible({ timeout: 15_000 })
   // The stub answers and reports done: Stop every finished session names it and asks; Enter stops it.
   await expect.poll(async () => (await api.session(s.id)).attention?.state, { timeout: 30_000 }).toBe('done')
   await page.keyboard.press('Control+k')

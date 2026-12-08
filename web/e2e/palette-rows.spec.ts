@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, standingRoute, test, type Session } from './fixtures'
 import { freeProjectKey, makeProject, makeTicket, opOf, storedTicket } from './dispatch-helpers'
+import { onLine } from './line'
 
 // Every palette row does what it says (#332): each row run from the
 // palette, its visible effect asserted. A row named for showing something
@@ -118,7 +119,7 @@ async function switchOf(page: Page, key: string, query = ''): Promise<string | n
   await closePalette(page)
   return state
 }
-const toast = (page: Page, text: string | RegExp) => page.locator('li').filter({ hasText: text }).last()
+const toast = (page: Page, text: string | RegExp) => onLine(page, text)
 
 test('the session page: the views show and never hide, Share, Copy a view link, the marks, Fold, Collapse the terminal, the tab rows, Stop', async ({ page, api, state, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -520,10 +521,11 @@ test("the Dispatch pages' rows (#409): go dispatch; the projects page's New proj
   await expect(picker).toHaveAttribute('data-picker-field', 'status')
   await picker.locator('[data-pick-value="in_progress"]').click()
   await expect.poll(async () => (await storedTicket(api, `${key}-1`)).status).toBe('in_progress')
-  await expect(toast(page, `Status of ${key}-1 set`)).toBeVisible({ timeout: 15_000 })
+  // The row shows what was set: nothing is said on the line (#1270).
+  await expect(toast(page, `Status of ${key}-1 set`)).toHaveCount(0)
   await (await ticketRow()).locator('[data-palette-action="assign-me"]').click()
   await expect.poll(async () => (await storedTicket(api, `${key}-1`)).assignees).toEqual(['person:Nate'])
-  await expect(toast(page, `${key}-1 assigned to Nate`)).toBeVisible({ timeout: 15_000 })
+  await expect(toast(page, `${key}-1 assigned to Nate`)).toHaveCount(0)
 
   // The ticket page's group: Copy the key, Back to the project.
   await page.goto(`/dispatch/${key}/1`)

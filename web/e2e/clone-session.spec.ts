@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { BrowserContext, Locator, Page } from '@playwright/test'
 import { endHosted, expect, hostedName, hostedSession, standingRoute, test, type Session } from './fixtures'
 import { serverBinary, stubBash, stubPath } from './server'
+import { onLine } from './line'
 
 // Cloning a session (#434): Clone… on a row's menu (More, a right-click, the phone's sheet) starts the same session again under
 // another name, refusing one in use; Clone with options… opens the Launch dialog filled in with the source's launch, and a field
@@ -169,10 +170,8 @@ test("Clone… from More and from a right-click refuses a name in use, then open
   await save.click()
   const clone = await opened(page, api)
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  // The toast names both sessions.
-  const toast = page.locator('li').filter({ hasText: `Cloned ${source.name}` }).last()
-  await expect(toast).toBeVisible()
-  await expect(toast).toContainText(name)
+  // The new session's page says it (#1270): nothing is said on the line.
+  await expect(onLine(page, `Cloned ${source.name}`)).toHaveCount(0)
   expect(clone).toMatchObject({ name, agentId: 'claude', cwd: source.cwd, yolo: true })
   expect(await launched(api, clone)).toEqual({ agentId: 'claude', cwd: source.cwd, args: ['--model', 'opus'], yolo: true, account: own })
   expect(clone.agentSession?.id).not.toBe(source.agentSession?.id)
@@ -647,11 +646,11 @@ test("a clone's answer that comes after its dialog was cancelled leaves the next
   await expect(next.locator('[data-launch-error]')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(next).toHaveCount(0)
-  // Made: its toast is drawn in the flush that would have closed the next dialog; the next stays open, its Clone not spinning.
+  // Made: the page goes to it in the flush that would have closed the next dialog; the next stays open, its Clone not spinning.
   const made = unique('e2e clone late made')
   next = await round(made)
-  await named(api, made)
-  await expect(page.locator('li').filter({ hasText: `Cloned ${first.name}` }).last()).toContainText(made)
+  const madeSession = await named(api, made)
+  await expect(page).toHaveURL(new RegExp(`/sessions/${madeSession.id}$`))
   await expect(next).toHaveAttribute('data-state', 'open')
   await expect(next.locator(`[data-launch-clone="${second.id}"]`)).toBeVisible()
   await expect(next.locator('[data-launch-error]')).toHaveCount(0)

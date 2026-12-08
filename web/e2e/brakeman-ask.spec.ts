@@ -4,6 +4,7 @@ import { walk, worst } from './contrast'
 import { makeProject, makeTicket } from './dispatch-helpers'
 import { atRest, budget, expect, test, useTheme } from './fixtures'
 import { MEASURE_WAIT_MS, noSideways, tapTarget } from './layout'
+import { onLine } from './line'
 
 // The ask bar (the Brakeman design review), on a server of its own with the Brakeman stub (the seeded day holds no Brakeman
 // records): a typed line is a question about what it names with @, sent under the person's name and read back through the API by
@@ -244,7 +245,7 @@ test("the palette's rows ask from where the person is, under their name, and the
   expect(r.subjects).toEqual([`ticket:${ticket}`])
   expect(r.by).toBe(NAME)
   // The person's own press, said where they are: the page stays.
-  const toast = page.getByRole('region', { name: /^Notifications/ }).locator('li').filter({ hasText: `Asked as ${r.id}` })
+  const toast = onLine(page, `Asked as ${r.id}`)
   await expect(toast).toBeVisible()
   await expect(page).toHaveURL(/\/dispatch\/ASK\/1$/)
   await toast.getByRole('link', { name: 'Open' }).click()

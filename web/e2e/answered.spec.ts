@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
 import { expect, member, rowAnswer, showView, test, type Api, type Session } from './fixtures'
 import { terminalColumns } from './terminal-width'
+import { onLine } from './line'
 
 // Two people answer the same question: Codex's command approval, with the
 // next approval queued behind it (the stub's `stub approvals a|b`). Nate
@@ -215,7 +216,7 @@ for (const where of ['the reply bar', 'the sidebar'] as const) {
       await expect(shows).toContainText('Which file?', { timeout: 15_000 })
       await expect(field).toHaveValue('feature-draft')
       await field.press('Enter')
-      await expect(page.locator('li').filter({ hasText: 'Already answered' }).last()).toBeVisible({ timeout: 15_000 })
+      await expect(onLine(page, 'Already answered')).toBeVisible({ timeout: 15_000 })
       await page.waitForTimeout(1_500)
       expect(await transcript(), 'the line never reached the next question').not.toContain('feature-draft')
       expect((await api.session(s.id)).attention?.message).toBe('Which file?')
@@ -289,7 +290,7 @@ async function startupChain(
 
     // Priya's page still shows the first question; her 1 names it and is refused, so it never runs the update.
     await (await rowAnswer(priya, row(priya))).locator('[data-row-choice="1"]').click()
-    const toast = priya.locator('li').filter({ hasText: 'Already answered' }).last()
+    const toast = onLine(priya, 'Already answered')
     await expect(toast).toBeVisible({ timeout: 15_000 })
     await priya.waitForTimeout(1_500)
     expect(answered('update'), 'the update question got no answer').toBe('')
@@ -373,7 +374,7 @@ test('a choice clicked once its question was answered is refused, says so, and n
   // Priya's page still shows the first; her Yes names it, and is refused with the result: who answered it.
   await expect(row(priya).locator('[data-row-prompt]')).toContainText('curl -sI https://example.com')
   await (await rowAnswer(priya, row(priya))).locator('[data-row-choice="1"]').click()
-  const toast = priya.locator('li').filter({ hasText: 'Already answered' }).last()
+  const toast = onLine(priya, 'Already answered')
   await expect(toast).toBeVisible({ timeout: 15_000 })
   await expect(toast).toContainText('was answered by Nate. Nothing was sent.')
 

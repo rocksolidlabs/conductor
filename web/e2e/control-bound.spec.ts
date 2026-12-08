@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, rowAnswer, test, type Session } from './fixtures'
+import { onLine } from './line'
 
 /** The bounds and the words as the owner has them (proto.MaxSubmit, MaxControl, ControlTooLargeWords): the page says the same. */
 const MAX_SUBMIT = 4096
@@ -34,7 +35,7 @@ test('a reply line past the control bound is refused with words, and a line that
     await field.fill('"'.repeat(MAX_SUBMIT))
     const before = sockets
     await field.press('Enter')
-    const toast = page.locator('li').filter({ hasText: 'Not sent' }).last()
+    const toast = onLine(page, 'Not sent')
     await expect(toast).toContainText(CONTROL_TOO_LARGE, { timeout: 15_000 })
     // The line not sent stays in the field, whole, to shorten (#654).
     await expect(field).toHaveValue('"'.repeat(MAX_SUBMIT))
@@ -83,7 +84,7 @@ test('a kept reply line stays bound to the question it was typed for until the p
     await expect(bar).toContainText('Which file?', { timeout: 15_000 })
     // Three quick presses, and one more once the refusal is said: none of them is a change.
     for (let i = 0; i < 3; i++) await field.press('Enter')
-    const refused = page.locator('li').filter({ hasText: 'Already answered' }).last()
+    const refused = onLine(page, 'Already answered')
     await expect(refused).toContainText('Your line is kept: change it to send it for what is asked now.', { timeout: 15_000 })
     await expect(field).toHaveValue('kept-draft')
     const before = refusals
@@ -114,7 +115,7 @@ test("a sidebar row's kept line comes back with the next question, bound to the 
   }
   const row = page.locator(`[data-session-list="sidebar"] [data-sidebar-row="s:${s.id}"]`).first()
   const rowField = async () => (await rowAnswer(page, row)).locator('[data-row-answer] input')
-  const answered = page.locator('li').filter({ hasText: 'Already answered' })
+  const answered = onLine(page, 'Already answered')
   // A row's reply goes on a short connection of its own, closed once the owner's word on it came back: count those closed.
   let replied = 0
   page.on('websocket', (ws) => ws.on('close', () => replied++))

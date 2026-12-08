@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page, Route } from '@playwright/test'
 import { atRest, expect, member, standingRoute, test, type Api, type Session } from './fixtures'
+import { onLine } from './line'
 
 // The run page's message bar (UX3 R23a): `Message to`, a chip `All` and one for each member. A chip that can be ticked is a
 // button, pressed or not; a member that cannot get a line says why on its chip and is not a button: `review · answer it first`
@@ -146,10 +147,10 @@ test('a send that failed says Not sent with the server’s words, and the line s
   const input = field(page)
   await input.fill('this line stays')
   await bar(page).locator('[data-broadcast-send]').click()
-  const toast = page.locator('li').filter({ hasText: 'Not sent' }).last()
+  const toast = onLine(page, 'Not sent')
   await expect(toast).toBeVisible()
   await expect(toast).toContainText('the server is restarting')
-  await expect(page.locator('li').filter({ hasText: 'Broadcast failed' })).toHaveCount(0)
+  await expect(onLine(page, 'Broadcast failed')).toHaveCount(0)
   await expect(input).toHaveValue('this line stays')
   await page.unroute('**/api/runs/*/broadcast')
 })
@@ -166,7 +167,7 @@ test('a line everyone it named got is said in the bar for a while, with no toast
   await expect(input).toHaveValue('')
   await expect(input).toHaveAttribute('placeholder', 'Sent to lead and core.')
   await expect(bar(page).locator('[data-message-said]')).toHaveText('Sent to lead and core.')
-  await expect(page.locator('li').filter({ hasText: /Sent to \d+ of \d+/ })).toHaveCount(0)
+  await expect(onLine(page, /Sent to \d+ of \d+/)).toHaveCount(0)
   for (const name of ['lead', 'core']) await expect.poll(() => transcript(state.home, name), { timeout: 20_000, message: `${name} got the line` }).toContain(line)
   // Then the field names who gets the next line again (the bar says it for four seconds; the bound is above that).
   await expect(input).toHaveAttribute('placeholder', 'Write a line for lead and core', { timeout: 15_000 })
@@ -182,7 +183,7 @@ test('a line only some got toasts who was skipped and why', async ({ page }) => 
   const input = field(page)
   await input.fill('only some get this')
   await bar(page).locator('[data-broadcast-send]').click()
-  const toast = page.locator('li').filter({ hasText: 'Sent to 1 of 2' }).last()
+  const toast = onLine(page, 'Sent to 1 of 2')
   await expect(toast).toBeVisible()
   await expect(toast).toContainText('Skipped core (waiting on a prompt).')
   await expect(input).toHaveValue('')
@@ -200,7 +201,7 @@ test("a member the send found busy is said busy, to try again (#1208)", async ({
   const input = field(page)
   await input.fill('core is busy')
   await bar(page).locator('[data-broadcast-send]').click()
-  const toast = page.locator('li').filter({ hasText: 'Sent to 1 of 2' }).last()
+  const toast = onLine(page, 'Sent to 1 of 2')
   await expect(toast).toBeVisible()
   await expect(toast).toContainText('Skipped core (busy, try again).')
   await expect(toast).not.toContainText('not running')
@@ -217,10 +218,10 @@ test("a line still on its way at the server's bound is said not yet confirmed, n
   const input = field(page)
   await input.fill('this line may still arrive')
   await bar(page).locator('[data-broadcast-send]').click()
-  const toast = page.locator('li').filter({ hasText: 'Sent, not yet confirmed.' }).last()
+  const toast = onLine(page, 'Sent, not yet confirmed.')
   await expect(toast).toBeVisible()
   await expect(toast).toContainText('Sent, not yet confirmed: lead, core.')
-  await expect(page.locator('li').filter({ hasText: 'Not sent' })).toHaveCount(0)
+  await expect(onLine(page, 'Not sent')).toHaveCount(0)
   // Handed to both, though neither took it yet: a second Send would give it twice.
   await expect(input).toHaveValue('')
   await expect(input).not.toHaveAttribute('placeholder', /^Sent to/)
@@ -346,7 +347,7 @@ test('a send answered after a trip to a member and back leaves the line typed si
   // A request the page makes after the answer reached it is answered after the page has handled that answer.
   expect(await page.evaluate(() => fetch('/api/health').then((r) => r.status))).toBe(200)
   await expect(field(page)).toHaveValue('a line typed since')
-  await expect(page.locator('li').filter({ hasText: /Sent to \d+ of \d+|Not sent/ })).toHaveCount(0)
+  await expect(onLine(page, /Sent to \d+ of \d+|Not sent/)).toHaveCount(0)
   await page.unroute('**/api/runs/*/broadcast')
   await field(page).fill('')
 })
@@ -377,7 +378,7 @@ test('a send that failed while its bar was gone still says Not sent, and the lin
   await field(page).fill('a line typed since')
   await toMember()
   await held[0]!.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'the server is restarting' } }) })
-  const toast = page.locator('li').filter({ hasText: 'Not sent' }).last()
+  const toast = onLine(page, 'Not sent')
   await expect(toast).toBeVisible()
   await expect(toast).toContainText('the server is restarting')
   await back()
