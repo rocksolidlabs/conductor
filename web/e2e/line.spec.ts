@@ -188,12 +188,15 @@ test('nothing on the page moves and nothing covers Send while a word, a failure 
   await expect(row.locator('[data-line-word]')).toBeVisible()
   expect(await boxes(page)).toEqual(before)
   await covers()
-  // A message with a button. The line typed into the terminal for it ends the question, which takes the reply bar away: asked
-  // again, the bar and its Send are drawn again, where they were (the column's own layout, not the line's).
-  await typeLine(page, 'stub open https://example.test/line-still')
+  // A message with a button: another session's agent opens a link, typed into its terminal from another window, and this window
+  // offers it (the question here stays, untouched).
+  const other = await launch(api, state.root, 'line-still-other')
+  const elsewhere = await dayPage(browser, { server: state, path: `/sessions/${other.id}` })
+  await connected(elsewhere)
+  await typeLine(elsewhere, 'stub open https://example.test/line-still')
   await expect(row.locator('[data-line-left="button"]')).toBeVisible({ timeout: 30_000 })
-  await asking(page, api, s)
-  await expect.poll(() => boxes(page), { timeout: 15_000, message: 'the column laid out again for the question come back' }).toEqual(before)
+  await elsewhere.close()
+  expect(await boxes(page)).toEqual(before)
   await covers()
   // A failure, over the message with a button.
   await replyNotSent(page, bar)
