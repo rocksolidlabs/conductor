@@ -39,6 +39,9 @@ const (
 	CtlAnswerOK = "answer_ok"
 	// CtlSubmitOK says the owner entered a submit that named a request id (SubmitOK, #322).
 	CtlSubmitOK = "submit_ok"
+	// CtlSubmitEntry tells the connection that sent a submit asking
+	// wantEntry which transcript entry it made (SubmitEntry).
+	CtlSubmitEntry = "submit_entry"
 )
 
 // Error codes carried by CtlError.
@@ -214,6 +217,16 @@ type Submit struct {
 	// session, the line is refused (not_sent), nothing written. Absent
 	// means the mark; an older owner ignores it.
 	Expand bool `json:"expand,omitempty"`
+	// WantEntry, on a submit naming a request (ReqID), asks to be told
+	// which transcript entry the line made: when a chat takes the line
+	// (makes its entry and queues it), the connection that sent it, and
+	// no other, is sent SubmitEntry naming the request and the entry's
+	// seq, before the entry's own TRANSCRIPT frame. It is no acknowledgement:
+	// the request's own word (submit_ok or an error) still comes, before
+	// or after it. A terminal makes no entry, and a line refused or not
+	// queued none either: no such word comes. Without ReqID it asks
+	// nothing. Sent only to an owner whose welcome says SubmitEntry.
+	WantEntry bool `json:"wantEntry,omitempty"`
 }
 
 // MaxSubmit bounds the text of a submit message, in bytes: a reply box's line.
@@ -239,6 +252,22 @@ func (m Submit) Valid() bool {
 type SubmitOK struct {
 	T         string `json:"t"`
 	RequestID string `json:"requestId"`
+}
+
+// SubmitEntry tells the connection that sent the submit ReqID, which
+// asked WantEntry, the seq of the transcript entry its line made (owner ->
+// that client alone). It says which entry, and nothing of the line's
+// fate: the request's own word still comes.
+type SubmitEntry struct {
+	T     string `json:"t"`
+	ReqID string `json:"reqId"`
+	Seq   uint64 `json:"seq"`
+}
+
+// Valid reports whether m names a request (1 to MaxAnswerReqID bytes of
+// printable ASCII, no space) and an entry (Seq above zero).
+func (m SubmitEntry) Valid() bool {
+	return m.T == CtlSubmitEntry && m.ReqID != "" && ValidAnswerReqID(m.ReqID) && m.Seq > 0
 }
 
 // Answer replies to the question the client was shown (client -> owner,
@@ -550,6 +579,10 @@ type Welcome struct {
 	// submit_ok or an error naming it, and takes unlessWaiting (#322):
 	// absent from an older owner, which types the line and says nothing.
 	SubmitAck bool `json:"submitAck,omitempty"`
+	// SubmitEntry says the owner takes a submit's wantEntry and tells the
+	// sending connection which entry the line made (proto.SubmitEntry): a
+	// client asks nothing of an owner whose welcome lacks it.
+	SubmitEntry bool `json:"submitEntry,omitempty"`
 	// Decisions says this connection is a decision link's (decisions.go):
 	// it takes the lane's reads and TypeDecide frames. Absent otherwise and
 	// from an older owner, to whom a client sends none.
@@ -582,6 +615,19 @@ type Welcome struct {
 	// welcomed (way.go, Way.Moving): absent otherwise, and from an older
 	// owner.
 	Moving bool `json:"moving,omitempty"`
+	// Opens and OpensShown are the way message's (way.go, Way.Opens,
+	// Way.OpensShown) as the connection is welcomed: the session opens in
+	// Chat, and its terminal is shown meanwhile. Only on a session in its
+	// terminal, OpensShown only beside Opens; absent otherwise, and from an
+	// older owner, whose page shows the terminal.
+	Opens      bool `json:"opens,omitempty"`
+	OpensShown bool `json:"opensShown,omitempty"`
+	// EscapeKey says the owner takes this connection's key (Key) naming a
+	// standalone Escape: on a session that opens in Chat alone, to a
+	// connection the owner reads it from (absent otherwise, and from an
+	// older owner, to which a client sends none: an older one closes on
+	// it). A client sends it only while the session opens in Chat.
+	EscapeKey bool `json:"escapeKey,omitempty"`
 	// PermissionAnswer says the owner takes this connection's
 	// permission_answer: a chat's welcome to the operator's own connection
 	// alone (absent to every other, and from an older owner), so that only
@@ -783,4 +829,42 @@ func HelloSize(cols, rows uint16) bool {
 // NewError builds an encoded error control frame.
 func NewError(code, message string) []byte {
 	return MustControl(ErrorMsg{T: CtlError, Code: code, Message: message})
+}
+
+// CtlKey names one key a person pressed, which the page tells as a whole
+// key apart from the bytes it writes (Key): client -> owner, controllers
+// only, sent only to an owner whose welcome says EscapeKey.
+const CtlKey = "key"
+
+// KeyEscape is the one key a key message names: a standalone Escape, the
+// key itself and nothing after it.
+const KeyEscape = "escape"
+
+// MaxKeyMessage bounds a key message's payload, in bytes: one past it is
+// refused (bad_frame), nothing written.
+const MaxKeyMessage = 64
+
+// Key is a key message (CtlKey): the key a person pressed, written to the
+// program as the bytes its terminal writes for it (0x1b for Escape), in its
+// turn among the connection's keys, and told to the session as that whole
+// key, never as the start of a longer sequence.
+type Key struct {
+	T   string `json:"t"`
+	Key string `json:"key"`
+}
+
+// DecodeKey reads a key message strictly (no field it does not know),
+// within MaxKeyMessage bytes, naming KeyEscape; anything else is refused.
+func DecodeKey(payload []byte) (Key, error) {
+	var m Key
+	if len(payload) > MaxKeyMessage {
+		return m, fmt.Errorf("proto: a key message past %d bytes", MaxKeyMessage)
+	}
+	if err := decodeStrict(payload, &m); err != nil {
+		return m, fmt.Errorf("proto: bad key message: %w", err)
+	}
+	if m.T != CtlKey || m.Key != KeyEscape {
+		return m, fmt.Errorf("proto: a key message naming %q", m.Key)
+	}
+	return m, nil
 }

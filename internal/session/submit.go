@@ -324,6 +324,16 @@ type Submission struct {
 	// Only the call sites whose name is a person's set it; it says nothing
 	// of who may answer anything.
 	ByPerson bool
+	// Entry, when set, is called once with the seq of the transcript entry
+	// the line made, in the step that makes the entry and queues the line,
+	// before the entry's frame goes to any viewer (submitProtocol, under
+	// the session's lock): a socket tells its sender which entry its line
+	// made (proto.SubmitEntry), so the word comes before the entry on the
+	// sender's connection. Never in a terminal, which makes no entry, nor
+	// for a line refused or not queued. Only the sockets that read a
+	// submit asking wantEntry set it. Entry must not call the session and
+	// must not wait: it only queues a frame (Local.Send).
+	Entry func(seq uint64)
 }
 
 // promptOnly reports whether sub is typed only at the agent's prompt: its
@@ -552,6 +562,13 @@ type SubmitResult struct {
 	// because its turn is under way or lines wait before it, no question
 	// showing: the skip's reason is the turn (NotSentInTurn), not a prompt.
 	InTurn bool
+	// Written is set, with ErrMoving, on a chat's message that a move
+	// found already written to the agent and not yet acknowledged (the
+	// move's leaving the chat finishes it, as every message it finds, with
+	// ErrMoving): the agent may have it. Only a viewer's submit word reads
+	// it (SubmitWord: the code unconfirmed); every other caller hears
+	// ErrMoving, as from any move.
+	Written bool
 	// landed, when set, is the Enter's write begun and not finished when
 	// its time ran out: the program has not taken it yet, and it gives the
 	// write's result once it has (landEnter).
@@ -778,7 +795,7 @@ func (s *Local) Submit(ctx context.Context, sub Submission) (SubmitResult, error
 		// while the program is known not to read, and is withdrawn when
 		// the session ends its controller (not when the controller only
 		// goes): its text, and its Enter once the text is typed.
-		wait:     writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait, from: from, gone: sub.Withdrawn, hold: sub.Hold},
+		wait:     writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait, from: from, gone: sub.Withdrawn, hold: sub.Hold, line: true},
 		aside:    aside,
 		claim:    new(atomic.Uint64),
 		decision: sub.Decision,
@@ -2083,7 +2100,7 @@ func (s *Local) enterAgain(ctx context.Context, atPrompt func() error, last bool
 	guard := s.enterGuard(func(att Attention) bool {
 		return att.State == AttentionNeedsInput
 	})
-	again := writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait, guard: func() error {
+	again := writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait, line: true, guard: func() error {
 		if err := atPrompt(); err != nil {
 			return err
 		}
@@ -2169,6 +2186,16 @@ func (s *Local) BracketedPaste() (seen, on bool) {
 // output like any other.
 var titleOnly = regexp.MustCompile(`^(?:\x1b\][02];[^\x07\x1b]*(?:\x07|\x1b\\))+$`)
 
+// SubmitEntryWord tells the connection that sent the submit reqID which
+// transcript entry its line made (proto.SubmitEntry): nil for a submit
+// that named no request, which asked nothing.
+func SubmitEntryWord(reqID string, seq uint64) []byte {
+	if reqID == "" || seq == 0 {
+		return nil
+	}
+	return proto.MustControl(proto.SubmitEntry{T: proto.CtlSubmitEntry, ReqID: reqID, Seq: seq})
+}
+
 // SubmitWord is the owner's word on a submit that named a request id
 // (#322, proto.Submit.ReqID): nil for one that named none (nothing is
 // said, as before) and for one accepted while the program takes it slowly
@@ -2179,10 +2206,15 @@ var titleOnly = regexp.MustCompile(`^(?:\x1b\][02];[^\x07\x1b]*(?:\x07|\x1b\\))+
 // nothing, no error), with ErrNotAtPrompt's when it held it back because
 // the screen was not the agent's prompt (NotAtPrompt), input_failed when the line was typed and not entered
 // (the session's turn is held), too_many_requests, session_ended,
-// read_only, bad_frame.
+// read_only, bad_frame; moving, or unconfirmed for a chat's message a
+// move found already written (Written: the agent may have it, so its
+// sender never takes it for a line nothing of was delivered).
 func SubmitWord(reqID string, res SubmitResult, err error) []byte {
 	if reqID == "" || errors.Is(err, ErrSubmitPending) {
 		return nil
+	}
+	if res.Written && errors.Is(err, ErrMoving) {
+		err = ErrUnconfirmed
 	}
 	if err == nil && !res.Typed && !res.Entered {
 		// The guard held it: the session was asking, or the screen was not

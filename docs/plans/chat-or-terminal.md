@@ -54,18 +54,22 @@ session's typed entries are its **transcript**.
 **The terminal is the door.** Every session starts in its terminal, as
 today: a launch, a resume, a crew's member. There the agent's own
 program asks its own trust question and loads what it loads. A chat is
-only what a person gets by pressing Chat on a session at rest in its
-terminal. Conductor asks no trust question and keeps no trust.
+entered only by a move from the terminal (I21). Conductor asks no trust
+question and keeps no trust.
 
 ## What a person sees when it is done
 
 A person opens a Claude Code session as today. It runs in its terminal.
 
-Every session's header has a switch: **Chat | Terminal**. Once the
-agent has replied once, pressing Chat turns the session into a chat when
-the agent's turn ends; before that, the switch says "Chat opens after
-the agent's first reply." It is the same session: same link, same
-people, same history.
+Every session's header has a switch: **Chat | Terminal**. Pressing Chat
+turns the session into a chat when the agent's turn ends; before the
+agent's first reply, at once, to a fresh chat, where its terminal shows
+the agent's own prompt and nothing was typed into it. A session launched
+as Chat opens in Chat: its agent starts in its terminal, under the chat
+drawn starting, and once its own program draws its prompt the session
+moves to a fresh chat by itself; the task typed at the launch is its
+first message. It is the same session: same link, same people, same
+history.
 
 The chat is quiet. It shows what the person wrote and what the agent
 wrote. Each turn's work is one line, "12 steps", that opens to the
@@ -1308,9 +1312,10 @@ changes, all through `Local`'s calls above:
 ### 9. The move between ways
 
 Only for a person's own session in the first cut, only when a turn has
-ended, in place: the Conductor session, its id, its links, its people,
-its record and its listing stay. Never two writers. The move is the only
-way a session becomes a chat.
+ended or, as a fresh move, from a terminal that shows the agent's own
+prompt (below, and design 14), in place: the Conductor session, its id,
+its links, its people, its record and its listing stay. Never two
+writers. The move is the only way a session becomes a chat.
 
 **The route.** `POST /api/sessions/{id}/way {"to": "terminal" |
 "protocol"}`, the operator's alone (`requireAdmin`, as Stop's
@@ -1320,13 +1325,63 @@ time; a second press replaces it); the session says so in one line
 ("Moves to Chat when this turn ends."), and the `way` message tells
 every viewer (design 6).
 
-**Offered only once the session has had a turn that ended.** A move to
-Chat is offered only once the session's terminal has reported a turn
-that ended (attention `done` from a source that reports turns,
+**Before the first reply, a fresh move.** A move to Chat that continues
+the conversation is made only once the session's terminal has reported
+a turn that ended (attention `done` from a source that reports turns,
 `ReportsTurn`): there is then a conversation to continue, and the
-agent's own program has run in that folder to its prompt. Before that
-the switch says "Chat opens after the agent's first reply." and the
-route answers `move_refused` with those words.
+agent's own program has run in that folder to its prompt. Before that a
+press of Chat is sent all the same, and the route judges it by the one
+admission of a fresh move (`admitFreshLocked`, `internal/session/opening.go`):
+Claude Code, launched fresh with no first message, nothing written to
+its terminal but the terminal's own replies to the program's queries
+and answers to its startup questions, no question showing and no
+attention asking, and the agent's prompt read by its shape on a whole
+frame. Admitted, the move is made at once, to a fresh chat on a new
+conversation. At a startup question it is refused `move_refused` "Its
+terminal does not show the agent's prompt."; otherwise the move is
+noted, "Moves to Chat after the agent's first reply.", and made after
+it.
+
+**A launch as Chat opens in Chat** (the opening, issue 1252). A person's
+launch as Chat that carries no first message, of an agent whose catalog
+listing says `opensChat` (Claude Code), starts in its terminal and moves
+to a fresh chat by itself once the agent's own program draws its prompt,
+by the same admission; the welcome and every `way` message say `opens`
+while it does, and `opensShown` once its terminal is shown meanwhile (the
+program asks a startup question Conductor recognises, or shows a screen
+that is neither its prompt nor a question for a while). The server
+delivers no message to that chat: the Launch dialog keeps the task as the
+session's first line, in the launching window, and that window sends it
+as an ordinary chat line once its connection has seen the move completed
+(the way the chat's, no move under way), for the agent to expand where
+its connection may send such a line, else back to the box. Something
+written into the terminal meanwhile, an attention that asks a person, or
+the chat's failed start ends the opening, and the session is a launch as
+Chat of the older shape (below, its move noted for after the first
+reply); the first line then goes back to the session's chat draft and is
+never typed. A press of Terminal ends it with nothing noted. A launch
+with a first message (an API client, the CLI), and an agent the listing
+does not mark, are the older shape, unchanged.
+
+While the terminal is shown with the line that says the move to come,
+the window that holds the task draws it under that line as the person's
+own row, the row the chat draws for a first line (picture, name, text):
+two lines of its text at most, the rest cut with an ellipsis, the whole
+text in the row for a screen reader and as its title on hover. The row
+is text alone and takes no focus and no key; it goes when the task is
+sent, goes back to the box, or the opening ends.
+
+A first line leaves a running opening only on a confirmed end (the
+session's own ended status, seen by its view) or the server's removal
+(the events stream's `removed`), never because a list does not name the
+session: a poll answered from before the launch omits it. A session
+removed while the window's stream was down keeps its unsent line in the
+window's memory until a reload. A change of the window's workbench
+token (set, changed or forgotten: another person may hold the window)
+clears every first line and every opening's mark at once, before the
+sessions' list read with the new token; a launch takes the credentials
+at its press, sends nothing when they change before it is sent, and
+keeps nothing for a session whose answer came after a change.
 
 **Made only when all hold at the moment of the move**, else it stays
 noted and the line says why in one sentence:
@@ -1442,8 +1497,11 @@ conversation, and a hand-off of a running turn makes two writers.
   on every session of an agent whose entry has a protocol (`AgentInfo`).
   The side the session runs is selected; the other side moves the
   session (design 9), at once when the turn has ended, else at its end,
-  with one line saying which, and before the first reply "Chat opens
-  after the agent's first reply." Shown to a link's viewer as a label of
+  with one line saying which; before the first reply a press is sent and
+  the line says what the route answered. While a session opens in Chat
+  its chat is drawn starting and Chat is selected; while its terminal is
+  shown meanwhile, Terminal is selected and the line above the terminal
+  says "Moves to Chat once <agent> is ready." Shown to a link's viewer as a label of
   the way, with no action. Below `sm` it is two items in More (the
   header keeps Back, name, People and More).
 - **The chat**, `ChatView.vue`, in the body's main pane where
@@ -1574,7 +1632,9 @@ Every string is one short sentence.
 | `interrupt` on a terminal session (`not_protocol`) | "Stop is for a chat; use the agent's own key in its terminal." |
 | `interrupt` with no turn (`no_turn`) | "The agent is not working on anything." |
 | the switch for an unqualified version | "This version of Claude Code can only run in its terminal." |
-| the switch before the first reply | "Chat opens after the agent's first reply." |
+| a press of Chat at a startup question, before the first reply (`move_refused`) | "Its terminal does not show the agent's prompt." |
+| the chat of a session that opens in Chat, while its agent starts (the agent's row) | "Starting <agent>…" |
+| the line above the terminal of a session that opens in Chat, shown meanwhile | "Moves to Chat once <agent> is ready." |
 | a start that never became ready (back to the terminal) | "Claude Code did not start a chat." |
 | a signed-out agent (back to the terminal) | "Claude Code is not signed in; sign in from its terminal." |
 | a line the driver cannot read | "Claude Code sent something Conductor cannot read; the session ended." |
@@ -1834,8 +1894,9 @@ terminals." becomes "A crew member's way is its run's."
 **A default of Chat.** For crews, the crew's own choice: the crew editor
 says "Members run as: Terminal | Chat", Terminal by default, and the
 launch sheet and Dispatch's launch show it. No server-wide default in
-this step. A person's own session has no default of Chat: it moves
-after its first reply, as step 1 builds.
+this step. A person's own session has no default of Chat: a launch as
+Chat opens in Chat (design 9), by the rule above for a member: its
+terminal first, the agent's own prompt, then a fresh chat.
 
 **What it asks of a launch.**
 
@@ -2173,7 +2234,11 @@ builder: answered for Claude Code on 2026-11-24).
   reconnect is sent every entry changed since the mark it holds.
 - **I21. Every session starts in its terminal.** No launch, resume or
   constructor starts a session in the protocol way; a chat is entered
-  only by a move from a terminal session that has had a turn that ended.
+  only by a move from a terminal session that has had a turn that ended,
+  or by a fresh move (a crew member of a Chat run, a person's launch as
+  Chat, a person's press of Chat) from a terminal that shows the agent's
+  own prompt, no question showing and nothing written to it but answers
+  to its startup questions.
 
 ## The rows
 
@@ -3518,6 +3583,76 @@ and `chat-layout`, each on a server of its own with `claude-proto` and
 - The note on the vendor's terms is shown when a move to Chat noted
   elsewhere is made by itself, as for a press of Chat: choosing Chat in
   the dialog is that press.
+
+**As built, the opening in Chat** (#1252; `internal/session/opening.go`,
+`crew.OpenInChat`, `utils/pendingLine.ts`, `composables/usePendingLine.ts`,
+`web/e2e/chat-open.spec.ts`):
+
+- The Launch dialog withholds the task from a launch as Chat of an agent
+  whose listing says `opensChat`, and names the session from it as the
+  server would; every other launch sends what it sent (`launchTask`). The
+  task is the session's first line, in an app-scope store beside the box
+  drafts, in the launching window alone; it does not outlive a reload.
+- While the session opens and its terminal is not shown, the chat is
+  drawn over the attached terminal, which is sized as any terminal and
+  inert under it (it answers the program's queries; nothing else is
+  written): no transcript is read, the first line is the person's row and
+  the agent's row says "Starting <agent>…". In the window that knows the
+  session opens (it launched it, or its connection said so) the chat stays
+  drawn starting while the move to it runs. Chat is selected; the box
+  takes the cursor when there is no first line.
+- The first line has four states: never sent (a second line is not taken
+  and stays in the box), on its way, refused with nothing delivered (back
+  to the box with the server's words), and uncertain: no word in time, or
+  any end that may have delivered it, a failed write among them (shown as
+  "Sent, not yet confirmed." and never sent again); its row gives way to
+  the entry the server names to the sending connection alone
+  (`submit_entry`, asked with `wantEntry`; no text or name is compared),
+  and the line is kept until its connection's own word: the
+  acknowledgement, or a refusal that returns its text, however late it
+  comes while the connection lives. A viewer's line written to the agent
+  when a move ends the chat is told `unconfirmed`, never `moving`; inside
+  the server every caller still hears that the session moved.
+- A press of Terminal ends the opening also while the terminal is shown
+  (from the switch, and from More on a phone); a session that ends while it
+  opens shows its terminal; either way the first line goes back to the
+  chat's draft. It goes by itself once only
+  where the connection may send a line for the agent to expand and the
+  person wrote it; a control link's line goes back to its box. A line that
+  goes back never overwrites another draft.
+- While the terminal is shown meanwhile, Terminal is selected and "Moves
+  to Chat once <agent> is ready." stands above the pane, over every other
+  line; the question's own choices are offered as for any startup
+  question.
+- Which keys keep the session on its way to Chat: the question's own
+  choices in the app, or in its terminal one key at a time, Enter, an
+  arrow or a digit at the trust question (as before: the rule of the
+  output's tail, behind the barrier below); and at a question whose
+  catalog entry names its active forms (Claude Code's question about a
+  folder's tool servers) the keys of the form drawn now, judged by one
+  observation of it alone: the question asked as an instance not answered
+  in the terminal, the frame whole (uncut), exactly one heading of a
+  startup question on it, of that question, exactly one of its forms' foot
+  lines below it, and not the agent's prompt; checked again at the write's
+  commit under the session's lock (the same instance, unanswered, and the
+  screen watcher's revision unmoved: it is moved before every change of
+  that screen, a feed's write or a resize). Space where the form offers it;
+  Escape only as a key the page names (the `key` message, sent only while
+  the session opens in Chat and the welcome says `escapeKey`): a named
+  Escape is a whole key, exempt where the form offers it and answering the
+  question then, and a write anywhere else; a byte Escape is unresolved as
+  before. An Enter answers every form wherever it lands (the session
+  cannot know which row the program stands on as a key lands: its output
+  says nothing of which keys it reflects), so Enter and Escape, the only
+  keys that close a form, always consume it. After any key that answers a startup question no key is exempt until a
+  question is asked anew (the barrier). A key before the question is asked
+  is a write at a question with forms. The attention of a question with
+  forms follows its form in every session: withdrawn once a whole frame
+  shows none of its forms, its heading left above the prompt or not.
+  A report's prefix that nothing completes (a lone byte Escape) does not
+  hold the opening for good: the same prefix unresolved at eight looks in a
+  row ends it, noted as a launch as Chat of the older shape, the written
+  fact and the prefix left as they are.
 
 ### Row 8: the declaration on the Agents page, the digest and the package's way
 

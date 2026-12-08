@@ -485,6 +485,12 @@ func validate(a Agent) error {
 		if err := validateTrustAnswers(q.Answers); err != nil {
 			return fmt.Errorf("agent %s: questions[%d].answers: %w", a.ID, i, err)
 		}
+		if q.InTerminal && (q.Anytime || q.AnswersFromScreen || len(q.Answers) > 0) {
+			return fmt.Errorf("agent %s: questions[%d].inTerminal: only for a startup question with no answers", a.ID, i)
+		}
+		if err := validateActiveForms(q); err != nil {
+			return fmt.Errorf("agent %s: questions[%d].activeForms: %w", a.ID, i, err)
+		}
 		if q.AnswersFromScreen && (!q.Anytime || len(q.Answers) > 0 && q.Words == "") {
 			return fmt.Errorf("agent %s: questions[%d].answersFromScreen: only for a question asked at any time (anytime), and with answers of its own only with words (a form's top row)", a.ID, i)
 		}
@@ -991,7 +997,42 @@ type Question struct {
 	// before one, its keys type into that field, so the question offers
 	// no choices and is answered in the terminal. A pattern as Prompt is.
 	TypedAnswers string `json:"typedAnswers,omitempty"`
+	// InTerminal marks a startup question that is answered in its
+	// terminal, by the program's own keys: Conductor offers no answer for
+	// it (it declares none), and a Brakeman turn that meets it is not ended
+	// as at a screen no answer passes. Only for a startup question with no
+	// answers, not one asked at any time. Claude Code's question about a
+	// folder's own tool servers is one.
+	InTerminal bool `json:"inTerminal,omitempty"`
+	// ActiveForms are the forms in which the question waits for an answer,
+	// each told by its own foot line and naming the keys of its own it
+	// offers beyond every dialog's (a digit, Enter, an arrow): only
+	// KeySpace and KeyEscape, each at most once. While a session that
+	// opens in Chat shows the question in exactly one of its forms, asked
+	// and not yet answered, a person's single key that form offers is
+	// taken as an answer to it (the written fact's exemption). Only for a
+	// startup question with no answers, not one asked at any time; at most
+	// MaxActiveForms. Any other value is refused, never ignored.
+	ActiveForms []ActiveForm `json:"activeForms,omitempty"`
 }
+
+// ActiveForm is one form of a startup question (Question.ActiveForms).
+type ActiveForm struct {
+	// Foot is a pattern of the form's own foot line, as Prompt is: what
+	// tells this form from the question's others, a row below its heading.
+	Foot string `json:"foot"`
+	// Keys are the keys of its own the form offers: KeySpace, KeyEscape.
+	Keys []string `json:"keys,omitempty"`
+}
+
+// The keys a question's form may name (ActiveForm.Keys).
+const (
+	KeySpace  = "space"
+	KeyEscape = "escape"
+)
+
+// MaxActiveForms bounds Question.ActiveForms.
+const MaxActiveForms = 2
 
 // MaxQuestions bounds Agent.Questions.
 const MaxQuestions = 8
@@ -1003,6 +1044,14 @@ func cloneQuestions(qs []Question) []Question {
 	out := make([]Question, len(qs))
 	for i, q := range qs {
 		q.Answers = append([]Answer(nil), q.Answers...)
+		if q.ActiveForms != nil {
+			forms := make([]ActiveForm, len(q.ActiveForms))
+			for j, f := range q.ActiveForms {
+				f.Keys = slices.Clone(f.Keys)
+				forms[j] = f
+			}
+			q.ActiveForms = forms
+		}
 		out[i] = q
 	}
 	return out
@@ -1027,6 +1076,33 @@ func validateTrustAnswers(answers []Answer) error {
 		}
 		if a.Input == "" || len(a.Input) > MaxTrustAnswerInput {
 			return fmt.Errorf("answer %d: keys of 1 to %d bytes", i+1, MaxTrustAnswerInput)
+		}
+	}
+	return nil
+}
+
+// validateActiveForms checks q's ActiveForms: only on a startup question
+// with no answers, not one asked at any time; at most MaxActiveForms, each
+// with a foot that compiles as a pattern does and keys only KeySpace and
+// KeyEscape, each at most once.
+func validateActiveForms(q Question) error {
+	if len(q.ActiveForms) == 0 {
+		return nil
+	}
+	if q.Anytime || q.AnswersFromScreen || len(q.Answers) > 0 {
+		return errors.New("only for a startup question with no answers")
+	}
+	if len(q.ActiveForms) > MaxActiveForms {
+		return fmt.Errorf("at most %d", MaxActiveForms)
+	}
+	for i, f := range q.ActiveForms {
+		if _, err := CompilePattern(f.Foot); err != nil {
+			return fmt.Errorf("[%d].foot: %w", i, err)
+		}
+		for j, k := range f.Keys {
+			if k != KeySpace && k != KeyEscape || slices.Index(f.Keys, k) != j {
+				return fmt.Errorf("[%d].keys[%d]: %q is not a key a form can name (%q or %q, each once)", i, j, k, KeySpace, KeyEscape)
+			}
 		}
 	}
 	return nil

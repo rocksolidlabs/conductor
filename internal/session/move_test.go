@@ -109,6 +109,8 @@ func wayMsg(t *testing.T, sink *chanSink, what string, ok func(proto.Way) bool) 
 		w.Noted, _ = m["noted"].(string)
 		w.Why, _ = m["why"].(string)
 		w.Moving, _ = m["moving"].(bool)
+		w.Opens, _ = m["opens"].(bool)
+		w.OpensShown, _ = m["opensShown"].(bool)
 		if ok(w) {
 			got = w
 			return true
@@ -513,9 +515,10 @@ func (s *Local) atRestWhy() (string, bool) {
 	return s.atRestLocked()
 }
 
-// I21: a move to Chat is refused before the terminal's first turn has
-// ended, in the plan's words; after a done from a source that reports
-// turns it is made. A bell's or an operator's done is no turn's.
+// I21: a move to Chat pressed before the terminal's first turn has ended,
+// on a session that starts no fresh chat, is noted in the plan's words,
+// made after the first reply: a bell's or an operator's done is no turn's,
+// and after a done from a source that reports turns it is made.
 func TestMoveNeedsAFirstTurnInside(t *testing.T) {
 	p := newFakeProc()
 	s := NewLocal(Info{ID: "sess", Kind: KindServer, Cwd: realDir(t, t.TempDir()), Cols: 80, Rows: 24,
@@ -523,15 +526,15 @@ func TestMoveNeedsAFirstTurnInside(t *testing.T) {
 	t.Cleanup(func() { _ = s.Stop(context.Background()); p.exit() })
 	f := sessiontest.NewFakeProtocol()
 	s.SetAttention(AttentionDone, "marked", SourceAdmin)
-	_, err := s.SwapWay(WayProtocol, MoveStarts{Protocol: f.Start()})
-	var r *MoveRefusal
-	if !errors.As(err, &r) || r.Words != FirstReplyWords {
-		t.Fatalf("before a turn: %v", err)
+	st, err := s.SwapWay(WayProtocol, MoveStarts{Protocol: f.Start()})
+	if err != nil || st.Noted != WayProtocol || st.Why != AfterFirstReplyWords || st.Moving {
+		t.Fatalf("before a turn: %+v, %v", st, err)
+	}
+	if len(f.Calls()) != 0 {
+		t.Fatalf("a chat started before the first reply: %v", f.Calls())
 	}
 	s.SetAttention(AttentionDone, "a turn", SourceAPI)
-	if st, err := s.SwapWay(WayProtocol, MoveStarts{Protocol: f.Start()}); err != nil || !st.Moving {
-		t.Fatalf("after a turn: %+v, %v", st, err)
-	}
+	moveWaitFor(t, "the noted move made", func() bool { return s.Way() == WayProtocol })
 	settled(t, s)
 	if s.Way() != WayProtocol {
 		t.Fatalf("way %q", s.Way())
@@ -562,10 +565,14 @@ func TestFirstTurnIsWhatTheMoveJudges(t *testing.T) {
 		if s.Info().FirstTurn {
 			t.Fatalf("%s: firstTurn already", when)
 		}
-		_, err := s.SwapWay(WayProtocol, MoveStarts{Protocol: f.Start()})
-		var r *MoveRefusal
-		if !errors.As(err, &r) || r.Words != FirstReplyWords {
-			t.Fatalf("%s: %v", when, err)
+		// Noted, made after the first reply; taken back, so that the turn's
+		// end below makes nothing.
+		st, err := s.SwapWay(WayProtocol, MoveStarts{Protocol: f.Start()})
+		if err != nil || st.Noted != WayProtocol || st.Why != AfterFirstReplyWords {
+			t.Fatalf("%s: %+v, %v", when, st, err)
+		}
+		if st, err := s.SwapWay(WayTerminal, MoveStarts{Protocol: f.Start()}); err != nil || st.Noted != "" {
+			t.Fatalf("%s: taken back: %+v, %v", when, st, err)
 		}
 	}
 	refused("a resumed conversation")

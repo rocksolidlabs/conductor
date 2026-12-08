@@ -194,6 +194,17 @@ type Options struct {
 	// (MoveFresh, MoveResumed).
 	MemberWay     string
 	MemberResumes bool
+	// Opens says the session opens in Chat: a person's launch as Chat that
+	// carried no first message, of an agent that starts a fresh chat. It
+	// runs in its terminal until the agent's own program draws its prompt
+	// with nothing written to it but answers to its startup questions, and
+	// then moves to a fresh chat (OpenFresh, opening.go). Set before the
+	// session is published, so its first welcome says it.
+	Opens bool
+	// LaunchMessage says the session's launch carried a first message,
+	// fixed before the session is published: its press of Chat before its
+	// first reply is never a fresh move.
+	LaunchMessage bool
 	// Questions are the agent's other startup questions (the catalog's
 	// questions; round 13, G2c), held exactly as the trust question is:
 	// source "trust", their answers the choices, typed text refused while
@@ -298,7 +309,7 @@ type Local struct {
 	plansReal string
 	planFiles map[string]bool
 
-	mu   sync.Mutex // guards info, events and lastOutput, and orders ring writes against attaches
+	mu   countedMutex // guards info, events and lastOutput, and orders ring writes against attaches
 	info Info
 	// renamed says a person renamed the session (Rename): a resume of it
 	// starts under info.Name, not the name it was launched with. Under mu.
@@ -452,6 +463,11 @@ type Local struct {
 	// again meanwhile (the program draws it again before it moves on), it
 	// is asked answered, with an id no reply is taken for. Guarded by mu.
 	startupAnsweredWords string
+	// startupAnsweredQ is the catalog's question startupAnsweredWords are
+	// of, nil when it was not known: a question asked again is asked
+	// answered only if it is that question (or either is not known).
+	// Guarded by mu.
+	startupAnsweredQ *StartupQuestion
 	// startupAnsweredFed is how many Feeds the screen the questions asked
 	// during the work are read from had seen when a startup question was
 	// last answered: asked again answered (startupAnsweredWords), it is held
@@ -464,6 +480,25 @@ type Local struct {
 	// screen had been fed then. Held answered, it is cleared once the
 	// screen shows no startup question (escGone). Guarded by mu.
 	heldAnswer heldStartup
+	// startupKeyAnswered is the barrier after an answer: set once a key
+	// answers a startup question (holdStartupAnswered: by its id, or by its
+	// words before it is asked; a reply's choice), and cleared only when a
+	// startup question is asked as a newly established attention instance
+	// that is not consumed as answered already (setAttentionLooked). While
+	// it is set, no raw key is exempt from the written fact (exemptWrite),
+	// whatever the screen shows: the program may have moved on from the
+	// question the key answered, and what is typed next reaches whatever it
+	// shows now. Guarded by mu.
+	startupKeyAnswered bool
+	// startupQ is the catalog's startup question the attention instance id
+	// asks, set as it is asked (setAttentionLooked, attentionOpt.startupQ);
+	// it names the question shown only while id is the shown attention's
+	// (startupQLocked), so a change of the attention leaves it behind.
+	// Guarded by mu.
+	startupQ struct {
+		id string
+		q  *StartupQuestion
+	}
 	// syncCut is how much of a synchronized update's end (syncEnd) the
 	// output fed to the screen the questions asked during the work are read
 	// from last ended with: a read that cut it off (feedAsked). Guarded by
@@ -560,6 +595,55 @@ type Local struct {
 	// refused after either (MoveFresh). Only such a member keeps typedText.
 	typedText atomic.Bool
 	submitted atomic.Bool
+	// written is the terminal's written fact (written.go, account): set
+	// once something other than its automatic replies was committed to
+	// the terminal since it started; reportCarry the prefix of an automatic
+	// report the last committed write left unresolved (nil for none), both
+	// the writer's alone but for a terminal started anew (renewWritten);
+	// exempted counts the writes the one exemption took; carryGen moves
+	// with every change of reportCarry (replaced, completed, dropped, the
+	// terminal started anew), so that the same unresolved prefix is told
+	// from another with the same bytes (UnresolvedGen).
+	written     atomic.Bool
+	reportCarry atomic.Pointer[[]byte]
+	exempted    atomic.Uint64
+	carryGen    atomic.Uint64
+	// opens says the session opens in Chat (Options.Opens) and the opening
+	// lives; opensShown that its terminal is shown meanwhile, never cleared
+	// while it lives (opening.go). Guarded by mu.
+	opens, opensShown bool
+	// openNoteOwed says an opening ended without its chat (EndOpening, its
+	// move's fall back) and owes the note of a launch as Chat
+	// (NoteOpeningEnd); a press of Terminal withdraws it. Guarded by mu.
+	openNoteOwed bool
+	// freshUnused says the session runs as a chat whose conversation a
+	// fresh move began, and no message has ever been appended to its queue:
+	// set by the fresh move alone, cleared at the append (submitProtocol)
+	// and as the chat is left. Guarded by mu.
+	freshUnused bool
+	// beforeAdmit and insideAdmit, tests' seams, run in a fresh move's
+	// admission (admitFresh): after its reading and before its locks, and
+	// with both locks held after the feed count's comparison, before the
+	// commitment.
+	beforeAdmit atomic.Pointer[func()]
+	insideAdmit atomic.Pointer[func()]
+	// writeGate orders the terminal's writes with a fresh move's admission
+	// (written.go); beforeWriteGate and inWriteGate, tests' seams, run on
+	// the writer's goroutine just before a write registers there, and once
+	// it is accounted, before it leaves.
+	writeGate       writeGate
+	beforeWriteGate atomic.Pointer[func()]
+	inWriteGate     atomic.Pointer[func()]
+	// beforeAccount, a test's seam, runs on the writer's goroutine for a
+	// session that opens in Chat just before a write is accounted under
+	// the session's lock (its commit).
+	beforeAccount atomic.Pointer[func()]
+	// promptReads counts the readings ReadPrompt has taken (a test's).
+	promptReads atomic.Uint64
+	// inTerminalAsked is the attention id a startup question answered in
+	// its terminal was last asked with (StartupInTerminal), set by the
+	// change that asks it. Guarded by mu.
+	inTerminalAsked string
 	// endedTurn is the agent's name for the last turn whose end was
 	// recorded (a done whose report named its turn): a done naming it
 	// again is the same report, however much has happened since, and a
@@ -885,6 +969,8 @@ func NewLocal(info Info, proc Process, opts Options) *Local {
 		log:    opts.Log.With("session", info.ID),
 		info:   info,
 		ended:  make(chan struct{}),
+		// The opening lives from the session's start, before any welcome.
+		opens: opts.Opens,
 
 		submitting:  make(chan struct{}, 1),
 		personTyped: make(chan struct{}),
@@ -1695,7 +1781,7 @@ func (s *Local) firePattern(line string) {
 func (s *Local) fireTrust(text string) {
 	s.escGone()
 	if q, words, seen, shown := s.startupSeen(text); q != nil {
-		if s.heldGone(words) {
+		if s.heldGone(words, q) {
 			// An Escape typed at it before it was asked took it away.
 			return
 		}
@@ -1705,12 +1791,16 @@ func (s *Local) fireTrust(text string) {
 			// is never asked.
 			return
 		}
-		s.setAttentionLooked(AttentionNeedsInput, words, SourceTrust, KindPrompt, CleanOptions(q.Answers), unlessWaiting|startupLook, anyTurn, s.trust.LookedAt(), "")
+		// A question answered in its terminal (StartupInTerminal) is
+		// noted so by the id it is asked with, under the lock that asks it.
+		// Which of the catalog's questions it is goes with it (startupQ).
+		opts := []attentionOpt{{inTerminal: q.InTerminal, startupQ: q}}
+		s.setAttentionLooked(AttentionNeedsInput, words, SourceTrust, KindPrompt, CleanOptions(q.Answers), unlessWaiting|startupLook, anyTurn, s.trust.LookedAt(), "", opts...)
 		if len(q.Answers) == 0 {
 			if hook := s.afterAsked.Load(); hook != nil {
 				(*hook)()
 			}
-			s.holdAnswerless(words, seen)
+			s.holdAnswerless(words, q, seen)
 		}
 		// One held answered that the screen no longer shows (the program
 		// took the Escape) is cleared.
@@ -1816,10 +1906,26 @@ func (s *Local) missAsked(text string) {
 // heading still on the screen (and may leave the tail unable to say which
 // question was drawn), and an erased dialog stays in it.
 func (s *Local) startupMayShow() bool {
-	if s.trust == nil || !s.trust.Watching() || s.asked == nil {
-		return false
+	may, _, _ := s.startupMayShowOn()
+	return may
+}
+
+// startupMayShowOn is startupMayShow with the one reading of the screen it
+// was judged on (Seen: its text, whether it is uncut, its revision) and
+// whether the startup questions' watch lasts, as it read that: what the
+// observation of a startup question's form is made from (observeForm), no
+// reading or lock more than startupMayShow's own.
+func (s *Local) startupMayShowOn() (may bool, v Sight, watching bool) {
+	if s.trust == nil || s.asked == nil || !s.trust.Watching() {
+		return false, v, false
 	}
-	whole, _, uncut, _, _ := s.asked.Frame()
+	v = s.asked.Seen()
+	return s.startupMayShowIn(v.Text, v.Uncut), v, true
+}
+
+// startupMayShowIn is startupMayShow's judgement of one reading of the
+// screen: whole its text, uncut whether it shows everything drawn.
+func (s *Local) startupMayShowIn(whole string, uncut bool) bool {
 	if !uncut {
 		// Half a frame, or one cut by a window made smaller: what it shows
 		// is not known. A startup question the output's tail saw drawn may
@@ -1834,6 +1940,87 @@ func (s *Local) startupMayShow() bool {
 		return true
 	}
 	return startupChoiceShown(whole)
+}
+
+// formSeen is the observation of a startup question's form (observeForm):
+// the attention instance it was asked as (id), the form, and the revision
+// of the screen it was read on (rev). A write whose exemption rests on it
+// is exempt only if, at its commit, the same instance is still asked and
+// unanswered and the screen's revision has not moved (formStillLocked).
+type formSeen struct {
+	id   string
+	form ActiveForm
+	rev  uint64
+}
+
+// observeForm is the observation a key written to a session that opens in
+// Chat is judged by while a startup question with forms (ActiveForms) is
+// drawn: routed says the write is judged by it alone, never by the rule of
+// the output's tail (exemptWrite), because an occurrence on the screen v,
+// or the tail's question tailQ, names a question with forms; obs is the
+// observation, nil when there is none. There is one only when all hold:
+// the question shown (shown, taken and barrier read with it) is a startup
+// question asked, its instance neither answered in the terminal nor
+// claimed, and no key has answered one since a question was last asked
+// anew; v shows everything drawn (uncut); exactly one occurrence of any
+// startup question's pattern is on it, of a question with forms, the very
+// question the instance shown asks (shownQ, kept with it as it was
+// asked); exactly one of that question's forms' feet is on
+// it, below that occurrence; and v is not the agent's prompt by its shape
+// (no shape, no observation). A pure function of what the caller read.
+func (s *Local) observeForm(shown Attention, shownQ *StartupQuestion, taken, barrier bool, v Sight, tailQ *StartupQuestion) (routed bool, obs *formSeen) {
+	routed = tailQ != nil && len(tailQ.ActiveForms) > 0
+	text := plainSpaces(v.Text)
+	var q *StartupQuestion
+	at, hits := []int(nil), 0
+	for i := range s.questions {
+		m := s.questions[i].Pattern.FindAllStringIndex(text, -1)
+		if len(m) == 0 {
+			continue
+		}
+		if len(s.questions[i].ActiveForms) > 0 {
+			routed = true
+		}
+		hits += len(m)
+		q, at = &s.questions[i], m[0]
+	}
+	if !routed || hits != 1 || len(q.ActiveForms) == 0 || barrier || taken || !v.Uncut ||
+		shown.State != AttentionNeedsInput || shown.Source != SourceTrust || shown.ID == "" ||
+		q != shownQ ||
+		s.opts.PromptShape == nil || s.opts.PromptShape.MatchString(text) {
+		return routed, nil
+	}
+	var form *ActiveForm
+	feet := 0
+	for i := range q.ActiveForms {
+		for _, m := range q.ActiveForms[i].Foot.FindAllStringIndex(text, -1) {
+			feet++
+			if m[0] >= at[1] && strings.Contains(text[at[1]:m[0]], "\n") {
+				form = &q.ActiveForms[i]
+			}
+		}
+	}
+	if feet != 1 || form == nil {
+		return routed, nil
+	}
+	return true, &formSeen{id: shown.ID, form: *form, rev: v.Rev}
+}
+
+// formStillLocked says the observation f still holds at a write's commit:
+// the instance it was asked as is the one shown, not answered or claimed
+// meanwhile (unless by this write's own key, answered: an Enter that
+// answers, consuming it as the writer took it), no key has answered one
+// since (the same), and the screen's revision has not moved, a change begun
+// and not yet finished included. The caller holds s.mu.
+func (s *Local) formStillLocked(f *formSeen, answered bool) bool {
+	att := s.info.Attention
+	if att.ID != f.id || att.State != AttentionNeedsInput || att.Source != SourceTrust {
+		return false
+	}
+	if !answered && (s.consumed == f.id || s.claimedLocked(f.id) || s.startupKeyAnswered) {
+		return false
+	}
+	return s.asked.Rev() == f.rev
 }
 
 // choiceRow is a dialog's numbered choice as a row of the screen shows it:
@@ -1917,6 +2104,24 @@ type StartupQuestion struct {
 	// highlight stands before one, the dialog's keys type into its field,
 	// and the question offers no choices.
 	Typed *regexp.Regexp
+	// InTerminal marks a startup question answered in its terminal by the
+	// program's own keys (the catalog's inTerminal): it offers no choices,
+	// and StartupInTerminal says it is the one shown.
+	InTerminal bool
+	// ActiveForms are the forms in which the question waits for an answer
+	// (the catalog's activeForms): each told by its foot line, and the keys
+	// of its own it offers. A question with forms is judged, as a key is
+	// written to a session that opens in Chat, by the observation of one
+	// of them alone (observeForm).
+	ActiveForms []ActiveForm
+}
+
+// ActiveForm is one form of a startup question (StartupQuestion.ActiveForms):
+// the pattern of its own foot line, and whether it offers Space and Escape
+// as keys of its own.
+type ActiveForm struct {
+	Foot          *regexp.Regexp
+	Space, Escape bool
 }
 
 // read returns what text, the screen the questions asked during the work
@@ -2618,6 +2823,17 @@ type attentionOpt struct {
 	// id is the question's id, given it as it was asked while a chat's
 	// permission request showed (asideLocked), "" for a new one.
 	id string
+	// inTerminal says the change asks a startup question answered in its
+	// terminal by the program's own keys (StartupQuestion.InTerminal):
+	// the id it is asked with is noted as such (inTerminalAsked) under
+	// the change's lock, so that no reader sees the question shown before
+	// it is known as one (StartupInTerminal).
+	inTerminal bool
+	// startupQ is the catalog's startup question the change asks (fireTrust):
+	// kept with the attention instance it is asked as (startupQ, under the
+	// change's lock), so that what reads the question shown reads which
+	// question it is, never matches its words again.
+	startupQ *StartupQuestion
 }
 
 func (s *Local) setAttentionLooked(state AttentionState, message, source, kind string, options []Option, rules attentionRules, turn, look uint64, plan string, opts ...attentionOpt) error {
@@ -2681,7 +2897,7 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		s.mu.Unlock()
 		return nil
 	}
-	if len(opts) > 0 && opt.asked == nil && opt.turn == "" && opt.id == "" && (opt.only == "" || s.info.Attention.ID != opt.only) {
+	if len(opts) > 0 && opt.asked == nil && opt.turn == "" && opt.id == "" && !opt.inTerminal && opt.startupQ == nil && (opt.only == "" || s.info.Attention.ID != opt.only) {
 		// A change for one question (WithdrawQuestion) that is not the one
 		// shown: under this same lock, the agent's own kept aside and the
 		// question the hold of the turn holds over go if they are that one
@@ -2796,7 +3012,12 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	// read as one) waits on nothing either: the question the screen shows
 	// takes its place, with an id of its own, and a reply naming the one
 	// left is refused.
-	movedOn := rules&startupLook != 0 && waiting && cur.Source == SourceTrust && state == AttentionNeedsInput && source == SourceTrust && !sameWords(words, cur.words())
+	//
+	// So does one that is another catalog question than the one shown,
+	// whatever its words (otherQuestion): a question of its own, with an id
+	// of its own.
+	otherQuestion := opt.startupQ != nil && cur.State == AttentionNeedsInput && cur.Source == SourceTrust && !sameQuestion(s.startupQLocked(cur), opt.startupQ)
+	movedOn := rules&startupLook != 0 && waiting && cur.Source == SourceTrust && state == AttentionNeedsInput && source == SourceTrust && (!sameWords(words, cur.words()) || otherQuestion)
 	if (rules&unlessWaiting != 0 && waiting && !answeredStartup && !movedOn) || (rules&unlessChoices != 0 && answerable) || keepAsked || turnsOwn || startup || paced || lastTurns || staleLook ||
 		held || onScreen || fresh || working || ended || notSettling || worded {
 		// The report of an approval that names its plan, while the dialog
@@ -2955,13 +3176,13 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	// and held so until the screen shows it gone (escGone).
 	heldAsked, startupStill := false, false
 	if rules&startupLook != 0 && state == AttentionNeedsInput {
-		if s.startupAnsweredWords != "" && sameWords(s.startupAnsweredWords, words) {
+		if s.startupAnsweredWords != "" && sameWords(s.startupAnsweredWords, words) && sameQuestion(s.startupAnsweredQ, opt.startupQ) {
 			stillAnswered, startupStill = true, true
 		} else {
-			s.startupAnsweredWords = ""
+			s.startupAnsweredWords, s.startupAnsweredQ = "", nil
 		}
 		if s.heldAnswer.words != "" {
-			if sameWords(s.heldAnswer.words, words) {
+			if sameWords(s.heldAnswer.words, words) && sameQuestion(s.heldAnswer.q, opt.startupQ) {
 				stillAnswered, heldAsked = true, true
 			} else {
 				s.heldAnswer.words = ""
@@ -2975,7 +3196,7 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	// screen, its whole list (a choice changed past what its label shows is
 	// another question, whose reply is weighed against the list now).
 	if !doneOverDone && cur.State == state && sameWords(cur.words(), words) && cur.Source == source && cur.Kind == kind && sameOptions(cur.Options, options) && cur.list == list &&
-		opt.decision == "" && cur.Decision == "" {
+		opt.decision == "" && cur.Decision == "" && !otherQuestion {
 		if rows != "" && rows != cur.rows {
 			// The same question read at another width (the window
 			// resized, its rows broken elsewhere): it is told by its rows
@@ -2995,6 +3216,10 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		// The question showing, adopted as the agent's own below, takes the
 		// place of the one the session kept aside (Info.Kept): told as a
 		// change (OnChange) when what it keeps changes.
+		if opt.startupQ != nil && cur.ID != "" {
+			// The same startup question asked again: kept with its instance.
+			s.startupQ.id, s.startupQ.q = cur.ID, opt.startupQ
+		}
 		keptBefore := s.keptLocked(cur.ID)
 		if ask && cur.ID != "" && !ownShown {
 			// The question showing, now said to be the agent's own: kept
@@ -3102,11 +3327,23 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		if opt.id != "" && state == AttentionNeedsInput {
 			att.ID = opt.id
 		}
+		if opt.inTerminal && state == AttentionNeedsInput {
+			s.inTerminalAsked = att.ID
+		}
+		if opt.startupQ != nil && state == AttentionNeedsInput {
+			// The catalog's question this instance asks (startupQ).
+			s.startupQ.id, s.startupQ.q = att.ID, opt.startupQ
+		}
 		if stillAnswered {
 			// A new instance of the question answered, asked again before
 			// the program drew what follows: consumed, no answer taken.
 			s.consumeLocked(att.ID)
 			s.holdAskedAgain(att.ID, words, heldAsked, startupStill)
+		} else if state == AttentionNeedsInput && source == SourceTrust {
+			// A startup question asked as a newly established instance,
+			// not answered already: the barrier after an answer is lifted
+			// (startupKeyAnswered).
+			s.startupKeyAnswered = false
 		}
 	}
 	if state == AttentionDone {
@@ -3407,6 +3644,10 @@ type AttachOptions struct {
 	// PR-5): its welcome says decisions, so it sends the lane's reads and
 	// decides, which its caller serves.
 	Decisions bool
+	// NamedKeys says the client's caller reads its key messages (proto.Key)
+	// and hands them to InputKey in their turn among its keys: its welcome
+	// says EscapeKey on a session that opens in Chat.
+	NamedKeys bool
 	// Hold, when set, is the client's credential held while one of its
 	// writes is under way (writeWait.hold): a decision link's, whose answer
 	// is begun only while the link stands, checked with the write and held
@@ -3642,6 +3883,7 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 		RunChat:         room != nil,
 		Answer:          true,
 		SubmitAck:       true,
+		SubmitEntry:     true,
 		Decisions:       o.Decisions,
 		Cwd:             welcomeCwd(s.info.Cwd, s.fileAllowed(role)),
 	}
@@ -3664,6 +3906,12 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 	// size or keys until its end, as the window that pressed it does.
 	// Never both (moveStandingLocked).
 	welcome.Noted, welcome.Moving = s.moveStandingLocked()
+	// An opening in Chat (opening.go): another window or a reload shows
+	// what the window that launched it shows.
+	welcome.Opens, welcome.OpensShown = s.openingLocked()
+	// A standalone Escape the page names (proto.Key), only on a session
+	// that opens in Chat, to a client whose caller reads it.
+	welcome.EscapeKey = s.opts.Opens && o.NamedKeys && chat == nil
 	if o.State != nil {
 		// What follows the welcome, said only to a client that asked.
 		switch {
@@ -3913,6 +4161,36 @@ func (s *Local) AnswerInputReq(ctx context.Context, sub *Subscription, question,
 	return s.input(ctx, who, question, data, writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait}, finished)
 }
 
+// ErrNotAKey refuses a key a person named that is not one the session
+// takes as a whole key (InputKey): only proto.KeyEscape.
+var ErrNotAKey = errors.New("session: not a key the session takes by its name")
+
+// InputKey writes the key a person pressed and the page named as a whole
+// key (proto.Key: a standalone Escape), as Input writes its bytes (0x1b),
+// in its turn among the session's writes: the same bytes, the same order.
+// On a session that opens in Chat its written fact's account takes it as
+// that whole key, never as the start of a longer sequence (writeWait.named):
+// exempt only as a key of its own that the form of the startup question
+// asked now offers (observeForm), answering it, and otherwise a write. On
+// any other session it is Input of its bytes.
+func (s *Local) InputKey(sub *Subscription, key string) error {
+	return s.inputKey(context.Background(), sub, key, writeWait{wait: s.opts.InputWait, stall: s.opts.InputWait})
+}
+
+// InputKeyContext is InputKey waiting until ctx ends, as InputContext is
+// Input: a host hands a viewer's keys on from its frame loop.
+func (s *Local) InputKeyContext(ctx context.Context, sub *Subscription, key string) error {
+	return s.inputKey(ctx, sub, key, writeWait{stall: s.opts.InputWait})
+}
+
+func (s *Local) inputKey(ctx context.Context, sub *Subscription, key string, o writeWait) error {
+	if key != proto.KeyEscape {
+		return ErrNotAKey
+	}
+	o.named = s.opts.Opens
+	return s.input(ctx, viewer(sub), "", []byte{0x1b}, o, nil)
+}
+
 // InputContext is Input waiting until ctx ends in place of
 // Options.InputWait (ctx's error then), and refused at once, as Input is,
 // while the program is known not to read: a host hands a viewer's
@@ -4058,6 +4336,23 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 	// the session shows or reads on the screen: a question's choice, a
 	// startup question's answer, a dialog's key (before sets it).
 	toDialog := false
+	// exempt says the keys, as the writer takes them, are the one
+	// exemption from the terminal's written fact (before sets it).
+	exempt := false
+	// obs is the observation of a startup question's form the exemption
+	// rests on (observeForm), nil for none; answered says the keys answered
+	// a startup question as the writer took them (before sets both).
+	var obs *formSeen
+	answered := false
+	// Asked at the commit, under the session's lock for a session that
+	// opens in Chat (the only one an observation is made for): an exemption
+	// that rests on an observation holds only if it still does then.
+	o.exempt = func() bool { return exempt && (obs == nil || s.formStillLocked(obs, answered)) }
+	// A named Escape the exemption took answers the question it was taken
+	// for (rejects it): consumed in the account, under the session's lock.
+	if o.named {
+		o.answer = func() { s.escapeAnsweredLocked(obs, who.id(), who.displayName()) }
+	}
 	// Keys are withdrawn as the connection ends, and, as a submission is,
 	// once its credential no longer stands (a link's: revoked or expired,
 	// or on a host its server not heard from lately), asked as they are
@@ -4182,6 +4477,11 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		quiet = unkeyed || allReports(keys) && !held
 		s.mu.Lock()
 		shown := s.info.Attention
+		// The barrier after an answer, and whether the question shown is
+		// answered in the terminal or claimed, read in the same hold.
+		barrier := s.startupKeyAnswered
+		taken := shown.ID != "" && (s.consumed == shown.ID || s.claimedLocked(shown.ID))
+		shownQ := s.startupQLocked(shown)
 		s.mu.Unlock()
 		if !own {
 			typedEnter = anyKey(keys, func(k []byte) bool {
@@ -4218,15 +4518,23 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// instead (shownDrawn false): a choice of the older one is no
 		// answer to it.
 		shownDrawn := true
+		// drawnNow says the startup watcher's output shows the question
+		// shown drawn now, by its words: the present evidence the one
+		// exemption from the written fact needs (exemptWrite).
+		drawnNow := false
 		if s.trust != nil && shown.State == AttentionNeedsInput && shown.Source == SourceTrust && s.trust.Watching() {
-			if _, drawn := s.startupShown(s.trust.Text()); drawn != "" && !sameWords(drawn, shown.words()) {
+			// Another catalog question drawn since, whatever its words, is
+			// not the one shown (sameQuestion with the question kept with it).
+			if drawnQ, drawn, on := s.startupShownOn(s.trust.Text()); drawn != "" && (!sameWords(drawn, shown.words()) || !sameQuestion(drawnQ, shownQ)) {
 				shownDrawn = false
+			} else {
+				drawnNow = on
 			}
 		}
 		// Whether the keys may reach a startup question at all, asked or
 		// not yet, read off the screen (startupMayShow): then they did not
 		// enter a stranded line's text, and its hold is kept (rawKeys, #224).
-		startup := s.startupMayShow()
+		startup, seen, watching := s.startupMayShowOn()
 		if typed && !quiet && !isTerminalReport(data) {
 			// A person's key: a first message left typed is theirs now.
 			s.firstMessageKeys()
@@ -4286,10 +4594,20 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 		// screen goes behind, so that the watcher asks only what is drawn
 		// after.
 		startupOnScreen, onScreenHeld := false, false
+		startupDrawn := false
 		var startupWords string
+		// tailQ is the question the output's tail shows (startupShownOn).
+		var tailQ *StartupQuestion
 		if s.trust != nil && !quiet && !isTerminalReport(data) && s.trust.Watching() {
 			text := s.trust.Text()
-			if q, words := s.startupShown(text); q != nil && picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, maybe) {
+			q, words, on := s.startupShownOn(text)
+			tailQ = q
+			// A startup question the session recognises on the screen now,
+			// in this reading, whether or not it is asked yet: the present
+			// evidence a raw dialog key's exemption from the written fact
+			// needs (exemptWrite).
+			startupDrawn = on
+			if q != nil && picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, maybe) {
 				startupWords = words
 				if picksStartup(CleanOptions(q.Answers), startupItems(q, text), data, keys) {
 					startupOnScreen = true
@@ -4298,10 +4616,18 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 				}
 			}
 		}
+		// A person's keys to a session that opens in Chat, while a startup
+		// question with forms is drawn: judged by the observation of its
+		// form alone (observeForm), made from what was read above.
+		routed := false
+		if s.opts.Opens && watching && question == "" && !quiet && !isTerminalReport(data) {
+			routed, obs = s.observeForm(shown, shownQ, taken, barrier, seen, tailQ)
+		}
+		exempt = exemptWrite(shown, drawnNow, startupDrawn, barrier, routed, obs, o.named, question, ownAnswer, data)
 		if startupOnScreen && !startupAnswer && !ownAnswer {
 			s.mu.Lock()
 			att := s.info.Attention
-			asked := att.State == AttentionNeedsInput && att.Source == SourceTrust && att.ID != "" && sameWords(att.words(), startupWords)
+			asked := att.State == AttentionNeedsInput && att.Source == SourceTrust && att.ID != "" && sameWords(att.words(), startupWords) && sameQuestion(s.startupQLocked(att), tailQ)
 			s.mu.Unlock()
 			if !asked {
 				// Drawn and not asked yet (the watcher asks once the screen
@@ -4318,7 +4644,8 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// Only the Escape held may answer it: the startup question
 			// showing (or, not asked yet, the one the screen shows, by its
 			// words) is held answered, nothing else done.
-			s.holdStartupAnswered(startupWords, who.id(), who.displayName())
+			s.holdStartupAnswered(startupWords, tailQ, who.id(), who.displayName())
+			answered = true
 		}
 		if (ownAnswer || startupAnswer || startupOnScreen) && s.trust != nil {
 			// The answered screen behind, a look that took its text before
@@ -4329,6 +4656,9 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 			// (shown) is the one they reach, consumed (a person's keys) or
 			// claimed (a reply's, by its guard).
 			s.mu.Lock()
+			// A reply's choice answers too (a person's keys set it again in
+			// holdStartupAnswered below): the barrier after an answer.
+			s.startupKeyAnswered = true
 			s.startupAnswered, s.startupAnsweredAt = true, s.trust.Fed()
 			if s.asked != nil {
 				s.startupAnsweredFed = s.asked.Fed()
@@ -4337,12 +4667,19 @@ func (s *Local) input(ctx context.Context, who typist, question string, data []b
 				startupWords = shown.words()
 			}
 			if startupWords != "" {
-				s.startupAnsweredWords = startupWords
+				// The catalog's question answered: the one shown that the
+				// keys answer, else the one the screen shows.
+				aq := tailQ
+				if k := s.startupQLocked(shown); k != nil && (startupAnswer || ownAnswer) {
+					aq = k
+				}
+				s.startupAnsweredWords, s.startupAnsweredQ = startupWords, aq
 			}
 			s.mu.Unlock()
 			if question == "" {
-				s.holdStartupAnswered(startupWords, who.id(), who.displayName())
+				s.holdStartupAnswered(startupWords, tailQ, who.id(), who.displayName())
 			}
+			answered = true
 			s.trust.Reset()
 		}
 		if typedEnter {
@@ -4617,7 +4954,7 @@ func (s *Local) claimLocked(id, decision string) (uint64, error) {
 	case SourceQuestion:
 		s.noteDialogAnswered(att.words(), att.form)
 	case SourceTrust:
-		s.startupAnsweredWords = att.words()
+		s.startupAnsweredWords, s.startupAnsweredQ = att.words(), s.startupQLocked(att)
 	}
 	return c.token, nil
 }
@@ -5482,8 +5819,14 @@ func (s *Local) startupSeen(text string) (q *StartupQuestion, words string, seen
 	s.feedMu.Lock()
 	v := s.asked.Seen()
 	s.feedMu.Unlock()
-	seen = heldStartup{fed: v.Fed, cols: v.Cols, rows: v.Rows, drawnCols: v.DrawnCols, drawnRows: v.DrawnRows}
+	seen = heldStartup{fed: v.Fed, cols: v.Cols, rows: v.Rows, drawnCols: v.DrawnCols, drawnRows: v.DrawnRows, laid: v.Laid}
 	if v.Uncut && s.lastStartup(v.Text) == "" {
+		return q, words, seen, false
+	}
+	if v.Uncut && len(q.ActiveForms) > 0 && !q.formOn(plainSpaces(v.Text)) {
+		// A question with forms is shown only while one of its forms is
+		// drawn: its heading left above what the program shows next is no
+		// question.
 		return q, words, seen, false
 	}
 	if v.Text != "" {
@@ -5506,15 +5849,23 @@ func (s *Local) startupSeen(text string) (q *StartupQuestion, words string, seen
 // tail's words with the question's reads them the same way. Without the
 // screen, or when it does not show them, the tail's words.
 func (s *Local) startupShown(text string) (*StartupQuestion, string) {
+	q, words, _ := s.startupShownOn(text)
+	return q, words
+}
+
+// startupShownOn is startupShown with whether the question's words are on
+// the screen the questions are read from as it reads it (asked: the screen
+// model, not the output's tail), in the same reading.
+func (s *Local) startupShownOn(text string) (*StartupQuestion, string, bool) {
 	q, words := s.lastStartupQ(text)
 	if q != nil && s.asked != nil {
 		if whole, _, _, _ := s.asked.Whole(); whole != "" {
 			if w := q.words(whole); w != "" {
-				return q, w
+				return q, w, true
 			}
 		}
 	}
-	return q, words
+	return q, words, false
 }
 
 // noteDialogAnswered notes the dialog of words as answered (dialogAnswered),
@@ -6064,6 +6415,7 @@ func (s *Local) holdAskedAgain(id, words string, heldAsked, startupStill bool) {
 		if s.asked != nil {
 			held.cols, held.rows = s.asked.Size()
 			_, held.drawnCols, held.drawnRows = s.asked.DrawnAt()
+			held.laid = s.asked.LaidOut()
 		}
 		if last := s.info.LastAnswer; last != nil && sameWords(last.Message, words) {
 			held.by, held.name = last.By, last.ByName
@@ -6078,7 +6430,11 @@ func (s *Local) holdAskedAgain(id, words string, heldAsked, startupStill bool) {
 // read from had seen as it was written (fed).
 type heldStartup struct {
 	id, words, by, name string
-	fed                 uint64
+	// q is the catalog's question held by its words (not asked yet), nil
+	// when not known: asked, it is asked answered only if it is that
+	// question (or either is not known).
+	q   *StartupQuestion
+	fed uint64
 	// cols and rows are that screen's size then, drawnCols and drawnRows
 	// the size what it showed was laid out for (Screen.DrawnAt): on a
 	// smaller one, or laid out for a smaller one, the question may not
@@ -6086,6 +6442,10 @@ type heldStartup struct {
 	// nothing gone.
 	cols, rows           int
 	drawnCols, drawnRows int
+	// laid is how many times that screen had been laid out then
+	// (Screen.LaidOut): a frame laid out after it, as wide as then, showing
+	// the agent's prompt, shows the program moved on (heldReadable).
+	laid uint64
 }
 
 // holdStartupAnswered notes the startup question showing, or (words, not
@@ -6094,19 +6454,28 @@ type heldStartup struct {
 // with). Consumed (a reply to it refused), not cleared, until the screen
 // shows it gone (escGone: withdrawn) or the next startup question takes
 // its place.
-func (s *Local) holdStartupAnswered(words, by, name string) {
+func (s *Local) holdStartupAnswered(words string, q *StartupQuestion, by, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A key that answers, by the question's id or by its words before it
+	// is asked: no raw key is exempt after it until a startup question is
+	// asked anew (startupKeyAnswered).
+	s.startupKeyAnswered = true
 	held := heldStartup{by: by, name: name}
 	if s.asked != nil {
 		held.fed = s.asked.Fed()
 		held.cols, held.rows = s.asked.Size()
 		_, held.drawnCols, held.drawnRows = s.asked.DrawnAt()
+		held.laid = s.asked.LaidOut()
 	}
 	att := s.info.Attention
-	if att.State == AttentionNeedsInput && att.Source == SourceTrust && att.ID != "" && (words == "" || sameWords(att.words(), words)) {
+	// The instance shown is the one the keys reached only if it is that
+	// catalog question too (q, when known): another with the same words,
+	// drawn and not asked yet, is held answered by its words and question,
+	// and is asked answered already (setAttentionLooked).
+	if att.State == AttentionNeedsInput && att.Source == SourceTrust && att.ID != "" && (words == "" || sameWords(att.words(), words)) && sameQuestion(s.startupQLocked(att), q) {
 		s.consumeLocked(att.ID)
-		held.id = att.ID
+		held.id, held.q = att.ID, s.startupQLocked(att)
 		if prev := s.heldAnswer; prev.id == att.ID {
 			// Held already: by who held it first, the screen at least as
 			// large as either asked for (a key typed at a smaller size
@@ -6119,13 +6488,47 @@ func (s *Local) holdStartupAnswered(words, by, name string) {
 		return
 	}
 	if words != "" {
-		held.words = words
-		if prev := s.heldAnswer; sameWords(prev.words, held.words) {
+		held.words, held.q = words, q
+		if prev := s.heldAnswer; sameWords(prev.words, held.words) && sameQuestion(prev.q, q) {
 			held.by, held.name = prev.by, prev.name
 			held.cols, held.rows = max(held.cols, prev.cols), max(held.rows, prev.rows)
 			held.drawnCols, held.drawnRows = max(held.drawnCols, prev.drawnCols), max(held.drawnRows, prev.drawnRows)
 		}
 		s.heldAnswer = held
+	}
+}
+
+// escapeAnsweredLocked notes the startup question the observation f was
+// made of answered by a person's named Escape (InputKey) the exemption
+// took: the barrier after an answer set, the instance consumed and held
+// answered by who typed it until the screen shows it gone (escGone), and
+// noted as the startup question last answered (startupAnswered and the
+// rest), its screen put behind (the watcher's tail reset), as a sure
+// answer's is. The caller holds s.mu, at the write's commit; the watchers'
+// own locks are taken under it, as a sure answer takes them.
+func (s *Local) escapeAnsweredLocked(f *formSeen, by, name string) {
+	if f == nil {
+		return
+	}
+	s.startupKeyAnswered = true
+	att := s.info.Attention
+	s.consumeLocked(f.id)
+	held := heldStartup{id: f.id, q: s.startupQLocked(s.info.Attention), by: by, name: name}
+	if s.asked != nil {
+		held.fed = s.asked.Fed()
+		held.cols, held.rows = s.asked.Size()
+		_, held.drawnCols, held.drawnRows = s.asked.DrawnAt()
+		held.laid = s.asked.LaidOut()
+		s.startupAnsweredFed = held.fed
+	}
+	s.heldAnswer = held
+	s.startupAnswered = true
+	if s.trust != nil {
+		s.startupAnsweredAt = s.trust.Fed()
+		s.trust.Reset()
+	}
+	if att.ID == f.id {
+		s.startupAnsweredWords, s.startupAnsweredQ = att.words(), s.startupQLocked(att)
 	}
 }
 
@@ -6141,17 +6544,27 @@ func (s *Local) holdStartupAnswered(words, by, name string) {
 // the screen cleared while the question was being asked, counts as after
 // it. Nothing is consumed: the question reads as waiting, not as
 // answered in the terminal.
-func (s *Local) holdAnswerless(words string, seen heldStartup) {
+func (s *Local) holdAnswerless(words string, q *StartupQuestion, seen heldStartup) {
 	if s.asked == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	att := s.info.Attention
-	if att.State != AttentionNeedsInput || att.Source != SourceTrust || att.ID == "" || len(att.Options) != 0 || !sameWords(att.words(), words) || s.heldAnswer.id == att.ID {
+	if att.State != AttentionNeedsInput || att.Source != SourceTrust || att.ID == "" || len(att.Options) != 0 || !sameWords(att.words(), words) || s.heldAnswer.id == att.ID ||
+		!sameQuestion(s.startupQLocked(att), q) {
+		// Only for the catalog question it runs for, shown as it asked it.
 		return
 	}
-	seen.id = att.ID
+	if h := s.heldAnswer; h.id == "" && h.words != "" && h.q != nil && h.q != q {
+		// Never over an answer held, not yet asked, for another catalog
+		// question (a key that reached it while this ask was under way):
+		// its own ask finds it and is asked answered already. A hold of an
+		// instance asked before (by its id) is no longer pending and gives
+		// way, as before.
+		return
+	}
+	seen.id, seen.q = att.ID, q
 	s.heldAnswer = seen
 }
 
@@ -6174,8 +6587,9 @@ func (s *Local) escGone() {
 	fed := s.asked.Fed()
 	s.mu.Lock()
 	att, held := s.info.Attention, s.heldAnswer
+	q := s.startupQLocked(att)
 	s.mu.Unlock()
-	if held.id == "" || att.ID != held.id || att.State != AttentionNeedsInput || att.Source != SourceTrust || fed <= held.fed || !s.screenShowsNoStartup(held) {
+	if held.id == "" || att.ID != held.id || att.State != AttentionNeedsInput || att.Source != SourceTrust || fed <= held.fed || !s.startupScreenGone(held, q) {
 		s.feedMu.Unlock()
 		return
 	}
@@ -6185,11 +6599,80 @@ func (s *Local) escGone() {
 		s.feedMu.Unlock()
 		return
 	}
-	s.startupGone(att.words())
+	s.startupGone(att.words(), q)
 	s.mu.Unlock()
 	s.trust.Reset()
 	s.feedMu.Unlock()
 	s.withdraw(att.ID)
+}
+
+// startupScreenGone reports whether the startup question q, the catalog's
+// question the attention shown asks (startupQLocked; nil when none was
+// kept), held answered (held), is gone from the screen the questions asked
+// during the work are read from: for a question with forms
+// (StartupQuestion.ActiveForms), that
+// screen read as screenShowsNoStartup reads it shows none of its forms, its
+// heading on it or not (a heading the program leaves above what it shows
+// next is no question); for any other, it shows no startup question at
+// all. The caller holds feedMu.
+func (s *Local) startupScreenGone(held heldStartup, q *StartupQuestion) bool {
+	if q == nil || len(q.ActiveForms) == 0 {
+		return s.screenShowsNoStartup(held)
+	}
+	text, _, cols, rows := s.asked.Whole()
+	uncut, drawnCols, drawnRows := s.asked.DrawnAt()
+	return uncut && s.heldReadable(held, text, cols, rows, drawnCols, drawnRows) && !q.formOn(plainSpaces(text))
+}
+
+// heldReadable reports whether the screen the questions asked during the
+// work are read from, text as it reads now, cols by rows and laid out for
+// drawnCols by drawnRows, shows a question held answered (held) gone: on a
+// screen at least the size it was then and laid out for at least that
+// size, by showing no question (the caller's reading). On a smaller one
+// the question may not read as itself (cut, drawn narrower, its heading
+// scrolled off the top of a shorter window while its choices stay), and
+// its absence proves nothing; only positive evidence that the program has
+// moved on does: a frame laid out whole again since the hold
+// (Screen.LaidOut) at a width at least the one the question was read at
+// and laid out for then, whatever its height, showing the agent's prompt
+// (its catalog entry's prompt shape) and no startup question's surviving
+// choice (startupChoiceShown). A window made shorter at the answer (a
+// page's panel opening under the terminal as the question is asked) then
+// lets the question go once the program draws its prompt. With no prompt
+// shape known, a smaller screen keeps the question. The caller holds
+// feedMu.
+func (s *Local) heldReadable(held heldStartup, text string, cols, rows, drawnCols, drawnRows int) bool {
+	if cols >= held.cols && rows >= held.rows && drawnCols >= held.drawnCols && drawnRows >= held.drawnRows {
+		return true
+	}
+	return s.opts.PromptShape != nil && s.asked.LaidOut() > held.laid && drawnCols >= held.cols && drawnCols >= held.drawnCols &&
+		s.promptRead(text) && !startupChoiceShown(text)
+}
+
+// sameQuestion reports whether a and b may be one catalog question: the
+// same, or either not known (nil).
+func sameQuestion(a, b *StartupQuestion) bool {
+	return a == nil || b == nil || a == b
+}
+
+// startupQLocked is the catalog's startup question att, the attention
+// shown, asks (startupQ), nil when att is no instance one was kept for.
+// The caller holds s.mu.
+func (s *Local) startupQLocked(att Attention) *StartupQuestion {
+	if att.ID == "" || s.startupQ.id != att.ID {
+		return nil
+	}
+	return s.startupQ.q
+}
+
+// formOn reports whether text shows one of q's forms: its foot line.
+func (q *StartupQuestion) formOn(text string) bool {
+	for _, f := range q.ActiveForms {
+		if f.Foot.MatchString(text) {
+			return true
+		}
+	}
+	return false
 }
 
 // screenShowsNoStartup reports whether the screen the questions asked
@@ -6206,7 +6689,7 @@ func (s *Local) escGone() {
 func (s *Local) screenShowsNoStartup(held heldStartup) bool {
 	text, _, cols, rows := s.asked.Whole()
 	uncut, drawnCols, drawnRows := s.asked.DrawnAt()
-	return uncut && cols >= held.cols && rows >= held.rows && drawnCols >= held.drawnCols && drawnRows >= held.drawnRows && s.lastStartup(text) == ""
+	return uncut && s.heldReadable(held, text, cols, rows, drawnCols, drawnRows) && s.lastStartup(text) == ""
 }
 
 // heldGone reports whether the startup question with words, about to be
@@ -6217,7 +6700,7 @@ func (s *Local) screenShowsNoStartup(held heldStartup) bool {
 // program took the Escape and moved on, and it is not asked; the startup
 // output is put behind (startupGone). Made as escGone's is, with no output
 // fed meanwhile.
-func (s *Local) heldGone(words string) bool {
+func (s *Local) heldGone(words string, q *StartupQuestion) bool {
 	if s.asked == nil {
 		return false
 	}
@@ -6227,7 +6710,7 @@ func (s *Local) heldGone(words string) bool {
 	s.mu.Lock()
 	held := s.heldAnswer
 	s.mu.Unlock()
-	if held.words == "" || !sameWords(held.words, words) || fed <= held.fed || !s.screenShowsNoStartup(held) {
+	if held.words == "" || !sameWords(held.words, words) || !sameQuestion(held.q, q) || fed <= held.fed || !s.screenShowsNoStartup(held) {
 		return false
 	}
 	s.mu.Lock()
@@ -6235,7 +6718,7 @@ func (s *Local) heldGone(words string) bool {
 		s.mu.Unlock()
 		return false
 	}
-	s.startupGone(held.words)
+	s.startupGone(held.words, held.q)
 	s.mu.Unlock()
 	s.trust.Reset()
 	return true
@@ -6247,10 +6730,10 @@ func (s *Local) heldGone(words string) bool {
 // and the question asked again before another takes its place is asked
 // answered (as a key that surely answers one does in input). The caller
 // holds s.mu, and resets the watcher's text once it has let go.
-func (s *Local) startupGone(words string) {
+func (s *Local) startupGone(words string, q *StartupQuestion) {
 	s.heldAnswer = heldStartup{}
 	s.startupAnswered, s.startupAnsweredAt = true, s.trust.Fed()
-	s.startupAnsweredWords = words
+	s.startupAnsweredWords, s.startupAnsweredQ = words, q
 	if s.asked != nil {
 		s.startupAnsweredFed = s.asked.Fed()
 	}

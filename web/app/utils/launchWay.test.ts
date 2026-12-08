@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { RUN_AS_KEPT, RUN_AS_KEY, RUN_AS_SIDES, offersRunAs, readRunAs, sideForKey, writeRunAs } from './launchWay'
+import { RUN_AS_KEPT, RUN_AS_KEY, RUN_AS_SIDES, launchTask, offersRunAs, readRunAs, sideForKey, writeRunAs } from './launchWay'
 import { AFTER_FIRST_REPLY, MOVES_TO_CHAT, pressFor, switchState, type SwitchFacts } from './switchState'
 
 // The Launch agent dialog's Run as: Terminal | Chat (issue 1174). The app's vitest mounts no component: the choice's keys and what it
@@ -106,7 +106,7 @@ describe('Run as', () => {
     expect(modal).toContain('const asRunAs = showsRunAs.value')
     expect(modal).toContain("const way: SessionWay = asRunAs ? runAs.value : 'terminal'")
     expect(modal).toContain("way: way === 'protocol' ? 'protocol' : undefined,")
-    expect(modal).toMatch(/const session = await api\.create\(body\)\n {4}if \(asRunAs\) writeRunAs\(browserStorage\(\), body\.agentId, way\)/)
+    expect(modal).toMatch(/const session = await api\.create\(body\)\n(?: {4}[^\n]*\n){0,12} {4}if \(asRunAs\) writeRunAs\(browserStorage\(\), body\.agentId, way\)/)
   })
 })
 
@@ -127,5 +127,38 @@ describe("the header's switch on a session launched as a chat", () => {
     expect(s.selected).toBe('terminal')
     expect(s.noted).toBe('protocol')
     expect(pressFor(s, 'terminal')).toBe('terminal')
+  })
+})
+
+describe('launchTask: what a launch does with the task (the opening in Chat)', () => {
+  const task = 'Add a /health route to the API, and a test for it.'
+  it('Chat, of an agent the listing says opens in Chat: no first message; the task is the session\'s first line', () => {
+    expect(launchTask({ takesMessage: true, message: task, way: 'protocol', opensChat: true })).toEqual({ firstLine: task, opens: true })
+  })
+  it('every other case sends what it sends today: the listing\'s word absent (an older server, Codex), Terminal chosen', () => {
+    expect(launchTask({ takesMessage: true, message: task, way: 'protocol' })).toEqual({ message: task, opens: false })
+    expect(launchTask({ takesMessage: true, message: task, way: 'terminal', opensChat: true })).toEqual({ message: task, opens: false })
+    expect(launchTask({ takesMessage: true, message: task, way: 'terminal' })).toEqual({ message: task, opens: false })
+    // Never inferred from anything but a true word.
+    expect(launchTask({ takesMessage: true, message: task, way: 'protocol', opensChat: 'yes' as unknown as boolean })).toEqual({ message: task, opens: false })
+  })
+  it('no task, or an agent that takes none: no line; the session opens in Chat all the same where the listing says so', () => {
+    expect(launchTask({ takesMessage: true, message: '  ', way: 'protocol', opensChat: true })).toEqual({ opens: true })
+    expect(launchTask({ takesMessage: false, message: task, way: 'protocol', opensChat: true })).toEqual({ opens: true })
+    expect(launchTask({ takesMessage: true, message: '', way: 'terminal', opensChat: true })).toEqual({ opens: false })
+  })
+  it('the dialog keeps the withheld task in the app\'s store before it goes to the session, the person\'s own when they typed it, and names the session from it', () => {
+    expect(modal).toContain('const task = launchTask({ takesMessage: takesMessage.value, message: message.value, way, opensChat: selected.value?.opensChat })')
+    expect(modal).toContain('message: task.message,')
+    expect(modal).toContain('name: state.name || (task.firstLine ? namePreview(task.firstLine) || undefined : undefined),')
+    expect(modal).toContain("const ownFirst = !!task.firstLine && ownTask.is('', message.value)")
+    // Kept only while the window's credentials are the ones the launch was sent with (an answer after a change keeps nothing).
+    expect(modal).toMatch(/const session = await api\.create\(body\)\n(?: {4}\/\/[^\n]*\n)* {4}const same = firstLines\.era === era\n {4}if \(task\.opens && same\) firstLines\.open\(session\.id\)\n {4}if \(task\.firstLine\) \{\n {6}if \(same\) firstLines\.put\(session\.id, task\.firstLine, ownFirst\)/)
+    expect(modal).toContain('if (task.opens && same) firstLines.open(session.id)')
+    expect(modal.indexOf('firstLines.put(')).toBeLessThan(modal.indexOf("emit('launched', session)\n    if (openings !== sentFrom)"))
+    expect(modal).toContain('data-launch-message-input @input="onTaskInput"')
+    // No task: the empty chat's box takes the cursor, and the closing dialog does not hand it back to the Launch button.
+    expect(modal).toMatch(/else if \(task\.opens\) \{\n\s+if \(same\) firstLines\.wantCursor\(session\.id\)\n\s+keepCursorAway = true/)
+    expect(modal).toContain(':content="{ onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus }"')
   })
 })

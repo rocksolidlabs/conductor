@@ -442,7 +442,8 @@ func TestTheGatesWordsAreItsStates(t *testing.T) {
 	}{
 		{"another conversation", threadTitle(convH), true, OtherConversationWords, OtherConversationWords},
 		{"none named", otherProgram, true, CannotTellWords, CannotTellWords},
-		{"no reply yet", threadTitle(convH), false, FirstReplyWords, AfterFirstReplyWords},
+		// Before the first reply a press is noted as the launch's note is.
+		{"no reply yet", threadTitle(convH), false, AfterFirstReplyWords, AfterFirstReplyWords},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := newFakeProc()
@@ -457,8 +458,12 @@ func TestTheGatesWordsAreItsStates(t *testing.T) {
 			}
 			m, f, ts := gateStarts(t)
 			out(p, c.title)
-			_, err := s.SwapWay(WayProtocol, m)
-			refusedWith(t, err, c.press)
+			st, err := s.SwapWay(WayProtocol, m)
+			if c.firstReply {
+				refusedWith(t, err, c.press)
+			} else if err != nil || st.Noted != WayProtocol || st.Why != c.press {
+				t.Fatalf("the press: %+v %v, want noted: %q", st, err, c.press)
+			}
 			sink := newChanSink(false)
 			if _, err := s.Attach("", RoleView, "", 80, 24, sink); err != nil {
 				t.Fatal(err)
@@ -824,8 +829,9 @@ func TestTheGatesWordsGoWhenTheTitleNamesTheKeptConversationAgain(t *testing.T) 
 		}
 	})
 	t.Run("words that are not the gate's are left", func(t *testing.T) {
-		// A refusal before the first reply, then a noted move's why: the
-		// title back on the kept conversation sends nothing.
+		// A press before the first reply noted and taken back, then a noted
+		// move's why: the title back on the kept conversation sends
+		// nothing.
 		p := newFakeProc()
 		s := NewLocal(Info{ID: "sess", Kind: KindServer, Cwd: realDir(t, t.TempDir()), Cols: 80, Rows: 24,
 			AgentSession: &AgentSession{ID: convA, Resumable: true}}, p, codexTerminal(true))
@@ -836,8 +842,12 @@ func TestTheGatesWordsGoWhenTheTitleNamesTheKeptConversationAgain(t *testing.T) 
 		m, _, _ := gateStarts(t)
 		out(p, threadTitle(convH))
 		sub, sink := attach(t, s)
-		_, err := s.SwapWay(WayProtocol, m)
-		refusedWith(t, err, FirstReplyWords)
+		if st, err := s.SwapWay(WayProtocol, m); err != nil || st.Why != AfterFirstReplyWords {
+			t.Fatalf("the press before the first reply: %+v %v", st, err)
+		}
+		if _, err := s.SwapWay(WayTerminal, m); err != nil {
+			t.Fatal(err)
+		}
 		before := wayFrames(t, sub, sink)
 		out(p, threadTitle(convA))
 		if n := wayFrames(t, sub, sink); n != before {

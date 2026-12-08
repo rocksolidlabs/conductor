@@ -106,7 +106,7 @@ func TestNoDialogIsAWitnessWhateverTheBoxHolds(t *testing.T) {
 		}
 		return strings.Replace(frame, old, new, 1)
 	}
-	tools := " New MCP server found in .mcp.json: tools\r\n\r\n ❯ Use this and all future MCP servers in this project\r\n   Use this MCP server\r\n\r\n Enter to confirm · Esc to reject"
+	tools := toolsOneFrame
 	frames := map[string]string{
 		"claudeTheme":                 claudeTheme,
 		"claudeLogin":                 claudeLogin,
@@ -381,7 +381,7 @@ func TestATrackedDigitRefusesTheMove(t *testing.T) {
 			t.Fatal("the member does not keep its terminal")
 		}
 		moveRefusedTypedFirst(t, s, p, f, ts)
-		draw(t, s, p, " New MCP server found in .mcp.json: tools\r\n\r\n ❯ Use this and all future MCP servers in this project\r\n   Use this MCP server\r\n\r\n Enter to confirm · Esc to reject")
+		draw(t, s, p, toolsOneFrame)
 		err := s.MoveFresh(memberStarts(f, ts))
 		var r *MoveRefusal
 		if !errors.As(err, &r) || r.Words != NotAtPromptYetWords {

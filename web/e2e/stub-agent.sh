@@ -24,6 +24,26 @@
 #                   $HOME/.codex/config.toml; Down then Enter, or Esc,
 #                   quits; a launch with -c projects=… (the yolo trust
 #                   override) asks nothing
+#   STUB_START_GATE=1  before its startup questions and its prompt the
+#                   stub waits until $HOME/.stub-sessions/<id>.start exists
+#                   (a test's gate: a page attached first); when the file
+#                   says exit, the stub prints "stub: exited before its
+#                   prompt" and exits 3 instead
+#   STUB_QUERIES=1  then it asks the terminal what an agent's TUI asks as it
+#                   starts (the device attributes, the cursor's place, focus
+#                   reports turned on, the foreground and background
+#                   colours), its echo off, and reads until each reply has
+#                   come; the kinds answered go into <id>.queries, one a
+#                   line (da1 cpr focus fg bg), and the replies are dropped
+#   STUB_CLAUDE_TOOLS=1  Claude Code's question about a folder's tool servers,
+#                   its form for one server, is drawn after any trust
+#                   question; =2 its form for several (claude_tools);
+#   STUB_CLAUDE_TRUST=1  Claude Code's folder trust question is drawn first,
+#                   its two choices unnumbered, "No, exit" highlighted:
+#                   Down moves to "Yes, I trust this folder", Up back, Enter
+#                   picks, any other key is ignored; the answer goes into the
+#                   transcript ("trust: yes", or "trust: no" and the stub
+#                   exits), and the screen is erased before the prompt
 #   STUB_TUI=1      the prompt reads keys one by one from the start, the
 #                   terminal's line editing and echo off, and draws what is
 #                   typed in its own row (a paste's markers not shown), as
@@ -1788,6 +1808,173 @@ trust_dialog() {
 	fi
 }
 
+# claude_trust draws Claude Code's folder trust question (STUB_CLAUDE_TRUST),
+# its choices unnumbered as the current program draws them (the folder
+# named by its last part alone, under ~/code), and waits for
+# Enter; Down and Up move the highlight (a key's sequence read after its
+# Escape), anything else is ignored. Yes goes on, the screen erased; No
+# exits, as Claude Code does.
+claude_trust() {
+	local sel=0 seq
+	claude_trust_now() {
+		local n y t
+		if ((sel == 0)); then n='❯' y=' '; else n=' ' y='❯'; fi
+		printf -v t ' Accessing workspace:\n\n %s\n\n Quick safety check: Is this a project you created or one you trust?\n\n %s No, exit\n %s Yes, I trust this folder\n\n Enter to confirm · Esc to cancel\n' "~/code/${PWD##*/}" "$n" "$y"
+		dialog_draw "$t"
+	}
+	dialog_begin claude_trust_now
+	while dialog_key claude_trust_now; do
+		if [[ $key == $'\n' || $key == $'\r' ]]; then
+			break
+		fi
+		if [[ $key == $'\e' ]]; then
+			seq=''
+			IFS= read -rsn2 -t 0.2 seq || true
+			case $seq in
+			'[B') sel=1 ;;
+			'[A') sel=0 ;;
+			# A lone Escape, read as such once its wait is over: noted, so
+			# that what follows it is known to be read apart.
+			'') printf 'trust: escape\n' >>"$transcript" ;;
+			esac
+			claude_trust_now
+		fi
+	done
+	dialog_end claude_trust_now
+	printf '\e[1;1H\e[J'
+	if ((sel == 1)); then
+		printf 'trust: yes\n' >>"$transcript"
+	else
+		printf 'trust: no\n' >>"$transcript"
+		exit 0
+	fi
+}
+
+# claude_tools draws Claude Code's question about a folder's tool servers
+# (STUB_CLAUDE_TOOLS), after its trust, under a rule the window's width,
+# as the program draws it: with 1 its form for one server, with 2 its form
+# for several. One server: three choices, the third highlighted as first
+# drawn; Down and Up move the highlight, Enter picks it ("tools: confirm
+# use", "tools: confirm use-all", "tools: confirm without"). Several: two
+# servers, both ticked and the first highlighted as first drawn, and
+# "Enable selected" under them ("❯    Enable selected" highlighted); Down and
+# Up move the highlight, Space or Enter on a server's row ticks or unticks
+# it ("[ ]" unticked) and leaves the form up, Enter on "Enable selected"
+# confirms ("tools: confirm 1 0": the ticks). On either, a lone Escape
+# rejects ("tools: reject") and the program goes on to its prompt. An
+# Escape and the next key within the stub's Escape wait (60 ms: the program
+# reads a key that comes some 30 ms after its Escape with it, as one key,
+# and one some 90 ms after it as a key of its own) are one key the form
+# ignores: nothing is drawn, the form stays. Space on the form for one
+# server and on "Enable selected", and any other key, do nothing here: what
+# the program does with them is not known.
+claude_tools() {
+	local sel=0 seq verdict='' i rule='' cols
+	local -a names=(tools search) ticked=(1 1) choices=(use use-all without)
+	cols=$(stty size 2>/dev/null | cut -d' ' -f2)
+	[[ $cols =~ ^[0-9]+$ ]] || cols=80
+	for ((i = 0; i < cols; i++)); do rule+='─'; done
+	if [[ ${STUB_CLAUDE_TOOLS:-} == 1 ]]; then
+		sel=2
+	fi
+	claude_tools_now() {
+		local t m b
+		if [[ ${STUB_CLAUDE_TOOLS:-} == 1 ]]; then
+			t="$rule"$'\n  New MCP server found in this project: tools\n\n  MCP servers may execute code or access system resources.\n\n'
+			local -a rows=('Use this MCP server' 'Use this and all future MCP servers in this project' 'Continue without using this MCP server')
+			for i in 0 1 2; do
+				if ((i == sel)); then m='❯'; else m=' '; fi
+				t+="  $m ${rows[i]}"$'\n'
+			done
+			t+=$'\n  Enter to confirm · Esc to reject\n'
+		else
+			t="$rule"$'\n  2 new MCP servers found in this project\n  Select any you wish to enable.\n\n  MCP servers may execute code or access system resources.\n\n'
+			for i in 0 1; do
+				if ((i == sel)); then m='❯'; else m=' '; fi
+				if ((ticked[i])); then b='[✔]'; else b='[ ]'; fi
+				t+="  $m $b ${names[i]}"$'\n'
+			done
+			if ((sel == 2)); then t+=$'  ❯    Enable selected\n'; else t+=$'       Enable selected\n'; fi
+			t+=$' Space to select · Esc to reject all\n'
+		fi
+		dialog_draw "$t"
+	}
+	dialog_begin claude_tools_now
+	while dialog_key claude_tools_now; do
+		case $key in
+		$'\n' | $'\r')
+			if [[ ${STUB_CLAUDE_TOOLS:-} == 1 ]]; then
+				verdict="confirm ${choices[sel]}"
+				break
+			fi
+			if ((sel == 2)); then
+				verdict="confirm ${ticked[*]}"
+				break
+			fi
+			ticked[sel]=$((1 - ticked[sel]))
+			claude_tools_now
+			;;
+		' ')
+			if [[ ${STUB_CLAUDE_TOOLS:-} != 1 ]] && ((sel < 2)); then
+				ticked[sel]=$((1 - ticked[sel]))
+				claude_tools_now
+			fi
+			;;
+		$'\e')
+			# The stub's Escape wait: what comes within it is read with the
+			# Escape as one key.
+			seq=''
+			IFS= read -rsn2 -t 0.06 seq || true
+			case $seq in
+			'[B')
+				((sel < 2)) && sel=$((sel + 1))
+				claude_tools_now
+				;;
+			'[A')
+				((sel > 0)) && sel=$((sel - 1))
+				claude_tools_now
+				;;
+			'')
+				verdict=reject
+				break
+				;;
+			esac
+			;;
+		esac
+	done
+	dialog_end claude_tools_now
+	printf '\e[1;1H\e[J'
+	printf 'tools: %s\n' "$verdict" >>"$transcript"
+}
+
+# terminal_queries asks what an agent's TUI asks its terminal as it starts
+# (STUB_QUERIES): DA1, the cursor's place (CPR), focus reports on (the
+# terminal reports where its focus is at once), and the foreground and
+# background colours (OSC 10, 11), with its echo off, and reads until each
+# reply has come or its input ends. What was answered goes into
+# <id>.queries, one kind a line; the replies themselves are dropped.
+terminal_queries() {
+	local saved b buf='' e=$'\e' got
+	saved=$(stty -g 2>/dev/null) || saved=
+	stty -echo -icanon min 1 time 0 2>/dev/null
+	printf '\e[c\e[6n\e[?1004h\e]10;?\e\\\e]11;?\e\\'
+	local re_da="${e}\\[\\?[0-9;]*c" re_cpr="${e}\\[[0-9]+;[0-9]+R" re_focus="${e}\\[[IO]" re_fg="${e}\\]10;rgb:" re_bg="${e}\\]11;rgb:"
+	while :; do
+		got=''
+		[[ $buf =~ $re_da ]] && got+='da1 '
+		[[ $buf =~ $re_cpr ]] && got+='cpr '
+		[[ $buf =~ $re_focus ]] && got+='focus '
+		[[ $buf =~ $re_fg ]] && got+='fg '
+		[[ $buf =~ $re_bg ]] && got+='bg '
+		[[ $got == 'da1 cpr focus fg bg ' ]] && break
+		b=''
+		IFS= read -rsn1 -d '' b || break
+		buf+=$b
+	done
+	[[ -n $saved ]] && stty "$saved" 2>/dev/null
+	put "$transcripts/$id.queries" "${got// /$'\n'}"
+}
+
 # erase_dialog erases a startup dialog's $1 lines above the cursor's, and
 # the cursor's, as Codex takes a dialog away once it is answered (its TUI
 # redraws without it), the screen not erased whole.
@@ -2279,8 +2466,24 @@ else
 fi
 # Its pid, for a test that stops it while a startup question is drawn.
 put "$transcripts/$id.pid" "$$"$'\n'
+if [[ ${STUB_START_GATE:-} == 1 ]]; then
+	until [[ -e $transcripts/$id.start ]]; do sleep 0.05; done
+	if [[ $(<"$transcripts/$id.start") == exit ]]; then
+		printf 'stub: exited before its prompt\n'
+		exit 3
+	fi
+fi
+if [[ ${STUB_QUERIES:-} == 1 ]]; then
+	terminal_queries
+fi
 if [[ -n ${STUB_SIGNIN:-} ]]; then
 	claude_sign_in
+fi
+if [[ ${STUB_CLAUDE_TRUST:-} == 1 && -z $trusted ]]; then
+	claude_trust
+fi
+if [[ -n ${STUB_CLAUDE_TOOLS:-} && -z $trusted ]]; then
+	claude_tools
 fi
 if [[ ${STUB_TRUST_DIALOG:-} == 1 && -z $trusted ]]; then
 	trust_dialog

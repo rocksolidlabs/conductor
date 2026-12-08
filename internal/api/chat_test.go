@@ -68,10 +68,20 @@ func newChatEnv(t *testing.T, env map[string]string, log *slog.Logger) *chatEnvT
 // newChatEnvWith is newChatEnv on a configuration mutate changes.
 func newChatEnvWith(t *testing.T, mutate func(*config.Config), env map[string]string, log *slog.Logger) *chatEnvT {
 	t.Helper()
+	return newChatEnvAgent(t, mutate, env, log, nil)
+}
+
+// newChatEnvAgent is newChatEnvWith with the stub's catalog entry changed
+// by agent (nil: as it is).
+func newChatEnvAgent(t *testing.T, mutate func(*config.Config), env map[string]string, log *slog.Logger, agent func(*catalog.Agent)) *chatEnvT {
+	t.Helper()
 	stub := stubProtocol(t)
 	claude, _ := catalog.Default().Get("claude")
 	claude = claude.Copy()
 	claude.Command, claude.Env = []string{stub}, env
+	if agent != nil {
+		agent(&claude)
+	}
 	rt := &sessiontest.FakeRuntime{Base: local.Native(), Terminal: func(ext.TerminalSpec) (*sessiontest.FakeProc, error) {
 		return sessiontest.NewFakeProc(), nil
 	}}

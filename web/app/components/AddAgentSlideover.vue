@@ -213,7 +213,7 @@ async function testLaunch() {
     if (!saved) return
     try {
       const session = await api.create({ agentId: saved.id })
-      toast.add({ title: 'Session started', description: session.name, color: 'success', icon: 'i-lucide-play' })
+      // The session's page, which this goes to, says it started: no toast says it again over the page.
       open.value = false
       await navigateTo(`/sessions/${session.id}`)
     } catch (e) {

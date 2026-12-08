@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/agentproto"
+	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/session"
 )
 
@@ -33,6 +34,14 @@ func (c *chatEnvT) launchAs(t *testing.T, body map[string]any) (int, map[string]
 		})
 	}
 	return resp.StatusCode, out
+}
+
+// newOldShapeEnv is newMoveEnv whose stub's agent opens no chat at a
+// launch as Chat (its catalog entry gives no prompt shape): every launch as
+// Chat of it is of the older shape, its move noted at the launch.
+func newOldShapeEnv(t *testing.T, env map[string]string) *chatEnvT {
+	t.Helper()
+	return newChatEnvAgent(t, nil, env, nil, func(a *catalog.Agent) { a.PromptShape = "" })
 }
 
 // launchedAsChat launches the stub's agent as a chat and answers its session.
@@ -115,7 +124,7 @@ func TestLaunchAsChatRefusals(t *testing.T) {
 // move to Chat is noted at the launch: the session says so, a viewer's
 // welcome says it, and no chat's child is started.
 func TestLaunchAsChatIsNotedAtLaunch(t *testing.T) {
-	c := newMoveEnv(t, nil, nil)
+	c := newOldShapeEnv(t, nil)
 	l := c.launchedAsChat(t)
 	if l.Way() != session.WayTerminal || l.Info().Way != "" {
 		t.Fatalf("launched as a chat: way %q", l.Way())
@@ -142,7 +151,7 @@ func TestLaunchAsChatIsNotedAtLaunch(t *testing.T) {
 // and not before: a turn under way starts nothing; its end moves the
 // session to Chat with the boundary's notice.
 func TestLaunchAsChatMovesAtTheFirstTurnsEnd(t *testing.T) {
-	c := newMoveEnv(t, nil, nil)
+	c := newOldShapeEnv(t, nil)
 	l := c.launchedAsChat(t)
 	id := l.Info().ID
 	c.working(t, id)
@@ -173,7 +182,7 @@ func TestLaunchAsChatMovesAtTheFirstTurnsEnd(t *testing.T) {
 // turn's end while it still waits moves nothing; once it is no longer
 // waiting the move is made.
 func TestLaunchAsChatWaitsForItsFirstMessage(t *testing.T) {
-	c := newMoveEnv(t, nil, nil)
+	c := newOldShapeEnv(t, nil)
 	l := c.launchedAsChat(t)
 	id := l.Info().ID
 	l.SetFirstMessage("waiting")
@@ -194,7 +203,7 @@ func TestLaunchAsChatWaitsForItsFirstMessage(t *testing.T) {
 // start goes back to the terminal with the driver's.
 func TestLaunchAsChatStaysInItsTerminal(t *testing.T) {
 	t.Run("a crew member", func(t *testing.T) {
-		c := newMoveEnv(t, nil, nil)
+		c := newOldShapeEnv(t, nil)
 		l := c.launchedAsChat(t)
 		id := l.Info().ID
 		l.SetCrew(session.CrewRef{RunID: "run-1", Member: "writer"})
@@ -207,7 +216,7 @@ func TestLaunchAsChatStaysInItsTerminal(t *testing.T) {
 		}
 	})
 	t.Run("a chat that did not start", func(t *testing.T) {
-		c := newMoveEnv(t, map[string]string{"STUB_PROTOCOL_INIT": "none"}, nil)
+		c := newOldShapeEnv(t, map[string]string{"STUB_PROTOCOL_INIT": "none"})
 		c.srv.chatInitWait = 300 * time.Millisecond
 		l := c.launchedAsChat(t)
 		id := l.Info().ID
@@ -231,7 +240,7 @@ func TestLaunchAsChatStaysInItsTerminal(t *testing.T) {
 // Pressing Terminal before the move takes the noted move back: the first
 // turn's end then moves nothing.
 func TestLaunchAsChatTakenBack(t *testing.T) {
-	c := newMoveEnv(t, nil, nil)
+	c := newOldShapeEnv(t, nil)
 	l := c.launchedAsChat(t)
 	id := l.Info().ID
 	code, out := c.move(t, id, session.WayTerminal)

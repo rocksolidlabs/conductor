@@ -14,6 +14,7 @@ const diff = readFileSync(new URL('./InlineDiff.vue', import.meta.url), 'utf8')
 const words = readFileSync(new URL('./ChatWords.vue', import.meta.url), 'utf8')
 const question = readFileSync(new URL('./PermissionQuestion.vue', import.meta.url), 'utf8')
 const terminal = readFileSync(new URL('./TerminalView.vue', import.meta.url), 'utf8')
+const own = readFileSync(new URL('./OwnLineRow.vue', import.meta.url), 'utf8')
 const tile = readFileSync(new URL('./SessionTile.vue', import.meta.url), 'utf8')
 const wall = readFileSync(new URL('./RunWall.vue', import.meta.url), 'utf8')
 const template = (src: string) => src.slice(src.indexOf('<template>'))
@@ -130,7 +131,7 @@ describe('the chat', () => {
   })
 
   it("drawsATileReadOnly: a chat's tile is the end of the conversation, with no box, no Stop and no answer, always at its end", () => {
-    expect(view).toContain("const controls = computed(() => !props.tile && !props.readOnly && conn.role.value === 'control')")
+    expect(view).toContain("const controls = computed(() => !props.tile && !props.readOnly && (conn.role.value === 'control' || (props.starting && !conn.welcome.value)))")
     // A tile never answers (permissionFoot: a tile's foot is never buttons).
     expect(view).toContain("const canAnswer = computed(() => foot.value === 'buttons')")
     expect(permissionFoot({ tile: true, readOnly: false, answerer: true })).not.toBe('buttons')
@@ -203,7 +204,10 @@ describe('the chat', () => {
   it('givesAPhonesBodyTheRowsWidth: below sm a row\'s picture sits on its name\'s line and the body starts at the row\'s left', () => {
     const t = template(view)
     // Both rows place their picture over the name's line, which leaves it room, so the body takes the row's whole width.
-    expect(t.match(/max-sm:absolute max-sm:top-3 max-sm:left-2\.5/g) ?? []).toHaveLength(3)
+    // (One more for the agent's row while it starts, drawn alike; the first line's row is the person's own row, OwnLineRow.)
+    expect(t.match(/max-sm:absolute max-sm:top-3 max-sm:left-2\.5/g) ?? []).toHaveLength(4)
+    expect(template(own).match(/max-sm:absolute max-sm:top-3 max-sm:left-2\.5/g) ?? []).toHaveLength(2)
+    expect(template(own)).toMatch(/max-sm:min-h-6 max-sm:pl-8"><bdi/)
     expect(t).toContain('class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" data-chat-prompt')
     expect(t).toContain('class="relative flex gap-3 px-2.5 pt-3" :class="b.key === lastKey ? \'pb-0\' : \'pb-3\'" data-chat-reply>')
     expect(t).toContain('data-chat-prompt-by>')
@@ -282,5 +286,62 @@ describe('the chat', () => {
     expect(sw).toContain('const p = sidePress(state.value, way)')
     // The first-time note is drawn in the conversation no more.
     expect(view).not.toMatch(/ChatNote|dismissNote|noteAfter/)
+  })
+})
+
+describe('a session that opens in Chat: the chat drawn starting (boards 1 and 2)', () => {
+  it('is drawn over the attached terminal while the session opens and its terminal is not shown; the terminal stays mounted, inert under it', () => {
+    // Carried through the move to the chat where this window knows the session opens in Chat (launched so here, or told so), and drawn
+    // before the connection's welcome in that window: no terminal and no connecting card first.
+    expect(terminal).toContain("const starting = computed(() => !props.compact && !ended.value && ((conn.opens.value && !conn.opensShown.value) || (pendingLines.opening(pendingKey.value) && (!conn.welcome.value || (conn.way.value === 'protocol' && conn.moving.value)))))")
+    expect(terminal).toContain('<div v-else-if="overlay || (connecting && !welcomed && !starting)"')
+    expect(terminal).toContain("const chatShown = computed(() => conn.way.value === 'protocol' || starting.value)")
+    expect(terminal).toContain('invisible: chatShown }" :inert="chatShown || undefined"')
+    expect(terminal).toContain(':starting="starting" :pending="pendingLines" :pending-key="pendingKey"')
+    // The full view sends the first line; a tile never does.
+    expect(terminal).toMatch(/if \(!props\.compact\)\n\s+usePendingLine\(conn, \{/)
+  })
+  it('reads no transcript while it starts, and draws the agent starting, through the move that began from there', () => {
+    expect(view).toContain('if (props.starting) return []')
+    expect(view).toContain('const opening = computed(() => props.starting)')
+    // Always the last row: no space of its own under it, so the conversation ends 12 px above the box, as under a last reply.
+    expect(template(view)).toContain('<article v-if="opening" class="relative flex gap-3 px-2.5 pt-3" data-chat-starting>')
+    expect(template(view)).toContain("<span data-chat-starting-words>Starting {{ agentName || 'the agent' }}…</span>")
+  })
+  it("draws this window's first line as the person's row, signed with the name its lines are signed with, unconfirmed in the existing words", () => {
+    // The row is the person's own row (OwnLineRow), its text whole in the chat.
+    expect(template(view)).toContain('<OwnLineRow v-if="firstLine" :text="firstLine.text" :state="firstLine.state" mark="chat-pending" :data-pending-state="firstLine.state" />')
+    expect(own).toContain('<article class="relative flex gap-3 rounded-lg bg-elevated/50 px-2.5 py-3" v-bind="marks.row">')
+    expect(own).toContain('const you = useIdentity().name')
+    // Drawn while its record lasts and until the entry the owner named is among the drawn entries (shownLine): no text, no name.
+    expect(view).toContain('const firstLine = computed(() => (props.pending && !props.tile ? shownLine(props.pending, props.pendingKey, entries.value) : undefined))')
+    expect(template(own)).toContain(`<span v-if="state === 'uncertain'" class="text-[11px] text-muted" data-chat-prompt-line>{{ UNCONFIRMED_LINE }}</span>`)
+  })
+  it('a line sent while it starts is the session\'s first, kept to go once the chat is ready; the box keeps the cursor only with no first line', () => {
+    const send = view.slice(view.indexOf('async function send('), view.indexOf('async function stop()'))
+    expect(send).toContain('if (opening.value) {\n    props.pending?.put(props.pendingKey, text, how?.own === true)\n    return\n  }')
+    expect(send.indexOf('if (opening.value)')).toBeLessThan(send.indexOf('conn.submitAcked'))
+    expect(view).toContain("|| props.pending?.holds(props.pendingKey)) return")
+    // The server's words on a refused first line are the box's.
+    expect(view).toContain("said: said || pending?.said(pendingKey) || ''")
+  })
+})
+
+describe("the page's More, a phone's switch", () => {
+  const session = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+  it("presses a side as the switch does: the selected Terminal of a session that opens in Chat ends the opening", () => {
+    expect(session).toContain('onSelect: () => pressSide(w),')
+    expect(session).toMatch(/function pressSide\(side: SessionWay\) \{\n\s+const p = sidePress\(switched\.value, side\)/)
+    expect(session).not.toContain('onSelect: () => w !== switched.value.selected && void moveTo(w),')
+  })
+})
+
+describe('a session that ends while it opens', () => {
+  const session = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+  it('is not starting and opens nothing: the terminal is drawn, and no line says a move to come', () => {
+    expect(terminal).toContain("const starting = computed(() => !props.compact && !ended.value && ")
+    expect(terminal).toContain(":data-opening=\"starting ? 'starting' : conn.opens.value && !ended ? 'shown' : undefined\"")
+    expect(terminal).toContain('ended: () => ended.value,')
+    expect(session).toContain('opens: !ended.value && (unref(conn.value?.opens) ?? false),')
   })
 })

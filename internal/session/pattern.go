@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -285,6 +286,35 @@ type PatternWatcher struct {
 	stopped   bool
 	// held is Hold's: CheckNow finds nothing until output comes.
 	held bool
+	// reads counts the readings of the text taken (Reads): a test proves
+	// by it how many a path takes.
+	reads atomic.Uint64
+	// rev is the revision of what the watcher reads (Rev): moved BEFORE
+	// every change of it (a feed's write to the tracker, a resize, a reset,
+	// a renewal), under mu, so that a reading taken under mu carries the
+	// revision of what it read (Sight.Rev), and one compared after it with
+	// no lock (a write's commit, the observation of a startup question's
+	// form) sees any change begun since, finished or not. Feeds keeps its
+	// own meaning and users.
+	rev atomic.Uint64
+	// afterWrite, when set (a test's), runs inside Feed once the tracker
+	// has been written and before the feed's own bookkeeping, under mu.
+	afterWrite func()
+}
+
+// Rev is the revision of what the watcher reads (rev), with no lock.
+func (w *PatternWatcher) Rev() uint64 { return w.rev.Load() }
+
+// Reads is how many readings of the watcher's text have been taken (Text,
+// TextAt, TextSettled, Whole, Frame, Seen, Rows, CheckNow).
+func (w *PatternWatcher) Reads() uint64 { return w.reads.Load() }
+
+// holdFeeds takes the watcher's lock and answers how many Feeds it has had:
+// no Feed comes until release is called (a fresh move's admission compares
+// the count with its reading's and commits under it).
+func (w *PatternWatcher) holdFeeds() (fed uint64, release func()) {
+	w.mu.Lock()
+	return w.feeds, w.mu.Unlock
 }
 
 // NewPatternWatcher returns a watcher for re. fire runs on the timer's
@@ -314,6 +344,7 @@ func (w *PatternWatcher) Resize(cols, rows int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if sc, ok := w.tracker.(*Screen); ok {
+		w.rev.Add(1)
 		sc.Resize(cols, rows)
 	}
 }
@@ -347,6 +378,7 @@ func (w *PatternWatcher) CheckNow() bool {
 // take is a look's capture, under the lock: the text, and with it what
 // the look's callback decides on (looked, lookSettled, lookCols: Look).
 func (w *PatternWatcher) take() string {
+	w.reads.Add(1)
 	w.looked = w.feeds
 	w.lookSettled, w.lookCols = true, 0
 	if sc, ok := w.tracker.(*Screen); ok {
@@ -410,6 +442,7 @@ func (w *PatternWatcher) Held() bool {
 
 // Text returns the text the watcher matches now (its tracker's Last).
 func (w *PatternWatcher) Text() string {
+	w.reads.Add(1)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.tracker.Last()
@@ -418,6 +451,7 @@ func (w *PatternWatcher) Text() string {
 // TextAt is Text with the screen's width it was read at (Size), taken
 // together; 0 for a watcher with no screen.
 func (w *PatternWatcher) TextAt() (text string, cols int) {
+	w.reads.Add(1)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if sc, ok := w.tracker.(*Screen); ok {
@@ -429,6 +463,7 @@ func (w *PatternWatcher) TextAt() (text string, cols int) {
 // TextSettled is TextAt with whether the screen is a whole frame
 // (Screen.Settled; always for a watcher with no screen), taken together.
 func (w *PatternWatcher) TextSettled() (text string, settled bool, cols int) {
+	w.reads.Add(1)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	settled = true
@@ -447,6 +482,7 @@ func (w *PatternWatcher) TextSettled() (text string, settled bool, cols int) {
 // others). What tells that something is no longer on the screen reads
 // this, and decides nothing on half a frame.
 func (w *PatternWatcher) Whole() (text string, settled bool, cols, rows int) {
+	w.reads.Add(1)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if sc, ok := w.tracker.(*Screen); ok {
@@ -468,6 +504,17 @@ func (w *PatternWatcher) DrawnAt() (uncut bool, cols, rows int) {
 	return true, 0, 0
 }
 
+// LaidOut counts a screen watcher's layouts of its screen (Screen.LaidOut);
+// 0 for the others.
+func (w *PatternWatcher) LaidOut() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if sc, ok := w.tracker.(*Screen); ok {
+		return sc.LaidOut()
+	}
+	return 0
+}
+
 // Frame is the screen as one reading, under one lock: its text (Lines, a row
 // autowrap went on from read with the next as one line), whether that is a
 // whole frame (Settled: no synchronized update under way, nothing clipped),
@@ -477,6 +524,7 @@ func (w *PatternWatcher) DrawnAt() (uncut bool, cols, rows int) {
 // on a dialog's visibility reads this. The others' Last, whole and uncut,
 // 0 by 0.
 func (w *PatternWatcher) Frame() (text string, settled, uncut bool, cols, rows int) {
+	w.reads.Add(1)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if sc, ok := w.tracker.(*Screen); ok {
@@ -489,14 +537,18 @@ func (w *PatternWatcher) Frame() (text string, settled, uncut bool, cols, rows i
 
 // Sight is a screen as one reading of it (PatternWatcher.Seen): its text
 // (Whole's), whether it shows everything the program drew as it drew it
-// (DrawnAt's uncut), how many Feeds it had seen (Fed), its size and the
-// size what it shows was laid out for.
+// (DrawnAt's uncut), how many Feeds it had seen (Fed), the revision of what
+// it read (Rev), its size and the size what it shows was laid out for.
 type Sight struct {
 	Text                 string
 	Uncut                bool
 	Fed                  uint64
+	Rev                  uint64
 	Cols, Rows           int
 	DrawnCols, DrawnRows int
+	// Laid is how many times the screen had been laid out whole
+	// (Screen.LaidOut).
+	Laid uint64
 }
 
 // Seen is the screen as one reading, under one lock, with how many Feeds
@@ -504,15 +556,17 @@ type Sight struct {
 // apart (the text, then Fed), a Feed between them pairs the text with a
 // later screen's mark. The others' Last, uncut, 0 by 0.
 func (w *PatternWatcher) Seen() Sight {
+	w.reads.Add(1)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if sc, ok := w.tracker.(*Screen); ok {
-		v := Sight{Text: sc.Lines(), Fed: w.feeds}
+		v := Sight{Text: sc.Lines(), Fed: w.feeds, Rev: w.rev.Load()}
 		v.Cols, v.Rows = sc.Size()
 		v.Uncut, v.DrawnCols, v.DrawnRows = sc.DrawnAt()
+		v.Laid = sc.LaidOut()
 		return v
 	}
-	return Sight{Text: w.tracker.Last(), Uncut: true, Fed: w.feeds}
+	return Sight{Text: w.tracker.Last(), Uncut: true, Fed: w.feeds, Rev: w.rev.Load()}
 }
 
 // Rows returns a screen watcher's screen as its rows (Screen.Rows) and
@@ -521,6 +575,7 @@ func (w *PatternWatcher) Seen() Sight {
 // for does not count, the rows being compared with themselves); nil and
 // false for the others.
 func (w *PatternWatcher) Rows() (rows []string, drawn bool) {
+	w.reads.Add(1)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if sc, ok := w.tracker.(*Screen); ok {
@@ -547,7 +602,13 @@ func (w *PatternWatcher) Feed(chunk []byte) {
 	if w.stopped {
 		return
 	}
+	if len(chunk) > 0 {
+		w.rev.Add(1)
+	}
 	w.tracker.Write(chunk)
+	if len(chunk) > 0 && w.afterWrite != nil {
+		w.afterWrite()
+	}
 	if len(chunk) > 0 {
 		w.held = false
 	}
@@ -594,6 +655,7 @@ func (w *PatternWatcher) expire() {
 func (w *PatternWatcher) Reset() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.rev.Add(1)
 	w.tracker.Reset()
 	w.checked = w.feeds
 }
@@ -605,6 +667,7 @@ func (w *PatternWatcher) Reset() {
 func (w *PatternWatcher) Renew(cols, rows int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.rev.Add(1)
 	switch w.tracker.(type) {
 	case *Screen:
 		w.tracker = NewScreen(cols, rows)

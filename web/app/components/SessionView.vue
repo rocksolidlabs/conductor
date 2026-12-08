@@ -22,7 +22,8 @@ import type { ChangeRow } from '~/utils/changes'
 import type { CommitRow } from '~/utils/commits'
 import type { FileHeader, SessionWay, TranscriptEntry } from '~/utils/protocol'
 import type { SessionConnection } from '~/composables/useSessionConnection'
-import { ENDS_TERMINAL_WORK, firstReplyOf, refusalStands, sidePress, switchState, type Refusal, type RefusalBasis, type SwitchFacts } from '~/utils/switchState'
+import { ENDS_TERMINAL_WORK, firstReplyOf, refusalStands, sidePress, switchState, wayLineOf, type Refusal, type RefusalBasis, type SwitchFacts } from '~/utils/switchState'
+import { waitingTask } from '~/utils/pendingLine'
 import { joinTop } from '~/utils/changes'
 import { canSendToAgent } from '~/utils/chat'
 import { ApiError } from '~/composables/useApi'
@@ -392,7 +393,7 @@ const MARKS = [
   { label: 'Clear the mark', icon: 'i-lucide-x', onSelect: () => signal('clear') },
 ]
 
-const terminal = ref<{ connection: SessionConnection; showQuestion: () => void; showCode: (id: string) => void; connect: () => void; focus: () => void; sendInput: (t: string) => boolean; submit: (t: string) => boolean; answer: (r: QuestionReply, o?: { sent?: () => void }) => Promise<boolean>; chat: (p: ChatPost) => boolean; chatSend: (s: ChatSend) => boolean; requestFile: (p: string, s?: boolean, x?: FileGetExtra) => Promise<any>; nvimOpen: (p: string) => Promise<NvimEvent>; nvimInput: EditorTerminal['nvimInput']; nvimClose: EditorTerminal['nvimClose']; nvimSwap: EditorTerminal['nvimSwap']; writeFile: EditorTerminal['writeFile']; takeSize: () => void; sizerShown: () => boolean; openPaste: () => void } | null>(null)
+const terminal = ref<{ connection: SessionConnection; starting: boolean; showQuestion: () => void; showCode: (id: string) => void; connect: () => void; focus: () => void; sendInput: (t: string) => boolean; submit: (t: string) => boolean; answer: (r: QuestionReply, o?: { sent?: () => void }) => Promise<boolean>; chat: (p: ChatPost) => boolean; chatSend: (s: ChatSend) => boolean; requestFile: (p: string, s?: boolean, x?: FileGetExtra) => Promise<any>; nvimOpen: (p: string) => Promise<NvimEvent>; nvimInput: EditorTerminal['nvimInput']; nvimClose: EditorTerminal['nvimClose']; nvimSwap: EditorTerminal['nvimSwap']; writeFile: EditorTerminal['writeFile']; takeSize: () => void; sizerShown: () => boolean; openPaste: () => void } | null>(null)
 
 // The header's switch, Terminal | Chat (docs/plans/chat-or-terminal.md, design 11): on a session of an agent whose catalog entry
 // has a protocol. The way and the noted move are the connection's (its welcome, its `way` messages); a press is the operator's
@@ -428,6 +429,12 @@ const switchFacts = computed<SwitchFacts>(() => ({
   // A crew's member runs the way its crew runs it (UX3 R13): its other side is drawn dimmed, with why.
   member: !!current.value?.crew,
   memberChat: current.value?.crew?.way === 'chat',
+  // Opening in Chat: the chat drawn starting, or its terminal shown with the move to come said above it.
+  starting: unref(terminal.value?.starting) ?? false,
+  // A session that ended opens nothing: its end is told by its status alone.
+  opens: !ended.value && (unref(conn.value?.opens) ?? false),
+  opensShown: unref(conn.value?.opensShown) ?? false,
+  agent: agentLabel.value,
 }))
 const switched = computed(() => switchState(switchFacts.value))
 // A press of a side that cannot be taken shows why, for a moment, as the line; nothing is sent.
@@ -442,7 +449,14 @@ function showHeld(why: string) {
 onBeforeUnmount(() => clearTimeout(heldTimer))
 watch(id, () => (heldLine.value = ''))
 /** The switch's line above the terminal: what a press did or why it waits; the at-rest line is the Chat side's own tooltip. */
-const wayLine = computed(() => heldLine.value || (switched.value.shown && switched.value.line !== ENDS_TERMINAL_WORK ? switched.value.line : ''))
+const wayLine = computed(() => wayLineOf(switchFacts.value, switched.value, heldLine.value))
+// The task this window holds while the agent's own program asks first: the person's own row under the line that says the move to come.
+// It is drawn wherever the task is not the chat's row: the connection welcomed and its terminal shown (no chat, none drawn starting),
+// whatever else is still on its way (the catalog the switch's line waits for, a move to the chat not yet told as the chat's way), so
+// that the task is drawn once at every moment from the launch to its entry in the chat.
+const firstLines = usePendingLines()
+const terminalShown = computed(() => !!unref(conn.value?.welcome) && !ended.value && way.value !== 'protocol' && !switchFacts.value.starting)
+const waiting = computed(() => waitingTask(firstLines, id.value, terminalShown.value))
 // Every `way` message takes away the refusal of the last press: the session's way, its noted move and whether it moves are told anew.
 watch(
   conn,
@@ -464,6 +478,12 @@ watch(
 const terminalSide = computed(() => way.value === 'protocol' && switched.value.shown && switchFacts.value.canMove && sidePress(switched.value, 'terminal') !== null)
 function openTerminal() {
   const p = sidePress(switched.value, 'terminal')
+  if (p && 'held' in p) showHeld(p.held)
+  else if (p) void moveTo(p.move)
+}
+/** A press of a side, as the switch presses it (sidePress): held says why for a moment, a side it lets be pressed moves the session. */
+function pressSide(side: SessionWay) {
+  const p = sidePress(switched.value, side)
   if (p && 'held' in p) showHeld(p.held)
   else if (p) void moveTo(p.move)
 }
@@ -491,7 +511,8 @@ const wayItems = computed(() =>
           type: 'checkbox' as const,
           checked: switched.value.selected === w,
           disabled: !switchFacts.value.canMove || !!switched.value.held || (w !== switched.value.selected && !switched.value.pressable),
-          onSelect: () => w !== switched.value.selected && void moveTo(w),
+          // What the switch's side does: the other side moves; the selected side takes a noted move back or ends an opening in Chat.
+          onSelect: () => pressSide(w),
         })),
       ]
     : [],
@@ -1146,6 +1167,7 @@ palette.registerPage(() => {
               <UIcon name="i-lucide-arrow-left-right" class="size-3.5 flex-none" aria-hidden="true" />
               <span class="min-w-0">{{ wayLine }}</span>
             </p>
+            <OwnLineRow v-if="waiting" :text="waiting" clamp mark="waiting-task" class="flex-none" />
             <p v-if="firstLine" class="flex flex-none items-center gap-2 rounded-md border border-default bg-elevated/60 px-3 py-1.5 text-xs text-muted" data-first-message>
               <UIcon name="i-lucide-message-square-text" class="size-3.5 flex-none" aria-hidden="true" />
               <span class="min-w-0 truncate" :title="firstLine">{{ firstLine }}</span>

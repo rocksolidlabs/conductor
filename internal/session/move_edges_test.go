@@ -19,7 +19,9 @@ import (
 // A message that reaches a chat as a move begins (it passed Submit's look
 // before the move began) is refused moving under the lock, never queued on
 // the way that ends; one queued there all the same is told moving, its
-// claim let go, and nothing of it reaches the child that ends.
+// claim let go, and nothing of it reaches the child that ends; one already
+// written and not acknowledged is told moving too, never Unconfirmed (no
+// turn of this chat will come), its result saying it was written.
 func TestMoveRefusesAMessageAsItBegins(t *testing.T) {
 	t.Run("refused under the lock", func(t *testing.T) {
 		s, _ := movable(t, 0)
@@ -59,20 +61,31 @@ func TestMoveRefusesAMessageAsItBegins(t *testing.T) {
 		ts.cleanup(t)
 		f := sessiontest.NewFakeProtocol()
 		toChat(t, s, f, ts)
-		words := make(chan finishWord, 1)
+		words, wrote := make(chan finishWord, 1), make(chan finishWord, 1)
 		var out applied
 		s.mu.Lock()
 		p := s.way.Load()
 		q := &queuedMessage{sub: Submission{Text: "late", Finished: finishedInto(words)}, msg: Message{Ref: NewID(), Text: "late"}, state: PromptQueued}
 		q.seq = s.addEntryLocked(TranscriptEntry{Kind: EntryPrompt, Text: "late", State: PromptQueued}, &out)
 		p.queue = append(p.queue, q)
+		// A message already written to the child, its acknowledgement not come.
+		w0 := &queuedMessage{sub: Submission{Text: "written", Finished: finishedInto(wrote)}, msg: Message{Ref: NewID(), Text: "written"}, state: PromptWritten}
+		w0.seq = s.addEntryLocked(TranscriptEntry{Kind: EntryPrompt, Text: "written", State: PromptWritten}, &out)
+		p.inflight = w0
 		s.beginMoveLocked()
 		s.mu.Unlock()
 		s.sendApplied(out)
 		go s.move(WayProtocol, WayTerminal, MoveStarts{Terminal: ts.start}, "")
 		w := takeWord(t, words)
-		if !errors.Is(w.err, ErrMoving) {
-			t.Fatalf("the queued message's word: %v, want ErrMoving", w.err)
+		if !errors.Is(w.err, ErrMoving) || w.res.Unconfirmed {
+			t.Fatalf("the queued message's word: %v %+v, want ErrMoving", w.err, w.res)
+		}
+		if w.res.Written {
+			t.Fatalf("the queued message's result says written: %+v", w.res)
+		}
+		ww := takeWord(t, wrote)
+		if !errors.Is(ww.err, ErrMoving) || ww.res.Unconfirmed || !ww.res.Written {
+			t.Fatalf("the written message's word: %v %+v, want ErrMoving, Written and not Unconfirmed", ww.err, ww.res)
 		}
 		settled(t, s)
 		if n := len(f.Sent()); n != 0 {
@@ -80,6 +93,9 @@ func TestMoveRefusesAMessageAsItBegins(t *testing.T) {
 		}
 		if e := entryOf(t, s, q.seq); e.State != PromptWithdrawn {
 			t.Fatalf("its entry: %q", e.State)
+		}
+		if e := entryOf(t, s, w0.seq); e.State != PromptUnconfirmed {
+			t.Fatalf("the written one's entry: %q", e.State)
 		}
 	})
 }

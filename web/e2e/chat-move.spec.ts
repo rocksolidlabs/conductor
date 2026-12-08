@@ -82,10 +82,14 @@ test('a terminal session moves to its chat and back on one connection, the termi
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
   try {
     const view = await open(page, s.id, 'terminal')
-    // Before the first reply: refused, in the plan's words.
+    // Before the first reply the press is taken: for this stub, whose prompt the server does not know, the move is noted for after the
+    // first reply, and a press of Terminal takes it back.
     const early = await move(api, s.id, 'protocol')
-    expect(early.status).toBe(409)
-    expect(early.body.error).toEqual({ code: 'move_refused', message: "Chat opens after the agent's first reply." })
+    expect(early.status).toBe(200)
+    expect(early.body).toMatchObject({ noted: 'protocol', why: "Moves to Chat after the agent's first reply." })
+    const takenBack = await move(api, s.id, 'terminal')
+    expect(takenBack.status).toBe(200)
+    expect(takenBack.body.noted ?? '').toBe('')
     await firstTurn(page, api, s.id, 'remember PINEAPPLE')
     const pid = read(stubFile(conv, 'pid')).trim()
     expect(pid).not.toBe('')

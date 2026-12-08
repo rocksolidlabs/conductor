@@ -113,6 +113,22 @@ type writeWait struct {
 	// through the API: Local.input), never Conductor's own line: the box's
 	// record notes when the last one went in (inputBox.keyAt).
 	person bool
+	// line says the write is a submission's (its text, its Enter): always
+	// a write to the terminal (Local.written), whatever its bytes.
+	line bool
+	// exempt, when set, is asked as the write is committed, after before:
+	// true says it is the one exemption from the written fact while a
+	// startup question the session recognises is drawn (exemptWrite).
+	exempt func() bool
+	// named says the write is a key the page named as a whole key
+	// (InputKey: a standalone Escape), not bytes it wrote: the written
+	// fact's account takes it as that key, never as the start of a longer
+	// sequence (account). Only on a session that opens in Chat.
+	named bool
+	// answer, when set, runs in the account of a named key the exemption
+	// took, under the session's lock: the key answers the question it was
+	// taken for (it consumes it).
+	answer func()
 }
 
 // Held is a credential held while one write is under way (writeWait.hold):
@@ -293,7 +309,77 @@ func (s *Local) newWrite(ctx context.Context, data []byte, deadline time.Time, o
 		hold = o.from.hold
 	}
 	w := &procWrite{data: bytes.Clone(data), done: make(chan error, 1), before: o.before, last: o.last}
-	w.made = func() func() { return s.boxWrote(w.data, o) }
+	// What the write is to the terminal's written fact (account), noted at
+	// its commit: in made for every session, with no lock; under the
+	// session's lock in last for a session that opens in Chat, where the
+	// move and a write must not cross.
+	accounted := false
+	if s.opts.Opens {
+		// The last thing asked before the write, under the lock the move
+		// begins under (admitFreshLocked): once a move has begun the write
+		// is refused (ErrMoving), never written into a terminal about to be
+		// stopped; before it, the write is accounted, and the move refused
+		// if it counts.
+		prior := w.last
+		w.last = func() error {
+			if prior != nil {
+				if err := prior(); err != nil {
+					return err
+				}
+			}
+			if hook := s.beforeAccount.Load(); hook != nil {
+				(*hook)()
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.moveDone != nil {
+				return ErrMoving
+			}
+			s.account(w.data, o)
+			accounted = true
+			return nil
+		}
+	}
+	// gated says the write is inside the write gate (writeGate.enter):
+	// every other session's write registers there as the last thing
+	// before it is committed, and is accounted before it leaves, so that a
+	// fresh move's admission, which closes the gate and lets registered
+	// writes finish, reads the fact of every write it does not refuse.
+	// Atomic state alone: no lock, no screen read.
+	gated := false
+	if !s.opts.Opens {
+		prior := w.last
+		w.last = func() error {
+			if prior != nil {
+				if err := prior(); err != nil {
+					return err
+				}
+			}
+			if hook := s.beforeWriteGate.Load(); hook != nil {
+				(*hook)()
+			}
+			if !s.writeGate.enter() {
+				// A fresh move was admitted: the write is refused, never
+				// written into a terminal about to be stopped.
+				return ErrMoving
+			}
+			gated = true
+			return nil
+		}
+	}
+	w.made = func() func() {
+		if !accounted {
+			s.account(w.data, o)
+		}
+		if gated {
+			if hook := s.inWriteGate.Load(); hook != nil {
+				(*hook)()
+			}
+			gated = false
+			s.writeGate.leave()
+		}
+		return s.boxWrote(w.data, o)
+	}
 	w.over = func() error {
 		select {
 		case <-ended:

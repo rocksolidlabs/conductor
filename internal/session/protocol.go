@@ -1052,6 +1052,19 @@ func (s *Local) submitProtocol(p *protocolWay, sub Submission) (SubmitResult, er
 	out.event = "submit"
 	q.seq = s.addEntryLocked(e, &out)
 	p.queue = append(p.queue, q)
+	// The sender is told which entry its line made (Submission.Entry) here,
+	// under the lock, before the entry's frame goes to anyone: every frame
+	// of an entry is queued under s.mu (sendEntries, from this step's
+	// sendApplied below or from any later event that revises it, such as a
+	// move's leaving or the writer's), so none can come first; on the
+	// sender's own connection the word comes before the entry, and its page
+	// draws the entry and gives up its own row in one redraw.
+	if sub.Entry != nil {
+		sub.Entry(q.seq)
+	}
+	// Appended: a chat a fresh move began is no longer unused, whatever
+	// becomes of the message.
+	s.freshUnused = false
 	out.kick = true
 	s.mu.Unlock()
 	s.sendApplied(out)

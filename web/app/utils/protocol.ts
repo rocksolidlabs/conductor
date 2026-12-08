@@ -135,6 +135,32 @@ export interface SubmitMsg {
    * Absent means the mark.
    */
   expand?: boolean
+  /**
+   * With `reqId`, asks to be told which transcript entry the line made (`submit_entry`), sent only where the owner's welcome said
+   * `submitEntry`: the session's first line alone asks it (usePendingLine). It is no acknowledgement: the request's word still comes.
+   */
+  wantEntry?: boolean
+}
+
+/**
+ * Which transcript entry a `submit` asking `wantEntry` made (`submit_entry`, owner → that connection alone): `reqId` the request (1 to
+ * MAX_ANSWER_REQ_ID bytes of printable ASCII, no space), `seq` the entry's (a whole number above zero). Sent once the chat took the
+ * line, before the entry's own TRANSCRIPT frame, before or after the request's own word; never in a terminal, nor for a line refused.
+ */
+export interface SubmitEntryMsg {
+  t: 'submit_entry'
+  reqId: string
+  seq: number
+}
+
+/** A `submit_entry` read strictly: its request and its entry as ruled, else null (it is dropped). */
+export function decodeSubmitEntry(m: unknown): SubmitEntryMsg | null {
+  if (!m || typeof m !== 'object') return null
+  const x = m as Record<string, unknown>
+  if (x.t !== 'submit_entry' || typeof x.reqId !== 'string' || typeof x.seq !== 'number') return null
+  if (x.reqId.length === 0 || byteLength(x.reqId) > MAX_ANSWER_REQ_ID || !printableASCII(x.reqId)) return null
+  if (!Number.isSafeInteger(x.seq) || x.seq <= 0) return null
+  return { t: 'submit_entry', reqId: x.reqId, seq: x.seq }
 }
 
 /** A chat message's text, in bytes after cleaning (proto.MaxChatText); the composer counts from CHAT_COUNTER_FROM. */
@@ -593,6 +619,8 @@ export interface Welcome {
   answer?: boolean
   /** The owner answers a `submit` naming a `reqId` with `submit_ok` or an `error` naming it, and takes `unlessWaiting` (#322); absent from an older owner, which types the line and says nothing. */
   submitAck?: boolean
+  /** The owner takes a `submit`'s `wantEntry` and tells its sender which entry the line made (`submit_entry`); absent from an older owner, which is asked nothing. */
+  submitEntry?: boolean
   /** This connection is a decision link's: it takes the lane's reads and `Decide` frames (see Decision links). Absent otherwise and from an older owner, which is sent none. */
   decisions?: boolean
   /** The session's working directory, from the owner itself, to a role that may read files (at most 4096 bytes; absent from an older owner): a guest's Files root. */
@@ -612,6 +640,17 @@ export interface Welcome {
   noted?: SessionWay
   /** A move between ways is under way as the connection is welcomed (the `way` message's `moving`); absent otherwise, and from an older owner. */
   moving?: boolean
+  /**
+   * The session opens in Chat, and its terminal is shown meanwhile (the `way` message's `opens` and `opensShown`) as the connection is
+   * welcomed: only on a session in its terminal, `opensShown` only beside `opens`; absent otherwise and from an older owner (the terminal).
+   */
+  opens?: boolean
+  opensShown?: boolean
+  /**
+   * The owner takes this connection's `key` naming a standalone Escape (proto.Key): on a session that opens in Chat alone; absent
+   * otherwise and from an older owner, to which a page sends no `key` (an older one closes on it).
+   */
+  escapeKey?: boolean
   /** The owner takes this connection's `permission_answer`: a chat's welcome to the operator's own connection alone, so only it is drawn a request's buttons. */
   permissionAnswer?: boolean
   /** The owner sends this connection's `submit` with `expand` for the agent to expand (I19): the operator's own chat connection alone, on a chat whose agent has an as-written mark. After a move, the `way` message says it again. */
@@ -643,6 +682,8 @@ export type ControlMessage =
   | { t: 'answer_ok'; requestId: string }
   /** The owner entered the line of the submit `requestId` (#322): its text typed and its Enter written. */
   | { t: 'submit_ok'; requestId: string }
+  /** Which entry the submit `reqId` made (SubmitEntryMsg): handed to its waiter, never settling it. */
+  | SubmitEntryMsg
   | { t: 'viewers'; count: number; list?: ViewerInfo[] }
   | { t: 'activity'; at: string; type: ActivityEntry['type']; by?: string; byName?: string; message?: string; url?: string; to?: string; tool?: string; op?: ActivityEntry['op']; path?: string }
   | { t: 'error'; code: string; message: string; requestId?: string }
@@ -782,6 +823,19 @@ export function controlFits(frame: Uint8Array): boolean {
 
 export function encodeInput(data: Uint8Array): Uint8Array<ArrayBuffer> {
   return encodeFrame(FrameType.Input, data)
+}
+
+/** The one key a `key` message names (proto.KeyEscape): a standalone Escape. */
+export const KEY_ESCAPE = 'escape'
+/** A `key` message's payload bound, in bytes (proto.MaxKeyMessage). */
+export const MAX_KEY_MESSAGE = 64
+
+/**
+ * A `key` message (proto.Key): the key a person pressed, told as that whole key apart from the bytes the terminal writes for it, to an
+ * owner whose welcome says `escapeKey`. The owner writes its bytes (0x1b) in their turn among the connection's keys.
+ */
+export function encodeKey(key: typeof KEY_ESCAPE): Uint8Array<ArrayBuffer> {
+  return encodeControl({ t: 'key', key })
 }
 
 export function encodeText(text: string): Uint8Array {
@@ -1289,6 +1343,11 @@ export interface HostRecipeQuestion {
   answersFromScreen?: boolean
   modeAnswers?: string
   typedAnswers?: string
+  /**
+   * A startup question answered in its terminal by the program's own keys (Claude Code's about a folder's tool servers): only on
+   * one with no answers, not asked at any time and with no answers read off the screen; nothing of Conductor's answers it.
+   */
+  inTerminal?: boolean
 }
 /** The recipe's bounds: questions, answers to each (labels in characters once trimmed, as the catalog counts; keys in bytes), a pattern's bytes, the encoding's bytes. */
 export const HOST_MAX_RECIPE_QUESTIONS = 8
@@ -2223,6 +2282,14 @@ export interface WayMessage {
   noMessage?: boolean
   /** A move between ways is under way, whatever began it: sent as it begins and on every way message until its end. Never with `noted`. */
   moving?: boolean
+  /**
+   * The session opens in Chat (a launch as Chat that carried no first message): it runs in its terminal until the agent draws its
+   * prompt, then moves to a fresh chat by itself. Sent while the opening lives; a way message without it says the opening is over.
+   * Only with `way: "terminal"`.
+   */
+  opens?: boolean
+  /** The terminal is shown while the session still opens; never cleared while the opening lives. Only beside `opens`. */
+  opensShown?: boolean
 }
 
 /** The way message's bounds, in bytes (proto.MaxWayProtocol, proto.MaxWayWhy); the move's body (the route's). */
@@ -2235,7 +2302,18 @@ export const ERR_MOVING = 'moving'
 export const ERR_MOVE_REFUSED = 'move_refused'
 
 /** Whether m is a way message within its bounds: what a client acts on. */
-export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; noted?: unknown; why?: unknown; expand?: unknown; noMessage?: unknown; moving?: unknown }): m is WayMessage {
+export function validWay(m: {
+  t?: unknown
+  way?: unknown
+  protocol?: unknown
+  noted?: unknown
+  why?: unknown
+  expand?: unknown
+  noMessage?: unknown
+  moving?: unknown
+  opens?: unknown
+  opensShown?: unknown
+}): m is WayMessage {
   const ways = ['terminal', 'protocol']
   const bytes = (v: unknown) => new TextEncoder().encode(String(v)).length
   return (
@@ -2250,7 +2328,12 @@ export function validWay(m: { t?: unknown; way?: unknown; protocol?: unknown; no
     !(m.noMessage === true && (m.way !== 'protocol' || m.expand === true)) &&
     // A move under way is never one noted.
     (m.moving === undefined || typeof m.moving === 'boolean') &&
-    !(m.moving === true && m.noted !== undefined)
+    !(m.moving === true && m.noted !== undefined) &&
+    // An opening is said of a session in its terminal alone, its terminal shown only beside it.
+    (m.opens === undefined || typeof m.opens === 'boolean') &&
+    (m.opensShown === undefined || typeof m.opensShown === 'boolean') &&
+    !((m.opens === true || m.opensShown === true) && m.way !== 'terminal') &&
+    !(m.opensShown === true && m.opens !== true)
   )
 }
 

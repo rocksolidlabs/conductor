@@ -75,6 +75,17 @@ type Way struct {
 	// every way message until the one at its end, which does not say it.
 	// Never beside Noted.
 	Moving bool `json:"moving,omitempty"`
+	// Opens says the session opens in Chat (a person's launch as Chat that
+	// carried no first message): it runs in its terminal until the agent's
+	// own program draws its prompt, and then moves to a fresh chat by
+	// itself. Sent while the opening lives; a way message without it says
+	// the opening is over. Only on a terminal way.
+	Opens bool `json:"opens,omitempty"`
+	// OpensShown says the terminal is shown while the session still opens
+	// (the agent's own program asks its own question first, or shows a
+	// screen that is neither its prompt nor a question): never cleared while
+	// the opening lives. Only beside Opens.
+	OpensShown bool `json:"opensShown,omitempty"`
 }
 
 // ValidWay reports whether w is a way a session runs: "terminal" or
@@ -85,7 +96,8 @@ func ValidWay(w string) bool { return w == WayTerminal || w == WayProtocol }
 // noted move one of them or none, its protocol at most MaxWayProtocol bytes
 // and its words at most MaxWayWhy, each valid UTF-8 with no control
 // character, NoMessage only on a protocol way and never beside Expands,
-// and Moving never beside Noted.
+// Moving never beside Noted, Opens and OpensShown only on a terminal way,
+// and OpensShown only beside Opens.
 func (m Way) Valid() bool {
 	if m.T != CtlWay || !ValidWay(m.Way) || (m.Noted != "" && !ValidWay(m.Noted)) {
 		return false
@@ -94,6 +106,9 @@ func (m Way) Valid() bool {
 		return false
 	}
 	if m.Moving && m.Noted != "" {
+		return false
+	}
+	if (m.Opens || m.OpensShown) && m.Way != WayTerminal || m.OpensShown && !m.Opens {
 		return false
 	}
 	if len(m.Protocol) > MaxWayProtocol || !printable(m.Protocol) {
