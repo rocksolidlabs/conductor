@@ -18,13 +18,13 @@
 | Neovim (`nvim`, found on PATH at runtime; CI installs it for the bridge's tests) | v0.10.4 in CI; 0.10 or later on a machine |
 | github.com/letsencrypt/pebble/v2 (test CA, `make test-pebble`; not a module dependency) | v2.10.1 |
 | @uxuiprinciples/mcp-server (the design principles' MCP server, a tool a person may add to their own agent, with the pinned command in `docs/design/tools.md`; not checked in, not a module or package dependency, never shipped, so not in `THIRD_PARTY_NOTICES`; its own dependencies come by range) | 1.3.0 |
-| nuxt / @nuxt/ui / vue | 4.5.2 / 4.11.2 / 3.5.43 |
+| nuxt / @nuxt/ui / vue (vue at the version Nuxt asks for, so that one copy of it is installed: a second copy under nuxt leaves the templates without the auto-imports in the type check) | 4.7.0 / 4.11.2 / 3.5.46 |
 | reka-ui (declared at the version @nuxt/ui ships: the editor's tab menu closes itself through `injectContextMenuRootContext`, so Escape inside it never reaches the page's shortcuts, #330) | 2.10.4 |
 | @xterm/xterm (+ fit, webgl, web-links; the server's `internal/xterm` follows it, below) | 6.0.0 (0.11.0, 0.19.0, 0.12.0) |
 | shiki | 4.4.3 |
 | markdown-it (the editor's Markdown preview, #166: raw HTML parsed as text, scripted links refused) | 15.0.3 |
 | mermaid (the preview's diagrams, run only in a sandboxed frame under a no-fetch Content Security Policy, loaded at the first diagram; `securityLevel: strict`) | 12.2.0 |
-| vite (declared as a dev dependency at the version Nuxt ships: `nuxt.config.ts` calls its library build to bundle the Mermaid renderer as one classic script for the dev server) | 8.3.1 |
+| vite (declared as a dev dependency at the version Nuxt ships: `nuxt.config.ts` calls its library build to bundle the Mermaid renderer as one classic script for the dev server) | 8.3.8 |
 | @vue-flow/core (+ background, controls) | 1.48.2 (1.3.2, 1.1.3) |
 | @iconify-json/lucide (icon client bundle) | 1.2.137 |
 | monaco-editor (the Files editor, loaded with the first file) | 0.57.0 |
