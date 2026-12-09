@@ -573,7 +573,12 @@ add its rule here.
   (`TestAPersonsKeysBeforeTheEnterHoldNothing`, 2026-11-24, #281). Wait
   for what the work shows (the hold's attention), and hold the program's
   write at a seam (`onBytes` in the fake program) so that the early read
-  fails every run.
+  fails every run. A gesture's return is not its paste typed either: a
+  paste reads the clipboard first, which answers later, and an Enter
+  pressed 10 ms after a right-click reached the shell before the pasted
+  line, which then sat at the prompt and never ran
+  (`clipboard.spec.ts`, CI, #1270). Wait for the page to have sent the
+  pasted text (the frames it sends, `framesent`), then press Enter.
 - Keep what decides ahead of what is shown, and wait on what decides.
   The output pump sent each chunk to the viewers before it fed the screen
   a key is routed by (`startupMayShow`): a viewer that answered the
