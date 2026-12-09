@@ -56,7 +56,7 @@ export function useRunChatAnswer(o: {
   lines?: () => readonly ChatMessage[]
 }) {
   const quick = useQuickReply()
-  const toast = useToast()
+  const msg = useLine()
 
   if (o.refresh && o.lines) {
     const seen = new Set<string>()
@@ -78,27 +78,27 @@ export function useRunChatAnswer(o: {
   async function answer(m: ChatMessage, index: number): Promise<void> {
     const choice = m.options?.[index]
     if (!choice || !o.may()) {
-      toast.add(runChatNotSent('unreachable', m.on))
+      msg.add(runChatNotSent('unreachable', m.on))
       return
     }
     if (o.refresh && !(await o.refresh())) {
-      toast.add(runChatNotSent('unread', m.on))
+      msg.add(runChatNotSent('unread', m.on))
       return
     }
     const who = runChatAsker(m, o.members())
     if (!who?.session) {
-      toast.add(runChatNotSent('unreachable', m.on))
+      msg.add(runChatNotSent('unreachable', m.on))
       return
     }
     try {
       const sent = await quick.choose(who.session, choice, { ...(o.via?.() ?? {}), question: m.id })
-      if (!sent) toast.add(runChatNotSent('sent', who.name))
+      if (!sent) msg.add(runChatNotSent('sent', who.name))
     } catch (e) {
       // The session's own word (answered meanwhile, refused) as the session page says it; a connection that never reached the
       // session (it ended, or left the server) sent nothing to it.
       // In the member's session's way: a chat has no terminal to answer in, and a way not known names none.
       const way = who.wayUnknown ? 'unknown' : who.session.way
-      toast.add(e instanceof ReplyError ? replyFailure(e, who.name, false, way) : runChatNotSent('unreachable', who.name))
+      msg.add(e instanceof ReplyError ? replyFailure(e, who.name, false, way) : runChatNotSent('unreachable', who.name))
     }
   }
 

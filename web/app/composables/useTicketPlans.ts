@@ -265,9 +265,9 @@ export function useTicketPlans(o: { gate: DispatchOrder; key: () => string; tick
     return reply?.plan ?? null
   }
 
-  /** A revision withdrawn; said in a toast either way. */
+  /** A revision withdrawn: the plan's row shows it; a failure is said on the line. */
   async function withdraw(p: PlanSummary): Promise<boolean> {
-    const reply = await ops.run<PlanReply>((body) => api.withdrawPlan(p.id, body), { thing: `plan:${p.id}`, what: `Revision ${p.n}`, expectedRev: p.rev, done: `Revision ${p.n} withdrawn`, ...answering(key()) })
+    const reply = await ops.run<PlanReply>((body) => api.withdrawPlan(p.id, body), { thing: `plan:${p.id}`, what: `Revision ${p.n}`, expectedRev: p.rev, ...answering(key()) })
     return !!reply
   }
 

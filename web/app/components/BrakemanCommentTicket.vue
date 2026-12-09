@@ -17,7 +17,7 @@ const emit = defineEmits<{ commented: [key: string, n: number] }>()
 
 const dispatch = useDispatchApi()
 const identity = useIdentity()
-const toast = useToast()
+const msg = useLine()
 
 const key = ref('')
 const typed = ref('')
@@ -52,11 +52,11 @@ async function send() {
   busy.value = true
   try {
     const reply = await sendCommand((b) => dispatch.addComment(k, b), { opId: mintCommandId(), body: body.value, ...(name.value ? { byName: name.value } : {}) })
-    toast.add({ title: `${props.what} is a comment on ${k}`, icon: 'i-lucide-message-square', color: 'success' })
+    msg.add({ title: `${props.what} is a comment on ${k}`, icon: 'i-lucide-message-square', color: 'success' })
     emit('commented', k, reply.comment?.n ?? 0)
     open.value = false
   } catch (e) {
-    toast.add({ title: `${k}: not commented`, description: dispatchFailureWords(e), icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: `${k}: not commented`, description: dispatchFailureWords(e), icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     busy.value = false
   }

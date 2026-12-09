@@ -1,8 +1,11 @@
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { walk, worst, type Failure } from './contrast'
 import { KNOWN, type Known, type WalkedPage } from './contrast-known'
 import type { Day } from './day'
-import { budget, dayPage, expect, showView, test } from './fixtures'
+import { budget, dayPage, expect, showView, test, type Session } from './fixtures'
+import { lineRow } from './line'
 import { MEASURE_WAIT_MS } from './layout'
 
 // The contrast actually drawn (the UX review's PR-25): every text the browser draws on seven pages of the seeded day, in both themes,
@@ -199,5 +202,37 @@ for (const theme of THEMES) {
     const { judged, failures } = await walk(page, rail)
     expect(judged, 'the walk judged some text').toBeGreaterThan(0)
     expect(failures, `the rail, ${theme}: text under its floor (the ten worst):\n${worst(failures)}`).toEqual([])
+  })
+}
+
+// The line at the foot of the page (#1270): a failure on its amber ground (its mark, its title, its description, Dismiss, Earlier),
+// then at rest (Earlier alone, once something was said), in both themes at 1440, the row's root alone. A session of its own on the
+// shared server, waiting on a question: a reply past the control bound is refused, a failure that holds the line.
+for (const theme of THEMES) {
+  test(`the line drawn in ${theme} at 1440, holding a failure and at rest: every text over its floor`, async ({ browser, api, state }) => {
+    budget(4 * MEASURE_WAIT_MS)
+    const cwd = join(state.root, 'contrast-line', theme)
+    mkdirSync(cwd, { recursive: true })
+    const s = await api.ok<Session>('POST', '/api/sessions', { agentId: 'claude', name: `contrast-line-${theme}`, cwd })
+    try {
+      await api.ok('POST', `/api/sessions/${s.id}/attention`, { state: 'needs_input', message: 'Which branch?' })
+      const page = await dayPage(browser, { server: state, path: `/sessions/${s.id}`, theme })
+      const bar = page.locator('[data-quick-reply]')
+      await expect(bar).toContainText('Which branch?', { timeout: MEASURE_WAIT_MS })
+      await bar.locator('input').fill('"'.repeat(4096))
+      await bar.locator('input').press('Enter')
+      const row = lineRow(page)
+      await expect(row.locator('[data-line-left="failure"]')).toContainText('Not sent', { timeout: MEASURE_WAIT_MS })
+      const held = await walk(page, row)
+      expect(held.judged, 'the walk judged the failure, its button and Earlier').toBeGreaterThanOrEqual(3)
+      expect(held.failures, `the line holding a failure, ${theme}:\n${worst(held.failures)}`).toEqual([])
+      await row.locator('[data-line-dismiss]').click()
+      await expect(row.locator('[data-line-left]')).toHaveCount(0)
+      const rest = await walk(page, row)
+      expect(rest.judged, 'the walk judged Earlier').toBeGreaterThanOrEqual(1)
+      expect(rest.failures, `the line at rest, ${theme}:\n${worst(rest.failures)}`).toEqual([])
+    } finally {
+      await api.stopSession(s.id)
+    }
   })
 }

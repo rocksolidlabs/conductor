@@ -26,7 +26,7 @@ const props = defineProps<{ agents: AgentInfo[]; yoloDefault?: boolean; nameProb
 
 const live = useAttention()
 const api = useSessions()
-const toast = useToast()
+const msg = useLine()
 // The agent select names the server's host beside an agent not installed there.
 const serverHost = useServerHost()
 // The folder agents will work in (UX3 R76): the same line, and press, as Launch agent's (FolderAllowLine).
@@ -199,7 +199,7 @@ function removeMember(name: string) {
   )
 }
 function refused(message: string) {
-  toast.add({ title: 'That rule cannot be drawn', description: message, icon: 'i-lucide-triangle-alert', color: 'warning' })
+  msg.add({ title: 'That rule cannot be drawn', description: message, icon: 'i-lucide-triangle-alert', color: 'warning' })
 }
 </script>
 

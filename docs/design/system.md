@@ -311,6 +311,34 @@ Yolo value inside a `UCollapsible`, a `UAccordion` or the forms' own fold
 on the settings page or in a card it draws; the places that still do are
 listed there, each with its reason, and the list only shrinks).
 
+### Saying what happened
+
+Decided 2026-12-08 by the maintainers, #1270.
+
+What happened is said where it shows: a row's state, a field's line, a
+dialog's own error. What no screen shows in place is said on one line at
+the foot of the page: a row of its own under the page being worked on,
+never under the sidebar; on a phone above the bottom bar; while a dialog
+is open, at the dialog's foot. Its height is always kept, so nothing on
+a page moves when something is said, and it covers nothing.
+
+- One message at a time. A failure holds the line in amber until it is
+  dismissed. A message with a button stands until the next thing is
+  said. A plain word shows at the line's end for five seconds.
+- What was said waits behind Earlier, with its time and its button. No
+  count and no mark sits beside Earlier.
+- Nothing floats over a page: there are no toasts. Nothing on the line
+  moves, counts or blinks.
+- A message never repeats what the screen already shows: an action whose
+  result is in view says nothing, and what a screen says in place is not
+  said on the line too.
+
+Checks: `designRules.test.ts`, the line (no source calls `useToast`;
+`app.vue` mounts no toaster; the phone shell's pages say nothing on it);
+`web/e2e/line.spec.ts` (the everyday loop; nothing moves and nothing
+covers Send; the terminal's rows at 2000 x 810 and 1440 x 900; at rest;
+a phone; a dialog; both themes).
+
 ### The toolbar
 
 Decided 2026-11-16 by the maintainers, #927.

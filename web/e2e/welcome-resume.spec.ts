@@ -2,6 +2,7 @@ import type { Browser } from '@playwright/test'
 import { again, ended, LONG_MS, STEP_MS, withTurn, written } from './ended-helpers'
 import { budget, DAILY, dayPage, expect, test, type Session } from './fixtures'
 import { inside, noOverlap, tapTarget, uncut } from './layout'
+import { onLine } from './line'
 import { ownServer, type OwnServer } from './own-server'
 import { START_WAIT_MS } from './server'
 
@@ -61,10 +62,12 @@ test('a session that ended is offered under the Or line, with its folder and age
   await ask.locator('[data-resume-yes]').click()
   await page.waitForURL((u) => /^\/sessions\/[^/]+$/.test(u.pathname) && !u.pathname.endsWith(id), { timeout: LONG_MS })
   const made = decodeURIComponent(new URL(page.url()).pathname.split('/').pop()!)
-  await expect(page.getByText(`${name} resumed`, { exact: true })).toBeVisible()
   await expect
     .poll(async () => (await srv!.api.ok<{ record: { resumedFrom?: string } }>('GET', `/api/history/sessions/${made}`)).record.resumedFrom ?? '', { timeout: STEP_MS })
     .toBe(id)
+  // The new session's page says it, its terminal connected: a plain resume says nothing on the line (#1270).
+  await expect(page.locator('[data-transport-state="open"]').first()).toBeAttached({ timeout: LONG_MS })
+  await expect(onLine(page, `${name} resumed`)).toHaveCount(0)
   await srv.api.stopSession(made)
   await page.context().close()
 })

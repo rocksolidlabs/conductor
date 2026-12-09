@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, test, type Api, type Session } from './fixtures'
 import { cell, settledBox } from './terminal-cell'
+import { onLine } from './line'
 
 // The mouse while the program asks for it (round 15): Codex's TUI turns on
 // mouse reporting, and then clicks, drags, the wheel and a right-click are
@@ -225,8 +226,8 @@ async function pastesSeen(page: Page): Promise<() => Promise<number>> {
   return () => page.evaluate(() => (window as unknown as { pastesSeen?: number }).pastesSeen ?? 0)
 }
 
-/** The toast a link opens with a plain click (or a Shift+click): its address, and what to do with it. */
-const linkToast = (page: Page, url: string) => page.locator('li').filter({ hasText: url })
+/** What the line says of a link a plain click (or a Shift+click) opens: its address, and what to do with it. */
+const linkToast = (page: Page, url: string) => onLine(page, url)
 
 /** Starts the probe with args in a shell session, on the session's page, and waits until xterm has taken its request for the mouse. */
 async function probe(page: Page, api: Api, root: string, name: string, args: string) {

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { Locator, Page, Route } from '@playwright/test'
 import { budget, expect, test, type Run } from './fixtures'
 import { noSideways, tapTarget, uncut } from './layout'
+import { onLine } from './line'
 
 // Making a crew and starting it, by the Setup's labelled fields (issue 1024's review, C7 to C10 and C16): a new crew's Name field is the
 // first of its Setup and has the focus; a crew that cannot be saved says why beside the field it is about and beside its held Save (no
@@ -180,8 +181,10 @@ for (const button of ['Save and launch', 'Save'] as const) {
     const { crew } = (await (await answered).json()) as { crew: { id: string; name: string } }
     made.crews.push(crew.id)
     await held.off()
-    // Saved, and said so; the person stays on the crew they went to, and no sheet opens there.
-    await expect(page.getByText(button === 'Save' ? 'Crew saved' : 'its launch sheet was not opened').first()).toBeVisible()
+    // Saved; a launch's save says its sheet was not opened, a plain save says nothing (the crew's list shows it, #1270). The person
+    // stays on the crew they went to, and no sheet opens there.
+    if (button === 'Save') await expect(onLine(page, 'Crew saved')).toHaveCount(0)
+    else await expect(onLine(page, 'its launch sheet was not opened')).toBeVisible()
     await expect(page).toHaveURL(new RegExp(`/crews/${b.id}$`))
     await expect(name).toHaveValue(other)
     await expect(page.locator('[data-crew-launch-confirm]')).toHaveCount(0)

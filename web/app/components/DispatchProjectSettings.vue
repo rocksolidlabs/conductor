@@ -112,7 +112,6 @@ async function savePolicy() {
         what: props.project,
         expectedRev,
         rev: (r) => r.project?.rev,
-        done: `${props.project}'s close policy saved`,
       }),
     )
     if (saved) policyTheirs.value = null
@@ -194,7 +193,7 @@ function recolor(l: DispatchLabel, color: unknown) {
 const confirming = ref('')
 function deleteLabel(l: DispatchLabel) {
   confirming.value = ''
-  void done(ops.run<LabelReply>((op) => api.deleteLabel(props.project, l.id, op), { thing: `label:${l.id}`, what: `The label ${l.name}`, expectedRev: l.rev, done: `The label ${l.name} deleted` }))
+  void done(ops.run<LabelReply>((op) => api.deleteLabel(props.project, l.id, op), { thing: `label:${l.id}`, what: `The label ${l.name}`, expectedRev: l.rev }))
 }
 
 // ---------------------------------------------------------------------------
@@ -295,7 +294,7 @@ function setTarget(m: DispatchMilestone, target: string) {
 }
 function deleteMilestone(m: DispatchMilestone) {
   confirming.value = ''
-  void done(ops.run<MilestoneReply>((op) => api.deleteMilestone(props.project, m.id, op), { thing: `milestone:${m.id}`, what: `The milestone ${m.name}`, expectedRev: m.rev, done: `The milestone ${m.name} deleted` }))
+  void done(ops.run<MilestoneReply>((op) => api.deleteMilestone(props.project, m.id, op), { thing: `milestone:${m.id}`, what: `The milestone ${m.name}`, expectedRev: m.rev }))
 }
 
 /** A milestone's description's bound (the store's), in bytes. */

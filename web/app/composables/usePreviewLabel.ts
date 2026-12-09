@@ -127,7 +127,7 @@ let heldFor = -1
  */
 export function usePreviewOpen() {
   const { request } = useApi()
-  const toast = useToast()
+  const msg = useLine()
   const admin = useWorkbenchToken()
   /** Drops what was read under another token; answers the count the reads are now held for. */
   function held(): number {
@@ -192,12 +192,12 @@ export function usePreviewOpen() {
     try {
       url = await read(t, true)
     } catch (e) {
-      toast.add({ title: 'The preview did not open', description: `Its address could not be read: ${(e as Error).message}`, color: 'neutral', icon: 'i-lucide-circle-alert' })
+      msg.add({ title: 'The preview did not open', description: `Its address could not be read: ${(e as Error).message}`, color: 'warning', icon: 'i-lucide-circle-alert' })
       return
     }
     // window.open with noopener answers null whether or not it opened: a tab held back is not told apart, so the words say both.
     window.open(url, '_blank', 'noopener,noreferrer')
-    toast.add({ title: 'Opening the preview', description: 'If no tab opened, it was held back: press Open preview again.', color: 'neutral', icon: 'i-lucide-external-link' })
+    msg.add({ title: 'Opening the preview', description: 'If no tab opened, it was held back: press Open preview again.', color: 'neutral', icon: 'i-lucide-external-link' })
   }
   return { newTab, prime }
 }

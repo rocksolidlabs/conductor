@@ -87,6 +87,7 @@ function ticketPicked(value: string | number, adds: boolean) {
   void palette.editTicket(t, (x) =>
     ticketOps.editTickets([x], (y) => pickEdit(field, y, value, adds), {
       apply: (y) => palette.patchTicket(ticketSummaryOf(y)),
+      // Said on the line: the palette is used from any page, and the ticket's own may not be in view.
       done: (keys) => `${PICK_WORDS[field].title} of ${keys.join(', ')} set`,
     }),
   )
@@ -137,10 +138,10 @@ watch(
   },
 )
 onBeforeUnmount(() => window.clearTimeout(externalTimer))
-const toast = useToast()
+const msg = useLine()
 /** A ticket made from the palette's dialog, by its key and title (its reply's ticket's, else its receipt's key and the title sent). */
 function ticketMade(t: { key: string; title: string }) {
-  toast.add({ title: `${t.key} made`, description: t.title, icon: 'i-lucide-ticket', color: 'success', actions: [{ label: 'Open', icon: 'i-lucide-arrow-right', onClick: () => void router.push(ticketPath(t.key)) }] })
+  msg.add({ title: `${t.key} made`, description: t.title, icon: 'i-lucide-ticket', color: 'success', actions: [{ label: 'Open', icon: 'i-lucide-arrow-right', onClick: () => void router.push(ticketPath(t.key)) }] })
   palette.staleTickets()
 }
 

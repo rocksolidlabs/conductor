@@ -145,9 +145,12 @@ function cloneGroup(t: RowActionTarget, on: RowActionHandlers, a: (id: string, l
   return [a('clone', 'Clone…', on.clone, { icon: 'i-lucide-copy', ...quick }), a('clone-options', 'Clone with options…', on.cloneWithOptions, { icon: 'i-lucide-copy-plus', ...hosted })]
 }
 
+/** What stopping a run does, said before it is done: in the question Stop asks, and as the tooltip of a Stop that does not ask (#1270). */
+export const RUN_STOP_WORDS = "Every member's terminal closes. The worktrees and their branches stay, and the run can be resumed as a new run."
+
 /** The question a row asks before it stops something, in the row itself, with the sidebar row's own buttons (Cancel, Stop). */
 export function stopQuestion(t: Pick<RowActionTarget, 'kind' | 'name'>): Ask {
-  if (t.kind === 'run') return { title: `Stop ${t.name}?`, detail: "Every member's terminal closes. The run can be resumed as a new run.", confirm: 'Stop', keep: 'Cancel' }
+  if (t.kind === 'run') return { title: `Stop ${t.name}?`, detail: RUN_STOP_WORDS, confirm: 'Stop', keep: 'Cancel' }
   return { title: `Stop ${t.name}?`, detail: 'Its terminal closes. Resume brings the conversation back from Exited.', confirm: 'Stop', keep: 'Cancel' }
 }
 

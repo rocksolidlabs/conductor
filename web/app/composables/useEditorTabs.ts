@@ -10,7 +10,7 @@ import { LINK_OFFER_TOAST, linkHost, linkOfferNote, openWebLink, shownLink } fro
  * focused tile, a guest's join page.
  */
 export function useEditorTabs() {
-  const toast = useToast()
+  const msg = useLine()
   const tabs = ref<TabsState>(emptyTabs())
   const editorOpen = computed(() => tabs.value.tabs.length > 0 && !tabs.value.folded)
 
@@ -29,12 +29,12 @@ export function useEditorTabs() {
    * the area, which opens nothing more.
    */
   function linkOpened(url: string) {
-    toast.add({
+    msg.add({
       title: `Opened ${linkHost(url)}`,
       description: shownLink(url),
       icon: 'i-lucide-external-link',
       color: 'neutral',
-      actions: [{ label: 'Preview in pane', icon: 'i-lucide-panel-right', onClick: () => (tabs.value = openTab(tabs.value, 'url', url)) }],
+      actions: [{ label: 'Preview in pane', icon: 'i-lucide-panel-right', page: true, onClick: () => (tabs.value = openTab(tabs.value, 'url', url)) }],
     })
   }
 
@@ -43,17 +43,17 @@ export function useEditorTabs() {
    * the terminal always has. Open opens the string offered, once, and the usual note then replaces the offer.
    */
   function linkOffered(url: string) {
-    toast.add(
-      linkOfferNote(
+    // Preview in pane is this page's own: it opens a tab in this page's editor (the line's rule 6.4).
+    const note = linkOfferNote(
         url,
         (u) => {
-          toast.remove(LINK_OFFER_TOAST)
+          msg.remove(LINK_OFFER_TOAST)
           openWebLink(u)
           linkOpened(u)
         },
         (u) => (tabs.value = openTab(tabs.value, 'url', u)),
-      ),
-    )
+      )
+    msg.add({ ...note, actions: note.actions.map((a) => (a.label === 'Preview in pane' ? { ...a, page: true } : a)) })
   }
 
   /** A change from the Changes section opens as a diff against the base (design 4d). */

@@ -8,9 +8,9 @@ import { asOpenEvent, offerWords, openOffered, routeOpen } from '~/utils/opens'
  */
 export function useLinkOpens() {
   const api = useSessions()
-  const toast = useToast()
+  const msg = useLine()
 
-  const warn = (w: { title: string; description: string }) => toast.add({ title: w.title, description: w.description, icon: 'i-lucide-triangle-alert', color: 'warning' })
+  const warn = (w: { title: string; description: string }) => msg.add({ title: w.title, description: w.description, icon: 'i-lucide-triangle-alert', color: 'warning' })
 
   /** Takes the data of an `open` event; sessionName names the session that opened it. */
   function event(payload: unknown, sessionName: (id: string) => string) {
@@ -24,7 +24,7 @@ export function useLinkOpens() {
       result: (id, outcome) => api.openResult(id, outcome),
       offer: (e) => {
         const w = offerWords(sessionName(e.sessionId), e, !!bridge?.openUrl)
-        toast.add({ title: w.title, description: w.description, icon: 'i-lucide-external-link', color: 'neutral', actions: [{ label: 'Open', icon: 'i-lucide-external-link', onClick: () => void openOffered(e, desktopBridge(), (url) => window.open(url, '_blank', 'noopener,noreferrer'), warn) }] })
+        msg.add({ title: w.title, description: w.description, icon: 'i-lucide-external-link', color: 'neutral', actions: [{ label: 'Open', icon: 'i-lucide-external-link', onClick: () => void openOffered(e, desktopBridge(), (url) => window.open(url, '_blank', 'noopener,noreferrer'), warn) }] })
       },
       warn,
     })

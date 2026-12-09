@@ -21,7 +21,7 @@ const props = defineProps<{ runId: string; members: readonly BroadcastMember[]; 
 const emit = defineEmits<{ 'update:pick': [pick: RecipientPick]; 'update:focused': [focused: boolean]; show: [name: string] }>()
 
 const api = useSessions()
-const toast = useToast()
+const msg = useLine()
 const identity = useIdentity()
 const { text, sentLine, sending, sendUnderWay } = useRunRecipients(toRef(props, 'runId'))
 /** Whether the bar is still drawn: a send answered after it went says nothing of its own. */
@@ -113,10 +113,10 @@ async function send() {
     const r = await api.broadcastRun(run, { text: line, members: to, byName })
     const outcome = sendOutcome(r, to)
     if (outcome !== 'none') sentLine(run, line)
-    if (outcome !== 'all') toast.add({ ...messageToast(r), icon: 'i-lucide-megaphone' })
+    if (outcome !== 'all') msg.add({ ...messageToast(r), icon: 'i-lucide-megaphone' })
     else if (here()) showSent(sentWords(r.sent))
   } catch (e) {
-    toast.add({ title: 'Not sent', description: (e as Error).message, color: 'error', icon: 'i-lucide-triangle-alert' })
+    msg.add({ title: 'Not sent', description: (e as Error).message, color: 'error', icon: 'i-lucide-triangle-alert' })
   } finally {
     sendUnderWay(run, false)
   }

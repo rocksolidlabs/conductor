@@ -12,7 +12,7 @@ import { askedToast } from '~/utils/brakemanAsk'
 export function useAskBrakeman() {
   const bk = useBrakeman()
   const identity = useIdentity()
-  const toast = useToast()
+  const msg = useLine()
 
   /** Sends the body under the person's name: the request kept, or the server's refusal thrown. */
   function send(body: AskBody): Promise<BrakemanRequest> {
@@ -23,10 +23,10 @@ export function useAskBrakeman() {
   async function tell(body: AskBody): Promise<BrakemanRequest | null> {
     try {
       const r = await send(body)
-      toast.add(askedToast(r))
+      msg.add(askedToast(r))
       return r
     } catch (e) {
-      toast.add({ title: 'Not asked', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+      msg.add({ title: 'Not asked', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
       return null
     }
   }

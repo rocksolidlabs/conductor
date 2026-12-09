@@ -5,12 +5,12 @@ import { useTaskCommands } from './useTaskCommands'
 
 // What Cancel and Accept anyway ask before they run (#1075): the Tasks view's dialog and the palette's row ask the one question, with
 // its buttons' words: Keep it, and Cancel the task or Accept the result. The two words of a question are never the same (the palette
-// once said Cancel on both of Cancel's buttons). useTaskCommands reads its auto-imports (ref, useSessions, useToast) as it is called.
+// once said Cancel on both of Cancel's buttons). useTaskCommands reads its auto-imports (ref, useSessions, useLine) as it is called.
 
 beforeEach(() => {
   vi.stubGlobal('ref', ref)
   vi.stubGlobal('useSessions', () => ({}))
-  vi.stubGlobal('useToast', () => ({ add: () => {} }))
+  vi.stubGlobal('useLine', () => ({ add: () => {} }))
 })
 afterEach(() => vi.unstubAllGlobals())
 

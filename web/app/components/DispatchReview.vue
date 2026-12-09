@@ -111,7 +111,7 @@ const props = defineProps<{
 const emit = defineEmits<{ candidate: [ref: string] }>()
 
 const review = useReview(props.gate)
-const toast = useToast()
+const msg = useLine()
 
 interface Option extends ReviewCandidateOption {
   run: string
@@ -373,7 +373,7 @@ function openNote(n: DraftNote) {
   if (!n.path) return
   const f = diff.value?.files.find((x) => x.path === n.path || x.from === n.path)
   if (!f) {
-    toast.add({ title: `${n.path} is not in this diff`, description: 'Its note stands: the candidate side is the candidate\'s whatever the base.', icon: 'i-lucide-info', color: 'neutral' })
+    msg.add({ title: `${n.path} is not in this diff`, description: 'Its note stands: the candidate side is the candidate\'s whatever the base.', icon: 'i-lucide-info', color: 'neutral' })
     return
   }
   file.value = f.path
@@ -415,7 +415,6 @@ async function send(continueRun: boolean): Promise<ContinuationNeeded | string |
   try {
     const reply = await review.submit(props.ticketKey, what, { opId: s.opId, continueRun })
     drafts.sent(s)
-    toast.add({ title: reply.receipt.repeat ? 'The review was sent already' : 'Review sent', icon: 'i-lucide-check', color: 'success' })
     void readReviews()
     return null
   } catch (e) {

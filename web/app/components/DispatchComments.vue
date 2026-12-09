@@ -43,7 +43,7 @@ const props = defineProps<{
 
 const api = useDispatchApi()
 const ops = useDispatchOps(props.gate)
-const toast = useToast()
+const msg = useLine()
 
 /** The pages before the ticket's read's, as read. */
 const earlier = ref<TicketComment[]>([])
@@ -158,7 +158,7 @@ async function readFrom(from: number) {
   try {
     await readEarlier(Math.min(from, earlier.value[0]?.n ?? from))
   } catch (e) {
-    toast.add({ title: 'The earlier comments were not read', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: 'The earlier comments were not read', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     loadingEarlier.value = false
   }

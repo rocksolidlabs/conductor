@@ -143,7 +143,7 @@ export function useAttention() {
   const events = useEvents()
   const unread = useChatUnread()
   const { settings } = useAttentionSettings()
-  const toast = useToast()
+  const msg = useLine()
   const opens = useLinkOpens()
 
   const sessions = computed(() => {
@@ -250,7 +250,7 @@ export function useAttention() {
     const s = store.value.sessions.get(sessionId)
     const formed = formedCrew(s?.name || sessionId, entry)
     if (!formed) return
-    toast.add({
+    msg.add({
       title: formed.title,
       description: 'The run is in the sidebar. Open shows it.',
       icon: 'i-lucide-users',

@@ -159,7 +159,7 @@ test("a hyperlink an agent printed opens in the system's browser once, and the a
       await expect.poll(async () => (await dialogs()).length + (await external()).length, { timeout: 15_000, message: 'the click was handled' }).toBeGreaterThan(0)
       expect(await dialogs(), 'a click on a link raises no dialog').toEqual([])
       expect(await external()).toEqual([MR])
-      const said = page.locator('li').filter({ hasText: 'Opened example.com' })
+      const said = page.locator('[data-line="page"] [data-line-left]').filter({ hasText: 'Opened example.com' })
       await expect(said).toHaveCount(1)
       await expect(said.getByRole('button', { name: 'Preview in pane' })).toBeVisible()
       await expect(said.getByRole('button', { name: 'Open in new tab' })).toHaveCount(0)

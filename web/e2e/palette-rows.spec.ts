@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, standingRoute, test, type Session } from './fixtures'
 import { freeProjectKey, makeProject, makeTicket, opOf, storedTicket } from './dispatch-helpers'
+import { onLine } from './line'
 
 // Every palette row does what it says (#332): each row run from the
 // palette, its visible effect asserted. A row named for showing something
@@ -118,7 +119,7 @@ async function switchOf(page: Page, key: string, query = ''): Promise<string | n
   await closePalette(page)
   return state
 }
-const toast = (page: Page, text: string | RegExp) => page.locator('li').filter({ hasText: text }).last()
+const toast = (page: Page, text: string | RegExp) => onLine(page, text)
 
 test('the session page: the views show and never hide, Share, Copy a view link, the marks, Fold, Collapse the terminal, the tab rows, Stop', async ({ page, api, state, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -382,6 +383,38 @@ test('a session row’s actions: the copies say so, Open Files/Chat/Activity/Peo
   if (made) sessions.push(made.id)
 })
 
+test('away from the list of sessions the palette says what it did to one; with the list in view it says nothing (#1270)', async ({ page, api }) => {
+  const name = `e2e rows away ${randomUUID().slice(0, 8)}`
+  const s = await api.ok<Session>('POST', '/api/sessions', { agentId: 'claude', name })
+  sessions.push(s.id)
+  /** The palette's verb, typed and entered, the palette opened by `open`. */
+  const markWorking = async (open: () => Promise<unknown>) => {
+    budget(3) // the line, the row, the key
+    await open()
+    const palette = page.locator('[data-palette]')
+    await palette.locator('input[data-palette-input]').fill(`mark ${name} working`)
+    await expect(palette.locator('[data-palette-row^="verb:"]').first()).toBeVisible()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+  }
+  // At the desktop's width the sidebar lists the session: its row shows the mark, and nothing is said on the line.
+  await page.goto('/agents')
+  await expect(page.locator('[data-session-list]')).toBeVisible({ timeout: 30_000 })
+  await markWorking(() => openPalette(page))
+  await expect.poll(async () => (await api.session(s.id)).attention?.state, { timeout: 15_000 }).toBe('working')
+  await expect(page.locator('[data-palette]')).toBeHidden()
+  await expect(toast(page, `${name} marked as working`)).toHaveCount(0)
+  // At a phone's width, on a page that is not Sessions, no list is in view: the line says what the palette did.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('[data-session-list]')).toHaveCount(0)
+  await expect(page.locator('[data-bottom-tab]').first()).toBeVisible()
+  await markWorking(async () => {
+    await page.keyboard.press('Alt+/')
+    await expect(page.locator('[data-palette]')).toBeVisible()
+  })
+  await expect(toast(page, `${name} marked as working`)).toBeVisible({ timeout: 15_000 })
+})
+
 test('verbs and switches: go, mark, share, answer; the theme, the sidebar, notifications; the dialogs; the prefixes', async ({ page, api, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write', 'notifications'])
   // Names of this run's own: a verb's name must match one thing, and a repeat's sessions stay listed, ended, until the server
@@ -526,6 +559,7 @@ test("the Dispatch pages' rows (#409): go dispatch; the projects page's New proj
   await expect(picker).toHaveAttribute('data-picker-field', 'status')
   await picker.locator('[data-pick-value="in_progress"]').click()
   await expect.poll(async () => (await storedTicket(api, `${key}-1`)).status).toBe('in_progress')
+  // Said on the line: the palette acts from any page, and the ticket's own is not in view here (#1270).
   await expect(toast(page, `Status of ${key}-1 set`)).toBeVisible({ timeout: 15_000 })
   await (await ticketRow()).locator('[data-palette-action="assign-me"]').click()
   await expect.poll(async () => (await storedTicket(api, `${key}-1`)).assignees).toEqual(['person:Nate'])

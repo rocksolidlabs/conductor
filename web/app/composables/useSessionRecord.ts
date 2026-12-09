@@ -25,7 +25,7 @@ export function useSessionRecord(id: Ref<string>) {
   const admin = useWorkbenchToken()
   const history = useHistory()
   const router = useRouter()
-  const toast = useToast()
+  const msg = useLine()
 
   const reply = ref<RecordReply | null>(null)
   const record = computed(() => reply.value?.record ?? null)
@@ -126,10 +126,10 @@ export function useSessionRecord(id: Ref<string>) {
       if (!holds(t)) return
       step.value = null
       const to = resumeDestination(res)
+      // The page it opens shows that it resumed. Said: what the route noted of how, and why a record opens where a session was meant.
       const title = `${r.name || 'The session'} resumed`
-      if (to && !to.listed) toast.add({ title, description: [res.notice, 'It is no longer listed: its record opens.'].filter(Boolean).join(' '), icon: 'i-lucide-history', color: 'neutral' })
-      else if (res.notice) toast.add({ title, description: res.notice, icon: 'i-lucide-history', color: 'neutral' })
-      else toast.add({ title, icon: 'i-lucide-history', color: 'success' })
+      if (to && !to.listed) msg.add({ title, description: [res.notice, 'It is no longer listed: its record opens.'].filter(Boolean).join(' '), icon: 'i-lucide-history', color: 'neutral' })
+      else if (res.notice) msg.add({ title, description: res.notice, icon: 'i-lucide-history', color: 'neutral' })
       if (to) {
         left = true
         await router.push(to.to)
@@ -146,7 +146,7 @@ export function useSessionRecord(id: Ref<string>) {
       step.value = null
       // An unknown or pending outcome is said as such, never as "it did not resume" (resumeFailure, the palette's rule too).
       const f = resumeFailure(e, { unknown: "the record's receipts below, read again now, say whether it did", pending: 'Its receipt below says how it ends.' })
-      toast.add({ title: f.title, description: f.description, icon: f.icon, color: f.color })
+      msg.add({ title: f.title, description: f.description, icon: f.icon, color: f.color })
     } finally {
       if (holds(t)) {
         resuming.value = false
@@ -177,10 +177,9 @@ export function useSessionRecord(id: Ref<string>) {
       forgotten.value = true
       reply.value = null
       availability.value = null
-      toast.add({ title: 'Record forgotten', description: `${r.name || r.id}'s record is deleted from this server.`, icon: 'i-lucide-trash-2', color: 'neutral' })
     } catch (e) {
       if (!holds(t)) return
-      toast.add({ title: 'Not forgotten', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+      msg.add({ title: 'Not forgotten', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
     } finally {
       forgetting.value = false
     }

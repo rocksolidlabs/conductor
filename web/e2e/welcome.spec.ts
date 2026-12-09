@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { budget, DAILY, dayPage, expect, test, useTheme } from './fixtures'
 import { BOX_SLACK, inside, noSideways, tabTo, tapTarget, uncut } from './layout'
+import { onLine } from './line'
 import { ownServer, type OwnServer } from './own-server'
 import { START_WAIT_MS } from './server'
 
@@ -515,12 +516,13 @@ test("the examples say what loading them does, on the welcome's tooltip, on Crew
     await settled(page)
     await paletteSays('crews:examples', '#example')
 
-    // The welcome's Load the example crews lands on Crews, listing them, and says how many it added in the words Crews says.
+    // The welcome's Load the example crews lands on Crews, listing them: the page shows what was added, and nothing is said on the
+    // line (#1270).
     await page.goto('/')
     await (await unfold(await settled(page))).locator('[data-welcome-examples]').click()
-    await expect(page.getByText(/^[1-9]\d* example crews? added$/)).toBeVisible()
     await expect(page).toHaveURL(/\/crews$/)
     await expect(page.locator('[data-crew-entry][data-crew-id="example-todo-app"] [data-crew-item]')).toBeVisible()
+    await expect(onLine(page, /example crews? added/)).toHaveCount(0)
   } finally {
     await srv.stop()
   }

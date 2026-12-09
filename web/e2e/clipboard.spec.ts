@@ -26,6 +26,12 @@ test('copy and paste in the terminal: the keys, right-click, its menu, and a vie
   const cwd = join(state.root, 'clipboard')
   mkdirSync(cwd, { recursive: true })
   const s = await api.ok<Session>('POST', '/api/sessions', { agentId: 'shell', name: 'clipboard', cwd })
+  // Every frame the page sends, as text. A paste reads the clipboard first, and the clipboard answers later: an Enter pressed as soon
+  // as the gesture returns can reach the shell before the pasted text, which then sits at the prompt and is never run. The test
+  // waits for the page to have sent the text, then presses Enter, which follows it on the same connection.
+  const sentFrames: string[] = []
+  page.on('websocket', (ws) => ws.on('framesent', (f) => sentFrames.push(typeof f.payload === 'string' ? f.payload : f.payload.toString('latin1'))))
+  const pasted = (text: string) => expect.poll(() => sentFrames.some((f) => f.includes(text)), { timeout: 15_000, message: `the page sent "${text}"` }).toBe(true)
   try {
     await page.goto(`/sessions/${s.id}`)
     const screen = page.locator('.terminal-host .xterm-screen').first()
@@ -63,6 +69,7 @@ test('copy and paste in the terminal: the keys, right-click, its menu, and a vie
     await setClip(page, 'echo pasted-456 > pasted.txt')
     await screen.click()
     await page.keyboard.press('Control+Shift+V')
+    await pasted('echo pasted-456 > pasted.txt')
     await page.keyboard.press('Enter')
     await expect.poll(wrote(cwd, 'pasted.txt'), { timeout: 15_000 }).toBe('pasted-456\n')
 
@@ -70,6 +77,7 @@ test('copy and paste in the terminal: the keys, right-click, its menu, and a vie
     await setClip(page, 'echo right-789 > right.txt')
     await screen.click()
     await screen.click({ button: 'right' })
+    await pasted('echo right-789 > right.txt')
     await page.keyboard.press('Enter')
     await expect.poll(wrote(cwd, 'right.txt'), { timeout: 15_000 }).toBe('right-789\n')
     await setClip(page, 'before')

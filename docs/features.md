@@ -183,7 +183,8 @@ that order.
     /v1/users ready`.
   - Tick two tiles and broadcast a line: it lands in both. Flag one member as
     needing input (`conductor notify --state needs_input` in its terminal) and
-    broadcast again: it is skipped and named in the toast.
+    broadcast again: it is skipped and named on the line at the foot of the
+    page.
   - **Share crew**, open the link in a private window: every member tile is
     there, read-only.
   - `conductor up api-sweep` from a shell with `CONDUCTOR_WORKBENCH_TOKEN` set
@@ -237,6 +238,53 @@ that order.
   More, a Go to row of the palette, and `G S` (`Alt+,`). The page shows a
   browser the sections that are its own (the accounts, the GitHub token,
   Brakeman, The app), so Chat width is chosen there too.
+
+## The line at the foot of the page, in place of toasts (#1270; 2026-12-08)
+
+- **What happened is said on one line at the foot of the page** (#1270,
+  docs/design/system.md, Saying what happened). Nothing floats over a page:
+  the app draws no toast. The line is a row of its own under the page being
+  worked on, to the right of the sidebar; on a phone right above the bottom
+  bar. Its height is kept all day (29 px with a mouse, 44 px on a touch
+  screen), so that nothing on a page moves when something is said, and it
+  covers nothing: a session's terminal or chat stands on it, and the
+  terminal gives up one row to it, never two. A failure (a reply not sent,
+  a copy refused, a stop refused) holds the line in amber until Dismiss; a
+  message with a button (an agent's link with Open, Asked as br-n with
+  Open, an update ready) stands until the next thing is said; a plain word
+  (Copied) shows at the line's end for five seconds, time that does not run
+  while the window is hidden or the pointer rests on it. **Earlier**, at the
+  line's end once something was said, lists what was said in this window
+  (the last 50, a failure not yet dismissed never leaving), each with its
+  time, its words whole and its buttons. What it holds is bounded: a
+  message's words are kept to 2,000 characters (its title to 200), and a
+  far backstop (a thousand failures waiting at once) bounds memory alone.
+  **\\** opens it (**Alt+\\** from a
+  terminal or a field), a sheet on a phone. While a dialog, a slideover or
+  a sheet is open, what is said is drawn at its own foot as its last row.
+  The line and Earlier are emptied when the window's credentials change
+  (the first token a window ever holds aside: nobody held it before) or
+  the window enters, leaves or changes a share link's page (the link, or
+  the server it is joined on), and a reload empties them. What a part of the page made before such a change
+  says after it (an answer that came late) is shown and never kept behind
+  Earlier. With dialogs stacked, each open one has the row, so the one
+  under a closing dialog shows what still stands. A screen reader hears a
+  failure as an alert and anything else as a status; a message never
+  moves the focus.
+- **What a screen already shows is not said again.** Launch, Clone, Stop,
+  Resume, Save, Delete and the other actions whose result is in view say
+  nothing (30 kinds of message gone). An action taken away from its result
+  still says it: the command palette's ticket and crew rows (a field set,
+  a ticket assigned, a crew copied, the examples loaded); the palette's
+  Stop, Start now and marks while the list of sessions is not in view (a
+  phone away from its Sessions page, the sidebar folded to its rail);
+  Brakeman's proposal card; and what a resume's route noted of how it
+  resumed. What only the removed messages said is said where it belongs:
+  the question Stop asks says the worktrees and their branches stay, and
+  the two Stops that do not ask carry it as their tooltip. A batch's "2
+  sessions resumed", an approval's "launching is a separate step", a crew
+  saved whose launch sheet was not opened and "Nothing to restore" stay on
+  the line.
 
 ## A shell of your own beside every agent, and the Shell agent's own shell (#1188; 2026-11-28)
 
@@ -599,10 +647,10 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   bar reads "This run has ended." The palette's row reads "Message the crew…".
   Below 640 px the chips wrap and are 44 px tall.
 - **A line sent from the run's bar is confirmed in the bar** (UX3 R24, #1168).
-  After a line that every member it named got, no toast opens: the field
+  After a line that every member it named got, nothing else is said: the field
   empties and reads "Sent to lead and core." for four seconds, then names who
   gets the next line again, and a screen reader hears it once. A line only
-  some got keeps the toast that names who was skipped and why ("Sent to 1 of
+  some got is said on the line at the foot of the page, naming who was skipped and why ("Sent to 1 of
   2", "Skipped core (waiting on a prompt)."; a member whose turn the line
   waited for past the send's bound, "busy, try again", #1208). A line
   still on its way to a
@@ -4062,7 +4110,7 @@ request each from main.
   "Answered by", an `input` entry). Meanwhile every other reply is refused
   as being answered, and afterwards as answered by that person (the result
   is kept by id for the last 64 questions, so a late click or a retry gets
-  it), the page's toast saying which. No timer ends a question or a claim
+  it), the line at the foot of the page saying which. No timer ends a question or a claim
   whose write began; only a write refused before it began, or a reply's
   line whose Enter is left out (a prompt or a startup question in its
   pause, its link gone), releases the claim, the session's turn then held
@@ -4332,7 +4380,7 @@ request each from main.
   or a key with the question reads the same words, so a key typed at it is
   noted as its answer and the question goes when Codex draws its next
   screen.
-- **The Settings toast says when the server restarted** (#277, issue #214).
+- **The Settings save says when the server restarted** (#277, issue #214).
   The desktop Settings page's save toast said "Saved" whatever the save did.
   The app now says what became of it: "Saved; the server restarted" when the
   change restarted the server, shown also by the page that followed the
@@ -4477,7 +4525,7 @@ request each from main.
   dialog of its own, so a machine left running stacked them up. The app
   opens no dialog for an update now. Each version is said once, to the first
   workbench window that shows after the download (kept in the settings, so
-  across starts too), in a toast with **Restart to update** and **Later**; a
+  across starts too), on the line at the foot of the page with **Restart to update** and **Later**; a
   button in the sidebar's header stays until the update installs, and the
   tray's menu gains `Restart to update to <version>`, which shows the
   workbench and asks there. Whichever asks, a dialog first says what the
@@ -5937,7 +5985,7 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   (`GET /api/runs/{run}/tasks/{task}`). Cancel and Accept anyway ask first.
   Every command carries a receipt (`utils/tasks.ts`: the browser mints the
   id, a reply lost to the network is asked for once more with the same id,
-  a refusal's words come from the receipt; `useTaskCommands` for the toasts).
+  a refusal's words come from the receipt; `useTaskCommands` says a refusal on the line; what was done, the task's row shows).
   The header has two rows (`CrewRunHeader.vue`, UX1's PR-9). Row one: the
   run's name, whole from 1024 px up (below it the label and the short id
   give way first), one ticket chip ("Launched from CND-12 · plan r3", or the
@@ -10078,7 +10126,7 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   rows and Stop; the run page's broadcast field, views, chat, share and
   stop; the Yard's chips, the Roundhouse's switches and rotation, Crews'
   New crew, Events' refresh and tabs, Agents' Launch, Settings' Save; the
-  session rows' → actions (the copies by their toasts, Open Files/Chat/
+  session rows' → actions (the copies said on the line, Open Files/Chat/
   Activity/People by `?tab=`, the line's field, Resume); the verbs `go`,
   `mark`, `share`, `answer`; the theme, sidebar and notification
   switches; the name, shortcuts and launch dialogs; the prefixes. What
@@ -10331,7 +10379,7 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   all (`utils/needsCursor.ts` `sameQuestions`): the same question
   (message and choices) asked by several live sessions is one row at the
   top of Needs you, its choices answering every one, one send each, the
-  toast counting them. `Stop every session that is done` asks with their
+  rows showing each answered. `Stop every session that is done` asks with their
   names; `Clear the new-event badges` clears every mark. `G S` opens
   Settings in the desktop app (`Alt+,`, `Comma`); on a session page `S`
   shares and `X` opens the palette on its Stop row asking (`Alt+X` in
@@ -10810,7 +10858,7 @@ the RockSolid Labs Sponsor Kit (claude.ai/design).
   says what became of it; the agent's call answers in one line. With no app
   streaming, after 10 s unclaimed, from a managed run's attempt or a
   Brakeman turn, or when the app that claimed it could not open it, the link
-  is offered in a toast with Open. Each open is an `artifact` activity
+  is offered on the line at the foot of the page with Open. Each open is an `artifact` activity
   entry naming the browser and profile asked for, whatever became of the
   link, which the event bucket never drops. Claude Code 2.1.318 runs `$BROWSER` with the link as its one
   argument when it opens a link on Linux, and Codex 0.163.0 bundles Rust's
@@ -10898,7 +10946,7 @@ picked.
 - **Render fixes:** handoff edges on an arc of their own, the Yard's
   attention as a slim stacked bar, the phone run header's counts on a strip.
 - **The upgrade notice:** a settings file from before the notices existed
-  owes the publishing notice, shown once as a toast; a fresh install owes none.
+  owes the publishing notice, said once on the line at the foot of the page; a fresh install owes none.
 - **The switchyard:** the open hosts of one address share one relay bound;
   a host registers under an instance and a local id, which fix its session's
   id, so a switchyard restart gives it back and `registered.links` says which
@@ -11274,7 +11322,7 @@ branch `design/crews-graph`.
   yolo, never more; the session becomes the first member), add a member to its
   run, read its run, mint a view-only link to itself; two crews per session
   per hour. An agent never holds the workbench token. `conductor crew create|add|
-  status|link` wrap the routes; `--open` shows a toast with the run in the
+  status|link` wrap the routes; `--open` offers the run on the line at the foot of the page in the
   workbench rather than navigating anyone. A needs-input report may carry
   choices that viewers answer with one click.
 - **A crew graph and charts, with run records.** The run page and the crew

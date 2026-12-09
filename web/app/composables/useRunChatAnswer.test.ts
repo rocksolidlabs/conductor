@@ -6,7 +6,7 @@ import { runChatAsker, useRunChatAnswer, type RunChatAsker } from './useRunChatA
 
 // A member's question answered from a run's chat (#1009): the choice goes to the running session of the member the line is on,
 // naming the question, with the page's credential; a line no running member asked, or a page that may not answer, offers no
-// button and sends nothing; a press that sends nothing says why. useQuickReply and useToast are Nuxt's auto-imports: stubbed.
+// button and sends nothing; a press that sends nothing says why. useQuickReply and useLine are Nuxt's auto-imports: stubbed.
 
 const question = (on: string | undefined, id = 'q1'): ChatMessage => ({
   t: 'chat',
@@ -39,7 +39,7 @@ beforeEach(() => {
       return outcome()
     },
   }))
-  vi.stubGlobal('useToast', () => ({ add: (t: { title: string; description?: string }) => toasts.push(t) }))
+  vi.stubGlobal('useLine', () => ({ add: (t: { title: string; description?: string }) => toasts.push(t) }))
 })
 afterEach(() => vi.unstubAllGlobals())
 

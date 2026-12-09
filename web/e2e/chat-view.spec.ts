@@ -53,7 +53,7 @@ test("a terminal session's switch moves it to its chat, whose turn shows its wor
     await expect(chat.locator('[data-chat-notice]').first()).toContainText('Moved to Chat.')
     await expect(chat.locator('[data-chat-notice]').first().locator('[data-chat-open-terminal]')).toHaveText('Open the terminal')
     await expect(chat.locator('[data-chat-terms]')).toHaveCount(0)
-    expect(await page.getByRole('region', { name: /^Notifications/ }).locator('li').count()).toBe(0)
+    expect(await page.locator('[data-line] [data-line-left], [data-line] [data-line-word]').count()).toBe(0)
     // A reload draws the chat as it was.
     await page.reload()
     await expect(page.locator('[data-session-way]').first()).toHaveAttribute('data-welcomed', 'true', { timeout: LONG_MS })

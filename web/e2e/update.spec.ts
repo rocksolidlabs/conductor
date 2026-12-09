@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { callAnswer, expect, standingRoute, startCall, test, type Session } from './fixtures'
+import { onLine } from './line'
 
 // The update the desktop app downloaded (#290): never a dialog of the app's
 // own, which every check that found the same download used to open again.
@@ -79,14 +80,14 @@ async function found(page: Page, told: Told) {
 
 const READY = 'Conductor 0.7.0-rc.12 is ready'
 
-test('an update found is said once, in a toast, and kept in the header until it installs', async ({ page, state }) => {
+test('an update found is said once, on the line, and kept in the header until it installs', async ({ page, state }) => {
   await stubApp(page, state.token, state.baseURL, { ready: '', announce: false, failed: '' })
   await page.goto('/yard')
   await expect(page.locator('[data-sidebar-menus]').first()).toBeVisible()
   await expect(page.locator('[data-header-update]')).toHaveCount(0)
 
   await found(page, { ready: '0.7.0-rc.12', announce: true, failed: '' })
-  const toast = page.locator('li').filter({ hasText: READY })
+  const toast = onLine(page, READY)
   await expect(toast).toHaveCount(1)
   await expect(toast).toContainText('It installs when you quit Conductor')
   await expect(toast.getByRole('button', { name: 'Restart to update' })).toBeVisible()
@@ -96,13 +97,13 @@ test('an update found is said once, in a toast, and kept in the header until it 
   await found(page, { ready: '0.7.0-rc.12', announce: false, failed: '' })
   await found(page, { ready: '0.7.0-rc.12', announce: false, failed: '' })
   await page.waitForTimeout(500)
-  await expect(page.locator('li').filter({ hasText: READY })).toHaveCount(1)
+  await expect(onLine(page, READY)).toHaveCount(1)
 
   // A page loaded later is told the update is ready, not said again.
   await page.reload()
   await expect(page.locator('[data-header-update]').first()).toBeVisible()
   await page.waitForTimeout(500)
-  await expect(page.locator('li').filter({ hasText: READY })).toHaveCount(0)
+  await expect(onLine(page, READY)).toHaveCount(0)
 })
 
 test('restart to update says what it ends, Later leaves it, and the restart installs', async ({ page, state }) => {
@@ -125,7 +126,7 @@ test('restart to update says what it ends, Later leaves it, and the restart inst
   await page.locator('[data-header-update]').first().click()
   await expect(modal).toContainText(' on this computer')
   await page.locator('[data-update-restart]').click()
-  await expect(page.locator('li').filter({ hasText: 'Conductor is checking for updates' })).toHaveCount(1)
+  await expect(onLine(page, 'Conductor is checking for updates')).toHaveCount(1)
   await expect(modal).toContainText('Restart to update to 0.7.0-rc.12?')
   expect(await page.evaluate(() => sessionStorage.getItem('e2e.installed'))).toBeNull()
   await page.evaluate(() => {
@@ -228,7 +229,7 @@ test('an update the app no longer holds restarts nothing, and the dialog says so
   await stubApp(page, state.token, state.baseURL, { ready: '0.7.0-rc.12', announce: false, failed: '' })
   await page.goto('/yard')
   const modal = page.getByRole('dialog')
-  const gone = page.locator('li').filter({ hasText: 'Conductor 0.7.0-rc.12 is no longer ready' })
+  const gone = onLine(page, 'Conductor 0.7.0-rc.12 is no longer ready')
 
   // Let go while the dialog is open.
   await page.locator('[data-header-update]').first().click()
@@ -237,6 +238,9 @@ test('an update the app no longer holds restarts nothing, and the dialog says so
   await expect(modal).toHaveCount(0)
   await expect(gone).toHaveCount(1)
   await expect(page.locator('[data-header-update]')).toHaveCount(0)
+  // A failure holds the line until it is dismissed (#1270): dismissed, so that the second is seen to be said.
+  await gone.locator('[data-line-dismiss]').click()
+  await expect(gone).toHaveCount(0)
 
   // Let go as the restart is asked, before the page hears: the app refuses it.
   await found(page, { ready: '0.7.0-rc.12', announce: false, failed: '' })
@@ -248,7 +252,7 @@ test('an update the app no longer holds restarts nothing, and the dialog says so
   })
   await page.locator('[data-update-restart]').click()
   await expect(modal).toHaveCount(0)
-  await expect(gone).toHaveCount(2)
+  await expect(gone).toHaveCount(1)
   expect(await page.evaluate(() => sessionStorage.getItem('e2e.installed'))).toBeNull()
 })
 
@@ -269,21 +273,21 @@ test('a hidden window asks once it shows again, and only then is told', async ({
   await found(page, { ready: '0.7.0-rc.12', announce: true, failed: '' })
   await page.waitForTimeout(500)
   expect(await page.evaluate(() => (window as unknown as { e2eUpdate: Told }).e2eUpdate.announce)).toBe(true)
-  await expect(page.locator('li').filter({ hasText: READY })).toHaveCount(0)
+  await expect(onLine(page, READY)).toHaveCount(0)
   await shown(true)
-  await expect(page.locator('li').filter({ hasText: READY })).toHaveCount(1)
+  await expect(onLine(page, READY)).toHaveCount(1)
   await expect(page.locator('[data-header-update]').first()).toBeVisible()
 })
 
 test('an update that did not install is said once, with the way to the log', async ({ page, state }) => {
   await stubApp(page, state.token, state.baseURL, { ready: '', announce: false, failed: '0.7.0-rc.12' })
   await page.goto('/yard')
-  const toast = page.locator('li').filter({ hasText: 'Conductor 0.7.0-rc.12 did not install' })
+  const toast = onLine(page, 'Conductor 0.7.0-rc.12 did not install')
   await expect(toast).toHaveCount(1)
   await toast.getByRole('button', { name: 'Show the log' }).click()
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('e2e.log'))).toBe('1')
   await page.reload()
   await expect(page.locator('[data-sidebar-menus]').first()).toBeVisible()
   await page.waitForTimeout(500)
-  await expect(page.locator('li').filter({ hasText: 'did not install' })).toHaveCount(0)
+  await expect(onLine(page, 'did not install')).toHaveCount(0)
 })

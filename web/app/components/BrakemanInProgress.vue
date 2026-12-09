@@ -16,7 +16,7 @@ const props = defineProps<{ current: BrakemanRequest | null; queue: BrakemanRequ
 
 const bk = useBrakeman()
 const live = useAttention()
-const toast = useToast()
+const msg = useLine()
 const now = useNow()
 
 const names = {
@@ -37,7 +37,7 @@ async function cancel(r: BrakemanRequest) {
   try {
     await bk.cancel(r.id)
   } catch (e) {
-    toast.add({ title: `${r.id} not cancelled`, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: `${r.id} not cancelled`, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     busy.value = ''
   }
@@ -48,7 +48,7 @@ async function stop(r: BrakemanRequest) {
   try {
     await bk.stop(r)
   } catch (e) {
-    toast.add({ title: `${r.id} not stopped`, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: `${r.id} not stopped`, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     busy.value = ''
   }

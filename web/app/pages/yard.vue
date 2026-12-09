@@ -23,7 +23,7 @@ const router = useRouter()
 const attention = useAttention()
 const admin = useWorkbenchToken()
 const api = useSessions()
-const toast = useToast()
+const msg = useLine()
 const quick = useQuickReply()
 // The question bar's Answer on a durable decision's question opens its card (Program item DR1).
 const decisionModal = useDecisionModal()
@@ -68,6 +68,8 @@ const viewers = ref(0)
 const transport = ref<{ kind: TransportKind; state: TransportState; rtt: number | null }>({ kind: 'ws', state: 'idle', rtt: null })
 // The editor area (design 4g): files open above the focused tile's terminal, the Files pane beside it.
 const { tabs, editorOpen, openFile, previewFile, linkOpened, linkOffered, openDiff, openCommitDiff } = useEditorTabs()
+// The focused session's pane stands on the line at the foot of the page, which draws no hairline under it (#1270).
+useLineOnPane(() => !!focusId.value)
 watch(focusId, () => {
   viewers.value = 0
   transport.value = { kind: 'ws', state: 'idle', rtt: null }
@@ -135,7 +137,7 @@ function transportFor(s: SessionInfo) {
 }
 
 function fail(title: string) {
-  return (e: unknown) => toast.add({ title, description: (e as Error).message, color: 'error' })
+  return (e: unknown) => msg.add({ title, description: (e as Error).message, color: 'error' })
 }
 
 /**
@@ -146,7 +148,7 @@ function reply(s: SessionInfo, text: string, question?: string, taken?: ReplyTak
   quick.reply(s, text, { question, sent: () => taken?.('left') }).then(
     (sent) => taken?.(sent ? 'sent' : 'held'),
     (e: unknown) => {
-      toast.add(replyFailure(e, s.name, true))
+      msg.add(replyFailure(e, s.name, true))
       taken?.(replyOutcomeOf(e))
     },
   )
@@ -155,13 +157,12 @@ function reply(s: SessionInfo, text: string, question?: string, taken?: ReplyTak
 function option(s: SessionInfo, index: number, question?: string) {
   const o = s.attention?.options?.[index]
   if (!o) return
-  quick.choose(s, o, { question }).catch((e: unknown) => toast.add(replyFailure(e, s.name, false, s.way)))
+  quick.choose(s, o, { question }).catch((e: unknown) => msg.add(replyFailure(e, s.name, false, s.way)))
 }
 
 async function stop(s: SessionInfo) {
   try {
     await api.stop(s.id)
-    toast.add({ title: 'Stop requested', description: s.name, color: 'neutral' })
   } catch (e) {
     fail('Stop failed')(e)
   }
@@ -282,7 +283,8 @@ usePalette().registerPage(() => {
 
       <!-- Scrolls when the terminal's least height and the reply bar's question (#187: whole, up to 500 bytes) outgrow a short
            viewport, a landscape phone's, so that the choices stay reachable; the session page's body scrolls the same way. -->
-      <div v-if="focusId" class="flex flex-1 min-h-0 gap-3 overflow-y-auto p-2 sm:p-3" data-yard-focus>
+      <!-- The focused session's pane stands on the line at the foot of the page (#1270): no padding under it. -->
+      <div v-if="focusId" class="flex flex-1 min-h-0 gap-3 overflow-y-auto p-2 pb-0 sm:p-3 sm:pb-0" data-yard-focus>
         <EditorColumn v-if="focused" ref="columnRef" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" :cwd="focused.cwd" :raw-url="rawUrl" :host-away="focused.status === 'host_disconnected' ? focused.hostName || 'The host' : undefined" :bar-text="focused.attention?.message || focused.agentId">
           <TerminalView
             :key="focused.id"

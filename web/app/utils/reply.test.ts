@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ref } from 'vue'
 import { CONTROL_TOO_LARGE, ERR_NOT_TERMINAL, MAX_QUESTION_ID, TOO_LONG } from './protocol'
-import { choiceReply, clearAnswered, answerMessage, NOT_TERMINAL_CHOICE, bindDraft, draftQuestion, holdLine, LINE_KEPT, LINE_KEPT_IN_CHAT, listedAttention, questionOf, repliedQuestions, ReplyError, replyFailure, replyLine, replyOutcomeOf } from './reply'
+import { choiceReply, clearAnswered, answerMessage, NOT_TERMINAL_CHOICE, bindDraft, draftQuestion, holdLine, LINE_KEPT, LINE_KEPT_IN_CHAT, listedAttention, questionOf, repliedQuestions, ReplyError, replyFailure, replyLine, replyOutcomeOf, TOO_LONG_WORDS } from './reply'
 import { sessionRow } from './sidebar'
 import { rowPrompt } from './sidebarActions'
 import type { SessionInfo } from '~/composables/useSessions'
@@ -258,7 +258,11 @@ describe('replyFailure', () => {
   })
 
   it("says a line past the control bound was not sent, in the owner's words", () => {
-    expect(replyFailure(new ReplyError(TOO_LONG, CONTROL_TOO_LARGE), 'fix-auth')).toEqual({ title: 'Not sent', description: CONTROL_TOO_LARGE, color: 'warning' })
+    const said = replyFailure(new ReplyError(TOO_LONG, CONTROL_TOO_LARGE), 'fix-auth')
+    expect(said).toEqual({ title: 'Not sent', description: TOO_LONG_WORDS, color: 'warning' })
+    // The title says "Not sent" once: the description is the owner's words from after them, as a sentence.
+    expect(TOO_LONG_WORDS).toBe(`The${CONTROL_TOO_LARGE.slice('not sent: the'.length)}`)
+    expect(TOO_LONG_WORDS).toMatch(/^The line is past 8 KiB as sent, .*: shorten the line$/)
   })
 
   it("says where a durable decision's question is answered when an answer names it (decision): nothing was sent", () => {
