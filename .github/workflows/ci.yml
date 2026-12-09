@@ -202,7 +202,8 @@ jobs:
           path: bin/conductor
 
   e2e:
-    # 22.04: Playwright 1.44.1's dependency list names libasound2, which 24.04 no longer has.
+    # 22.04 since Playwright 1.44.1, whose dependency list named libasound2, which 24.04 no longer has. Playwright 1.65.1
+    # installs on 22.04 and 24.04 alike; the runner stays.
     runs-on: ubuntu-22.04
     needs: web
     # The suite in six shards side by side, `e2e (1)` to `e2e (6)`, each a Playwright run of

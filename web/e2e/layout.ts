@@ -547,8 +547,9 @@ export async function atWidths(page: Page, sizes: Size[], fn: (size: Size) => Pr
 }
 
 /**
- * Moves the page's clock `ms` ahead from its next load (an init script: Playwright 1.44.1 has no page.clock): Date.now(), `new
- * Date()` and `Date()` read that much later. For the longest age a width must hold; an age is otherwise matched by a pattern.
+ * Moves the page's clock `ms` ahead from its next load (an init script, written when Playwright 1.44.1 had no page.clock):
+ * Date.now(), `new Date()` and `Date()` read that much later. For the longest age a width must hold; an age is otherwise matched
+ * by a pattern.
  * Limits: the skew holds for every later load of the page and cannot be undone, and a second call adds to the first; `Intl`
  * formatting with no date, a worker's clock, `performance.now()` and timers do not move.
  */

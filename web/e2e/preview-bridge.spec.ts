@@ -9,6 +9,12 @@ import { expect, test } from './fixtures'
 // outlined button from under the pointer: the next Enter moves the outline and answers nothing; the Enter after it picks. Waits
 // are on the bridge's answers, the scrolls' ends and what the page draws.
 
+// The spec's two pages are served by its routes, which give a document no address it came from: Chromium counts such a document as
+// public (from revision 1255, Local Network Access), and the previewed page's script from the loopback server is refused. A page a
+// person previews is served from an address; this spec's stand-ins are not, so its browser leaves that check off (the config's
+// own --no-sandbox kept).
+test.use({ launchOptions: { args: ['--no-sandbox', '--disable-features=LocalNetworkAccessChecks'] } })
+
 /** The messages' mark (docs/protocol.md, Preview bridge: `conductor: "preview/1"`) and the hello's nonce. */
 const PREVIEW_MARK = 'preview/1'
 const NONCE = 'n0nce-of-the-bridge-spec-1'

@@ -68,10 +68,24 @@ test('a GitHub token is saved in Settings by its own Check and save, and never s
   await expect(field).toHaveAttribute('data-form-type', 'other')
   expect(await card.locator('form').count()).toBe(0)
   expect(await field.evaluate((e) => e.closest('form') === null)).toBe(true)
-  // What an assistive tool is given of the field is its bullets, never what was typed.
+  // What an assistive tool is given of the field is its bullets, never what was typed: the browser's own accessibility tree for the
+  // field, its node and every node under it, read over CDP, as page.accessibility.snapshot({ root, interestingOnly: false }) read
+  // it before Playwright took that away (1.65.1 has none).
   await field.fill(TOKEN)
-  const told = await page.accessibility.snapshot({ root: (await field.elementHandle())!, interestingOnly: false })
-  expect(told, 'the field is in the accessibility tree').toBeTruthy()
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Accessibility.enable')
+  const { root } = await cdp.send('DOM.getDocument', { depth: 0 })
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-settings-section="github"] input[data-github-token]' })
+  const { nodes: own } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false })
+  const told = [...own]
+  for (let next = own.map((n) => n.nodeId); next.length > 0; ) {
+    const under = []
+    for (const id of next) under.push(...(await cdp.send('Accessibility.getChildAXNodes', { id })).nodes)
+    told.push(...under)
+    next = under.map((n) => n.nodeId)
+  }
+  await cdp.detach()
+  expect(told.map((n) => n.role?.value), 'the field is in the accessibility tree').toContain('textbox')
   expect(JSON.stringify(told)).not.toContain(TOKEN)
   await field.fill('')
   await card.locator('input[data-github-host]').fill(gh.host)

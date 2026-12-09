@@ -280,14 +280,20 @@ test("the run page: the broadcast field, the views, the run's chat, Share, Stop"
   crewId = crew.crew.id
   const run = await api.launchCrew(crewId)
   runs.push(run.id)
+  // The run's record holds lead as running, its prompt typed, before the page loads: every record the page then reads says so. A
+  // page that draws lead's tile from its session alone, the run's record not yet read, ticks the chip, and unticks it when the
+  // record says lead is still starting: a chip seen ticked that way is a state passed through, and the row was off at the Enter
+  // that followed it (CI, #1268: the row's aria-disabled in the trace from the palette's opening to the Enter).
+  budget(4) // lead's start: its prompt typed, at most four of a step's caps
+  await expect.poll(async () => (await api.run(run.id)).members.find((m) => m.name === 'lead')?.status, { timeout: 4 * STEP_MS, message: "lead's prompt is typed" }).toBe('running')
   await page.goto(`/runs/${encodeURIComponent(run.id)}`)
   await expect(page.locator('[data-palette]')).toBeHidden()
   await expect(page.locator('[data-run-chat-button]')).toBeVisible({ timeout: 30_000 })
   // Message the crew takes a line in the row (Enter opens the field; nothing is sent without a line). Its old word is gone. The row
-  // sends to whom the message bar does, and is off while nobody can get a line (lead still starting, its prompt not yet typed): wait
-  // until the page holds lead as one who gets it, the bar's chip ticked, which is the selection the row reads.
-  budget(4) // lead's start: its prompt typed, at most four of a step's caps
-  await expect(page.locator('[data-message-bar] [data-message-chip="lead"]')).toHaveAttribute('data-chip-state', 'on', { timeout: 4 * STEP_MS })
+  // sends to whom the message bar does, and is off while nobody can get a line: the page holds lead as one who gets it, the bar's
+  // chip ticked, which is the selection the row reads.
+  budget(1) // the chip
+  await expect(page.locator('[data-message-bar] [data-message-chip="lead"]')).toHaveAttribute('data-chip-state', 'on')
   let palette = await enterRow(page, 'page:broadcast')
   await expect(palette.locator('[data-palette-row="page:broadcast"] [data-palette-field] input')).toBeFocused()
   await expect(palette.locator('[data-palette-row="page:broadcast"]')).toContainText('Message the crew…')

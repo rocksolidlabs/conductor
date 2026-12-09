@@ -466,6 +466,8 @@ test("the last trial's record is taken by a form nobody changed, and never over 
   const record: Route[] = []
   const isCatalog = (u: URL) => u.pathname === '/api/catalog'
   const isRecord = (u: URL) => u.pathname === '/api/launch/last'
+  // The page's interception stays on under the two routes, so that removing them leaves the requests they hold to the test.
+  await standingRoute(page)
   await page.route(isCatalog, (r) => void catalog.push(r))
   await page.route(isRecord, (r) => void record.push(r))
   await page.goto('/crews')

@@ -1113,12 +1113,12 @@ test("the task that waits is the person's own row under the line, the terminal's
     // under the terminal all the same, and its line comes with the catalog.
     let letCatalog = () => {}
     const catalogHeld = new Promise<void>((r) => (letCatalog = r))
-    const { s, conv } = await launchAsChat(page, 'Claude Code (trust)', task, () =>
-      page.route((u) => u.pathname === '/api/catalog', async (r) => {
+    const { s, conv } = await launchAsChat(page, 'Claude Code (trust)', task, async () => {
+      await page.route((u) => u.pathname === '/api/catalog', async (r) => {
         await catalogHeld
         await r.continue()
-      }),
-    )
+      })
+    })
     budget(12 * STEP_MS + 6 * LONG_MS)
     const held = page.locator('[data-session-agent] [data-session-way]').first()
     await expect(held).toHaveAttribute('data-opening', 'shown', { timeout: LONG_MS })
