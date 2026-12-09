@@ -20,7 +20,7 @@ import { sessionRow } from '~/utils/sidebar'
 const cursor = useNeedsCursor()
 const attention = useAttention()
 const quick = useQuickReply()
-const toast = useToast()
+const msg = useLine()
 const router = useRouter()
 // The pill opens its session's place; the member already open is the page's own address (UX3 R72).
 const placeOf = useSessionPlace()
@@ -80,7 +80,7 @@ function answer(i: number) {
   const question = cursor.shown.value?.question
   if (!s || !p || !o || p.held || p.away) return
   // The question the pill showed, not whatever the session asks by now: the owner refuses one that moved on.
-  quick.choose(s, o, { question: question ?? p.question }).catch((e: unknown) => toast.add(replyFailure(e, s.name, false, s.way)))
+  quick.choose(s, o, { question: question ?? p.question }).catch((e: unknown) => msg.add(replyFailure(e, s.name, false, s.way)))
   cursor.hide()
 }
 /**

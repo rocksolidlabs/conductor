@@ -6,7 +6,7 @@ import { useLaunchModal } from './useLaunchModal'
 
 // Clone with options… (#434 review round 2): the read of what a session was launched with, asked for A and then for B, opens B's
 // dialog whichever answers first; A's answer, late, leaves it alone. useCloneModal reads Nuxt's auto-imports (useState,
-// useLaunchModal, useSessions, useToast) as globals: each is stubbed, the session reads held until the test answers them.
+// useLaunchModal, useSessions, useLine) as globals: each is stubbed, the session reads held until the test answers them.
 
 function session(id: string): SessionInfo {
   return { id, name: `name-${id}`, kind: 'server', status: 'running', cwd: `/repo/${id}` } as SessionInfo
@@ -32,7 +32,7 @@ beforeEach(() => {
     get: (id: string) =>
       new Promise((resolve, reject) => held.set(id, { answer: () => resolve({ session: session(id), launch: launchOf(id) }), fail: reject })),
   }))
-  vi.stubGlobal('useToast', () => ({ add: (t: { title: string; description?: string }) => toasts.push(t) }))
+  vi.stubGlobal('useLine', () => ({ add: (t: { title: string; description?: string }) => toasts.push(t) }))
 })
 afterEach(() => vi.unstubAllGlobals())
 

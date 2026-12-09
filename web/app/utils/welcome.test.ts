@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { EXAMPLES_LINE } from './crews'
-import { EXAMPLES_FAILED, examplesToast, welcomeTips, welcomeWords } from './welcome'
+import { EXAMPLES_FAILED, welcomeTips, welcomeWords } from './welcome'
 
 describe('welcomeTips', () => {
   it("says what each of the welcome's choices does, an agent's by its name and version, the examples in the words Crews says", () => {
@@ -19,11 +19,8 @@ describe('welcomeTips', () => {
   })
 })
 
-describe('examplesToast', () => {
-  it('counts the crews added in the words Crews uses, and says so when none was', () => {
-    expect(examplesToast(5)).toEqual({ title: '5 example crews added', color: 'success' })
-    expect(examplesToast(1)).toEqual({ title: '1 example crew added', color: 'success' })
-    expect(examplesToast(0)).toEqual({ title: 'The examples are here already', color: 'neutral' })
+describe('EXAMPLES_FAILED', () => {
+  it('says loading the examples failed', () => {
     expect(EXAMPLES_FAILED).toBe('Loading the examples failed')
   })
 })

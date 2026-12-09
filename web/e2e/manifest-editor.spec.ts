@@ -340,14 +340,19 @@ test('on a crew page taller than the window the unsaved-changes bar stays at the
         bodyBottom: body.getBoundingClientRect().bottom,
         pageBottom: el.getBoundingClientRect().bottom,
         window: window.innerHeight,
+        // The line at the foot of the page (#1270): a row of its own under the page, at the window's foot.
+        lineTop: document.querySelector('[data-line="page"]')!.getBoundingClientRect().top,
+        lineBottom: document.querySelector('[data-line="page"]')!.getBoundingClientRect().bottom,
         hits,
       }
     }, to)
 
   for (const [where, to] of [['top', 0], ['middle', 0.5], ['end', 1]] as const) {
     const m = await at(to)
-    expect(m.bodyBottom, where).toBeCloseTo(m.window, 0)
-    expect(m.barBottom, where).toBeCloseTo(m.window, 0)
+    // The page ends on the line's row, which is the window's foot; the bar sits at the page's foot, right above the row.
+    expect(m.lineBottom, where).toBeCloseTo(m.window, 0)
+    expect(m.bodyBottom, where).toBeCloseTo(m.lineTop, 0)
+    expect(m.barBottom, where).toBeCloseTo(m.lineTop, 0)
     expect(m.hits, where).toEqual([
       { label: 'Discard', reached: true },
       { label: 'Save', reached: true },

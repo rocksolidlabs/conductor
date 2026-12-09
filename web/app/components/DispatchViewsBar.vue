@@ -164,7 +164,7 @@ async function confirmDelete() {
   const v = deleting.value
   if (!v) return
   deleteOpen.value = false
-  await ops.run<ViewReply>((op) => api.deleteView(v.id, op), { thing: `view:${v.id}`, what: v.name, expectedRev: v.rev, done: `${v.name} deleted` })
+  await ops.run<ViewReply>((op) => api.deleteView(v.id, op), { thing: `view:${v.id}`, what: v.name, expectedRev: v.rev })
   void readViews().catch(() => {})
 }
 

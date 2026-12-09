@@ -53,7 +53,7 @@ beforeEach(() => {
   vi.stubGlobal('usePalette', () => ({ open: vue.ref(true), query }))
   vi.stubGlobal('useRoute', () => ({ path: '/agents', params: {} }))
   vi.stubGlobal('useCopy', () => () => {})
-  vi.stubGlobal('useToast', () => ({ add: (t: { title: string; description?: string }) => toasts.push(t) }))
+  vi.stubGlobal('useLine', () => ({ add: (t: { title: string; description?: string }) => toasts.push(t) }))
 })
 afterEach(() => {
   scope?.stop()

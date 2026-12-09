@@ -11,7 +11,7 @@ import { sessionLive } from '~/utils/sidebarActions'
  */
 const { ready, restartFor, install } = useDesktopUpdate()
 const sessions = useSessions()
-const toast = useToast()
+const msg = useLine()
 const running = ref<number | null>(null)
 const busy = ref(false)
 // The version shown, kept while the dialog closes.
@@ -24,7 +24,7 @@ const open = computed({
 })
 function gone(version: string) {
   restartFor.value = ''
-  toast.add({ ...updateGoneWords(version), icon: 'i-lucide-circle-arrow-up', color: 'warning', duration: 20000 })
+  msg.add({ ...updateGoneWords(version), icon: 'i-lucide-circle-arrow-up', color: 'warning', duration: 20000 })
 }
 // At once too: a restart asked outlives the dialog (the layout goes with a page that has none, an invite's join page), which
 // finds it as it comes back.
@@ -56,7 +56,7 @@ async function restart() {
   // Started, the app quits to install. Otherwise nothing stopped.
   if (outcome === 'started') return
   busy.value = false
-  if (outcome === 'busy') toast.add({ ...updateBusyWords(), icon: 'i-lucide-circle-arrow-up', color: 'info', duration: 10000 })
+  if (outcome === 'busy') msg.add({ ...updateBusyWords(), icon: 'i-lucide-circle-arrow-up', color: 'info', duration: 10000 })
   else gone(version)
 }
 </script>

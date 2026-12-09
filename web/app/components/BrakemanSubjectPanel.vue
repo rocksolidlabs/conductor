@@ -43,13 +43,13 @@ const disabled = computed(() => askDisabled(bk.state.value))
 const counts = computed(() => countsWords(latest.value?.digest, latest.value?.made).join(' · '))
 const placeholder = computed(() => `Ask about this ${noun.value}`)
 
-const toast = useToast()
+const msg = useLine()
 /**
  * An ask from the bar: one about the subject is read here; one that is not (Overlapping changes names no subject) says where it went,
  * the request's id with Open, since the panel will not show it.
  */
 function asked(r: BrakemanRequest) {
-  if (!subjectUnder(props.subject, r.subjects ?? [])) toast.add(askedToast(r))
+  if (!subjectUnder(props.subject, r.subjects ?? [])) msg.add(askedToast(r))
   about.value.add(r)
   emit('asked', r)
 }

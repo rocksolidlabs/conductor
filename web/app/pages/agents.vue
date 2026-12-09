@@ -14,7 +14,7 @@ useHead({ title: 'Agents' })
 
 const api = useSessions()
 const admin = useWorkbenchToken()
-const toast = useToast()
+const msg = useLine()
 const agents = ref<AgentInfo[]>([])
 /** IDs the server hides from the catalog; each can be restored. */
 const hidden = ref<string[]>([])
@@ -124,9 +124,9 @@ async function refresh() {
 async function installHooks(i: Integration) {
   try {
     const changed = await requests.live(api.installIntegration(i.id))
-    toast.add({ title: changed.length ? `Installed ${i.name} hooks` : 'Nothing to change', description: changed.length ? changed.join('\n') : `${i.name} already has Conductor's hooks.`, icon: 'i-lucide-download', color: changed.length ? 'success' : 'neutral' })
+    msg.add({ title: changed.length ? `Installed ${i.name} hooks` : 'Nothing to change', description: changed.length ? changed.join('\n') : `${i.name} already has Conductor's hooks.`, icon: 'i-lucide-download', color: changed.length ? 'success' : 'neutral' })
   } catch (e) {
-    toast.add({ title: `Installing ${i.name} failed`, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: `Installing ${i.name} failed`, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     await readIntegrations()
   }
@@ -185,7 +185,6 @@ async function confirmHide() {
   try {
     await requests.live(api.deleteAgent(a.id))
     hideOpen.value = false
-    toast.add({ title: text.toast.title, description: text.toast.description, icon: text.icon, color: 'neutral' })
     await refresh()
   } catch (e) {
     hideError.value = (e as Error).message
@@ -201,10 +200,9 @@ async function restore(id: string) {
   restoring.value = id
   try {
     const a = await requests.live(api.unhideAgent(id))
-    if (a) toast.add({ title: 'Restored', description: a.name, icon: 'i-lucide-eye', color: 'success' })
-    else toast.add({ title: 'Nothing to restore', description: `No agent has the ID ${id} any more; it is off the hidden list.`, icon: 'i-lucide-eye', color: 'neutral' })
+    if (!a) msg.add({ title: 'Nothing to restore', description: `No agent has the ID ${id} any more; it is off the hidden list.`, icon: 'i-lucide-eye', color: 'neutral' })
   } catch (e) {
-    toast.add({ title: 'Restore failed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: 'Restore failed', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     // Reload after a failure too: a 404 usually means another admin restored
     // the agent first, and its stale entry should leave the Hidden list.

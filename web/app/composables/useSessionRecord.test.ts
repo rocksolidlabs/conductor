@@ -49,7 +49,7 @@ beforeEach(() => {
   vi.stubGlobal('useHistory', useHistory)
   vi.stubGlobal('useWorkbenchToken', () => ({ hasToken: vue.ref(true), needsToken: vue.ref(false), token: vue.ref('t') }))
   vi.stubGlobal('useRouter', () => ({ push }))
-  vi.stubGlobal('useToast', () => ({ add: (t: { title: string; description?: string }) => toasts.push(t) }))
+  vi.stubGlobal('useLine', () => ({ add: (t: { title: string; description?: string }) => toasts.push(t) }))
 })
 afterEach(() => {
   for (const f of unmount) f()
@@ -240,6 +240,7 @@ describe('the session record page', () => {
     last('POST', `/api/history/sessions/${ID}/resume`).ok({ receipt: { commandId: 'x', state: 'started', session: NEW, at: '' } })
     await resumed
     expect(push).toHaveBeenCalledWith(`/history/sessions/${NEW}`)
+    // A record opens where a session was meant: the line says why, which no page shows (#1270).
     expect(toasts).toEqual([expect.objectContaining({ title: 'fix-tests resumed', description: 'It is no longer listed: its record opens.' })])
     expect(page.step.value).toBe(null)
   })
@@ -252,7 +253,19 @@ describe('the session record page', () => {
     last('POST', `/api/history/sessions/${ID}/resume`).ok({ session: { id: NEW }, resumed: true, receipt: { commandId: 'x', state: 'started', session: NEW, at: '' } })
     await resumed
     expect(push).toHaveBeenCalledWith(`/sessions/${NEW}`)
-    expect(toasts).toEqual([expect.objectContaining({ title: 'fix-tests resumed' })])
+    // The page it opens says it: nothing is said on the line (#1270).
+    expect(toasts).toEqual([])
+  })
+
+  it('says what the route noted of how it resumed, which the page it opens does not show', async () => {
+    const page = await drawn()
+    page.step.value = 'ask'
+    const resumed = page.resume(false)
+    await settle()
+    last('POST', `/api/history/sessions/${ID}/resume`).ok({ session: { id: NEW }, resumed: true, notice: 'Its conversation was not found: it started anew.', receipt: { commandId: 'x', state: 'started', session: NEW, at: '' } })
+    await resumed
+    expect(push).toHaveBeenCalledWith(`/sessions/${NEW}`)
+    expect(toasts).toEqual([expect.objectContaining({ title: 'fix-tests resumed', description: 'Its conversation was not found: it started anew.' })])
   })
 
   it("applies only the newest read's answers when two reads of the same record land out of order", async () => {

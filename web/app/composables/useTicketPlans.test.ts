@@ -9,7 +9,7 @@ import { useTicketPlans } from './useTicketPlans'
 // A ticket page's plan state (Program item DS2, PR-10) against replies held back and let go in the order a test picks: an operation's
 // answer, a 404 and a launch's answer go through the page's ordering gate, so a snapshot's reset or a later read is never undone by an
 // answer to a request sent before it. useTicketPlans reads Nuxt's auto-imports (Vue's, useDispatchApi, useDispatchOps, useIdentity,
-// useToast) as globals: each is stubbed, the API by replies the test holds. They are read when the composable is called, so the module
+// useLine) as globals: each is stubbed, the API by replies the test holds. They are read when the composable is called, so the module
 // is imported once with the file, never inside a test: an import that took seconds on a loaded machine timed the first test out, and
 // its body, still running, then took the next test's requests (#281).
 
@@ -55,7 +55,7 @@ beforeEach(() => {
   launched = []
   for (const k of ['ref', 'computed', 'reactive', 'shallowReactive', 'watch'] as const) vi.stubGlobal(k, vue[k])
   vi.stubGlobal('onBeforeUnmount', () => {})
-  vi.stubGlobal('useToast', () => ({ add: () => {} }))
+  vi.stubGlobal('useLine', () => ({ add: () => {} }))
   vi.stubGlobal('useIdentity', () => ({ name: vue.ref('') }))
   vi.stubGlobal('useDispatchOps', useDispatchOps)
   vi.stubGlobal('useDispatchApi', () => ({

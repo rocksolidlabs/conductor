@@ -4,6 +4,7 @@ import { budget, DAILY, dayPage, expect, test, type Session } from './fixtures'
 import { inside, tapTarget, uncut } from './layout'
 import { ownServer, type OwnServer } from './own-server'
 import { START_WAIT_MS } from './server'
+import { exactlyOnLine, onLine } from './line'
 
 // #1213: the start screen's ended sessions stay one press away. The sidebar's Exited keeps the start screen's own list (the same
 // sessions, the same order, three at most), each row with the start screen's Resume, which asks first; the row leaves once its
@@ -63,7 +64,8 @@ test('a session resumed from the start screen leaves the others under Exited on 
   const first = page.getByRole('dialog', { name: 'Resume ended 5?' })
   await first.locator('[data-resume-yes]').click()
   const made = await onSession(page, ids)
-  await expect(page.getByText('ended 5 resumed', { exact: true })).toBeVisible()
+  // Its page says it: a single resume says nothing on the line (#1270).
+  await expect(onLine(page, 'ended 5 resumed')).toHaveCount(0)
 
   // On its page Exited is still folded, and holds the others: the next ended one has taken the resumed one's place.
   await expect(exited.locator('[data-section-count]')).toHaveText('· 3')
@@ -106,7 +108,7 @@ test('a session resumed from the start screen leaves the others under Exited on 
   await resume.click()
   await ask.locator('[data-resume-yes]').click()
   const second = await onSession(page, [...ids, made])
-  await expect(page.getByText('ended 4 resumed', { exact: true })).toBeVisible()
+  await expect(onLine(page, 'ended 4 resumed')).toHaveCount(0)
   await expect.poll(() => keptIds(exited)).toEqual([ids[2], ids[1], ids[0]])
   await expect(link).toHaveCount(0)
   expect((await srv.api.session(second)).resumedFrom).toBe(ids[3])
@@ -148,7 +150,7 @@ test('Resume all asks once, naming the sessions, leaves out one whose end was no
   expect((await srv.api.ok<{ sessions: Session[] }>('GET', '/api/sessions')).sessions, 'nothing started').toEqual([])
   await all.click()
   await ask.locator('[data-resume-yes]').click()
-  await expect(page.getByText('2 sessions resumed', { exact: true })).toBeVisible({ timeout: LONG_MS })
+  await expect(exactlyOnLine(page, '2 sessions resumed')).toBeVisible({ timeout: LONG_MS })
   // The home opens one of them by its own rule; both run, each naming the record it resumed.
   const opened = await onSession(page, [...ids, lost])
   const listed = (await srv.api.ok<{ sessions: Session[] }>('GET', '/api/sessions')).sessions

@@ -59,7 +59,7 @@ const route = useRoute()
 const decisionModal = useDecisionModal()
 const api = useSessions()
 const admin = useWorkbenchToken()
-const toast = useToast()
+const msg = useLine()
 const live = useAttention()
 const { httpBase } = useApiBase()
 const { create } = useTerminalTransport()
@@ -184,7 +184,7 @@ function onComment(c: { quote: ChatQuote; text: string; toAgent: boolean }) {
   if (import.meta.client && !window.matchMedia('(min-width: 1280px)').matches) chatSheet.value = true
 }
 function chatSendToAgent(ref: string) {
-  if (!chat.sendToAgent(ref, viaChatSend)) toast.add({ title: 'Not connected', description: 'Reconnect the terminal and try again.', color: 'warning' })
+  if (!chat.sendToAgent(ref, viaChatSend)) msg.add({ title: 'Not connected', description: 'Reconnect the terminal and try again.', color: 'warning' })
 }
 function chatRetry(nonce: string) {
   chat.retry(nonce, viaChat)
@@ -203,7 +203,7 @@ const typedAnswers = useTypedAnswers()
  */
 function answerQuestion(reply: QuestionReply, left?: () => void, typed = 'text' in reply): Promise<ReplyOutcome> {
   if (!terminal.value) {
-    toast.add(replyFailure(new ReplyError('not_connected', 'not connected')))
+    msg.add(replyFailure(new ReplyError('not_connected', 'not connected')))
     return Promise.resolve('refused')
   }
   const t = terminal.value
@@ -215,14 +215,14 @@ function answerQuestion(reply: QuestionReply, left?: () => void, typed = 'text' 
       return sent ? 'sent' : 'held'
     })
     .catch((e: unknown): ReplyOutcome => {
-      toast.add(replyFailure(e, undefined, typed, way.value))
+      msg.add(replyFailure(e, undefined, typed, way.value))
       return replyOutcomeOf(e)
     })
 }
 function onRequestError(err: { code: string; message: string; requestId: string }) {
   if (chat.fail(err.requestId, err.message)) return
   // A chat_send that failed names the message it would have typed.
-  toast.add({ title: 'Not sent to the agent', description: err.message, color: 'warning' })
+  msg.add({ title: 'Not sent to the agent', description: err.message, color: 'warning' })
 }
 
 // The panel is closed until a person opens it (P11): the terminal has its room. One choice for every session, kept under a key of its
@@ -617,6 +617,8 @@ const typingLine = computed(() => {
 // A link to a session the server no longer holds (D7): its record's name and a way to the record, read once as the page loads.
 const gone = ref<GonePage | null>(null)
 const history = useHistory()
+// The session's pane (its terminal, its chat) stands on the line at the foot of the page, which draws no hairline under it (#1270).
+useLineOnPane(() => !gone.value && !error.value && ready.value && !!session.value)
 const goneTitle = computed(() => (gone.value?.kind === 'record' ? gone.value.name : 'An ended session'))
 /** The name in the header, live or gone. */
 const headName = computed(() => (gone.value ? goneTitle.value : current.value?.name || 'Session'))
@@ -688,7 +690,7 @@ async function signal(state: 'needs_input' | 'working' | 'clear') {
   try {
     await api.setAttention(id.value, state, undefined)
   } catch (e) {
-    toast.add({ title: 'Signal failed', description: (e as Error).message, color: 'error' })
+    msg.add({ title: 'Signal failed', description: (e as Error).message, color: 'error' })
   }
 }
 
@@ -738,10 +740,9 @@ async function stop() {
   if (!session.value) return
   try {
     await api.stop(session.value.id)
-    toast.add({ title: 'Stop requested', color: 'neutral' })
     await load()
   } catch (e) {
-    toast.add({ title: 'Stop failed', description: (e as Error).message, color: 'error' })
+    msg.add({ title: 'Stop failed', description: (e as Error).message, color: 'error' })
   }
 }
 
@@ -781,9 +782,8 @@ function rawUrl(path: string) {
 async function revoke(link: ShareLink) {
   try {
     await api.revokeLink(id.value, link.id)
-    toast.add({ title: 'Link revoked', description: 'Viewers using it were disconnected.', icon: 'i-lucide-ban', color: 'neutral' })
   } catch (e) {
-    toast.add({ title: 'Revoke failed', description: (e as Error).message, color: 'error' })
+    msg.add({ title: 'Revoke failed', description: (e as Error).message, color: 'error' })
   }
   await refreshLinks()
 }
@@ -990,7 +990,7 @@ async function copyViewLink() {
     await copy(made.url, `View link to ${s.name} copied`, note)
     await refreshLinks()
   } catch (e) {
-    toast.add({ title: 'Link failed', description: (e as Error).message, color: 'error' })
+    msg.add({ title: 'Link failed', description: (e as Error).message, color: 'error' })
   }
 }
 palette.registerPage(() => {
@@ -1157,7 +1157,7 @@ palette.registerPage(() => {
       />
       <UAlert v-else-if="error" color="error" variant="subtle" icon="i-lucide-triangle-alert" :title="error" class="m-4" />
       <div v-else-if="ready && session" class="flex flex-1 min-h-0">
-        <EditorColumn ref="columnRef" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" commenting :can-ask="canSendToAgent('control', ended, chatNoMessage)" :cwd="current?.cwd" :raw-url="rawUrl" :host-away="hostAway" :bar-text="attention.message || agentLabel" :shell-folder="current?.cwd" class="p-3" @comment="onComment" @shell-shown="showShell">
+        <EditorColumn ref="columnRef" v-model:tabs="tabs" :request="requestFile" :nvim="editor.nvim.value" :write="editor.writeFile" :can-edit="editor.canEdit.value" commenting :can-ask="canSendToAgent('control', ended, chatNoMessage)" :cwd="current?.cwd" :raw-url="rawUrl" :host-away="hostAway" :bar-text="attention.message || agentLabel" :shell-folder="current?.cwd" class="p-3 pb-0" @comment="onComment" @shell-shown="showShell">
           <template v-if="shellOffered" #shell>
             <ShellPane ref="shellPane" :key="id" :session-id="id" @unavailable="shellRefused = id" />
           </template>

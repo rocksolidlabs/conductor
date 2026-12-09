@@ -27,7 +27,7 @@ const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ saved: [agent: AgentInfo] }>()
 
 const api = useSessions()
-const toast = useToast()
+const msg = useLine()
 /** The agent whose settings the form shows: the one edited, or the one copied. */
 const source = computed(() => props.agent ?? props.clone)
 
@@ -70,8 +70,6 @@ const browserItems = computed(() => [
 
 watch(open, (v) => {
   if (v) {
-    // A toast from the last save sits over the footer buttons of a right-hand slideover.
-    toast.clear()
     reset()
     desktopBridge()
       ?.browsers?.()
@@ -199,7 +197,6 @@ async function save() {
   try {
     const saved = await persist()
     if (!saved) return
-    toast.add({ title: 'Saved to catalog', description: saved.name, icon: 'i-lucide-check', color: 'success' })
     open.value = false
   } finally {
     saving.value = false

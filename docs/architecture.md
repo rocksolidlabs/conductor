@@ -1156,7 +1156,8 @@ which sort for display only, each item keeping its index in the brief, so
 a decision's controls and a kept note always name the item they were drawn
 for. Every other door asks through `useAskBrakeman.ts` (the palette's rows,
 Needs you's Ask, a task row's Ask Brakeman why, Ask again), with the
-person's display name and the "Asked as br-n" toast; a run's Tasks view and
+person's display name and "Asked as br-n" said on the line at the foot of
+the page; a run's Tasks view and
 a ticket's page draw `BrakemanSubjectPanel.vue`, and a task row the answer
 under it (`BrakemanRowAnswer.vue`), from `useBrakemanAbout.ts`, which reads
 `list({about})` once per subject and again on the events that touch its
@@ -1432,7 +1433,8 @@ answers the agent. The request reaches the app over the connection its page
 already has to its server, so a server in WSL opens a Windows browser with
 nothing configured. With no app streaming, for a managed run's attempt or a
 Brakeman turn, or when the app could not open it, the link is offered in the
-workbench in a toast; a plain browser tab never starts anything.
+workbench on the line at the foot of the page; a plain browser tab never
+starts anything.
 
 ## Extensions
 

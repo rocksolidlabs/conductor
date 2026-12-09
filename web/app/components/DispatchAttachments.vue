@@ -23,7 +23,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ insert: [markdown: string] }>()
 
-const toast = useToast()
+const msg = useLine()
 
 interface Upload {
   n: number
@@ -43,11 +43,11 @@ const full = computed(() => live.value.length + uploads.value.filter((u) => u.st
 function add(files: Iterable<File>) {
   for (const file of files) {
     if (file.size > MAX_ATTACHMENT_SIZE) {
-      toast.add({ title: `${file.name}: not attached`, description: `It is ${sizeWords(file.size)}; a file may be ${sizeWords(MAX_ATTACHMENT_SIZE)}.`, icon: 'i-lucide-triangle-alert', color: 'warning' })
+      msg.add({ title: `${file.name}: not attached`, description: `It is ${sizeWords(file.size)}; a file may be ${sizeWords(MAX_ATTACHMENT_SIZE)}.`, icon: 'i-lucide-triangle-alert', color: 'warning' })
       continue
     }
     if (full.value) {
-      toast.add({ title: `${file.name}: not attached`, description: `A ticket holds at most ${MAX_ATTACHMENTS} files.`, icon: 'i-lucide-triangle-alert', color: 'warning' })
+      msg.add({ title: `${file.name}: not attached`, description: `A ticket holds at most ${MAX_ATTACHMENTS} files.`, icon: 'i-lucide-triangle-alert', color: 'warning' })
       continue
     }
     const u: Upload = { n: ++uploadN, file, sent: 0, state: 'waiting' }
@@ -117,7 +117,7 @@ async function save(a: TicketAttachment) {
   try {
     await props.download(a)
   } catch (e) {
-    toast.add({ title: `${a.name}: not downloaded`, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: `${a.name}: not downloaded`, description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   }
 }
 

@@ -87,16 +87,16 @@ const offers = reactive(new Map<number, boolean>())
 const needsMark = computed(() => [...offers.values()].some(Boolean))
 const needs = statusOfKey('needs')
 
-const toast = useToast()
+const msg = useLine()
 const keeping = ref(-1)
 /** Keeps the item's text as one of the role's notes. */
 async function keep(index: number) {
   keeping.value = index
   try {
     await bk.keepNote(props.request.id, index)
-    toast.add({ title: 'Kept as a note', description: "Brakeman's later turns are given it; clear it on the Brakeman page.", icon: 'i-lucide-check', color: 'success' })
+    msg.add({ title: 'Kept as a note', description: "Brakeman's later turns are given it; clear it on the Brakeman page.", icon: 'i-lucide-check', color: 'success' })
   } catch (e) {
-    toast.add({ title: 'Not kept', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
+    msg.add({ title: 'Not kept', description: (e as Error).message, icon: 'i-lucide-triangle-alert', color: 'error' })
   } finally {
     keeping.value = -1
   }
@@ -112,7 +112,7 @@ const label = (r: string) =>
 function copyMarkdown() {
   const md = brief.value ? briefMarkdown(brief.value, props.request, label) : ''
   if (!md) {
-    toast.add({ title: 'Nothing to copy', description: 'This brief holds no words to copy.', icon: 'i-lucide-clipboard-x', color: 'neutral' })
+    msg.add({ title: 'Nothing to copy', description: 'This brief holds no words to copy.', icon: 'i-lucide-clipboard-x', color: 'neutral' })
     return
   }
   void copy(md, 'The brief is copied as Markdown')

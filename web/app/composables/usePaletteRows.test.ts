@@ -108,7 +108,7 @@ describe("the palette's words for a run's message", () => {
     const source = readFileSync(new URL('./usePaletteRows.ts', import.meta.url), 'utf8')
     expect(source).toContain("label: 'Message the crew…', icon: 'i-lucide-megaphone'")
     expect(source).toContain('label: `Message to ${v.target.name}: “${v.text}”`')
-    expect(source).toContain("toast.add({ title: 'Not sent', description: (e as Error).message, color: 'error' })")
+    expect(source).toContain("msg.add({ title: 'Not sent', description: (e as Error).message, color: 'error' })")
     expect(source).not.toContain("'Broadcast…'")
     expect(source).not.toContain('Broadcast to ${')
     expect(source).not.toContain("fail('Broadcast')")

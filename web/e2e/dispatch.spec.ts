@@ -1,5 +1,6 @@
 import type { BrowserContext, Page } from '@playwright/test'
 import { expect, standingRoute, test, type Api } from './fixtures'
+import { onLine } from './line'
 
 // Dispatch's pages (docs/plans/dispatch.md, PR-8): a project made from the projects page, a ticket made from the project page's New
 // ticket button, the ticket's page editing its title, its description (the preview shown), its priority and its owner, its history
@@ -928,7 +929,7 @@ test('a new ticket answered with its receipt alone is said by the key the receip
   await expect(dialog).toHaveCount(0)
   expect(reply.key).toBe(`${key}-1`)
   // Said by its key, with Open, while the list still shows nothing; Open is its page.
-  const toast = page.locator('li').filter({ hasText: `${key}-1 made` }).last()
+  const toast = onLine(page, `${key}-1 made`)
   await expect(toast).toBeVisible()
   await expect(toast).toContainText('Out of the filter')
   await expect(page.locator('[data-list-empty]')).toBeVisible()

@@ -124,8 +124,8 @@ async function linksPage(page: Page, api: Api, home: string, name: string, links
 }
 
 const OPENED: string[][] = [[MR, '_blank', 'noopener,noreferrer']]
-/** The toasts that say a link of the terminal's was opened, with its preview: "Opened <host>", Preview in pane alone. */
-const said = (page: Page) => page.locator('li').filter({ hasText: 'Opened example.com' })
+/** What the line says of a link of the terminal's that was opened, with its preview: "Opened <host>", Preview in pane alone. */
+const said = (page: Page) => page.locator('[data-line] [data-line-left], [data-line] [data-line-word]').filter({ hasText: 'Opened example.com' })
 
 test('a plain click opens once and raises no dialog, then the toast offers Preview in pane, which opens the preview and no second tab', async ({ page, api, state }) => {
   // The preview pane's frame loads the address: it is answered here, nothing leaves the machine.
@@ -263,7 +263,7 @@ test('while the program holds the mouse, a click is the program’s and offers t
   await expect(page.locator('[data-link-tip-hint]')).toHaveText('Shift+click opens')
   // A plain click opens nothing and offers the link, in one note: a Ctrl+click after it offers it in the same note again.
   await t.click(0)
-  const offer = page.locator('li').filter({ hasText: MR }).filter({ has: page.getByRole('button', { name: 'Open in new tab' }) })
+  const offer = page.locator('[data-line] [data-line-left]').filter({ hasText: MR }).filter({ has: page.getByRole('button', { name: 'Open in new tab' }) })
   await expect(offer).toHaveCount(1)
   await t.overLink(0)
   await t.click(0, true)

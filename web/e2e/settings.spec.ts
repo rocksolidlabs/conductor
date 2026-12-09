@@ -4,6 +4,7 @@ import { expect, standingRoute, stopStrays, test, viaMore, type Api } from './fi
 import type { Locator, Page, Request } from '@playwright/test'
 import { uncut } from './layout'
 import type { E2EState } from './state'
+import { exactlyOnLine, onLine } from './line'
 
 // The desktop app's Settings page, under a stand-in for its bridge: the
 // folder picker browses the server's own folders (GET /api/paths, scope any,
@@ -239,7 +240,7 @@ test('the app\'s publishing notice says what is published and leads to Settings'
     { token: state.token, form, url: state.baseURL },
   )
   await page.goto('/yard')
-  const toast = page.locator('li').filter({ hasText: 'Sessions are published to a switchyard' }).last()
+  const toast = onLine(page, 'Sessions are published to a switchyard')
   await expect(toast).toBeVisible({ timeout: 15_000 })
   await expect(toast).toContainText('switchyard.rslabs.net')
   await expect(toast).toContainText('publish only to one whose operator you trust')
@@ -531,8 +532,8 @@ test('the save toast says what became of the save, on the page that saved or the
   )
   await page.goto('/settings')
   const save = page.locator('[data-save-settings]')
-  // Exact words: the toaster also announces a toast in a hidden live region whose text begins with its own word.
-  const toast = (words: string) => page.getByText(words, { exact: true })
+  // Exact words on the line (its live part, unseen, holds them too).
+  const toast = (words: string) => exactlyOnLine(page, words)
   await expect(save).toBeDisabled()
 
   // On the page that saved: yolo is how agents run, the server restarts (here without moving), and the toast says so.
@@ -660,7 +661,7 @@ test("the page's one Save saves Brakeman's section with the app's settings, and 
     await brakemanAdvanced(page)
     const save = page.locator('[data-save-settings]')
     const error = page.locator('[data-settings-error]')
-    const toast = (words: string) => page.getByText(words, { exact: true })
+    const toast = (words: string) => exactlyOnLine(page, words)
     await expect(page.locator('[data-brakeman-save]')).toHaveCount(0)
     await expect(save).toBeDisabled()
 
@@ -928,7 +929,7 @@ test("in a browser, Brakeman's section is saved by the page's one Save", async (
     await readsField(page).fill(String(reads))
     await expect(save).toHaveText('Save')
     await save.click()
-    await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+    await expect(exactlyOnLine(page, 'Saved')).toBeVisible()
     await expect.poll(() => brakemanConf(api).then((c) => c.budget.readsPerTurn)).toBe(reads)
     await expect(save).toBeDisabled()
   } finally {
@@ -1207,7 +1208,7 @@ for (const platform of ['linux', 'win32'] as const) {
       await expect(bar).toBeInViewport()
       expect((await boxOf(bar)).bottom).toBeLessThanOrEqual((await boxOf(page.locator('[data-bottom-bar]'))).top)
       await save.click()
-      await expect(page.getByText('Saved; the server restarted', { exact: true })).toBeVisible()
+      await expect(exactlyOnLine(page, 'Saved; the server restarted')).toBeVisible()
       expect(await page.evaluate(() => (window as unknown as { e2eSets: Array<{ yolo?: boolean }> }).e2eSets.map((s) => s.yolo))).toEqual([true])
       // The section in view went in the address before the restart, so the page that follows the server opens on it.
       await expect(page).toHaveURL(/\/settings\?section=running$/)
@@ -1304,7 +1305,7 @@ test('the save that restarts the server keeps the section in view in the address
   expect((await layoutOf(page)).body.scrollTop).toBe(0)
   await expect(page.locator('[data-save-settings]')).toHaveText('Save and restart')
   await page.locator('[data-save-settings]').click()
-  await expect(page.getByText('Saved; the server restarted', { exact: true }).last()).toBeVisible()
+  await expect(exactlyOnLine(page, 'Saved; the server restarted')).toBeVisible()
   await expect(page).toHaveURL(/\/settings$/)
   expect((await layoutOf(page)).body.scrollTop).toBe(0)
   // A save that does not restart leaves the address as it is.
@@ -1312,7 +1313,7 @@ test('the save that restarts the server keeps the section in view in the address
   await settled(page, 'linux')
   await page.locator('[data-tray-switch]').click()
   await page.locator('[data-save-settings]').click()
-  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  await expect(exactlyOnLine(page, 'Saved')).toBeVisible()
   await expect(page).toHaveURL(/\/settings$/)
 })
 
@@ -1333,7 +1334,7 @@ test('a second click on Save while the first is under way saves once', async ({ 
     e.click()
     e.click()
   })
-  await expect(page.getByText('Saved; the server restarted', { exact: true })).toBeVisible()
+  await expect(exactlyOnLine(page, 'Saved; the server restarted')).toBeVisible()
   await expect(page).toHaveURL(/\/settings\?section=app$/)
   expect(await page.evaluate(() => (window as unknown as { e2eSets: object[] }).e2eSets.length)).toBe(1)
 })
@@ -1389,7 +1390,7 @@ test('a window made shorter moves the mark to the section in view, and a restart
   await expect(page.locator('[data-settings-nav-entry][aria-current]')).toHaveCount(1)
   // The save bar is outside the body, so the click scrolls nothing: the restart's address names the section in view.
   await page.locator('[data-save-settings]').click()
-  await expect(page.getByText('Saved; the server restarted', { exact: true })).toBeVisible()
+  await expect(exactlyOnLine(page, 'Saved; the server restarted')).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`/settings\\?section=${expected}$`))
 })
 
@@ -1434,7 +1435,7 @@ test('a restart save made while a scroll\'s mark is still to come writes the sec
     }
   })
   expect(held).toEqual({ marked: 'folders', pending: true })
-  await expect(page.getByText('Saved; the server restarted', { exact: true })).toBeVisible()
+  await expect(exactlyOnLine(page, 'Saved; the server restarted')).toBeVisible()
   await expect(page).toHaveURL(/\/settings\?section=running$/)
   await expect(page.locator('[data-settings-nav-entry="running"]')).toHaveAttribute('aria-current', 'true')
 })
@@ -1664,7 +1665,7 @@ test('a Save that would restart the server unasked is refused, and the page read
   await expect(page.locator('[data-tray-switch]')).toHaveAttribute('aria-checked', 'false')
   await expect(save).toHaveText('Save')
   await save.click()
-  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  await expect(exactlyOnLine(page, 'Saved')).toBeVisible()
   await expect(bar.locator('[data-settings-error]')).toHaveCount(0)
   const sets = await page.evaluate(() => (window as unknown as { e2eSets: Array<Record<string, unknown>> }).e2eSets)
   expect(sets.map((x) => ({ yolo: x.yolo, closeToTray: x.closeToTray, mayRestart: x.mayRestart, shownRoots: x.shownRoots }))).toEqual([
@@ -1707,7 +1708,7 @@ for (const size of [{ width: 2000, height: 810 }, { width: 1440, height: 810 }])
       expect(await page.evaluate(() => (window as unknown as { e2eSets: object[] }).e2eSets.length)).toBe(0)
       // Save and restart saves.
       await bar.locator('[data-settings-confirm]').click()
-      await expect(page.getByText('Saved; the server restarted', { exact: true })).toBeVisible()
+      await expect(exactlyOnLine(page, 'Saved; the server restarted')).toBeVisible()
       expect(await page.evaluate(() => (window as unknown as { e2eSets: Array<{ yolo?: boolean }> }).e2eSets.map((x) => x.yolo))).toEqual([true])
     } finally {
       await api.stopSession(s.id)
@@ -1914,7 +1915,7 @@ for (const size of [{ width: 2000, height: 810, touch: false }, { width: 390, he
       await expect(chip(own.pick)).toBeVisible()
       await expect(words).toHaveText('Changed: Where agents work. Saving restarts the server.')
       await save.click()
-      await expect(page.getByText('Saved; the server restarted', { exact: true })).toBeVisible()
+      await expect(exactlyOnLine(page, 'Saved; the server restarted')).toBeVisible()
       const sent = await page.evaluate(() => (window as unknown as { e2eSets: Array<{ allowedRoots: string[] }> }).e2eSets.map((x) => x.allowedRoots))
       expect(sent).toEqual([[state.root, pressed, own.pick, second]])
     })

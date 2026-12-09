@@ -193,6 +193,7 @@ Each rule of the design system, in its order there:
 - [Amber when someone must act](docs/design/system.md#amber-when-someone-must-act)
 - [The page header](docs/design/system.md#the-page-header)
 - [What stays in view](docs/design/system.md#what-stays-in-view)
+- [Saying what happened](docs/design/system.md#saying-what-happened)
 - [The toolbar](docs/design/system.md#the-toolbar)
 - [The list row](docs/design/system.md#the-list-row)
 - [A conversation's row](docs/design/system.md#a-conversations-row)

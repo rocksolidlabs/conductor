@@ -29,7 +29,7 @@ const kept = useJoined()
 
 const route = useRoute()
 const api = useSessions()
-const toast = useToast()
+const msg = useLine()
 const identity = useIdentity()
 const { create } = useTerminalTransport()
 
@@ -100,6 +100,8 @@ const current = computed<{ id: string; name: string; agentId: string; kind: Sess
   // Crew members run on the server.
   return m?.sessionId ? { id: m.sessionId, name: m.name, agentId: m.agentId, kind: m.kind ?? 'server' } : null
 })
+// The session's pane stands on the line at the foot of the page, which draws no hairline under it (#1270).
+useLineOnPane(() => joined.value && !!info.value && !!current.value)
 
 /** What each member's tile last heard from its session, by member name: kept while a member is open in full, for the tiles on the way back (backToCrew). */
 const tileState = ref<Record<string, { status?: string; attention?: string }>>({})
@@ -242,10 +244,10 @@ function runChatSend(text: string, to: string) {
   runChat.send(text, to, focus.value?.name ?? '')
 }
 function runChatSendTo(ref: string, to: string) {
-  if (!runChat.sendTo(ref, to)) toast.add({ title: 'Not connected', color: 'warning' })
+  if (!runChat.sendTo(ref, to)) msg.add({ title: 'Not connected', color: 'warning' })
 }
 watch(runChat.refused, (r) => {
-  if (r) toast.add({ title: 'Not sent to the member', description: skipWords(r.reason), color: 'warning' })
+  if (r) msg.add({ title: 'Not sent to the member', description: skipWords(r.reason), color: 'warning' })
 })
 /**
  * A member's question answered from the run's chat (useRunChatAnswer): with control alone, the choice's keys into the running session
@@ -266,7 +268,7 @@ const runChatAnswers = useRunChatAnswer({
   lines: () => runChat.thread.value.messages,
 })
 function chatSendToAgent(ref: string) {
-  if (!chat.sendToAgent(ref, viaChatSend)) toast.add({ title: 'Not connected', color: 'warning' })
+  if (!chat.sendToAgent(ref, viaChatSend)) msg.add({ title: 'Not connected', color: 'warning' })
 }
 function chatRetry(nonce: string) {
   chat.retry(nonce, viaChat)
@@ -285,7 +287,7 @@ const typedAnswers = useTypedAnswers()
  */
 function answerQuestion(reply: QuestionReply, left?: () => void, typed = 'text' in reply): Promise<ReplyOutcome> {
   if (!terminal.value) {
-    toast.add(replyFailure(new ReplyError('not_connected', 'not connected')))
+    msg.add(replyFailure(new ReplyError('not_connected', 'not connected')))
     return Promise.resolve('refused')
   }
   const t = terminal.value
@@ -297,13 +299,13 @@ function answerQuestion(reply: QuestionReply, left?: () => void, typed = 'text' 
       return sent ? 'sent' : 'held'
     })
     .catch((e: unknown): ReplyOutcome => {
-      toast.add(replyFailure(e, undefined, typed, joinWay.value))
+      msg.add(replyFailure(e, undefined, typed, joinWay.value))
       return replyOutcomeOf(e)
     })
 }
 function onRequestError(err: { code: string; message: string; requestId: string }) {
   if (chat.fail(err.requestId, err.message)) return
-  toast.add({ title: 'Not sent to the agent', description: err.message, color: 'warning' })
+  msg.add({ title: 'Not sent to the agent', description: err.message, color: 'warning' })
 }
 
 useHead({ title: computed(() => (run.value ? `${run.value.name} (shared)` : info.value?.session ? `${info.value.session.name} (shared)` : 'Join session')) })
@@ -378,7 +380,7 @@ async function openRunSession(id: string) {
     m = runMembers.value.find((x) => x.sessionId === id)
   }
   if (m) openMember(m)
-  else toast.add({ title: 'That session is not open now', description: 'Its member may have ended: open it on the desktop or the LAN.', color: 'neutral' })
+  else msg.add({ title: 'That session is not open now', description: 'Its member may have ended: open it on the desktop or the LAN.', color: 'neutral' })
 }
 
 /** Leaves the share: the terminals go (their connections close with them) and the card comes back, the name kept. */
@@ -590,7 +592,8 @@ function requestFile(path: string, stat?: boolean, extra?: FileGetExtra) {
       <UButton v-for="t in (['decide', 'terminal'] as const)" :key="t" role="tab" :aria-selected="tab === t" :label="t === 'decide' ? 'Needs you' : 'Terminal'" :icon="t === 'decide' ? 'i-lucide-list-checks' : 'i-lucide-square-terminal'" size="md" class="min-h-11 flex-1 justify-center sm:flex-none" :color="tab === t ? 'primary' : 'neutral'" :variant="tab === t ? 'soft' : 'ghost'" :data-join-tab="t" @click="tab = t" />
     </nav>
 
-    <main class="flex-1 min-h-0 p-2 sm:p-3 flex gap-3">
+    <!-- The session's pane stands on the line at the foot of the page (#1270): no padding under it. -->
+    <main class="flex-1 min-h-0 p-2 pb-0 sm:p-3 sm:pb-0 flex gap-3">
       <section v-if="sessionDecides" v-show="tab === 'decide'" class="mx-auto w-full max-w-2xl min-h-0 overflow-y-auto" data-join-session-decide>
         <JoinDecide :state="sessionDecide" @open-session="tab = 'terminal'" />
       </section>

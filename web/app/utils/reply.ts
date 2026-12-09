@@ -327,6 +327,12 @@ export function clearAnswered(sessions: Map<string, SessionInfo>, id: string, qu
 
 /** The words a page shows for a reply that did not go (a toast's): `name` the session it was for, where the page lists several. */
 /** A choice's keys refused by a chat (`not_terminal`): the page's own words, which say what to do. */
+/**
+ * CONTROL_TOO_LARGE as a message's description under the title "Not sent": the owner's words from after the "not sent: " they begin
+ * with, as a sentence. Title and description are one line at the foot of the page, where the same two words twice are a stutter.
+ */
+export const TOO_LONG_WORDS = CONTROL_TOO_LARGE.replace(/^not sent: (.)/, (_, first: string) => first.toUpperCase())
+
 export const NOT_TERMINAL_CHOICE = 'This session runs as a chat now, so your choice was not sent. Press it again, or write your answer in the chat.'
 
 /**
@@ -375,7 +381,8 @@ export function replyFailure(e: unknown, name?: string, line = false, way?: stri
   if (code === 'not_connected') return { title: 'Not connected', description: 'Reconnect the terminal and try again.', color: 'warning' }
   // A choice's keys that reached a chat (the session moved to its chat as the choice left): nothing was typed.
   if (code === ERR_NOT_TERMINAL) return { title: 'Not sent', description: NOT_TERMINAL_CHOICE, color: 'warning' }
-  // The line's frame would pass the owner's control bound: nothing was sent, in the owner's own words.
-  if (code === TOO_LONG) return { title: 'Not sent', description: CONTROL_TOO_LARGE, color: 'warning' }
+  // The line's frame would pass the owner's control bound: nothing was sent, in the owner's own words after the "not sent" its
+  // title already says.
+  if (code === TOO_LONG) return { title: 'Not sent', description: TOO_LONG_WORDS, color: 'warning' }
   return { title: name ? `Reply to ${name} failed` : 'Reply failed', description: (e as Error | null)?.message, color: 'error' }
 }

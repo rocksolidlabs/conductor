@@ -36,7 +36,7 @@ const launch = useLaunchModal()
 const joined = useJoined()
 const foldState = useSidebarFolds()
 const api = useSessions()
-const toast = useToast()
+const msg = useLine()
 const quick = useQuickReply()
 const renameModal = useRenameModal()
 const cloneModal = useCloneModal()
@@ -171,9 +171,8 @@ async function stopSession(row: SessionRow) {
   mark(row.id, true)
   try {
     await api.stop(row.session.id)
-    toast.add({ title: `Stopping ${row.session.name}`, icon: 'i-lucide-square', color: 'neutral' })
   } catch (e) {
-    toast.add({ title: `Stop ${row.session.name} failed`, description: (e as Error).message, color: 'error' })
+    msg.add({ title: `Stop ${row.session.name} failed`, description: (e as Error).message, color: 'error' })
   } finally {
     mark(row.id, false)
   }
@@ -182,9 +181,8 @@ async function stopRun(block: RunBlock) {
   mark(`run:${block.runId}`, true)
   try {
     attention.applyRun(await api.stopRun(block.runId))
-    toast.add({ title: `Stopping ${block.title}`, description: "Every member's session is stopped.", icon: 'i-lucide-square', color: 'neutral' })
   } catch (e) {
-    toast.add({ title: `Stop ${block.title} failed`, description: (e as Error).message, color: 'error' })
+    msg.add({ title: `Stop ${block.title} failed`, description: (e as Error).message, color: 'error' })
   } finally {
     mark(`run:${block.runId}`, false)
   }
@@ -202,7 +200,7 @@ function openRunOf(row: SessionRow) {
 // another person answered first takes nothing, and the toast says it was answered already.
 const busyAll = computed(() => new Set([...busy.value, ...quick.sending.value]))
 function fail(name: string, line = false, way?: string) {
-  return (e: unknown) => toast.add(replyFailure(e, name, line, way))
+  return (e: unknown) => msg.add(replyFailure(e, name, line, way))
 }
 function answer(row: SessionRow, i: number, question: string | undefined) {
   const o = row.prompt?.options[i]
@@ -458,6 +456,12 @@ const sheet = computed(() => {
 const listWidth = ref<'narrow' | 'wide' | undefined>(props.page ? 'wide' : undefined)
 const narrow = computed(() => listWidth.value === 'narrow')
 let widthObserver: ResizeObserver | undefined
+// The list is in view while this is drawn: a caller that acts on a session or a run from anywhere says what it did on the line
+// only when it is not (useSessionsListShown).
+const listShown = useSessionsListShown()
+onMounted(listShown.enter)
+onBeforeUnmount(listShown.leave)
+
 onMounted(() => {
   if (props.page) return
   const root = document.getElementById('dashboard-sidebar-main')

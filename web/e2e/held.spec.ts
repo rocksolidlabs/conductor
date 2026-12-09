@@ -93,7 +93,7 @@ test('the question the held turn took the place of comes back once someone types
     const left = page.locator('[data-chat] [data-chat-question]').filter({ hasText: 'Which way?' }).last().locator('[data-chat-option="1"]')
     // A choice clicked while the turn is held is refused: the hold, not the question, is what the session waits on.
     await left.click()
-    const refused = page.locator('li').filter({ hasText: 'Already answered' })
+    const refused = page.locator('[data-line="page"] [data-line-left]').filter({ hasText: 'Already answered' })
     await expect(refused.last()).toBeVisible({ timeout: 15_000 })
     const toasts = await refused.count()
     expect(stub.pending()).toBe('guest line')

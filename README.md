@@ -783,7 +783,8 @@ every session that is done** and **Clear the new-event badges** sit under
 **>**. On a session page **S** shares it and **X** asks to stop it
 (**Alt+X** in its terminal), and **Ctrl+`** opens its Shell tab, or from
 the shell goes back to the agent; **G S** opens Settings in the desktop app
-(**Alt+,**). A link can name a view: `?tab=files|chat|activity|people`
+(**Alt+,**); **\\** (**Alt+\\** in a terminal or a field) opens Earlier, what
+the line at the foot of the page said, with its buttons. A link can name a view: `?tab=files|chat|activity|people`
 on a session page, `?view=grid|graph|timeline|tasks` on a run page (`&task=`
 names the task shown),
 `?filter=all|needs|running` on the Yard. **Alt+Q** leaves a terminal's
