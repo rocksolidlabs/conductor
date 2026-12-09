@@ -46,10 +46,13 @@ test('a fresh install is told once that its sessions are published, and how to t
     const first = await open(env)
     const userData = await first.app.evaluate(({ app }) => app.getPath('userData'))
     expect(userData.startsWith(root), userData).toBe(true)
-    // Said on the line at the foot of the page (#1270).
-    const said = first.page.locator('[data-line="page"]')
-    await expect(said).toContainText(words, { timeout: 30_000 })
-    await expect(said).toContainText('Settings → Switchyard')
+    // Said on the line at the foot of the page (#1270): a message with a button, standing at the line's left, in view. Its way
+    // to turn publishing off is the Settings button beside it; the row cuts a long description at its end, and the message's
+    // own title holds the sentence whole.
+    const said = first.page.locator('[data-line="page"] [data-line-left="button"]').filter({ hasText: words })
+    await expect(said).toBeVisible({ timeout: 30_000 })
+    await expect(said.getByRole('button', { name: 'Settings' })).toBeVisible()
+    await expect(said.locator('[data-line-text]')).toHaveAttribute('title', /Settings → Switchyard/)
     // Marked as soon as it is owed, so a second start never says it again.
     const saved = JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8')) as { noticed?: string[]; switchyardEnabled?: boolean }
     expect(saved.noticed).toEqual(['publishing'])
