@@ -62,8 +62,9 @@ function openPalette() {
 void list
 // Alt chords on keys defineShortcuts cannot name (it matches an Alt chord by its code, and knows no name for the slash): one
 // listener, from a terminal or not, as the Alt twins are. The terminal hands these codes back (ALT_PASSTHROUGH_CODES).
+// Settings is offered in a browser as in the desktop app (#1277): its keys open it in both.
 function goSettings() {
-  if (desktop.isDesktop.value) void router.push('/settings')
+  void router.push('/settings')
 }
 /** When a G chord last fired: a page's own letter (the session page's S) stands down for the keydown that completed one. */
 const lastChord = useState<number>('lastChordAt', () => 0)

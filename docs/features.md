@@ -230,6 +230,14 @@ that order.
   link grants. Content appears only after the guest joins.
 - **No Runs nav item** until there is something behind it.
 
+## Settings is reached in a browser too (#1277; 2026-12-09)
+
+- **The Settings entry is offered in a browser as in the desktop app**:
+  last under the sidebar's More and on its rail, last under the phone's
+  More, a Go to row of the palette, and `G S` (`Alt+,`). The page shows a
+  browser the sections that are its own (the accounts, the GitHub token,
+  Brakeman, The app), so Chat width is chosen there too.
+
 ## A shell of your own beside every agent, and the Shell agent's own shell (#1188; 2026-11-28)
 
 - **A shell of the operator's own beside every agent** (the server's

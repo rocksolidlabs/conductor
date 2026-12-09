@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
-import { atRest, dayPage, expect, test } from './fixtures'
+import { atRest, dayPage, expect, pressChord, test } from './fixtures'
 
 // Every list of the pages, as drawn (the UX review's P12: ten destinations became seven): the sidebar's tiles and their More, the
 // rail, the palette's Go to rows, the phone's bar and its More. Each is compared with a literal list written here, so a change to the
@@ -40,6 +40,13 @@ test('every list of the pages, as drawn', async ({ browser, state }) => {
   await drawn(go, ['Needs you', 'Yard', 'Roundhouse', 'Crews', 'Dispatch', 'Agents', 'Agents · Reporting', 'History', 'History · Live', 'Hosts', 'Paste invite', 'Settings'])
   await page.keyboard.press('Escape')
   await expect(palette).toBeHidden()
+
+  // G S opens Settings in a browser too (#1277), and the page holds Chat width there.
+  await pressChord(page, 'g', 's')
+  await expect(page).toHaveURL(/\/settings$/)
+  await expect(page.locator('[data-settings-section="app"]')).toContainText('Chat width', { timeout: 30_000 })
+  await page.goBack()
+  await expect(sidebar).toBeVisible()
 
   // The rail, the sidebar folded by its key: every page as an icon, named by its label. Needs you's row shows by its rule (PR-5:
   // it leaves when nothing waits and nothing was decided that day, which this shared server's earlier specs decide), first when it
