@@ -676,8 +676,8 @@ test("a crew that inherits its yolo setting is drawn with the server's default o
   // The read that carries the server's default held at this test's route from the Enter on, then answered with the default on.
   let release!: () => void
   const held = new Promise<void>((r) => (release = r))
-  await paletteLaunch(page, crew, () =>
-    page.route(
+  await paletteLaunch(page, crew, async () => {
+    await page.route(
       (u) => u.pathname === '/api/catalog',
       async (route) => {
         if (route.request().method() !== 'GET') return route.fallback()
@@ -685,8 +685,8 @@ test("a crew that inherits its yolo setting is drawn with the server's default o
         const res = await route.fetch()
         await route.fulfill({ response: res, json: { ...((await res.json()) as object), yoloDefault: true } })
       },
-    ),
-  )
+    )
+  })
   await expect(page).toHaveURL(new RegExp(`/crews/${crew.id}$`), { timeout: 15_000 })
   const confirm = page.locator('[data-crew-launch-confirm]')
   await expect(page.locator('[data-crew-launch-reading]')).toBeVisible({ timeout: 15_000 })

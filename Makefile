@@ -73,7 +73,7 @@ preflight: ## every check CI runs, here, from the committed head, with a receipt
 
 test-web: web-typecheck ## frontend checks
 
-test-e2e: web-build build-go ## Playwright suite (web/e2e): the built server with stub agents, in Chromium 1117
+test-e2e: web-build build-go ## Playwright suite (web/e2e): the built server with stub agents, in Chromium 1255
 	cd web && npm run typecheck:e2e && npm run test:e2e
 
 test-live: build-go ## the live tier: the real Claude Code and Codex (CONDUCTOR_E2E_LIVE_REPO names a repository they trust; keys in ANTHROPIC_API_KEY / OPENAI_API_KEY or their logins)

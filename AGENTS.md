@@ -393,7 +393,13 @@ add its rule here.
   broken. A goroutine that has signalled its end (closed its done
   channel) has not yet returned, so a count of goroutines read once after
   a stop counts it: poll the count
-  (`TestTheFixtureEndsWhatItsServersStarted`).
+  (`TestTheFixtureEndsWhatItsServersStarted`). What a page draws from
+  part of what it reads is passed through too: a run's page drew a
+  member's tile from its session alone and ticked the member's chip,
+  then unticked it when the run's record said the member was still
+  starting, and an Enter sent on the tick met a row that was off
+  (`palette-rows.spec.ts`, CI, #1268). Wait for the record to hold what
+  the step needs (the member running) before the page loads.
 - A starting value is not a result. A threshold the starting state
   already meets (cols above 60 on a session born 80 x 24) passes before
   anything happened, and a settle that compares a read with one made a
@@ -746,7 +752,12 @@ add its rule here.
   request matches (`standingRoute` in `web/e2e/fixtures.ts`): it keeps
   interception on all the same, and a route that takes every request
   to let it through hands each one to the test and back, which sends a
-  file the page uploads without its bytes (`dispatch.spec.ts`).
+  file the page uploads without its bytes (`dispatch.spec.ts`). From
+  Playwright 1.65 the removal of a page's last route also lets go every
+  request that page's routes hold, and the test's own continue of one
+  is then refused ("Route is already handled!", `trial-form.spec.ts`,
+  #1268): a spec that holds a request in a page route and lets it go
+  after removing the route keeps a standing route on the page too.
 - A measure a few pixels from its threshold is a coin another change
   tosses. A session's longest name was 17 px wider than its room in the
   header at 1440: "cut with an ellipsis" passed on one branch and failed

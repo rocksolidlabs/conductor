@@ -284,11 +284,12 @@ test("an older server's refusal of the about filter draws nothing of Brakeman on
   const refused = new Promise<void>((done) => (refuse = done))
   const page = await opened(browser, `/runs/${encodeURIComponent(runId)}?view=tasks&task=build`, {
     // Set before the page loads: the list answers a filter as a server before the filters did.
-    before: (ctx) =>
-      ctx.route(/\/api\/brakeman\/requests\?.*about=/, async (route) => {
+    before: async (ctx) => {
+      await ctx.route(/\/api\/brakeman\/requests\?.*about=/, async (route) => {
         await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { code: 'invalid_request', message: 'this route takes no parameter "about"' } }) })
         refuse()
-      }),
+      })
+    },
   })
   await expect(page.locator('[data-task-row="build"]')).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('[data-task-detail-id="build"]')).toBeVisible()
