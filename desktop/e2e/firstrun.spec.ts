@@ -46,9 +46,10 @@ test('a fresh install is told once that its sessions are published, and how to t
     const first = await open(env)
     const userData = await first.app.evaluate(({ app }) => app.getPath('userData'))
     expect(userData.startsWith(root), userData).toBe(true)
-    const toast = first.page.locator('li').filter({ hasText: words }).last()
-    await expect(toast).toBeVisible({ timeout: 30_000 })
-    await expect(toast).toContainText('Settings → Switchyard')
+    // Said on the line at the foot of the page (#1270).
+    const said = first.page.locator('[data-line="page"]')
+    await expect(said).toContainText(words, { timeout: 30_000 })
+    await expect(said).toContainText('Settings → Switchyard')
     // Marked as soon as it is owed, so a second start never says it again.
     const saved = JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8')) as { noticed?: string[]; switchyardEnabled?: boolean }
     expect(saved.noticed).toEqual(['publishing'])

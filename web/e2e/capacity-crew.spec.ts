@@ -900,7 +900,9 @@ test("Save and launch opens the sheet only under the token it saved under, a she
   const saved1 = page.waitForResponse((r) => r.request().method() === 'PUT' && aCrew(new URL(r.url())))
   save1.release()
   expect((await saved1).ok(), 'the save went through under the token it was sent with').toBe(true)
-  await expect(page.getByText('its launch sheet was not opened').first()).toBeVisible({ timeout: 15_000 })
+  // Said on the line. The window holds another token now, so the page to connect covers the app and the line with it: the word
+  // is there, not in view (#1270).
+  await expect(page.locator('[data-line="page"] [data-line-word]')).toContainText('its launch sheet was not opened', { timeout: 15_000 })
   await save1.off()
   await expect(confirm).toHaveCount(0)
   expect(launches, 'no launch under another token').toEqual([])
