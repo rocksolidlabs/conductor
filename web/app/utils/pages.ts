@@ -153,8 +153,9 @@ export const PAGES: readonly PageEntry[] = [
     to: '/settings',
     icon: 'i-lucide-settings',
     chord: ['G', 'S'],
-    about: 'How the desktop app runs its server and shares.',
-    when: 'desktop',
+    // Offered in a browser too (#1277): the page shows each window the sections that are its own, and Chat width is one of them.
+    about: 'How Conductor looks in this window, and what its server keeps.',
+    when: 'always',
     place: { nav: 9, more: 6, palette: 12 },
   },
 ]
@@ -181,7 +182,7 @@ export function pageById(id: PageId): PageEntry {
   return PAGES.find((p) => p.id === id)!
 }
 
-/** The rail: Needs you while its row shows, the Yard, Crews, Dispatch, Brakeman while the server has it, Agents, History, Hosts, Settings in the desktop app. */
+/** The rail: Needs you while its row shows, the Yard, Crews, Dispatch, Brakeman while the server has it, Agents, History, Hosts, Settings. */
 export function navPages(s: PageScope = {}): PageEntry[] {
   return placed('nav', s).filter((p) => p.id !== 'decisions' || s.needs !== false)
 }
@@ -219,7 +220,7 @@ export function navTiles(s: TileScope = {}): { tiles: NavTile[]; more: PageEntry
   return { tiles, more: placed('nav', s).filter((p) => p.place.tile === undefined) }
 }
 
-/** The pages under the phone's More, in order: Dispatch, Brakeman while the server has it, Agents, History, Hosts, Settings in the desktop app. */
+/** The pages under the phone's More, in order: Dispatch, Brakeman while the server has it, Agents, History, Hosts, Settings. */
 export function phoneMore(s: Pick<PageScope, 'desktop' | 'brakeman'> = {}): PageEntry[] {
   return placed('more', s)
 }

@@ -1379,9 +1379,9 @@ test('the pages as six tiles', async ({ day, browser }) => {
     }
     // More, by a click: Agents, History and Hosts, each opening its page; the menu is gone after each pick.
     const menu = page.getByRole('menu')
-    for (const [name, path] of [['Agents', '/agents'], ['Hosts', '/hosts'], ['History', '/history']] as const) {
+    for (const [name, path] of [['Agents', '/agents'], ['Hosts', '/hosts'], ['History', '/history'], ['Settings', '/settings']] as const) {
       await tile('more').click()
-      await expect(menu.getByRole('menuitem')).toHaveText([/^Agents/, /^History/, /^Hosts/])
+      await expect(menu.getByRole('menuitem')).toHaveText([/^Agents/, /^History/, /^Hosts/, /^Settings/])
       await menu.getByRole('menuitem', { name: new RegExp(`^${name}`) }).click()
       await expect(menu).toHaveCount(0)
       await expect(page).toHaveURL(new RegExp(`${path}$`))
@@ -1392,7 +1392,7 @@ test('the pages as six tiles', async ({ day, browser }) => {
     // More by Enter after Tab from Dispatch; Escape closes it.
     await tabTo(page, tile('more'), 2, tile('dispatch'))
     await page.keyboard.press('Enter')
-    await expect(menu.getByRole('menuitem')).toHaveText([/^Agents/, /^History/, /^Hosts/])
+    await expect(menu.getByRole('menuitem')).toHaveText([/^Agents/, /^History/, /^Hosts/, /^Settings/])
     await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
     // A tile's tooltip shows on keyboard focus: its page's sentence and key.

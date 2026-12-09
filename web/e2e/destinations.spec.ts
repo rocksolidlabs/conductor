@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
-import { atRest, dayPage, expect, test } from './fixtures'
+import { atRest, dayPage, expect, pressChord, test } from './fixtures'
 
 // Every list of the pages, as drawn (the UX review's P12: ten destinations became seven): the sidebar's tiles and their More, the
 // rail, the palette's Go to rows, the phone's bar and its More. Each is compared with a literal list written here, so a change to the
@@ -27,7 +27,7 @@ test('every list of the pages, as drawn', async ({ browser, state }) => {
   await drawn(tiles.locator('[data-sidebar-tile] [data-nav-label]'), ['Needs you', 'Yard', 'Crews', 'Dispatch', 'Brakeman', 'More'])
   await tiles.locator('[data-sidebar-tile="more"]').click()
   const menu = page.getByRole('menu')
-  await drawn(menu.getByRole('menuitem').locator('[data-slot="itemLabel"]'), ['Agents', 'History', 'Hosts'])
+  await drawn(menu.getByRole('menuitem').locator('[data-slot="itemLabel"]'), ['Agents', 'History', 'Hosts', 'Settings'])
   await page.keyboard.press('Escape')
   await expect(menu).toHaveCount(0)
 
@@ -37,9 +37,16 @@ test('every list of the pages, as drawn', async ({ browser, state }) => {
   const palette = page.locator('[data-palette]')
   await expect(palette).toBeVisible()
   const go = palette.locator('[data-palette-group="goto"] [data-palette-row] [data-palette-label]')
-  await drawn(go, ['Needs you', 'Yard', 'Roundhouse', 'Crews', 'Dispatch', 'Agents', 'Agents · Reporting', 'History', 'History · Live', 'Hosts', 'Paste invite'])
+  await drawn(go, ['Needs you', 'Yard', 'Roundhouse', 'Crews', 'Dispatch', 'Agents', 'Agents · Reporting', 'History', 'History · Live', 'Hosts', 'Paste invite', 'Settings'])
   await page.keyboard.press('Escape')
   await expect(palette).toBeHidden()
+
+  // G S opens Settings in a browser too (#1277), and the page holds Chat width there.
+  await pressChord(page, 'g', 's')
+  await expect(page).toHaveURL(/\/settings$/)
+  await expect(page.locator('[data-settings-section="app"]')).toContainText('Chat width', { timeout: 30_000 })
+  await page.goBack()
+  await expect(sidebar).toBeVisible()
 
   // The rail, the sidebar folded by its key: every page as an icon, named by its label. Needs you's row shows by its rule (PR-5:
   // it leaves when nothing waits and nothing was decided that day, which this shared server's earlier specs decide), first when it
@@ -50,7 +57,7 @@ test('every list of the pages, as drawn', async ({ browser, state }) => {
   const rail = sidebar.getByRole('navigation').last().getByRole('link')
   const railNames = await rail.evaluateAll((els) => els.map((el) => (el.getAttribute('aria-label') ?? '').replace(/,.*$/, '')))
   const rest = railNames[0] === 'Needs you' ? railNames.slice(1) : railNames
-  expect(rest).toEqual(['Yard', 'Crews', 'Dispatch', 'Brakeman', 'Agents', 'History', 'Hosts'])
+  expect(rest).toEqual(['Yard', 'Crews', 'Dispatch', 'Brakeman', 'Agents', 'History', 'Hosts', 'Settings'])
   await page.keyboard.press('Alt+b')
   await expect(sidebar.locator('[data-rail]')).toHaveCount(0)
 
@@ -62,7 +69,7 @@ test('every list of the pages, as drawn', async ({ browser, state }) => {
   await phone.locator('[data-bottom-tab="more"]').tap()
   const more = phone.locator('[data-bottom-more]')
   await expect(more.getByRole('link', { name: 'Brakeman' })).toBeVisible()
-  await drawn(more.getByRole('link'), ['Dispatch', 'Brakeman', 'Agents', 'History', 'Hosts'])
+  await drawn(more.getByRole('link'), ['Dispatch', 'Brakeman', 'Agents', 'History', 'Hosts', 'Settings'])
 })
 
 test("a tile's tooltip never takes a press meant for the tile beside it: with Needs you's tooltip open over the Yard, a press there opens the Yard", async ({ browser, state }) => {
