@@ -83,7 +83,7 @@ describe('what was said to one person is never shown to the next', () => {
     line.add({ title: 'opened a link', description: 'https://example.com', actions: [{ label: 'Open', onClick: () => {} }] })
     line.add({ title: 'Copied', color: 'success' })
     row.open.value = 'page'
-    changes.value++
+    holds('token-b')
     expect(row.store.left).toBeUndefined()
     expect(row.store.failures).toEqual([])
     expect(row.store.word).toBeNull()
@@ -113,18 +113,25 @@ describe('what was said to one person is never shown to the next', () => {
     useLine().add({ title: 'Not sent', description: 'why', color: 'warning' })
     expect(row.store.earlier.map((e) => e.title)).toEqual(['Not sent'])
   })
-  it('a first token over none is no handoff, and forgetting the token is one', () => {
+  it("the first token a window ever holds, over none, is no handoff and empties nothing: what was said before it is the window's own", () => {
     token.value = ''
     const line = useLine()
     const row = useLineRow()
+    // The desktop app's notice of its first run, up before the app hands the page its token.
+    line.add({ title: 'Sessions are published to a switchyard', description: 'Settings names it.', color: 'info' })
     holds('token-a')
+    expect(row.store.earlier.map((e) => e.title)).toEqual(['Sessions are published to a switchyard'])
     line.add({ title: 'Kept', description: 'x', color: 'warning' })
-    expect(row.store.earlier.map((e) => e.title)).toEqual(['Kept'])
+    expect(row.store.earlier.map((e) => e.title)).toEqual(['Sessions are published to a switchyard', 'Kept'])
+    // Forgetting the token is a handoff, and the token set after it empties the line again: someone held the window.
     holds('')
     expect(row.store.earlier).toEqual([])
     line.add({ title: 'Late', description: 'y', color: 'warning' })
     expect(row.store.left?.title).toBe('Late')
     expect(row.store.earlier).toEqual([])
+    holds('token-b')
+    expect(row.store.left).toBeUndefined()
+    expect(row.store.entries).toEqual([])
   })
   it("a share link's page is a holder of its own: entering it, changing it or leaving it empties the line and is a handoff", () => {
     const line = useLine()

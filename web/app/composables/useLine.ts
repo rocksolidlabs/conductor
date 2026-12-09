@@ -67,15 +67,20 @@ function lineShared(): LineShared {
         open.value = null
         settle()
       }
-      // The window's credentials changed (the workbench token set, changed or forgotten): another person may hold the window now,
-      // and what was said to the one before (its words, addresses and buttons) is not kept for the next. Emptied at once.
+      // The window's credentials changed (the workbench token changed, forgotten, or set again after one was held): another person
+      // may hold the window now, and what was said to the one before (its words, addresses and buttons) is not kept for the next.
+      // Emptied at once. A handoff is from one holder's token to another's or to none. The first token this window ever holds,
+      // over none, is neither: nobody held the window, and what was said before it is the window's own (the desktop app hands its
+      // page the token after the first paint, and a notice of its first run may be up by then).
       const admin = useWorkbenchToken()
-      watch(() => admin.changes.value, emptied, { flush: 'sync' })
-      // A handoff: from one holder's token to another's or to none. A first token over none is not one: nobody held the window.
+      let held = !!admin.token.value
       watch(
         () => admin.token.value,
         (now, before) => {
+          const first = !held && !before && !!now
+          if (now) held = true
           if (before && now !== before) handoffs.value++
+          if (!first) emptied()
         },
         { flush: 'sync' },
       )

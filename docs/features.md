@@ -255,8 +255,9 @@ that order.
   terminal or a field), a sheet on a phone. While a dialog, a slideover or
   a sheet is open, what is said is drawn at its own foot as its last row.
   The line and Earlier are emptied when the window's credentials change
-  or the window enters, leaves or changes a share link's page (the link,
-  or the server it is joined on), and a reload empties them. What a part of the page made before such a change
+  (the first token a window ever holds aside: nobody held it before) or
+  the window enters, leaves or changes a share link's page (the link, or
+  the server it is joined on), and a reload empties them. What a part of the page made before such a change
   says after it (an answer that came late) is shown and never kept behind
   Earlier. With dialogs stacked, each open one has the row, so the one
   under a closing dialog shows what still stands. A screen reader hears a
