@@ -53,11 +53,11 @@ The conductor binary: Go modules
   github.com/skeema/knownhosts v1.3.1                      Apache-2.0; see its notice files, printed below
   github.com/wlynxg/anet v0.0.5                            BSD-3-Clause
   github.com/xanzy/ssh-agent v0.3.3                        Apache-2.0
-  golang.org/x/crypto v0.57.0                              BSD-3-Clause
-  golang.org/x/net v0.60.0                                 BSD-3-Clause
-  golang.org/x/sys v0.49.0                                 BSD-3-Clause
-  golang.org/x/term v0.46.0                                BSD-3-Clause
-  golang.org/x/text v0.42.0                                BSD-3-Clause
+  golang.org/x/crypto v0.60.0                              BSD-3-Clause
+  golang.org/x/net v0.64.0                                 BSD-3-Clause
+  golang.org/x/sys v0.50.0                                 BSD-3-Clause
+  golang.org/x/term v0.48.0                                BSD-3-Clause
+  golang.org/x/text v0.44.0                                BSD-3-Clause
   golang.org/x/time v0.16.0                                BSD-3-Clause
   gopkg.in/warnings.v0 v0.1.2                              BSD-2-Clause
   modernc.org/libc v1.79.0                                 BSD-3-Clause; see its notice files, printed below
@@ -4902,7 +4902,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-golang.org/x/crypto v0.57.0
+golang.org/x/crypto v0.60.0
 ==============================================================================
 
 --- LICENSE
@@ -4910,7 +4910,7 @@ golang.org/x/crypto v0.57.0
 The same text as Go (the standard library and runtime) go1.26.11's above.
 
 ==============================================================================
-golang.org/x/net v0.60.0
+golang.org/x/net v0.64.0
 ==============================================================================
 
 --- LICENSE
@@ -4918,7 +4918,7 @@ golang.org/x/net v0.60.0
 The same text as Go (the standard library and runtime) go1.26.11's above.
 
 ==============================================================================
-golang.org/x/sys v0.49.0
+golang.org/x/sys v0.50.0
 ==============================================================================
 
 --- LICENSE
@@ -4926,7 +4926,7 @@ golang.org/x/sys v0.49.0
 The same text as Go (the standard library and runtime) go1.26.11's above.
 
 ==============================================================================
-golang.org/x/term v0.46.0
+golang.org/x/term v0.48.0
 ==============================================================================
 
 --- LICENSE
@@ -4934,7 +4934,7 @@ golang.org/x/term v0.46.0
 The same text as Go (the standard library and runtime) go1.26.11's above.
 
 ==============================================================================
-golang.org/x/text v0.42.0
+golang.org/x/text v0.44.0
 ==============================================================================
 
 --- LICENSE
