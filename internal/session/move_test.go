@@ -111,6 +111,7 @@ func wayMsg(t *testing.T, sink *chanSink, what string, ok func(proto.Way) bool) 
 		w.Moving, _ = m["moving"].(bool)
 		w.Opens, _ = m["opens"].(bool)
 		w.OpensShown, _ = m["opensShown"].(bool)
+		w.Fresh, _ = m["fresh"].(bool)
 		if ok(w) {
 			got = w
 			return true

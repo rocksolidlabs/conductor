@@ -45,7 +45,7 @@ func (s *Local) account(data []byte, o writeWait) {
 			}
 			return
 		}
-		s.written.Store(true)
+		s.markWritten()
 		if carry != nil {
 			s.reportCarry.Store(nil)
 			s.carryGen.Add(1)
@@ -63,7 +63,7 @@ func (s *Local) account(data []byte, o writeWait) {
 		auto, rest = automaticReports(carry, data)
 	}
 	if !auto {
-		s.written.Store(true)
+		s.markWritten()
 		rest = nil
 	}
 	switch {

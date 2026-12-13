@@ -22,8 +22,13 @@
  * from xterm's report and the program does not hear it (withholdsMove); xterm still sees it on its screen, where it finds the link
  * under the pointer. A click is the program's as ever and clears the selection (pressClearsSelection: in either encoding of the
  * reports, and on a read-only view such as a view link's, which sends none), and the moves after it are the program's again. A move
- * with a button held always reaches xterm: its selection follows the drag with it.
+ * with a button held always reaches xterm: its selection follows the drag with it. And while the server says the session can still take
+ * a fresh move to Chat (its welcome's and `way` messages' `fresh`, on a session in its terminal: nothing written to it yet and no turn
+ * begun), a move with no button held is not reported to the program either (movesKeptFresh): the server takes any report for something
+ * written, which would end that move.
  */
+import type { SessionWay } from './protocol'
+
 export interface ClipboardKeyEvent {
   type: string
   code: string
@@ -129,12 +134,22 @@ export function forcesSelection(e: { shiftKey: boolean; altKey: boolean }, mac: 
 export type MouseTracking = 'none' | 'x10' | 'vt200' | 'drag' | 'any'
 
 /**
- * Whether a mouse move is kept from xterm's report, so that the program running does not hear it and the selection stays: a move with no
- * button held, while the program asks for every move and the forcing key is held or a selection shows. A move with a button held is a
- * drag, and is never kept. Under any other tracking xterm reports no move without a button, so nothing is kept.
+ * Whether the connection keeps a pointer's moves with no button held from the program for the session's sake: while the server says the
+ * session can still take a fresh move to Chat (`fresh`: the welcome's, then each `way` message's) and it runs in its terminal. Nothing
+ * else decides it; an older server says no `fresh`, and nothing is kept.
  */
-export function withholdsMove(e: { buttons: number; shiftKey: boolean; altKey: boolean }, ctx: { tracking: MouseTracking; hasSelection: boolean; mac: boolean }): boolean {
-  return ctx.tracking === 'any' && e.buttons === 0 && (forcesSelection(e, ctx.mac) || ctx.hasSelection)
+export function movesKeptFresh(c: { way: SessionWay; fresh: boolean }): boolean {
+  return c.way === 'terminal' && c.fresh
+}
+
+/**
+ * Whether a mouse move is kept from xterm's report, so that the program running does not hear it: a move with no button held, while the
+ * program asks for every move and either the session can still take a fresh move to Chat (`fresh`, movesKeptFresh), or the forcing key
+ * is held or a selection shows (and the selection stays). A move with a button held is a drag, and is never kept. Under any other
+ * tracking xterm reports no move without a button, so nothing is kept.
+ */
+export function withholdsMove(e: { buttons: number; shiftKey: boolean; altKey: boolean }, ctx: { tracking: MouseTracking; hasSelection: boolean; mac: boolean; fresh: boolean }): boolean {
+  return ctx.tracking === 'any' && e.buttons === 0 && (ctx.fresh || forcesSelection(e, ctx.mac) || ctx.hasSelection)
 }
 
 /**

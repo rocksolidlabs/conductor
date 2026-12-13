@@ -1342,6 +1342,39 @@ terminal does not show the agent's prompt."; otherwise the move is
 noted, "Moves to Chat after the agent's first reply.", and made after
 it.
 
+Every mouse report a viewer sends is something written, a pointer's
+move among them: the server does not tell a move from other bytes.
+Claude Code asks for every move at its prompt (any-event tracking), so
+a pointer hovering over a fresh session's terminal would end its
+opening, and turn a press of Chat into a move noted until the first
+reply. The server says when that can happen (issue 1282): the session's
+fresh fact (`internal/session/fresh.go`), sent as `fresh` on the welcome
+and on every `way` message. It holds while the session runs on this
+server in its terminal, has not ended, is not moving, has no crew, its
+launch carried no first message and could ever start a fresh chat
+(`freshCapable` in `internal/api/move.go`: the agent opens in Chat and
+nothing of the launch refuses its chat for good, its fresh chat's own
+start is built from it, and its version can be known at all: its
+identity check on and its program not a relative path; a version not
+yet known or qualified does not count), nothing was written to its terminal, and no
+turn has begun in it. It reads no screen, prompt, question or
+attention; the admission of a fresh move is unchanged. A first write
+ends it and has every viewer told, off the writer's goroutine, by a
+`fresh` message that says the fact alone, so that nothing else a window
+shows (the way's line, a refusal) changes; a turn's beginning (latched
+for the terminal), a crew and the end are told the same way, and a
+move's commitment by the move's own way message; only a terminal
+started anew (a fresh move's way back) brings it back, said by that
+move's own way messages. While it holds, a page whose way is the
+terminal keeps a pointer's moves with no button held from the program
+(`withholdsMove`, `web/app/utils/terminalClipboard.ts`); presses,
+releases, the wheel, drags, keys and pastes are sent as ever, and
+xterm's own listeners still see the move (link hover). A Shell, an
+agent with no chat, a crew's member, a resumed conversation and a
+launch with an added folder or a first message are never fresh: hover
+is reported from the start. An older server sends no `fresh`, and a
+page then reports every move as before.
+
 **A launch as Chat opens in Chat** (the opening, issue 1252). A person's
 launch as Chat that carries no first message, of an agent whose catalog
 listing says `opensChat` (Claude Code), starts in its terminal and moves

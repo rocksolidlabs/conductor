@@ -4,7 +4,7 @@ import { liveAttention } from '~/utils/attention'
 import { holdsBreak, PASTE_BREAKS, PASTE_HELD, PASTE_MOVED, PASTE_OFFLINE, pasteHeld, pasteKeys, startupShown } from '~/utils/terminalPaste'
 import { FitAddon } from '@xterm/addon-fit'
 import { askOwedFit, scaleFontCap, scaleStep, showsScaled, sizedElsewhere, sizerChip as chipFor, sizesSession, type FontMeasures, type FontSearch, type SizerView } from '~/utils/terminalSizer'
-import { clipboardKey, forcesSelection, menuPress, pressClearsSelection, readRightClickPastes, rightClick, RightPress, withholdsMove, writeRightClickPastes } from '~/utils/terminalClipboard'
+import { clipboardKey, forcesSelection, menuPress, pressClearsSelection, readRightClickPastes, movesKeptFresh, rightClick, RightPress, withholdsMove, writeRightClickPastes } from '~/utils/terminalClipboard'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { findFileLocations } from '~/utils/links'
@@ -275,13 +275,20 @@ function onContextMenu(e: MouseEvent) {
 }
 /** xterm's screen, where its own listeners find the link under the pointer and set the cursor's style on a move. */
 let screenEl: HTMLElement | null = null
-/** Whether xterm's report of this move is kept from the program (withholdsMove). */
+/**
+ * Whether xterm's report of this move is kept from the program (withholdsMove): while the server says the session can still take a fresh
+ * move to Chat (the connection's `fresh`, movesKeptFresh), a pointer's move with no button held is not reported to the program, since the
+ * server takes any report for something written and the move would be refused.
+ */
 function withheld(e: MouseEvent): boolean {
-  return !!term && withholdsMove(e, { tracking: term.modes.mouseTrackingMode, hasSelection: term.hasSelection(), mac: isMac })
+  if (!term) return false
+  const fresh = movesKeptFresh({ way: conn.way.value, fresh: conn.fresh.value })
+  return withholdsMove(e, { tracking: term.modes.mouseTrackingMode, hasSelection: term.hasSelection(), mac: isMac, fresh })
 }
 /**
- * A move xterm would report to a program that asks for every move is kept from it while Shift is held or a selection shows: xterm takes
- * the report for typing and clears the selection. xterm reports a move from its element. Over the screen the move stops on its way up
+ * A move xterm would report to a program that asks for every move is kept from it while Shift is held or a selection shows (xterm takes
+ * the report for typing and clears the selection), and while the session can still take a fresh move to Chat (withheld). xterm reports a
+ * move from its element. Over the screen the move stops on its way up
  * there, after xterm's listeners on the screen have seen it (they were added first); elsewhere in the terminal (its padding) no listener
  * of xterm's needs it, and it stops on its way down, at the host. A drag (a button held) is never stopped: xterm's selection follows it
  * from the document.
@@ -1156,7 +1163,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="relative h-full w-full overflow-hidden" :class="compact ? '' : 'rounded-lg border border-default'" :data-session-way="conn.way.value" :data-way-noted="conn.noted.value || undefined" :data-opening="starting ? 'starting' : conn.opens.value && !ended ? 'shown' : undefined" :data-welcomed="welcomed || undefined" :data-transcript-frames="transcriptFrames">
+  <div class="relative h-full w-full overflow-hidden" :class="compact ? '' : 'rounded-lg border border-default'" :data-session-way="conn.way.value" :data-way-noted="conn.noted.value || undefined" :data-opening="starting ? 'starting' : conn.opens.value && !ended ? 'shown' : undefined" :data-welcomed="welcomed || undefined" :data-fresh="conn.fresh.value || undefined" :data-transcript-frames="transcriptFrames">
     <UContextMenu :items="terminalMenu" :disabled="compact">
       <div ref="host" class="terminal-host" :class="{ 'terminal-compact': compact, 'terminal-scale': scaledView, 'terminal-tile': props.fit === 'tile', invisible: chatShown }" :inert="chatShown || undefined" :data-ended="ended ? 'true' : undefined" :data-renderer="renderer" :data-cols="grid.cols || undefined" :data-rows="grid.rows || undefined" :data-scaled-font="scaledAt" :data-scale-changes="scaleChanges" :data-scale-tries="scaleTries" :data-fit-passes="fitPasses" :data-fit-resizes="fitResizes" :aria-label="readOnly ? 'terminal (read-only)' : 'terminal'" role="region" />
     </UContextMenu>

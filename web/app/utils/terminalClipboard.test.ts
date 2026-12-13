@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clipboardKey, forcesSelection, menuFromKeyboard, menuPress, pressClearsSelection, readRightClickPastes, rightClick, RightPress, RIGHT_CLICK_KEY, withholdsMove, writeRightClickPastes, type ClipboardKeyEvent, type MouseTracking } from './terminalClipboard'
+import { clipboardKey, forcesSelection, menuFromKeyboard, menuPress, movesKeptFresh, pressClearsSelection, readRightClickPastes, rightClick, RightPress, RIGHT_CLICK_KEY, withholdsMove, writeRightClickPastes, type ClipboardKeyEvent, type MouseTracking } from './terminalClipboard'
 
 const key = (code: string, mods: Partial<ClipboardKeyEvent> = {}): ClipboardKeyEvent => ({ type: 'keydown', code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...mods })
 const ctx = (o: Partial<{ hasSelection: boolean; canPaste: boolean; mac: boolean }> = {}) => ({ hasSelection: false, canPaste: true, mac: false, ...o })
@@ -121,7 +121,7 @@ describe('the terminal right-click', () => {
 
 describe('the terminal mouse moves', () => {
   const move = (o: Partial<{ buttons: number; shiftKey: boolean; altKey: boolean }> = {}) => ({ buttons: 0, shiftKey: false, altKey: false, ...o })
-  const at = (o: Partial<{ tracking: MouseTracking; hasSelection: boolean; mac: boolean }> = {}) => ({ tracking: 'any' as MouseTracking, hasSelection: false, mac: false, ...o })
+  const at = (o: Partial<{ tracking: MouseTracking; hasSelection: boolean; mac: boolean; fresh: boolean }> = {}) => ({ tracking: 'any' as MouseTracking, hasSelection: false, mac: false, fresh: false, ...o })
   it('keeps a move with no button from a program that asks for every move while Shift is held or a selection shows', () => {
     expect(withholdsMove(move({ shiftKey: true }), at())).toBe(true)
     expect(withholdsMove(move(), at({ hasSelection: true }))).toBe(true)
@@ -149,6 +149,19 @@ describe('the terminal mouse moves', () => {
     expect(withholdsMove(move({ altKey: true }), at({ mac: true }))).toBe(false)
     expect(withholdsMove(move(), at({ mac: true, hasSelection: true }))).toBe(true)
     expect(withholdsMove(move({ buttons: 1 }), at({ mac: true, hasSelection: true }))).toBe(false)
+  })
+  it('keeps every move with no button from a program that asks for every move while the server says the session is fresh', () => {
+    expect(withholdsMove(move(), at({ fresh: true }))).toBe(true)
+    expect(withholdsMove(move({ altKey: true }), at({ fresh: true, mac: true }))).toBe(true)
+    // Presses, drags and the wheel are other events: a move with a button held is a drag, never kept.
+    for (const buttons of [1, 2, 4, 3]) expect(withholdsMove(move({ buttons }), at({ fresh: true }))).toBe(false)
+    for (const tracking of ['none', 'x10', 'vt200', 'drag'] as MouseTracking[]) expect(withholdsMove(move(), at({ tracking, fresh: true }))).toBe(false)
+  })
+  it("keeps the moves for the session's sake while the server says it is fresh and it runs in its terminal, and for nothing else", () => {
+    expect(movesKeptFresh({ way: 'terminal', fresh: true })).toBe(true)
+    expect(movesKeptFresh({ way: 'terminal', fresh: false })).toBe(false)
+    expect(movesKeptFresh({ way: 'protocol', fresh: true })).toBe(false)
+    expect(movesKeptFresh({ way: 'protocol', fresh: false })).toBe(false)
   })
   const press = (o: Partial<{ button: number; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }> = {}) => ({ button: 0, ctrlKey: false, shiftKey: false, altKey: false, ...o })
   it("clears the selection with a press of the main button while the program holds the mouse, in every tracking", () => {

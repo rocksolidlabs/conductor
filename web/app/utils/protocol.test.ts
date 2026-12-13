@@ -712,6 +712,25 @@ describe("the operator's own typed line (I19, row 12)", () => {
     expect(chat.validWay({ t: 'way', way: 'terminal', opens: true, opensShown: 1 })).toBe(false)
   })
 
+  it('reads a fresh move still possible on the way message: a boolean, on a terminal way at rest alone', () => {
+    expect(chat.validWay({ t: 'way', way: 'terminal', fresh: true })).toBe(true)
+    expect(chat.validWay({ t: 'way', way: 'terminal', fresh: true, opens: true, opensShown: true })).toBe(true)
+    expect(chat.validWay({ t: 'way', way: 'terminal', fresh: false })).toBe(true)
+    expect(chat.validWay({ t: 'way', way: 'terminal' })).toBe(true)
+    expect(chat.validWay({ t: 'way', way: 'protocol', fresh: true })).toBe(false)
+    expect(chat.validWay({ t: 'way', way: 'terminal', fresh: true, moving: true })).toBe(false)
+    expect(chat.validWay({ t: 'way', way: 'terminal', fresh: 'true' })).toBe(false)
+    expect(chat.validWay({ t: 'way', way: 'terminal', fresh: 1 })).toBe(false)
+  })
+
+  it('reads the fresh message: its own type, its fact a boolean, either way', () => {
+    expect(chat.validFresh({ t: 'fresh', fresh: false })).toBe(true)
+    expect(chat.validFresh({ t: 'fresh', fresh: true })).toBe(true)
+    expect(chat.validFresh({ t: 'fresh' })).toBe(false)
+    expect(chat.validFresh({ t: 'fresh', fresh: 'false' })).toBe(false)
+    expect(chat.validFresh({ t: 'way', fresh: false })).toBe(false)
+  })
+
   it('reads a move under way on the way message, a boolean, never beside a noted move', () => {
     expect(chat.validWay({ t: 'way', way: 'terminal', moving: true })).toBe(true)
     expect(chat.validWay({ t: 'way', way: 'protocol', protocol: 'codex-app-server', moving: true })).toBe(true)

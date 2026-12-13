@@ -622,6 +622,11 @@ type Welcome struct {
 	// older owner, whose page shows the terminal.
 	Opens      bool `json:"opens,omitempty"`
 	OpensShown bool `json:"opensShown,omitempty"`
+	// Fresh is the way message's (way.go, Way.Fresh) as the connection is
+	// welcomed: the session can still take a fresh move to Chat. Only on a
+	// session in its terminal; absent otherwise, and from an older owner,
+	// whose page reports every move.
+	Fresh bool `json:"fresh,omitempty"`
 	// EscapeKey says the owner takes this connection's key (Key) naming a
 	// standalone Escape: on a session that opens in Chat alone, to a
 	// connection the owner reads it from (absent otherwise, and from an

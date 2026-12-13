@@ -9,6 +9,7 @@ import (
 
 	"github.com/rocksolidlabs/conductor/ext"
 	"github.com/rocksolidlabs/conductor/internal/agentproto"
+	"github.com/rocksolidlabs/conductor/internal/agents"
 	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/session"
@@ -196,6 +197,19 @@ func (s *Server) openStarts(ctx context.Context, local *session.Local) (session.
 // (moveStarts), and a launch as a chat its agent before anything starts
 // (launchWayRefusal).
 func (s *Server) chatRefusal(ctx context.Context, l *chatLaunch, toChat bool) string {
+	if words := s.lastingChatRefusal(l, toChat); words != "" || !toChat {
+		return words
+	}
+	if !agentproto.Qualified(l.agent.Protocol.Name, s.versionNow(ctx, l.agent)) {
+		return agentproto.StartWords(agentproto.NotQualifiedFor(l.agent.Protocol.Name))
+	}
+	return ""
+}
+
+// lastingChatRefusal is chatRefusal's sentence of what holds for the
+// session's life, of its launch alone: everything but the version, which a
+// probe may qualify later.
+func (s *Server) lastingChatRefusal(l *chatLaunch, toChat bool) string {
 	if l.where != ext.WhereNative || l.agent.Protocol.Off() || agentproto.Check(l.agent.Protocol) != nil || !s.moves(l.agent) || l.agent.Session.Empty() || len(l.agent.Session.ResumeArgs) == 0 {
 		return session.CannotMoveWords
 	}
@@ -212,10 +226,42 @@ func (s *Server) chatRefusal(ctx context.Context, l *chatLaunch, toChat bool) st
 	if err := s.chatArgsCheck(l); err != nil {
 		return chatArgsWords(err)
 	}
-	if !agentproto.Qualified(l.agent.Protocol.Name, s.versionNow(ctx, l.agent)) {
-		return agentproto.StartWords(agentproto.NotQualifiedFor(l.agent.Protocol.Name))
-	}
 	return ""
+}
+
+// freshCapable says whether the session launched as l could ever take a
+// fresh move to Chat (session.Options.FreshChat), judged once from the
+// launch's own copy of its agent before the session is published, running
+// nothing: its agent starts a fresh chat on a new conversation
+// (opensChat); nothing of the launch refuses its chat for good
+// (lastingChatRefusal: the agent's protocol and driver, its runtime, its
+// resume recipe, an added folder or a flag its chat sets itself); the
+// fresh chat's own start is built from it (personChatArgv, fresh: its
+// session recipe's start too); and its version can be known at all
+// (versionKnowable). A version not yet known or qualified is not part of
+// it: a probe may qualify it later, and the move judges it then.
+func (s *Server) freshCapable(l *chatLaunch) bool {
+	if !opensChat(l.agent) || !versionKnowable(l.agent) || s.lastingChatRefusal(l, true) != "" {
+		return false
+	}
+	// Built on two conversations of a new one's shape, so that a recipe
+	// that names one id of its own (not the new conversation's) is refused
+	// whatever id the check happens to pick, as a real start's new id is.
+	for _, conv := range []string{"00000000-0000-4000-8000-000000000000", "11111111-1111-4111-8111-111111111111"} {
+		if _, _, err := personChatArgv(true)(l, conv, agents.HooksDir(s.cfg.DataDir), s.cfg.MCP()); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// versionKnowable says whether a probe could ever tell agent a's version,
+// as versionNow asks it (cachedIdentity, identityNow), running nothing:
+// its identity check on, a program named and not a relative path, and a
+// probe for its adapter. Otherwise its version is never known, and no
+// move to its chat is ever taken.
+func versionKnowable(a catalog.Agent) bool {
+	return a.Probed() && len(a.Command) > 0 && !relativePath(a.Command[0]) && agents.ProbeFor(a.Adapter) != nil
 }
 
 // versionNow is the version of a's program as the server knows it now: its

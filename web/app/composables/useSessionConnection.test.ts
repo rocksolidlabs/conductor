@@ -370,3 +370,35 @@ describe('useSessionConnection, a session that opens in Chat', () => {
     expect(conn.opens.value).toBe(false)
   })
 })
+
+describe('useSessionConnection, the fresh fact', () => {
+  it('a fresh message changes fresh and nothing else the connection holds; one past its shape is not acted on', async () => {
+    const made: ReturnType<typeof fakeTransport>[] = []
+    const conn = useSessionConnection(() => {
+      const f = fakeTransport()
+      made.push(f)
+      return f.transport
+    })
+    await conn.connect({ cols: 80, rows: 24 })
+    const f = made[0]!
+    f.owner.control({ t: 'welcome', role: 'control', fileView: true, way: 'terminal', fresh: true } as unknown as Welcome)
+    // A failed move's end, with its sentence, a fresh terminal: the line every window shows.
+    f.owner.control({ t: 'way', way: 'terminal', why: 'Claude Code did not start a chat.', opens: true, opensShown: true, fresh: true } as unknown as ControlMessage)
+    expect(conn.fresh.value).toBe(true)
+    const held = () => ({ way: conn.way.value, noted: conn.noted.value, why: conn.why.value, moving: conn.moving.value, movingTo: conn.movingTo.value, opens: conn.opens.value, opensShown: conn.opensShown.value, expand: conn.expand.value, noMessage: conn.noMessage.value, commands: conn.commands.value, welcome: conn.welcome.value })
+    const before = held()
+    let heard = 0
+    conn.onControl((m) => void (m.t === 'fresh' && heard++))
+    f.owner.control({ t: 'fresh', fresh: false })
+    expect(conn.fresh.value).toBe(false)
+    expect(held()).toEqual(before)
+    expect(heard).toBe(1)
+    // Not its shape: its fact is not taken.
+    f.owner.control({ t: 'fresh', fresh: 'yes' } as unknown as ControlMessage)
+    f.owner.control({ t: 'fresh' } as unknown as ControlMessage)
+    expect(conn.fresh.value).toBe(false)
+    f.owner.control({ t: 'fresh', fresh: true })
+    expect(conn.fresh.value).toBe(true)
+    expect(held()).toEqual(before)
+  })
+})

@@ -165,7 +165,7 @@ func TestAWelcomeWithoutReplayIsTodays(t *testing.T) {
 func TestTheWidestWelcomeWithReplayFits(t *testing.T) {
 	id := strings.Repeat("v", 64)
 	cwd := "/" + strings.Repeat("a", MaxCwd-3) // two quotes: MaxCwd as encoded
-	w := Welcome{T: CtlWelcome, Proto: ProtoVersion, SessionID: id, Role: "control", SubscriberID: id, ViewerID: id, Cols: MaxTerminalDimension, Rows: MaxTerminalDimension, Sizer: true, SizedBy: id, Status: "needs_input", ScrollbackBytes: 1 << 30, Transport: TransportRelay, FileView: true, FileEdit: true, Nvim: true, NvimOwnerOnly: true, NvimSettled: true, Chat: true, RunChat: true, Answer: true, SubmitAck: true, Decisions: true, Cwd: cwd, RelayTimeoutMs: 1 << 30, RelayOnly: true, Noted: "protocol", Replay: ReplayState}
+	w := Welcome{T: CtlWelcome, Proto: ProtoVersion, SessionID: id, Role: "control", SubscriberID: id, ViewerID: id, Cols: MaxTerminalDimension, Rows: MaxTerminalDimension, Sizer: true, SizedBy: id, Status: "needs_input", ScrollbackBytes: 1 << 30, Transport: TransportRelay, FileView: true, FileEdit: true, Nvim: true, NvimOwnerOnly: true, NvimSettled: true, Chat: true, RunChat: true, Answer: true, SubmitAck: true, Decisions: true, Cwd: cwd, RelayTimeoutMs: 1 << 30, RelayOnly: true, Noted: "protocol", Opens: true, OpensShown: true, Fresh: true, Replay: ReplayState}
 	m := fitsControl(t, w)
 	if m["replay"] != ReplayState || m["cwd"] != cwd {
 		t.Fatalf("the widest welcome lost a field: replay %v", m["replay"])

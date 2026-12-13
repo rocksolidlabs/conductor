@@ -65,6 +65,8 @@ func (s *Local) SetCrew(ref CrewRef) bool {
 	})
 	r := ref
 	s.info.Crew = &r
+	// A crew's member takes no fresh move of a person's (fresh.go).
+	s.retellFreshLocked()
 	if p := s.way.Load(); p != nil {
 		// A chat whose standing changed: every connection is told whether
 		// its typed line may still go for the agent to expand (a crew
@@ -84,6 +86,7 @@ func (s *Local) SetCrew(ref CrewRef) bool {
 func (s *Local) SetAgentSession(as AgentSession) {
 	s.mu.Lock()
 	s.info.AgentSession = &as
+	s.noteTurnBegunLocked()
 	s.mu.Unlock()
 	s.notifyChange()
 }
@@ -98,6 +101,7 @@ func (s *Local) ReportAgentSession(id, policy string, turn bool) {
 	next, changed := NextAgentSession(prev, id, policy, turn)
 	if changed {
 		s.info.AgentSession = &next
+		s.noteTurnBegunLocked()
 	}
 	// A chat whose agent took up another conversation (its /clear: the
 	// agent's own hook or stream names a new id) says so in the transcript,

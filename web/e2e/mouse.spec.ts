@@ -229,16 +229,24 @@ async function pastesSeen(page: Page): Promise<() => Promise<number>> {
 /** What the line says of a link a plain click (or a Shift+click) opens: its address, and what to do with it. */
 const linkToast = (page: Page, url: string) => onLine(page, url)
 
-/** Starts the probe with args in a shell session, on the session's page, and waits until xterm has taken its request for the mouse. */
-async function probe(page: Page, api: Api, root: string, name: string, args: string) {
+/**
+ * Starts the probe with args in a shell session, on the session's page (or path), and waits until xterm has taken its request for the
+ * mouse; before typing it, the session is seen welcomed and not fresh.
+ */
+async function probe(page: Page, api: Api, root: string, name: string, args: string, path = (id: string) => `/sessions/${id}`) {
   const cwd = mkdtempSync(join(root, `${name}-`))
   writeFileSync(join(cwd, 'app.py'), APP)
   const got = () => (existsSync(join(cwd, 'got.txt')) ? readFileSync(join(cwd, 'got.txt'), 'latin1') : '')
   const s = await api.ok<Session>('POST', '/api/sessions', { agentId: 'shell', name, cwd })
-  await page.goto(`/sessions/${s.id}`)
+  await page.goto(path(s.id))
   const screen = page.locator('.terminal-host .xterm-screen').first()
   await expect(screen).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('[data-transport-state]').first()).toHaveAttribute('data-transport-state', 'open', { timeout: 30_000 })
+  // Before anything is typed: a Shell never takes a fresh move to Chat, so its welcome does not say `fresh` and its moves are the
+  // program's from the start (the first key would end a fact told wrongly, and hide it).
+  const view = page.locator('[data-session-way]').first()
+  await expect(view).toHaveAttribute('data-welcomed', 'true', { timeout: 30_000 })
+  await expect(view).not.toHaveAttribute('data-fresh', /./)
   await screen.click()
   await page.keyboard.type(`python3 app.py ${args}\n`)
   await expect.poll(() => existsSync(join(cwd, 'ready.txt')), { timeout: 15_000 }).toBe(true)
@@ -326,6 +334,19 @@ test('over a program that asks for every move, a Shift+drag selection stays unti
     const after = got().length
     await page.mouse.move(mid.x, mid.y, { steps: 4 })
     await expect.poll(() => got().slice(after)).toMatch(/\x1b\[<35;\d+;\d+M/)
+  } finally {
+    await api.stopSession(s.id)
+  }
+})
+
+// A Shell session never takes a fresh move to Chat (its welcome says no `fresh`, seen before anything is typed): in the Yard's focused
+// view, as on the session page, a move with no button held is the program's from the start.
+test("in the Yard's focused view, a Shell session's program hears a move with no button held", async ({ page, api, state }) => {
+  const { s, got } = await probe(page, api, state.root, 'mouse-yard', 'any', (id) => `/yard?focus=${id}`)
+  try {
+    const mid = await cell(page, 40, 10)
+    await page.mouse.move(mid.x, mid.y, { steps: 4 })
+    await expect.poll(() => got()).toMatch(/\x1b\[<35;41;11M$/)
   } finally {
     await api.stopSession(s.id)
   }

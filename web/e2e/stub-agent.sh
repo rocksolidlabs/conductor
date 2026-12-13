@@ -49,6 +49,12 @@
 #                   typed in its own row (a paste's markers not shown), as
 #                   Claude Code and Codex do: "stub tui on" from the first
 #                   prompt
+#   STUB_MOUSE_GATE=1  after its startup questions it turns any-event
+#                   mouse tracking on (SGR reports) and reads keys one by
+#                   one, as Claude Code does at its prompt, and holds its
+#                   prompt until $HOME/.stub-sessions/<id>.prompt exists (a
+#                   test's gate); the mouse reports read meanwhile are
+#                   counted in <id>.mouse
 #   STUB_DIALOG_WAIT  how long, in seconds, a dialog's read of a key waits
 #                   at a time before it looks for a resize (dialog_key):
 #                   0.2 unless set
@@ -2611,6 +2617,18 @@ if [[ ${STUB_TUI:-} == 1 ]]; then
 	tui=1
 	tui_save_mice
 	tui_save
+fi
+if [[ ${STUB_MOUSE_GATE:-} == 1 ]]; then
+	stty -icanon -echo min 1 time 0
+	tui=1
+	printf '\e[?1003h\e[?1006h'
+	tui_save_mice
+	tui_save
+	until [[ -e $transcripts/$id.prompt ]]; do
+		if tui_read 0.05; then
+			tui_key "$byte"
+		fi
+	done
 fi
 printf '\e[?2004h> '
 while :; do

@@ -105,6 +105,13 @@ func TestWrittenFactMatrix(t *testing.T) {
 		{name: "an SGR mouse click", steps: []step{{keys: "\x1b[<0;10;5M"}}, written: true},
 		{name: "a urxvt mouse click", steps: []step{{keys: "\x1b[32;10;5M"}}, written: true},
 		{name: "a legacy mouse click", steps: []step{{keys: "\x1b[M #%"}}, written: true},
+		// A pointer's move with no button held is a report like any other: the
+		// page keeps it from the program while the session may still open in
+		// Chat (withholdsMove), and the server does not guess it from bytes.
+		{name: "an SGR move with no button held", steps: []step{{keys: "\x1b[<35;10;5M"}}, written: true},
+		{name: "a legacy move with no button held", steps: []step{{keys: "\x1b[MC*%"}}, written: true},
+		{name: "an SGR move's text typed key by key after an Escape", steps: []step{{keys: "\x1b"}, {keys: "["}, {keys: "<"}, {keys: "3"}, {keys: "5"}, {keys: ";"}, {keys: "1"}, {keys: ";"}, {keys: "1"}, {keys: "M"}}, written: true},
+		{name: "a legacy move's text typed key by key after an Escape", steps: []step{{keys: "\x1b"}, {keys: "["}, {keys: "M"}, {keys: "C"}, {keys: "P"}, {keys: "]"}}, written: true},
 		{name: "a key", steps: []step{{keys: "x"}}, written: true},
 		{name: "a paste", steps: []step{{keys: "\x1b[200~fix it\x1b[201~"}}, written: true},
 		{name: "an Enter alone", steps: []step{{keys: "\r"}}, written: true},

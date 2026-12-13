@@ -522,6 +522,7 @@ func (s *Local) wayFrameLocked(why string, expands, noMessage bool) []byte {
 	noted, moving := s.moveStandingLocked()
 	m := proto.Way{Way: s.wayLocked(), Noted: noted, Expands: expands, NoMessage: noMessage, Moving: moving}
 	m.Opens, m.OpensShown = s.openingLocked()
+	m.Fresh = s.freshLocked()
 	if p := s.way.Load(); p != nil {
 		m.Protocol = p.name
 	}
@@ -558,6 +559,8 @@ func (s *Local) sendWayLocked(why string) {
 	// A way message replaces the line every window shows: the gate's words
 	// stand no longer, unless this one says them (finishMove).
 	s.gateNoted.Store(false)
+	// What every viewer now holds of the fresh fact (retellFreshLocked).
+	s.freshTold.Store(s.freshLocked())
 	plain := s.wayFrameLocked(why, false, false)
 	p := s.way.Load()
 	if p == nil {
@@ -800,6 +803,9 @@ func (s *Local) move(from, to string, m MoveStarts, cause string) {
 // message says it beside moving, and the move is tried again once it has
 // unwound, whatever the title said meanwhile.
 func (s *Local) finishMove(why, refused string) {
+	if seam := s.beforeMoveEnd.Load(); seam != nil {
+		(*seam)()
+	}
 	s.mu.Lock()
 	done := s.moveDone
 	retry := refused != "" && s.keepNoteLocked(refused)
@@ -1093,8 +1099,12 @@ func (s *Local) startWay(mctx context.Context, to string, m MoveStarts, fresh bo
 // terminal's pump has returned.
 func (s *Local) renewTerminalLocked() {
 	s.ring.Reset()
-	// Nothing has been written to the new terminal.
+	// Nothing has been written to the new terminal, and no turn has begun
+	// in it unless its conversation's had (fresh.go): a first write's
+	// telling made for the terminal before is dropped.
 	s.renewWritten()
+	s.turnLatched = s.turnBegunLocked()
+	s.freshGen.Add(1)
 	// The program's word back to rest was the old terminal's.
 	s.dropRestLocked()
 	cols, rows := int(s.info.Cols), int(s.info.Rows)

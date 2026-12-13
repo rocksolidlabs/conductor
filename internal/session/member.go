@@ -326,6 +326,7 @@ func (s *Local) conversation() *AgentSession {
 func (s *Local) setConversation(as *AgentSession) {
 	s.mu.Lock()
 	s.info.AgentSession = as
+	s.noteTurnBegunLocked()
 	s.mu.Unlock()
 }
 

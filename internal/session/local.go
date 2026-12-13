@@ -205,6 +205,13 @@ type Options struct {
 	// fixed before the session is published: its press of Chat before its
 	// first reply is never a fresh move.
 	LaunchMessage bool
+	// FreshChat says the session's launch could ever start a fresh chat:
+	// the launch's own copy of its agent starts one on a new conversation
+	// and nothing of the launch keeps it from Chat for good (judged once,
+	// before the session is published: api.Server.freshCapable). A version
+	// not yet qualified is not part of it: that is judged at the move. The
+	// fresh fact (fresh.go) reads it.
+	FreshChat bool
 	// Questions are the agent's other startup questions (the catalog's
 	// questions; round 13, G2c), held exactly as the trust question is:
 	// source "trust", their answers the choices, typed text refused while
@@ -608,6 +615,23 @@ type Local struct {
 	reportCarry atomic.Pointer[[]byte]
 	exempted    atomic.Uint64
 	carryGen    atomic.Uint64
+	// The fresh fact (fresh.go): turnLatched says a turn has begun in this
+	// terminal (turnBegunLocked was once true since it started; guarded by
+	// mu); freshTold is the fact as the viewers were last told it (the last
+	// way or fresh message's, the welcome's at the start), written under
+	// mu; freshGen moves as a terminal starts anew, so that a
+	// first write's telling made before it is dropped; beforeFreshTell, a
+	// tests' seam, runs as that telling begins, before the lock.
+	turnLatched     bool
+	freshTold       atomic.Bool
+	freshGen        atomic.Uint64
+	beforeFreshTell atomic.Pointer[func()]
+	// freshTells counts the first writes' tellings done (tellWritten), as
+	// its last act: what a test waits on.
+	freshTells atomic.Uint64
+	// beforeMoveEnd, a tests' seam, runs as a move's end begins
+	// (finishMove), before its lock: the way message that ends it waits.
+	beforeMoveEnd atomic.Pointer[func()]
 	// opens says the session opens in Chat (Options.Opens) and the opening
 	// lives; opensShown that its terminal is shown meanwhile, never cleared
 	// while it lives (opening.go). Guarded by mu.
@@ -1030,6 +1054,10 @@ func NewLocal(info Info, proc Process, opts Options) *Local {
 	if opts.WatchGit && info.Cwd != "" {
 		s.gitSeenStart()
 	}
+	// The fresh fact as the session starts (fresh.go): a resumed
+	// conversation's turn has begun already; the first welcome says it.
+	s.turnLatched = s.turnBegunLocked()
+	s.freshTold.Store(s.freshLocked())
 	s.term = &termProc{}
 	s.proc = s.term
 	s.startTerminal(proc)
@@ -1185,6 +1213,8 @@ func (s *Local) markEnded(status Status) {
 		return
 	}
 	s.info.Status = status
+	// An ended session takes no fresh move: its viewers are told (fresh.go).
+	s.retellFreshLocked()
 	s.dropRestLocked()
 	// A move noted goes with the session (move.go), and the conversation
 	// its terminal's title named with its process.
@@ -2931,6 +2961,7 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	// (OnChange) once the change is through.
 	if state == AttentionDone && ReportsTurn(state, source) && !s.info.FirstTurn {
 		s.info.FirstTurn = true
+		s.noteTurnBegunLocked()
 		defer s.notifyChange()
 	}
 	// The turn the report names (endedTurn), weighed before every path
@@ -3909,6 +3940,9 @@ func (s *Local) AttachWith(o AttachOptions, sink Sink) (*Subscription, error) {
 	// An opening in Chat (opening.go): another window or a reload shows
 	// what the window that launched it shows.
 	welcome.Opens, welcome.OpensShown = s.openingLocked()
+	// Whether it can still take a fresh move to Chat (fresh.go): its page
+	// keeps a pointer's moves from the program meanwhile.
+	welcome.Fresh = s.freshLocked()
 	// A standalone Escape the page names (proto.Key), only on a session
 	// that opens in Chat, to a client whose caller reads it.
 	welcome.EscapeKey = s.opts.Opens && o.NamedKeys && chat == nil

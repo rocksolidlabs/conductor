@@ -589,6 +589,15 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	} else {
 		repo.Close()
 	}
+	// What its chat's child would start from (kept below, once the session
+	// is listed), made now: whether the launch could ever take a fresh move
+	// to Chat is judged from it before the session is published.
+	cl := chatLaunch{
+		where: where, agent: agent.Copy(), yolo: applied, model: slices.Clone(modelArgs), args: slices.Clone(req.Args),
+		env: chatEnv(procEnv), folder: folder, ref: processRefOf(id, crewRef), mcp: slices.Clone(mcpArgs),
+		termTail: slices.Clone(argv[tailAt:]), termOwn: slices.Concat(extra, mcpArgs),
+		termEnv: slices.Clone(procEnv), cols: cols, rows: rows,
+	}
 	opts := session.Options{
 		ScrollbackBytes:     s.cfg.ScrollbackBytes,
 		MaxViewers:          s.cfg.MaxViewersPerSession,
@@ -619,6 +628,9 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		// A person's launch as Chat with no first message (launch_way.go).
 		Opens:         req.opens,
 		LaunchMessage: req.launchMessage,
+		// Whether it could ever take a fresh move to Chat (fresh.go): its
+		// page keeps a pointer's moves from the program while it can.
+		FreshChat: s.freshCapable(&cl),
 		// The Shell agent's session, whatever shell its entry starts, ends
 		// as a closed terminal ends: its shell is hung up first, so that
 		// its jobs end with it (session.Options.HangUpFirst). Decided by
@@ -658,12 +670,7 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	keepFolder = true
 	// What its chat's child starts from, for an agent that has one (the
 	// protocol way): in memory, while the session is listed.
-	s.keepChatLaunch(id, chatLaunch{
-		where: where, agent: agent.Copy(), yolo: applied, model: slices.Clone(modelArgs), args: slices.Clone(req.Args),
-		env: chatEnv(procEnv), folder: folder, ref: processRefOf(id, crewRef), mcp: slices.Clone(mcpArgs),
-		termTail: slices.Clone(argv[tailAt:]), termOwn: slices.Concat(extra, mcpArgs),
-		termEnv: slices.Clone(procEnv), cols: cols, rows: rows,
-	}, req.memberWay == crew.WayProtocol)
+	s.keepChatLaunch(id, cl, req.memberWay == crew.WayProtocol)
 	// Its registration complete, its record reconciled once: an exit
 	// before the registry held it is read now.
 	s.registered(rc)
