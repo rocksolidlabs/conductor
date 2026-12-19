@@ -135,6 +135,19 @@ export function openShell(state: TabsState): TabsState {
   return shownIfShell({ ...state, tabs, active: SHELL_TAB_ID, folded: false })
 }
 
+/** The Shell is what the editor shows: its tab in front, the editor not folded. */
+export function shellShows(state: TabsState): boolean {
+  return state.active === SHELL_TAB_ID && !state.folded
+}
+
+/**
+ * A press of the page's Shell button, or of Shell in the phone's More: a toggle (#1285). The Shell showing is hidden, the whole editor
+ * folded as "Terminal only" folds it, the shell running on; anything else shows it (openShell).
+ */
+export function pressShell(state: TabsState): TabsState {
+  return shellShows(state) ? toggleFold(state) : openShell(state)
+}
+
 /**
  * The Shell tab as the page offers it (#1188): first in a strip that holds anything while the page offers a shell, so that an editor
  * opened for a file has it too; gone, and an editor that held it alone gone with it, once the page offers none (the session ended).

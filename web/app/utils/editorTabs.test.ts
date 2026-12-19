@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activateTab, closeAllTabs, closeTab, closingSaveTarget, cycleTab, editorHeight, emptyTabs, fileTabs, openPreview, openShell, openTab, readSplit, SHELL_TAB_ID, SPLIT_DEFAULT, SPLIT_KEY, tabsToClose, tabTitle, takeFocus, takeLine, toggleCollapse, toggleFold, togglePreview, withShell, writeSplit } from './editorTabs'
+import { activateTab, closeAllTabs, closeTab, closingSaveTarget, cycleTab, editorHeight, emptyTabs, fileTabs, openPreview, openShell, openTab, pressShell, readSplit, SHELL_TAB_ID, shellShows, SPLIT_DEFAULT, SPLIT_KEY, tabsToClose, tabTitle, takeFocus, takeLine, toggleCollapse, toggleFold, togglePreview, withShell, writeSplit } from './editorTabs'
 
 describe('the editor tabs', () => {
   it('opens one tab per file, brings an open one to the front at the line asked for, and unfolds', () => {
@@ -299,6 +299,47 @@ describe('the Shell tab (#1188)', () => {
     expect(s.folded).toBe(true)
     s = activateTab(s, SHELL_TAB_ID)
     expect(s.folded).toBe(false)
+  })
+})
+
+describe('a press of Shell, a toggle (#1285)', () => {
+  const files = () => withShell(openTab(openTab(emptyTabs(), 'file', '/r/a.go'), 'file', '/r/b.go'), true)
+
+  it('opens the editor on the Shell when there is no Shell tab yet, beside files open too', () => {
+    expect(shellShows(emptyTabs())).toBe(false)
+    expect(pressShell(emptyTabs())).toEqual(openShell(emptyTabs()))
+    expect(shellShows(pressShell(emptyTabs()))).toBe(true)
+    const bare = openTab(emptyTabs(), 'file', '/r/a.go')
+    expect(pressShell(bare)).toEqual(openShell(bare))
+    expect(shellShows(pressShell(bare))).toBe(true)
+  })
+
+  it('brings the Shell tab to the front from behind a file', () => {
+    const s = files()
+    expect(s.active).toBe('file:/r/b.go')
+    expect(shellShows(s)).toBe(false)
+    expect(pressShell(s)).toMatchObject({ active: SHELL_TAB_ID, folded: false })
+    expect(shellShows(pressShell(s))).toBe(true)
+  })
+
+  it('shows the Shell when the editor is folded, whichever tab was in front', () => {
+    for (const s of [toggleFold(openShell(files())), toggleFold(files())]) {
+      expect(s.folded).toBe(true)
+      expect(shellShows(s)).toBe(false)
+      expect(pressShell(s)).toMatchObject({ active: SHELL_TAB_ID, folded: false })
+    }
+  })
+
+  it('folds the whole editor when the Shell is the tab showing, every tab kept, as "Terminal only" does', () => {
+    for (const s of [openShell(emptyTabs()), openShell(files()), toggleCollapse(openShell(files()))]) {
+      expect(shellShows(s)).toBe(true)
+      const hidden = pressShell(s)
+      expect(hidden).toEqual(toggleFold(s))
+      expect(hidden).toMatchObject({ active: SHELL_TAB_ID, folded: true, collapsed: false })
+      expect(hidden.tabs).toEqual(s.tabs)
+      // And the next press shows it again.
+      expect(shellShows(pressShell(hidden))).toBe(true)
+    }
   })
 })
 

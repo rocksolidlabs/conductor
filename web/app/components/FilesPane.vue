@@ -49,9 +49,10 @@ watch(
 const items = computed(() =>
   filesItems({
     changes: repo.changes.value.length,
+    changesCut: !!repo.status.value?.truncated,
     commits: repo.commits.value.length,
     subs: {
-      changes: repo.notRepo.value ? 'not a repository' : changesTitle(repo.changes.value.length),
+      changes: repo.notRepo.value ? 'not a repository' : changesTitle(repo.changes.value.length, !!repo.status.value?.truncated),
       commits: repo.logNotRepo.value ? 'not a repository' : commitsHead(repo.commits.value.length, repo.log.value, props.base),
     },
   }),

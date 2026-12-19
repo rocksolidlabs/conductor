@@ -1,7 +1,9 @@
 import { execSync } from 'node:child_process'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, showView, test, type Session } from './fixtures'
+import { firstDraw } from './decisions-helpers'
+import { inside, MEASURE_WAIT_MS, uncut } from './layout'
+import { budget, expect, showView, test, type Session } from './fixtures'
 
 // The Changes section (design 4d): git status of the working directory with
 // each file's lines, refreshed as the agent works; a change opens as a diff
@@ -13,7 +15,8 @@ function git(dir: string, args: string) {
 }
 
 test('Changes lists the status with lines, opens a diff, marks the Explorer; no repository says so', async ({ page, api, state }) => {
-  const cwd = join(state.root, 'files-changes')
+  // Folders of this start's own: a repeat meets no repository an earlier one committed.
+  const cwd = mkdtempSync(join(state.root, 'files-changes-'))
   mkdirSync(join(cwd, 'internal', 'api'), { recursive: true })
   writeFileSync(join(cwd, 'README.md'), '# changes\n\none\ntwo\n')
   writeFileSync(join(cwd, 'internal', 'api', 'users.go'), 'package api\n')
@@ -63,8 +66,7 @@ test('Changes lists the status with lines, opens a diff, marks the Explorer; no 
     await api.stopSession(s.id)
   }
   // No repository.
-  const plain = join(state.root, 'files-plain')
-  mkdirSync(plain, { recursive: true })
+  const plain = mkdtempSync(join(state.root, 'files-plain-'))
   writeFileSync(join(plain, 'notes.txt'), 'hi\n')
   const p = await api.ok<Session>('POST', '/api/sessions', { agentId: 'claude', name: 'plain', cwd: plain })
   try {
@@ -77,5 +79,52 @@ test('Changes lists the status with lines, opens a diff, marks the Explorer; no 
     await expect(pane.locator('[data-files-not-repo]')).toContainText('Not a git repository', { timeout: 15_000 })
   } finally {
     await api.stopSession(p.id)
+  }
+})
+
+// The rail's Changes count is the real number past 99 (#1297), and `500+`
+// where the server cut its list at 500; whole in view, over no other item.
+test('the Changes count says the number past 99, and 500+ for a cut list', async ({ page, api, state }) => {
+  const cwd = join(state.root, `files-count-${Date.now()}`)
+  mkdirSync(cwd, { recursive: true })
+  git(cwd, 'init -q')
+  const write = (from: number, to: number) => {
+    for (let i = from; i < to; i++) writeFileSync(join(cwd, `f${i}.txt`), 'x\n')
+  }
+  write(0, 250)
+  const s = await api.ok<Session>('POST', '/api/sessions', { agentId: 'claude', name: 'changes count', cwd })
+  try {
+    await page.goto(`/sessions/${s.id}`)
+    const inspector = page.locator('[data-inspector]')
+    const rail = inspector.locator('[data-inspector-rail]')
+    const count = rail.locator('[data-rail-count="changes"]')
+    // A status asked before the terminal's welcome is refused, and a closed panel asks again only 30 s later: wait for the welcome, then
+    // show Changes, which reads at once and every 5 s from then.
+    await firstDraw(page.locator('[data-welcomed]'))
+    // The four waits below: two counts at 30 s, the label and the heading at the config's 15 s.
+    budget(90_000)
+    await rail.locator('[data-rail-item="changes"]').click()
+    await expect(count).toHaveText('250', { timeout: 30_000 })
+    write(250, 501)
+    await expect(count).toHaveText('500+', { timeout: 30_000 })
+    await expect(rail.locator('[data-rail-item="changes"]')).toHaveAttribute('aria-label', 'Changes · 500+ files')
+    await expect(inspector.locator('[data-files-changes-head]')).toContainText('500+ files')
+    // uncut waits once, inside twice (the rail, then the pill).
+    budget(3 * MEASURE_WAIT_MS)
+    await uncut(count)
+    await inside(count, rail)
+    const covered = await count.evaluate((pill) => {
+      const box = pill.getBoundingClientRect()
+      const rail = pill.closest('[data-inspector-rail]')!
+      const own = pill.closest('[data-rail-item]')!
+      return Array.from(rail.querySelectorAll('[data-rail-item]')).filter((other) => {
+        const o = other.getBoundingClientRect()
+        return other !== own && box.left < o.right && box.right > o.left && box.top < o.bottom && box.bottom > o.top
+      }).length
+    })
+    expect(covered).toBe(0)
+    await page.screenshot({ path: test.info().outputPath('changes-count.png') })
+  } finally {
+    await api.stopSession(s.id)
   }
 })

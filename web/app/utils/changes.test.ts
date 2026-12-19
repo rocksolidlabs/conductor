@@ -32,6 +32,8 @@ describe('the Changes section', () => {
     expect(changesTitle(0)).toBe('no changes')
     expect(changesTitle(1)).toBe('1 file')
     expect(changesTitle(4)).toBe('4 files')
+    expect(changesTitle(500, true)).toBe('500+ files')
+    expect(changesTitle(0, true)).toBe('no changes')
     expect(agoWords(500)).toBe('just now')
     expect(agoWords(8000)).toBe('8s ago')
     expect(agoWords(130_000)).toBe('2m ago')

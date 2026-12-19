@@ -21,6 +21,8 @@ export interface InspectorItem {
   icon: string
   /** The count pill, neutral: viewers, changed files, commits, unread chat; none on Explorer and Activity. */
   count?: number
+  /** The pill says the count whole, not capped (the Changes count, #1297); `cut` where the server's list stopped short of it. */
+  whole?: { cut: boolean }
   /** The tooltip's second part: the view's own sub-line, as its head row shows it. */
   sub?: string
   /** People holds the people's chat (the owner takes chat). */
@@ -29,9 +31,10 @@ export interface InspectorItem {
   countOf?: 'chat'
 }
 
-/** A pill's text: nothing for none, `99+` past the cap. */
-export function pillText(n: number | undefined): string {
+/** A pill's text: nothing for none, `99+` past the cap; a `whole` count as it is, with a `+` where its list was cut. */
+export function pillText(n: number | undefined, whole?: { cut: boolean }): string {
   if (!n || n <= 0) return ''
+  if (whole) return whole.cut ? `${n}+` : String(n)
   return n > 99 ? '99+' : String(n)
 }
 
@@ -40,7 +43,7 @@ export function itemTooltip(it: InspectorItem): string {
   const unread = it.countOf === 'chat' && it.count ? `${it.count} unread` : ''
   if (it.sub) return `${it.label} · ${it.sub}${unread ? ` · ${unread}` : ''}`
   if (unread) return `${it.label} · ${unread}`
-  if (it.count) return `${it.label} · ${it.count}${it.id === 'people' ? ' here' : ''}`
+  if (it.count) return `${it.label} · ${it.count}${it.whole?.cut ? '+' : ''}${it.id === 'people' ? ' here' : ''}`
   return it.label
 }
 
@@ -52,6 +55,8 @@ export function railView(v: InspectorView): InspectorView {
 export interface InspectorCounts {
   viewers: number
   changes: number
+  /** The server cut its list of changes (`truncated`): there are more than `changes`. */
+  changesCut?: boolean
   commits: number
   unread: number
   /** The chat item shows once the owner said it takes chat. */
@@ -88,7 +93,7 @@ export function inspectorItems(c: InspectorCounts): InspectorItem[] {
     { id: 'session', label: 'Session', icon: 'i-lucide-info', sub: sub('session') },
     { id: 'people', label: 'People', icon: 'i-lucide-users', count: c.chat && c.unread > 0 ? c.unread : c.viewers, sub: sub('people'), ...(c.chat ? { chat: true } : {}), ...(c.chat && c.unread > 0 ? { countOf: 'chat' as const } : {}) },
     { id: 'explorer', label: 'Explorer', icon: 'i-lucide-folder', sub: sub('explorer') },
-    { id: 'changes', label: 'Changes', icon: 'i-lucide-file-diff', count: c.changes, sub: sub('changes') },
+    { id: 'changes', label: 'Changes', icon: 'i-lucide-file-diff', count: c.changes, whole: { cut: !!c.changesCut }, sub: sub('changes') },
     { id: 'commits', label: 'Commits', icon: 'i-lucide-git-commit-horizontal', count: c.commits, sub: sub('commits') },
     { id: 'activity', label: 'Activity', icon: 'i-lucide-activity', sub: sub('activity') },
   ]
@@ -96,7 +101,7 @@ export function inspectorItems(c: InspectorCounts): InspectorItem[] {
 }
 
 /** The Files pane's three items, for an aside without Session, People, Activity or Chat. */
-export function filesItems(c: Pick<InspectorCounts, 'changes' | 'commits' | 'subs'>): InspectorItem[] {
+export function filesItems(c: Pick<InspectorCounts, 'changes' | 'changesCut' | 'commits' | 'subs'>): InspectorItem[] {
   return inspectorItems({ ...c, viewers: 0, unread: 0, chat: false }).filter((it): it is InspectorItem & { id: FilesView } => it.id === 'explorer' || it.id === 'changes' || it.id === 'commits')
 }
 

@@ -12,6 +12,26 @@ describe('the inspector rail', () => {
     expect(filesItems({ changes: 1, commits: 0 }).map((i) => `${i.id}:${i.count}`)).toEqual(['explorer:undefined', 'changes:1', 'commits:0'])
   })
 
+  it('says the Changes count whole, with a + where the list was cut (#1297)', () => {
+    const pill = (changes: number, changesCut = false) => {
+      const it = inspectorItems({ viewers: 0, changes, changesCut, commits: 0, unread: 0, chat: false }).find((i) => i.id === 'changes')!
+      return pillText(it.count, it.whole)
+    }
+    expect([0, 99, 100, 250, 499, 500].map((n) => pill(n))).toEqual(['', '99', '100', '250', '499', '500'])
+    expect(pill(500, true)).toBe('500+')
+    // With no sub-line the tooltip says the count, and says it was cut.
+    expect(itemTooltip(inspectorItems({ viewers: 0, changes: 500, changesCut: true, commits: 0, unread: 0, chat: false }).find((i) => i.id === 'changes')!)).toBe('Changes · 500+')
+    // Long paths cut the list short of the server's 500 (the frame's bound): what is listed, and more.
+    expect(pill(312, true)).toBe('312+')
+    const [, changes] = filesItems({ changes: 500, changesCut: true, commits: 250 })
+    expect(pillText(changes!.count, changes!.whole)).toBe('500+')
+  })
+
+  it('keeps the cap on the Commits and People counts', () => {
+    const items = inspectorItems({ viewers: 120, changes: 3, commits: 200, unread: 0, chat: false })
+    expect(items.filter((i) => i.id === 'people' || i.id === 'commits').map((i) => pillText(i.count, i.whole))).toEqual(['99+', '99+'])
+  })
+
   it('caps a pill at 99+ and shows none for nothing', () => {
     expect(pillText(0)).toBe('')
     expect(pillText(undefined)).toBe('')

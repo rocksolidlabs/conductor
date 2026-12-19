@@ -13,7 +13,7 @@ import { firstMessageLine } from '~/utils/launch'
 import { agentName, gonePage, sessionGone, sessionHeadline, type GonePage } from '~/utils/sessions'
 import { sessionStatus, statusOfKey } from '~/utils/status'
 import { choiceReply, listedAttention, questionOf, repliedQuestions, ReplyError, replyFailure, type QuestionReply, type ReplyOutcome, type ReplyTaken, replyOutcomeOf } from '~/utils/reply'
-import { activateTab, isShellTab, openShell, SHELL_TAB_ID, toggleCollapse, toggleFold, withShell } from '~/utils/editorTabs'
+import { activateTab, isShellTab, openShell, pressShell, SHELL_TAB_ID, shellShows, toggleCollapse, toggleFold, withShell } from '~/utils/editorTabs'
 import { revokeQuestion, stopQuestion } from '~/utils/actions'
 import { resolveTyped } from '~/utils/fileTree'
 import { editorRows } from '~/utils/editorRows'
@@ -365,8 +365,9 @@ const menu = computed(() => [
     : [
         [
           { label: 'Files', icon: 'i-lucide-folder-open', onSelect: showFiles },
-          // The Shell (#1188) beside Files: on a phone the head's buttons fold into More first, so that the name keeps its room.
-          ...(shellOffered.value ? [{ label: 'Shell', icon: 'i-lucide-square-terminal', onSelect: shellFromMore }] : []),
+          // The Shell (#1188) beside Files: on a phone the head's buttons fold into More first, so that the name keeps its room. It says
+          // what a press does (#1285), as Fullscreen's item does.
+          ...(shellOffered.value ? [{ label: shellShown.value ? 'Hide shell' : 'Shell', icon: 'i-lucide-square-terminal', onSelect: shellFromMore }] : []),
           { label: 'Share', icon: 'i-lucide-share-2', onSelect: () => (share.value = true) },
           ...(canFullscreen ? [{ label: fullscreen.fullscreen.value ? 'Exit fullscreen' : 'Enter fullscreen', icon: fullscreen.fullscreen.value ? 'i-lucide-minimize' : 'i-lucide-maximize', onSelect: fullscreen.toggle }] : []),
         ],
@@ -910,14 +911,23 @@ function showShell() {
   tabs.value = openShell(tabs.value)
   void nextTick(() => shellPane.value?.focus())
 }
+/** The Shell shows: what the head's Shell button says as pressed. */
+const shellShown = computed(() => shellShows(tabs.value))
+/** The head's Shell button, a toggle (#1285): it hides the Shell that shows, the editor folded, and shows it otherwise. */
+function toggleShell() {
+  if (!shellOffered.value) return
+  tabs.value = pressShell(tabs.value)
+  if (shellShown.value) void nextTick(() => shellPane.value?.focus())
+}
 /**
- * More's Shell (a phone): the editor on the Shell tab, and the cursor in the shell once the menu has closed, which hands the focus back
- * to More's button as it goes (onMoreClosed).
+ * More's Shell (a phone), the same toggle: shown, the cursor goes in the shell once the menu has closed, which hands the focus back to
+ * More's button as it goes (onMoreClosed); hidden, More's button keeps it.
  */
 let shellAfterMenu = false
 function shellFromMore() {
-  shellAfterMenu = true
-  if (shellOffered.value) tabs.value = openShell(tabs.value)
+  if (!shellOffered.value) return
+  tabs.value = pressShell(tabs.value)
+  shellAfterMenu = shellShown.value
 }
 function onMoreClosed(e: Event) {
   if (!shellAfterMenu) return
@@ -1124,9 +1134,10 @@ palette.registerPage(() => {
             <!-- Files and Chat only below xl (#329): at xl the inspector rail has both, with the chat's count; here they said it twice. -->
             <UButton icon="i-lucide-folder-open" color="neutral" variant="outline" aria-label="Files" class="hidden sm:inline-flex xl:hidden" :class="(xl ? inspector && tab === 'explorer' : filesSheet) && 'ring-2 ring-primary/40'" @click="showFiles">Files</UButton>
             <!-- The Shell (#1188): beside Files, at every width from sm (it stays at xl, where Files moves to the rail); below sm it is
-                 More's, beside Files, as the name keeps its room. Ctrl+` does the same. -->
-            <UTooltip v-if="shellOffered" text="Open your shell here" :kbds="['ctrl', '`']">
-              <UButton icon="i-lucide-square-terminal" color="neutral" variant="outline" class="hidden sm:inline-flex" :class="tabs.active === SHELL_TAB_ID && !tabs.folded && 'ring-2 ring-primary/40'" data-shell-button @click="showShell">Shell</UButton>
+                 More's, beside Files, as the name keeps its room. A toggle (#1285), its tooltip saying what a press does. Ctrl+` opens it
+                 too, and from the shell goes back to the agent: the key is named only while the button opens. -->
+            <UTooltip v-if="shellOffered" :text="shellShown ? 'Hide your shell' : 'Open your shell here'" :kbds="shellShown ? undefined : ['ctrl', '`']">
+              <UButton icon="i-lucide-square-terminal" color="neutral" variant="outline" class="hidden sm:inline-flex" :class="shellShown && 'ring-2 ring-primary/40'" :aria-pressed="shellShown" data-shell-button @click="toggleShell">Shell</UButton>
             </UTooltip>
             <UButton icon="i-lucide-share-2" color="neutral" variant="outline" aria-label="Share" class="hidden sm:inline-flex" data-share-button @click="share = true">Share</UButton>
             <!-- The chat (design 2b, 2c): the count while the thread is closed; the inspector's tab at xl, a sheet below. -->

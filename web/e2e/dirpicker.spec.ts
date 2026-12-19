@@ -1,6 +1,10 @@
+import type { Route } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test } from './fixtures'
+import { firstDraw } from './decisions-helpers'
+import { atRest, budget, expect, standingRoute, test } from './fixtures'
+
+const STEP_MS = 15_000
 
 // A folder with more subfolders than a listing shows (50): the Launch
 // dialog's working directory field and its folder picker say how many were
@@ -92,4 +96,91 @@ test('a chosen folder leaves the working-directory field focused, its caret and 
   await picker.locator('[data-dir-picker-use]').click()
   await expect(picker).toHaveCount(0)
   await atEnd(join(long, 'alpha-service'))
+})
+
+// A trailing loading spinner replaces the chevron at the right end and never mounts a leading slot, so the typed text in the folder
+// field stays put before a listing, while one is held, and after it, and the field's left edge stays clickable (#1293).
+test('the folder field keeps the left edge of its text still before, during and after a listing', async ({ page, state }) => {
+  const folder = join(state.root, 'spinner-hold')
+  mkdirSync(join(folder, 'inside'), { recursive: true })
+  await standingRoute(page.context())
+  await standingRoute(page)
+  const isLast = (u: URL) => u.pathname === '/api/launch/last'
+  await page.route(isLast, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }))
+  await page.goto('/')
+  await firstDraw(page.locator('#dashboard-sidebar-main'))
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+
+  budget(8 * STEP_MS)
+  await page.getByRole('button', { name: 'Launch agent' }).first().click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('[data-launch-submit]')).toBeEnabled()
+  const wrap = dialog.locator('[data-dir-input]')
+  const field = wrap.locator('input[role="combobox"]')
+  const leading = wrap.locator('[data-slot="leading"]')
+  const trailing = wrap.locator('[data-slot="trailingIcon"]')
+  const measure = async () => {
+    await atRest(dialog)
+    return field.evaluate((el: HTMLInputElement) => {
+      const paddingLeft = Number.parseFloat(getComputedStyle(el).paddingLeft)
+      return { paddingLeft, left: el.getBoundingClientRect().left + paddingLeft }
+    })
+  }
+  await expect(leading).toHaveCount(0)
+  await expect(trailing).toBeVisible()
+  await expect(trailing).not.toHaveClass(/\banimate-spin\b/)
+  const atOpen = await measure()
+
+  // A click a few pixels inside the field's left edge hits the input itself, focusing it and opening its list.
+  await field.click({ position: { x: 10, y: 12 } })
+  await expect(field).toBeFocused()
+  await expect(field).toHaveAttribute('aria-expanded', 'true')
+
+  budget(5 * STEP_MS)
+  await field.fill(join(state.root, 'spinner-h'))
+  await expect(page.getByRole('option', { name: 'spinner-hold' })).toBeVisible({ timeout: STEP_MS })
+  await expect(wrap.locator('.animate-spin')).toHaveCount(0)
+  await expect(leading).toHaveCount(0)
+  await expect(trailing).not.toHaveClass(/\banimate-spin\b/)
+  const before = await measure()
+
+  const held: Route[] = []
+  const prefix = `${folder}/`
+  const match = (u: URL) => u.pathname === '/api/paths' && u.searchParams.get('prefix') === prefix
+  await page.route(match, (r) => void held.push(r))
+  budget(3 * STEP_MS)
+  await field.fill(prefix)
+  await expect.poll(() => held.length, { timeout: STEP_MS }).toBe(1)
+  await expect(wrap.locator('.animate-spin')).toBeVisible()
+  const duringLeading = await leading.count()
+  const duringTrailingSpin = await trailing.evaluate((el) => el.classList.contains('animate-spin'))
+  const during = await measure()
+
+  budget(9 * STEP_MS)
+  await page.unroute(match)
+  const req = held[0]!.request()
+  const done = page.waitForEvent('requestfinished', { predicate: (q) => q === req, timeout: STEP_MS })
+  for (const r of held.splice(0)) await r.continue()
+  await done
+  await expect(page.getByRole('option', { name: 'inside' })).toBeVisible({ timeout: STEP_MS })
+  await expect(wrap.locator('.animate-spin')).toHaveCount(0)
+  const after = await measure()
+  await page.unroute(isLast)
+
+  expect(before.paddingLeft, 'left padding before a listing').toBe(atOpen.paddingLeft)
+  expect(during.paddingLeft, 'left padding while a listing runs').toBe(before.paddingLeft)
+  expect(after.paddingLeft, 'left padding after a listing').toBe(before.paddingLeft)
+  expect(before.left, 'left edge of the text before a listing').toBeCloseTo(atOpen.left, 2)
+  expect(during.left, 'left edge of the text while a listing runs').toBeCloseTo(before.left, 2)
+  expect(after.left, 'left edge of the text after a listing').toBeCloseTo(before.left, 2)
+  expect(duringLeading, 'no leading slot while a listing runs').toBe(0)
+  expect(duringTrailingSpin, 'trailing icon spins while a listing runs').toBe(true)
+  await expect(leading).toHaveCount(0)
+  await expect(trailing).toBeVisible()
+  await expect(trailing).not.toHaveClass(/\banimate-spin\b/)
+
+  // With the list open, a click near the field's left edge keeps the cursor in the field and its list open.
+  await field.click({ position: { x: 10, y: 12 } })
+  await expect(field).toBeFocused()
+  await expect(field).toHaveAttribute('aria-expanded', 'true')
 })

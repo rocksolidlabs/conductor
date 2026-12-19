@@ -235,6 +235,7 @@ onBeforeUnmount(() => {
       label-key="name"
       ignore-filter
       open-on-focus
+      trailing
       :loading="loading"
       :placeholder="placeholder"
       :name="name"

@@ -178,12 +178,13 @@ const items = computed(() =>
   inspectorItems({
     viewers: here.value,
     changes: repo.changes.value.length,
+    changesCut: !!repo.status.value?.truncated,
     commits: repo.commits.value.length,
     unread: props.chatUnread ?? 0,
     chat: !!props.chat?.capable,
     subs: {
       people: peopleSub.value,
-      changes: repo.notRepo.value ? 'not a repository' : changesTitle(repo.changes.value.length),
+      changes: repo.notRepo.value ? 'not a repository' : changesTitle(repo.changes.value.length, !!repo.status.value?.truncated),
       commits: repo.logNotRepo.value ? 'not a repository' : commitsHead(repo.commits.value.length, repo.log.value),
       activity: activitySub.value,
     },

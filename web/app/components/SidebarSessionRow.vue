@@ -78,7 +78,11 @@ const menu = computed(() =>
     rename: () => renameModal.show(s.value),
     clone: () => cloneModal.show(s.value),
     cloneWithOptions: () => void cloneModal.withOptions(s.value),
-    stop: () => (confirming.value = true),
+    stop: () => {
+      // The question unmounts the dropdown before it can tell the list it closed.
+      menuOpen.value = false
+      confirming.value = true
+    },
   }),
 )
 

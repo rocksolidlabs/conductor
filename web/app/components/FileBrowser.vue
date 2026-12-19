@@ -521,7 +521,7 @@ const rawHref = computed(() => (header.value?.kind === 'file' && props.rawUrl ? 
       <UIcon name="i-lucide-git-branch" class="size-3.5 flex-none text-muted" />
       <div class="flex min-w-0 flex-1 flex-col">
         <span class="text-[13px] font-semibold text-highlighted">Changes</span>
-        <span class="truncate text-[11px] text-muted tabular-nums"><template v-if="notRepo">not a repository</template><template v-else><span class="font-mono" data-mono="commit">{{ status?.branch || '…' }}</span> · {{ base && base !== 'HEAD' ? `vs ${base}` : 'working directory' }} · {{ changesTitle(changes.length) }}</template></span>
+        <span class="truncate text-[11px] text-muted tabular-nums"><template v-if="notRepo">not a repository</template><template v-else><span class="font-mono" data-mono="commit">{{ status?.branch || '…' }}</span> · {{ base && base !== 'HEAD' ? `vs ${base}` : 'working directory' }} · {{ changesTitle(changes.length, !!status?.truncated) }}</template></span>
       </div>
       <IconButton icon="i-lucide-refresh-cw" size="xs" color="neutral" variant="ghost" label="Refresh" :loading="statusLoading" @click="loadStatus" />
     </div>
