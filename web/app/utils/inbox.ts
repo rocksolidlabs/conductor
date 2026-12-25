@@ -457,6 +457,19 @@ export function inboxKindWords(kind: string): string {
   return kind
 }
 
+/** The words that open a session where it runs: the chat for a chat, the terminal for a terminal or an unknown way. */
+export function openSessionWords(way: string | undefined): string {
+  return way === 'protocol' ? 'Open the chat' : 'Open the terminal'
+}
+
+/**
+ * The words of a list row's badge for an item with no action of its own. A question opens the session its ref names, so its badge
+ * says the chat or the terminal `wayOf` gives for that session; other kinds say the terminal.
+ */
+export function inboxOpenWords(item: Pick<InboxSummary, 'kind' | 'ref'>, wayOf?: (session: string) => string | undefined): string {
+  return openSessionWords(item.kind === 'question' ? wayOf?.(refParts(item.ref).a) : undefined)
+}
+
 /**
  * A row's second line (UX1 PR-21): the question when it says something the title does not, else the brief, so that a run's decision,
  * titled by its question, does not say it twice.

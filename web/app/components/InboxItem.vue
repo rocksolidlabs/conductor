@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { holdLine, type ReplyTaken } from '~/utils/reply'
-import { briefLine, inboxKindWords, itemTimeWords, ticketOf, type DeliveryStep, type InboxAction, type InboxItem } from '~/utils/inbox'
+import { briefLine, inboxKindWords, itemTimeWords, openSessionWords, ticketOf, type DeliveryStep, type InboxAction, type InboxItem } from '~/utils/inbox'
 import type { LaneEvidence } from '~/utils/transport/decide'
 
 /**
@@ -42,6 +42,8 @@ const props = defineProps<{
   readEvidence?: (evidence: string) => Promise<LaneEvidence>
   /** A decision link's page: a session's terminal, one tab away, in place of the workbench's route. */
   openTerminal?: (ref: string) => void
+  /** The way a session runs, where the page knows it without the workbench's live store (a decision link). */
+  wayOf?: (session: string) => string | undefined
   /** Comment on the ticket is not offered: a decision link has no comment operation (the workbench's page offers it). */
   noComments?: boolean
   /** A DR1 record's evidence refs its card draws (its request's): left out of the inbox's evidence, never drawn twice. */
@@ -81,15 +83,17 @@ const ticket = computed(() => (props.noComments ? '' : ticketOf(props.item)))
 const terminalTo = computed(() => (terminal.value && props.routeOf(terminal.value.ref)) || null)
 const terminalOpens = computed(() => !!terminal.value && (!!terminalTo.value || !!props.openTerminal))
 /**
- * The session the item is about runs as a chat (the listing this page holds says so): it has no terminal, and the button that opens
- * it says it opens the chat. Unknown here (a link's page holds no listing): the terminal's words, as before.
+ * The session the item is about runs as a chat (the listing this page holds, or the page's own `wayOf` for a decision link): it has
+ * no terminal, and the button that opens it says it opens the chat. Unknown here: the terminal's words, as before.
  */
 const attentionStore = useAttentionStore()
 const inChat = computed(() => {
   const id = terminal.value?.ref.slice('session:'.length)
-  return !!id && attentionStore.value.sessions.get(id)?.way === 'protocol'
+  if (!id) return false
+  const way = props.wayOf?.(id) ?? attentionStore.value.sessions.get(id)?.way
+  return way === 'protocol'
 })
-const openWords = computed(() => (inChat.value ? 'Open the chat' : 'Open the terminal'))
+const openWords = computed(() => openSessionWords(inChat.value ? 'protocol' : undefined))
 function openTheTerminal() {
   if (terminal.value && props.openTerminal) props.openTerminal(terminal.value.ref)
 }

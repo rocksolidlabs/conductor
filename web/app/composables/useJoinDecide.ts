@@ -405,6 +405,7 @@ export function useJoinDecide(lane: DecisionLane, seq: Ref<number>, wayOf?: (ses
     delivery,
     shownFeedback,
     shownNotice,
+    wayOf,
     relist,
     more,
     open,

@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { ReplyError } from './reply'
 import { CommandRefused } from './tasks'
 import {
   decisionLinkTargets,
+  inboxOpenWords,
+  openSessionWords,
   addRecent,
   answerFailure,
   receiptFailure,
@@ -553,5 +556,39 @@ describe('the list and the item in a person\'s words (UX1 PR-21)', () => {
     expect(rowLine({ title: 'Claude Code in api-fix asks', question: 'Which database?', brief: 'Claude Code in api-fix asks' })).toBe('Which database?')
     expect(rowLine({ title: 'Ship it?', question: 'Ship it?', brief: 'A decision for you, from the plan of DEC-1' })).toBe('A decision for you, from the plan of DEC-1')
     expect(rowLine({ title: 'build failed in run r', question: '', brief: 'Task build of run r is failed after 3 attempts' })).toBe('Task build of run r is failed after 3 attempts')
+  })
+})
+
+describe('the place an item opens', () => {
+  it('says the chat for a chat, the terminal for a terminal or an unknown way', () => {
+    expect(openSessionWords('protocol')).toBe('Open the chat')
+    expect(openSessionWords('terminal')).toBe('Open the terminal')
+    expect(openSessionWords(undefined)).toBe('Open the terminal')
+    expect(openSessionWords('hosted')).toBe('Open the terminal')
+  })
+
+  it("reads a question row's way from its session, and leaves other kinds at the terminal", () => {
+    const ways = new Map([['s1', 'protocol'], ['s2', 'terminal']])
+    const wayOf = (id: string) => ways.get(id)
+    expect(inboxOpenWords({ kind: 'question', ref: 'question:s1/q-1' }, wayOf)).toBe('Open the chat')
+    expect(inboxOpenWords({ kind: 'question', ref: 'question:s2/q-1' }, wayOf)).toBe('Open the terminal')
+    expect(inboxOpenWords({ kind: 'question', ref: 'question:s9/q-1' }, wayOf)).toBe('Open the terminal')
+    expect(inboxOpenWords({ kind: 'question', ref: 'question:s1/q-1' })).toBe('Open the terminal')
+    expect(inboxOpenWords({ kind: 'task', ref: 'task:r/t1' }, wayOf)).toBe('Open the terminal')
+    expect(inboxOpenWords({ kind: 'plan', ref: 'plan:DEC-1/1' }, wayOf)).toBe('Open the terminal')
+  })
+
+  it("both lists draw the badge through inboxOpenWords, and a link's item reads the link's way", () => {
+    const decisions = readFileSync(new URL('../pages/decisions.vue', import.meta.url), 'utf8')
+    const join = readFileSync(new URL('../components/JoinDecide.vue', import.meta.url), 'utf8')
+    const item = readFileSync(new URL('../components/InboxItem.vue', import.meta.url), 'utf8')
+    for (const src of [decisions, join]) {
+      expect(src).toContain(':label="rowOpenWords(s)"')
+      expect(src).not.toContain('label="Open the terminal"')
+    }
+    expect(decisions).toContain('inboxOpenWords(s, (id) => attention.value.sessions.get(id)?.way)')
+    expect(join).toContain('inboxOpenWords(s, wayOf)')
+    expect(join).toContain(':way-of="wayOf"')
+    expect(item).toContain('openSessionWords(inChat.value ? \'protocol\' : undefined)')
   })
 })

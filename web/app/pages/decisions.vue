@@ -11,6 +11,7 @@ import {
   decisionIdOf,
   firstToOpen,
   inboxEmpty,
+  inboxOpenWords,
   inboxSections,
   kindLook,
   lastClosedWords,
@@ -23,6 +24,7 @@ import {
   unknownWords,
   type InboxAction,
   type InboxItem,
+  type InboxSummary,
   type RecentEntry,
 } from '~/utils/inbox'
 
@@ -41,6 +43,7 @@ useHead({ title: 'Needs you' })
 
 const inbox = useInbox()
 const live = useAttention()
+const attention = useAttentionStore()
 const route = useRoute()
 const router = useRouter()
 const api = useSessions()
@@ -66,6 +69,8 @@ const state = computed(() => inbox.state.value)
 const showing = computed(() => showingWords(state.value.items.length, state.value.total))
 /** What needs a person now, and the DR1 records answered and not yet applied, each in the list's order. */
 const sections = computed(() => inboxSections(state.value.items))
+/** A row's badge: the chat or terminal its question's session runs as, from the live sessions. */
+const rowOpenWords = (s: Pick<InboxSummary, 'kind' | 'ref'>) => inboxOpenWords(s, (id) => attention.value.sessions.get(id)?.way)
 /** The open item: the query's. */
 const openRef = computed(() => (typeof route.query.item === 'string' ? route.query.item : ''))
 /** The action a Recent row opened, when one did: its receipt and its attempt. */
@@ -363,7 +368,7 @@ const lastClosed = computed(() => lastClosedWords(state.value.closed, recent.val
                   <UBadge :label="kindLook(s.kind).word" :icon="kindLook(s.kind).icon" color="neutral" variant="outline" size="sm" :data-inbox-row-kind="s.kind" />
                   <UBadge v-if="s.card" label="Brakeman's brief" color="primary" variant="subtle" size="sm" />
                   <UBadge v-if="s.blocks" :label="`${s.blocks} waiting on it`" color="neutral" variant="subtle" size="sm" />
-                  <UBadge v-if="!s.actions.length" label="Open the terminal" color="warning" variant="subtle" size="sm" />
+                  <UBadge v-if="!s.actions.length" :label="rowOpenWords(s)" color="warning" variant="subtle" size="sm" />
                   <UBadge v-else-if="choicesWords(s)" :label="choicesWords(s)" color="neutral" variant="outline" size="sm" data-inbox-row-choices />
                 </span>
               </button>
