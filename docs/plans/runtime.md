@@ -773,7 +773,7 @@ typecheck`, `npm --prefix web test` and `make test-e2e`. PR-2 and PR-3 run
 `make test-e2e` too, though they change no web file: every session and
 check of the e2e stub starts through the Runtime from then on, so the
 browser suite is evidence of no behaviour change. The Mac's row
-(`python3 scripts/preflight.py --machines mac --only go-test-race`, under
+(`python3 scripts/preflight.py --machines mac --only go-test`, under
 the preflight lock) runs on every PR, since Darwin's PTY start (by path)
 and exit watch (kqueue) are not Linux's and CI's race tests run on Linux
 alone. No Python script changes, so the scripts suite is not affected. A

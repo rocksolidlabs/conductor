@@ -18,7 +18,7 @@ Run the narrow tests while iterating, then the complete checks for every affecte
 ```bash
 git fetch origin && python3 scripts/dco_check.py --base origin/main --head HEAD  # every commit of the branch signed off by its author (CI's dco job); the fetch so that origin/main is GitHub's
 make lint                      # gofmt -l, go vet, the open-core rules (internal/opencore's TestModuleKeepsTheRules)
-go test -count=1 -timeout 90m ./...   # includes PTY, WebSocket and pion loopback tests; its bound is explained below. While iterating: the packages the change touches
+go test -count=1 -timeout 90m ./...   # includes PTY, WebSocket and pion loopback tests; its bound is explained below. Before a push the packages the change touches are enough: CI runs the whole module
 go test -race -count=1 -run 'TestThatCoversIt' ./internal/thepackage   # only when the change touches concurrent code: see The race tests
 npm --prefix web run typecheck
 npm --prefix web test          # vitest (link detection)
@@ -131,8 +131,10 @@ as before (none is run without `-bench`); the repository has no examples,
 and its fuzz targets (`internal/quoted`, `internal/session`) run their seed
 corpus in `rest`. To run one group here as CI does:
 `python3 scripts/go_test_groups.py run api-3` (`command api-3` prints the
-command, `groups` lists them). A developer's own command stays the whole
-module, `go test -count=1 -timeout 90m ./...` or `make test`.
+command, `groups` lists them). Before a push a developer runs the
+packages the change touches, `go test -count=1 ./internal/thepackage/...`;
+the whole module, `go test -count=1 -timeout 90m ./...` or `make test`, is
+there for whoever wants it, and CI runs it on the pull request.
 
 A file CI's jobs fetch from a release mirror is cached by its version (`actions/cache`) and its download retried for minutes: Neovim's tarball through `curl --retry-all-errors`, refetched when it is not a gzip, and Electron's binary through
 `desktop/scripts/install-electron.mjs` (the desktop tests' `pretest`, six tries of electron's own installer), so a mirror's bad half hour fails one try, not the run (#281). The `mobile-ios` job's Swift packages (the native runtime's package and its two binary frameworks, from GitHub) are cached on the manifest's hash and resolved in three tries a minute apart, each under five minutes (`make mobile-ios-resolve`, `scripts/ios_boot.py`), before the build. The `mobile-android` job's Gradle distribution and packages are cached by `gradle/actions/setup-gradle`, and its build and the emulator's system image are tried three times a minute apart when a try fails for a fetch (a download refused, cut or timed out, a name not resolved), each under its own bound, while a try that fails for its code fails at once (`scripts/android_boot.py`).
