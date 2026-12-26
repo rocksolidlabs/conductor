@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 the Conductor Authors and RockSolid Labs, Inc.
-"""The Go race tests in groups, one CI job each: what CI's `go-race` job runs.
+"""The Go tests in groups, one CI job each: what CI's `go-test` job runs.
 
     python3 scripts/go_test_groups.py groups            # the group names, as the job's matrix lists them
     python3 scripts/go_test_groups.py command <group>   # the go test command of one group
     python3 scripts/go_test_groups.py run <group>       # run it, as CI's job does
     python3 scripts/go_test_groups.py check [--workflow .github/workflows/ci.yml]
 
-`go test -race -count=1 -timeout 90m ./...` is one command for a developer
-(`make test`, docs/checks.md). On CI's four-core runner it took about 57
-minutes, `internal/api` alone some 52, so CI runs it as several jobs side by
-side, each with the same flags and bound:
+`go test -count=1 -timeout 90m ./...` is one command for a developer
+(`make test`, docs/checks.md). CI runs it as several jobs side by side, each
+with the same flags and bound, and without the race detector: the race tests
+are run by the person who changes concurrent code, on that code
+(docs/checks.md, #1359):
 
 - `api-1` to `api-5`: the tests of `internal/api`, dealt into five groups by
   name. A test's group is the SHA-256 of its name modulo five, so a test
@@ -44,11 +45,10 @@ import subprocess
 import sys
 
 # The flags of every group's run, the bound included: the same as the whole
-# module's command (preflight.py's GO_TEST_RACE, which preflight_test.py
-# holds this to). The listing builds with -race too, so that it lists what
-# the run builds and shares its compilation.
-RUN = ["go", "test", "-race", "-count=1", "-timeout", "90m"]
-LIST = ["go", "test", "-race", "-list"]
+# module's command (preflight.py's GO_TEST, which preflight_test.py
+# holds this to). No -race: docs/checks.md says who runs the race tests.
+RUN = ["go", "test", "-count=1", "-timeout", "90m"]
+LIST = ["go", "test", "-list"]
 
 # A package split by test, and into how many groups. internal/api's tests
 # ran 3,129 s in main's run of 2026-11-18 (3,100 to 3,400 in the runs
@@ -170,13 +170,13 @@ def command(group, go):
 
 
 def workflow_groups(text):
-    """The group names of ci.yml's go-race matrix, as written."""
-    job = re.search(r"^  go-race:\n(.*?)(?=^  [A-Za-z0-9_-]+:\s*$|\Z)", text, re.M | re.S)
+    """The group names of ci.yml's go-test matrix, as written."""
+    job = re.search(r"^  go-test:\n(.*?)(?=^  [A-Za-z0-9_-]+:\s*$|\Z)", text, re.M | re.S)
     if not job:
-        raise Error("the workflow has no go-race job")
+        raise Error("the workflow has no go-test job")
     m = re.search(r"^      matrix:\n        group: \[([^\]]*)\]\s*$", job.group(1), re.M)
     if not m:
-        raise Error("the go-race job has no `group: [...]` matrix")
+        raise Error("the go-test job has no `group: [...]` matrix")
     return [g.strip() for g in m.group(1).split(",") if g.strip()]
 
 

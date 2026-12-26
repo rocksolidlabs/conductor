@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 the Conductor Authors and RockSolid Labs, Inc.
-"""The Go race tests' groups: every test in exactly one, and the check that says so."""
+"""The Go tests' groups: every test in exactly one, and the check that says so."""
 
 import contextlib
 import io
@@ -88,11 +88,12 @@ class Commands(unittest.TestCase):
         go = FakeGo()
         api = [g.command(f"api-{k}", go) for k in range(1, 6)]
         for argv in api:
-            self.assertEqual(argv[:6], ["go", "test", "-race", "-count=1", "-timeout", "90m"])
-            self.assertEqual((argv[6], argv[-1]), ("-run", "./internal/api"))
-        self.assertEqual(g.command("crew", go)[6:], ["./internal/crew/..."])
-        self.assertEqual(g.command("dispatch", go)[6:], ["./internal/dispatch/..."])
-        self.assertEqual(g.command("rest", go)[6:], [f"{MOD}/cmd/x", f"{MOD}/internal/session"])
+            self.assertEqual(argv[:5], ["go", "test", "-count=1", "-timeout", "90m"])
+            self.assertNotIn("-race", argv)
+            self.assertEqual((argv[5], argv[-1]), ("-run", "./internal/api"))
+        self.assertEqual(g.command("crew", go)[5:], ["./internal/crew/..."])
+        self.assertEqual(g.command("dispatch", go)[5:], ["./internal/dispatch/..."])
+        self.assertEqual(g.command("rest", go)[5:], [f"{MOD}/cmd/x", f"{MOD}/internal/session"])
         for bad in ("api-0", "api-6", "ap-1", "web"):
             with self.assertRaises(g.Error):
                 g.command(bad, go)
@@ -103,7 +104,7 @@ class Commands(unittest.TestCase):
 
     def test_ci_runs_every_group_through_this_script_and_checks_them(self):
         text = CI.read_text()
-        job = re.search(r"^  go-race:\n(.*?)(?=^  [A-Za-z0-9_-]+:\s*$)", text, re.M | re.S).group(1)
+        job = re.search(r"^  go-test:\n(.*?)(?=^  [A-Za-z0-9_-]+:\s*$)", text, re.M | re.S).group(1)
         self.assertIn("fail-fast: false", job)
         self.assertIn("GROUP: ${{ matrix.group }}", job)
         self.assertIn('run: python3 scripts/go_test_groups.py run "$GROUP"', job)
@@ -185,8 +186,8 @@ class Check(unittest.TestCase):
         self.assertEqual(g.problems(g.groups(), go), [])
         self.assertIn(f"{MOD}/internal/new", g.command("rest", go))
 
-    def test_the_workflow_parser_reads_only_the_go_race_matrix(self):
-        text = "jobs:\n  e2e:\n    strategy:\n      matrix:\n        group: [x]\n  go-race:\n    strategy:\n      fail-fast: false\n      matrix:\n        group: [api-1, rest]\n  next:\n    x: 1\n"
+    def test_the_workflow_parser_reads_only_the_go_test_matrix(self):
+        text = "jobs:\n  e2e:\n    strategy:\n      matrix:\n        group: [x]\n  go-test:\n    strategy:\n      fail-fast: false\n      matrix:\n        group: [api-1, rest]\n  next:\n    x: 1\n"
         self.assertEqual(g.workflow_groups(text), ["api-1", "rest"])
         with self.assertRaises(g.Error):
             g.workflow_groups("jobs:\n  go:\n    x: 1\n")

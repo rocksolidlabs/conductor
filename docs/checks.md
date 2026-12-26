@@ -12,13 +12,14 @@ and `mobile-android`, its Android app built and started on an emulator, which
 needs a JDK 21, the Android SDK and a machine that runs an emulator; no
 receipt counts either as run.
 
-Run the narrow tests while iterating, then the complete checks for every affected surface. A change to the Python scripts runs their tests; it does not require unrelated Go, UI, desktop, network or hardware tests. A change spanning server and UI requires tests at both ends: Go race tests, vitest and Playwright. Runtime changes run the relevant runtime suites below. A skipped or unavailable check is a limitation, never a pass.
+Run the narrow tests while iterating, then the complete checks for every affected surface. A change to the Python scripts runs their tests; it does not require unrelated Go, UI, desktop, network or hardware tests. A change spanning server and UI requires tests at both ends: Go tests, vitest and Playwright. Runtime changes run the relevant runtime suites below. A skipped or unavailable check is a limitation, never a pass.
 
 
 ```bash
 git fetch origin && python3 scripts/dco_check.py --base origin/main --head HEAD  # every commit of the branch signed off by its author (CI's dco job); the fetch so that origin/main is GitHub's
 make lint                      # gofmt -l, go vet, the open-core rules (internal/opencore's TestModuleKeepsTheRules)
-go test -race -count=1 -timeout 90m ./...   # includes PTY, WebSocket and pion loopback tests; its bound is explained below
+go test -count=1 -timeout 90m ./...   # includes PTY, WebSocket and pion loopback tests; its bound is explained below. While iterating: the packages the change touches
+go test -race -count=1 -run 'TestThatCoversIt' ./internal/thepackage   # only when the change touches concurrent code: see The race tests
 npm --prefix web run typecheck
 npm --prefix web test          # vitest (link detection)
 make web-build                 # nuxt generate + copy into internal/web/dist
@@ -77,7 +78,20 @@ prints what drifted against `docs/design/system.json`
 the new baseline). The screens are never committed; the baseline is,
 values only (`docs/design/system.md`, What a pull request cannot do).
 
-The race tests' `-timeout 90m` catches a hang; it is not a speed target.
+## The race tests
+
+The race detector finds data races, and it is run when a change touches
+concurrent code: goroutines, locks, channels, state shared between requests.
+Its author runs `go test -race` on the tests that cover that code, on their
+own machine, and the pull request's Verification names them. No other change
+runs it, no check before a push runs the whole module under it, and CI runs
+no race tests (#1359): the whole module under the detector takes about an
+hour, and two builders running it side by side on 2026-12-26 both reached
+its bound with nothing wrong. `make test-race` is the whole module for the
+person who wants it.
+
+The Go tests' `-timeout 90m` catches a hang; it is not a speed target. (The
+times below were measured under the race detector, before #1359.)
 go test's default, ten minutes a package, is less than `internal/api` takes
 on a machine shared with other runs: 17.7 minutes in a run of the whole
 module on the 64-core Linux box at a load average of 77 to 160
@@ -89,20 +103,21 @@ reached the old 30 m bound with nothing hung (#281), so the bound became
 five groups), 54 of the 60 minutes before the walk's tests were added, so
 the bound is 90 m: above every honest run, a hang bound only. A run left
 at the default fails for no defect. `make test`, `scripts/preflight.py` and every group of CI's
-`go-race` job pass the same bound, and `scripts/preflight_test.py` holds
-them to it. Each `go-race` job has its own `timeout-minutes: 120`, the test
+`go-test` job pass the same bound, and `scripts/preflight_test.py` holds
+them to it. Each `go-test` job has its own `timeout-minutes: 120`, the test
 bound plus its other steps (never a multiple of it), so a hang still ends
 the job.
 
-CI runs the race tests as several jobs side by side, since on its four-core
-runner the one command took 57 minutes (main, 2026-11-18). The `go-race`
-job is a matrix of eight groups, `go-race (api-1)` to `go-race (api-5)`,
-`go-race (crew)`, `go-race (dispatch)` and `go-race (rest)`:
+CI runs the Go tests as several jobs side by side, as it did when they ran
+under the race detector (57 minutes as one command on its four-core runner,
+main, 2026-11-18). The `go-test`
+job is a matrix of eight groups, `go-test (api-1)` to `go-test (api-5)`,
+`go-test (crew)`, `go-test (dispatch)` and `go-test (rest)`:
 `internal/api`'s tests dealt by name into five groups (a test's group is
 the SHA-256 of its name modulo five, so a test added or removed moves no
 other), `internal/crew` with its ledger, `internal/dispatch`, and every
 other package of `go list ./...` together. Each runs
-`go test -race -count=1 -timeout 90m`, the whole module's flags; an `api`
+`go test -count=1 -timeout 90m`, the whole module's flags; an `api`
 group adds `-run '^(TestA|TestB|...)$'`, which selects top-level tests,
 each with its subtests, and runs the package's `TestMain` as any `-run`
 does. `scripts/go_test_groups.py` makes each group's command and prints its
@@ -117,14 +132,14 @@ and its fuzz targets (`internal/quoted`, `internal/session`) run their seed
 corpus in `rest`. To run one group here as CI does:
 `python3 scripts/go_test_groups.py run api-3` (`command api-3` prints the
 command, `groups` lists them). A developer's own command stays the whole
-module, `go test -race -count=1 -timeout 90m ./...` or `make test`.
+module, `go test -count=1 -timeout 90m ./...` or `make test`.
 
 A file CI's jobs fetch from a release mirror is cached by its version (`actions/cache`) and its download retried for minutes: Neovim's tarball through `curl --retry-all-errors`, refetched when it is not a gzip, and Electron's binary through
 `desktop/scripts/install-electron.mjs` (the desktop tests' `pretest`, six tries of electron's own installer), so a mirror's bad half hour fails one try, not the run (#281). The `mobile-ios` job's Swift packages (the native runtime's package and its two binary frameworks, from GitHub) are cached on the manifest's hash and resolved in three tries a minute apart, each under five minutes (`make mobile-ios-resolve`, `scripts/ios_boot.py`), before the build. The `mobile-android` job's Gradle distribution and packages are cached by `gradle/actions/setup-gradle`, and its build and the emulator's system image are tried three times a minute apart when a try fails for a fetch (a download refused, cut or timed out, a name not resolved), each under its own bound, while a try that fails for its code fails at once (`scripts/android_boot.py`).
 The browser's system packages (the `e2e` job, `live.yml`) come from the runner's apt mirror list: when the first mirror's name does not resolve, a step before the install takes out each mirror whose name does not, and uses kernel.org's Ubuntu mirror when none is left (apt still checks its indexes against the image's Ubuntu archive key); the install gets three tries a minute apart, each ended after ten minutes by a `timeout` run as root, so that it reaches apt (#281).
 
 CI's `e2e` job runs the Playwright suite in six shards side by side, `e2e (1)` to
-`e2e (6)`, so that a pull request waits for it about as long as for the race tests.
+`e2e (6)`, so that a pull request waits for it about as long as the Go tests took under the race detector.
 Playwright gives a shard whole spec files (`fullyParallel` is off), in order, cut by
 their counts of tests, not their times; each shard is a run of its own, whose global
 setup starts its own shared server, and a failing shard uploads its report as
@@ -191,8 +206,8 @@ binary compiles, any but a `_test.go` one, naming `ext.EntitlementSource`,
 `ext/local`'s `AllowAll` under any import name, dot-importing either
 package, or calling a method named `Entitled`; this rule parses each file it
 reads whole, the others read imports and build constraints only). A
-problem names its rule, file and line; the race suite runs the same test, so CI fails on it
-twice over (the go job's `make lint`, and go-race's `rest` group).
+problem names its rule, file and line; the Go tests run the same test, so CI fails on it
+twice over (the go job's `make lint`, and go-test's `rest` group).
 
 The e2e stub (`web/e2e/stub-agent.sh`) answers as Claude Code, Codex or an
 impostor by `STUB_IDENTITY`, reports as its agent's hooks do by

@@ -145,28 +145,30 @@ class Steps(unittest.TestCase):
         for steps in (p.MAC_STEPS, p.WINDOWS_STEPS):
             self.assertFalse(any(s["name"] == "dco" for s in steps))
 
-    def test_the_go_race_tests_run_on_the_whole_module_here_and_on_the_mac(self):
+    def test_the_go_tests_run_on_the_whole_module_here_and_on_the_mac_without_the_race_detector(self):
         for steps in (p.LINUX_STEPS, p.MAC_STEPS):
-            race = [s for s in steps if s["name"] == "go-test-race"]
-            self.assertEqual(race[0]["argv"], ["go", "test", "-race", "-count=1", "-timeout", "90m", "./..."])
+            tests = [s for s in steps if s["name"] == "go-test"]
+            self.assertEqual(tests[0]["argv"], ["go", "test", "-count=1", "-timeout", "90m", "./..."])
+            # The race tests are run by whoever changes concurrent code, on that code (#1359).
+            self.assertFalse(any("-race" in s["argv"] for s in steps))
 
-    def test_every_entry_point_runs_the_race_tests_with_the_same_bound(self):
+    def test_every_entry_point_runs_the_go_tests_with_the_same_bound(self):
         # CI, make test and the documented command pass the bound preflight
         # passes: go test's default is less than internal/api takes on a
         # loaded machine (docs/checks.md), so one left at it fails there.
         root = Path(__file__).resolve().parent.parent
-        want = " ".join(p.GO_TEST_RACE)
+        want = " ".join(p.GO_TEST)
         for path in ("Makefile", "docs/checks.md"):
-            lines = [line for line in (root / path).read_text().splitlines() if "go test -race" in line and "./..." in line]
-            self.assertTrue(lines, f"{path} runs no race tests of the whole module")
+            lines = [line for line in (root / path).read_text().splitlines() if re.search(r"go test (-race )?-count=1", line) and "./..." in line]
+            self.assertTrue([line for line in lines if "-race" not in line], f"{path} runs no Go tests of the whole module")
             for line in lines:
-                self.assertIn(want, line, f"{path}: {line.strip()}")
+                self.assertIn(want, line.replace("-race ", ""), f"{path}: {line.strip()}")
         # CI runs the module in groups (go_test_groups.py), each with the same
-        # flags and bound; a race run written into ci.yml itself has them too.
-        self.assertEqual([*go_test_groups.RUN, "./..."], p.GO_TEST_RACE)
+        # flags and bound, and no job of ci.yml runs the race detector (#1359).
+        self.assertEqual([*go_test_groups.RUN, "./..."], p.GO_TEST)
         for line in (root / ".github/workflows/ci.yml").read_text().splitlines():
-            if "run: go test -race" in line:
-                self.assertIn(" ".join(p.GO_TEST_RACE[:-1]), line, line.strip())
+            if re.search(r"^\s+(- )?run:", line):
+                self.assertNotIn("-race", line, line.strip())
 
     def test_required_checks_needs_every_other_job(self):
         # The one check branch protection requires is green only when every
