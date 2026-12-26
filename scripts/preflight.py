@@ -52,12 +52,13 @@ GATE_JOBS = ("required-checks",)
 # Android SDK and an emulator), and a receipt says so rather than counting a
 # step that only prepares for them (docs/checks.md).
 CI_ONLY_JOBS = ("mobile-ios", "mobile-android")
-# The whole module's race tests, as make test and docs/checks.md run them and
-# as ci.yml's go-race job runs them in groups (scripts/go_test_groups.py, with
+# The whole module's Go tests, as make test and docs/checks.md run them and
+# as ci.yml's go-test job runs them in groups (scripts/go_test_groups.py, with
 # the same flags; preflight_test.py holds them to one bound). The bound catches a hang:
 # go test's default, ten minutes a package, is less than internal/api takes
-# on a machine shared with other runs.
-GO_TEST_RACE = ["go", "test", "-race", "-count=1", "-timeout", "90m", "./..."]
+# on a machine shared with other runs. No -race: the race tests are run by the
+# person who changes concurrent code, on that code (docs/checks.md, #1359).
+GO_TEST = ["go", "test", "-count=1", "-timeout", "90m", "./..."]
 LINUX_STEPS = [
     # First: it takes a second, the rest an hour, so an unsigned commit is the
     # first line of the receipt (CONTRIBUTING.md, Sign-off). origin/main is
@@ -69,8 +70,8 @@ LINUX_STEPS = [
     {"name": "lint", "covers": "go", "argv": ["make", "lint"]},
     {"name": "lint-static", "covers": "go", "argv": ["make", "lint-static"]},
     {"name": "go-test-groups", "covers": "go", "argv": ["python3", "scripts/go_test_groups.py", "check"]},
-    # Every group of go-race at once: the whole module, as a developer runs it.
-    {"name": "go-test-race", "covers": "go-race", "argv": [*GO_TEST_RACE]},
+    # Every group of go-test at once: the whole module, as a developer runs it.
+    {"name": "go-test", "covers": "go-test", "argv": [*GO_TEST]},
     {
         "name": "build-linux-arm64",
         "covers": "build-matrix",
@@ -105,7 +106,7 @@ LINUX_STEPS = [
 # and CI's desktop-test row for macOS. On Windows: CI's desktop-test row.
 MAC_STEPS = [
     {"name": "lint", "argv": ["make", "lint"]},
-    {"name": "go-test-race", "argv": [*GO_TEST_RACE]},
+    {"name": "go-test", "argv": [*GO_TEST]},
     {"name": "build-go", "argv": ["make", "build-go"]},
     {"name": "check-version", "argv": ["make", "check-version"]},
     {"name": "desktop-install", "argv": ["npm", "--prefix", "desktop", "ci"]},

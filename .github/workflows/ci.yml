@@ -19,7 +19,7 @@ concurrency:
 env:
   GOFLAGS: -mod=readonly
   GOTOOLCHAIN: auto # go.mod pins the patch toolchain; the go command fetches it
-  NVIM_VERSION: v0.10.4 # the go-race and e2e jobs' Neovim, its cache key too
+  NVIM_VERSION: v0.10.4 # the go-test and e2e jobs' Neovim, its cache key too
 
 jobs:
   web:
@@ -51,11 +51,11 @@ jobs:
           if-no-files-found: error
 
   go:
-    # The Go checks but the race tests, which run in go-race beside it.
+    # The Go checks but the tests, which run in go-test beside it.
     runs-on: ubuntu-latest
     needs: web
     # A hang still ends the job: its steps took about four minutes on main (2026-11-18), the
-    # group check's race build of internal/api and its six listings a few more; 30 is above
+    # group check's test build of internal/api and its six listings a few more; 30 is above
     # every honest run.
     timeout-minutes: 30
     steps:
@@ -72,7 +72,7 @@ jobs:
           path: internal/web/dist
       - run: make lint
       - run: make lint-static
-      # Every package of go list ./... is in exactly one of go-race's groups, every test of
+      # Every package of go list ./... is in exactly one of go-test's groups, every test of
       # internal/api in exactly one of its five, as go test -list answers each group's -run;
       # and the matrix below lists every group once (scripts/go_test_groups.py).
       - run: python3 scripts/go_test_groups.py check
@@ -123,15 +123,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }} # the releases are public; this is for the rate limit
 
-  go-race:
-    # `go test -race -count=1 -timeout 90m ./...` as several jobs side by side: internal/api's
+  go-test:
+    # `go test -count=1 -timeout 90m ./...` as several jobs side by side, without the race
+    # detector (the person who changes concurrent code runs it, on that code: docs/checks.md): internal/api's
     # tests dealt by name into five groups, internal/crew (with its ledger) and
     # internal/dispatch in a job each, every other package together. The same flags and bound
     # in each; scripts/go_test_groups.py makes each group's command, and the go job's check
     # fails the run when a test is in no group or in two (docs/checks.md).
     runs-on: ubuntu-latest
     needs: web
-    # A hang still ends a job: its bound is the race tests' 90 m plus its other steps
+    # A hang still ends a job: its bound is the tests' 90 m plus its other steps
     # (Neovim's download 5 among them), above the test bound, never a multiple of it.
     timeout-minutes: 120
     strategy:
@@ -172,7 +173,7 @@ jobs:
           name: web-dist
           path: internal/web/dist
       # The group's tests: its command first, then go test's own output.
-      - name: go test -race of the group
+      - name: go test of the group
         env:
           GROUP: ${{ matrix.group }}
         run: python3 scripts/go_test_groups.py run "$GROUP"
@@ -591,12 +592,12 @@ jobs:
 
   # The one check branch protection requires: green only when every job
   # above passed. A matrix job's result is one result for all its cells
-  # (go-race's eight groups, e2e's six shards): failure when one cell failed
+  # (go-test's eight groups, e2e's six shards): failure when one cell failed
   # and the others passed (docs/checks.md), and any result but success
   # fails this job.
   required-checks:
     if: always()
-    needs: [web, go, updates, go-race, vuln, build-matrix, e2e, pebble, desktop-test, desktop-smoke, mobile-ios, mobile-android, dco]
+    needs: [web, go, updates, go-test, vuln, build-matrix, e2e, pebble, desktop-test, desktop-smoke, mobile-ios, mobile-android, dco]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed

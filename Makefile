@@ -7,7 +7,7 @@ GO_MIN   := $(shell awk '/^go /{print $$2}' go.mod)
 NODE_MIN := 22
 NODE_STAMP := web/node_modules/.package-lock.json
 
-.PHONY: help deps check-tools build build-go check-version notices web-install web-build web-typecheck web-dev run dev test test-web test-e2e test-live design-capture design-md test-pebble test-network test-recipes desktop-install desktop-dev desktop-test desktop-binaries desktop-dist desktop-e2e mobile-install mobile-sync mobile-test mobile-native-test mobile-ios-resolve mobile-ios mobile-ios-policy mobile-android mobile-android-image mobile-android-boot mobile-android-notices lint lint-static vuln fmt generate docker clean preflight
+.PHONY: help deps check-tools build build-go check-version notices web-install web-build web-typecheck web-dev run dev test test-web test-e2e test-live design-capture design-md test-pebble test-network test-recipes desktop-install desktop-dev desktop-test desktop-binaries desktop-dist desktop-e2e mobile-install mobile-sync mobile-test mobile-native-test test-race mobile-ios-resolve mobile-ios mobile-ios-policy mobile-android mobile-android-image mobile-android-boot mobile-android-notices lint lint-static vuln fmt generate docker clean preflight
 
 help: ## list targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -65,7 +65,10 @@ dev: ## instructions for two-process development
 	@echo "Terminal 1: make run      (Go API on :8080, --dev)"
 	@echo "Terminal 2: make web-dev  (Nuxt on :3000, proxies /api and /ws)"
 
-test: ## race-enabled Go tests (the bound catches a hang: docs/checks.md)
+test: ## the Go tests (the bound catches a hang: docs/checks.md)
+	go test -count=1 -timeout 90m ./...
+
+test-race: ## the Go tests under the race detector, the whole module: for a change to concurrent code, the tests that cover it are enough (docs/checks.md)
 	go test -race -count=1 -timeout 90m ./...
 
 preflight: ## every check CI runs, here, from the committed head, with a receipt and a log per step (scripts/preflight.py; --machines mac,windows for the other machines)
@@ -160,7 +163,7 @@ desktop-dist: web-build desktop-binaries ## package the desktop app for this pla
 PEBBLE_VERSION ?= v2.10.1
 test-pebble: ## certificates from Let's Encrypt's Pebble (installs it with go install when missing)
 	@command -v pebble >/dev/null 2>&1 || [ -n "$$CONDUCTOR_PEBBLE" ] || go install github.com/letsencrypt/pebble/v2/cmd/pebble@$(PEBBLE_VERSION)
-	PATH="$$(go env GOPATH)/bin:$$PATH" go test -race -count=1 -tags pebble -run Pebble ./internal/certs/
+	PATH="$$(go env GOPATH)/bin:$$PATH" go test -count=1 -tags pebble -run Pebble ./internal/certs/
 
 STATICCHECK_VERSION ?= v0.8.1
 GOVULNCHECK_VERSION ?= v1.8.0

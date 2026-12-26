@@ -6,7 +6,7 @@ Read these when the work needs them, not at the start: `docs/repository-map.md` 
 
 ## What every change keeps true
 
-- Every affected surface is tested. Server and CLI changes get Go race tests; UI behavior gets vitest and Playwright; a change across both gets both. Python tooling runs the scripts suite.
+- Every affected surface is tested. Server and CLI changes get Go tests of the packages they touch; a change to concurrent code (goroutines, locks, channels, state shared between requests) also gets `go test -race` on the tests that cover it, run by its author, and nothing else does: CI runs no race tests; UI behavior gets vitest and Playwright; a change across both gets both. Python tooling runs the scripts suite.
 - A protocol change touches `internal/proto`, `web/app/utils/protocol.ts` and `docs/protocol.md` together. Every new frame or message gets a size limit and a test.
 - Stdlib first: `net/http` mux with method patterns, `log/slog`, `encoding/json` with `DisallowUnknownFields`. A new Go dependency needs a reason in the pull request.
 - A dependency added, removed or upgraded regenerates `THIRD_PARTY_NOTICES` with `make notices` (after `npm ci` in `desktop/` and in `mobile/`), committed with it. A package that ships without its licence text gets the upstream text in `scripts/notices/`.

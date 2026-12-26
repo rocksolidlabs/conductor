@@ -2921,7 +2921,7 @@ that matches neither an empty id nor one that begins with a dash.
 ```bash
 make run        # Go API on :8080 with --dev (CORS and origins for localhost:3000)
 make web-dev    # Nuxt dev server on :3000 proxying /api and /ws to :8080
-make test       # go test -race ./...
+make test       # go test ./... (make test-race adds the race detector: for a change to concurrent code)
 make lint       # gofmt + go vet
 npm --prefix web run typecheck && npm --prefix web test
 make test-e2e   # builds bin/conductor, then the Playwright suite (web/e2e) against a stub agent

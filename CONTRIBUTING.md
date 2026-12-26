@@ -132,8 +132,9 @@ session link) are something else and do not replace it.
 
 ## Checks before a push
 
-`docs/checks.md` lists the checks by affected surface: Go race tests for a
-server or CLI change, vitest and Playwright for the web app, both for a
+`docs/checks.md` lists the checks by affected surface: Go tests of the
+packages a server or CLI change touches (under the race detector only for
+the tests of concurrent code it touches), vitest and Playwright for the web app, both for a
 change that spans both, the scripts suite for the Python tooling. Run them
 before every push. The pull request's Verification section lists what ran
 and what did not: a check that did not run is "not run", never "passed".
