@@ -42,6 +42,8 @@ const props = withDefaults(
   }>(),
   { epoch: 0, answersElsewhere: false },
 )
+/** The card grows with no entry coming: its input was read and is drawn next (ChatView's keepCard). */
+const emit = defineEmits<{ drawing: [] }>()
 
 const open = computed(() => props.entry.state === 'open')
 /** A request a tool server passed on: no call, the server's claims. */
@@ -91,9 +93,11 @@ function load(): Promise<void> {
         return
       }
       // The same card read again keeps what is drawn of it, and what was seen of it.
+      const before = card.value
       if (card.value?.sha256 !== got.sha256) card.value = got
       cardAt.value = at
       refused.value = false
+      if (card.value !== before && open.value) emit('drawing')
     } catch (e) {
       if (!reads.takes(ticket, at, now())) return
       readError.value = e instanceof ReplyError && e.code === 'transcript_gone' ? 'That part of the chat is no longer kept.' : inexactWords.value

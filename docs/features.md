@@ -1266,6 +1266,13 @@ not take stays in its terminal, the switch saying which.
   **Send back**), and the agent plans again. A line begun before the plan
   came stays a message. A plan past 64 KiB keeps a tool's card.
 
+- **The Chat view keeps its end in view** (#1378). At the end of a chat you
+  stay there when a question arrives, your message grows, a file opens beside
+  or above the talk or the window gets smaller; a card longer than the pane
+  opens at its first line. Further up nothing moves what you read, but a
+  message you send: it takes you to the end. Back from the terminal the chat
+  shows its newest.
+
 - **When Chat is off for a Codex session.** A Codex terminal's window title
   names the conversation it shows (Conductor asks Codex for it at the
   launch, where it knows the version is 0.172.0 or later). Chat takes up the
