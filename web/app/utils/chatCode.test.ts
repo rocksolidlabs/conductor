@@ -151,7 +151,8 @@ describe("the chat's code", () => {
     expect(words).toContain("const theme = CODE_THEMES[dark.value ? 'dark' : 'light']")
   })
 
-  it('keepsOneColouringABlockWithinItsBudget: a coloured block that grows keeps only its newest colours; many blocks stay under the budget', async () => {
+  // Much work and no waiting: on a busy machine it runs past vitest's own five seconds. The clock only stops a hang.
+  it('keepsOneColouringABlockWithinItsBudget: a coloured block that grows keeps only its newest colours; many blocks stay under the budget', { timeout: 60_000 }, async () => {
     const colours = new CodeColours()
     const paint = async (code: string): Promise<Painted> => code.split('\n').map((l) => l.split(/(?<= )/).map((text) => ({ text, color: '#79c0ff', style: 0 })))
     // Five hundred revisions of one block as it streams: one set of colours kept, its newest, found again only for that code.
@@ -357,7 +358,8 @@ describe('the Session panel', () => {
     expect(words).toContain("figure.setAttribute('data-chat-code', `${props.seq}:${place}`)")
   })
 
-  it('keepsOneParseABlockWithinItsBudget: a block that grows keeps only its latest text; many large blocks stay under the budget', () => {
+  // As much work (above): the clock only stops a hang.
+  it('keepsOneParseABlockWithinItsBudget: a block that grows keeps only its latest text; many large blocks stay under the budget', { timeout: 60_000 }, () => {
     const memo = new ParsedTexts()
     // Five hundred revisions of one large block as it streams: one parse kept, its latest, read again only when the text changed.
     const line = 'const value = compute(input, options) // a line of the block as it streams in.\n'

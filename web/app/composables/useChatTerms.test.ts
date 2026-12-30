@@ -9,7 +9,7 @@ import { chatTermsSite } from '../utils/crews'
 // component: the composable is run against a stubbed server and storage, and the two pages' sources are checked for its use.
 
 const editor = readFileSync(new URL('../components/CrewEditor.vue', import.meta.url), 'utf8')
-const session = readFileSync(new URL('../components/SessionView.vue', import.meta.url), 'utf8')
+const session = readFileSync(new URL('../components/SessionBoard.vue', import.meta.url), 'utf8')
 
 let kept: Map<string, string>
 let record: { chatNoted?: boolean }

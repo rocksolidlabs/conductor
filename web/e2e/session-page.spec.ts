@@ -418,3 +418,49 @@ test("More's Stop session… asks first: Cancel keeps the session, Stop ends it;
   await ask.getByRole('button', { name: 'Stop', exact: true }).click()
   await expect.poll(async () => (await api.session(s.id)).status, { timeout: 15_000 }).toMatch(/exited|stopped/)
 })
+
+test("the page's own keys on a session: ? lists its group, X asks to stop it and stops nothing, and one socket to it is open", async ({ browser, api, state }) => {
+  const s = await launch(api, state.root, 'e2e session keys')
+  const page = await dayPage(browser, { server: state, path: '/agents' })
+  // Every socket to this session, but a quiet chat-only one (its hello says chatOnly), and whether it has closed.
+  const sockets: Array<{ closed: boolean; chatOnly: boolean }> = []
+  page.on('websocket', (ws) => {
+    if (new URL(ws.url()).pathname.split('/ws/sessions/')[1] !== s.id) return
+    const one = { closed: false, chatOnly: false }
+    sockets.push(one)
+    ws.on('framesent', (f) => {
+      const text = typeof f.payload === 'string' ? f.payload : f.payload.toString('utf8')
+      if (text.includes('"chatOnly":true')) one.chatOnly = true
+    })
+    ws.on('close', () => (one.closed = true))
+  })
+  await page.goto(`/sessions/${s.id}`)
+  await connected(page)
+  await expect.poll(() => sockets.filter((o) => !o.closed && !o.chatOnly).length, { message: "one view's socket to the session" }).toBe(1)
+  await expect(page).toHaveTitle(/e2e session keys/)
+
+  // Out of the terminal, which has the cursor and would take the keys as text. By no click: one in the sidebar can fold a group, which the
+  // shared server keeps for every test after this one.
+  const leaveTerminal = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await expect(page.locator('.terminal-host .xterm-helper-textarea').first()).toBeFocused({ timeout: 30_000 })
+  await leaveTerminal()
+  await page.keyboard.press('?')
+  const list = page.locator('[data-shortcuts]')
+  await expect(list.locator('[data-shortcuts-group="The session page"]')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(list).toBeHidden()
+
+  // X: the palette on the page's Stop row, asking. Escape leaves the row, then the palette; the session still runs.
+  await leaveTerminal()
+  await page.keyboard.press('x')
+  const palette = page.locator('[data-palette]')
+  await expect(palette).toBeVisible()
+  const ask = palette.locator('[data-palette-row="page:stop"] [data-palette-ask]')
+  await expect(ask).toContainText('Stop e2e session keys?')
+  await page.keyboard.press('Escape')
+  await expect(ask).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(palette).toBeHidden()
+  expect((await api.session(s.id)).status).toBe('running')
+})

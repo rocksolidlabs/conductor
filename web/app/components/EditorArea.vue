@@ -243,12 +243,13 @@ function quoteNow(): ChatQuote | null {
   const to = s?.to ?? pos.value.line
   return makeQuote(quotePath(t.path, props.cwd), editorRef.value.getLines(), from, to)
 }
+const composerBox = useTemplateRef<HTMLElement>('composerBox')
 function openComposer(ask: boolean) {
   if (!commentable.value || (ask && !props.canAsk)) return
   const quote = quoteNow()
   if (!quote) return
   composer.value = { ask, quote, text: '', top: selection.value?.top ?? 40, left: Math.max(8, selection.value?.left ?? 8) }
-  nextTick(() => (document.querySelector('[data-editor-composer] textarea') as HTMLTextAreaElement | null)?.focus())
+  nextTick(() => composerBox.value?.querySelector('textarea')?.focus())
 }
 function copyLines() {
   const q = quoteNow()
@@ -1079,7 +1080,7 @@ defineExpose({ find: () => editorRef.value?.find(), gotoLine: () => editorRef.va
         </div>
         <!-- The box takes the editor's width less a margin, capped where it still reads as a box over the code (#168); its heading and
              the file's location show whole, wrapping when the editor is narrow. -->
-        <div v-if="composer" class="absolute left-2 right-2 z-10 flex max-w-4xl flex-col gap-2 rounded-lg border border-default bg-default p-3 shadow-lg" :style="{ top: `${composer.top + 4}px` }" data-editor-composer :data-editor-composer-mode="composer.ask ? 'ask' : 'comment'">
+        <div v-if="composer" ref="composerBox" class="absolute left-2 right-2 z-10 flex max-w-4xl flex-col gap-2 rounded-lg border border-default bg-default p-3 shadow-lg" :style="{ top: `${composer.top + 4}px` }" data-editor-composer :data-editor-composer-mode="composer.ask ? 'ask' : 'comment'">
           <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
             <UIcon :name="composer.ask ? 'i-lucide-bot' : 'i-lucide-message-square-plus'" class="size-3.5 flex-none self-center text-muted" />
             <span class="min-w-0 font-medium text-highlighted" data-editor-composer-heading>{{ composer.ask ? 'Ask the agent about' : 'Comment on' }} {{ rangeWords(composer.quote.from, composer.quote.to) }}</span>
