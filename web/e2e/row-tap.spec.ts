@@ -9,9 +9,13 @@ const sessions: string[] = []
 let crewId = ''
 let runId = ''
 
+// Each test ends its own sessions: a session that asks, left behind, would push the next test's row down the page.
+test.afterEach(async ({ api }) => {
+  for (const id of sessions.splice(0)) await api.stopSession(id)
+})
+
 test.afterAll(async ({ api }) => {
   if (runId) await api.stopRun(runId)
-  for (const id of sessions) await api.stopSession(id)
   if (crewId) await api.call('DELETE', `/api/crews/${encodeURIComponent(crewId)}`)
 })
 
@@ -39,6 +43,24 @@ async function middle(part: Locator): Promise<{ x: number; y: number }> {
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
 }
 
+/** A session that asks, so that something waits on a person: the bar's number on Needs you, which openList waits for, is then drawn. */
+async function asking(api: Api): Promise<void> {
+  const s = await api.ok<Session>('POST', '/api/sessions', { agentId: 'asker', name: 'e2e tap asker' })
+  sessions.push(s.id)
+  budget(30_000)
+  await expect.poll(async () => (await api.session(s.id)).attention?.state, { timeout: 30_000 }).toBe('needs_input')
+}
+
+/**
+ * Opens the list with all of Needs you in it: a plan or a task the inbox brings would move the rows below it. The bar draws its
+ * number once the sessions, the decisions and the inbox are all read (needsCount), and keeps it. Never a wait for the inbox's
+ * answer: the page before may still be reading its own, which the load aborts.
+ */
+async function openList(page: Page) {
+  await page.goto('/sessions')
+  await firstDraw(page.locator('[data-bottom-tab="decide"] [data-bottom-count]'))
+}
+
 /** The share links the server holds for `path` (a session or a run). */
 async function links(api: Api, path: string): Promise<number> {
   return ((await api.ok<{ links?: unknown[] | null }>('GET', `${path}/links`)).links ?? []).length
@@ -53,10 +75,11 @@ test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
   test("a tap where a session's hidden buttons lie opens the session, and nothing else", async ({ page, api }) => {
+    await asking(api)
     const s = await running(api, 'e2e tap end')
     const row = page.locator(`[data-session-list="page"] [data-sidebar-row="s:${s.id}"]`)
     for (const button of ['share', 'stop', 'more']) {
-      await page.goto('/sessions')
+      await openList(page)
       await firstDraw(row)
       const at = await middle(row.locator(`[data-row-${button}]`))
       await page.touchscreen.tap(at.x, at.y)
@@ -68,6 +91,7 @@ test.describe('on a phone', () => {
   })
 
   test("a tap where a crew's header has its hidden buttons opens the run, and nothing else", async ({ page, api }) => {
+    await asking(api)
     crewId = (
       await api.ok<{ crew: { id: string } }>('POST', '/api/crews', {
         name: 'tap crew',
@@ -84,7 +108,7 @@ test.describe('on a phone', () => {
     await expect.poll(async () => (await api.run(runId)).members.find((m) => m.name === 'lead')?.status, { timeout: 30_000 }).toBe('running')
     const block = page.locator(`[data-session-list="page"] [data-sidebar-run-block="${runId}"]`)
     for (const button of ['share', 'stop', 'open']) {
-      await page.goto('/sessions')
+      await openList(page)
       await firstDraw(block)
       // The lead's turn ends by itself and moves the block to another section: tap once it has come to rest there.
       budget(30_000)
