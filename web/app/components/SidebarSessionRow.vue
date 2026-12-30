@@ -199,10 +199,10 @@ function confirmStop(e: MouseEvent) {
       </span>
       <!-- On a resumable row the bar is centred vertically, as the arrow beside the link is, so the … and the arrow share one centre
            and sit side by side at the edge (#331), 6 px apart: on a touch screen beside the 44 px arrow (#1213); a running row's bar
-           sits at the top beside its first line. -->
+           sits at the top beside its first line. Not shown, it takes no press: a tap there opens the row (#1425). -->
       <span
         v-else
-        class="absolute flex items-center gap-0.5 rounded-md bg-default/95 p-0.5 opacity-0 shadow-xs ring ring-default transition-opacity focus-within:opacity-100 group-hover:opacity-100"
+        class="absolute flex items-center gap-0.5 rounded-md bg-default/95 p-0.5 pointer-events-none opacity-0 shadow-xs ring ring-default transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
         :class="resumable ? 'right-9 top-1/2 -translate-y-1/2 pointer-coarse:right-12.5' : 'right-1.5 top-1.5'"
         data-row-actions
       >

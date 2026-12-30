@@ -112,9 +112,10 @@ function confirmStop(e: MouseEvent) {
         <UButton :label="question.keep" size="xs" color="neutral" variant="ghost" data-keep-stop @click="leave" />
         <UButton :label="question.confirm" icon="i-lucide-square" size="xs" color="error" :loading="busy" data-confirm-stop @click="confirmStop" />
       </span>
+      <!-- Not shown, the buttons take no press, as a session row's (#1425). -->
       <span
         v-else
-        class="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md bg-default/95 p-0.5 opacity-0 shadow-xs ring ring-default transition-opacity focus-within:opacity-100 group-hover:opacity-100"
+        class="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md bg-default/95 p-0.5 pointer-events-none opacity-0 shadow-xs ring ring-default transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
         data-run-actions
       >
         <UTooltip v-if="live" text="Share run">
