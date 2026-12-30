@@ -421,7 +421,9 @@ let sized: ResizeObserver | undefined
 onMounted(() => {
   if (typeof ResizeObserver === 'undefined' || !scroller.value) return
   pane = paneSize(scroller.value)
-  scroller.value.addEventListener('scroll', look, { passive: true })
+  // Before measureAway on the same scroll (`capture`): the line it shows makes the pane lower, and one who just left the end would be
+  // taken back to it.
+  scroller.value.addEventListener('scroll', look, { passive: true, capture: true })
   sized = new ResizeObserver(() => {
     look()
     measureAway()
