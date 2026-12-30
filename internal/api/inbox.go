@@ -327,7 +327,9 @@ var lastingWords = regexp.MustCompile(`(?i)\balways\s+allow\b|\bdon['’]t\s+ask
 // here (a session on another computer), so it has no key whatever they say.
 var widerYes = regexp.MustCompile(`(?i)^yes,\s+(and|allow)\b`)
 
-// saysNo begins a no, which allows nothing, whatever words follow.
+// saysNo begins a no: most allow nothing, whatever words follow, so none is
+// said to last by its words. Words cannot tell the few that do ("No, always
+// allow edits"), so one that speaks of lasting has no key all the same.
 var saysNo = regexp.MustCompile(`(?i)^no\b`)
 
 // numberedOption is a choice of the agent's question with what its place in
@@ -341,14 +343,16 @@ type numberedOption struct {
 // numbered is the choices of the question a, in the agent's order. None has
 // a key in a list that is Conductor's own (a question at start) or under
 // words that are cut, nor has a choice whose own words are cut and not known
-// whole, or one read off the agent's screen that is a yes and more (widerYes).
+// whole, one whose words speak of lasting, or one read off the agent's screen
+// that is a yes and more (widerYes).
 func numbered(a session.Attention, cut bool) []numberedOption {
 	out := make([]numberedOption, len(a.Options))
 	for i, o := range a.Options {
 		words, known := a.ChoiceWords(i)
-		out[i] = numberedOption{Option: o, lasts: o.Mode || !saysNo.MatchString(o.Label) && lastingWords.MatchString(words)}
+		speaks := lastingWords.MatchString(words)
+		out[i] = numberedOption{Option: o, lasts: o.Mode || speaks && !saysNo.MatchString(o.Label)}
 		wider := a.Source == session.SourceQuestion && widerYes.MatchString(o.Label)
-		if i < 9 && known && !out[i].lasts && !wider && !cut && a.Source != session.SourceTrust {
+		if i < 9 && known && !out[i].lasts && !speaks && !wider && !cut && a.Source != session.SourceTrust {
 			out[i].key = i + 1
 		}
 	}
