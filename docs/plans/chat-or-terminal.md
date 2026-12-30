@@ -1220,7 +1220,9 @@ call returns and frees its slot. It is never answered allow. The ends:
   withdrawn "Answered by the agent's own rules.";
 - the turn ended (`TurnEnded`) with the request still open: withdrawn
   the same way;
-- the turn was interrupted: withdrawn "The turn was stopped."; for an
+- the turn was interrupted: withdrawn "The turn was stopped.", also where
+  the request ends by itself (the ends above, its POST gone) after a Stop
+  was given to the agent while it waited; for an
   ACP agent, Conductor sends `session/cancel` and answers every pending
   `session/request_permission` `{"outcome":{"outcome":"cancelled"}}`,
   not a `reject_once` selection, as tool-calls.md requires;
@@ -3198,7 +3200,7 @@ MCP half, `conductor mcp`'s serve loop and its `permission` tool, is
   inbox.
 - The server cannot tell an MCP cancellation from a lost POST (the
   request's context ends either way): both are "The request was lost."
-  unless the stream's result came first. At the server's stop the
+  unless the stream's result or a Stop came first. At the server's stop the
   request's context ends before the sessions are stopped (the HTTP
   server's base context), so the entry says lost; the route then writes
   the deny "The session ended before anyone answered." to a client still

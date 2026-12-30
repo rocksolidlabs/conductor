@@ -10476,7 +10476,9 @@ provider's `Host.Submit`, a router's answer, a decision link's, is refused
 `permission`. Nothing else allows: a request is withdrawn (its POST
 answered `{"behavior":"deny","message":"Withdrawn: answered elsewhere."}`)
 by its call's result in the stream or the turn's end (`Answered by the
-agent's own rules.`) and by an interrupt (`The turn was stopped.`); denied
+agent's own rules.`) and by an interrupt (`The turn was stopped.`, also
+where the request ends by itself, by its call's result, the agent taking it
+back or its POST's end, after a Stop was given to the agent); denied
 by the session's stop or the child's exit (`The session ended before
 anyone answered.`; at the server's stop its request ends first, the entry
 says `The request was lost.` and the agent is told the same deny) and after 7 hours 59 minutes unanswered

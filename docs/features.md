@@ -1288,6 +1288,11 @@ not take stays in its terminal, the switch saying which.
   names the kept conversation again. Once it does, the line goes by itself,
   with nothing pressed, in every window.
 
+- **What a closed request says** (#1379). A request open as you press Stop
+  turn says "The turn was stopped." A Deny's reason stands under "Denied by
+  …" in the tab that sent it, until that page is loaded again: "Only you see
+  your answer."
+
 - **The switch.** The session's header has **Terminal | Chat** after its name
   (below `sm`, two items of More). Before the agent's first reply a press is
   sent and the line says what the server answered; pressed during a turn, the move is made

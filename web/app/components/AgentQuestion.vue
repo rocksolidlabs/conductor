@@ -25,6 +25,8 @@ const props = withDefaults(
   }>(),
   { answersElsewhere: false },
 )
+/** The card grows by its reason, drawn next with no entry coming (ChatView's keepCard). */
+const emit = defineEmits<{ drawing: [] }>()
 
 const open = computed(() => props.entry.state === 'open')
 const asked = computed(() => parseAsk(props.entry.ask))
@@ -34,6 +36,8 @@ const picked = computed(() => (props.entry.state === 'allowed' && props.entry.pi
 const typed = useTypedAnswers()
 /** This tab's own typed answer, once it was taken. */
 const own = computed(() => (props.entry.state === 'allowed' && !props.entry.picked ? typed.of(props.entry.question ?? '') : ''))
+/** The reason this tab denied it with, once it was taken. */
+const denied = computed(() => (props.entry.state === 'denied' ? typed.of(props.entry.question ?? '') : ''))
 const words = ref('')
 const reason = ref('')
 const sending = ref(false)
@@ -49,6 +53,9 @@ async function send(a: Pick<PermissionAnswer, 'choice' | 'pick' | 'text' | 'mess
   try {
     await props.answer({ question: props.entry.question ?? '', call: props.entry.call ?? '', sha256: props.entry.inputSha256 ?? '', ...a })
     if (a.text) typed.remember(props.entry.question, a.text)
+    if (a.message) typed.remember(props.entry.question, a.message)
+    // Its card drawn closed already: it grows by the reason. Otherwise the reason is drawn with the entry's end.
+    if (a.message && !open.value) emit('drawing')
   } catch (e) {
     said.value = (e instanceof ReplyError && PERMISSION_FAILED[e.code]) || 'The answer was not sent.'
   } finally {
@@ -120,7 +127,13 @@ function dropRepeat(e: KeyboardEvent) {
       <p class="text-sm break-words whitespace-pre-wrap text-highlighted" data-agent-question-typed>{{ own }}</p>
       <p class="text-[11px] text-muted" data-permission-end>{{ OWN_ANSWER_LINE }}</p>
     </template>
-    <p v-else class="text-xs break-words text-muted" data-permission-end>{{ end }}<template v-if="picked">{{ ' ' }}<span class="contents" data-card-text><CardLeafView :leaf="picked" /></span></template></p>
+    <template v-else>
+      <p class="text-xs break-words text-muted" data-permission-end>{{ end }}<template v-if="picked">{{ ' ' }}<span class="contents" data-card-text><CardLeafView :leaf="picked" /></span></template></p>
+      <template v-if="denied">
+        <p class="text-sm break-words whitespace-pre-wrap text-highlighted" data-permission-reason>{{ denied }}</p>
+        <p class="text-[11px] text-muted">{{ OWN_ANSWER_LINE }}</p>
+      </template>
+    </template>
     <p v-if="said" class="text-xs text-error" role="status" data-permission-said>{{ said }}</p>
   </section>
 </template>

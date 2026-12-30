@@ -411,6 +411,19 @@ type openPermission struct {
 	claim   uint64
 	handed  bool
 	stop    func() bool
+	// stopped says a Stop was given to the agent while it waited
+	// (Interrupt).
+	stopped bool
+}
+
+// endWords is what a request that ends by itself says: that the turn was
+// stopped, where a Stop was given to the agent while it waited or is being
+// given now, else why. The caller holds s.mu.
+func (r *openPermission) endWords(p *protocolWay, why string) string {
+	if r.stopped || p.stops > 0 {
+		return TurnStoppedWords
+	}
+	return why
 }
 
 // busyLocked says a message's turn is under way or a turn runs: the next
@@ -1183,6 +1196,9 @@ func (s *Local) Interrupt(ctx context.Context, by *Subscription) error {
 		}
 		if p.turnEnds == turnEnds {
 			p.turnAsked = false
+			for _, r := range p.perms {
+				r.stopped = true
+			}
 		}
 	}
 	restarts := restart && p.gen == gen && !p.restarting && !p.stopping && !s.info.Status.Ended()
@@ -2093,10 +2109,11 @@ func (e protocolEvents) ToolEnded(ref string, r ToolResult) {
 	s.transcript.putPart(t.seq, PartOutput, output, cut, false)
 	out.captured = append(out.captured, capturedPiece{key: pieceKey(t.seq, PartOutput), b: output})
 	// The stream showed the call's result: a request about it was
-	// answered by the agent's own rules.
+	// answered by the agent's own rules, or a Stop ended it.
 	for _, pr := range append([]*openPermission(nil), p.perms...) {
 		if pr.call != "" && pr.call == ref {
-			s.closePermissionLocked(p, pr, PermissionWithdrawn, AnsweredByAgentWords, &Verdict{Cancel: true, Message: AnsweredByAgentWords}, &out)
+			why := pr.endWords(p, AnsweredByAgentWords)
+			s.closePermissionLocked(p, pr, PermissionWithdrawn, why, &Verdict{Cancel: true, Message: why}, &out)
 		}
 	}
 	if len(p.resulted) >= 2*MaxTranscriptEntries {
@@ -2367,7 +2384,7 @@ func (e protocolEvents) PermissionWithdrawn(ref string) {
 				// What was seen: the program took it back.
 				why = ServerWithdrawnWords
 			}
-			s.closePermissionLocked(p, r, PermissionWithdrawn, why, nil, &out)
+			s.closePermissionLocked(p, r, PermissionWithdrawn, r.endWords(p, why), nil, &out)
 			// The agent took it back itself: nothing to answer.
 			out.replies = nil
 			break
