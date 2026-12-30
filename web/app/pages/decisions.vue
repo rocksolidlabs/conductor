@@ -124,6 +124,10 @@ async function answer(r: string, a: InboxAction, text?: string, taken?: ReplyTak
     answering.value = answering.value.filter((_, k) => k !== i)
   }
 }
+const pill = useNeedsCursor()
+/** The number keys answer the open item here: at lg, where they are drawn, and while no pill takes the digits for its own question. */
+const numbers = computed(() => wide.value && !pill.shown.value)
+useAnswerKeys({ numbers: () => numbers.value, item: () => item.value, resting: () => resting.value || !!busy.value, answer: (r, a) => void answer(r, a) })
 /** Who reads the page: its own responses on a record are judged by the read with it (SW1 PR-9). */
 const operatorSubject = useOperatorSubject()
 /** Whether the record's DecisionRespond draws its buttons: its card then leaves out its option rows (UX1 PR-20). */
@@ -276,6 +280,7 @@ const lastClosed = computed(() => lastClosedWords(state.value.closed, recent.val
             :refusal="refusal"
             :unknown="unknown"
             :resting="resting"
+            :numbers="numbers"
             :ask-brakeman="askBrakeman"
             :asking-brakeman="askingBrakeman"
             :confirm-question="confirmQuestion"

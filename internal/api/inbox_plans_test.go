@@ -36,6 +36,9 @@ func TestInboxPlanItems(t *testing.T) {
 	if !slices.Equal(actionNames(it), []string{"approve", "withdraw"}) || it.Subject != planRef(1) || !actionOf(t, it, "withdraw").Confirm {
 		t.Fatalf("its item: %+v", it)
 	}
+	if actionOf(t, it, "approve").Key != 1 || actionOf(t, it, "withdraw").Key != 0 {
+		t.Fatalf("its keys: %+v", it.Actions)
+	}
 	if !strings.Contains(it.Blocking.Words, "Nothing runs for CND-1 until a revision is approved and launched") || it.Evidence[0].Ref != "ticket:CND-1" {
 		t.Fatalf("blocking and evidence: %+v %+v", it.Blocking, it.Evidence)
 	}
@@ -116,7 +119,11 @@ func TestInboxPlanScopeSaysYolo(t *testing.T) {
 	first := p.proposed(t, saved.ID, nil)
 	p.expect(t, "POST", "/api/dispatch/plans/"+first+"/approve", map[string]any{"opId": opID()}, http.StatusOK, "")
 	p.proposed(t, saved.ID, nil)
-	scope := actionOf(t, p.itemOf(t, planRef(2)), "approve").Scope
+	approve := actionOf(t, p.itemOf(t, planRef(2)), "approve")
+	if approve.Key != 0 {
+		t.Fatalf("a plan with yolo on is approved by a key: %+v", approve)
+	}
+	scope := approve.Scope
 	for _, want := range []string{"yolo on", "sets revision 1's approval superseded", "build", "cat", "launching is a separate step"} {
 		if !strings.Contains(scope, want) {
 			t.Fatalf("the scope %q lacks %q", scope, want)

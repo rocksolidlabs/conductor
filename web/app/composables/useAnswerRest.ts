@@ -16,7 +16,7 @@ export function useAnswerRest(item: () => InboxItem | null): Readonly<Ref<boolea
   watch(
     () => {
       const it = item()
-      return it ? JSON.stringify([it.ref, it.question, it.actions.map((a) => [a.name, a.label, a.input])]) : ''
+      return it ? JSON.stringify([it.ref, it.question, it.actions.map((a) => [a.name, a.label, a.input, a.key])]) : ''
     },
     (board) => {
       clearTimeout(timer)

@@ -47,6 +47,13 @@ export interface InboxAction {
   scope: string
   /** Asked first (Accept anyway, Cancel, Withdraw). */
   confirm?: boolean
+  /**
+   * The number key that presses it, 1 to 9: its place in the agent's own list (its item's, for a task's or a plan's). None for one
+   * that lasts or asks first, for a question asked at start, and where the question's words are cut.
+   */
+  key?: number
+  /** It allows from now on, not this request alone: drawn apart, in amber, and no number presses it. */
+  lasts?: boolean
   /** The operation's own route: `/ws/sessions/{id}` (the answer message), `POST /api/…`. */
   route: string
   /** The ref the action's steps are read under, when not the item's own: a blocker's question tracks its task's Cancel as the task's. */
@@ -84,6 +91,8 @@ export interface InboxItem {
   /** brief:<br-n>/<item>, the card the brief came from. */
   card?: string
   question: string
+  /** The question's words are at their bound: more of them may stand where it was asked. */
+  cut?: boolean
   answerer: string
   routedTo?: Array<{ kind: string; name: string }>
   routedRule?: string

@@ -30,3 +30,29 @@ describe('a board that rests', () => {
     expect(tags('section')[0]).toContain('@keydown.capture="dropRepeat"')
   })
 })
+
+describe("a board's answers", () => {
+  it('draws what lasts after the field, in a group of its own that says so once, amber, and with no key', () => {
+    const group = template.slice(template.indexOf('data-inbox-lasting'), template.indexOf('data-inbox-scopes-toggle'))
+    expect(template.indexOf('data-inbox-lasting')).toBeGreaterThan(template.indexOf('<form v-if="line"'))
+    expect(src).toContain('const answers = computed(() => choices.value.filter((a) => !a.lasts))')
+    expect(src).toContain('const lasting = computed(() => choices.value.filter((a) => a.lasts))')
+    expect(group.match(/\{\{ MODE_CHOICE \}\}/g)).toHaveLength(1)
+    expect(group).toContain('color="warning"')
+    expect(group).not.toMatch(/data-key|keyshortcuts/)
+  })
+
+  it('draws a key only with `numbers`, as a cap whose number is no text of the button', () => {
+    const caps = tags('span').filter((t) => t.includes('data-key'))
+    expect(caps).toHaveLength(2)
+    for (const c of caps) expect(c).toMatch(/data-mono="key" :data-key="a\.key" aria-hidden="true" \/>$/)
+    expect(template.match(/<template v-if="numbers && a\.key && busy !== a\.label" #leading>/g)).toHaveLength(2)
+    expect(template.match(/:aria-keyshortcuts="numbers && a\.key \? String\(a\.key\) : undefined"/g)).toHaveLength(2)
+  })
+
+  it("says in one quiet line that a cut question is read whole elsewhere, and where to answer in one's own words", () => {
+    expect(tags('div').filter((t) => t.includes('data-inbox-way'))).toHaveLength(1)
+    expect(src).toContain('`This question is cut here. Read it whole in the ${place} before you answer.`')
+    expect(src).toContain("line.value ? '' : `To answer in your own words, open the ${place}.`")
+  })
+})

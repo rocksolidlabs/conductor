@@ -319,7 +319,8 @@ a field, are not drawn. A maintainer decides before the queue has number
 keys. Until then a digit typed in a field is text, and one press has one
 board as its target.
 
-Not yet: everywhere. Today's number keys cannot be used for a queue:
+Not yet: everywhere but the Needs you page, as below. Other number keys
+cannot be used for a queue:
 `QuickReplyBar.vue` listens on the window, once for each bar on the page.
 It skips fields and terminals, but with a bar on each board one digit
 could answer several.
@@ -332,9 +333,18 @@ On the Needs you page (#1436) these hold today:
 - Once this window's own answer is taken and nothing is left to answer, the
   page leaves the board: the oldest open one takes its place, and on a
   phone the list shows. No one else's answer moves the page.
+- From 1024 px, an answer of the open board shows its number in a key cap,
+  the agent's own number, so that numbers may skip. None is given to an
+  answer that lasts or that asks first, to a question asked at start, to
+  one whose words are cut, to a plan with Yolo on, or to a run's decision.
+- A digit in a field, a terminal, the sidebar's list, the palette or a
+  run's tile, or while the pill or a dialog shows, is not the board's.
+- What lasts stands under the other answers and the field, in amber, with
+  one line that says so.
+- A board is at most 700 px wide, and an answer's words wrap, never cut.
 
-Checks: `answer-keys.spec.ts`, `BoardAnswers.test.ts` and
-`useAnswerRest.test.ts`, for that page.
+Checks: `answer-keys.spec.ts`, `BoardAnswers.test.ts`,
+`useAnswerRest.test.ts` and `useAnswerKeys.test.ts`, for that page.
 
 ### Stop, and the words that wait
 

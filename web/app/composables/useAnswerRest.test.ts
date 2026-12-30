@@ -46,6 +46,7 @@ describe('useAnswerRest', () => {
       board({ ref: 'question:a/2', question: 'Which now?', actions: [action('Yes'), action('Never')] }),
       board({ ref: 'question:a/2', question: 'Which now?', actions: [action('Yes'), action('Never', { input: '9' })] }),
       board({ ref: 'question:a/2', question: 'Which now?', actions: [action('Yes')] }),
+      board({ ref: 'question:a/2', question: 'Which now?', actions: [action('Yes', { key: 1 })] }),
     ]) {
       item.value = next
       expect(resting.value, JSON.stringify(next)).toBe(true)

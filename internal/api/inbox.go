@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -103,16 +104,19 @@ type inboxSummary struct {
 // receipts) are never cut; display fields are cut on a rune boundary until
 // their encoded form fits.
 type inboxItem struct {
-	Ref        string             `json:"ref"`
-	Subject    string             `json:"subject"`
-	Kind       string             `json:"kind"`
-	State      string             `json:"state,omitempty"` // a DR1 record's
-	Since      time.Time          `json:"since"`
-	Title      string             `json:"title"`   // 200
-	Brief      string             `json:"brief"`   // 2 KiB
-	BriefBy    string             `json:"briefBy"` // conductor | brakeman
-	Card       string             `json:"card,omitempty"`
-	Question   string             `json:"question"` // exact: at most 500 raw bytes
+	Ref      string    `json:"ref"`
+	Subject  string    `json:"subject"`
+	Kind     string    `json:"kind"`
+	State    string    `json:"state,omitempty"` // a DR1 record's
+	Since    time.Time `json:"since"`
+	Title    string    `json:"title"`   // 200
+	Brief    string    `json:"brief"`   // 2 KiB
+	BriefBy  string    `json:"briefBy"` // conductor | brakeman
+	Card     string    `json:"card,omitempty"`
+	Question string    `json:"question"` // exact: at most 500 raw bytes
+	// Cut says the question's words are at their bound, so more of them may
+	// stand where it was asked: its answers have no number.
+	Cut        bool               `json:"cut,omitempty"`
 	Answerer   string             `json:"answerer"`
 	RoutedTo   []inboxDestination `json:"routedTo,omitempty"`
 	RoutedRule string             `json:"routedRule,omitempty"` // 200
@@ -169,7 +173,13 @@ type inboxAction struct {
 	TicketRev int64  `json:"ticketRev,omitempty"`
 	Scope     string `json:"scope"` // 1 KiB
 	Confirm   bool   `json:"confirm,omitempty"`
-	Route     string `json:"route"` // 200
+	// Key is the number key that presses it, 1 to 9: its place in the
+	// agent's own list (or the item's, for a task's or a plan's), none for
+	// one that lasts, that asks first, or of a list that is Conductor's own.
+	Key int `json:"key,omitempty"`
+	// Lasts says the answer allows from now on, not this request alone.
+	Lasts bool   `json:"lasts,omitempty"`
+	Route string `json:"route"` // 200
 	// Track is the ref the action's steps are read under
 	// (GET /api/inbox/track), when it is not the item's own: a task's
 	// command carried by a blocker's question is tracked as the task's.
@@ -296,6 +306,51 @@ func (it *inboxItem) addAction(a inboxAction) {
 	}
 	a.Label, a.Scope, a.Route = fitText(a.Label, 80), fitText(a.Scope, 1<<10), fitText(a.Route, 200)
 	it.Actions = append(it.Actions, a)
+}
+
+// number gives each action that one press finishes its place in the item as
+// its key.
+func (it *inboxItem) number() {
+	for i := range min(len(it.Actions), 9) {
+		if !it.Actions[i].Confirm {
+			it.Actions[i].Key = i + 1
+		}
+	}
+}
+
+// lastingWords are an answer's own words that say it allows from now on, for
+// one its agent's recipe does not mark (session.Option's Mode).
+var lastingWords = regexp.MustCompile(`(?i)\balways allow\b|\bdon['’]t ask again\b`)
+
+// numberedOption is a choice of the agent's question with what its place in
+// the agent's own list and its words say of it.
+type numberedOption struct {
+	session.Option
+	key   int
+	lasts bool
+}
+
+// numbered is the choices of the question a, in the agent's order. None has
+// a key in a list that is Conductor's own (a question at start) or under
+// words that are cut.
+func numbered(a session.Attention, cut bool) []numberedOption {
+	out := make([]numberedOption, len(a.Options))
+	for i, o := range a.Options {
+		out[i] = numberedOption{Option: o, lasts: o.Mode || lastingWords.MatchString(o.Label)}
+		if i < 9 && !out[i].lasts && !cut && a.Source != session.SourceTrust {
+			out[i].key = i + 1
+		}
+	}
+	return out
+}
+
+// takesLine reports whether the question a takes a typed line: one that
+// expects words, or one with no choices; never one read off a terminal, at
+// start or during the work, nor a permission dialog whose choices could not
+// be read: those take keys, and the session refuses a line.
+func takesLine(a session.Attention) bool {
+	return (a.Kind == session.KindPrompt || len(a.Options) == 0) &&
+		a.Source != session.SourceTrust && a.Source != session.SourceQuestion && a.Kind != session.KindPermission
 }
 
 // summary is the item as the list shows it.
@@ -567,8 +622,11 @@ func (rd *inboxRead) questionItem(info session.Info) (*inboxItem, bool) {
 		it.Blocking.Words = fitText(agent+" does nothing until it is answered", 500)
 		// The choices, a mode choice last as the reply bar orders them,
 		// then a line for a question that takes one.
-		opts := slices.Clone(a.Options)
-		slices.SortStableFunc(opts, func(x, y session.Option) int {
+		// A cut question's words end within the last character's bytes of
+		// their bound (at most 3 short of it).
+		it.Cut = len(a.Message) >= session.MaxAttentionMessage-3
+		opts := numbered(a, it.Cut)
+		slices.SortStableFunc(opts, func(x, y numberedOption) int {
 			return cmp.Compare(btoi(x.Mode), btoi(y.Mode))
 		})
 		plan := ""
@@ -590,9 +648,9 @@ func (rd *inboxRead) questionItem(info session.Info) (*inboxItem, bool) {
 			case hosted:
 				scope = fmt.Sprintf("Answers %s's question with the choice '%s'%s", info.Name, o.Label, plan)
 			}
-			it.addAction(inboxAction{Name: "answer", Label: o.Label, Input: o.Input, Expect: a.ID, Route: route, Scope: scope})
+			it.addAction(inboxAction{Name: "answer", Label: o.Label, Input: o.Input, Expect: a.ID, Key: o.key, Lasts: o.lasts, Route: route, Scope: scope})
 		}
-		if a.Kind == session.KindPrompt || len(a.Options) == 0 {
+		if takesLine(a) {
 			scope := fmt.Sprintf("Types the line you write into the terminal of %s and enters it%s", info.Name, plan)
 			switch {
 			case chat:
@@ -779,6 +837,7 @@ func (rd *inboxRead) taskItem(run crew.Run, task crew.TaskState) (*inboxItem, bo
 		it.Revision = strconv.FormatInt(set.Revision, 10)
 		if task.State == "failed" {
 			rd.taskActions(it, run, set, "")
+			it.number()
 			open = len(set.Commands) > 0
 		}
 	}
@@ -925,6 +984,10 @@ func (rd *inboxRead) planItem(p dispatch.OpenPlan, open bool) *inboxItem {
 	if open && !starting {
 		it.addAction(inboxAction{Name: "withdraw", Label: "Withdraw", Expect: rev, Confirm: true, Route: route + "withdraw",
 			Scope: fmt.Sprintf("Withdraws revision %d of %s at its revision %s: it can no longer be approved or launched", p.N, p.Key, rev)})
+	}
+	// Yolo is a permission that lasts: such a plan is pressed, never keyed.
+	if !body.facts.yolo(rd.s.cfg.Yolo) {
+		it.number()
 	}
 	it.block("ticket:" + p.Key)
 	it.Blocking.Words = fitText(fmt.Sprintf("Nothing runs for %s until a revision is approved and launched", p.Key), 500)

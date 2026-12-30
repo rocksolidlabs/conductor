@@ -283,6 +283,68 @@ func TestInboxHeldTurnOffersNoAnswer(t *testing.T) {
 	}
 }
 
+// What a board's number keys rest on (#1436): an answer's key is its place
+// in the agent's own list, whatever the order it is drawn in; one that lasts
+// (marked by the recipe, or by its words) is said to and has none, nor has
+// any answer at start, of a question whose words are cut, or past 9. A line
+// is offered only where the session takes one.
+func TestInboxNumbersTheAnswers(t *testing.T) {
+	e := newTestEnv(t, nil)
+	id := sessionHex("numbers")
+	claude := []session.Option{{Label: "Yes", Input: "1"}, {Label: "Yes, and always allow access to tmp/ from this project", Input: "2"}, {Label: "Yes, and use auto mode", Input: "3", Mode: true}, {Label: "No", Input: "4"}}
+	many := make([]session.Option, 11)
+	for i := range many {
+		many[i] = session.Option{Label: fmt.Sprintf("c%d", i+1), Input: "x"}
+	}
+	plain := []session.Option{{Label: "Yes", Input: "1"}, {Label: "No", Input: "2"}}
+	yesNo := []string{"Yes 1", "No 2"}
+	for name, c := range map[string]struct {
+		a    session.Attention
+		want []string
+		line bool
+		cut  bool
+	}{
+		"the agent's places": {a: session.Attention{Message: "Allow?", Source: session.SourceQuestion, Kind: session.KindPermission, Options: claude},
+			want: []string{"Yes 1", "Yes, and always allow access to tmp/ from this project 0 lasts", "No 4", "Yes, and use auto mode 0 lasts"}},
+		"the other wording": {a: session.Attention{Message: "Run it?", Source: session.SourceQuestion, Kind: session.KindPermission, Options: []session.Option{{Label: "Yes, and don't ask again for this command", Input: "1"}, {Label: "Yes, and don’t ask again", Input: "2"}, {Label: "Do not ask against it", Input: "3"}}},
+			want: []string{"Yes, and don't ask again for this command 0 lasts", "Yes, and don’t ask again 0 lasts", "Do not ask against it 3"}},
+		"at start":                   {a: session.Attention{Message: "Trust it?", Source: session.SourceTrust, Kind: session.KindPrompt, Options: plain}, want: []string{"Yes 0", "No 0"}},
+		"at start, with no choices":  {a: session.Attention{Message: "The code?", Source: session.SourceTrust, Kind: session.KindPrompt}},
+		"a permission not read":      {a: session.Attention{Message: "Allow?", Source: session.SourceAPI, Kind: session.KindPermission}},
+		"a dialog that wants words":  {a: session.Attention{Message: "Which?", Source: session.SourceQuestion, Kind: session.KindPrompt, Options: plain}, want: yesNo},
+		"words cut to their bound":   {a: session.Attention{Message: strings.Repeat("a", session.MaxAttentionMessage-3), Source: session.SourceAPI, Kind: session.KindPrompt, Options: plain}, want: []string{"Yes 0", "No 0"}, line: true, cut: true},
+		"words just under the bound": {a: session.Attention{Message: strings.Repeat("a", session.MaxAttentionMessage-4), Source: session.SourceAPI, Options: plain}, want: yesNo},
+		"past nine":                  {a: session.Attention{Message: "Which?", Source: session.SourceAPI, Options: many}, want: []string{"c1 1", "c2 2", "c3 3", "c4 4", "c5 5", "c6 6", "c7 7", "c8 8", "c9 9", "c10 0"}},
+		"a prompt":                   {a: session.Attention{Message: "Which?", Source: session.SourceAPI, Kind: session.KindPrompt, Options: plain}, want: yesNo, line: true},
+		"a question with no choices": {a: session.Attention{Message: "Which name?", Source: session.SourceAPI}, line: true},
+	} {
+		c.a.State, c.a.ID = session.AttentionNeedsInput, "00000000000000aa"
+		it, ok := e.srv.newInboxRead(context.Background()).questionItem(session.Info{ID: id, Name: "numbers", Attention: c.a})
+		if !ok {
+			t.Fatalf("%s: no item", name)
+		}
+		var got []string
+		line := false
+		for _, a := range it.Actions {
+			if a.Text {
+				line = true
+				if a.Key != 0 || a.Lasts {
+					t.Errorf("%s: the line %+v", name, a)
+				}
+				continue
+			}
+			words := fmt.Sprintf("%s %d", a.Label, a.Key)
+			if a.Lasts {
+				words += " lasts"
+			}
+			got = append(got, words)
+		}
+		if !slices.Equal(got, c.want) || line != c.line || it.Cut != c.cut {
+			t.Errorf("%s: %q, a line %v, cut %v", name, got, line, it.Cut)
+		}
+	}
+}
+
 // A question that mirrors a durable decision (Program item DR1) is an item
 // with no answer: the session refuses every reply naming it, so the inbox
 // offers none, and its words name the decision and where it is answered
@@ -456,7 +518,7 @@ func maxItem() *inboxItem {
 		Question: esc(session.MaxAttentionMessage), Answerer: fitText(esc(200), 120), RoutedRule: fitText(esc(400), 200),
 		Revision: strings.Repeat("9", 64), Now: fitText(esc(900), 500), WhyHuman: fitText(esc(3000), 1<<10),
 		Uncertainty: fitText(esc(3000), 1<<10), Authorizes: fitText(esc(3000), 1<<10), CardRev: strings.Repeat("9", 64),
-		CardNote: fitText(esc(400), 200), Recommended: 5, State: ledger.DecisionSuperseded}
+		CardNote: fitText(esc(400), 200), Recommended: 5, State: ledger.DecisionSuperseded, Cut: true}
 	it.Subject = it.Ref
 	for range ext.MaxDestinations {
 		it.RoutedTo = append(it.RoutedTo, inboxDestination{Kind: "person", Name: strings.Repeat("<", ext.MaxDestinationName)})
@@ -470,7 +532,7 @@ func maxItem() *inboxItem {
 	five := 5
 	for range inboxActions {
 		it.Actions = append(it.Actions, inboxAction{Name: "answer", Label: fitText(esc(100), 80), Input: ctl, Text: true, Choice: &five, Expect: strings.Repeat("9", 64),
-			TicketRev: 1 << 62, Scope: fitText(esc(2000), 1<<10), Confirm: true, Route: fitText(esc(400), 200)})
+			TicketRev: 1 << 62, Scope: fitText(esc(2000), 1<<10), Confirm: true, Key: 9, Lasts: true, Route: fitText(esc(400), 200)})
 	}
 	for range 6 {
 		it.Considered = append(it.Considered, cardAlternative{Label: fitText(esc(400), 320), Tradeoffs: fitText(esc(3000), 1<<10)})
