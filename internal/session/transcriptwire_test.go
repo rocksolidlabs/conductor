@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -250,6 +251,60 @@ func TestReplayAfterResumePoint(t *testing.T) {
 		}
 		if last := got[len(got)-1]; last.Mark != newest {
 			t.Fatalf("after %d: the newest replayed is mark %d of %d", after, last.Mark, newest)
+		}
+	}
+}
+
+// Many small entries are replayed in pages of at most
+// proto.MaxTranscriptPage each (#1448: a client refuses a larger one
+// whole), every entry once and in order, more said only when a change was
+// left out or the mark is none this transcript gave.
+func TestReplayPagesHoldTheirEntries(t *testing.T) {
+	s, _, f := protocolSession(t, Options{})
+	for i := range 250 {
+		f.Notice("n", fmt.Sprint(i))
+	}
+	s.mu.Lock()
+	mark := s.transcript.mark
+	s.mu.Unlock()
+	all := allEntries(t, s)
+	for _, c := range []struct {
+		after uint64
+		more  bool
+	}{{0, false}, {mark - 130, false}, {mark - proto.MaxTranscriptPage, false}, {mark + 5, true}} {
+		var want, got []uint64
+		for _, e := range all {
+			if e.Mark > c.after || c.after > mark {
+				want = append(want, e.Seq)
+			}
+		}
+		sink := newChanSink(false)
+		sub, err := s.AttachWith(AttachOptions{Role: RoleView, TranscriptAfter: c.after}, sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages := 0
+		for _, w := range wireOf(t, sub, sink) {
+			if w.typ != proto.TypeTranscript {
+				continue
+			}
+			pages++
+			if len(w.entries) > proto.MaxTranscriptPage {
+				t.Errorf("after %d: a page of %d entries", c.after, len(w.entries))
+			}
+			if w.more != c.more {
+				t.Errorf("after %d: more %v", c.after, w.more)
+			}
+			for _, e := range w.entries {
+				got = append(got, e.Seq)
+			}
+		}
+		s.Detach(sub)
+		if !slices.Equal(got, want) {
+			t.Errorf("after %d: %d entries replayed, want %d, each once and in order: %v", c.after, len(got), len(want), got)
+		}
+		if n := (len(want) + proto.MaxTranscriptPage - 1) / proto.MaxTranscriptPage; pages != n {
+			t.Errorf("after %d: %d entries in %d pages, want %d", c.after, len(want), pages, n)
 		}
 	}
 }
