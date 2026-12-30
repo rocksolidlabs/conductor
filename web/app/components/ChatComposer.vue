@@ -152,7 +152,7 @@ const boxPlaceholder = computed(() => {
   const a = props.agent?.asked
   // Where the line of keys is drawn under the box, it says what @ and / do: the placeholder names the agent alone.
   if (!a?.reply) return props.agent?.expand && !keysShown.value ? `Message ${who.value} · @ for a file, / for a command` : `Message ${who.value}`
-  if (a.plan) return 'Approve the plan above, or write what should be different'
+  if (a.plan) return 'Write what should be different'
   return a.choices ? 'Pick an answer above, or type your own' : `Answer ${who.value}…`
 })
 /** The agent's line begins with /: what the session does with a command is said then, and only then. */
