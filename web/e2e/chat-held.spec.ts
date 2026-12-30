@@ -196,3 +196,64 @@ test('a held line taken back after a long chat: loaded again, every message stan
     await page.context().close()
   }
 })
+
+test('a chat of many short messages is whole after a reload, and in a window whose connection was cut while more came (#1448)', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started })
+  const other = await dayPage(browser, { server: own.started })
+  // The seam: every WebSocket the second window opens is kept, so that the test can drop the session's.
+  await other.addInitScript(() => {
+    const Native = window.WebSocket
+    const kept: Array<InstanceType<typeof Native>> = []
+    ;(window as unknown as { __sockets: typeof kept }).__sockets = kept
+    window.WebSocket = class extends Native {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols)
+        kept.push(this)
+      }
+    } as typeof Native
+  })
+  try {
+    const { s } = await launch(own.api, sessions, 'e2e many short messages')
+    const view = await openSession(page, s.id)
+    await firstTurn(page, own.api, s.id)
+    await toChat(own.api, s.id, view)
+    const reply = (i: number) => `stub chat: short message ${i}.`
+    const send = async (i: number) => {
+      budget(LONG_MS)
+      await say(page, `short message ${i}.`)
+      await expect(turnWith(page, reply(i))).toHaveAttribute('data-turn-outcome', 'done', { timeout: LONG_MS })
+    }
+    /** Every reply up to the n-th stands in the window, each in a turn of its own that is done. */
+    const whole = async (p: Page, n: number) => {
+      budget(2 * LONG_MS)
+      const turns = p.locator('[data-chat-turn][data-turn-outcome="done"]').filter({ hasText: 'stub chat: short message' })
+      await expect(turns).toHaveCount(n, { timeout: LONG_MS })
+      for (const [i, text] of (await turns.allTextContents()).entries()) expect(text).toContain(reply(i + 1))
+    }
+    // About four entries a message: past the 100 entries a page takes, far below the replay's 256 KiB.
+    const messages = 32
+    for (let i = 1; i <= messages; i++) await send(i)
+    expect(Number(await page.locator('[data-chat-view]').getAttribute('data-chat-entries'))).toBeGreaterThan(100)
+    await page.reload()
+    await whole(page, messages)
+
+    // The second window's connection is cut, and brought back between two of five more.
+    await openSession(other, s.id, 'protocol')
+    await whole(other, messages)
+    budget(2 * LONG_MS + STEP_MS)
+    await other.evaluate((id) => {
+      const kept = (window as unknown as { __sockets: Array<{ url: string; close: () => void }> }).__sockets
+      kept.filter((w) => w.url.includes(`/ws/sessions/${id}`)).at(-1)?.close()
+    }, s.id)
+    const again = other.getByRole('button', { name: 'Reconnect', exact: true })
+    await expect(again).toBeVisible({ timeout: LONG_MS })
+    for (let i = 1; i <= 3; i++) await send(messages + i)
+    await again.click()
+    for (let i = 4; i <= 5; i++) await send(messages + i)
+    await whole(other, messages + 5)
+    await whole(page, messages + 5)
+  } finally {
+    await other.context().close()
+    await page.context().close()
+  }
+})
