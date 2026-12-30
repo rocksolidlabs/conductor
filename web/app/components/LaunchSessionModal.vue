@@ -11,7 +11,7 @@ const launchModal = useLaunchModal()
 const emit = defineEmits<{ launched: [session: SessionInfo] }>()
 
 const msg = useLine()
-// What the launch knows (its words, its choices, its start) is the app's, shared: useNewWork. What looks for an element is here.
+// What the launch knows (its words, its choices, its start) is the frame's, shared: useNewWork. What looks for an element is here.
 const work = useNewWork()
 const {
   state, message, onTaskInput, messageError, submitting, error, errorCode,

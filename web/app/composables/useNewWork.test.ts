@@ -1,12 +1,13 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, nextTick, ref, type Ref } from 'vue'
+import { createRenderer, h, nextTick, ref, type Ref } from 'vue'
 import type { AgentInfo, SessionInfo } from './useSessions'
 import { ApiError } from './useApi'
 import { useLaunchModal } from './useLaunchModal'
 // Imported with the file, not inside a test. Its auto-imports are globals read when it is made, stubbed below.
-import { newWorkForTest, useNewWork, type NewWorkPage } from './useNewWork'
+import { provideNewWork, useNewWork, type NewWorkPage } from './useNewWork'
 
-// What a launch knows, in one shared place (#1435): one instance for whoever shows it, each press telling the page it was made in and no
+// What a launch knows, in one shared place (#1435): one instance for whoever shows it in a frame, each press telling the page it was made in and no
 // other, and an answer that comes in a later opening touching nothing there. The app's functions are globals: each is stubbed, what the
 // server is asked held until the test answers it.
 
@@ -61,12 +62,40 @@ beforeEach(() => {
   vi.stubGlobal('useDesktop', () => ({ isDesktop: ref(false) }))
   vi.stubGlobal('useAccounts', () => ({ store: { load: async () => void reads.accounts++ }, doc: ref({ adapters: [{ adapter: 'claude-code', default: 'default' }], accounts: [] }), problem: ref('') }))
   vi.stubGlobal('useCapacity', () => ({ store: { watch: async () => {}, unwatch: () => {} }, entry: () => ({ view: null }) }))
-  newWorkForTest()
 })
 afterEach(() => {
-  newWorkForTest()
+  for (const f of up) f.gone()
   vi.unstubAllGlobals()
 })
+
+// Vue's own renderer, drawing nothing: a frame's setup, what it gives to those inside it, and its end are the app's.
+const { createApp } = createRenderer<object, object>({
+  insert: () => {},
+  remove: () => {},
+  patchProp: () => {},
+  createElement: () => ({}),
+  createText: () => ({}),
+  createComment: () => ({}),
+  setText: () => {},
+  setElementText: () => {},
+  parentNode: () => null,
+  nextSibling: () => null,
+})
+type Work = ReturnType<typeof useNewWork>
+type Frame = { work: Work; beside: Work; gone: () => void }
+const up = new Set<Frame>()
+/** The app's frame put up, as layouts/default.vue: two inside it show the launch. */
+function frame(): Frame {
+  const inside: Work[] = []
+  const Shows = { setup: () => (inside.push(useNewWork()), () => null) }
+  const app = createApp({ setup: () => (provideNewWork(), () => h('div', [h(Shows), h(Shows)])) })
+  app.mount({})
+  const made: Frame = { work: inside[0]!, beside: inside[1]!, gone: () => up.delete(made) && app.unmount() }
+  up.add(made)
+  return made
+}
+/** The launch in the test's one frame. */
+const here = (): Work => ([...up][0] ?? frame()).work
 
 /** Everything the stubs answer by themselves has answered, and what follows from it is done. */
 const settle = () => new Promise((r) => setTimeout(r, 0))
@@ -88,7 +117,7 @@ function pageOf() {
 
 /** A page that opens the launch, its catalog answered. */
 async function opened(p?: Parameters<ReturnType<typeof useLaunchModal>['show']>[0], list = catalogOf('claude', 'codex')) {
-  const work = useNewWork()
+  const work = here()
   useLaunchModal().show(p)
   await settle()
   catalog.calls.at(-1)!.answer(list)
@@ -102,7 +131,6 @@ async function closed() {
 const SOURCE = { id: 'src', name: 'source', attempt: false, cwd: '/repo/src' }
 const cloneOf = { agentId: 'claude', cwd: '/repo/src', args: '--verbose', argv: ['--verbose'], clone: SOURCE }
 
-type Work = ReturnType<typeof useNewWork>
 function type(work: Work) {
   Object.assign(work.state, { name: 'mine', cwd: '/repo/mine', args: '--fast' })
   work.message.value = 'Fix the tests.'
@@ -113,7 +141,7 @@ const fields = (work: Work) => ({ ...work.state, message: work.message.value, mo
 describe('one place, whoever shows it', () => {
   it('gives every caller the same instance: words written through one are read through the other', async () => {
     const one = await opened()
-    const other = useNewWork()
+    const other = [...up][0]!.beside
     expect(other).toBe(one)
     one.message.value = 'Fix the tests.'
     one.state.name = 'mine'
@@ -151,7 +179,7 @@ describe('one place, whoever shows it', () => {
 
   it('reads nothing as it is made, and at each opening the agents, the accounts and the default folder', async () => {
     const asked = () => ({ catalog: catalog.calls.length, ...reads })
-    useNewWork()
+    here()
     await settle()
     expect(asked()).toEqual({ catalog: 0, accounts: 0, paths: 0, last: 0 })
     // The server's record of the last start: once, at the first opening that is not a clone's.
@@ -220,7 +248,7 @@ describe('an answer that comes in a later opening touches nothing in it', () => 
   }
 
   it('a catalog answered for an earlier opening sets nothing', async () => {
-    const work = useNewWork()
+    const work = here()
     useLaunchModal().show({ agentId: 'codex' })
     await settle()
     await closed()
@@ -234,76 +262,84 @@ describe('an answer that comes in a later opening touches nothing in it', () => 
   })
 })
 
-describe('it lives as long as a page shows it', () => {
-  /** What calls it put on the page (a component's setup runs in a scope of its own, stopped as it is taken away). */
-  function mounted() {
-    const scope = effectScope(true)
-    return { work: scope.run(useNewWork)!, gone: () => scope.stop() }
-  }
+it("the app's frame makes the place for everything in it, and a caller with no frame above it gets one of its own", () => {
+  const layout = readFileSync(new URL('../layouts/default.vue', import.meta.url), 'utf8')
+  expect(layout).toMatch(/^provideNewWork\(\)$/m)
+  const { work } = frame()
+  const alone = useNewWork()
+  alone.state.name = 'mine'
+  expect(work.state.name).toBe('')
+  expect(useNewWork().state.name).toBe('')
+})
 
-  it("taken away and shown again: the server's record is read again and its model goes with the launch, a failure of before says nothing, what was typed is gone", async () => {
-    vi.stubGlobal('useSessions', () => ({
-      catalogInfo: catalog.ask,
-      create: create.ask,
-      listPaths: async () => ({ dir: '/home/me' }),
-      lastLaunch: async () => (reads.last++, { agent: 'claude', models: { claude: { model: 'opus', names: ['opus'] } } }),
-    }))
-    const first = mounted()
-    const beside = mounted()
-    expect(beside.work).toBe(first.work)
-    useLaunchModal().show()
-    await settle()
-    type(first.work)
-    await closed()
-    // One of two gone: it lives on for the other.
-    first.gone()
-    expect(useNewWork()).toBe(beside.work)
-    beside.gone()
+// The join page puts up a frame of its own before the one it came from is taken off.
+for (const [how, overlap] of [['taken off before the next is up', false], ['taken off once the next is up', true]] as const) {
+  describe(`it belongs to a frame, ${how}`, () => {
+    /** The next frame up and `first` gone, in this order or the other. */
+    function next(first: Frame): Frame {
+      if (!overlap) first.gone()
+      const second = frame()
+      first.gone()
+      return second
+    }
 
-    const { work } = mounted()
-    expect(work).not.toBe(first.work)
-    useLaunchModal().show()
-    await settle()
-    expect(reads.last).toBe(2)
-    expect(work.state).toMatchObject({ name: '', cwd: '', args: '' })
-    expect(work.message.value).toBe('')
-    catalog.calls[0]!.fail(new Error('the network is down'))
-    await settle()
-    expect(work.error.value).toBe('')
-    expect(work.listNote.value).toBe('checking')
-    catalog.calls[1]!.answer(catalogOf('claude', 'codex'))
-    await settle()
-    expect(work.model.value).toBe('opus')
-    const { page, check } = pageOf()
-    void work.submit(page)
-    check.calls[0]!.answer(true)
-    await settle()
-    expect(create.calls[0]!.args[0]).toMatchObject({ agentId: 'claude', model: 'opus' })
-  })
-
-  for (const [what, prefill, sent] of [['a clone', cloneOf, () => clone], ['a launch', undefined, () => create]] as const) {
-    it(`${what} answered once its page is gone leaves the next one's as it is`, async () => {
-      const first = mounted()
-      await opened(prefill)
+    it("the next one starts empty and reads the server's record again, whose model goes with the launch; a late catalog of before says nothing", async () => {
+      vi.stubGlobal('useSessions', () => ({
+        catalogInfo: catalog.ask,
+        create: create.ask,
+        listPaths: async () => ({ dir: '/home/me' }),
+        lastLaunch: async () => (reads.last++, { agent: 'claude', models: { claude: { model: 'opus', names: ['opus'] } } }),
+      }))
+      const first = frame()
+      useLaunchModal().show()
+      await settle()
       type(first.work)
+      await closed()
+
+      const { work } = next(first)
+      useLaunchModal().show()
+      await settle()
+      expect(reads.last).toBe(2)
+      expect(work.state).toMatchObject({ name: '', cwd: '', args: '' })
+      expect(work.message.value).toBe('')
+      catalog.calls[0]!.fail(new Error('the network is down'))
+      await settle()
+      expect(work.error.value).toBe('')
+      expect(work.listNote.value).toBe('checking')
+      expect(catalog.calls).toHaveLength(2)
+      catalog.calls[1]!.answer(catalogOf('claude', 'codex'))
+      await settle()
+      expect(work.model.value).toBe('opus')
       const { page, check } = pageOf()
-      const press = first.work.submit(page)
+      void work.submit(page)
       check.calls[0]!.answer(true)
       await settle()
-      first.gone()
-      // The page without it left the launch open; it is closed and opened again in the next life.
-      const { work } = mounted()
-      await closed()
-      await opened()
-      type(work)
-      const before = fields(work)
-      expect(before.open).toBe(true)
-      sent().calls[0]!.answer(made('s1'))
-      await press
-      expect(fields(work)).toEqual(before)
+      expect(create.calls[0]!.args[0]).toMatchObject({ agentId: 'claude', model: 'opus' })
     })
-  }
-})
+
+    for (const [what, prefill, sent] of [['a clone', cloneOf, () => clone], ['a launch', undefined, () => create]] as const) {
+      it(`${what} answered once its frame is gone leaves the next one's as it is`, async () => {
+        const first = frame()
+        await opened(prefill)
+        type(first.work)
+        const { page, check } = pageOf()
+        const press = first.work.submit(page)
+        check.calls[0]!.answer(true)
+        await settle()
+        // The frame went with the launch open; it is closed and opened again in the next.
+        const { work } = next(first)
+        await closed()
+        await opened()
+        type(work)
+        const before = fields(work)
+        expect(before.open).toBe(true)
+        sent().calls[0]!.answer(made('s1'))
+        await press
+        expect(fields(work)).toEqual(before)
+      })
+    }
+  })
+}
 
 describe('the rules of the fields', () => {
   it('on this computer, a session of the name given that was not there at the opening has arrived', async () => {

@@ -1,4 +1,4 @@
-import { computed, effectScope, getCurrentScope, onScopeDispose, reactive, ref, watch, type EffectScope } from 'vue'
+import { computed, hasInjectionContext, inject, onScopeDispose, provide, reactive, ref, watch, type InjectionKey } from 'vue'
 import type { AgentInfo, SessionInfo } from '~/composables/useSessions'
 import type { LaunchPrefill } from '~/composables/useLaunchModal'
 import { ApiError } from '~/composables/useApi'
@@ -31,43 +31,29 @@ export interface NewWorkPage {
   keepCursorAway: () => void
 }
 
-let shared: { work: NewWork; scope: EffectScope; callers: number } | undefined
+const NEW_WORK: InjectionKey<NewWork> = Symbol('newWork')
 
 /**
- * The one place that knows a launch (issue 1435): its words, its choices and its start, for the Launch agent dialog and whatever else
- * starts work. It lives as long as a page shows it: the first that calls makes it, everyone after shares it, and it ends with the last
- * one taken off the page, what was typed with it; the next call makes a new one. Making it reads nothing: each opening does. What looks
- * for an element on the page stays in the page (NewWorkPage).
+ * Makes the one place that knows a launch (issue 1435), its words, its choices and its start, for everything inside the frame that calls
+ * it (layouts/default.vue): the Launch agent dialog and whatever else starts work. It ends with its frame, what was typed with it; two
+ * frames up at once (the join page puts up its own before the one before is taken off) have one each. Making it reads nothing: each
+ * opening does. What looks for an element on the page stays in the page (NewWorkPage).
  */
-export function useNewWork(): NewWork {
-  if (!shared) {
-    const scope = effectScope(true)
-    shared = { work: scope.run(makeNewWork)!, scope, callers: 0 }
-  }
-  const mine = shared
-  if (getCurrentScope()) {
-    mine.callers++
-    onScopeDispose(() => {
-      if (--mine.callers) return
-      mine.scope.stop()
-      if (shared === mine) shared = undefined
-    })
-  }
-  return mine.work
+export function provideNewWork(): void {
+  provide(NEW_WORK, makeNewWork())
 }
 
-/** Drops the app's one instance, for a test's next one. */
-export function newWorkForTest(): void {
-  shared?.scope.stop()
-  shared = undefined
+/** The frame's place, one for every caller inside it. A caller with no frame above it (a test that mounts the dialog alone) gets one of its own. */
+export function useNewWork(): NewWork {
+  return (hasInjectionContext() ? inject(NEW_WORK, null) : null) ?? makeNewWork()
 }
 
 type NewWork = ReturnType<typeof makeNewWork>
 
 function makeNewWork() {
   const launchModal = useLaunchModal()
-  // Whether the launch is shown is the app's; once the last page that showed it is gone, an answer still on its way finds it as it was
-  // left, and closes nothing of the next one's.
+  // Whether the launch is shown is the app's; once this place's frame is gone, an answer still on its way finds it as it was left, and
+  // closes nothing of the next frame's.
   let left: boolean | undefined
   onScopeDispose(() => (left = launchModal.open.value))
   const open = computed({
