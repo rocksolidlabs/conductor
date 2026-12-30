@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -308,6 +310,8 @@ func TestInboxNumbersTheAnswers(t *testing.T) {
 			want: []string{"Yes 1", "Yes, and always allow access to tmp/ from this project 0 lasts", "No 4", "Yes, and use auto mode 0 lasts"}},
 		"the other wording": {a: session.Attention{Message: "Run it?", Source: session.SourceQuestion, Kind: session.KindPermission, Options: []session.Option{{Label: "Yes, and don't ask again for this command", Input: "1"}, {Label: "Yes, and don’t ask again", Input: "2"}, {Label: "Do not ask against it", Input: "3"}}},
 			want: []string{"Yes, and don't ask again for this command 0 lasts", "Yes, and don’t ask again 0 lasts", "Do not ask against it 3"}},
+		"a label cut, its words not known": {a: session.Attention{Message: "Edit it?", Source: session.SourceQuestion, Kind: session.KindPermission, Options: []session.Option{{Label: "Yes", Input: "1"}, {Label: "Yes, and allow Claude to edit files in this project's…", Input: "2"}, {Label: "Yes, allow reading from tmp/ from this project", Input: "3"}, {Label: "No", Input: "4"}}},
+			want: []string{"Yes 1", "Yes, and allow Claude to edit files in this project's… 0", "Yes, allow reading from tmp/ from this project 0 lasts", "No 4"}},
 		"at start":                   {a: session.Attention{Message: "Trust it?", Source: session.SourceTrust, Kind: session.KindPrompt, Options: plain}, want: []string{"Yes 0", "No 0"}},
 		"at start, with no choices":  {a: session.Attention{Message: "The code?", Source: session.SourceTrust, Kind: session.KindPrompt}},
 		"a permission not read":      {a: session.Attention{Message: "Allow?", Source: session.SourceAPI, Kind: session.KindPermission}},
@@ -341,6 +345,46 @@ func TestInboxNumbersTheAnswers(t *testing.T) {
 		}
 		if !slices.Equal(got, c.want) || line != c.line || it.Cut != c.cut {
 			t.Errorf("%s: %q, a line %v, cut %v", name, got, line, it.Cut)
+		}
+	}
+}
+
+// What a choice allows is read in its whole words, as its dialog drew them,
+// not in its label: the first row, cut at its bound (#1436).
+func TestInboxNumbersByAChoicesWholeWords(t *testing.T) {
+	e := newTestEnv(t, nil)
+	rule := strings.Repeat("─", 80)
+	for name, c := range map[string]struct {
+		rows []string
+		want []string
+	}{
+		"Claude Code's own words, past a label's bound": {
+			rows: []string{" ❯ 1. Yes", "   2. Yes, and allow Claude to edit files in this project's .claude folder for", "      this session", "   3. Yes, allow reading from tmp/ from this project", "   4. No"},
+			want: []string{"1", "lasts", "lasts", "4"}},
+		"a break inside the words": {
+			rows: []string{" ❯ 1. Yes", "   2. Yes, and always", "      allow access to tmp/", "   3. Yes, and don't", "      ask again", "   4. A long answer whose words go on past the bound of a label and say nothing", "      that lasts"},
+			want: []string{"1", "lasts", "lasts", "4"}},
+	} {
+		fs := newFakeSession(t, e, sessionHex(name), session.Options{Questions: []session.StartupQuestion{{Pattern: regexp.MustCompile(`Do you want to proceed\?`), Anytime: true, FromScreen: true}}})
+		screen := append([]string{rule, " Do you want to proceed?"}, append(c.rows, "", " Esc to cancel")...)
+		if err := fs.proc.Print("\x1b[2J\x1b[H" + strings.Join(screen, "\r\n")); err != nil {
+			t.Fatal(err)
+		}
+		shownDialog(t, fs)
+		it, ok := e.srv.newInboxRead(context.Background()).questionItem(fs.l.Info())
+		if !ok {
+			t.Fatalf("%s: no item", name)
+		}
+		var got []string
+		for _, a := range it.Actions {
+			says := strconv.Itoa(a.Key)
+			if a.Lasts {
+				says = "lasts"
+			}
+			got = append(got, says)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q, of %+v", name, got, c.want, it.Actions)
 		}
 	}
 }

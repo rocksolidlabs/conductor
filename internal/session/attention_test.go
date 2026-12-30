@@ -76,6 +76,21 @@ func TestCleanMessage(t *testing.T) {
 	if got := CleanMessage("  hi\x00there\x1b[0m  "); got != "hithere[0m" {
 		t.Fatalf("got %q", got)
 	}
+	// Words cut where white space stands are at their bound all the same,
+	// cleaned once or again; words that were not cut are trimmed.
+	head, gap := strings.Repeat("x", MaxAttentionMessage-10), strings.Repeat(" ", 20)
+	for name, c := range map[string]struct{ in, want string }{
+		"more words than fit":          {head + gap + "and many more", head + " and many"},
+		"white space again":            {head + gap + "and" + gap + "many more", head + " and many"},
+		"its last space at the bound":  {strings.Repeat("x", MaxAttentionMessage-1) + gap + "y", strings.Repeat("x", MaxAttentionMessage-1)},
+		"white space was all too many": {head + gap + "and", head + " and"},
+		"white space alone past it":    {head + gap, head},
+	} {
+		got := CleanMessage(c.in)
+		if got != c.want || CleanMessage(got) != got {
+			t.Errorf("%s: %d bytes ending %q, then %d", name, len(got), got[max(0, len(got)-12):], len(CleanMessage(got)))
+		}
+	}
 	if got := CleanMessage(strings.Repeat("x", 600)); len(got) != MaxAttentionMessage {
 		t.Fatalf("len %d", len(got))
 	}

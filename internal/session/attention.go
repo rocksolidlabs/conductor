@@ -1,6 +1,7 @@
 package session
 
 import (
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -227,6 +228,21 @@ type Attention struct {
 // host tells its server with the attention it shows, so that the server's
 // copy keeps it through a done as the host's session does.
 func (a Attention) Asked() bool { return a.ask }
+
+// ChoiceWords is the whole words of the i-th of a's Options, where a label
+// holds the first row of a choice drawn on several, cut at its bound: those
+// of the dialog it was read off (list), else its label. known is false for a
+// label that was cut and whose dialog this side does not have (a session on
+// another computer).
+func (a Attention) ChoiceWords(i int) (words string, known bool) {
+	for row := range strings.SplitSeq(a.list, "\n") {
+		if words, ok := strings.CutPrefix(row, strconv.Itoa(i+1)+". "); ok {
+			return words, true
+		}
+	}
+	label := a.Options[i].Label
+	return label, !strings.HasSuffix(label, "…")
+}
 
 // GuestName is the name of a person whose name leaves nothing once cleaned.
 const GuestName = "guest"
@@ -520,8 +536,16 @@ func CleanMessage(m string) string {
 		}
 		return r
 	}, m)
-	if len(m) > MaxAttentionMessage {
-		m = m[:MaxAttentionMessage]
+	m = strings.TrimSpace(m)
+	// White space at the cut is taken as one space and the words go on after
+	// it, so that words cut here are at the bound (less one at most) and
+	// read as cut, here and where they are cleaned again.
+	for len(m) > MaxAttentionMessage {
+		head := strings.TrimSpace(m[:MaxAttentionMessage])
+		if len(head) >= MaxAttentionMessage-1 {
+			return head
+		}
+		m = head + " " + strings.TrimSpace(m[len(head):])
 	}
-	return strings.TrimSpace(m)
+	return m
 }

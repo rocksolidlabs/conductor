@@ -320,7 +320,7 @@ func (it *inboxItem) number() {
 
 // lastingWords are an answer's own words that say it allows from now on, for
 // one its agent's recipe does not mark (session.Option's Mode).
-var lastingWords = regexp.MustCompile(`(?i)\balways allow\b|\bdon['’]t ask again\b`)
+var lastingWords = regexp.MustCompile(`(?i)\balways\s+allow\b|\bdon['’]t\s+ask\s+again\b|\bfor\s+this\s+session\b|\ballow\s+reading\s+from\b`)
 
 // numberedOption is a choice of the agent's question with what its place in
 // the agent's own list and its words say of it.
@@ -332,12 +332,14 @@ type numberedOption struct {
 
 // numbered is the choices of the question a, in the agent's order. None has
 // a key in a list that is Conductor's own (a question at start) or under
-// words that are cut.
+// words that are cut, nor has a choice whose own words are cut and not known
+// whole.
 func numbered(a session.Attention, cut bool) []numberedOption {
 	out := make([]numberedOption, len(a.Options))
 	for i, o := range a.Options {
-		out[i] = numberedOption{Option: o, lasts: o.Mode || lastingWords.MatchString(o.Label)}
-		if i < 9 && !out[i].lasts && !cut && a.Source != session.SourceTrust {
+		words, known := a.ChoiceWords(i)
+		out[i] = numberedOption{Option: o, lasts: o.Mode || lastingWords.MatchString(words)}
+		if i < 9 && known && !out[i].lasts && !cut && a.Source != session.SourceTrust {
 			out[i].key = i + 1
 		}
 	}

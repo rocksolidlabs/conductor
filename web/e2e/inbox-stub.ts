@@ -72,7 +72,7 @@ export const BOUNDS = { title: 200, brief: 2 << 10, summaryBrief: 280, question:
 const ANSWERER = 'you, the operator'
 
 /** An answer's own words that say it lasts (inbox.go, lastingWords): such a one has no number. */
-const LASTS = /\balways allow\b|\bdon['’]t ask again\b/i
+const LASTS = /\balways\s+allow\b|\bdon['’]t\s+ask\s+again\b|\bfor\s+this\s+session\b|\ballow\s+reading\s+from\b/i
 
 /** What Go's encoding/json escapes in six bytes that JSON.stringify does not: <, >, &, and the two line and paragraph separators. */
 const SIX = new RegExp(`[<>&${String.fromCharCode(0x2028, 0x2029)}]`, 'g')

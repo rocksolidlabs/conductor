@@ -159,13 +159,18 @@ test("runInfo's run, its tasks in each state the day holds, its members and serv
   expect([mine.status, (mine.body.error as { code: string }).code]).toEqual([refused.status, refused.body.error.code])
 })
 
-/** The day's items, each with the stub's item of the same shape: the kind, and a plan's staleness or a decision's type and asker. */
+/** The day's items, each with the stub's item of the same shape: the kind, whether an answer lasts (#1436; the busy part holds one),
+ * and a plan's staleness or a decision's type and asker. */
 async function pairs(day: Day) {
   const out: Array<{ real: { ref: string; kind: string }; whole: Record<string, unknown>; over: ItemOver; shape: string }> = []
   for (const it of await day.inbox()) {
     const whole = (await day.api.ok<{ item: Record<string, unknown> }>('GET', `/api/inbox/item?ref=${encodeURIComponent(it.ref)}`)).item
     let over: ItemOver = {}
     let shape = it.kind
+    if (it.kind === 'question' && (whole.actions as Array<{ lasts?: boolean }>).some((a) => a.lasts)) {
+      over = { choices: ['Yes', 'Yes, and always allow it', 'No'] }
+      shape = 'question with an answer that lasts'
+    }
     if (it.kind === 'plan' && 'now' in whole) {
       over = { stale: true }
       shape = 'stale plan'
@@ -204,8 +209,8 @@ test("an inboxItem of each kind, listed, whole, its actions, its track and its d
     same(`${what} as listed`, listed.find((x) => x.ref === it.ref)!, p.real)
     const whole = (await stub(`/api/inbox/item?ref=${encodeURIComponent(it.ref)}`)).item as Record<string, unknown>
     same(`${what} whole`, whole, p.whole, ['actions.*'])
-    // Each kind of action the server offers (by its name, and whether a line is typed), the stub offers, with its keys; and no other.
-    const role = (a: Record<string, unknown>) => `${a.name as string}${a.text ? ' (a line)' : ''}`
+    // Each kind of action the server offers (by its name, whether a line is typed, and whether it lasts), the stub offers, with its keys; and no other.
+    const role = (a: Record<string, unknown>) => `${a.name as string}${a.text ? ' (a line)' : ''}${a.lasts ? ' (lasts)' : ''}`
     const mine = whole.actions as Array<Record<string, unknown>>
     const theirs = p.whole.actions as Array<Record<string, unknown>>
     expect([...new Set(mine.map(role))].sort(), `${what}'s actions`).toEqual([...new Set(theirs.map(role))].sort())
