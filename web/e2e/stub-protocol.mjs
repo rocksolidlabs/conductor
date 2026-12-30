@@ -58,7 +58,8 @@
 //                twenty lines long), skill (a call of the Skill tool for the folder's command hello, as the model makes one),
 //                colour (a question through Claude Code's own question tool, "Which colour?" with two choices, each described: the
 //                answer goes to <conversation>.allowed and the turn's words are "stub was told: <answer>"), two (a call of that tool
-//                with two questions) or several (one question that takes several choices),
+//                with two questions) or several (one question that takes several choices), both (colour twice, each its own call, the
+//                second after a line of words, once <conversation>.again exists: two questions open together),
 //                json <name> (a Bash call whose whole input is one of the card's structural fixtures, STRUCTURE_INPUTS) or
 //                withdraw (short, its request given up once <conversation>.withdraw exists, as a cancelled call ends its POST; the
 //                step's result then waits until <conversation>.result exists, so that the server reads the POST's end before the
@@ -363,6 +364,16 @@ async function steps(text) {
   }
   const m = /\bask (short|long|hidden|withdraw|padded|nbsp|described|reason|seven|edit|bigedit|skill|marks|astral|colour|two|several|largest|marked|json (?:nest|beside|deep|wide|names|list|word|mixed))\b/.exec(text)
   if (m) await ask(m[1])
+  if (/\bask both\b/.test(text)) {
+    const later = async () => {
+      while (!existsSync(keptFile('again')) && !interrupted) await sleep(20)
+      if (interrupted) return
+      send({ type: 'assistant', message: { model: 'stub', id: id('msg'), type: 'message', role: 'assistant', content: [{ type: 'text', text: 'stub asks again' }],
+        stop_reason: null, usage: { input_tokens: 2, output_tokens: 3 } }, parent_tool_use_id: null, session_id: session, uuid: uuid() })
+      await ask('colour')
+    }
+    await Promise.all([ask('colour'), later()])
+  }
   const p = /\bask plan (small|long|wild|names|large|changed)\b/.exec(text)
   if (p) await askPlan(p[1])
   if (/\bhold\b/.test(text) && existsSync(kept)) {
