@@ -126,7 +126,8 @@ async function openLaunch(page: Page): Promise<Locator> {
   await page.getByRole('button', { name: 'Launch agent' }).first().click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
-  const radio = dialog.getByRole('radiogroup', { name: 'Agent' }).getByRole('radio', { name: /Claude Code$/ })
+  // By its id: while the built-in Claude Code's program is still being looked up it is listed too, under the same name (#281).
+  const radio = dialog.locator('[data-launch-agent="prompted"]')
   await radio.click()
   await expect(radio).toHaveAttribute('aria-checked', 'true')
   await atRest(dialog)

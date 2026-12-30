@@ -23,7 +23,13 @@ const PROMPTED = 'Claude Code'
 const PROMPTED_CODEX = 'Codex CLI'
 const PLAIN = 'Plain (e2e stub)'
 const CHAT_ONLY = 'Chat only'
-const re = (name: string) => new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)
+/** The ids of the agents above: a chip is found by its agent's id, never by its name (see chip). */
+const IDS: Record<string, string> = { [PROMPTED]: 'prompted', [PROMPTED_CODEX]: 'prompted-codex', [PLAIN]: 'plain', [CHAT_ONLY]: 'chat-only' }
+/**
+ * The agent's chip in the open dialog, by its id. By name there can be two: a built-in agent whose program is still being looked up is
+ * listed as available (lookupCache.installed), so the built-in Claude Code stands beside this spec's for as long as that takes (#281).
+ */
+const chip = (within: Locator, name: string) => within.locator(`[data-launch-agent="${IDS[name]}"]`)
 
 test.beforeAll(async () => {
   test.setTimeout(120_000)
@@ -56,9 +62,9 @@ async function openLaunch(page: Page): Promise<Locator> {
   return dialog
 }
 
-/** Picks the agent named in the open dialog: its radio's name ends with the agent's (the avatar's letters come first). */
+/** Picks the agent named in the open dialog. */
 async function pick(dialog: Locator, name: string) {
-  const radio = dialog.getByRole('radiogroup', { name: 'Agent' }).getByRole('radio', { name: new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) })
+  const radio = chip(dialog, name)
   await radio.click()
   await expect(radio).toHaveAttribute('aria-checked', 'true')
 }
@@ -73,7 +79,7 @@ async function openOnPrompted(page: Page): Promise<Locator> {
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toHaveCount(0)
   dialog = await openLaunch(page)
-  await expect(dialog.getByRole('radio', { name: new RegExp(`${PROMPTED.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) })).toHaveAttribute('aria-checked', 'true')
+  await expect(chip(dialog, PROMPTED)).toHaveAttribute('aria-checked', 'true')
   await expect(dialog.locator('[data-launch-message-input]')).toBeVisible()
   await atRest(dialog)
   return dialog
@@ -194,7 +200,7 @@ test('a launch pressed and cancelled while its folder is checked sends nothing w
   expect(posts, 'the first opening sent nothing once its check answered').toBe(0)
   expect(launches.held).toHaveLength(0)
   // This opening holds what was typed in it, and Launch sends nothing under way.
-  await expect(dialog.getByRole('radio', { name: re(PROMPTED_CODEX) })).toHaveAttribute('aria-checked', 'true')
+  await expect(chip(dialog, PROMPTED_CODEX)).toHaveAttribute('aria-checked', 'true')
   await expect(task()).toHaveValue('another task')
   await expect(folder()).toHaveValue(missing)
   await expect(dialog.locator('[data-launch-submit]')).toBeEnabled()
@@ -377,12 +383,12 @@ test('the dialog says what it is for, its agents are chips with one Tab stop, an
   const chips = row.getByRole('radio')
   // One Tab stop: the picked chip alone is in the tab order.
   await expect(row.locator('[role="radio"][tabindex="0"]')).toHaveCount(1)
-  await expect(row.getByRole('radio', { name: re(PROMPTED) })).toHaveAttribute('tabindex', '0')
+  await expect(chip(row, PROMPTED)).toHaveAttribute('tabindex', '0')
   const task = dialog.locator('[data-launch-message-input]')
   await expect(task).toBeFocused()
   await page.keyboard.type('say hello')
   // A chip pressed with the pointer: picked, and the cursor back in the task with its text.
-  const codex = row.getByRole('radio', { name: re(PROMPTED_CODEX) })
+  const codex = chip(row, PROMPTED_CODEX)
   await codex.click()
   await expect(codex).toHaveAttribute('aria-checked', 'true')
   await expect(task).toBeFocused()
@@ -605,9 +611,9 @@ test('an agent that runs as a chat with nothing to fold has no More options, and
 test('Tab from the agents reaches Name before Folder', async ({ browser }) => {
   const page = await dayPage(browser, { server: own.started })
   const dialog = await openOnPrompted(page)
-  const chip = dialog.getByRole('radiogroup', { name: 'Agent' }).getByRole('radio', { name: re(PROMPTED) })
-  await chip.focus()
-  await expect(chip).toBeFocused()
+  const picked = chip(dialog, PROMPTED)
+  await picked.focus()
+  await expect(picked).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toBeFocused()
   await page.keyboard.press('Tab')
@@ -625,7 +631,7 @@ test("a clone's Name is as before: on the face under the agents, required, its o
   await page.getByRole('menuitem', { name: /^Clone with options…/ }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.locator(`[data-launch-clone="${s.id}"]`)).toBeVisible()
-  await expect(dialog.getByRole('radio', { name: re(PLAIN) })).toHaveAttribute('aria-checked', 'true')
+  await expect(chip(dialog, PLAIN)).toHaveAttribute('aria-checked', 'true')
   const name = dialog.locator('input[data-clone-name]')
   await expect(name).toHaveCount(1)
   await expect(name).toBeFocused()
@@ -857,7 +863,7 @@ test('after a launch the dialog remembers the agent, the folder, its model and t
   await page.reload()
   await expect(page.locator('#dashboard-sidebar-main')).toBeVisible()
   dialog = await openLaunch(page)
-  await expect(dialog.getByRole('radio', { name: re(PROMPTED) })).toHaveAttribute('aria-checked', 'true')
+  await expect(chip(dialog, PROMPTED)).toHaveAttribute('aria-checked', 'true')
   await expect(dialog.getByLabel('Folder', { exact: true })).toHaveValue(work)
   // The fold was left open: it opens so; its model is back, and the names typed are offered.
   await expect(dialog.locator('[data-more-options]')).toHaveAttribute('aria-expanded', 'true')
@@ -903,7 +909,7 @@ test('after a restart of the server the dialog still starts from the last launch
   await expect(page.locator('#dashboard-sidebar-main')).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('conductor.launch.last'))).toBeNull()
   const dialog = await openLaunch(page)
-  await expect(dialog.getByRole('radio', { name: re(PROMPTED) })).toHaveAttribute('aria-checked', 'true')
+  await expect(chip(dialog, PROMPTED)).toHaveAttribute('aria-checked', 'true')
   await expect(dialog.getByLabel('Folder', { exact: true })).toHaveValue(join(own.root, 'remembered'))
   const more = await openMore(dialog)
   await expect(more.locator('[data-launch-model-input]')).toHaveValue('claude-e2e-model')
@@ -928,7 +934,7 @@ test('arguments typed for one agent never come back for another: an opening for 
   await expect(here).toBeVisible()
   await here.click()
   dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('radio', { name: re(PROMPTED_CODEX) })).toHaveAttribute('aria-checked', 'true')
+  await expect(chip(dialog, PROMPTED_CODEX)).toHaveAttribute('aria-checked', 'true')
   more = await openMore(dialog)
   await expect(more.locator('[data-launch-args]')).toHaveValue('')
   await dialog.getByRole('button', { name: 'Cancel' }).click()

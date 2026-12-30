@@ -862,6 +862,10 @@ add its rule here.
   logged (a state replay's welcome carries the snapshot's size, and the
   resize frame after it is logged); and the view's own fit again a frame
   later when the screen overflows its pane.
+- Find an agent's chip by its id (`[data-launch-agent]`), never by its
+  name. While a built-in agent's program is still being looked up the server
+  lists it as available, so it stands beside a spec's own of the same name
+  (`launch-dialog.spec.ts`, `chip`; #281).
 - Prove a flake fix the way it failed: `go test -race -count=30` (on the
   Mac too when it flaked there), `npx playwright test <spec> --repeat-each
   10`, and once more under load.
