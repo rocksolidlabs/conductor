@@ -623,5 +623,6 @@ describe('sendChatLine: a line held after a Stop comes back only by the word on 
     down.wire.close()
     await vi.advanceTimersByTimeAsync(0)
     expect(down.said).toEqual(['Not sent: the connection is down.'])
+    expect(down.drafts.text('s')).toBe('')
   })
 })

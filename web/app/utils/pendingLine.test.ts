@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { messageRefusal, PendingLines, pendingStep, returnLine, sendOutcome, shownLine, waitingTask, type PendingView } from './pendingLine'
+import { messageRefusal, NOTHING_DELIVERED, PendingLines, pendingStep, returnLine, sendChatLine, sendOutcome, shownLine, waitingTask, type PendingView } from './pendingLine'
 import { ReplyError } from './reply'
 import { OwnLines, RowDrafts } from './rowDrafts'
 
@@ -109,6 +109,19 @@ describe('sendOutcome: what a refusal of the send says of the line', () => {
     expect(messageRefusal(new ReplyError('not_sent', 'the agent asks a question on its screen'))).toBe('the agent asks a question on its screen')
     expect(messageRefusal(new ReplyError('moving', 'x'))).toBe('The session is moving; try again in a moment.')
     expect(messageRefusal(new Error('x'))).toBe('The message was not sent.')
+  })
+})
+
+describe('sendChatLine: what comes back into the box', () => {
+  const ends = async (code: string) => {
+    const got = { back: 0, said: [] as string[] }
+    await sendChatLine(() => Promise.reject(new ReplyError(code, 'x')), { entered: () => undefined, back: () => got.back++, say: (w) => got.said.push(w) })
+    return got
+  }
+  it('a line of which nothing reached the agent comes back once, and why is said; one that may have arrived does not (#1424)', async () => {
+    expect(NOTHING_DELIVERED.size).toBe(10)
+    for (const c of NOTHING_DELIVERED) expect(await ends(c), c).toEqual({ back: 1, said: [messageRefusal(new ReplyError(c, 'x'))] })
+    for (const c of ['input_failed', 'session_ended', 'closed', 'something_new']) expect(await ends(c), c).toEqual({ back: 0, said: [messageRefusal(new ReplyError(c, 'x'))] })
   })
 })
 
