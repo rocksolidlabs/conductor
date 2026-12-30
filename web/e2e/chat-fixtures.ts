@@ -56,6 +56,10 @@ export async function joined(browser: Browser, own: OwnServer, id: string, role:
   }
 }
 
+/** Claude Code's own sentence, which the server puts before a person's words with a deny (session.DeniedSayingWords, #1427). */
+export const DENIED_SAYING =
+  "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:"
+
 /** A file the stub keeps for the conversation, by its extension; '' while it is not there. */
 export function stubFile(own: OwnServer, conv: string, ext: string): string {
   return join(own.home, '.stub-sessions', `${conv}.${ext}`)

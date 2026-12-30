@@ -318,6 +318,10 @@ type Verdict struct {
 	// session's AnswerPermission alone, after its operator's checks; every
 	// refusal the session makes for the person leaves it false.
 	ByPerson bool
+	// OwnWords says Message is what the person who denied a call, or a
+	// question of the agent's, wrote for the agent: words to follow. Never
+	// for a plan sent back, nor for Conductor's own words.
+	OwnWords bool
 	// ForSession, with Allow, answers for the rest of the child's session:
 	// handed only for a request that offers it (OffersSession), the
 	// operator having chosen it.

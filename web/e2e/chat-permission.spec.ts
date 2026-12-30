@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { dayPage, expect, test } from './fixtures'
-import { budget, chatServer, firstTurn, joined, launch, lineButton, LONG_MS, openSession, readStub, say, STEP_MS, stubFile, toChat } from './chat-fixtures'
+import { budget, chatServer, DENIED_SAYING, firstTurn, joined, launch, lineButton, LONG_MS, openSession, readStub, say, STEP_MS, stubFile, toChat } from './chat-fixtures'
 import type { OwnServer } from './own-server'
 
 // A chat's permission question on its page (docs/plans/chat-or-terminal.md, row 7, designs 7 and 11), against the chat's stub on a
@@ -92,8 +92,14 @@ test('the operator allows a call shown whole, opens a long one before allowing, 
     await long.locator('[data-permission-message]').fill(String.fromCodePoint(0x65e5).repeat(3) + ' Use make instead.')
     await expect(long.locator('[data-permission-message-long]')).toHaveCount(0)
     await long.locator('[data-permission-deny]').click()
-    await expect.poll(() => readStub(own, conv, 'denied'), { timeout: LONG_MS }).toBe(`${String.fromCodePoint(0x65e5).repeat(3)} Use make instead.\n`)
+    await expect.poll(() => readStub(own, conv, 'denied'), { timeout: LONG_MS }).toBe(`${DENIED_SAYING}\n${String.fromCodePoint(0x65e5).repeat(3)} Use make instead.\n`)
     await expect(chat.locator('[data-permission-question]').nth(1)).toHaveAttribute('data-permission-state', 'denied', { timeout: LONG_MS })
+    // The step keeps what the operator said, and none of the sentence that was put before it for the agent (#1427).
+    budget(4 * STEP_MS)
+    const steps = chat.locator('[data-chat-steps]').last()
+    await steps.locator('[data-chat-steps-line]').click()
+    await steps.locator('[data-tool-step-row]').last().click()
+    await expect(steps.locator('[data-tool-output]')).toHaveText(`${String.fromCodePoint(0x65e5).repeat(3)} Use make instead.`)
 
     // Characters a person cannot see: each a mark, and one line says so; nothing of them is in what the question draws.
     rmSync(stubFile(own, conv, 'denied'), { force: true })

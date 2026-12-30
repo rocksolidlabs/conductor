@@ -1120,7 +1120,12 @@ func (c *Claude) toolResult(id string, isError bool, content, structured json.Ra
 	if sr.Interrupted && status == session.ToolOK {
 		status = session.ToolInterrupted
 	}
-	e.ToolEnded(id, session.ToolResult{Status: status, Output: resultText(content)})
+	out := resultText(content)
+	if status != session.ToolOK {
+		// What a person said with a deny: their words alone (#1427).
+		out = bytes.TrimPrefix(out, []byte(session.DeniedSayingWords+"\n"))
+	}
+	e.ToolEnded(id, session.ToolResult{Status: status, Output: out})
 	if status == session.ToolOK {
 		if f, ok := fileChange(id, name, sr); ok {
 			e.FileChanged(f)
