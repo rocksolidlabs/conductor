@@ -86,6 +86,9 @@ test.describe('on a phone', () => {
     for (const button of ['share', 'stop', 'open']) {
       await page.goto('/sessions')
       await firstDraw(block)
+      // The lead's turn ends by itself and moves the block to another section: tap once it has come to rest there.
+      budget(30_000)
+      await expect(block).toHaveAttribute('data-row-state', 'finished', { timeout: 30_000 })
       const at = await middle(block.locator(`[data-run-${button}]`))
       await page.touchscreen.tap(at.x, at.y)
       await expect(page, `a tap where ${button} lies`).toHaveURL(new RegExp(`/runs/${encodeURIComponent(runId)}$`))
