@@ -186,6 +186,48 @@ test('a person who reads further up is moved by nothing but a message of their o
   }
 })
 
+test('a chat hidden in place and shown again stands where it was left', async ({ browser }) => {
+  const { page, s } = await tall(browser, 'e2e chat end hidden', { width: 1440, height: 810 })
+  // A link that may decide has two tabs over the chat: the one not chosen is hidden, never taken away.
+  const { token } = await own.api.ok<{ token: string }>('POST', `/api/sessions/${s.id}/links`, { role: 'control', decide: true, label: 'e2e chat end' })
+  const ctx = await browser.newContext({ baseURL: own.started.baseURL, viewport: { width: 1280, height: 800 } })
+  const guest = await ctx.newPage()
+  const tab = (name: string) => guest.locator('[data-join-tabs]').getByRole('tab', { name })
+  /** The chat hidden, another window's message meanwhile, and the chat shown again, its size looked at by the page (two frames). */
+  const awayAndBack = async (text: string) => {
+    budget(3 * STEP_MS + LONG_MS)
+    await tab('Needs you').click()
+    await expect(scroller(guest)).toBeHidden()
+    await say(page, text)
+    await ended(guest, `stub chat: ${text}`)
+    await tab('Terminal').click()
+    await expect(scroller(guest)).toBeVisible()
+    await guest.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  }
+  try {
+    budget(LONG_MS + 2 * STEP_MS)
+    await guest.goto(`/join/${token}`)
+    await guest.getByRole('textbox', { name: 'Your name' }).fill('Kim')
+    await expect(guest.getByRole('textbox', { name: 'Your name' })).toHaveValue('Kim')
+    await guest.getByRole('button', { name: 'Join session' }).click()
+    await tab('Terminal').click()
+    await expect(view(guest)).toContainText('lru_cache', { timeout: LONG_MS })
+    await atEnd(guest)
+    const at = await readUp(guest)
+    await awayAndBack('while they read')
+    expect(await place(guest)).toBe(at)
+
+    // One who stood at the end finds the newest there.
+    await scroller(guest).evaluate((el) => (el.scrollTop = el.scrollHeight))
+    await atEnd(guest)
+    await awayAndBack('while at the end')
+    await atEnd(guest)
+  } finally {
+    await ctx.close()
+    await page.context().close()
+  }
+})
+
 test('back from the terminal the chat shows its newest, an answered plan near its end too', async ({ browser }) => {
   const { page, s, root } = await tall(browser, 'e2e chat end returns', { width: 1440, height: 810 })
   const back = async () => {
