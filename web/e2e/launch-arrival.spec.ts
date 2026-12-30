@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { openSync } from 'node:fs'
+import { closeSync, openSync } from 'node:fs'
 import { join } from 'node:path'
 import { endHosted, expect, hostedName, hostedSession, openMore, test } from './fixtures'
 import { serverBinary } from './server'
@@ -14,8 +14,11 @@ let host: ChildProcess | null = null
 /** The hosted session's name, this run's own: the teardown ends whatever is listed under it. */
 let hostName = ''
 
-test.afterAll(async ({ api }) => {
+// With the test that started them, so that a repetition leaves nothing running.
+test.afterEach(async ({ api }) => {
   await endHosted(api, hostName, host)
+  host = null
+  hostName = ''
 })
 
 test('On this computer: the session started there arrives, the dialog closes and the page is its own', async ({ page, api, state }) => {
@@ -35,6 +38,8 @@ test('On this computer: the session started there arrives, the dialog closes and
     env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', HOME: state.home },
     stdio: ['ignore', log, log],
   })
+  // The host has its own copy of it.
+  closeSync(log)
   const { id } = await hostedSession(api, logFile, hostName)
 
   await expect(page).toHaveURL(new RegExp(`/sessions/${id}$`))

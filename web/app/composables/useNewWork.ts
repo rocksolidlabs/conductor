@@ -1,4 +1,4 @@
-import { computed, effectScope, reactive, ref, watch } from 'vue'
+import { computed, effectScope, getCurrentScope, onScopeDispose, reactive, ref, watch, type EffectScope } from 'vue'
 import type { AgentInfo, SessionInfo } from '~/composables/useSessions'
 import type { LaunchPrefill } from '~/composables/useLaunchModal'
 import { ApiError } from '~/composables/useApi'
@@ -31,20 +31,34 @@ export interface NewWorkPage {
   keepCursorAway: () => void
 }
 
-let shared: NewWork | undefined
+let shared: { work: NewWork; scope: EffectScope; callers: number } | undefined
 
 /**
  * The one place that knows a launch (issue 1435): its words, its choices and its start, for the Launch agent dialog and whatever else
- * starts work. Made once, in a scope of the app's own, so what was typed outlives the page that showed it; a reload drops it. Making
- * it reads nothing: each opening does. What looks for an element on the page stays in the page (NewWorkPage).
+ * starts work. It lives as long as a page shows it: the first that calls makes it, everyone after shares it, and it ends with the last
+ * one taken off the page, what was typed with it; the next call makes a new one. Making it reads nothing: each opening does. What looks
+ * for an element on the page stays in the page (NewWorkPage).
  */
 export function useNewWork(): NewWork {
-  shared ??= effectScope(true).run(makeNewWork)!
-  return shared
+  if (!shared) {
+    const scope = effectScope(true)
+    shared = { work: scope.run(makeNewWork)!, scope, callers: 0 }
+  }
+  const mine = shared
+  if (getCurrentScope()) {
+    mine.callers++
+    onScopeDispose(() => {
+      if (--mine.callers) return
+      mine.scope.stop()
+      if (shared === mine) shared = undefined
+    })
+  }
+  return mine.work
 }
 
 /** Drops the app's one instance, for a test's next one. */
 export function newWorkForTest(): void {
+  shared?.scope.stop()
   shared = undefined
 }
 
@@ -52,7 +66,16 @@ type NewWork = ReturnType<typeof makeNewWork>
 
 function makeNewWork() {
   const launchModal = useLaunchModal()
-  const open = launchModal.open
+  // Whether the launch is shown is the app's; once the last page that showed it is gone, an answer still on its way finds it as it was
+  // left, and closes nothing of the next one's.
+  let left: boolean | undefined
+  onScopeDispose(() => (left = launchModal.open.value))
+  const open = computed({
+    get: () => left ?? launchModal.open.value,
+    set: (v) => {
+      if (left === undefined) launchModal.open.value = v
+    },
+  })
 
   /** Counts the openings: a catalog answer of an earlier one applies to nothing. */
   let openings = 0

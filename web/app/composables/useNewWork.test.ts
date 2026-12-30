@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick, ref, type Ref } from 'vue'
+import { effectScope, nextTick, ref, type Ref } from 'vue'
 import type { AgentInfo, SessionInfo } from './useSessions'
 import { ApiError } from './useApi'
 import { useLaunchModal } from './useLaunchModal'
@@ -232,6 +232,77 @@ describe('an answer that comes in a later opening touches nothing in it', () => 
     expect(work.state.agentId).toBe('claude')
     expect(work.yoloShown.value).toBe(false)
   })
+})
+
+describe('it lives as long as a page shows it', () => {
+  /** What calls it put on the page (a component's setup runs in a scope of its own, stopped as it is taken away). */
+  function mounted() {
+    const scope = effectScope(true)
+    return { work: scope.run(useNewWork)!, gone: () => scope.stop() }
+  }
+
+  it("taken away and shown again: the server's record is read again and its model goes with the launch, a failure of before says nothing, what was typed is gone", async () => {
+    vi.stubGlobal('useSessions', () => ({
+      catalogInfo: catalog.ask,
+      create: create.ask,
+      listPaths: async () => ({ dir: '/home/me' }),
+      lastLaunch: async () => (reads.last++, { agent: 'claude', models: { claude: { model: 'opus', names: ['opus'] } } }),
+    }))
+    const first = mounted()
+    const beside = mounted()
+    expect(beside.work).toBe(first.work)
+    useLaunchModal().show()
+    await settle()
+    type(first.work)
+    await closed()
+    // One of two gone: it lives on for the other.
+    first.gone()
+    expect(useNewWork()).toBe(beside.work)
+    beside.gone()
+
+    const { work } = mounted()
+    expect(work).not.toBe(first.work)
+    useLaunchModal().show()
+    await settle()
+    expect(reads.last).toBe(2)
+    expect(work.state).toMatchObject({ name: '', cwd: '', args: '' })
+    expect(work.message.value).toBe('')
+    catalog.calls[0]!.fail(new Error('the network is down'))
+    await settle()
+    expect(work.error.value).toBe('')
+    expect(work.listNote.value).toBe('checking')
+    catalog.calls[1]!.answer(catalogOf('claude', 'codex'))
+    await settle()
+    expect(work.model.value).toBe('opus')
+    const { page, check } = pageOf()
+    void work.submit(page)
+    check.calls[0]!.answer(true)
+    await settle()
+    expect(create.calls[0]!.args[0]).toMatchObject({ agentId: 'claude', model: 'opus' })
+  })
+
+  for (const [what, prefill, sent] of [['a clone', cloneOf, () => clone], ['a launch', undefined, () => create]] as const) {
+    it(`${what} answered once its page is gone leaves the next one's as it is`, async () => {
+      const first = mounted()
+      await opened(prefill)
+      type(first.work)
+      const { page, check } = pageOf()
+      const press = first.work.submit(page)
+      check.calls[0]!.answer(true)
+      await settle()
+      first.gone()
+      // The page without it left the launch open; it is closed and opened again in the next life.
+      const { work } = mounted()
+      await closed()
+      await opened()
+      type(work)
+      const before = fields(work)
+      expect(before.open).toBe(true)
+      sent().calls[0]!.answer(made('s1'))
+      await press
+      expect(fields(work)).toEqual(before)
+    })
+  }
 })
 
 describe('the rules of the fields', () => {
