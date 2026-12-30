@@ -162,3 +162,41 @@ test('a move pressed during a turn held at the gate is noted on the page and mad
     await page.context().close()
   }
 })
+
+test('after Terminal and back to Chat the next message stands at the end, above its reply (#1375)', async ({ browser }) => {
+  const api = own.api
+  const { s } = await launch(api, 'e2e move order')
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  // Every wait of the walk may take its cap on a loaded machine.
+  test.setTimeout(600_000)
+  try {
+    const view = await open(page, s.id, 'terminal')
+    await firstTurn(page, api, s.id, 'a first turn')
+    const chat = page.locator('[data-chat-view]')
+    const to = async (way: 'terminal' | 'protocol') => {
+      expect((await move(api, s.id, way)).status).toBe(200)
+      await expect(view).toHaveAttribute('data-session-way', way, { timeout: 30_000 })
+    }
+    const turn = (words: string) => chat.locator('[data-chat-turn]').filter({ hasText: `stub chat: ${words}` })
+    const say = async (words: string) => {
+      const box = chat.locator('[data-chat-box] textarea').first()
+      await box.fill(words)
+      await box.press('Enter')
+      await expect(turn(words)).toHaveAttribute('data-turn-outcome', 'done', { timeout: 30_000 })
+    }
+    await to('protocol')
+    await say('one before')
+    await say('two before')
+    await to('terminal')
+    await to('protocol')
+    await say('three after')
+    await expect(turn('three after')).toHaveCount(1)
+    const last = chat.locator('[data-chat-turn]').last()
+    await expect(last.locator('[data-chat-prompt-text]')).toHaveText('three after')
+    await expect(last.locator('[data-chat-words]')).toHaveText('stub chat: three after')
+    await expect(last.locator('[data-chat-ask-again]')).toBeVisible()
+    await expect(chat.locator('[data-chat-turn]').first().locator('[data-chat-prompt-text]')).toHaveText('one before')
+  } finally {
+    await page.context().close()
+  }
+})
