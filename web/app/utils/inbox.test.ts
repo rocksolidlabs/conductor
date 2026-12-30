@@ -529,7 +529,7 @@ describe('the page at zero (UX1 PR-6)', () => {
 })
 
 describe('the list and the item in a person\'s words (UX1 PR-21)', () => {
-  const row = (ref: string) => ({ ref })
+  const row = (ref: string, since = 't1') => ({ ref, since })
   it('opens the oldest open row by itself on a wide window alone, never over an item in the query', () => {
     const a = row('question:a/1')
     const b = row('decision:dr-2')
@@ -538,10 +538,11 @@ describe('the list and the item in a person\'s words (UX1 PR-21)', () => {
     expect(firstToOpen(true, 'plan:STB-1/1', { open: [a, b] }), 'an item in the query').toBe('')
     expect(firstToOpen(true, '', { open: [] }), 'an empty list').toBe('')
     // Those this window just answered never open again by themselves, wherever they stand (#1436).
-    expect(firstToOpen(true, '', { open: [a, b] }, [a.ref]), 'the one answered').toBe(b.ref)
-    expect(firstToOpen(true, '', { open: [a, b] }, [b.ref])).toBe(a.ref)
-    expect(firstToOpen(true, '', { open: [a, b] }, [b.ref, a.ref]), 'both answered').toBe('')
-    expect(firstToOpen(true, '', { open: [a] }, [a.ref]), 'nothing else is open').toBe('')
+    expect(firstToOpen(true, '', { open: [a, b] }, [a]), 'the one answered').toBe(b.ref)
+    expect(firstToOpen(true, '', { open: [a, b] }, [b])).toBe(a.ref)
+    expect(firstToOpen(true, '', { open: [a, b] }, [b, a]), 'both answered').toBe('')
+    expect(firstToOpen(true, '', { open: [a] }, [a]), 'nothing else is open').toBe('')
+    expect(firstToOpen(true, '', { open: [row(a.ref, 't2'), b] }, [a]), 'the same ref asking anew').toBe(a.ref)
     // Rows answered and not yet applied are the tracking section's: they open nothing.
     expect(firstToOpen(true, '', { open: [], ...{ tracking: [row('decision:dr-3')] } }), 'tracking rows alone').toBe('')
   })

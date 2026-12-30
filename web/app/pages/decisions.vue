@@ -77,12 +77,12 @@ const pick = computed(() => pickShown(sections.value, openRef.value))
  * open.
  */
 const wide = useMedia('(min-width: 1024px)')
-/** The items this window answered and left (#1436), each until a list comes without it (the first may come late): none opens again by itself. */
-const answered = ref<string[]>([])
+/** The items this window answered and left (#1436), each as it was then, until a list comes without it (the first may come late): none opens again by itself. */
+const answered = ref<Array<{ ref: string; since: string }>>([])
 watch(
   () => state.value.items,
   (items) => {
-    if (answered.value.length) answered.value = answered.value.filter((r) => items.some((s) => s.ref === r))
+    if (answered.value.length) answered.value = answered.value.filter((r) => items.some((s) => s.ref === r.ref && s.since === r.since))
   },
 )
 watch(
@@ -125,10 +125,11 @@ onBeforeRouteUpdate((to, from) => {
 async function answer(r: string, a: InboxAction, text?: string, taken?: ReplyTaken) {
   answering.value = [...answering.value, r]
   elsewhere = false
+  const since = item.value?.since ?? ''
   try {
     const how = await act(r, a, text, taken)
     if (elsewhere || how !== 'confirmed' || openRef.value !== r || !(gone.value || item.value?.actions.length === 0)) return
-    answered.value = [...answered.value, r]
+    answered.value = [...answered.value, { ref: r, since }]
     await router.replace({ query: { ...route.query, item: undefined, receipt: undefined, attempt: undefined } })
   } finally {
     const i = answering.value.indexOf(r)

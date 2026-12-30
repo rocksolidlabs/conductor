@@ -566,3 +566,32 @@ test('a question answered before the first list came is not opened again by that
   await expect(card(page, a)).toHaveCount(0)
   await stillAsks(b)
 })
+
+test('a task that fails again before a list came without it opens again', async ({ browser }) => {
+  const task = inboxItem('task')
+  const page = await dayPage(browser, { server: own.started, path: '/settings' })
+  const inbox = await stubInbox(page, [task])
+  // From the press on, a list reaches the page only once the task has failed anew: none ever comes without it.
+  let release = () => {}
+  const again = new Promise<void>((r) => (release = r))
+  let pressed = false
+  await page.route((u) => u.pathname === '/api/inbox', async (route) => {
+    if (pressed) await again
+    await route.fallback()
+  })
+  await page.route('**/api/runs/*/tasks/*/recheck', (route) => {
+    pressed = true
+    inbox.set([])
+    return route.fulfill({ status: 200, json: { receipt: { status: 'done', opId: (route.request().postDataJSON() as { opId?: string } | null)?.opId } } })
+  })
+  await page.goto('/decisions')
+  const recheck = card(page, task).locator('[data-inbox-action="recheck"]')
+  await expect(recheck).toBeEnabled()
+  await recheck.click()
+  await expect(page).toHaveURL((u) => !u.searchParams.has('item'))
+  await expect(card(page, task)).toHaveCount(0)
+  inbox.set([{ ...task, since: new Date().toISOString() }])
+  release()
+  await expect(recheck).toBeEnabled()
+  await expect(page).toHaveURL((u) => u.searchParams.get('item') === task.ref)
+})
