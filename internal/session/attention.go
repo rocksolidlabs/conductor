@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
 )
@@ -538,11 +539,16 @@ func CleanMessage(m string) string {
 	}, m)
 	m = strings.TrimSpace(m)
 	// White space at the cut is taken as one space and the words go on after
-	// it, so that words cut here are at the bound (less one at most) and
-	// read as cut, here and where they are cleaned again.
+	// it, so that words cut here end at the last character that fits (or at
+	// a white space before it) and read as cut, here and where they are
+	// cleaned again.
 	for len(m) > MaxAttentionMessage {
-		head := strings.TrimSpace(m[:MaxAttentionMessage])
-		if len(head) >= MaxAttentionMessage-1 {
+		n := MaxAttentionMessage
+		for !utf8.RuneStart(m[n]) {
+			n--
+		}
+		head := strings.TrimSpace(m[:n])
+		if len(head) >= n-1 {
 			return head
 		}
 		m = head + " " + strings.TrimSpace(m[len(head):])

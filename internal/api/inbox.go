@@ -322,6 +322,14 @@ func (it *inboxItem) number() {
 // one its agent's recipe does not mark (session.Option's Mode).
 var lastingWords = regexp.MustCompile(`(?i)\balways\s+allow\b|\bdon['’]t\s+ask\s+again\b|\bfor\s+this\s+session\b|\ballow\s+reading\s+from\b`)
 
+// widerYes begins a yes that says more than yes: each known one of an agent's
+// dialog lasts, and its words may have been cut to their first row on the way
+// here (a session on another computer), so it has no key whatever they say.
+var widerYes = regexp.MustCompile(`(?i)^yes,\s+(and|allow)\b`)
+
+// saysNo begins a no, which allows nothing, whatever words follow.
+var saysNo = regexp.MustCompile(`(?i)^no\b`)
+
 // numberedOption is a choice of the agent's question with what its place in
 // the agent's own list and its words say of it.
 type numberedOption struct {
@@ -333,13 +341,14 @@ type numberedOption struct {
 // numbered is the choices of the question a, in the agent's order. None has
 // a key in a list that is Conductor's own (a question at start) or under
 // words that are cut, nor has a choice whose own words are cut and not known
-// whole.
+// whole, or one read off the agent's screen that is a yes and more (widerYes).
 func numbered(a session.Attention, cut bool) []numberedOption {
 	out := make([]numberedOption, len(a.Options))
 	for i, o := range a.Options {
 		words, known := a.ChoiceWords(i)
-		out[i] = numberedOption{Option: o, lasts: o.Mode || lastingWords.MatchString(words)}
-		if i < 9 && known && !out[i].lasts && !cut && a.Source != session.SourceTrust {
+		out[i] = numberedOption{Option: o, lasts: o.Mode || !saysNo.MatchString(o.Label) && lastingWords.MatchString(words)}
+		wider := a.Source == session.SourceQuestion && widerYes.MatchString(o.Label)
+		if i < 9 && known && !out[i].lasts && !wider && !cut && a.Source != session.SourceTrust {
 			out[i].key = i + 1
 		}
 	}
@@ -625,8 +634,8 @@ func (rd *inboxRead) questionItem(info session.Info) (*inboxItem, bool) {
 		// The choices, a mode choice last as the reply bar orders them,
 		// then a line for a question that takes one.
 		// A cut question's words end within the last character's bytes of
-		// their bound (at most 3 short of it).
-		it.Cut = len(a.Message) >= session.MaxAttentionMessage-3
+		// their bound, less one white space (at most 4 short of it).
+		it.Cut = len(a.Message) >= session.MaxAttentionMessage-4
 		opts := numbered(a, it.Cut)
 		slices.SortStableFunc(opts, func(x, y numberedOption) int {
 			return cmp.Compare(btoi(x.Mode), btoi(y.Mode))

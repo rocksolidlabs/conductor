@@ -1,9 +1,11 @@
 package session
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
 )
@@ -85,9 +87,12 @@ func TestCleanMessage(t *testing.T) {
 		"its last space at the bound":  {strings.Repeat("x", MaxAttentionMessage-1) + gap + "y", strings.Repeat("x", MaxAttentionMessage-1)},
 		"white space was all too many": {head + gap + "and", head + " and"},
 		"white space alone past it":    {head + gap, head},
+		"a character across the bound": {strings.Repeat("x", 496) + strings.Repeat(" ", 8) + "\U0001F600", strings.Repeat("x", 496)},
+		"words that fit after a gap":   {strings.Repeat("x", 480) + strings.Repeat(" ", 19) + "é and more", strings.Repeat("x", 480) + " é and more"},
+		"a long word of wide letters":  {strings.Repeat("x", 497) + "\U0001F600", strings.Repeat("x", 497)},
 	} {
 		got := CleanMessage(c.in)
-		if got != c.want || CleanMessage(got) != got {
+		if j, err := json.Marshal(got); err != nil || got != c.want || CleanMessage(got) != got || !utf8.ValidString(got) || len(j)-2 > MaxAttentionMessage {
 			t.Errorf("%s: %d bytes ending %q, then %d", name, len(got), got[max(0, len(got)-12):], len(CleanMessage(got)))
 		}
 	}

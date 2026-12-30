@@ -336,7 +336,8 @@ On the Needs you page (#1436) these hold today:
 - From 1024 px, an answer of the open board shows its number in a key cap,
   the agent's own number, so that numbers may skip. None is given to an
   answer that lasts or that asks first, to a question asked at start, to
-  one whose words are cut, to a plan with Yolo on, or to a run's decision.
+  one whose words are cut, to a dialog's "Yes, and …" or "Yes, allow …",
+  to a plan with Yolo on, or to a run's decision.
 - A digit in a field, a terminal, the sidebar's list, the palette or a
   run's tile, or while the pill or a dialog shows, is not the board's.
 - What lasts stands under the other answers and the field, in amber, with
