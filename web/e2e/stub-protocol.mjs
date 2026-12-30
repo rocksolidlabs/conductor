@@ -44,6 +44,7 @@
 //   "hold"       the turn's words wait at a gate of its own: <conversation>.held is written as it waits, and it goes on once
 //                <conversation>.go exists in $HOME/.stub-sessions (or the turn is interrupted)
 //   "markdown"   the words hold Markdown, raw HTML among it (an image with a handler), a link to http and one to https
+//   "table"      the words are a table of three columns and a task list, one of its two tasks done
 //   "fibonacci"  the words are prose with inline code, fenced blocks and a quoted one (FIBONACCI), no "stub chat:" before them
 //   "ask <kind>" a Bash call announced in the stream, then put to Conductor's permission route with the session's own agent
 //                token (CONDUCTOR_NOTIFY_URL, CONDUCTOR_NOTIFY_TOKEN), as the prompt tool does, held until answered; kind is
@@ -483,6 +484,8 @@ async function turn(m) {
     ? `stub attached: ${files.join(', ')}`
     : /\bmarkdown\b/.test(text)
       ? 'stub chat: **bold** words <img src=x onerror="document.title=1"> and a list:\n\n- one\n- two\n\n[plain](http://example.invalid/) [safe](https://example.invalid/)'
+      : /\btable\b/.test(text)
+        ? TABLE
       : /\bfibonacci\b/.test(text)
         ? FIBONACCI
         : told === 'the plan was approved'
@@ -519,6 +522,9 @@ async function turn(m) {
     session_id: session, total_cost_usd: cost, usage: { input_tokens: 4, cache_creation_input_tokens: 0, cache_read_input_tokens: 10, output_tokens: 7 },
     user_message_uuid: m.uuid, uuid: uuid() })
 }
+
+// The words of a message that holds "table".
+const TABLE = ['| File | Lines | Why |', '| --- | --- | --- |', '| notes.txt | 12 | the notes |', '| main.go | 140 | the server |', '', '- [x] Read the notes', '- [ ] Write the tests'].join('\n')
 
 // The words of a message that holds "fibonacci": prose with inline code, two fenced Python blocks, the second of more than 64 bytes,
 // a short shell block of two lines, another in a numbered step, and a fence inside a quote (the chat's code blocks, their heads and
