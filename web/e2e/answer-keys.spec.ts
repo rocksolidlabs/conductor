@@ -537,3 +537,32 @@ test('an answer that comes back after the person went to another page leaves tha
   await page.evaluate(() => new Promise((r) => setTimeout(r, 300)))
   expect(page.url()).toBe(address)
 })
+
+test('a question answered before the first list came is not opened again by that list', async ({ browser }) => {
+  const a = await question('before the list', 'First?', YES_NO)
+  const b = await question('after the list', 'Second?', YES_NO)
+  const page = await dayPage(browser, { server: own.started, path: '/settings' })
+  // The first list is read while both ask, and reaches the page once the first is answered and left.
+  let release = () => {}
+  const late = new Promise<void>((r) => (release = r))
+  let first = true
+  let listed = ''
+  await page.route((u) => u.pathname === '/api/inbox', async (route) => {
+    if (!first) return route.continue()
+    first = false
+    const response = await route.fetch()
+    listed = await response.text()
+    await late
+    await route.fulfill({ response, body: listed })
+  })
+  await page.goto(`/decisions?item=${encodeURIComponent(a.ref)}`)
+  await expect.poll(() => listed).toContain(a.ref)
+  await expect(choice(page, a, 'Yes')).toBeEnabled()
+  await choice(page, a, 'Yes').click()
+  await answeredWith(a, 'yes')
+  await expect(page).toHaveURL((u) => !u.searchParams.has('item'))
+  release()
+  await expect(card(page, b)).toBeVisible()
+  await expect(card(page, a)).toHaveCount(0)
+  await stillAsks(b)
+})

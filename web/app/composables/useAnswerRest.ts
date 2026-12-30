@@ -19,7 +19,7 @@ export function useAnswerRest(item: () => InboxItem | null, under: () => boolean
       const it = item()
       if (!it) return ''
       const attempts = it.evidence?.map((e) => e.ref).filter((r) => r.startsWith('attempt:'))
-      return JSON.stringify([it.ref, it.question, it.plan, attempts, it.actions.map((a) => [a.name, a.label, a.input, a.key]), under()])
+      return JSON.stringify([it.ref, it.question, it.title, it.brief, it.now, it.plan, attempts, it.actions.map((a) => [a.name, a.label, a.input, a.key]), under()])
     },
     (board) => {
       clearTimeout(timer)

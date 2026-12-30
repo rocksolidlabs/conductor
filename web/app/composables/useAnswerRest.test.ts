@@ -61,6 +61,10 @@ describe('useAnswerRest', () => {
     const attempt = (n: number) => [{ ref: 'run:r1', label: 'the run' }, { ref: `attempt:r1/build/${n}`, label: `attempt ${n}` }]
     for (const [was, now] of [
       [board({ ref: 'plan:STB-1/1', question: '', plan: plan('It builds') }), board({ ref: 'plan:STB-1/1', question: '', plan: plan('It builds, and deletes') })],
+      // A plan of any other crew has no card: its title, its brief and, when stale, what holds now are its words.
+      [board({ ref: 'plan:STB-1/1', question: '', title: 'STB-1 revision 1: Build' }), board({ ref: 'plan:STB-1/1', question: '', title: 'STB-1 revision 1: Delete' })],
+      [board({ ref: 'plan:STB-1/1', question: '', brief: 'crew One' }), board({ ref: 'plan:STB-1/1', question: '', brief: 'crew Two' })],
+      [board({ ref: 'plan:STB-1/1', question: '', now: 'the base moved' }), board({ ref: 'plan:STB-1/1', question: '', now: 'the ticket changed' })],
       [board({ ref: 'task:r1/build', question: '', evidence: attempt(2) }), board({ ref: 'task:r1/build', question: '', evidence: attempt(3) })],
     ] as const) {
       item.value = was

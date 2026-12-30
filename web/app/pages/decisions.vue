@@ -77,7 +77,7 @@ const pick = computed(() => pickShown(sections.value, openRef.value))
  * open.
  */
 const wide = useMedia('(min-width: 1024px)')
-/** The items this window answered and left (#1436), each while the list still holds it: none opens again by itself. */
+/** The items this window answered and left (#1436), each until a list comes without it (the first may come late): none opens again by itself. */
 const answered = ref<string[]>([])
 watch(
   () => state.value.items,
@@ -128,7 +128,7 @@ async function answer(r: string, a: InboxAction, text?: string, taken?: ReplyTak
   try {
     const how = await act(r, a, text, taken)
     if (elsewhere || how !== 'confirmed' || openRef.value !== r || !(gone.value || item.value?.actions.length === 0)) return
-    if (state.value.items.some((s) => s.ref === r)) answered.value = [...answered.value, r]
+    answered.value = [...answered.value, r]
     await router.replace({ query: { ...route.query, item: undefined, receipt: undefined, attempt: undefined } })
   } finally {
     const i = answering.value.indexOf(r)
