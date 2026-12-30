@@ -1,0 +1,410 @@
+import { readFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createRenderer, h, nextTick, ref, type Ref } from 'vue'
+import type { AgentInfo, SessionInfo } from './useSessions'
+import { ApiError } from './useApi'
+import { useLaunchModal } from './useLaunchModal'
+// Imported with the file, not inside a test. Its auto-imports are globals read when it is made, stubbed below.
+import { provideNewWork, useNewWork, type NewWorkPage } from './useNewWork'
+
+// What a launch knows, in one shared place (#1435): one instance for whoever shows it in a frame, each press telling the page it was made in and no
+// other, and an answer that comes in a later opening touching nothing there. The app's functions are globals: each is stubbed, what the
+// server is asked held until the test answers it.
+
+type Held<T> = { args: unknown[]; answer: (v: T) => void; fail: (e: Error) => void }
+/** A function whose every call is held in `calls` until the test answers it. */
+function held<T>() {
+  const calls: Held<T>[] = []
+  const ask = (...args: unknown[]) => new Promise<T>((answer, fail) => calls.push({ args, answer, fail }))
+  return { calls, ask }
+}
+
+const AGENTS = [
+  { id: 'claude', name: 'Claude Code', command: ['claude'], allowArgs: true, firstMessage: true, adapter: 'claude-code' },
+  { id: 'codex', name: 'Codex', command: ['codex'], allowArgs: true, firstMessage: true, adapter: 'claude-code' },
+] as AgentInfo[]
+type Catalog = { agents: AgentInfo[]; yoloDefault: boolean }
+const catalogOf = (...ids: string[]): Catalog => ({ agents: AGENTS.filter((a) => ids.includes(a.id)), yoloDefault: false })
+const made = (id: string) => ({ id, name: id, kind: 'server', status: 'running' }) as SessionInfo
+
+let states: Map<string, Ref<unknown>>
+let sessions: Ref<SessionInfo[]>
+let catalog: ReturnType<typeof held<Catalog>>
+let create: ReturnType<typeof held<SessionInfo>>
+let clone: ReturnType<typeof held<SessionInfo>>
+let reads: { accounts: number; paths: number; last: number }
+
+beforeEach(() => {
+  states = new Map()
+  sessions = ref([])
+  catalog = held()
+  create = held()
+  clone = held()
+  reads = { accounts: 0, paths: 0, last: 0 }
+  const kept = new Map<string, string>()
+  vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) })
+  vi.stubGlobal('useState', <T>(key: string, init: () => T) => {
+    if (!states.has(key)) states.set(key, ref(init()))
+    return states.get(key) as Ref<T>
+  })
+  vi.stubGlobal('useLaunchModal', useLaunchModal)
+  vi.stubGlobal('useSessions', () => ({
+    catalogInfo: catalog.ask,
+    create: create.ask,
+    clone: clone.ask,
+    lastLaunch: async () => (reads.last++, null),
+    listPaths: async () => (reads.paths++, { dir: '/home/me' }),
+  }))
+  vi.stubGlobal('useWorkbenchToken', () => ({ token: ref('t'), hasToken: ref(true) }))
+  vi.stubGlobal('useAttention', () => ({ sessions }))
+  vi.stubGlobal('useApiBase', () => ({ httpBase: ref('http://conductor.test') }))
+  vi.stubGlobal('usePendingLines', () => ({ era: 0 }))
+  vi.stubGlobal('useDesktop', () => ({ isDesktop: ref(false) }))
+  vi.stubGlobal('useAccounts', () => ({ store: { load: async () => void reads.accounts++ }, doc: ref({ adapters: [{ adapter: 'claude-code', default: 'default' }], accounts: [] }), problem: ref('') }))
+  vi.stubGlobal('useCapacity', () => ({ store: { watch: async () => {}, unwatch: () => {} }, entry: () => ({ view: null }) }))
+})
+afterEach(() => {
+  for (const f of up) f.gone()
+  vi.unstubAllGlobals()
+})
+
+// Vue's own renderer, drawing nothing: a frame's setup, what it gives to those inside it, and its end are the app's.
+const { createApp } = createRenderer<object, object>({
+  insert: () => {},
+  remove: () => {},
+  patchProp: () => {},
+  createElement: () => ({}),
+  createText: () => ({}),
+  createComment: () => ({}),
+  setText: () => {},
+  setElementText: () => {},
+  parentNode: () => null,
+  nextSibling: () => null,
+})
+type Work = ReturnType<typeof useNewWork>
+type Frame = { work: Work; beside: Work; gone: () => void }
+const up = new Set<Frame>()
+/** The app's frame put up, as layouts/default.vue: two inside it show the launch. */
+function frame(): Frame {
+  const inside: Work[] = []
+  const Shows = { setup: () => (inside.push(useNewWork()), () => null) }
+  const app = createApp({ setup: () => (provideNewWork(), () => h('div', [h(Shows), h(Shows)])) })
+  app.mount({})
+  const made: Frame = { work: inside[0]!, beside: inside[1]!, gone: () => up.delete(made) && app.unmount() }
+  up.add(made)
+  return made
+}
+/** The launch in the test's one frame. */
+const here = (): Work => ([...up][0] ?? frame()).work
+
+/** Everything the stubs answer by themselves has answered, and what follows from it is done. */
+const settle = () => new Promise((r) => setTimeout(r, 0))
+
+/** A page that shows the launch, with what it was told; its folder's check is held until the test answers it. */
+function pageOf() {
+  const told: string[] = []
+  const check = held<boolean>()
+  const page: NewWorkPage = {
+    emit: (_, s) => void told.push(`launched ${s.id}`),
+    holdFocus: () => (told.push('held'), () => void told.push('back')),
+    folderReady: check.ask as () => Promise<boolean>,
+    focusFolder: () => void told.push('folder'),
+    folderLine: () => null,
+    keepCursorAway: () => void told.push('cursor away'),
+  }
+  return { page, told, check }
+}
+
+/** A page that opens the launch, its catalog answered. */
+async function opened(p?: Parameters<ReturnType<typeof useLaunchModal>['show']>[0], list = catalogOf('claude', 'codex')) {
+  const work = here()
+  useLaunchModal().show(p)
+  await settle()
+  catalog.calls.at(-1)!.answer(list)
+  await settle()
+  return work
+}
+async function closed() {
+  useLaunchModal().open.value = false
+  await settle()
+}
+const SOURCE = { id: 'src', name: 'source', attempt: false, cwd: '/repo/src' }
+const cloneOf = { agentId: 'claude', cwd: '/repo/src', args: '--verbose', argv: ['--verbose'], clone: SOURCE }
+
+function type(work: Work) {
+  Object.assign(work.state, { name: 'mine', cwd: '/repo/mine', args: '--fast' })
+  work.message.value = 'Fix the tests.'
+  work.model.value = 'opus'
+}
+const fields = (work: Work) => ({ ...work.state, message: work.message.value, model: work.model.value, error: work.error.value, refusal: work.folderRefusal.value, open: useLaunchModal().open.value })
+
+describe('one place, whoever shows it', () => {
+  it('gives every caller the same instance: words written through one are read through the other', async () => {
+    const one = await opened()
+    const other = [...up][0]!.beside
+    expect(other).toBe(one)
+    one.message.value = 'Fix the tests.'
+    one.state.name = 'mine'
+    expect([other.message.value, other.state.name]).toEqual(['Fix the tests.', 'mine'])
+  })
+
+  it('a press sends what stood there at the press, and tells the page it was made in alone', async () => {
+    const work = await opened()
+    const [a, b] = [pageOf(), pageOf()]
+    type(work)
+    const first = work.submit(a.page)
+    Object.assign(work.state, { name: 'later', cwd: '/later', args: '--later' })
+    work.message.value = 'Later.'
+    a.check.calls[0]!.answer(true)
+    await settle()
+    expect(create.calls).toHaveLength(1)
+    expect(create.calls[0]!.args[0]).toMatchObject({ agentId: 'claude', name: 'mine', cwd: '/repo/mine', args: ['--fast'], message: 'Fix the tests.', model: 'opus' })
+    create.calls[0]!.answer(made('s1'))
+    await first
+    expect(a.told).toEqual(['held', 'launched s1'])
+    expect(b.told).toEqual([])
+    expect(b.check.calls).toHaveLength(0)
+
+    // The other's press, a clone: its own page is told, never the one before.
+    await opened(cloneOf)
+    work.state.name = 'copy'
+    const second = work.submit(b.page)
+    b.check.calls[0]!.answer(true)
+    await settle()
+    clone.calls[0]!.answer(made('s2'))
+    await second
+    expect(b.told).toEqual(['held', 'launched s2'])
+    expect(a.told).toEqual(['held', 'launched s1'])
+  })
+
+  it('reads nothing as it is made, and at each opening the agents, the accounts and the default folder', async () => {
+    const asked = () => ({ catalog: catalog.calls.length, ...reads })
+    here()
+    await settle()
+    expect(asked()).toEqual({ catalog: 0, accounts: 0, paths: 0, last: 0 })
+    // The server's record of the last start: once, at the first opening that is not a clone's.
+    await opened(cloneOf)
+    expect(asked()).toEqual({ catalog: 1, accounts: 1, paths: 1, last: 0 })
+    await closed()
+    await opened()
+    expect(asked()).toEqual({ catalog: 2, accounts: 2, paths: 2, last: 1 })
+    await closed()
+    await opened()
+    expect(asked()).toEqual({ catalog: 3, accounts: 3, paths: 3, last: 1 })
+  })
+})
+
+describe('an answer that comes in a later opening touches nothing in it', () => {
+  it("closed during the folder's check: nothing is sent, and the next opening takes input", async () => {
+    const work = await opened()
+    const { page, told, check } = pageOf()
+    const press = work.submit(page)
+    expect(work.submitting.value).toBe(true)
+    await closed()
+    await opened()
+    expect(work.submitting.value).toBe(false)
+    type(work)
+    const before = fields(work)
+    check.calls[0]!.answer(false)
+    await press
+    expect(create.calls).toHaveLength(0)
+    expect(told).toEqual(['held'])
+    expect(work.submitting.value).toBe(false)
+    expect(fields(work)).toEqual(before)
+  })
+
+  /** A press sent, the dialog closed and opened again for an ordinary launch, and typed in. */
+  async function late(p?: Parameters<typeof opened>[0]) {
+    const work = await opened(p)
+    type(work)
+    const { page, told, check } = pageOf()
+    const press = work.submit(page)
+    check.calls[0]!.answer(true)
+    await settle()
+    await closed()
+    await opened()
+    type(work)
+    work.state.name = 'the next one'
+    return { work, press, told, before: fields(work) }
+  }
+  for (const [what, prefill, sent] of [['a clone', cloneOf, () => clone], ['a launch', undefined, () => create]] as const) {
+    it(`${what} made: the page is told once, and no field changes`, async () => {
+      const { work, press, told, before } = await late(prefill)
+      expect(sent().calls).toHaveLength(1)
+      sent().calls[0]!.answer(made('s1'))
+      await press
+      expect(told).toEqual(['held', 'launched s1'])
+      expect(fields(work)).toEqual(before)
+      expect(before.open).toBe(true)
+    })
+    it(`${what} refused: no refusal is said, and no field changes`, async () => {
+      const { work, press, told, before } = await late(prefill)
+      expect(sent().calls).toHaveLength(1)
+      sent().calls[0]!.fail(new ApiError(400, 'invalid_cwd', 'the folder does not exist'))
+      await press
+      expect(told).toEqual(['held'])
+      expect(fields(work)).toEqual(before)
+    })
+  }
+
+  it('a catalog answered for an earlier opening sets nothing', async () => {
+    const work = here()
+    useLaunchModal().show({ agentId: 'codex' })
+    await settle()
+    await closed()
+    await opened(undefined, catalogOf('claude'))
+    expect(work.state.agentId).toBe('claude')
+    catalog.calls[0]!.answer({ ...catalogOf('claude', 'codex'), yoloDefault: true })
+    await settle()
+    expect(work.offered.value.map((a) => a.id)).toEqual(['claude'])
+    expect(work.state.agentId).toBe('claude')
+    expect(work.yoloShown.value).toBe(false)
+  })
+})
+
+it("the app's frame makes the place for everything in it, and a caller with no frame above it gets one of its own", () => {
+  const layout = readFileSync(new URL('../layouts/default.vue', import.meta.url), 'utf8')
+  expect(layout).toMatch(/^provideNewWork\(\)$/m)
+  const { work } = frame()
+  const alone = useNewWork()
+  alone.state.name = 'mine'
+  expect(work.state.name).toBe('')
+  expect(useNewWork().state.name).toBe('')
+})
+
+// The join page puts up a frame of its own before the one it came from is taken off.
+for (const [how, overlap] of [['taken off before the next is up', false], ['taken off once the next is up', true]] as const) {
+  describe(`it belongs to a frame, ${how}`, () => {
+    /** The next frame up and `first` gone, in this order or the other. */
+    function next(first: Frame): Frame {
+      if (!overlap) first.gone()
+      const second = frame()
+      first.gone()
+      return second
+    }
+
+    it("the next one starts empty and reads the server's record again, whose model goes with the launch; a late catalog of before says nothing", async () => {
+      vi.stubGlobal('useSessions', () => ({
+        catalogInfo: catalog.ask,
+        create: create.ask,
+        listPaths: async () => ({ dir: '/home/me' }),
+        lastLaunch: async () => (reads.last++, { agent: 'claude', models: { claude: { model: 'opus', names: ['opus'] } } }),
+      }))
+      const first = frame()
+      useLaunchModal().show()
+      await settle()
+      type(first.work)
+      await closed()
+
+      const { work } = next(first)
+      useLaunchModal().show()
+      await settle()
+      expect(reads.last).toBe(2)
+      expect(work.state).toMatchObject({ name: '', cwd: '', args: '' })
+      expect(work.message.value).toBe('')
+      catalog.calls[0]!.fail(new Error('the network is down'))
+      await settle()
+      expect(work.error.value).toBe('')
+      expect(work.listNote.value).toBe('checking')
+      expect(catalog.calls).toHaveLength(2)
+      catalog.calls[1]!.answer(catalogOf('claude', 'codex'))
+      await settle()
+      expect(work.model.value).toBe('opus')
+      const { page, check } = pageOf()
+      void work.submit(page)
+      check.calls[0]!.answer(true)
+      await settle()
+      expect(create.calls[0]!.args[0]).toMatchObject({ agentId: 'claude', model: 'opus' })
+    })
+
+    for (const [what, prefill, sent] of [['a clone', cloneOf, () => clone], ['a launch', undefined, () => create]] as const) {
+      it(`${what} answered once its frame is gone leaves the next one's as it is`, async () => {
+        const first = frame()
+        await opened(prefill)
+        type(first.work)
+        const { page, check } = pageOf()
+        const press = first.work.submit(page)
+        check.calls[0]!.answer(true)
+        await settle()
+        // The frame went with the launch open; it is closed and opened again in the next.
+        const { work } = next(first)
+        await closed()
+        await opened()
+        type(work)
+        const before = fields(work)
+        expect(before.open).toBe(true)
+        sent().calls[0]!.answer(made('s1'))
+        await press
+        expect(fields(work)).toEqual(before)
+      })
+    }
+  })
+}
+
+describe('the rules of the fields', () => {
+  it('on this computer, a session of the name given that was not there at the opening has arrived', async () => {
+    const hosted = (id: string) => ({ id, name: 'laptop', kind: 'hosted', status: 'running' }) as SessionInfo
+    sessions.value = [hosted('before')]
+    const work = await opened()
+    Object.assign(work.state, { runsOn: 'local', name: 'laptop' })
+    expect(work.localReady.value).toBe(true)
+    expect(work.arrived.value).toBeNull()
+    sessions.value = [hosted('before'), hosted('new')]
+    expect(work.arrived.value?.id).toBe('new')
+    await closed()
+    expect(work.arrived.value).toBeNull()
+  })
+
+  it('a problem inside More options opens it', async () => {
+    const work = await opened()
+    for (const bad of [() => (work.argsProblem.value = '--model wants a value'), () => (work.model.value = 'two words'), () => Object.assign(work.state, { args: '--model opus' }) && (work.model.value = 'opus')]) {
+      work.argsProblem.value = work.model.value = work.state.args = ''
+      await nextTick()
+      work.moreOpen.value = false
+      bad()
+      await nextTick()
+      expect(work.moreOpen.value).toBe(true)
+    }
+  })
+
+  it("a pick the list no longer offers gives way to the first offered, a clone's to none", async () => {
+    const work = await opened({ agentId: 'codex' })
+    expect(work.state.agentId).toBe('codex')
+    await closed()
+    await opened(undefined, catalogOf('claude'))
+    expect(work.state.agentId).toBe('claude')
+    await closed()
+    await opened({ ...cloneOf, agentId: 'codex' })
+    expect(work.state.agentId).toBe('codex')
+    await closed()
+    await opened({ ...cloneOf, agentId: 'codex' }, catalogOf('claude'))
+    expect(work.state.agentId).toBe('')
+  })
+
+  it('a launch that was made empties the words, the Name, the model and the arguments, and closes', async () => {
+    const work = await opened()
+    type(work)
+    const { page, check } = pageOf()
+    const press = work.submit(page)
+    check.calls[0]!.answer(true)
+    await settle()
+    create.calls[0]!.answer(made('s1'))
+    await press
+    expect(fields(work)).toMatchObject({ agentId: 'claude', cwd: '/repo/mine', name: '', args: '', message: '', model: '', open: false })
+  })
+
+  it("a clone's opening and the one after it keep nothing typed in another; an ordinary one keeps it", async () => {
+    const work = await opened()
+    type(work)
+    await closed()
+    await opened()
+    expect(work.state).toMatchObject({ name: 'mine', cwd: '/repo/mine', args: '--fast' })
+    await closed()
+    await opened(cloneOf)
+    expect(work.state).toMatchObject({ name: '', cwd: '/repo/src', args: '--verbose' })
+    work.state.name = 'copy'
+    await closed()
+    await opened()
+    expect(work.state).toMatchObject({ agentId: 'claude', name: '', cwd: '', args: '' })
+  })
+})

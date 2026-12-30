@@ -52,7 +52,7 @@ export class PendingLines {
 
   /**
    * How many times the window's credentials have changed (`forget`): a launch whose press or answer was under other credentials keeps
-   * nothing for the session it made, and sends nothing (LaunchSessionModal's submit).
+   * nothing for the session it made, and sends nothing (useNewWork's submit).
    */
   era = 0
 

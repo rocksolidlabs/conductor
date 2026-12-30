@@ -5,17 +5,19 @@ import { describe, expect, it } from 'vitest'
 // covered the box's Send for its five seconds. Both launches that make a session go to its page: the Launch dialog's (the layout's
 // `launched` goes to it) and the catalog form's Test launch. A launch refused still says so, in the dialog or the form.
 const modal = readFileSync(new URL('./LaunchSessionModal.vue', import.meta.url), 'utf8')
+const work = readFileSync(new URL('../composables/useNewWork.ts', import.meta.url), 'utf8')
 const form = readFileSync(new URL('./AddAgentSlideover.vue', import.meta.url), 'utf8')
 const layout = readFileSync(new URL('../layouts/default.vue', import.meta.url), 'utf8')
 
 describe('a launch that opens the session raises no toast', () => {
   it('the Launch dialog: no toast says it started; the layout takes the person to the session', () => {
     expect(modal).not.toContain('Session started')
-    const launched = modal.slice(modal.indexOf('const session = await api.create(body)'), modal.indexOf("emit('launched', session)", modal.indexOf('const session = await api.create(body)')))
+    expect(work).not.toContain('Session started')
+    const launched = work.slice(work.indexOf('const session = await api.create(body)'), work.indexOf("emit('launched', session)", work.indexOf('const session = await api.create(body)')))
     expect(launched).not.toContain('msg.add')
     expect(layout).toContain('<LaunchSessionModal v-model:open="launch.open.value" @launched="(s) => navigateTo(`/sessions/${s.id}`)" />')
     // A refusal is said in the dialog, as before.
-    expect(modal).toContain('error.value = r.words')
+    expect(work).toContain('error.value = r.words')
   })
   it("the catalog form's Test launch: no toast, the session's page; a launch refused says so in the form", () => {
     expect(form).not.toContain('Session started')
