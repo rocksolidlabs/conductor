@@ -548,8 +548,8 @@ that order.
   ended session, a session hosted from another machine: no tab, no
   button, the key does nothing, and nothing says why.
 - `editorTabs.ts` (`openShell`, `withShell`), `ShellPane.vue`,
-  `EditorArea.vue`, `SessionView.vue`; `editorTabs.test.ts`,
-  `useShortcuts.test.ts`; `web/e2e/shell-tab.spec.ts`.
+  `EditorArea.vue`, `SessionBoard.vue`, `SessionView.vue` (the key);
+  `editorTabs.test.ts`, `useShortcuts.test.ts`; `web/e2e/shell-tab.spec.ts`.
 
 ## The six screens made simpler (UX3, #1174; 2026-11-27)
 
