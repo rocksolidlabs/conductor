@@ -657,9 +657,10 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   line from a shared link's page, goes as plain text; a `/` line that is not
   your own says "Sent as plain text. Type it yourself to run it as a
   command." In the conversation such a message draws its command and its
-  files as chips. A message the server did not send comes back into the box
-  once you send or clear the one there ("A message was not sent: it comes
-  back here once you send or clear this one.").
+  files as chips. A message of which nothing reached the agent (refused, or
+  entered while the connection is down) comes back into the box: at once
+  where it is empty, else once you send or clear the one there ("A message
+  was not sent: it comes back here once you send or clear this one.").
 - **/ in the Chat box offers the agent's own commands** (UX3 R11, #1169).
   Where your box may expand a line, a `/` at the start of your own line lists
   the agent's own commands as it reported them, narrowed as you type; Tab or

@@ -209,9 +209,9 @@ function send(to: string) {
   if (props.agent?.holdsOne) return
   const key = lineKey.value
   const mine = expandsLine(true, own, key, draft.value)
-  // A line the owner refused (`not_sent`) comes back into its own session's box, as a message bound to no question: at once if that
-  // box is empty, else when the person empties it (RowDrafts.putBack). It is the page's line then: sent again unchanged, it goes as
-  // written.
+  // A line of which nothing reached the agent (NOTHING_DELIVERED, utils/pendingLine.ts) comes back into its own session's box, as a
+  // message bound to no question: at once if that box is empty, else when the person empties it (RowDrafts.putBack). It is the page's
+  // line then: sent again unchanged, it goes as written.
   const back = (text: string) => lines.putBack(key, text)
   emit('send', draft.value, to, { own: mine, back })
   draft.value = ''
