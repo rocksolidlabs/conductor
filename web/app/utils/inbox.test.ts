@@ -44,6 +44,7 @@ import {
   atZero,
   briefLine,
   firstToOpen,
+  staysAnswered,
   rowLine,
   INBOX_KINDS,
   kindLook,
@@ -542,9 +543,27 @@ describe('the list and the item in a person\'s words (UX1 PR-21)', () => {
     expect(firstToOpen(true, '', { open: [a, b] }, [b])).toBe(a.ref)
     expect(firstToOpen(true, '', { open: [a, b] }, [b, a]), 'both answered').toBe('')
     expect(firstToOpen(true, '', { open: [a] }, [a]), 'nothing else is open').toBe('')
-    expect(firstToOpen(true, '', { open: [row(a.ref, 't2'), b] }, [a]), 'the same ref asking anew').toBe(a.ref)
     // Rows answered and not yet applied are the tracking section's: they open nothing.
     expect(firstToOpen(true, '', { open: [], ...{ tracking: [row('decision:dr-3')] } }), 'tracking rows alone').toBe('')
+  })
+
+  it('opens an answered board again only for a task that failed later than the one answered', () => {
+    const [t1, t2] = ['2026-12-30T10:00:00.5Z', '2026-12-30T10:00:01Z']
+    const next = row('decision:dr-2', t1)
+    for (const [what, ref, was, listed, stays] of [
+      ['(a) a question told again, later', 'question:a/1', t1, t2, true],
+      ['(b) a task on a list older than its answer', 'task:r1/build', t2, t1, true],
+      ['(c) a task that failed later', 'task:r1/build', t1, t2, false],
+      ['(d) a task at the same time', 'task:r1/build', t1, t1, true],
+      ['(d) a question at the same time', 'question:a/1', t1, t1, true],
+      ['the same time, written otherwise', 'task:r1/build', t2, '2026-12-30T11:00:01.000+01:00', true],
+    ] as const) {
+      const answered = [row(ref, was)]
+      expect(staysAnswered(answered, row(ref, listed)), what).toBe(stays)
+      expect(firstToOpen(true, '', { open: [row(ref, listed), next] }, answered), what).toBe(stays ? next.ref : ref)
+      expect(firstToOpen(true, '', { open: [next] }, answered), `${what}: a list without it`).toBe(next.ref)
+      expect(staysAnswered(answered, next), `${what}: another row`).toBe(false)
+    }
   })
 
   it("draws a brief that says nothing the title or the item's now says", () => {

@@ -9,6 +9,7 @@ import {
   choicesWords,
   decisionIdOf,
   firstToOpen,
+  staysAnswered,
   inboxEmpty,
   inboxSections,
   kindLook,
@@ -82,7 +83,7 @@ const answered = ref<Array<{ ref: string; since: string }>>([])
 watch(
   () => state.value.items,
   (items) => {
-    if (answered.value.length) answered.value = answered.value.filter((r) => items.some((s) => s.ref === r.ref && s.since === r.since))
+    if (answered.value.length) answered.value = answered.value.filter((r) => items.some((s) => staysAnswered([r], s)))
   },
 )
 watch(

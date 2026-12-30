@@ -481,13 +481,21 @@ export function rowLine(s: Pick<InboxSummary, 'title' | 'question' | 'brief'>): 
 }
 
 /**
+ * Whether the listed row is a board this window answered (`answered`, each as it was then), which never opens again by itself (#1436).
+ * Only a task listed as failed later than the one answered asks anew: its ref is the same for every attempt. A question's ref says
+ * which question it is, so its time is never compared, and a time the same or older is a list that has not caught up.
+ */
+export function staysAnswered(answered: ReadonlyArray<Pick<InboxSummary, 'ref' | 'since'>>, row: Pick<InboxSummary, 'ref' | 'since'>): boolean {
+  return answered.some((a) => a.ref === row.ref && !(row.ref.startsWith('task:') && Date.parse(row.since) > Date.parse(a.since)))
+}
+
+/**
  * The item a wide window opens by itself (UX1 PR-21): the oldest open row's ref when the window is at lg (`wide`), no item is in the
  * query and the list holds an open row; '' otherwise. Rows answered and not yet applied, alone, open nothing, and the items this
- * window has just answered (`answered`, as they were then) never open again by themselves (#1436): one that waits since another time asks
- * anew (a task that failed again).
+ * window answered are passed over (staysAnswered).
  */
 export function firstToOpen(wide: boolean, openRef: string, sections: { open: ReadonlyArray<Pick<InboxSummary, 'ref' | 'since'>> }, answered: ReadonlyArray<Pick<InboxSummary, 'ref' | 'since'>> = []): string {
-  return wide && !openRef ? (sections.open.find((s) => !answered.some((a) => a.ref === s.ref && a.since === s.since))?.ref ?? '') : ''
+  return wide && !openRef ? (sections.open.find((s) => !staysAnswered(answered, s))?.ref ?? '') : ''
 }
 
 /**
