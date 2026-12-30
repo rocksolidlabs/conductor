@@ -47,6 +47,8 @@ const props = defineProps<{
   readEvidence?: (evidence: string) => Promise<LaneEvidence>
   /** A decision link's page: a session's terminal, one tab away, in place of the workbench's route. */
   openTerminal?: (ref: string) => void
+  /** The way a session runs, where the page knows it without the workbench's live store (a decision link). */
+  wayOf?: (session: string) => string | undefined
   /** Comment on the ticket is not offered: a decision link has no comment operation (the workbench's page offers it). */
   noComments?: boolean
   /** A DR1 record's evidence refs its card draws (its request's): left out of the inbox's evidence, never drawn twice. */
@@ -181,6 +183,7 @@ function sendComment() {
       :unknown="unknown"
       :confirm-question="confirmQuestion"
       :open-terminal="openTerminal"
+      :way-of="wayOf"
       @act="(ref, action, text, taken) => emit('act', ref, action, text, taken)"
       @reread="emit('reread')"
     >

@@ -452,6 +452,51 @@ test("a view link's join page shows the question and who answers it, with no but
   }
 })
 
+test("a chat's permission request says Open the chat on Needs you and a session decision link's list", async ({ browser }) => {
+  const api = own.api
+  const { s } = await launch(api, sessions, 'e2e chat permission needs you', 'asker-proto')
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900 })
+  let linkCtx: Awaited<ReturnType<typeof browser.newContext>> | undefined
+  try {
+    const view = await openSession(page, s.id)
+    await firstTurn(page, api, s.id)
+    await toChat(api, s.id, view)
+    await say(page, 'ask short')
+    budget(12 * STEP_MS + 4 * LONG_MS)
+    await expect(openQuestion(page)).toBeVisible({ timeout: LONG_MS })
+    const question = (await api.session(s.id)).attention?.id
+    expect(question).toBeTruthy()
+    const ref = `question:${s.id}/${question}`
+
+    // The workbench's Needs you list: the row's badge and the opened item's button both say the chat.
+    await page.goto('/decisions')
+    const row = page.locator(`[data-inbox-row="${ref}"]`)
+    await expect(row).toBeVisible({ timeout: LONG_MS })
+    await expect(row.getByText('Open the chat', { exact: true })).toBeVisible()
+    await row.click()
+    const item = page.locator(`[data-inbox-item="${ref}"]`)
+    await expect(item.locator('[data-inbox-terminal]')).toHaveText('Open the chat')
+
+    // A session decision link's list and item say it too.
+    const made = await api.ok<{ token: string }>('POST', `/api/sessions/${s.id}/links`, { role: 'control', decide: true, label: 'e2e chat permission decide' })
+    linkCtx = await browser.newContext({ baseURL: own.started.baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    await linkCtx.addInitScript(() => localStorage.setItem('conductor.displayName', 'Priya'))
+    const holder = await linkCtx.newPage()
+    await holder.goto(`/join/${made.token}`)
+    await holder.getByRole('button', { name: 'Join session' }).click()
+    await expect(holder.locator('[data-join-tab="decide"]')).toHaveAttribute('aria-selected', 'true', { timeout: STEP_MS })
+    const linkRow = holder.locator(`[data-join-session-decide] [data-inbox-row="${ref}"]`)
+    await expect(linkRow).toBeVisible({ timeout: LONG_MS })
+    await expect(linkRow.getByText('Open the chat', { exact: true })).toBeVisible()
+    await linkRow.click()
+    const linkItem = holder.locator(`[data-join-session-decide] [data-inbox-item="${ref}"]`)
+    await expect(linkItem.locator('[data-inbox-terminal]')).toHaveText('Open the chat')
+  } finally {
+    await linkCtx?.close()
+    await page.context().close()
+  }
+})
+
 test('a request scrolled out of view leaves one line above the box; Show it brings the card back with the focus on its first button', async ({ browser }) => {
   const api = own.api
   const { s } = await launch(api, sessions, 'e2e chat permission away', 'asker-proto')

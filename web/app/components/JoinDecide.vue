@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { relativeTime } from '~/utils/sessions'
 import { provide } from 'vue'
-import { INBOX_ROW_CLASS, kindLook, recentBadge, rowLine, trackKey } from '~/utils/inbox'
+import { INBOX_ROW_CLASS, inboxOpenWords, kindLook, recentBadge, rowLine, trackKey, type InboxSummary } from '~/utils/inbox'
 import { linkRefAccess, REF_ACCESS } from '~/utils/refAccess'
 import type { JoinDecideState, JoinRecent } from '~/composables/useJoinDecide'
 
@@ -24,7 +24,10 @@ const props = defineProps<{ state: JoinDecideState; title?: string; offline?: bo
 const emit = defineEmits<{ openSession: [session: string] }>()
 
 // The page's state for its whole life: its refs drawn as the template's own.
-const { items, next, loaded, error, showing, actions, titles, seenTitles, tracks, openRef, item, missing, record, recordWords, delivery, shownFeedback, shownNotice, more, open, back, act, reread, readEvidence } = props.state
+const { items, next, loaded, error, showing, actions, titles, seenTitles, tracks, openRef, item, missing, record, recordWords, delivery, shownFeedback, shownNotice, wayOf, more, open, back, act, reread, readEvidence } = props.state
+
+/** A row's badge: the link's way for a question in a session it covers, else the terminal (inboxOpenWords). */
+const rowOpenWords = (s: Pick<InboxSummary, 'kind' | 'ref'>) => inboxOpenWords(s, wayOf)
 
 /** A session in the scope, in its terminal tab. */
 async function openTerminal(ref: string) {
@@ -70,7 +73,7 @@ const recentWord = (e: JoinRecent) => recentBadge({ ref: e.ref, receipt: e.recei
               <UBadge v-if="s.blocks" :label="`${s.blocks} waiting on it`" color="neutral" variant="subtle" size="sm" />
               <UBadge v-if="s.kind === 'decision' && s.tracking" label="Answered, not yet applied" color="neutral" variant="subtle" size="sm" data-inbox-row-durable />
               <!-- A run's decision on a link has no action (a link cannot answer one yet): its kind says what it is. -->
-              <UBadge v-else-if="s.kind !== 'decision' && !s.actions.length" label="Open the terminal" color="warning" variant="subtle" size="sm" />
+              <UBadge v-else-if="s.kind !== 'decision' && !s.actions.length" :label="rowOpenWords(s)" color="warning" variant="subtle" size="sm" />
               <UBadge v-else-if="s.kind !== 'decision'" :label="`${s.actions.length} ${s.actions.length === 1 ? 'choice' : 'choices'}`" color="neutral" variant="outline" size="sm" />
             </span>
           </button>
@@ -112,6 +115,7 @@ const recentWord = (e: JoinRecent) => recentBadge({ ref: e.ref, receipt: e.recei
         :unknown="shownFeedback?.unknown"
         :read-evidence="readEvidence"
         :open-terminal="openTerminal"
+        :way-of="wayOf"
         no-comments
         :drawn="record?.ref === item.ref ? record.decision.request.evidence : undefined"
         :record-shown="record?.ref === item.ref"
