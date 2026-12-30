@@ -120,6 +120,7 @@ test("a call with its description, as every real one has, is allowed with one pr
   const { s, conv } = await launch(api, sessions, 'e2e chat permission described', 'asker-proto')
   // A window short enough that the seven lines' call cannot lie whole in the chat's pane above the box (one row since UX3 R4).
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 360 })
+  const second = await dayPage(browser, { server: own.started })
   try {
     const view = await openSession(page, s.id)
     await firstTurn(page, api, s.id)
@@ -141,8 +142,10 @@ test("a call with its description, as every real one has, is allowed with one pr
     await say(page, 'steps before')
     budget(10 * STEP_MS + 3 * LONG_MS)
     await expect(chat.locator('[data-chat-turn]').last()).toHaveAttribute('data-turn-outcome', 'done', { timeout: LONG_MS })
+    // Asked from another window: a message of their own would take them to the end.
+    await openSession(second, s.id, 'protocol')
     await page.locator('[data-chat-scroll]').evaluate((el) => (el.scrollTop = 0))
-    await say(page, 'ask seven')
+    await say(second, 'ask seven')
     const seven = openQuestion(page)
     await expect(seven.locator('[data-permission-whole][data-permission-short]')).toBeAttached({ timeout: LONG_MS })
     await expect(seven.locator('[data-permission-input-start]')).not.toBeInViewport()
@@ -155,7 +158,21 @@ test("a call with its description, as every real one has, is allowed with one pr
     await expect(seven.locator('[data-permission-allow]')).toBeEnabled()
     await expect(seven.locator('[data-permission-waiting-line]')).toHaveCount(0)
     await seven.locator('[data-permission-deny]').click()
+    await expect(chat.locator('[data-chat-turn]').last()).toHaveAttribute('data-turn-outcome', 'done', { timeout: LONG_MS })
+    // The same card, longer than the pane, asked for by one at the end: it opens at its first line, and Allow once waits for its end.
+    budget(6 * STEP_MS + 2 * LONG_MS)
+    await page.locator('[data-chat-scroll]').evaluate((el) => (el.scrollTop = el.scrollHeight))
+    await say(page, 'ask seven')
+    await expect(seven.locator('[data-permission-whole]')).toContainText('echo line 6', { timeout: LONG_MS })
+    const top = () => seven.evaluate((el) => {
+      const c = el.getBoundingClientRect(), p = el.closest('[data-chat-scroll]')!.getBoundingClientRect()
+      return { from: Math.round(c.top - p.top), past: c.bottom > p.bottom }
+    })
+    await expect.poll(async () => { const t = await top(); return t.past && t.from >= 0 && t.from < 40 }).toBe(true)
+    await expect(seven.locator('[data-permission-allow]')).toBeDisabled()
+    await seven.locator('[data-permission-deny]').click()
   } finally {
+    await second.context().close()
     await page.context().close()
   }
 })
@@ -284,6 +301,7 @@ test("a person reading an opened input is not carried past it by the chat's next
   const api = own.api
   const { s, conv } = await launch(api, sessions, 'e2e chat permission reading', 'asker-proto')
   const page = await dayPage(browser, { server: own.started, width: 1440, height: 700 })
+  const second = await dayPage(browser, { server: own.started })
   try {
     const view = await openSession(page, s.id)
     await firstTurn(page, api, s.id)
@@ -297,9 +315,10 @@ test("a person reading an opened input is not carried past it by the chat's next
     await expect(q.locator('[data-permission-whole]')).toBeVisible()
     await expect(q.locator('[data-permission-input-end]')).not.toBeInViewport()
     await expect(q.locator('[data-permission-allow]')).toBeDisabled()
-    // A change of the chat while they read (a message queued behind the turn): the page does not move them to its end.
+    // A change of the chat while they read (another window's message, queued behind the turn): the page does not move them to its end.
+    await openSession(second, s.id, 'protocol')
     const before = Number(await page.locator('[data-chat-view]').getAttribute('data-chat-entries'))
-    await say(page, 'a message while reading')
+    await say(second, 'a message while reading')
     await expect.poll(async () => Number(await page.locator('[data-chat-view]').getAttribute('data-chat-entries')), { timeout: LONG_MS }).toBeGreaterThan(before)
     await expect(page.locator('[data-chat-view] [data-chat-prompt]').filter({ hasText: 'a message while reading' })).toBeAttached()
     await expect(q.locator('[data-permission-input-end]')).not.toBeInViewport()
@@ -325,6 +344,7 @@ test("a person reading an opened input is not carried past it by the chat's next
     await expect(last).toHaveAttribute('data-turn-outcome', 'done', { timeout: LONG_MS })
     await expect(last.locator('[data-chat-words]')).toBeInViewport()
   } finally {
+    await second.context().close()
     await page.context().close()
   }
 })
