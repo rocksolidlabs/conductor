@@ -93,7 +93,31 @@ test('the operator allows a call shown whole, opens a long one before allowing, 
     await expect(long.locator('[data-permission-message-long]')).toHaveCount(0)
     await long.locator('[data-permission-deny]').click()
     await expect.poll(() => readStub(own, conv, 'denied'), { timeout: LONG_MS }).toBe(`${String.fromCodePoint(0x65e5).repeat(3)} Use make instead.\n`)
-    await expect(chat.locator('[data-permission-question]').nth(1)).toHaveAttribute('data-permission-state', 'denied', { timeout: LONG_MS })
+    const denied = chat.locator('[data-permission-question]').nth(1)
+    await expect(denied).toHaveAttribute('data-permission-state', 'denied', { timeout: LONG_MS })
+    // The reason stands under who denied it, in the tab that sent it alone: not in another window, nor here once the page is loaded again.
+    const why = `${String.fromCodePoint(0x65e5).repeat(3)} Use make instead.`
+    await expect(denied.locator('[data-permission-end]')).toHaveText(/^Denied by .+\.$/)
+    await expect(denied.locator('[data-permission-reason]')).toHaveText(why)
+    await expect(denied).toContainText('Only you see your answer.')
+    const second = await dayPage(browser, { server: own.started })
+    try {
+      await openSession(second, s.id, 'protocol')
+      for (const p of [second, page]) {
+        if (p === page) {
+          budget(LONG_MS)
+          await page.reload()
+        }
+        const there = p.locator('[data-chat-view] [data-permission-question]').nth(1)
+        await expect(there).toHaveAttribute('data-permission-state', 'denied', { timeout: LONG_MS })
+        await expect(there.locator('[data-permission-end]')).toHaveText(/^Denied by .+\.$/)
+        await expect(there.locator('[data-permission-reason]')).toHaveCount(0)
+        await expect(there).not.toContainText('Only you see')
+        await expect(p.locator('[data-chat-view]')).not.toContainText(why)
+      }
+    } finally {
+      await second.context().close()
+    }
 
     // Characters a person cannot see: each a mark, and one line says so; nothing of them is in what the question draws.
     rmSync(stubFile(own, conv, 'denied'), { force: true })
@@ -110,6 +134,29 @@ test('the operator allows a call shown whole, opens a long one before allowing, 
     expect(drawn).toContain(`${'\\'}u202E`)
     await hid.locator('[data-permission-deny]').click()
     await expect.poll(() => readStub(own, conv, 'denied'), { timeout: LONG_MS }).toBe('The operator denied this call.\n')
+  } finally {
+    await page.context().close()
+  }
+})
+
+test('Stop turn while a request waits: its card says that the turn was stopped', async ({ browser }) => {
+  const api = own.api
+  const { s } = await launch(api, sessions, 'e2e chat permission stopped', 'asker-proto')
+  const page = await dayPage(browser, { server: own.started })
+  try {
+    const view = await openSession(page, s.id)
+    await firstTurn(page, api, s.id)
+    await toChat(api, s.id, view)
+    const chat = page.locator('[data-chat-view]')
+    await say(page, 'ask short')
+    budget(4 * STEP_MS + 3 * LONG_MS)
+    await expect(openQuestion(page).locator('[data-permission-allow]')).toBeEnabled({ timeout: LONG_MS })
+    await chat.locator('[data-chat-stop]').click()
+    const card = chat.locator('[data-permission-question]')
+    await expect(card).toHaveAttribute('data-permission-state', 'withdrawn', { timeout: LONG_MS })
+    await expect(card.locator('[data-permission-end]')).toHaveText('The turn was stopped.')
+    await expect(chat.locator('[data-chat-turn]').last()).toHaveAttribute('data-turn-outcome', 'interrupted', { timeout: LONG_MS })
+    await expect(card.locator('[data-permission-end]')).toHaveText('The turn was stopped.')
   } finally {
     await page.context().close()
   }

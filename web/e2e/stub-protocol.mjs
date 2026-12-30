@@ -63,7 +63,8 @@
 //                withdraw (short, its request given up once <conversation>.withdraw exists, as a cancelled call ends its POST; the
 //                step's result then waits until <conversation>.result exists, so that the server reads the POST's end before the
 //                stream shows the result, which it reads as the agent's own rules answering). Allowed, the step runs (its output "ran: <command's first line>") and <conversation>.allowed
-//                is written; denied, the step fails and the answer's message is written to <conversation>.denied.
+//                is written; denied, the step fails and the answer's message is written to <conversation>.denied. Stopped while it
+//                waits, the step's result is shown as refused and the request then given up (its POST ended), as Claude Code does.
 //   "ask plan <kind>" a call of ExitPlanMode, put to the same route: small (a heading, a list, a link), long (80 more list items), wild
 //                (raw HTML, a link to http, an image), names (names longer than a phone's row, a wide table), large (past the bound a plan is drawn within) or changed (its first ask
 //                carries another plan than the call announced, as when the agent changes the plan's file and asks in one step).
@@ -247,6 +248,16 @@ async function ask(kind) {
       if (watching) gone.abort()
     })()
   }
+  // Stopped while its request waits: the call's result first, refused, then the request given up.
+  let waits = true
+  let stopped = false
+  void (async () => {
+    while (waits && !interrupted) await sleep(20)
+    if (!waits) return
+    stopped = true
+    toolResult(call, 'The user does not want to go on with this call.', true, undefined)
+    gone.abort()
+  })()
   try {
     const r = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${process.env.CONDUCTOR_NOTIFY_TOKEN || ''}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ call, tool, input }), signal: gone.signal })
@@ -254,7 +265,8 @@ async function ask(kind) {
   } catch {
     // the request went: the documented deny
   }
-  watching = false
+  watching = waits = false
+  if (stopped) return
   // "ask withdraw": the step's result waits for <conversation>.result (or the turn's interrupt).
   if (kind === 'withdraw') while (!existsSync(keptFile('result')) && !interrupted) await sleep(20)
   const first = String((typeof input === 'object' && !Array.isArray(input) && (input.command ?? input.file_path ?? input.skill)) || kind).split('\n')[0]
