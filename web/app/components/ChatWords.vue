@@ -200,9 +200,28 @@ watch(dark, () => {
   margin: 0.6rem 0 0.3rem;
   font-weight: 600;
 }
+.chat-words :deep(li.task) {
+  list-style: none;
+  margin-left: -1.25em;
+}
+.chat-words :deep(li.task input) {
+  margin-right: 0.4em;
+  vertical-align: -0.1em;
+}
 .chat-words :deep(table) {
+  border-collapse: collapse;
   display: block;
   overflow-x: auto;
+}
+.chat-words :deep(th),
+.chat-words :deep(td) {
+  border: 1px solid var(--ui-border);
+  padding: 0.3em 0.75em;
+  text-align: left;
+}
+.chat-words :deep(th) {
+  background: var(--ui-bg-elevated);
+  font-weight: 600;
 }
 
 /* A conversation's rows: blocks 12 px apart, prose at most 76 characters wide, code as wide as the row. */

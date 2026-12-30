@@ -185,8 +185,8 @@ func (p *protocolWay) inStreamLocked() int {
 // taken is the session's question until the operator answers it
 // (AnswerPermission), the stream shows its call's result, the turn ends,
 // PermissionWait passes, the session ends, or ctx ends (its POST gone:
-// withdrawn "The request was lost.", recorded before any later answer can
-// be applied). reply is called once with the verdict (never after ctx
+// withdrawn "The request was lost.", or "The turn was stopped." after a
+// Stop, recorded before any later answer can be applied). reply is called once with the verdict (never after ctx
 // has ended), and the operator's is recorded allowed or denied only once
 // reply returned nil. A verdict with Cancel is a withdrawal. Nothing but
 // the operator's answer allows. Neither the input nor anything of it is
@@ -407,7 +407,7 @@ func (s *Local) RequestPermission(ctx context.Context, a PermissionAsk, reply fu
 		out = applied{event: "permission_lost"}
 		s.mu.Lock()
 		if s.listedLocked(p, r) {
-			s.closePermissionLocked(p, r, PermissionWithdrawn, RequestLostWords, nil, &out)
+			s.closePermissionLocked(p, r, PermissionWithdrawn, r.endWords(p, RequestLostWords), nil, &out)
 		} else if r.handed {
 			// The operator's verdict on its way to it, never delivered.
 			s.reviseLocked(r.seq, func(e *TranscriptEntry) { e.State, e.Why = PermissionWithdrawn, RequestLostWords }, &out)

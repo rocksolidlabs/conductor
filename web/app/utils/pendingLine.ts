@@ -208,8 +208,8 @@ export function messageRefusal(e: unknown): string {
 
 /**
  * Sends a line of the chat's box (`submit`, waited on as long as its connection lives) and says what became of it by that submit's own
- * word alone: the line goes back into the box when the owner refused it (`not_sent`) or the session moved with it unsent (`moving`, a
- * held line's end too), and `say` is given the words of a refusal. Resolves once the owner named the line's entry (`entered`, which is
+ * word alone: the line goes back into the box where nothing of it can have reached the agent (NOTHING_DELIVERED: refused by the owner,
+ * the connection down before it left, the session moved with it unsent, a held line's end too), and `say` is given the words of a refusal. Resolves once the owner named the line's entry (`entered`, which is
  * how the page knows the line for its own) or its word came. A connection that ends under a line with an entry says nothing: the entry
  * shows what becomes of it, and nothing goes back into the box after it.
  */
@@ -225,7 +225,7 @@ export async function sendChatLine(submit: (entry: (seq: number) => void) => Pro
         const code = e instanceof ReplyError ? e.code : ''
         // Not acknowledged in time is shown by its entry ("Sent, not yet confirmed."); one taken back, by its row going.
         if (code === 'no_word' || code === 'unconfirmed' || code === ERR_TAKEN_BACK || (named && code === 'closed')) return
-        if (code === 'not_sent' || code === 'moving') d.back()
+        if (NOTHING_DELIVERED.has(code)) d.back()
         // A line that waited ends with the move the person sees: nothing to say of it.
         if (!(named && code === 'moving')) d.say(messageRefusal(e))
       })

@@ -1,7 +1,9 @@
 package session
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -371,5 +373,119 @@ func TestPermissionRefusedOnEveryOtherPath(t *testing.T) {
 	}
 	if !strings.Contains(s.Info().Attention.ID, r.Question) {
 		t.Fatalf("the request no longer shows: %+v", s.Info().Attention)
+	}
+}
+
+// A deny's reason is shown to its sender alone, by its own page: the call's
+// result repeats it, and the transcript keeps fixed words in its place,
+// whatever the tool. No viewer, one that comes later or the sender's own page
+// loaded again, is sent a word of it. A deny with no reason keeps its result.
+func TestADenysReasonIsShownToItsSenderAlone(t *testing.T) {
+	const reason, fixed = "REASON-7f3a use the staging key", "Denied in the person's own words."
+	for _, c := range []struct {
+		name, tool, input, message, want string
+		stream                           bool
+	}{
+		{"a held request", "Bash", bash("make"), reason, fixed, false},
+		{"a request in the stream", "Write", `{"file_path":"/w/a","content":"b"}`, reason, fixed, true},
+		{"the agent's question", QuestionTool, colourCall, reason, fixed, false},
+		{"no reason", "Bash", bash("make"), "", "Error: the operator denied it", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var kept []byte
+			keep := func(b []byte) {
+				mu.Lock()
+				defer mu.Unlock()
+				kept = append(kept, b...)
+			}
+			s, f, _ := permissionSession(t, Options{
+				OnActivity: func(_ string, e ActivityEntry, _ AttentionState, _ string) {
+					b, _ := json.Marshal(e)
+					keep(b)
+				},
+				OnTranscriptPiece: func(_, _ string, b []byte) { keep(b) },
+			})
+			op := operator(t, s)
+			attach := func(o AttachOptions) (*Subscription, *chanSink) {
+				sink := newChanSink(false)
+				sub, err := s.AttachWith(o, sink)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { s.Detach(sub) })
+				return sub, sink
+			}
+			viewer, viewerSink := attach(AttachOptions{Role: RoleView, LinkID: "l1"})
+			var held *heldAsk
+			if c.stream {
+				askInStream(f, "req-1", "c-1", c.tool, c.input)
+			} else {
+				announce(f, "c-1", c.tool, c.input)
+				held = ask(s, "c-1", c.tool, c.input)
+			}
+			a := answerOf(openRequest(t, s, "c-1"), proto.PermissionDeny)
+			a.Message = c.message
+			if err := s.AnswerPermission(context.Background(), op, a); err != nil {
+				t.Fatal(err)
+			}
+			told := c.message
+			if told == "" {
+				told = OperatorDeniedWords
+			}
+			var v Verdict
+			if held != nil {
+				v = held.returned(t)
+			} else {
+				v = f.Replies()[0].Verdict
+			}
+			if v.Allow || v.Message != told {
+				t.Fatalf("the agent is told %+v", v)
+			}
+			result := "Error: the operator denied it"
+			if c.message != "" {
+				result = "Error: " + c.message
+			}
+			f.ToolEnded("c-1", ToolResult{Status: ToolError, Output: []byte(result)})
+			again, againSink := attach(AttachOptions{Role: RoleControl, Name: "Ada", Owner: true, Cols: 100, Rows: 30})
+			es, _ := s.Transcript(0, MaxTranscriptPage)
+			for _, x := range es {
+				if x.Kind != EntryTool {
+					continue
+				}
+				if out, _, _, err := s.TranscriptPart(x.Seq, PartOutput, 0); err != nil || string(out) != c.want || x.OutputBytes != len(c.want) || x.Status != ToolError {
+					t.Errorf("the call's result %q (%v), its entry %+v; want %q", out, err, x, c.want)
+				}
+				for _, sub := range []*Subscription{viewer, again} {
+					if err := s.TranscriptGet(sub, proto.TranscriptGet{T: proto.CtlTranscriptGet, ReqID: "o", Part: &proto.TranscriptPartRef{Seq: x.Seq, Name: proto.TranscriptPartOutput}}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for i, w := range []struct {
+				sub  *Subscription
+				sink *chanSink
+			}{{viewer, viewerSink}, {again, againSink}} {
+				output := false
+				for _, m := range wireOf(t, w.sub, w.sink) {
+					raw, _ := json.Marshal(m.msg)
+					var part proto.TranscriptPartMsg
+					_ = json.Unmarshal(raw, &part)
+					output = output || string(part.Data) == c.want
+					b, _ := json.Marshal(m.entries)
+					if bytes.Contains(slices.Concat(raw, b, part.Data), []byte("REASON-7f3a")) {
+						t.Errorf("connection %d is sent the reason: %s %s", i, raw, b)
+					}
+				}
+				if !output {
+					t.Errorf("connection %d was not sent the step's output", i)
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if bytes.Contains(kept, []byte("REASON-7f3a")) {
+				t.Error("the activity or the copied-output check is handed the reason")
+			}
+		})
 	}
 }

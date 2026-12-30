@@ -657,9 +657,10 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   line from a shared link's page, goes as plain text; a `/` line that is not
   your own says "Sent as plain text. Type it yourself to run it as a
   command." In the conversation such a message draws its command and its
-  files as chips. A message the server did not send comes back into the box
-  once you send or clear the one there ("A message was not sent: it comes
-  back here once you send or clear this one.").
+  files as chips. A message of which nothing reached the agent (refused, or
+  entered while the connection is down) comes back into the box: at once
+  where it is empty, else once you send or clear the one there ("A message
+  was not sent: it comes back here once you send or clear this one.").
 - **/ in the Chat box offers the agent's own commands** (UX3 R11, #1169).
   Where your box may expand a line, a `/` at the start of your own line lists
   the agent's own commands as it reported them, narrowed as you type; Tab or
@@ -1266,6 +1267,13 @@ not take stays in its terminal, the switch saying which.
   **Send back**), and the agent plans again. A line begun before the plan
   came stays a message. A plan past 64 KiB keeps a tool's card.
 
+- **The Chat view keeps its end in view** (#1378). At the end of a chat you
+  stay there when a question arrives, your message grows, a file opens beside
+  or above the talk or the window gets smaller; a card longer than the pane
+  opens at its first line. Further up nothing moves what you read, but a
+  message you send: it takes you to the end. Back from the terminal the chat
+  shows its newest.
+
 - **When Chat is off for a Codex session.** A Codex terminal's window title
   names the conversation it shows (Conductor asks Codex for it at the
   launch, where it knows the version is 0.172.0 or later). Chat takes up the
@@ -1280,6 +1288,12 @@ not take stays in its terminal, the switch saying which.
   during a turn, or a launch as a chat) waits, and is made once the title
   names the kept conversation again. Once it does, the line goes by itself,
   with nothing pressed, in every window.
+
+- **What a closed request says** (#1379). A request open as you press Stop
+  turn says "The turn was stopped." A Deny's reason stands under "Denied by
+  …" in the tab that sent it, until that page is loaded again: "Only you see
+  your answer." The call's saved result says "Denied in the person's own
+  words." for everybody, since the agent's own result repeats the reason.
 
 - **The switch.** The session's header has **Terminal | Chat** after its name
   (below `sm`, two items of More). Before the agent's first reply a press is

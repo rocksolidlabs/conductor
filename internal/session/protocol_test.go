@@ -1315,6 +1315,107 @@ func TestTurnEndWithdrawsOpenRequests(t *testing.T) {
 	}
 }
 
+// A request that ends by itself after a Stop was given to the agent while it
+// waited says that the turn was stopped, in its entry and in its verdict,
+// whichever way it ends and also while the agent is still asked to stop. One
+// that came after the Stop, and one whose Stop the agent refused, keep the
+// words of their own end.
+func TestAStoppedTurnsRequestSaysSo(t *testing.T) {
+	const input = `{"command":"make"}`
+	result := func(f *sessiontest.FakeProtocol) { f.ToolEnded("c1", ToolResult{Status: ToolDenied}) }
+	stop := func(t *testing.T, s *Local, f *sessiontest.FakeProtocol) {
+		if err := s.Interrupt(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		end  func(t *testing.T, s *Local, f *sessiontest.FakeProtocol)
+		want string
+	}{
+		{"its call's result", func(t *testing.T, s *Local, f *sessiontest.FakeProtocol) { stop(t, s, f); result(f) }, TurnStoppedWords},
+		{"its result while the agent is asked", func(t *testing.T, s *Local, f *sessiontest.FakeProtocol) {
+			f.BeforeInterrupt = func() { result(f) }
+			stop(t, s, f)
+		}, TurnStoppedWords},
+		{"the agent took it back", func(t *testing.T, s *Local, f *sessiontest.FakeProtocol) {
+			stop(t, s, f)
+			f.PermissionWithdrawn("req-1")
+		}, TurnStoppedWords},
+		{"a Stop the agent refused", func(t *testing.T, s *Local, f *sessiontest.FakeProtocol) {
+			f.InterruptErr = errors.New("no")
+			if err := s.Interrupt(context.Background(), nil); err == nil {
+				t.Fatal("the refused Stop said nothing")
+			}
+			result(f)
+		}, AnsweredByAgentWords},
+		{"its turn's end, done", func(t *testing.T, s *Local, f *sessiontest.FakeProtocol) {
+			stop(t, s, f)
+			f.TurnEnded("done", Usage{})
+		}, TurnStoppedWords},
+		{"its turn's end, an error", func(t *testing.T, s *Local, f *sessiontest.FakeProtocol) {
+			stop(t, s, f)
+			f.TurnEnded("error", Usage{})
+		}, TurnStoppedWords},
+		{"its turn's end with no Stop", func(_ *testing.T, _ *Local, f *sessiontest.FakeProtocol) { f.TurnEnded("done", Usage{}) }, AnsweredByAgentWords},
+		{"no Stop", func(_ *testing.T, _ *Local, f *sessiontest.FakeProtocol) { result(f) }, AnsweredByAgentWords},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _, f := protocolSession(t, Options{})
+			f.TurnStarted("")
+			askInStream(f, "req-1", "c1", "Bash", input)
+			r := lastEntry(t, s)
+			c.end(t, s, f)
+			if e := entryOf(t, s, r.Seq); e.State != PermissionWithdrawn || e.Why != c.want {
+				t.Fatalf("its entry %+v, want %q", e, c.want)
+			}
+			if c.name == "the agent took it back" {
+				return
+			}
+			waitCalls(t, f, "the verdict", func(c []string) bool { return sessiontest.Count(c, "reply") == 1 })
+			if v := f.Replies()[0].Verdict; v.Allow || !v.Cancel || v.Message != c.want {
+				t.Fatalf("answered %+v, want %q", v, c.want)
+			}
+		})
+	}
+
+	s, _, f := protocolSession(t, Options{})
+	f.TurnStarted("")
+	stop(t, s, f)
+	askInStream(f, "req-1", "c1", "Bash", input)
+	r := lastEntry(t, s)
+	result(f)
+	if e := entryOf(t, s, r.Seq); e.State != PermissionWithdrawn || e.Why != AnsweredByAgentWords {
+		t.Fatalf("a request that came after the Stop %+v", e)
+	}
+}
+
+// The same of a request its POST holds: its connection gone after a Stop
+// (Claude Code gives its calls up as it stops), and its call's result.
+func TestAStoppedTurnsHeldRequestSaysSo(t *testing.T) {
+	for _, lost := range []bool{true, false} {
+		s, f, _ := permissionSession(t, Options{})
+		announce(f, "c-1", "Bash", bash("make"))
+		a := ask(s, "c-1", "Bash", bash("make"))
+		r := openRequest(t, s, "c-1")
+		if err := s.Interrupt(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if lost {
+			a.cancel()
+			a.returned0(t)
+		} else {
+			f.ToolEnded("c-1", ToolResult{Status: ToolDenied})
+			if v := a.returned(t); v.Allow || !v.Cancel || v.Message != TurnStoppedWords {
+				t.Fatalf("the held POST answered %+v", v)
+			}
+		}
+		if e := entryOf(t, s, r.Seq); e.State != PermissionWithdrawn || e.Why != TurnStoppedWords {
+			t.Fatalf("its connection gone %v: %+v", lost, e)
+		}
+	}
+}
+
 // askInStream has the stream announce the call call (tool, input) and then
 // hand over an in-stream request ref about it, as Codex's and an ACP
 // agent's approvals come: an in-stream request is taken only for a call the

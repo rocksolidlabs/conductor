@@ -244,3 +244,48 @@ test("below xl People is the sheet: ?tab=people, the palette's Open People and t
     await page.context().close()
   }
 })
+
+test('a line entered while the connection is down stands in the box again, and goes once after Reconnect (#1424)', async ({ browser }) => {
+  const api = own.api
+  const { s, conv } = await launch(api, sessions, 'e2e chat line not sent')
+  const page = await dayPage(browser, { server: own.started })
+  try {
+    // The test's hand on the page's connection to the session.
+    let cut: () => Promise<void> = async () => undefined
+    await page.routeWebSocket(
+      (url) => url.pathname.startsWith('/ws/sessions/'),
+      (ws) => {
+        const server = ws.connectToServer()
+        cut = async () => {
+          await server.close()
+          await ws.close()
+        }
+      },
+    )
+    const view = await openSession(page, s.id)
+    await firstTurn(page, api, s.id)
+    budget(5 * STEP_MS + 4 * LONG_MS)
+    await page.locator('[data-way-side="protocol"]').click()
+    await expect(view).toHaveAttribute('data-session-way', 'protocol', { timeout: LONG_MS })
+    const chat = page.locator('[data-chat-view]')
+    const box = chat.locator('[data-chat-box] textarea')
+    await say(page, 'before the cut')
+    await expect(turnWith(page, 'stub chat: before the cut')).toHaveAttribute('data-turn-outcome', 'done', { timeout: LONG_MS })
+    await box.fill('kept through the cut')
+    await cut()
+    const again = page.getByRole('button', { name: 'Reconnect', exact: true })
+    await expect(again).toBeVisible({ timeout: LONG_MS })
+    await box.press('Enter')
+    await expect(chat.locator('[data-chat-said]')).toHaveText('Not sent: the connection is down.')
+    await expect(box).toHaveValue('kept through the cut')
+    await again.click()
+    await expect(again).toHaveCount(0, { timeout: LONG_MS })
+    await box.press('Enter')
+    await expect(turnWith(page, 'stub chat: kept through the cut')).toHaveAttribute('data-turn-outcome', 'done', { timeout: LONG_MS })
+    await expect(chat.locator('[data-chat-prompt]').filter({ hasText: 'kept through the cut' })).toHaveCount(1)
+    await expect(box).toHaveValue('')
+    expect(readStub(own, conv, 'txt').split('kept through the cut')).toHaveLength(2)
+  } finally {
+    await page.context().close()
+  }
+})

@@ -296,12 +296,12 @@ type protocolWay struct {
 	asked     map[string]bool
 	resulted  map[string]bool
 	// typed are the question calls answered in the person's own words, and the
-	// plans sent back with them (typedResultWords), whose
-	// results repeat them, each with its digest: kept past the call's result
+	// calls denied and plans sent back with them (typedWords), whose results
+	// repeat them: kept past the call's result
 	// and its turn, since the stream may announce a call again and end it
 	// late, until a request is opened under the same reference (takeLocked).
 	// A person's own answers alone add to it.
-	typed map[string]string
+	typed map[string]typedCall
 	// turnLines counts the lines written to the agent since the last turn
 	// ended, turnOthers those of them that were not the operator's own
 	// (operatorLine), and turnForeign those of the others that were not
@@ -411,6 +411,19 @@ type openPermission struct {
 	claim   uint64
 	handed  bool
 	stop    func() bool
+	// stopped says a Stop was given to the agent while it waited
+	// (Interrupt).
+	stopped bool
+}
+
+// endWords is what a request that ends by itself says: that the turn was
+// stopped, where a Stop was given to the agent while it waited or is being
+// given now, else why. The caller holds s.mu.
+func (r *openPermission) endWords(p *protocolWay, why string) string {
+	if r.stopped || p.stops > 0 {
+		return TurnStoppedWords
+	}
+	return why
 }
 
 // busyLocked says a message's turn is under way or a turn runs: the next
@@ -502,7 +515,7 @@ func (s *Local) enterProtocolGroup(ctx context.Context, start ProtocolStart) (in
 		gen: 1, child: child, driver: driver, readDone: make(chan struct{}),
 		ctx: wctx, cancel: cancel, ready: make(chan struct{}), kick: make(chan struct{}, 1),
 		tools: map[string]*openTool{}, texts: map[string]*openText{},
-		announced: make(chan struct{}), asked: map[string]bool{}, resulted: map[string]bool{}, typed: map[string]string{}, othersOnTheirWay: map[string]keptLine{},
+		announced: make(chan struct{}), asked: map[string]bool{}, resulted: map[string]bool{}, typed: map[string]typedCall{}, othersOnTheirWay: map[string]keptLine{},
 	}
 	s.mu.Lock()
 	if s.info.Status.Ended() || s.way.Load() != nil {
@@ -1183,6 +1196,9 @@ func (s *Local) Interrupt(ctx context.Context, by *Subscription) error {
 		}
 		if p.turnEnds == turnEnds {
 			p.turnAsked = false
+			for _, r := range p.perms {
+				r.stopped = true
+			}
 		}
 	}
 	restarts := restart && p.gen == gen && !p.restarting && !p.stopping && !s.info.Status.Ended()
@@ -1756,6 +1772,7 @@ func (s *Local) endTurnLocked(p *protocolWay, outcome string, u Usage, out *appl
 			// What was seen, never the agent's rules: no call was asked about.
 			w = ServerTurnEndedWords
 		}
+		w = r.endWords(p, w)
 		s.closePermissionLocked(p, r, PermissionWithdrawn, w, &Verdict{Cancel: true, Message: w}, out)
 	}
 	// A request waiting for its call is denied: the turn it named ended.
@@ -2078,9 +2095,9 @@ func (e protocolEvents) ToolEnded(ref string, r ToolResult) {
 		exit = &x
 	}
 	output, cut := r.Output, r.Cut
-	if words := typedResultWords[t.rawName]; words != "" && p.typed[ref] == t.digest {
+	if typed, ok := p.typed[ref]; ok && typed.digest == t.digest {
 		// The result repeats the person's words: the transcript keeps none.
-		output, cut = []byte(words), false
+		output, cut = []byte(typed.words), false
 	}
 	measured := ""
 	ms := r.Duration.Milliseconds()
@@ -2093,10 +2110,11 @@ func (e protocolEvents) ToolEnded(ref string, r ToolResult) {
 	s.transcript.putPart(t.seq, PartOutput, output, cut, false)
 	out.captured = append(out.captured, capturedPiece{key: pieceKey(t.seq, PartOutput), b: output})
 	// The stream showed the call's result: a request about it was
-	// answered by the agent's own rules.
+	// answered by the agent's own rules, or a Stop ended it.
 	for _, pr := range append([]*openPermission(nil), p.perms...) {
 		if pr.call != "" && pr.call == ref {
-			s.closePermissionLocked(p, pr, PermissionWithdrawn, AnsweredByAgentWords, &Verdict{Cancel: true, Message: AnsweredByAgentWords}, &out)
+			why := pr.endWords(p, AnsweredByAgentWords)
+			s.closePermissionLocked(p, pr, PermissionWithdrawn, why, &Verdict{Cancel: true, Message: why}, &out)
 		}
 	}
 	if len(p.resulted) >= 2*MaxTranscriptEntries {
@@ -2367,7 +2385,7 @@ func (e protocolEvents) PermissionWithdrawn(ref string) {
 				// What was seen: the program took it back.
 				why = ServerWithdrawnWords
 			}
-			s.closePermissionLocked(p, r, PermissionWithdrawn, why, nil, &out)
+			s.closePermissionLocked(p, r, PermissionWithdrawn, r.endWords(p, why), nil, &out)
 			// The agent took it back itself: nothing to answer.
 			out.replies = nil
 			break

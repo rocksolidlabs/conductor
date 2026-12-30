@@ -5,7 +5,7 @@ import { messageBytes, PERMISSION_FAILED, plainWords, SESSION_GRANT, SKILL_GRANT
 import type { PermissionAnswer, TranscriptEntry } from '~/utils/protocol'
 import { ReplyError } from '~/utils/reply'
 import { MAX_PERMISSION_MESSAGE } from '~/utils/protocol'
-import { permissionEnd } from '~/utils/transcript'
+import { OWN_ANSWER_LINE, permissionEnd } from '~/utils/transcript'
 
 /**
  * A chat's permission question (docs/plans/chat-or-terminal.md, designs 7 and 11): amber while it waits on a person. Its card is the
@@ -42,6 +42,8 @@ const props = withDefaults(
   }>(),
   { epoch: 0, answersElsewhere: false },
 )
+/** The card grows with no entry coming: its input was read, or its reason came, and is drawn next (ChatView's keepCard). */
+const emit = defineEmits<{ drawing: [] }>()
 
 const open = computed(() => props.entry.state === 'open')
 /** A request a tool server passed on: no call, the server's claims. */
@@ -91,9 +93,11 @@ function load(): Promise<void> {
         return
       }
       // The same card read again keeps what is drawn of it, and what was seen of it.
+      const before = card.value
       if (card.value?.sha256 !== got.sha256) card.value = got
       cardAt.value = at
       refused.value = false
+      if (card.value !== before && open.value) emit('drawing')
     } catch (e) {
       if (!reads.takes(ticket, at, now())) return
       readError.value = e instanceof ReplyError && e.code === 'transcript_gone' ? 'That part of the chat is no longer kept.' : inexactWords.value
@@ -215,6 +219,9 @@ onBeforeUnmount(() => observer?.disconnect())
 const wholeDrawn = computed(() => drawn.value && startSeen.value && endSeen.value)
 const allowable = computed(() => open.value && props.canAnswer && !!props.entry.tool && cardMatches.value && fresh.value && wholeDrawn.value && !sending.value)
 const end = computed(() => permissionEnd(props.entry))
+const typed = useTypedAnswers()
+/** The reason this tab denied it with, once it was taken: nobody else is shown it, and the session keeps none. */
+const reason = computed(() => (props.entry.state === 'denied' ? typed.of(props.entry.question ?? '') : ''))
 /**
  * While Allow once waits on the person, one line says what it waits for: a long input not opened yet, or an input whose first row
  * and end were not both in view. None while it waits on nothing they can do (an input not shown exactly says so itself).
@@ -250,6 +257,11 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
       choice,
       ...(choice === 'deny' && words ? { message: words } : {}),
     })
+    if (choice === 'deny' && words) {
+      typed.remember(props.entry.question, words)
+      // Its card drawn closed already: it grows by the reason. Otherwise the reason is drawn with the entry's end.
+      if (!open.value) emit('drawing')
+    }
   } catch (e) {
     said.value = (e instanceof ReplyError && PERMISSION_FAILED[e.code]) || 'The answer was not sent.'
   } finally {
@@ -345,7 +357,13 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
       <!-- A viewer who cannot answer anywhere (a link's page) is told so; the operator's own tile is answered where it opens. -->
       <p v-else-if="!answersElsewhere" class="text-xs text-muted" data-permission-operator-only>Only the person who runs this server can answer.</p>
     </template>
-    <p v-else class="text-xs text-muted" data-permission-end>{{ end }}</p>
+    <template v-else>
+      <p class="text-xs text-muted" data-permission-end>{{ end }}</p>
+      <template v-if="reason">
+        <p class="text-sm break-words whitespace-pre-wrap text-highlighted" data-permission-reason>{{ reason }}</p>
+        <p class="text-[11px] text-muted">{{ OWN_ANSWER_LINE }}</p>
+      </template>
+    </template>
     <p v-if="said" class="text-xs text-error" role="status" data-permission-said>{{ said }}</p>
   </section>
 </template>

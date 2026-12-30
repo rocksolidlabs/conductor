@@ -44,6 +44,7 @@
 //   "hold"       the turn's words wait at a gate of its own: <conversation>.held is written as it waits, and it goes on once
 //                <conversation>.go exists in $HOME/.stub-sessions (or the turn is interrupted)
 //   "markdown"   the words hold Markdown, raw HTML among it (an image with a handler), a link to http and one to https
+//   "table"      the words are a table of three columns and a task list, one of its two tasks done
 //   "fibonacci"  the words are prose with inline code, fenced blocks and a quoted one (FIBONACCI), no "stub chat:" before them
 //   "ask <kind>" a Bash call announced in the stream, then put to Conductor's permission route with the session's own agent
 //                token (CONDUCTOR_NOTIFY_URL, CONDUCTOR_NOTIFY_TOKEN), as the prompt tool does, held until answered; kind is
@@ -62,7 +63,8 @@
 //                withdraw (short, its request given up once <conversation>.withdraw exists, as a cancelled call ends its POST; the
 //                step's result then waits until <conversation>.result exists, so that the server reads the POST's end before the
 //                stream shows the result, which it reads as the agent's own rules answering). Allowed, the step runs (its output "ran: <command's first line>") and <conversation>.allowed
-//                is written; denied, the step fails and the answer's message is written to <conversation>.denied.
+//                is written; denied, the step fails and the answer's message is written to <conversation>.denied. Stopped while it
+//                waits, the step's result is shown as refused and the request then given up (its POST ended), as Claude Code does.
 //   "ask plan <kind>" a call of ExitPlanMode, put to the same route: small (a heading, a list, a link), long (80 more list items), wild
 //                (raw HTML, a link to http, an image), names (names longer than a phone's row, a wide table), large (past the bound a plan is drawn within) or changed (its first ask
 //                carries another plan than the call announced, as when the agent changes the plan's file and asks in one step).
@@ -246,6 +248,16 @@ async function ask(kind) {
       if (watching) gone.abort()
     })()
   }
+  // Stopped while its request waits: the call's result first, refused, then the request given up.
+  let waits = true
+  let stopped = false
+  void (async () => {
+    while (waits && !interrupted) await sleep(20)
+    if (!waits) return
+    stopped = true
+    toolResult(call, 'The user does not want to go on with this call.', true, undefined)
+    gone.abort()
+  })()
   try {
     const r = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${process.env.CONDUCTOR_NOTIFY_TOKEN || ''}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ call, tool, input }), signal: gone.signal })
@@ -253,7 +265,8 @@ async function ask(kind) {
   } catch {
     // the request went: the documented deny
   }
-  watching = false
+  watching = waits = false
+  if (stopped) return
   // "ask withdraw": the step's result waits for <conversation>.result (or the turn's interrupt).
   if (kind === 'withdraw') while (!existsSync(keptFile('result')) && !interrupted) await sleep(20)
   const first = String((typeof input === 'object' && !Array.isArray(input) && (input.command ?? input.file_path ?? input.skill)) || kind).split('\n')[0]
@@ -483,6 +496,8 @@ async function turn(m) {
     ? `stub attached: ${files.join(', ')}`
     : /\bmarkdown\b/.test(text)
       ? 'stub chat: **bold** words <img src=x onerror="document.title=1"> and a list:\n\n- one\n- two\n\n[plain](http://example.invalid/) [safe](https://example.invalid/)'
+      : /\btable\b/.test(text)
+        ? TABLE
       : /\bfibonacci\b/.test(text)
         ? FIBONACCI
         : told === 'the plan was approved'
@@ -519,6 +534,9 @@ async function turn(m) {
     session_id: session, total_cost_usd: cost, usage: { input_tokens: 4, cache_creation_input_tokens: 0, cache_read_input_tokens: 10, output_tokens: 7 },
     user_message_uuid: m.uuid, uuid: uuid() })
 }
+
+// The words of a message that holds "table".
+const TABLE = ['| File | Lines | Why |', '| --- | --- | --- |', '| notes.txt | 12 | the notes |', '| main.go | 140 | the server |', '', '- [x] Read the notes', '- [ ] Write the tests'].join('\n')
 
 // The words of a message that holds "fibonacci": prose with inline code, two fenced Python blocks, the second of more than 64 bytes,
 // a short shell block of two lines, another in a numbered step, and a fence inside a quote (the chat's code blocks, their heads and

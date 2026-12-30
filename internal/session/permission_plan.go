@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"unicode"
+
+	"github.com/rocksolidlabs/conductor/internal/proto"
 )
 
 // A plan a chat's agent asks approval for with its own plan tool
@@ -43,10 +45,28 @@ const (
 // (permissionQuestions): its entry's stays its tool's.
 const plainPlan = "plan"
 
-// typedResultWords are the fixed words the transcript keeps in place of a
-// tool's result that repeats what a person typed (protocolWay.typed): shown
-// to its sender alone.
-var typedResultWords = map[string]string{QuestionTool: typedAnswerWords, PlanTool: sentBackWords}
+// deniedWords stand in the transcript for the result of any other call denied
+// with a reason, which that result repeats.
+const deniedWords = "Denied in the person's own words."
+
+// typedCall is a call whose result repeats what a person typed
+// (protocolWay.typed), which its sender alone is shown: its digest, and the
+// fixed words the transcript keeps in place of that result.
+type typedCall struct{ digest, words string }
+
+// typedWords are those fixed words for the answer a to r, "" for an answer in
+// no words of the person's own.
+func typedWords(r *openPermission, a proto.PermissionAnswer, allow bool) string {
+	switch {
+	case a.Text != "":
+		return typedAnswerWords
+	case allow || a.Message == "" && a.Revise == "":
+		return ""
+	case r.plain == plainPlan:
+		return sentBackWords
+	}
+	return deniedWords
+}
 
 // drawnBlank are the letters that draw as blank: the Hangul fillers and the
 // blank Braille pattern (the page's UNSEEN, web/app/utils/argComplete.ts).

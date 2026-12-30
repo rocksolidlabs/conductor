@@ -448,3 +448,34 @@ test("a code block's copy, long, short or in a numbered step, is judged output b
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('a table has lines and room between its columns, and a task list its boxes and no bullets (#1381)', async ({ browser }) => {
+  const { s } = await launch(own.api, sessions, 'e2e chat rows table')
+  const page = await dayPage(browser, { server: own.started })
+  try {
+    const view = await openSession(page, s.id)
+    await firstTurn(page, own.api, s.id)
+    await toChat(own.api, s.id, view)
+    await say(page, 'a table please')
+    budget(4 * STEP_MS + LONG_MS)
+    const words = page.locator('[data-chat-view] [data-chat-words]').last()
+    await expect(words.locator('td')).toHaveCount(6, { timeout: LONG_MS })
+    for (const cell of [words.locator('th').first(), words.locator('td').first()]) {
+      const css = await cell.evaluate((el) => {
+        const c = getComputedStyle(el)
+        return { line: parseFloat(c.borderRightWidth), style: c.borderRightStyle, room: parseFloat(c.paddingRight) }
+      })
+      expect(css).toMatchObject({ line: 1, style: 'solid' })
+      expect(css.room).toBeGreaterThan(5)
+    }
+    const tasks = words.locator('li.task')
+    await expect(tasks).toHaveCount(2)
+    for (const i of [0, 1]) {
+      expect(await tasks.nth(i).evaluate((el) => getComputedStyle(el).listStyleType)).toBe('none')
+      await expect(tasks.nth(i).locator('input[type=checkbox]')).toBeVisible()
+      await expect(tasks.nth(i).locator('input[type=checkbox]')).toBeChecked({ checked: i === 0 })
+    }
+  } finally {
+    await page.context().close()
+  }
+})
