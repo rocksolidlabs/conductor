@@ -1349,6 +1349,15 @@ func TestAStoppedTurnsRequestSaysSo(t *testing.T) {
 			}
 			result(f)
 		}, AnsweredByAgentWords},
+		{"its turn's end, done", func(t *testing.T, s *Local, f *sessiontest.FakeProtocol) {
+			stop(t, s, f)
+			f.TurnEnded("done", Usage{})
+		}, TurnStoppedWords},
+		{"its turn's end, an error", func(t *testing.T, s *Local, f *sessiontest.FakeProtocol) {
+			stop(t, s, f)
+			f.TurnEnded("error", Usage{})
+		}, TurnStoppedWords},
+		{"its turn's end with no Stop", func(_ *testing.T, _ *Local, f *sessiontest.FakeProtocol) { f.TurnEnded("done", Usage{}) }, AnsweredByAgentWords},
 		{"no Stop", func(_ *testing.T, _ *Local, f *sessiontest.FakeProtocol) { result(f) }, AnsweredByAgentWords},
 	} {
 		t.Run(c.name, func(t *testing.T) {
