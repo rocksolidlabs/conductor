@@ -9,6 +9,7 @@ import { AFTER_FIRST_REPLY, MOVES_TO_CHAT, pressFor, switchState, type SwitchFac
 
 const choice = readFileSync(new URL('../components/RunAsChoice.vue', import.meta.url), 'utf8')
 const modal = readFileSync(new URL('../components/LaunchSessionModal.vue', import.meta.url), 'utf8')
+const work = readFileSync(new URL('../composables/useNewWork.ts', import.meta.url), 'utf8')
 const header = readFileSync(new URL('../components/WaySwitch.vue', import.meta.url), 'utf8')
 
 /** A browser's storage of its own, as localStorage holds it. */
@@ -90,23 +91,23 @@ describe('Run as', () => {
   })
 
   it('the dialog: shown for an agent that runs as a chat on this server, never a clone; read at each opening and pick; written at Launch', () => {
-    expect(modal).toContain("const showsRunAs = computed(() => !cloning.value && state.runsOn === 'server' && offersRunAs(selected.value))")
+    expect(work).toContain("const showsRunAs = computed(() => !cloning.value && state.runsOn === 'server' && offersRunAs(selected.value))")
     // On the face at the right end of the More options row, open or closed (UX3 R26).
     expect(modal).toMatch(/<MoreOptions [^>]*>\s*<template v-if="showsRunAs" #end><RunAsChoice v-model="runAs" [^>]*\/><\/template>/)
     // And where the fold holds nothing (Name is on the face, #1227) and is not drawn, at the right end of a row of its own.
     expect(modal).toMatch(/<\/MoreOptions>\s*<div v-else-if="showsRunAs" class="flex min-w-0 justify-end">\s*<!--[^>]*-->\s*<RunAsChoice v-model="runAs" [^>]*\/>\s*<\/div>/)
     expect(modal.match(/<RunAsChoice /g)).toHaveLength(2)
-    expect(modal).toContain("if (v) runAs.value = agentId ? wayOf(agentId) : 'terminal'")
+    expect(work).toContain("if (v) runAs.value = agentId ? wayOf(agentId) : 'terminal'")
     // The server's record of each agent's way wins over this browser's, which outlasts no start of the desktop app.
-    expect(modal).toContain('const wayOf = (agentId: string): SessionWay => keptWays.get(agentId) ?? readRunAs(browserStorage(), agentId)')
-    expect(modal).toContain('for (const [id, w] of recordWays(recorded)) keptWays.set(id, w)')
+    expect(work).toContain('const wayOf = (agentId: string): SessionWay => keptWays.get(agentId) ?? readRunAs(browserStorage(), agentId)')
+    expect(work).toContain('for (const [id, w] of recordWays(recorded)) keptWays.set(id, w)')
     // Written after the launch's answer, in submit alone: a side pressed and the dialog cancelled is not kept.
-    expect(modal.match(/writeRunAs\(/g)).toHaveLength(1)
+    expect(work.match(/writeRunAs\(/g)).toHaveLength(1)
     // The way as Launch was pressed, sent for a chat alone, and kept as it was sent.
-    expect(modal).toContain('const asRunAs = showsRunAs.value')
-    expect(modal).toContain("const way: SessionWay = asRunAs ? runAs.value : 'terminal'")
-    expect(modal).toContain("way: way === 'protocol' ? 'protocol' : undefined,")
-    expect(modal).toMatch(/const session = await api\.create\(body\)\n(?: {4}[^\n]*\n){0,12} {4}if \(asRunAs\) writeRunAs\(browserStorage\(\), body\.agentId, way\)/)
+    expect(work).toContain('const asRunAs = showsRunAs.value')
+    expect(work).toContain("const way: SessionWay = asRunAs ? runAs.value : 'terminal'")
+    expect(work).toContain("way: way === 'protocol' ? 'protocol' : undefined,")
+    expect(work).toMatch(/const session = await api\.create\(body\)\n(?: {6}[^\n]*\n){0,12} {6}if \(asRunAs\) writeRunAs\(browserStorage\(\), body\.agentId, way\)/)
   })
 })
 
@@ -148,17 +149,18 @@ describe('launchTask: what a launch does with the task (the opening in Chat)', (
     expect(launchTask({ takesMessage: true, message: '', way: 'terminal', opensChat: true })).toEqual({ opens: false })
   })
   it('the dialog keeps the withheld task in the app\'s store before it goes to the session, the person\'s own when they typed it, and names the session from it', () => {
-    expect(modal).toContain('const task = launchTask({ takesMessage: takesMessage.value, message: message.value, way, opensChat: selected.value?.opensChat })')
-    expect(modal).toContain('message: task.message,')
-    expect(modal).toContain('name: state.name || (task.firstLine ? namePreview(task.firstLine) || undefined : undefined),')
-    expect(modal).toContain("const ownFirst = !!task.firstLine && ownTask.is('', message.value)")
+    expect(work).toContain('const task = launchTask({ takesMessage: takesMessage.value, message: message.value, way, opensChat: selected.value?.opensChat })')
+    expect(work).toContain('message: task.message,')
+    expect(work).toContain('name: state.name || (task.firstLine ? namePreview(task.firstLine) || undefined : undefined),')
+    expect(work).toContain("const ownFirst = !!task.firstLine && ownTask.is('', message.value)")
     // Kept only while the window's credentials are the ones the launch was sent with (an answer after a change keeps nothing).
-    expect(modal).toMatch(/const session = await api\.create\(body\)\n(?: {4}\/\/[^\n]*\n)* {4}const same = firstLines\.era === era\n {4}if \(task\.opens && same\) firstLines\.open\(session\.id\)\n {4}if \(task\.firstLine\) \{\n {6}if \(same\) firstLines\.put\(session\.id, task\.firstLine, ownFirst\)/)
-    expect(modal).toContain('if (task.opens && same) firstLines.open(session.id)')
-    expect(modal.indexOf('firstLines.put(')).toBeLessThan(modal.indexOf("emit('launched', session)\n    if (openings !== sentFrom)"))
+    expect(work).toMatch(/const session = await api\.create\(body\)\n(?: {6}\/\/[^\n]*\n)* {6}const same = firstLines\.era === era\n {6}if \(task\.opens && same\) firstLines\.open\(session\.id\)\n {6}if \(task\.firstLine\) \{\n {8}if \(same\) firstLines\.put\(session\.id, task\.firstLine, ownFirst\)/)
+    expect(work).toContain('if (task.opens && same) firstLines.open(session.id)')
+    expect(work.indexOf('firstLines.put(')).toBeLessThan(work.indexOf("emit('launched', session)\n      if (openings !== sentFrom)"))
     expect(modal).toContain('data-launch-message-input @input="onTaskInput"')
     // No task: the empty chat's box takes the cursor, and the closing dialog does not hand it back to the Launch button.
-    expect(modal).toMatch(/else if \(task\.opens\) \{\n\s+if \(same\) firstLines\.wantCursor\(session\.id\)\n\s+keepCursorAway = true/)
+    expect(work).toMatch(/else if \(task\.opens\) \{\n\s+if \(same\) firstLines\.wantCursor\(session\.id\)\n\s+keepCursorAway\(\)/)
+    expect(modal).toContain('keepCursorAway: () => (keepCursorAway = true)')
     expect(modal).toContain(':content="{ onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus }"')
   })
 })

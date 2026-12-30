@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest'
 
 // The Launch dialog's launch and the window's credentials (the store's era, usePendingLines): a change on the way sends nothing and
 // keeps nothing.
-const modal = readFileSync(new URL('./LaunchSessionModal.vue', import.meta.url), 'utf8')
+const work = readFileSync(new URL('../composables/useNewWork.ts', import.meta.url), 'utf8')
 
 describe("the Launch dialog across a change of the window's credentials", () => {
   it('the era is taken at the press, before anything is read or awaited, and a change on the way sends nothing', () => {
-    const submit = modal.slice(modal.indexOf('async function submit()'), modal.indexOf('if (asRunAs)', modal.indexOf('async function submit()')))
+    const submit = work.slice(work.indexOf('async function submit('), work.indexOf('if (asRunAs)', work.indexOf('async function submit(')))
     const era = submit.indexOf('const era = firstLines.era')
     expect(era).toBeGreaterThan(-1)
     expect(era).toBeLessThan(submit.indexOf('launchTask({'))
@@ -21,7 +21,7 @@ describe("the Launch dialog across a change of the window's credentials", () => 
     expect(abort).toBeLessThan(submit.indexOf('await api.create(body)'))
   })
   it('a launch answered after the change keeps nothing for the session it made', () => {
-    const send = modal.slice(modal.indexOf('const era = firstLines.era'), modal.indexOf('if (asRunAs)'))
+    const send = work.slice(work.indexOf('const era = firstLines.era'), work.indexOf('if (asRunAs)'))
     expect(send.indexOf('const era = firstLines.era')).toBeLessThan(send.indexOf('await api.create(body)'))
     expect(send).toContain('const same = firstLines.era === era')
     expect(send).toContain('if (task.opens && same) firstLines.open(session.id)')
