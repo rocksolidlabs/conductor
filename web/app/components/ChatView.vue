@@ -305,7 +305,8 @@ function toEnd() {
 /**
  * Whether the person stood at the end at the last look, and the pane's size then. The page looks at every scroll and as the pane or the
  * talk changes size: a pane of another size (a taller box, a file opened, the window), which no entry says and no scroll follows, is
- * brought to its end again for one who stood there. Then it measures anew.
+ * brought to its end again for one who stood there. Then it measures anew. A pane hidden in place has no size and measures as at its
+ * end: it is not looked at, and shown again it is a pane of another size.
  */
 let stood = true
 let pane = ''
@@ -313,6 +314,10 @@ const paneSize = (el: HTMLElement) => `${el.offsetWidth}x${el.offsetHeight}`
 function look() {
   const el = scroller.value
   if (!el) return
+  if (!el.offsetHeight) {
+    pane = ''
+    return
+  }
   if ((stood || props.tile) && paneSize(el) !== pane) toEnd()
   pane = paneSize(el)
   stood = atChatEnd(el)
@@ -337,7 +342,7 @@ watch(
  */
 function placePlan(question: string | undefined) {
   const el = scroller.value
-  if (!el || props.tile || !atChatEnd(el)) return
+  if (!el?.offsetHeight || props.tile || !atChatEnd(el)) return
   void nextTick(() => {
     const card = Array.from(el.querySelectorAll<HTMLElement>('[data-agent-plan]')).find((c) => c.dataset.question === question)
     if (card) el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
@@ -351,7 +356,7 @@ function placePlan(question: string | undefined) {
  */
 function keepCard({ question, state }: TranscriptEntry) {
   const el = scroller.value
-  if (!el || (!props.tile && !atChatEnd(el))) return
+  if (!el?.offsetHeight || (!props.tile && !atChatEnd(el))) return
   void nextTick(() => {
     toEnd()
     const card = !props.tile && state === 'open' && Array.from(el.querySelectorAll<HTMLElement>('[data-permission-question]')).find((c) => c.dataset.question === question)
