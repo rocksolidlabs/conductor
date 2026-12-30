@@ -299,75 +299,88 @@ async function files(words: string): Promise<{ paths: string[]; more: boolean }>
 const scroller = ref<HTMLElement | null>(null)
 /** The conversation's end: a message sent from here goes to it, wherever its writer stood. */
 function toEnd() {
+  parked = undefined
   const el = scroller.value
   if (el) el.scrollTop = el.scrollHeight
 }
 /**
- * Whether the person stood at the end at the last look, and the pane's size then. The page looks at every scroll and as the pane or the
- * talk changes size: a pane of another size (a taller box, a file opened, the window), which no entry says and no scroll follows, is
- * brought to its end again for one who stood there. Then it measures anew. A pane hidden in place has no size and measures as at its
- * end: it is not looked at, and shown again it is a pane of another size.
+ * The open card, taller than the pane, that the page brought a reader at the end to, by its question: they still follow the chat, and
+ * its first line is what is kept in view, not the end. Their own scroll away from it lets it go.
+ */
+let parked: string | undefined
+const cards = (el: HTMLElement) => Array.from(el.querySelectorAll<HTMLElement>('[data-permission-question]'))
+const isTall = (el: HTMLElement, c: HTMLElement) => c.dataset.permissionState === 'open' && c.offsetHeight > el.clientHeight
+/** How far a card stands from where its first line is read, 12 px under the pane's top. */
+const off = (el: HTMLElement, c: HTMLElement) => c.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
+/** Whether the reader follows the chat: at its end, or at the parked card. */
+function follows(el: HTMLElement): boolean {
+  const card = parked && cards(el).find((c) => c.dataset.question === parked)
+  if (card && isTall(el, card) && Math.abs(off(el, card)) >= 2) parked = undefined
+  return props.tile || !!parked || atChatEnd(el)
+}
+/** Keeps in view what a follower is shown: the parked card, once it is over the next tall one under it, else the end. */
+function keep() {
+  const el = scroller.value
+  if (!el?.offsetHeight) return
+  const all = parked ? cards(el) : []
+  const card = all.slice(Math.max(0, all.findIndex((c) => c.dataset.question === parked))).find((c) => isTall(el, c))
+  if (!card) return toEnd()
+  parked = card.dataset.question
+  if (Math.abs(off(el, card)) >= 2) el.scrollTop += off(el, card)
+}
+/**
+ * Whether the person followed at the last look, and the pane's size then. The page looks at every scroll and as the pane or the talk
+ * changes size: a pane of another size (a taller box, a file opened, the window), which no entry says and no scroll follows, keeps a
+ * follower where they were. Then it measures anew. A pane hidden in place has no size and measures as at its end: it is not looked at,
+ * and shown again it is a pane of another size.
  */
 let stood = true
 let pane = ''
 const paneSize = (el: HTMLElement) => `${el.offsetWidth}x${el.offsetHeight}`
-function look() {
+function look(e?: Event) {
   const el = scroller.value
   if (!el) return
   if (!el.offsetHeight) {
     pane = ''
     return
   }
-  if ((stood || props.tile) && paneSize(el) !== pane) toEnd()
+  // A scroll that leaves the parked card is the person's; a size that changed moved it under them.
+  if (e && parked) stood = follows(el)
+  if (parked || (stood && paneSize(el) !== pane)) keep()
   pane = paneSize(el)
-  stood = atChatEnd(el)
+  stood = follows(el)
 }
 watch(
   () => conn.transcriptVersion.value,
   () => {
     const el = scroller.value
+    if (el?.offsetHeight) stood = follows(el)
     // A tile has no scroll of its own to leave the end by: it always shows the end.
-    if (el && !props.tile && !atChatEnd(el)) return
-    void nextTick(() => {
-      const box = scroller.value
-      if (box) box.scrollTop = box.scrollHeight
-    })
+    if (stood) void nextTick(keep)
   },
   { flush: 'pre' },
 )
 
 /**
- * A plan's text about to be drawn (AgentPlan's `drawing`), which makes its card as long as the plan: a person at the chat's end is
- * then shown the card from its first line, not its end. One reading elsewhere stays where they are.
+ * An open card drawn with its entry (a question), or about to grow with no entry coming (its `drawing`; a plan's text): one taller
+ * than the pane is read from its first line by a person who follows the chat, unless they read one above it so (a chat opened anew can
+ * be sent the later question first). One reading elsewhere stays where they are.
  */
-function placePlan(question: string | undefined) {
+function cardDraws({ question }: TranscriptEntry, followed?: boolean) {
   const el = scroller.value
-  if (!el?.offsetHeight || props.tile || !atChatEnd(el)) return
+  if (!el?.offsetHeight || !(followed ?? follows(el))) return
   void nextTick(() => {
-    const card = Array.from(el.querySelectorAll<HTMLElement>('[data-agent-plan]')).find((c) => c.dataset.question === question)
-    if (card) el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
-    stood = atChatEnd(el)
+    if (!parked) toEnd()
+    const all = cards(el)
+    const i = all.findIndex((c) => c.dataset.question === question)
+    const first = parked ? i < all.findIndex((c) => c.dataset.question === parked) : i >= 0 && off(el, all[i]!) + 12 + all[i]!.offsetHeight > 0
+    if (i >= 0 && first && !props.tile && isTall(el, all[i]!)) parked = question
+    keep()
+    stood = follows(el)
   })
 }
-
-/**
- * Any other card about to grow with no entry coming (its `drawing`): a person at the chat's end stays there, and an open card longer
- * than the pane is read from its first line.
- */
-function keepCard({ question, state }: TranscriptEntry) {
-  const el = scroller.value
-  if (!el?.offsetHeight || (!props.tile && !atChatEnd(el))) return
-  void nextTick(() => {
-    toEnd()
-    const card = !props.tile && state === 'open' && Array.from(el.querySelectorAll<HTMLElement>('[data-permission-question]')).find((c) => c.dataset.question === question)
-    if (!card) return
-    const c = card.getBoundingClientRect()
-    const top = el.getBoundingClientRect().top
-    if (c.top < top && c.bottom > top) el.scrollTop += c.top - top - 12
-    stood = atChatEnd(el)
-  })
-}
-const cardDraws = (e: TranscriptEntry) => (asksPlan(e) && e.state === 'open' ? placePlan(e.question) : keepCard(e))
+/** A question's card is drawn whole with its entry: whether the person followed was measured before it was. */
+const questionCame = (e: TranscriptEntry) => cardDraws(e, stood)
 
 /** The oldest open permission question, brought into view (the reply bar's "Answer it in the chat."): a plan from its first line. */
 function showQuestion() {
@@ -410,7 +423,7 @@ function measureAway() {
   // The line that comes above the box takes its height from the conversation: a person at the end is kept there.
   const stay = away && !askAway.value && atChatEnd(el)
   askAway.value = away
-  if (stay) void nextTick(() => (el.scrollTop = el.scrollHeight))
+  if (stay) void nextTick(keep)
 }
 watch(
   () => conn.transcriptVersion.value,
@@ -452,7 +465,7 @@ function takeCursor() {
 }
 onMounted(() =>
   void nextTick(() => {
-    toEnd()
+    keep()
     takeCursor()
     launchedCursor()
   }),
@@ -582,7 +595,7 @@ watch(openPlan, (now, was) => {
                   <ChatWords v-if="it.kind === 'text'" :text="it.text" framed :seq="it.seq" />
                   <InlineDiff v-else-if="it.kind === 'file'" class="-ml-2" :entry="it.entry" :read="read" :can-open="!readOnly && opensChanges" @open-diff="emit('openDiff', $event)" />
                   <AgentPlan v-else-if="asksPlan(it.entry)" :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :tile="tile" :agent-name="agentName" :read="read" :answer="answer" :epoch="epoch" @drawing="cardDraws(it.entry)" />
-                  <AgentQuestion v-else-if="asksQuestion(it.entry)" :entry="it.entry" :can-answer="canReply" :answers-elsewhere="answersElsewhere" :answer="answer" @drawing="cardDraws(it.entry)" />
+                  <AgentQuestion v-else-if="asksQuestion(it.entry)" :entry="it.entry" :can-answer="canReply" :answers-elsewhere="answersElsewhere" :answer="answer" @drawing="cardDraws(it.entry)" @vue:mounted="questionCame(it.entry)" />
                   <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" @drawing="cardDraws(it.entry)" />
                 </template>
                 <p v-if="b.outcome === 'interrupted'" class="text-xs text-muted" data-chat-turn-stopped>The turn was stopped.</p>
