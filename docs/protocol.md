@@ -10382,7 +10382,8 @@ the entry is `allowed` with no `picked`, the transcript keeps fixed words in
 place of the tool's result, which repeats the answer, and neither the
 activity nor the logs carry it. What the agent then says is its own: its
 reply and its finished turn's notice are shared as any other, and may repeat
-the answer. A call with several
+the answer. The `message` of a deny is kept so too, whatever the tool: its
+call's result is `Denied in the person's own words.` A call with several
 questions, a question that takes several choices (`multiSelect`), and one
 past a bound or with a control character in it is a request like any other
 (`Use a tool?`). A Yolo session's question is asked the same way: Claude
@@ -10477,8 +10478,9 @@ provider's `Host.Submit`, a router's answer, a decision link's, is refused
 answered `{"behavior":"deny","message":"Withdrawn: answered elsewhere."}`)
 by its call's result in the stream or the turn's end (`Answered by the
 agent's own rules.`) and by an interrupt (`The turn was stopped.`, also
-where the request ends by itself, by its call's result, the agent taking it
-back or its POST's end, after a Stop was given to the agent); denied
+where the request ends by itself, by its call's result, its turn's end, the
+agent taking it back or its POST's end, after a Stop was given to the
+agent); denied
 by the session's stop or the child's exit (`The session ended before
 anyone answered.`; at the server's stop its request ends first, the entry
 says `The request was lost.` and the agent is told the same deny) and after 7 hours 59 minutes unanswered

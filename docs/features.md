@@ -1292,7 +1292,8 @@ not take stays in its terminal, the switch saying which.
 - **What a closed request says** (#1379). A request open as you press Stop
   turn says "The turn was stopped." A Deny's reason stands under "Denied by
   …" in the tab that sent it, until that page is loaded again: "Only you see
-  your answer."
+  your answer." The call's saved result says "Denied in the person's own
+  words." for everybody, since the agent's own result repeats the reason.
 
 - **The switch.** The session's header has **Terminal | Chat** after its name
   (below `sm`, two items of More). Before the agent's first reply a press is

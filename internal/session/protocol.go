@@ -296,12 +296,12 @@ type protocolWay struct {
 	asked     map[string]bool
 	resulted  map[string]bool
 	// typed are the question calls answered in the person's own words, and the
-	// plans sent back with them (typedResultWords), whose
-	// results repeat them, each with its digest: kept past the call's result
+	// calls denied and plans sent back with them (typedWords), whose results
+	// repeat them: kept past the call's result
 	// and its turn, since the stream may announce a call again and end it
 	// late, until a request is opened under the same reference (takeLocked).
 	// A person's own answers alone add to it.
-	typed map[string]string
+	typed map[string]typedCall
 	// turnLines counts the lines written to the agent since the last turn
 	// ended, turnOthers those of them that were not the operator's own
 	// (operatorLine), and turnForeign those of the others that were not
@@ -515,7 +515,7 @@ func (s *Local) enterProtocolGroup(ctx context.Context, start ProtocolStart) (in
 		gen: 1, child: child, driver: driver, readDone: make(chan struct{}),
 		ctx: wctx, cancel: cancel, ready: make(chan struct{}), kick: make(chan struct{}, 1),
 		tools: map[string]*openTool{}, texts: map[string]*openText{},
-		announced: make(chan struct{}), asked: map[string]bool{}, resulted: map[string]bool{}, typed: map[string]string{}, othersOnTheirWay: map[string]keptLine{},
+		announced: make(chan struct{}), asked: map[string]bool{}, resulted: map[string]bool{}, typed: map[string]typedCall{}, othersOnTheirWay: map[string]keptLine{},
 	}
 	s.mu.Lock()
 	if s.info.Status.Ended() || s.way.Load() != nil {
@@ -1772,6 +1772,7 @@ func (s *Local) endTurnLocked(p *protocolWay, outcome string, u Usage, out *appl
 			// What was seen, never the agent's rules: no call was asked about.
 			w = ServerTurnEndedWords
 		}
+		w = r.endWords(p, w)
 		s.closePermissionLocked(p, r, PermissionWithdrawn, w, &Verdict{Cancel: true, Message: w}, out)
 	}
 	// A request waiting for its call is denied: the turn it named ended.
@@ -2094,9 +2095,9 @@ func (e protocolEvents) ToolEnded(ref string, r ToolResult) {
 		exit = &x
 	}
 	output, cut := r.Output, r.Cut
-	if words := typedResultWords[t.rawName]; words != "" && p.typed[ref] == t.digest {
+	if typed, ok := p.typed[ref]; ok && typed.digest == t.digest {
 		// The result repeats the person's words: the transcript keeps none.
-		output, cut = []byte(words), false
+		output, cut = []byte(typed.words), false
 	}
 	measured := ""
 	ms := r.Duration.Milliseconds()
