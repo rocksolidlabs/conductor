@@ -167,8 +167,8 @@ export function useWaitingItem(openRef: () => string, openAction: () => { receip
   /**
    * Does one action through its own operation's route (useInboxActs: its receipt kept in this browser's recent list before the reply
    * comes back, its one outcome decided there). The action names the item it was drawn for: one pressed for an item no longer shown
-   * does nothing. Whatever item is shown when it comes back is read again, and the list. Answers what the send came to, nothing when
-   * nothing was sent for it.
+   * does nothing. Whatever item is shown when it comes back is read once more before this answers what the send came to (nothing when
+   * nothing was sent for it): one read begun then, however long others go on asking for more; the list follows by itself.
    */
   async function act(ref: string, a: InboxAction, text?: string, taken?: ReplyTaken): Promise<ActCame['how'] | undefined> {
     const it = item.value
@@ -183,8 +183,10 @@ export function useWaitingItem(openRef: () => string, openAction: () => { receip
     const told = onceTaken(taken)
     const came = await acts.act(it, a, text, told)
     told(!came ? 'held' : came.how === 'confirmed' || came.how === 'unconfirmed' ? 'sent' : 'refused')
-    await readItem()
-    await inbox.changed()
+    // A read begun before the answer came back may land after this one: another follows it.
+    if (reader) reader.again = true
+    await readOnce(opened)
+    void inbox.changed()
     return came?.how
   }
 

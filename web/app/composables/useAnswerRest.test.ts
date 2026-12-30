@@ -9,12 +9,14 @@ const board = (over: Partial<InboxItem> = {}) => ({ ref: 'question:a/1', questio
 describe('useAnswerRest', () => {
   let scope: EffectScope
   const item = shallowRef<InboxItem | null>(null)
+  const pill = shallowRef(false)
   let resting: ReturnType<typeof useAnswerRest>
   beforeEach(() => {
     vi.useFakeTimers()
     item.value = null
+    pill.value = false
     scope = effectScope()
-    scope.run(() => (resting = useAnswerRest(() => item.value)))
+    scope.run(() => (resting = useAnswerRest(() => item.value, () => pill.value)))
   })
   afterEach(() => {
     scope.stop()
@@ -50,6 +52,31 @@ describe('useAnswerRest', () => {
     ]) {
       item.value = next
       expect(resting.value, JSON.stringify(next)).toBe(true)
+      lit()
+    }
+  })
+
+  it("rests again when a plan's words change, and when a task has a new attempt, under the same answers", () => {
+    const plan = (done: string) => ({ ticket: 'STB-1', title: 'T', done, builder: 'a', checker: 'b', yolo: false })
+    const attempt = (n: number) => [{ ref: 'run:r1', label: 'the run' }, { ref: `attempt:r1/build/${n}`, label: `attempt ${n}` }]
+    for (const [was, now] of [
+      [board({ ref: 'plan:STB-1/1', question: '', plan: plan('It builds') }), board({ ref: 'plan:STB-1/1', question: '', plan: plan('It builds, and deletes') })],
+      [board({ ref: 'task:r1/build', question: '', evidence: attempt(2) }), board({ ref: 'task:r1/build', question: '', evidence: attempt(3) })],
+    ] as const) {
+      item.value = was
+      lit()
+      item.value = now
+      expect(resting.value, now.ref).toBe(true)
+      lit()
+    }
+  })
+
+  it('rests again as the pill comes over it, and as it goes', () => {
+    item.value = board()
+    lit()
+    for (const over of [true, false]) {
+      pill.value = over
+      expect(resting.value, `the pill ${over ? 'comes' : 'goes'}`).toBe(true)
       lit()
     }
   })

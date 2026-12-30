@@ -57,6 +57,8 @@ for (const way of WAYS) {
     await page.goto(`/decisions?item=${encodeURIComponent(o.ref)}`)
     const p = parts(page, o.ref)
     await p.field.fill(line)
+    // The board has rested: the press below is refused by the session, not swallowed here.
+    await expect(p.send).toBeEnabled()
     await api.ok('POST', `/api/sessions/${o.s.id}/attention`, { state: 'working' })
     await expect(page.locator(`[data-inbox-row="${o.ref}"]`)).toHaveCount(0)
     await expect(p.field).toHaveValue(line)

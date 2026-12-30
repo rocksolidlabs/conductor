@@ -77,12 +77,12 @@ const pick = computed(() => pickShown(sections.value, openRef.value))
  * open.
  */
 const wide = useMedia('(min-width: 1024px)')
-/** The item this window answered and left (#1436), while the list still holds it: it does not open again by itself. */
-const answered = ref('')
+/** The items this window answered and left (#1436), each while the list still holds it: none opens again by itself. */
+const answered = ref<string[]>([])
 watch(
-  () => !!answered.value && !state.value.items.some((s) => s.ref === answered.value),
-  (left) => {
-    if (left) answered.value = ''
+  () => state.value.items,
+  (items) => {
+    if (answered.value.length) answered.value = answered.value.filter((r) => items.some((s) => s.ref === r))
   },
 )
 watch(
@@ -104,27 +104,37 @@ const { item, missing, gone, record, now, latest, delivery, busy, refusal, unkno
 )
 /** The items an answer of this window is on its way for: until it is done, its board rests. */
 const answering = ref<string[]>([])
-const rests = useAnswerRest(() => item.value)
+const pill = useNeedsCursor()
+const rests = useAnswerRest(() => item.value, () => !!pill.shown.value)
 /** The open board takes no press: it has just appeared or changed (useAnswerRest), or an answer to it is on its way. */
 const resting = computed(() => rests.value || (!!item.value && answering.value.includes(item.value.ref)))
+/** The person went to another page, or to another item, since the last press here: from as soon as they set out. */
+let elsewhere = false
+onBeforeRouteLeave(() => {
+  elsewhere = true
+})
+onBeforeRouteUpdate((to, from) => {
+  if (to.query.item !== from.query.item) elsewhere = true
+})
 /**
  * An answer of this window. Once it is confirmed and the item, read again, has no answer left or is gone, the page leaves it (#1436): at
  * lg the oldest open item opens in its place, below it the list shows. Nothing else moves the page: an answer refused, not confirmed or
- * not sent stays with its reason, as does an item that asks again or that someone else closed.
+ * not sent stays with its reason, as does an item that asks again or that someone else closed, and one that comes back after the person
+ * went elsewhere moves nothing.
  */
 async function answer(r: string, a: InboxAction, text?: string, taken?: ReplyTaken) {
   answering.value = [...answering.value, r]
+  elsewhere = false
   try {
     const how = await act(r, a, text, taken)
-    if (how !== 'confirmed' || openRef.value !== r || !(gone.value || item.value?.actions.length === 0)) return
-    answered.value = r
+    if (elsewhere || how !== 'confirmed' || openRef.value !== r || !(gone.value || item.value?.actions.length === 0)) return
+    if (state.value.items.some((s) => s.ref === r)) answered.value = [...answered.value, r]
     await router.replace({ query: { ...route.query, item: undefined, receipt: undefined, attempt: undefined } })
   } finally {
     const i = answering.value.indexOf(r)
     answering.value = answering.value.filter((_, k) => k !== i)
   }
 }
-const pill = useNeedsCursor()
 /** The number keys answer the open item here: at lg, where they are drawn, and while no pill takes the digits for its own question. */
 const numbers = computed(() => wide.value && !pill.shown.value)
 useAnswerKeys({ numbers: () => numbers.value, item: () => item.value, resting: () => resting.value || !!busy.value, answer: (r, a) => void answer(r, a) })

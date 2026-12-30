@@ -537,10 +537,11 @@ describe('the list and the item in a person\'s words (UX1 PR-21)', () => {
     expect(firstToOpen(false, '', { open: [a, b] }), 'below lg').toBe('')
     expect(firstToOpen(true, 'plan:STB-1/1', { open: [a, b] }), 'an item in the query').toBe('')
     expect(firstToOpen(true, '', { open: [] }), 'an empty list').toBe('')
-    // The one this window just answered never opens again by itself, wherever it stands (#1436).
-    expect(firstToOpen(true, '', { open: [a, b] }, a.ref), 'the one answered').toBe(b.ref)
-    expect(firstToOpen(true, '', { open: [a, b] }, b.ref)).toBe(a.ref)
-    expect(firstToOpen(true, '', { open: [a] }, a.ref), 'nothing else is open').toBe('')
+    // Those this window just answered never open again by themselves, wherever they stand (#1436).
+    expect(firstToOpen(true, '', { open: [a, b] }, [a.ref]), 'the one answered').toBe(b.ref)
+    expect(firstToOpen(true, '', { open: [a, b] }, [b.ref])).toBe(a.ref)
+    expect(firstToOpen(true, '', { open: [a, b] }, [b.ref, a.ref]), 'both answered').toBe('')
+    expect(firstToOpen(true, '', { open: [a] }, [a.ref]), 'nothing else is open').toBe('')
     // Rows answered and not yet applied are the tracking section's: they open nothing.
     expect(firstToOpen(true, '', { open: [], ...{ tracking: [row('decision:dr-3')] } }), 'tracking rows alone').toBe('')
   })

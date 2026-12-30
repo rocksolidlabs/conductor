@@ -482,11 +482,11 @@ export function rowLine(s: Pick<InboxSummary, 'title' | 'question' | 'brief'>): 
 
 /**
  * The item a wide window opens by itself (UX1 PR-21): the oldest open row's ref when the window is at lg (`wide`), no item is in the
- * query and the list holds an open row; '' otherwise. Rows answered and not yet applied, alone, open nothing, and `answered`, the item
- * this window has just answered, never opens again by itself (#1436).
+ * query and the list holds an open row; '' otherwise. Rows answered and not yet applied, alone, open nothing, and the items this
+ * window has just answered (`answered`) never open again by themselves (#1436).
  */
-export function firstToOpen(wide: boolean, openRef: string, sections: { open: ReadonlyArray<Pick<InboxSummary, 'ref'>> }, answered = ''): string {
-  return wide && !openRef ? (sections.open.find((s) => s.ref !== answered)?.ref ?? '') : ''
+export function firstToOpen(wide: boolean, openRef: string, sections: { open: ReadonlyArray<Pick<InboxSummary, 'ref'>> }, answered: readonly string[] = []): string {
+  return wide && !openRef ? (sections.open.find((s) => !answered.includes(s.ref))?.ref ?? '') : ''
 }
 
 /**

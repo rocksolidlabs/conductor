@@ -483,3 +483,57 @@ test('a phone draws no numbers', async ({ browser }) => {
   await page.keyboard.press('1')
   await stillAsks(a)
 })
+
+test("1 pressed twice for the pill's question answers that one: the board under it rests as the pill goes", async ({ browser }) => {
+  const under = await question('under the pill', 'First?', YES_NO)
+  const asks = await question('in the pill', 'Second?', YES_NO)
+  const page = await held(browser, under)
+  await lights(page, under)
+  await page.getByRole('heading', { name: 'Needs you', level: 1 }).click()
+  const pill = page.locator('[data-needs-pill]')
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press(']')
+    await expect(pill).toBeVisible()
+    if ((await pill.getAttribute('data-pill-session')) === asks.s.id) break
+  }
+  await expect(pill).toHaveAttribute('data-pill-session', asks.s.id)
+  await page.clock.runFor(REST_MS)
+  await page.keyboard.press('1')
+  await page.keyboard.press('1')
+  await rests(page, under)
+  await answeredWith(asks, 'yes')
+  await stillAsks(under)
+  await lights(page, under)
+  await page.keyboard.press('1')
+  await answeredWith(under, 'yes')
+})
+
+test('an answer that comes back after the person went to another page leaves that page and its address alone', async ({ browser }) => {
+  const a = await question('left behind', 'First?', YES_NO)
+  await question('would open', 'Second?', YES_NO)
+  const page = await dayPage(browser, { server: own.started, path: '/settings' })
+  // What became of the answer is held back (its steps' read, which it waits for) until the person is elsewhere.
+  let release = () => {}
+  const away = new Promise<void>((r) => (release = r))
+  let waiting = false
+  await page.route((u) => u.pathname === '/api/inbox/track', async (route) => {
+    waiting = true
+    await away
+    await route.continue()
+  })
+  await page.goto(`/decisions?item=${encodeURIComponent(a.ref)}`)
+  await expect(choice(page, a, 'Yes')).toBeEnabled()
+  await choice(page, a, 'Yes').click()
+  await answeredWith(a, 'yes')
+  await expect.poll(() => waiting).toBe(true)
+  await page.getByRole('link', { name: 'Every decision, in History' }).click()
+  await expect(page).toHaveURL(/\/history\?q=/)
+  await expect(page.locator('[data-decisions]')).toHaveCount(0)
+  const address = page.url()
+  const item = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/inbox/item')
+  release()
+  await item
+  // Long enough for a change of address that the read's end began: the framework paints once before it goes.
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 300)))
+  expect(page.url()).toBe(address)
+})
