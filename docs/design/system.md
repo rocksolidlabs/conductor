@@ -324,7 +324,17 @@ Not yet: everywhere. Today's number keys cannot be used for a queue:
 It skips fields and terminals, but with a bar on each board one digit
 could answer several.
 
-Checks: none yet.
+On the Needs you page (#1436) these hold today:
+
+- Every board that appears, or whose question or answers change while it
+  is shown, rests for a second: its answers are dim and disabled, and no
+  click, tap or key answers. The repeats of a held key never answer.
+- Once this window's own answer is taken and nothing is left to answer, the
+  page leaves the board: the oldest open one takes its place, and on a
+  phone the list shows. No one else's answer moves the page.
+
+Checks: `answer-keys.spec.ts`, `BoardAnswers.test.ts` and
+`useAnswerRest.test.ts`, for that page.
 
 ### Stop, and the words that wait
 

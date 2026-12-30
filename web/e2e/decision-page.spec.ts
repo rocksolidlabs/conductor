@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test'
-import { Api, expect, standingRoute, task, test, type Session } from './fixtures'
+import { Api, expect, openAnswered, standingRoute, task, test, type Session } from './fixtures'
 import { holdOne } from './held-helpers'
 import { renderConfig, scratchRepo, startServer, stopServer, type Started } from './server'
 
@@ -179,6 +179,8 @@ test("a phone opened with a question waiting lands on the page, the Sessions tab
   budget(4)
   await item.locator('[data-inbox-action="answer"][data-action-label="SQLite"]').tap()
   await expect.poll(() => transcript(s), { timeout: STEP_MS, message: 'the choice was typed' }).toContain('SQLite\n')
+  budget(3)
+  await openAnswered(phone, ref)
   await expect.poll(() => stepStates(phone), { timeout: STEP_MS }).toEqual({ available: 'done', recorded: 'done', validated: 'done', resumed: 'done' })
   await expect(item.locator('[data-step="recorded"] [data-step-words]')).toContainText('kept by the session')
   await expect(item.locator('[data-step="validated"] [data-step-words]')).toContainText('the session is the owner')
@@ -255,6 +257,8 @@ test("a managed task that failed its check is retried from its card with its ste
   await phoneAt(phone, `/decisions?item=${encodeURIComponent(ref)}`)
   await expect(item.locator('[data-inbox-action="retry"]')).toBeVisible()
   await item.locator('[data-inbox-action="retry"]').tap()
+  budget(3)
+  await openAnswered(phone, ref)
   await expect.poll(async () => (await stepStates(phone)).validated, { timeout: STEP_MS }).toBe('done')
   await expect.poll(async () => (await stepStates(phone)).resumed, { timeout: 2 * STEP_MS, message: 'the next attempt runs' }).toBe('done')
   await expect(item.locator('[data-step="recorded"] [data-step-words]')).toContainText("ledger keeps the command's receipt")
@@ -318,6 +322,8 @@ test("a failed task's Check again names its candidate; refused once the candidat
   const card = phone.locator(`[data-inbox-item="${ref}"]`)
   await expect(card.locator('[data-inbox-action="recheck"] ~ [data-action-scope]')).toContainText(`attempt 4's commit ${recheck.commit!.slice(0, 12)}`)
   await card.locator('[data-inbox-action="recheck"]').tap()
+  budget(3)
+  await openAnswered(phone, ref)
   await expect.poll(async () => (await stepStates(phone)).validated, { timeout: STEP_MS }).toBe('done')
   await expect.poll(async () => (await stepStates(phone)).resumed, { timeout: STEP_MS }).toBe('done')
   await expect(card.locator('[data-step="resumed"] [data-step-words]')).toContainText('attempt 5 checks the candidate again')
@@ -340,6 +346,8 @@ test('a plan revision is approved from its card, its yolo words shown before the
   await expect(item.locator('[data-inbox-action="approve"] ~ [data-action-scope]')).toContainText('yolo')
   await expect(item.locator('[data-inbox-action="approve"] ~ [data-action-scope]')).toContainText('launching is a separate step')
   await approve.tap()
+  budget(3)
+  await openAnswered(phone, ref)
   await expect.poll(() => stepStates(phone), { timeout: STEP_MS }).toEqual({ available: 'done', recorded: 'done', validated: 'done', resumed: 'not_applicable' })
   await expect(item.locator('[data-step="resumed"] [data-step-words]')).toContainText('a launch from the ticket page starts it')
   const { plans } = await api.ok<{ plans: Array<{ n: number; state: string }> }>('GET', `/api/dispatch/tickets/${ticket.key}/plans`)
@@ -652,6 +660,8 @@ test("an Approve whose replies are lost is not confirmed, never refused: the car
   expect(posts).toBe(2)
   // The person approves again, by hand: taken.
   await item.locator('[data-inbox-action="approve"]').click()
+  budget(3)
+  await openAnswered(page, p.ref)
   await expect.poll(async () => (await stepStates(page)).validated, { timeout: STEP_MS }).toBe('done')
 })
 

@@ -22,6 +22,8 @@ const props = defineProps<{
   refusal?: string
   /** The words of an action whose outcome nobody confirmed; none otherwise. */
   unknown?: string
+  /** The board has just appeared or changed (useAnswerRest): every answer is disabled and nothing pressed is sent; the field takes words. */
+  resting?: boolean
   /** The question Accept anyway and Cancel ask, the run page's (useTaskCommands.question). */
   confirmQuestion?: (a: InboxAction) => { title: string; detail: string }
   /** A decision link's page: a session's terminal, one tab away, in place of the workbench's route. */
@@ -80,10 +82,12 @@ const question = computed(() => {
 })
 
 function press(a: InboxAction) {
+  if (props.resting) return
   if (a.confirm) asking.value = a
   else emit('act', props.item.ref, a)
 }
 function confirm() {
+  if (props.resting) return
   const a = asking.value
   asking.value = null
   if (a) emit('act', props.item.ref, a)
@@ -91,25 +95,30 @@ function confirm() {
 /** Sends the typed line; it stays in the field until the page says it was sent (`taken`), as typed when it was not (#654). */
 function sendLine() {
   const a = line.value
-  if (!a || !text.value.trim()) return
+  if (props.resting || !a || !text.value.trim()) return
   emit('act', props.item.ref, a, text.value, holdLine(text))
+}
+/** A held key's repeats answer nothing: Enter's in the line's field or on a button, Space's on a button. A comment's text keeps them. */
+function dropRepeat(e: KeyboardEvent) {
+  const on = e.target as HTMLElement
+  if (e.repeat && (e.key === 'Enter' ? !on.closest('textarea') : e.key === ' ' && !!on.closest('button'))) e.preventDefault()
 }
 </script>
 
 <template>
-  <section class="flex flex-col gap-2" data-inbox-actions>
+  <section class="flex flex-col gap-2" data-inbox-actions :data-resting="resting || undefined" @keydown.capture="dropRepeat">
     <h3 v-if="!card" class="text-xs font-semibold uppercase tracking-wide text-muted">{{ item.actions.length ? 'Your choices' : 'Nothing to choose here' }}</h3>
     <!-- A plan's card: why its run could not start, and the Yolo warning, above its button. -->
     <UAlert v-if="card && item.now" :color="item.actions.length ? 'warning' : 'neutral'" variant="subtle" :icon="item.actions.length ? 'i-lucide-triangle-alert' : 'i-lucide-info'" :title="item.now" data-inbox-now />
     <p v-if="cardYolo && item.actions.length" class="text-xs text-warning text-pretty" data-inbox-plan-yolo>{{ cardYolo.label }}: {{ cardYolo.words }}</p>
     <div v-for="a in answers" :key="`${a.name}:${a.input}`" class="flex flex-col gap-1">
-      <UButton :label="a.label" color="primary" variant="soft" size="lg" block class="min-h-11 justify-start text-left" :loading="busy === a.label" :disabled="!!busy" :data-inbox-action="a.name" :data-action-label="a.label" @click="press(a)" />
+      <UButton :label="a.label" color="primary" variant="soft" size="lg" block class="min-h-11 justify-start text-left" :loading="busy === a.label" :disabled="!!busy || resting" :data-inbox-action="a.name" :data-action-label="a.label" @click="press(a)" />
       <p v-if="scopesShown" class="text-xs text-muted text-pretty" data-action-scope>{{ a.scope }}</p>
     </div>
     <form v-if="line" class="flex flex-col gap-1" data-inbox-line @submit.prevent="sendLine">
       <div class="flex gap-2">
         <UInput v-model="text" :placeholder="line.label" size="lg" class="min-w-0 flex-1" :disabled="!!busy" data-inbox-line-input />
-        <UButton type="submit" label="Send" icon="i-lucide-send" size="lg" class="min-h-11" :loading="busy === line.label" :disabled="!!busy || !text.trim()" data-inbox-line-send />
+        <UButton type="submit" label="Send" icon="i-lucide-send" size="lg" class="min-h-11" :loading="busy === line.label" :disabled="!!busy || resting || !text.trim()" data-inbox-line-send />
       </div>
       <p v-if="scopesShown" class="text-xs text-muted text-pretty" data-action-scope>{{ line.scope }}</p>
     </form>
@@ -135,7 +144,7 @@ function sendLine() {
         block
         class="min-h-11 justify-start text-left"
         :loading="busy === a.label"
-        :disabled="!!busy"
+        :disabled="!!busy || resting"
         :data-inbox-action="a.name"
         :data-action-label="a.label"
         @click="press(a)"
@@ -171,9 +180,9 @@ function sendLine() {
 
     <UModal v-model:open="askOpen" :title="question.title" :description="question.detail">
       <template #footer>
-        <div class="flex w-full justify-end gap-2">
+        <div class="flex w-full justify-end gap-2" @keydown.capture="dropRepeat">
           <UButton label="Keep it" color="neutral" variant="ghost" class="min-h-11" @click="asking = null" />
-          <UButton :label="asking?.label ?? ''" :color="asking?.name === 'accept' ? 'warning' : 'error'" class="min-h-11" data-inbox-confirm @click="confirm" />
+          <UButton :label="asking?.label ?? ''" :color="asking?.name === 'accept' ? 'warning' : 'error'" class="min-h-11" :disabled="resting" data-inbox-confirm @click="confirm" />
         </div>
       </template>
     </UModal>
