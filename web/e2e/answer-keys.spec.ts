@@ -187,6 +187,18 @@ test('a finger put down while the board rests and lifted once it is lit answers 
   await answeredWith(b, 'no')
 })
 
+test('a click in the rest drops nothing later: an activation with no press of its own answers once the board is lit', async ({ browser }) => {
+  const a = await question('no press', 'First?', [{ label: 'Allow once', input: 'once\r' }, { label: 'No', input: 'no\r' }])
+  const page = await held(browser, undefined, { width: 390, height: 844, touch: true })
+  await page.locator(`[data-inbox-row="${a.ref}"]`).tap()
+  await rests(page, a, 'Allow once')
+  await card(page, a).getByRole('heading', { level: 2 }).click()
+  await lights(page, a, 'Allow once')
+  // As assistive technology presses it: a click alone, no pointer or key down before it.
+  await choice(page, a, 'Allow once').evaluate((e: HTMLElement) => e.click())
+  await answeredWith(a, 'once')
+})
+
 test('a No that allows from now on stands apart, in amber, with no number', async ({ browser }) => {
   const a = await question('a no that grants', 'Should I ask before each edit?', [
     { label: 'Yes, ask each time', input: 'ask\r' },

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, shallowRef, type EffectScope } from 'vue'
-import { usePressInRest } from './usePressInRest'
+import { RELEASE_MS, usePressInRest } from './usePressInRest'
 
 describe('usePressInRest', () => {
   let scope: EffectScope
@@ -16,6 +16,7 @@ describe('usePressInRest', () => {
   })
   afterEach(() => {
     scope.stop()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
   const pointer = (type: string) => page.dispatchEvent(new Event(type))
@@ -62,6 +63,31 @@ describe('usePressInRest', () => {
       resting.value = false
       expect(inRest(), end).toBe(false)
     }
+  })
+
+  it('drops nothing later: a click with no press of its own, once the press is let go or its click has come', () => {
+    vi.useFakeTimers()
+    for (const comes of [true, false]) {
+      resting.value = true
+      pointer('pointerdown')
+      pointer('pointerup')
+      if (comes) pointer('click')
+      expect(inRest(), 'the click itself, and the submit it makes').toBe(true)
+      resting.value = false
+      vi.advanceTimersByTime(comes ? 0 : RELEASE_MS)
+      expect(inRest(), comes ? 'its click came' : 'no click came').toBe(false)
+    }
+  })
+
+  it('keeps the mark of a press that began before the click of the one before it', () => {
+    vi.useFakeTimers()
+    pointer('pointerdown')
+    pointer('pointerup')
+    pointer('pointerdown')
+    pointer('click')
+    vi.advanceTimersByTime(2 * RELEASE_MS)
+    resting.value = false
+    expect(inRest()).toBe(true)
   })
 
   it('is not cleared by a key that presses nothing', () => {

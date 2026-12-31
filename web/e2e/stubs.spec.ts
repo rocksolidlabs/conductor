@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
-import { dayPage, expect, test, type Run } from './fixtures'
-import { inboxItem, stubInbox, type InboxKind, type ItemOver, type StubItem } from './inbox-stub'
+import { dayPage, expect, test, type Run, type Session } from './fixtures'
+import { inboxItem, stubInbox, wholeItem, type InboxKind, type ItemOver, type StubItem } from './inbox-stub'
 import type { Day } from './day'
 import { accountsStub, serveAccounts } from './accounts-stub'
 import { runInfo, serveRun } from './run-fixtures'
@@ -238,6 +238,28 @@ test("an inboxItem of each kind, listed, whole, its actions, its track and its d
     const it = [...stubs.values()].find((x) => x.ref === `decision:${d.id as string}`)!
     expect(d.run, `${d.id as string}'s run`).toBe(it.run!.id)
     if (d.origin === 'agent') expect(it.run!.tasks.map((t) => t.id)).toContain((d.asker as { task: string }).task)
+  }
+})
+
+test('a question of 500 bytes and a No that only speaks of lasting are marked as the server marks them', async ({ api }) => {
+  const s = await api.ok<Session>('POST', '/api/sessions', { agentId: 'claude', name: 'stubs marks' })
+  try {
+    const choices = ['Yes', 'No, skip for this session', 'No, always allow edits', 'Yes, for this session', 'No']
+    for (const [question, marks] of [
+      ['Which?', { cut: false, keys: [1, 0, 0, 0, 5], lasts: [false, false, true, true, false] }],
+      ['x'.repeat(500), { cut: true, keys: [0, 0, 0, 0, 0], lasts: [false, false, true, true, false] }],
+    ] as const) {
+      const { attention } = await api.ok<{ attention: { id: string } }>('POST', `/api/sessions/${s.id}/attention`, { state: 'needs_input', message: question, options: choices.map((label) => ({ label, input: `${label}\r` })) })
+      const real = (await api.ok<{ item: Record<string, unknown> }>('GET', `/api/inbox/item?ref=${encodeURIComponent(`question:${s.id}/${attention.id}`)}`)).item
+      const said = (it: Record<string, unknown>) => {
+        const actions = (it.actions as Array<{ text?: boolean; key?: number; lasts?: boolean }>).filter((a) => !a.text)
+        return { cut: !!it.cut, keys: actions.map((a) => a.key ?? 0), lasts: actions.map((a) => !!a.lasts) }
+      }
+      expect(said(real), `the server, ${question.length} bytes`).toEqual(marks)
+      expect(said(wholeItem(inboxItem('question', { question, choices }))), `the stub, ${question.length} bytes`).toEqual(marks)
+    }
+  } finally {
+    await api.stopSession(s.id)
   }
 })
 
