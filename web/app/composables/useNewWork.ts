@@ -221,9 +221,11 @@ function makeNewWork() {
   const listNote = computed(() => launchListNote({ loading: loading.value, known: agents.value.length, offered: offered.value.length, onServer: state.runsOn === 'server' }))
   // A clone never falls back to another agent: the source's, not offered by this opening's read (gone, or not installed here), is said so.
   const missingAgent = computed(() => (cloning.value ? missingSourceAgent(sourceAgent.value, offered.value, catalogRead.value) : ''))
+  /** The agent picked where none is known: the first offered, in the box never the shell while there is another. */
+  const firstOffered = () => ((launchModal.box.value && offered.value.find((a) => a.id !== SHELL_ID)) || offered.value[0])?.id ?? ''
   // The pick stays one the tab offers.
   watch(offered, (list) => {
-    if (!list.some((a) => a.id === state.agentId)) state.agentId = cloning.value ? '' : (list[0]?.id ?? '')
+    if (!list.some((a) => a.id === state.agentId)) state.agentId = cloning.value ? '' : firstOffered()
   })
 
   // Every opening, and a prefill given while the dialog is open already (the palette's Clone with options… of another session).
@@ -269,6 +271,8 @@ function makeNewWork() {
     fieldsOf = p?.agentId ?? state.agentId
     if (p?.yolo !== undefined) state.yolo = p.yolo
     let wantedAgent = p?.agentId
+    // The box opens on the agent used last and never on the shell: one left picked, started or not, gives way once.
+    let offShell = launchModal.box.value && state.agentId === SHELL_ID
     // What the last launch left (utils/lastLaunch.ts), never for a clone: the fold as it was left, each agent's model and the names
     // typed; and, at the page's first opening, its agent and folder (after that the dialog keeps what was last picked, as it always has).
     // A prefill wins.
@@ -294,6 +298,7 @@ function makeNewWork() {
       if (state.agentId && runAs.value === before) runAs.value = wayOf(state.agentId)
     }
     lastMemory.value = memory ?? { models: {} }
+    if (offShell) wantedAgent ??= memory?.agent
     if (memory) {
       if (!memoryTaken) {
         memoryTaken = true
@@ -310,7 +315,8 @@ function makeNewWork() {
       if (wantedAgent && offered.value.some((a) => a.id === wantedAgent)) {
         state.agentId = wantedAgent
         wantedAgent = undefined
-      } else if (!cloning.value && !state.agentId && offered.value[0]) state.agentId = offered.value[0].id
+      } else if (!cloning.value && (!state.agentId || offShell) && offered.value[0]) state.agentId = firstOffered()
+      offShell = false
     }
     if (cachedCatalog.value) {
       agents.value = cachedCatalog.value.agents

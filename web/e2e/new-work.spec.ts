@@ -525,6 +525,26 @@ test('a shell with no words opens on Enter; with words Enter does nothing', asyn
   await expect(page).toHaveURL(new RegExp(`/sessions/${s.id}$`))
 })
 
+test('after a shell the box opens on the agent used last, where Enter starts it', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started })
+  const seen = starts(page)
+  let box = await openBox(page, 'asks')
+  await wordsIn(box).fill('say hello')
+  await page.keyboard.press('Enter')
+  await started(seen)
+  await expect(box).toHaveCount(0)
+  box = await openBox(page, 'shell')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => seen.sessions.length, { timeout: STEP_MS }).toBe(2)
+  await expect(box).toHaveCount(0)
+  box = await openAsLeft(page)
+  await expect(chip(box, 'asks')).toHaveAttribute('aria-checked', 'true')
+  await wordsIn(box).fill('and again')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => seen.sessions.length, { timeout: STEP_MS }).toBe(3)
+  expect(seen.bodies.map((b) => b.agentId)).toEqual(['asks', 'shell', 'asks'])
+})
+
 test('arguments typed for a start go with the words that were kept: the next start has none', async ({ browser }) => {
   const dir = folder(`args-${mark()}`)
   const page = await dayPage(browser, { server: own.started })

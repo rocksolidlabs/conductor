@@ -802,6 +802,60 @@ describe('the effort goes as the model does', () => {
   })
 })
 
+describe('the box opens on the agent used last, never on the shell', () => {
+  const SHELL = { id: 'shell', name: 'Shell', command: ['sh'] } as AgentInfo
+  /** The shell first in the list: nothing falls to it for that. */
+  const list = (...ids: string[]): Catalog => ({ agents: [SHELL, ...catalogOf(...ids).agents], yoloDefault: false })
+  async function start(work: Work, agentId: string) {
+    work.state.agentId = agentId
+    await settle()
+    const { page } = pageOf()
+    page.folderReady = async () => true
+    const sent = work.submit(page)
+    await settle()
+    create.calls.at(-1)!.answer(made(agentId))
+    await sent
+    await settle()
+  }
+  it('after a shell was started, or only picked, it is the last agent, with its model; a pick made in the box stands', async () => {
+    const work = await opened(undefined, list('claude', 'codex'))
+    expect(work.state.agentId).toBe('claude')
+    work.state.agentId = 'codex'
+    await settle()
+    work.model.value = 'gpt'
+    await start(work, 'codex')
+    await opened(undefined, list('claude', 'codex'))
+    await start(work, 'shell')
+    useLaunchModal().show()
+    await settle()
+    // Before the catalog is read again: the page's last one names it.
+    expect([work.state.agentId, work.model.value]).toEqual(['codex', 'gpt'])
+    work.state.agentId = 'shell'
+    await settle()
+    catalog.calls.at(-1)!.answer(list('claude', 'codex'))
+    await settle()
+    expect(work.state.agentId).toBe('shell')
+    await closed()
+    await opened(undefined, list('claude', 'codex'))
+    expect(work.state.agentId).toBe('codex')
+  })
+  it('the last agent gone, it is the first one there; with nothing but the shell, the shell', async () => {
+    const work = await opened(undefined, list('claude', 'codex'))
+    await start(work, 'codex')
+    await opened(undefined, list('claude'))
+    await start(work, 'shell')
+    await opened(undefined, list('claude'))
+    expect(work.state.agentId).toBe('claude')
+    await closed()
+    await opened(undefined, list())
+    expect(work.state.agentId).toBe('shell')
+  })
+  it('the dialog opened for the shell keeps it', async () => {
+    const work = await opened({ agentId: 'shell' }, list('claude'))
+    expect(work.state.agentId).toBe('shell')
+  })
+})
+
 describe('one start at a time, and its words', () => {
   /** A press sent, its folder checked: the start is on its way. */
   async function sent(work: Work) {

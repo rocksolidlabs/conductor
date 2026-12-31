@@ -839,7 +839,8 @@ The design system's rules (`docs/design/system.md`) say what holds, and
 
 - **New work opens one box, "What's next?"** (#1465): the words first, the
   cursor in them; a small Name, its placeholder the name the words give; Who,
-  the agents as chips, opening on the one used last; Where; Yolo; Start; and
+  the agents as chips, opening on the one used last, never on the shell;
+  Where; Yolo; Start; and
   **All choices**, which shows the Launch agent dialog over the same opening,
   everything as it stands and nothing read again. The button above the
   sessions' list, the rail's plus, `N`, Commands, the empty pages, Agents and
