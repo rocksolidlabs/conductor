@@ -158,7 +158,7 @@ describe('the chat', () => {
     expect(atChatEnd({ scrollHeight: 2000, scrollTop: 1500 - CHAT_END_SLACK + 1, clientHeight: 500 })).toBe(true)
     // An input opened at the end grew below: the same place is no longer the end.
     expect(atChatEnd({ scrollHeight: 2800, scrollTop: 1500, clientHeight: 500 })).toBe(false)
-    expect(view).toMatch(/watch\(\s*\(\) => conn\.transcriptVersion\.value,\s*\(\) => \{\s*const el = scroller\.value\s*if \(el\?\.offsetHeight\) stood = follows\(el\)\s*(\/\/[^\n]*\s*)?if \(stood\) void nextTick\(keep\)/)
+    expect(view).toMatch(/watch\(\s*\(\) => conn\.transcriptVersion\.value,\s*\(\) => \{\s*const el = scroller\.value\s*before = el \? followsNow\(el\) : stood\s*(\/\/[^\n]*\s*)?if \(before\) void nextTick\(keep\)/)
     expect(view).toContain("{ flush: 'pre' },")
     expect(view).not.toContain('atBottom')
     // The browser spec that judges the follow measures the end by the same slack (it cannot import this module).

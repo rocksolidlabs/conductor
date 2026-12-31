@@ -47,11 +47,39 @@ const isTall = async (page: Page, card: Locator) =>
 /** The first choice pressed as it stands: nothing scrolls. */
 const pick = (card: Locator) => card.locator('button[data-agent-question-choice]').first().evaluate((el: HTMLElement) => el.click())
 
+/** The page's size observers, whose word a test can keep back (`sizes`): what the page has laid out and not yet been told of. */
+async function gateSizes(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { sizes: { held: boolean; kept: (() => void)[] } }
+    w.sizes = { held: false, kept: [] }
+    const Real = window.ResizeObserver
+    window.ResizeObserver = class extends Real {
+      constructor(tell: ResizeObserverCallback) {
+        super((e, o) => (w.sizes.held ? void w.sizes.kept.push(() => tell(e, o)) : tell(e, o)))
+      }
+    }
+  })
+}
+type Sizes = { sizes: { held: boolean; kept: (() => void)[] } }
+const holdSizes = (page: Page) => page.evaluate(() => void ((window as unknown as Sizes).sizes.held = true))
+/** Delivers what was kept back; it must hold the change the test made. */
+async function tellSizes(page: Page) {
+  const n = await page.evaluate(() => {
+    const { sizes } = window as unknown as Sizes
+    sizes.held = false
+    const kept = sizes.kept.splice(0)
+    kept.forEach((f) => f())
+    return kept.length
+  })
+  expect(n, 'the observers had something to say').toBeGreaterThan(0)
+}
+
 /** A chat whose talk is taller than its pane. */
 async function tall(browser: Browser, name: string, size: { width?: number; height?: number; touch?: boolean }, agentId = 'codex-proto') {
   const s = await own.api.ok<Session>('POST', '/api/sessions', { agentId, name })
   sessions.push(s.id)
   const page = await dayPage(browser, { server: own.started, ...size })
+  await gateSizes(page)
   const root = await openSession(page, s.id)
   await firstTurn(page, own.api, s.id)
   const thread = (await own.api.session(s.id)).agentSession?.id ?? ''
@@ -248,6 +276,68 @@ test('a question that just fits its pane changes nothing: the end is followed', 
     await expect(open(page)).toHaveCount(2, { timeout: LONG_MS })
     await atEnd(page)
   } finally {
+    await page.context().close()
+  }
+})
+
+test('the talk goes on before the page is told of a lower pane: one at the end stays there, one further up stays where they read', async ({ browser }) => {
+  const { page, tell } = await tall(browser, 'e2e tall gap', { width: 1440, height: 700 })
+  try {
+    // A question of five choices stays text: the turn talks on with no card.
+    await say(page, 'question five talk on')
+    await tell(1)
+    await atEnd(page)
+    const lower = async () => {
+      await holdSizes(page)
+      const high = await paneHeight(page)
+      await page.setViewportSize({ width: 1440, height: (page.viewportSize()?.height ?? 0) - 80 })
+      await expect.poll(() => paneHeight(page)).toBe(high - 80)
+    }
+    await lower()
+    await tell(1)
+    await atEnd(page)
+    await tellSizes(page)
+    await atEnd(page)
+    await tell(1)
+    await atEnd(page)
+
+    await scroller(page).evaluate((el) => (el.scrollTop -= 200))
+    await expect.poll(() => below(page)).toBeGreaterThan(100)
+    // Two frames: the page has looked at the scroll.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    const at = await place(page)
+    await lower()
+    await tell(1)
+    expect(await place(page)).toBe(at)
+    await tellSizes(page)
+    await tell(1)
+    expect(await place(page)).toBe(at)
+  } finally {
+    await page.context().close()
+  }
+})
+
+test('a tall question that comes before the page is told of a lower pane is read from its first line', async ({ browser }) => {
+  const { page, tell } = await tall(browser, 'e2e tall gap question', { width: 1440, height: 440 })
+  // From another window: a message of the reader's own would take them to the end.
+  const second = await dayPage(browser, { server: own.started })
+  try {
+    await openSession(second, sessions.at(-1)!, 'protocol')
+    await holdSizes(page)
+    const high = await paneHeight(page)
+    await page.setViewportSize({ width: 1440, height: 360 })
+    await expect.poll(() => paneHeight(page)).toBe(high - 80)
+    await say(second, 'question four talk on')
+    budget(LONG_MS)
+    await expect(open(page)).toHaveCount(1, { timeout: LONG_MS })
+    await isTall(page, open(page))
+    await atFirstLine(open(page))
+    await tellSizes(page)
+    await atFirstLine(open(page))
+    await tell(2)
+    await atFirstLine(open(page))
+  } finally {
+    await second.context().close()
     await page.context().close()
   }
 })

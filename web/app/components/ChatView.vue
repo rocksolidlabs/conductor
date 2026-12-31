@@ -336,7 +336,11 @@ function keep() {
  */
 let stood = true
 let pane = ''
+/** What the talk's watcher measured before the draw under way: whether a card that comes with it is drawn for one who followed. */
+let before = true
 const paneSize = (el: HTMLElement) => `${el.offsetWidth}x${el.offsetHeight}`
+/** Whether they follow now; while the observer has not yet seen a pane of another size, what the last look found stands. */
+const followsNow = (el: HTMLElement) => (paneSize(el) === pane ? follows(el) : stood)
 function look(e?: Event) {
   const el = scroller.value
   if (!el) return
@@ -354,9 +358,9 @@ watch(
   () => conn.transcriptVersion.value,
   () => {
     const el = scroller.value
-    if (el?.offsetHeight) stood = follows(el)
+    before = el ? followsNow(el) : stood
     // A tile has no scroll of its own to leave the end by: it always shows the end.
-    if (stood) void nextTick(keep)
+    if (before) void nextTick(keep)
   },
   { flush: 'pre' },
 )
@@ -368,7 +372,7 @@ watch(
  */
 function cardDraws({ question }: TranscriptEntry, followed?: boolean) {
   const el = scroller.value
-  if (!el?.offsetHeight || !(followed ?? follows(el))) return
+  if (!el?.offsetHeight || !(followed ?? followsNow(el))) return
   void nextTick(() => {
     if (!parked) toEnd()
     const all = cards(el)
@@ -380,7 +384,7 @@ function cardDraws({ question }: TranscriptEntry, followed?: boolean) {
   })
 }
 /** A question's card is drawn whole with its entry: whether the person followed was measured before it was. */
-const questionCame = (e: TranscriptEntry) => cardDraws(e, stood)
+const questionCame = (e: TranscriptEntry) => cardDraws(e, before)
 
 /** The oldest open permission question, brought into view (the reply bar's "Answer it in the chat."): a plan from its first line. */
 function showQuestion() {
