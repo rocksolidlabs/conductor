@@ -546,7 +546,6 @@ function makeNewWork() {
   // Keep in Dispatch (#1465): the words become a ticket of the folder's project, and nothing starts. Where a folder has no project the
   // letters its keys will carry are offered, to be changed before its first ticket, beside the projects that name no folder.
   const dispatch = useDispatchApi()
-  const said = useLine()
   // The switch at the top of the box: where it was used last on this server, read at the page's first opening, then as it was put.
   const place = ref<Place>('start')
   let placed = false
@@ -595,6 +594,8 @@ function makeNewWork() {
     const era = firstLines.era
     const sentFrom = openings
     const current = () => open.value && openings === sentFrom
+    // Made at the press: what is said belongs to who holds the window then (useLine).
+    const said = useLine()
     const words = message.value
     const folder = folderUsed.value
     const none = keepAt.value && !keepAt.value.project
