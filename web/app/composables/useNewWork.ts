@@ -660,6 +660,12 @@ function makeNewWork() {
   })
 
   const folderBlocked = computed(() => !!folderRefusal.value || (!!folderNow.value?.state && folderNow.value.state !== 'allowed'))
+  /** What the line says of asking. An agent whose own command holds flags is never said to ask first: one of them may choose it. */
+  const asksHow = computed(() => {
+    const a = selected.value
+    if (!a || !hasYoloRecipe(a) || argsHoldYolo(a.command, a.yolo?.args)) return 'none'
+    return yolo.value ? 'on' : a.command.some((w) => w.startsWith('-')) ? 'none' : 'off'
+  })
   /** The line beside Enter, on a phone or not (utils/newWork.ts, enterLine). */
   const enterSays = (phone: boolean) =>
     place.value === 'keep' ? keepLine({
@@ -681,7 +687,7 @@ function makeNewWork() {
       folder: folderNow.value?.path || folderUsed.value || defaultFolder.value,
       branch: folderNow.value?.branch,
       way: showsRunAs.value ? runAs.value : undefined,
-      yolo: !hasYoloRecipe(selected.value) || argsHoldYolo(selected.value!.command, selected.value!.yolo?.args) ? 'none' : yolo.value ? 'on' : 'off',
+      yolo: asksHow.value,
       args: extraArgs.value.length > 0,
       phone,
     })

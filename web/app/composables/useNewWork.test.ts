@@ -476,6 +476,26 @@ describe('the folder the line beside Enter names', () => {
     await settle()
     expect(create.calls).toHaveLength(1)
   })
+  it('never says it asks first for an agent whose own command holds flags; with Yolo on it still says so', async () => {
+    const work = await boxed()
+    const yolo = { args: ['--dangerously-bypass-approvals-and-sandbox'] }
+    const as = async (command: string[]) => {
+      const c = catalogOf('claude')
+      c.agents = [{ ...c.agents[0]!, command, yolo } as AgentInfo]
+      useLaunchModal().box.value = false
+      await settle()
+      useLaunchModal().box.value = true
+      await settle()
+      catalog.calls.at(-1)!.answer(c)
+      await settle()
+    }
+    await as(['codex'])
+    expect(said(work)).toContain('It asks first.')
+    await as(['codex', '--yolo'])
+    expect(said(work)).toBe('Enter starts Claude Code in me, on main.')
+    work.yoloShown.value = true
+    expect(said(work)).toContain('with Yolo')
+  })
   it('an answer that fails names the folder alone', async () => {
     vi.stubGlobal('useSessions', () => ({ ...sessionsStub(), checkRoot: async () => Promise.reject(new Error('down')) }))
     const work = await boxed()
