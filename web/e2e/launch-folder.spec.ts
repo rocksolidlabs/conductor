@@ -441,16 +441,17 @@ test('the press allows the folder the check named, named on the line, never the 
 test('a text is checked as typed: a space at its end is no other folder, and an empty Folder shows no line', async ({ browser }) => {
   const { page, asked } = await folderPage(browser, 'press')
   // An empty text checked would be the server's default folder: here one agents may not use, so a check of it would draw a line.
-  const blank: string[] = []
-  page.on('request', (r) => {
-    const u = new URL(r.url())
-    if (u.pathname === '/api/roots/check' && !u.searchParams.get('path')?.trim()) blank.push(u.search)
-  })
   await page.route(
     (u) => u.pathname === '/api/roots/check' && !u.searchParams.get('path')?.trim(),
     (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ path: outsideRoot, state: 'outside' }) }),
   )
   const dialog = await openLaunch(page)
+  // Counted from here: New work's box, on the way to the dialog, reads the default folder for its line beside Enter.
+  const blank: string[] = []
+  page.on('request', (r) => {
+    const u = new URL(r.url())
+    if (u.pathname === '/api/roots/check' && !u.searchParams.get('path')?.trim()) blank.push(u.search)
+  })
   const folder = outside('padded')
   await typeFolder(dialog, `${folder} `)
   await expect(line(dialog)).toHaveText('There is no folder at this path.')

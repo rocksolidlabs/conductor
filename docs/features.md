@@ -847,8 +847,9 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   arguments along (Launch <agent> here, Launch another like this, Clone with
   options…) opens the dialog, as before.
 - **Enter starts** from the words and from Name, Ctrl or Cmd+Enter from any
-  field; Shift+Enter is a new line. Without words Enter does nothing, and
-  Start opens the agent with nothing sent. An agent that takes no first words
+  field; Shift+Enter is a new line. Without words Enter opens a shell when a
+  shell is chosen, and else does nothing: Start opens the agent with nothing
+  sent. An agent that takes no first words
   is opened by Start alone, and the words stay for the next start.
 - **The line beside Enter** says what Enter will do now: "Enter starts Claude
   Code in shop-web, on main. It asks first.", with Yolo "it runs without
@@ -857,7 +858,9 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   Enter would start nothing it says why. The folder is the one a start would
   use, its branch the one the server read (`GET /api/roots/check`), read again
   as the box opens, as the folder or the agent changes and as the window gets
-  the focus. On a phone it names no key.
+  the focus. A branch that changed since the line named it holds the start
+  back once: the line shows the new one, and the next press starts. On a
+  phone the line names no key.
 - **Where** is the folders used last as chips, five of them, three on a phone,
   in the order of their names, the last one used lit (`GET
   /api/launch/folders`); one chosen that is not among them stands at the end.

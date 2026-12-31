@@ -392,6 +392,27 @@ describe('the folder the line beside Enter names', () => {
     await settle()
     expect(said(work)).toBe('Enter starts Claude Code in shop, on pay.')
   })
+  it('a branch changed by the press starts nothing and is shown; the next press starts there', async () => {
+    const creates = held<SessionInfo>()
+    let branch = 'main'
+    vi.stubGlobal('useSessions', () => ({ ...sessionsStub(), create: creates.ask, checkRoot: async (path: string) => ({ path: path || '/home/me', state: 'allowed', branch }) }))
+    const work = await boxed()
+    expect(said(work)).toBe('Enter starts Claude Code in me, on main.')
+    branch = 'pay'
+    const { page, told } = pageOf()
+    page.folderReady = async () => true
+    await work.submit(page)
+    expect(creates.calls).toHaveLength(0)
+    expect(told).toEqual(['held', 'back'])
+    expect(said(work)).toBe('Enter starts Claude Code in me, on pay.')
+    expect(work.message.value).toBe('Go.')
+    expect(useLaunchModal().box.value).toBe(true)
+    const sent = work.submit(page)
+    await settle()
+    expect(creates.calls).toHaveLength(1)
+    creates.calls[0]!.answer({ id: 'x' } as SessionInfo)
+    await sent
+  })
   it('an answer that fails names the folder alone', async () => {
     vi.stubGlobal('useSessions', () => ({ ...sessionsStub(), checkRoot: async () => Promise.reject(new Error('down')) }))
     const work = await boxed()

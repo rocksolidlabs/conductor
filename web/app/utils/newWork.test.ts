@@ -14,7 +14,7 @@ describe('the keys the box keeps from the page behind it', () => {
   })
 })
 
-const LIVE: EnterState = { starting: false, blocked: false, tooLong: false, argWants: false, words: true, takesWords: true, agent: 'Claude Code', folder: '/home/me/shop-web', branch: 'main', yolo: 'off', args: false, phone: false }
+const LIVE: EnterState = { starting: false, blocked: false, tooLong: false, argWants: false, words: true, takesWords: true, shell: false, agent: 'Claude Code', folder: '/home/me/shop-web', branch: 'main', yolo: 'off', args: false, phone: false }
 const said = (over: Partial<EnterState> = {}) => enterLine({ ...LIVE, ...over }).map((p) => p.text).join('')
 
 describe('the line beside Enter', () => {
@@ -48,6 +48,14 @@ describe('the line beside Enter', () => {
       off[key] = LIVE[key] as never
     }
     expect(said({ tooLong: true })).toBe('The words are too long: nothing starts.')
+  })
+  it('a shell with no words opens on Enter; with words it takes none of them', () => {
+    const shell = { shell: true, takesWords: false, agent: 'Shell', yolo: 'none' as const }
+    expect(said({ ...shell, words: false })).toBe('Enter opens a shell in shop-web, on main.')
+    expect(said({ ...shell, words: false, phone: true })).toBe('Opens a shell in shop-web, on main.')
+    expect(said({ ...shell, words: false, branch: undefined, args: true })).toBe('Enter opens a shell in shop-web, with your arguments.')
+    expect(said(shell)).toBe('Enter does nothing: a shell takes no first words. Start opens it, and your words stay here.')
+    expect(said({ ...shell, words: false, blocked: true })).toBe('Nothing starts in this folder.')
   })
   it('on a phone names no key and begins with the verb', () => {
     expect(said({ phone: true })).toBe('Starts Claude Code in shop-web, on main. It asks first.')

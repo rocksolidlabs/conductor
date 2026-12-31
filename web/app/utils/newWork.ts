@@ -63,6 +63,8 @@ export interface EnterState {
   argWants: boolean
   words: boolean
   takesWords: boolean
+  /** A shell: with no words Enter opens it. */
+  shell: boolean
   agent: string
   /** The folder the start would use, its path; '' while it is not known. */
   folder: string
@@ -94,9 +96,12 @@ export function enterLine(s: EnterState): LinePart[] {
   if (s.blocked) return say('Nothing starts in this folder.')
   if (s.takesWords && s.tooLong) return say('The words are too long: nothing starts.')
   if (s.argWants) return say('An argument has no value yet: nothing starts.')
-  if (!s.words) return say(s.phone ? 'No words yet: Start opens it and waits.' : 'No words yet: Enter does nothing, Start opens it and waits.')
-  if (!s.takesWords) return say(`${s.phone ? '' : 'Enter does nothing: '}${s.agent} takes no first words. Start opens it, and your words stay here.`)
-  const line: LinePart[] = [{ text: s.phone ? 'Starts ' : 'Enter starts ' }, { text: s.agent, kind: 'strong' }]
+  const opens = s.shell && !s.words
+  if (!s.words && !opens) return say(s.phone ? 'No words yet: Start opens it and waits.' : 'No words yet: Enter does nothing, Start opens it and waits.')
+  if (!s.takesWords && !opens) return say(`${s.phone ? '' : 'Enter does nothing: '}${s.shell ? (s.phone ? 'A shell' : 'a shell') : s.agent} takes no first words. Start opens it, and your words stay here.`)
+  const line: LinePart[] = opens
+    ? [{ text: s.phone ? 'Opens ' : 'Enter opens ' }, { text: 'a shell', kind: 'strong' }]
+    : [{ text: s.phone ? 'Starts ' : 'Enter starts ' }, { text: s.agent, kind: 'strong' }]
   if (s.folder) line.push({ text: ' in ' }, { text: folderName(s.folder), kind: 'folder', title: s.folder })
   if (s.branch) line.push({ text: `, on ${s.branch}` })
   if (s.way) line.push({ text: ', ' }, { text: s.way === 'protocol' ? 'in Chat' : 'in its terminal', kind: 'way' })

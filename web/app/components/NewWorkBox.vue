@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { SessionInfo } from '~/composables/useSessions'
 import type { NewWorkPage } from '~/composables/useNewWork'
+import { SHELL_ID } from '~/utils/agents'
 import { chipStep, launchKey } from '~/utils/launch'
 import { folderChips, readLine, restsPageKeys, type FolderChip } from '~/utils/newWork'
 import type { AllowWay } from '~/utils/folderAllow'
@@ -122,8 +123,8 @@ function holdFocus(): () => void {
 const page: NewWorkPage = { emit, holdFocus, folderReady, focusFolder, folderLine: () => folderLine.value, keepCursorAway: () => (keepCursorAway = true) }
 const start = () => void work.submit(page)
 
-/** Whether Enter starts now: without words, or for an agent that takes none, only the Start button does. */
-const enterStarts = computed(() => launchable.value && hasWords.value)
+/** Whether Enter starts now: with words an agent that takes them, with none a shell; else only the Start button does. */
+const enterStarts = computed(() => launchable.value && (hasWords.value || (state.agentId === SHELL_ID && !message.value.trim())))
 
 // The line beside Enter: drawn with its button (the way), and said once more to a screen reader as its words change.
 const line = computed(() => enterSays(phone.value))

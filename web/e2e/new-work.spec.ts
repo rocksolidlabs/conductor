@@ -475,6 +475,46 @@ test('the line beside Enter names the folder a start would use and its branch, a
   await held[0]!.abort()
 })
 
+test('a branch changed by the press starts nothing: the box stays with its words, the line shows the new one, and the next press starts', async ({ browser }) => {
+  const dir = folder(`moved-${mark()}`, 'main')
+  const page = await dayPage(browser, { server: own.started })
+  const box = await openBox(page)
+  await (await folderField(box)).fill(dir)
+  await wordsIn(box).fill('say hello')
+  await expect(lineOf(box)).toContainText(', on main.')
+  onBranch(dir, 'feat/pay')
+  const seen = starts(page)
+  // Held: the repeats of the press that found it changed start nothing either.
+  await page.keyboard.down('Enter')
+  await expect(lineOf(box)).toContainText(', on feat/pay.')
+  await repeats(page)
+  await page.keyboard.up('Enter')
+  await settled(page)
+  expect(seen.posts).toBe(0)
+  await expect(wordsIn(box)).toHaveValue('say hello')
+  await expect(wordsIn(box)).toBeFocused()
+  await page.keyboard.press('Enter')
+  expect((await started(seen)).cwd).toBe(dir)
+})
+
+test('a shell with no words opens on Enter; with words Enter does nothing', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started })
+  const box = await openBox(page, 'shell')
+  await expect(lineOf(box)).toHaveText(/^Enter opens a shell in /)
+  await expect(box.locator('[data-new-work-enter]')).toBeVisible()
+  const seen = starts(page)
+  await wordsIn(box).fill('say hello')
+  await expect(lineOf(box)).toHaveText(/^Enter does nothing: /)
+  await page.keyboard.press('Enter')
+  await settled(page)
+  expect(seen.posts).toBe(0)
+  await wordsIn(box).fill('')
+  await page.keyboard.press('Enter')
+  const s = await started(seen)
+  expect(seen.bodies[0]).toMatchObject({ agentId: 'shell' })
+  await expect(page).toHaveURL(new RegExp(`/sessions/${s.id}$`))
+})
+
 const folderChip = (box: Locator, path: string) => box.locator(`[data-folder-chip="${path}"]`)
 
 test('Where shows the folders used last by name, the last used lit; another one pressed is where the start goes, and no chip moves', async ({ browser }) => {
@@ -554,6 +594,9 @@ test('the line says what Yolo does, and nothing of asking for a shell; the way i
 
   await chip(box, 'chat-open').click()
   const way = line.locator('[data-line-way]')
+  // It opens on the way the agent was last started.
+  await expect(way).toHaveText(/^in (Chat|its terminal)$/)
+  if ((await way.textContent()) === 'in Chat') await way.click()
   await expect(way).toHaveText('in its terminal')
   await way.click()
   await expect(way).toHaveText('in Chat')

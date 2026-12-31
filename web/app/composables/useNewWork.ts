@@ -2,7 +2,7 @@ import { computed, hasInjectionContext, inject, onScopeDispose, provide, reactiv
 import type { AgentInfo, LaunchFolder, SessionInfo } from '~/composables/useSessions'
 import type { LaunchPrefill } from '~/composables/useLaunchModal'
 import { ApiError } from '~/composables/useApi'
-import { launchListNote, serverAgents } from '~/utils/agents'
+import { launchListNote, serverAgents, SHELL_ID } from '~/utils/agents'
 import { splitArgs } from '~/utils/argv'
 import { cloneArgsShown, cloneCwd, cloneLaunchArgs, cloneLaunchCwd, cloneName, cloneNameError, cloneRefusal, inRunWorktree, missingSourceAgent, yoloStored } from '~/utils/clone'
 import { hostAdapter, hostCommand } from '~/utils/hostCommand'
@@ -15,7 +15,7 @@ import { enterLine, type FolderRead } from '~/utils/newWork'
 import { markInput } from '~/utils/boxLine'
 import { OwnLines } from '~/utils/rowDrafts'
 import { afterLaunch, launchStorage, readLast, recordWays, recordWithin, withRecord, writeLast, type LastLaunch } from '~/utils/lastLaunch'
-import type { AllowWay } from '~/utils/folderAllow'
+import { folderCheckWaitMs, type AllowWay } from '~/utils/folderAllow'
 import type { SessionWay } from '~/utils/protocol'
 
 /** What a press reaches in the page it was made in: handed in at each press and never kept, so that two places that show the launch cannot mix. */
@@ -463,12 +463,14 @@ function makeNewWork() {
   const folderRead = ref<FolderRead | null>(null)
   let folderAsks = 0
   let folderTimer: ReturnType<typeof setTimeout> | undefined
-  async function readFolder() {
+  async function readFolder(): Promise<FolderRead> {
     clearTimeout(folderTimer)
     const n = ++folderAsks
     const asked = folderUsed.value
-    const r = admin.hasToken.value ? await api.checkRoot(asked).catch(() => null) : null
-    if (n === folderAsks) folderRead.value = { asked, path: r?.path ?? asked, real: r?.real, state: r?.state ?? '', branch: r?.branch, git: r?.git }
+    const r = admin.hasToken.value ? await api.checkRoot(asked, AbortSignal.timeout(folderCheckWaitMs())).catch(() => null) : null
+    const read = { asked, path: r?.path ?? asked, real: r?.real, state: r?.state ?? '', branch: r?.branch, git: r?.git }
+    if (n === folderAsks) folderRead.value = read
+    return read
   }
   watch([() => launchModal.box.value, folderUsed, () => state.agentId], ([shown, now], [was, before]) => {
     clearTimeout(folderTimer)
@@ -538,6 +540,7 @@ function makeNewWork() {
       argWants: argsShown.value && !!argsProblem.value,
       words: !!message.value.trim(),
       takesWords: takesMessage.value,
+      shell: state.agentId === SHELL_ID,
       agent: selected.value?.name ?? '',
       folder: folderNow.value?.path || folderUsed.value || defaultFolder.value,
       branch: folderNow.value?.branch,
@@ -614,7 +617,9 @@ function makeNewWork() {
     if (onServer) {
       // The folder checked first (R30): one agents cannot use is not sent. Held as sending meanwhile, so a second press waits.
       submitting.value = true
-      const ready = await folderReady()
+      // The box named a branch, or none: another one by now starts nothing, and is shown (decided 2026-12-30).
+      const told = launchModal.box.value && folderNow.value?.state === 'allowed' ? folderNow.value : null
+      const [ready, now] = await Promise.all([folderReady(), told && readFolder()])
       if (!current()) return
       if (firstLines.era !== era) {
         submitting.value = false
@@ -623,6 +628,7 @@ function makeNewWork() {
       // The fields take input again before the cursor goes to one (focusFolder waits for them to be drawn so).
       submitting.value = false
       if (!ready) return focusFolder()
+      if (told && now?.state === 'allowed' && now.branch !== told.branch) return back()
     }
     if (source && cloneBody) return submitClone(source, cloneBody, sentFrom, back, emit)
     if (!body.agentId || !onServer) return
