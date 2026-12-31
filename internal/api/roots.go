@@ -520,13 +520,16 @@ type rootCheckReply struct {
 	Wide    string `json:"wide,omitempty"`
 	// Branch is the branch checked out where an allowed folder leads.
 	Branch string `json:"branch,omitempty"`
+	// Git says that an allowed folder leads into a repository, with a
+	// branch checked out or none.
+	Git bool `json:"git,omitempty"`
 }
 
 // handleCheckRoot answers GET /api/roots/check?path=<p> (the server's
 // default folder for an empty one). Where the folder leads (real, and
 // whether a link was followed) is said for an allowed folder, and for any
 // other only when the server lists every folder (paths.browse any). The
-// branch checked out there is said for an allowed folder alone.
+// repository there and its branch are said for an allowed folder alone.
 func (s *Server) handleCheckRoot(w http.ResponseWriter, r *http.Request) {
 	q, ok := queryValues(w, r)
 	if !ok {
@@ -542,7 +545,7 @@ func (s *Server) handleCheckRoot(w http.ResponseWriter, r *http.Request) {
 		reply.Real, reply.Link = v.real, v.real != v.path
 	}
 	if v.state == folderAllowed {
-		reply.Branch = session.GitBranch(v.real)
+		reply.Branch, reply.Git = session.GitBranch(v.real), session.InRepository(v.real)
 	}
 	writeJSON(w, http.StatusOK, reply)
 }

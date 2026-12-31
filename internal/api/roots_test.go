@@ -165,16 +165,22 @@ func TestRootCheckNamesTheBranch(t *testing.T) {
 		repo := headAt(t, filepath.Join(e.root, "shop"), "ref: refs/heads/feat/pay")
 		detached := headAt(t, filepath.Join(e.root, "detached"), strings.Repeat("a", 40))
 		outside := headAt(t, realRoot(t, t.TempDir()), "ref: refs/heads/secret")
-		for _, tc := range []struct{ name, path, branch string }{
-			{"a repository", repo, "feat/pay"},
-			{"a folder deep in it", mkdir(t, filepath.Join(repo, "a", "b")), "feat/pay"},
-			{"no branch checked out", detached, ""},
-			{"no repository", mkdir(t, filepath.Join(e.root, "plain")), ""},
-			{"outside the folders agents may use", outside, ""},
+		for _, tc := range []struct {
+			name, path, branch string
+			git                bool
+		}{
+			{"a repository", repo, "feat/pay", true},
+			{"a folder deep in it", mkdir(t, filepath.Join(repo, "a", "b")), "feat/pay", true},
+			{"no branch checked out", detached, "", true},
+			{"no repository", mkdir(t, filepath.Join(e.root, "plain")), "", false},
+			{"outside the folders agents may use", outside, "", false},
 		} {
 			out := e.checkRoot(tc.path)
 			if got, there := out["branch"]; str(got) != tc.branch || there != (tc.branch != "") {
 				t.Errorf("%s, %s: branch %v, want %q", browse, tc.name, got, tc.branch)
+			}
+			if got, there := out["git"]; (got == true) != tc.git || there != tc.git {
+				t.Errorf("%s, %s: git %v, want %v", browse, tc.name, got, tc.git)
 			}
 		}
 		// Changed on disk, the next check says so.
@@ -188,7 +194,7 @@ func TestRootCheckNamesTheBranch(t *testing.T) {
 // A reply with each of its texts at its bound, every byte escaped.
 func TestRootCheckReplyIsBounded(t *testing.T) {
 	long := strings.Repeat("\x01", maxPathQuery)
-	b, err := json.Marshal(rootCheckReply{Path: long, Real: long, State: "not_directory", Link: true, Refused: "conductor_data", Wide: "holds_data", Branch: strings.Repeat("\x01", session.MaxBranchLen)})
+	b, err := json.Marshal(rootCheckReply{Path: long, Real: long, State: "not_directory", Link: true, Refused: "conductor_data", Wide: "holds_data", Branch: strings.Repeat("\x01", session.MaxBranchLen), Git: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,9 +237,11 @@ func TestRootCheckIsTheAdmins(t *testing.T) {
 		"no token": "", "a wrong token": "nope", "a share link's": share, "a run link's": run,
 		"a host's": "test-host-token", "an agent's own": e.agentToken(id),
 	} {
-		resp, out := e.do("GET", "/api/roots/check?path="+url.QueryEscape(e.root), tok, nil)
-		if resp.StatusCode != http.StatusUnauthorized {
-			t.Errorf("%s: %d %v", name, resp.StatusCode, out)
+		for _, path := range []string{"/api/roots/check?path=" + url.QueryEscape(e.root), "/api/launch/folders"} {
+			resp, out := e.do("GET", path, tok, nil)
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Errorf("%s, %.20s: %d %v", name, path, resp.StatusCode, out)
+			}
 		}
 	}
 }
