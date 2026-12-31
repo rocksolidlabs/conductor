@@ -18,6 +18,7 @@ web/dist
 desktop/node_modules/
 desktop/dist/
 desktop/release/
+desktop/test-results/
 
 # phone shell: the synced bundle
 mobile/www/
