@@ -39,12 +39,13 @@
 //                 <thread>.allowed holds the request's id and "accept"; refused, the call is skipped and <thread>.denied
 //                 holds its id, its action and the reason its _meta gives ("-" for none). "ask server wide" is the same with a
 //                 tool whose printable name is 101 bytes long.
-//   "question one|two|five|path"  a question asked without the turn waiting for its answer (the shape recorded of Codex 0.179.0:
-//                 an agentMessage that carries `questions`): one of three choices, two at once, one of five choices, one whose words
+//   "question one|two|four|long|five|path"  a question asked without the turn waiting for its answer (the shape recorded of Codex 0.179.0:
+//                 an agentMessage that carries `questions`): one of three choices, two at once, one of four choices, one of many lines, one of five choices, one whose words
 //                 and first choice hold a long file path. The turn then goes on: each message steered into it is answered "stub
 //                 heard: <it>" (an answer frame's as its answers, "picked <answer>"), until a frame came, a message that says
 //                 "finish", <thread>.go or an interrupt, and meanwhile it says as many lines of its own, "stub line <n>", as
-//                 <thread>.lines counts. "question late" asks the one and ends its turn at once.
+//                 <thread>.lines counts. "question late" asks the one and ends its turn at once. With "talk on" an answer frame does not end
+//                 this: the turn goes on until "finish", <thread>.go or an interrupt, and it is asked once more when <thread>.again exists.
 // turn/steer is taken by the turn under way when it names it, and refused in Codex's words when none runs.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -197,6 +198,8 @@ const QUESTIONS = {
   one: [ONE],
   late: [ONE],
   two: [ONE, { title: 'Which size do you want?', options: ['Small', 'Large'] }],
+  four: [{ title: 'Which season suits you?', options: ['Spring', 'Summer', 'Autumn', 'Winter'] }],
+  long: [{ title: 'Which season suits you, and why does it? '.repeat(60).trim(), options: ['Spring', 'Summer'] }],
   five: [{ title: 'Which day suits you?', options: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'] }],
   path: [{ title: `Which file should change, ${LONG_PATH} or another?`, options: [LONG_PATH, 'Another'] }],
 }
@@ -208,15 +211,23 @@ function heard(text) {
 }
 
 /** A question asked, and what is steered in meanwhile answered. */
-async function question(kind) {
+async function question(kind, on) {
   const questions = QUESTIONS[kind]
   const text = questions.map((q) => [q.title, ...q.options.map((o) => `- ${o}`)].join('\n')).join('\n\n')
-  const item = { type: 'agentMessage', id: next('call'), text, phase: 'final_answer', delivery: 'async', questions }
-  started(item)
-  completed(item)
+  const put = () => {
+    const item = { type: 'agentMessage', id: next('call'), text, phase: 'final_answer', delivery: 'async', questions }
+    started(item)
+    completed(item)
+  }
+  put()
   if (kind === 'late') return
   let told = 0
+  let again = false
   for (let over = false; !over && !interrupted && !existsSync(keptFile('go')); ) {
+    if (on && !again && existsSync(keptFile('again'))) {
+      again = true
+      put()
+    }
     const line = steered.shift()
     if (line === undefined) {
       if (told < Number(existsSync(keptFile('lines')) && readFileSync(keptFile('lines'), 'utf8'))) completed({ type: 'agentMessage', id: next('msg'), text: `stub line ${++told}`, phase: 'commentary', delivery: null, questions: null })
@@ -225,7 +236,7 @@ async function question(kind) {
     }
     started({ type: 'userMessage', id: next('user'), content: [{ type: 'text', text: line, text_elements: [] }] })
     completed({ type: 'agentMessage', id: next('msg'), text: `stub heard: ${heard(line)}`, phase: 'commentary', delivery: null, questions: null })
-    over = heard(line) !== line || /\bfinish\b/.test(line)
+    over = (!on && heard(line) !== line) || /\bfinish\b/.test(line)
   }
 }
 
@@ -251,8 +262,8 @@ async function run(text) {
   }
   const m = /\bask (command|edit|withdraw|server wide|server)\b/.exec(text)
   if (m) await ask(m[1])
-  const q = /\bquestion (one|two|five|path|late)\b/.exec(text)
-  if (q) await question(q[1])
+  const q = /\bquestion (one|two|four|long|five|path|late)\b/.exec(text)
+  if (q) await question(q[1], /\btalk on\b/.test(text))
   if (/\bhold\b/.test(text) && existsSync(kept)) {
     keep('held', 'held\n')
     while (!existsSync(keptFile('go')) && !interrupted) await sleep(20)

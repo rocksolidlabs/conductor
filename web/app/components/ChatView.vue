@@ -232,7 +232,8 @@ async function boxAnswer(text: string, question: string | undefined, told: Reply
   const taken: ReplyTaken = (outcome) => {
     told(outcome)
     // Taken, it is a message sent: the conversation's end, under the words it is drawn with.
-    if (outcome === 'sent') void nextTick(toEnd)
+    // A plan's card says itself when it is over (goOn).
+    if (outcome === 'sent' && !plan) void nextTick(toEnd)
   }
   const plan = question ? entries.value.find((e) => e.kind === 'permission' && e.question === question && asksPlan(e)) : undefined
   if (!plan) return emit('reply', text, question, taken)
@@ -300,7 +301,9 @@ const scroller = ref<HTMLElement | null>(null)
 /** The conversation's end: a message sent from here goes to it, wherever its writer stood. */
 function toEnd() {
   const el = scroller.value
-  if (el) el.scrollTop = el.scrollHeight
+  if (!el) return
+  el.scrollTop = el.scrollHeight
+  stood = atChatEnd(el)
 }
 /**
  * Whether the person stood at the end at the last look, and the pane's size then. The page looks at every scroll and as the pane or the
@@ -322,57 +325,52 @@ function look() {
   pane = paneSize(el)
   stood = atChatEnd(el)
 }
-watch(
-  () => conn.transcriptVersion.value,
-  () => {
+const cards = () => Array.from(scroller.value?.querySelectorAll<HTMLElement>('[data-permission-question]') ?? [])
+/** Goes to the end, or to the first line of the first of `from` that is open and taller than the pane. */
+function show(from: HTMLElement[]) {
+  const el = scroller.value
+  if (!el?.offsetHeight) return
+  toEnd()
+  const card = !props.tile && from.find(isTall)
+  if (card) el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
+  stood = atChatEnd(el)
+}
+/** The pane has drawn its talk whole, once for all its connections: until then each draw is its first again, as older entries come above what it drew. */
+const isReadIn = () => !!conn.welcome.value && !conn.transcript.due
+let readIn = isReadIn()
+/**
+ * The draw under way: whether the person stood at the end before it (while the observer has not yet seen a pane of another size, as the
+ * last look found), the cards that stood drawn, and those that grow in it with no entry coming (their `drawing`). One step after it
+ * places its cards together. One who reads further up stays.
+ */
+let draw: { first: boolean; stood: boolean; had: HTMLElement[]; grown: (string | undefined)[] } | undefined
+function drawing(question?: string) {
+  if (!draw) {
     const el = scroller.value
-    // A tile has no scroll of its own to leave the end by: it always shows the end.
-    if (el && !props.tile && !atChatEnd(el)) return
+    draw = { first: !readIn, stood: !readIn || !el || props.tile || (paneSize(el) === pane ? atChatEnd(el) : stood), had: cards(), grown: [] }
+    readIn ||= isReadIn()
     void nextTick(() => {
-      const box = scroller.value
-      if (box) box.scrollTop = box.scrollHeight
+      const d = draw!
+      draw = undefined
+      if (d.stood) show(cards().filter((c) => d.first || !d.had.includes(c) || d.grown.includes(c.dataset.question)))
     })
-  },
-  { flush: 'pre' },
-)
-
-/**
- * A plan's text about to be drawn (AgentPlan's `drawing`), which makes its card as long as the plan: a person at the chat's end is
- * then shown the card from its first line, not its end. One reading elsewhere stays where they are.
- */
-function placePlan(question: string | undefined) {
-  const el = scroller.value
-  if (!el?.offsetHeight || props.tile || !atChatEnd(el)) return
+  }
+  if (question) draw.grown.push(question)
+}
+watch([() => conn.transcriptVersion.value, () => props.starting], () => drawing(), { flush: 'pre' })
+/** An answer given here is done: on to the next tall card under its own, or else to the end, wherever the person had scrolled. */
+function goOn({ question }: TranscriptEntry) {
   void nextTick(() => {
-    const card = Array.from(el.querySelectorAll<HTMLElement>('[data-agent-plan]')).find((c) => c.dataset.question === question)
-    if (card) el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
-    stood = atChatEnd(el)
+    const all = cards()
+    show(all.slice(all.findIndex((c) => c.dataset.question === question) + 1))
   })
 }
-
-/**
- * Any other card about to grow with no entry coming (its `drawing`): a person at the chat's end stays there, and an open card longer
- * than the pane is read from its first line.
- */
-function keepCard({ question, state }: TranscriptEntry) {
-  const el = scroller.value
-  if (!el?.offsetHeight || (!props.tile && !atChatEnd(el))) return
-  void nextTick(() => {
-    toEnd()
-    const card = !props.tile && state === 'open' && Array.from(el.querySelectorAll<HTMLElement>('[data-permission-question]')).find((c) => c.dataset.question === question)
-    if (!card) return
-    const c = card.getBoundingClientRect()
-    const top = el.getBoundingClientRect().top
-    if (c.top < top && c.bottom > top) el.scrollTop += c.top - top - 12
-    stood = atChatEnd(el)
-  })
-}
-const cardDraws = (e: TranscriptEntry) => (asksPlan(e) && e.state === 'open' ? placePlan(e.question) : keepCard(e))
 
 /** The oldest open permission question, brought into view (the reply bar's "Answer it in the chat."): a plan from its first line. */
 function showQuestion() {
   const q = scroller.value?.querySelector<HTMLElement>('[data-permission-question][data-permission-state="open"]')
-  q?.scrollIntoView({ block: q.hasAttribute('data-agent-plan') ? 'start' : 'center', behavior: 'smooth' })
+  if (q && isTall(q)) show([q])
+  else q?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   q?.querySelector<HTMLElement>('button:not([disabled])')?.focus({ preventScroll: true })
 }
 /** A code block of the agent's words brought into view, by the id it is drawn under (the Session panel's row). */
@@ -452,7 +450,7 @@ function takeCursor() {
 }
 onMounted(() =>
   void nextTick(() => {
-    toEnd()
+    show(cards())
     takeCursor()
     launchedCursor()
   }),
@@ -521,9 +519,9 @@ watch(openPlan, (now, was) => {
             <template v-for="it in b.items" :key="it.kind === 'text' ? `t${it.seq}` : `e${it.entry.seq}`">
               <ChatWords v-if="it.kind === 'text'" :text="it.text" />
               <InlineDiff v-else-if="it.kind === 'file'" :entry="it.entry" :read="read" :can-open="false" />
-              <AgentPlan v-else-if="asksPlan(it.entry)" :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :tile="tile" :agent-name="agentName" :read="read" :answer="answer" :epoch="epoch" @drawing="cardDraws(it.entry)" />
-              <AgentQuestion v-else-if="asksQuestion(it.entry)" :entry="it.entry" :can-answer="canReply" :answers-elsewhere="answersElsewhere" :answer="answer" @drawing="cardDraws(it.entry)" />
-              <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" @drawing="cardDraws(it.entry)" />
+              <AgentPlan v-else-if="asksPlan(it.entry)" :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :tile="tile" :agent-name="agentName" :read="read" :answer="answer" :epoch="epoch" @drawing="drawing(it.entry.question)" />
+              <AgentQuestion v-else-if="asksQuestion(it.entry)" :entry="it.entry" :can-answer="canReply" :answers-elsewhere="answersElsewhere" :answer="answer" @drawing="drawing(it.entry.question)" />
+              <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" @drawing="drawing(it.entry.question)" />
             </template>
             <p v-if="b.outcome === 'interrupted'" class="text-xs text-muted" data-chat-turn-stopped>The turn was stopped.</p>
           </section>
@@ -581,9 +579,9 @@ watch(openPlan, (now, was) => {
                   <!-- The agent's words, each block rendered by its own component, again only when its text changed. -->
                   <ChatWords v-if="it.kind === 'text'" :text="it.text" framed :seq="it.seq" />
                   <InlineDiff v-else-if="it.kind === 'file'" class="-ml-2" :entry="it.entry" :read="read" :can-open="!readOnly && opensChanges" @open-diff="emit('openDiff', $event)" />
-                  <AgentPlan v-else-if="asksPlan(it.entry)" :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :tile="tile" :agent-name="agentName" :read="read" :answer="answer" :epoch="epoch" @drawing="cardDraws(it.entry)" />
-                  <AgentQuestion v-else-if="asksQuestion(it.entry)" :entry="it.entry" :can-answer="canReply" :answers-elsewhere="answersElsewhere" :answer="answer" @drawing="cardDraws(it.entry)" />
-                  <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" @drawing="cardDraws(it.entry)" />
+                  <AgentPlan v-else-if="asksPlan(it.entry)" :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :tile="tile" :agent-name="agentName" :read="read" :answer="answer" :epoch="epoch" @drawing="drawing(it.entry.question)" @answered="goOn(it.entry)" />
+                  <AgentQuestion v-else-if="asksQuestion(it.entry)" :entry="it.entry" :can-answer="canReply" :answers-elsewhere="answersElsewhere" :answer="answer" @drawing="drawing(it.entry.question)" @answered="goOn(it.entry)" />
+                  <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" @drawing="drawing(it.entry.question)" @answered="goOn(it.entry)" />
                 </template>
                 <p v-if="b.outcome === 'interrupted'" class="text-xs text-muted" data-chat-turn-stopped>The turn was stopped.</p>
                 <div v-if="actionTurn?.key === b.key && (replyText(b) || (controls && askAgainText(b)))" class="-ml-2 flex gap-1" data-chat-reply-actions>

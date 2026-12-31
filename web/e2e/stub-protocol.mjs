@@ -40,6 +40,7 @@
 //
 // The chat's screens' specs (row 7) script a turn by words in its message, each where it says:
 //   "steps"      two Bash steps (`ls`, `cat notes.txt`) with their outputs, before the words
+//   "many"       150 pieces of words of about 1.5 KiB each, before the turn's words
 //   "edit"       an Edit step that really writes notes.txt in the folder (a line added), its patch the file change's diff
 //   "hold"       the turn's words wait at a gate of its own: <conversation>.held is written as it waits, and it goes on once
 //                <conversation>.go exists in $HOME/.stub-sessions (or the turn is interrupted)
@@ -58,14 +59,16 @@
 //                twenty lines long), skill (a call of the Skill tool for the folder's command hello, as the model makes one),
 //                colour (a question through Claude Code's own question tool, "Which colour?" with two choices, each described: the
 //                answer goes to <conversation>.allowed and the turn's words are "stub was told: <answer>"), two (a call of that tool
-//                with two questions) or several (one question that takes several choices),
+//                with two questions) or several (one question that takes several choices), both or three (colour so often,
+//                each its own call, the later ones after a line of words, as many as <conversation>.again counts: questions open together),
 //                json <name> (a Bash call whose whole input is one of the card's structural fixtures, STRUCTURE_INPUTS) or
 //                withdraw (short, its request given up once <conversation>.withdraw exists, as a cancelled call ends its POST; the
 //                step's result then waits until <conversation>.result exists, so that the server reads the POST's end before the
 //                stream shows the result, which it reads as the agent's own rules answering). Allowed, the step runs (its output "ran: <command's first line>") and <conversation>.allowed
 //                is written; denied, the step fails and the answer's message is written to <conversation>.denied. Stopped while it
 //                waits, the step's result is shown as refused and the request then given up (its POST ended), as Claude Code does.
-//   "ask plan <kind>" a call of ExitPlanMode, put to the same route: small (a heading, a list, a link), long (80 more list items), wild
+//   "ask plan <kind>" a call of ExitPlanMode, put to the same route: small (a heading, a list, a link), long (80 more list items), single
+//                or alone (small or long, never asked again; "and colour" asks the colour under it once <conversation>.again counts one), wild
 //                (raw HTML, a link to http, an image), names (names longer than a phone's row, a wide table), large (past the bound a plan is drawn within) or changed (its first ask
 //                carries another plan than the call announced, as when the agent changes the plan's file and asks in one step).
 //                Allowed, the turn's words are "stub builds the plan"; denied, the message goes to <conversation>.denied and it asks
@@ -287,7 +290,7 @@ async function ask(kind) {
 
 /** A plan of the kind asked for, the round-th ask, and what the last was sent back with. */
 function planText(kind, round, words) {
-  const long = kind === 'long' ? Array.from({ length: 80 }, (_, i) => `- Step ${i + 2}`) : []
+  const long = kind === 'long' || kind === 'alone' ? Array.from({ length: 80 }, (_, i) => `- Step ${i + 2}`) : []
   const wild = kind === 'wild' ? ['', '<img src=x onerror="document.title=1"> <b>raw</b>', '', '![a picture](https://example.invalid/a.png)', '', '[plain](http://example.invalid/)'] : []
   const file = '`web/app/composables/useSessionConnection.test.ts`', name = 'long'.repeat(20)
   const names = kind === 'names'
@@ -301,7 +304,7 @@ function planText(kind, round, words) {
 async function askPlan(kind) {
   const url = (process.env.CONDUCTOR_NOTIFY_URL || '').replace(/\/attention$/, '/permission')
   let words = ''
-  for (let round = 1; round <= (kind === 'large' ? 1 : 5) && !interrupted; round++) {
+  for (let round = 1; round <= (['large', 'alone', 'single'].includes(kind) ? 1 : 5) && !interrupted; round++) {
     const input = { plan: planText(kind, round, words), planFilePath: join(process.env.HOME || '/', '.claude', 'plans', 'stub.md') }
     const call = toolUse('ExitPlanMode', kind === 'changed' && round === 1 ? { ...input, plan: '# An older plan' } : input)
     let answer = { behavior: 'deny', message: 'Conductor lost this request.' }
@@ -352,6 +355,10 @@ async function steps(text) {
     const b = toolUse('Bash', { command: 'cat notes.txt', description: 'Read the notes' })
     toolResult(b, 'alpha\nbeta', false, { stdout: 'alpha\nbeta', stderr: '', interrupted: false, isImage: false })
   }
+  // Written at once, about 1.5 KiB each: the session's replay of them takes more than one page.
+  for (let i = 0; /\bmany\b/.test(text) && i < 150; i++)
+    send({ type: 'assistant', message: { model: 'stub', id: id('msg'), type: 'message', role: 'assistant', content: [{ type: 'text', text: `piece ${i + 1} ${'word '.repeat(298)}` }],
+      stop_reason: null, usage: { input_tokens: 2, output_tokens: 3 } }, parent_tool_use_id: null, session_id: session, uuid: uuid() })
   if (/\bedit\b/.test(text)) {
     const path = join(process.cwd(), 'notes.txt')
     const before = existsSync(path) ? readFileSync(path, 'utf8') : ''
@@ -363,8 +370,17 @@ async function steps(text) {
   }
   const m = /\bask (short|long|hidden|withdraw|padded|nbsp|described|reason|seven|edit|bigedit|skill|marks|astral|colour|two|several|largest|marked|json (?:nest|beside|deep|wide|names|list|word|mixed))\b/.exec(text)
   if (m) await ask(m[1])
-  const p = /\bask plan (small|long|wild|names|large|changed)\b/.exec(text)
-  if (p) await askPlan(p[1])
+  const later = async (nth) => {
+    while (!(existsSync(keptFile('again')) && Number(readFileSync(keptFile('again'), 'utf8')) >= nth) && !interrupted) await sleep(20)
+    if (interrupted) return
+    send({ type: 'assistant', message: { model: 'stub', id: id('msg'), type: 'message', role: 'assistant', content: [{ type: 'text', text: 'stub asks again' }],
+      stop_reason: null, usage: { input_tokens: 2, output_tokens: 3 } }, parent_tool_use_id: null, session_id: session, uuid: uuid() })
+    await ask('colour')
+  }
+  const more = /\bask (both|three)\b/.exec(text)
+  if (more) await Promise.all([ask('colour'), later(1), ...(more[1] === 'three' ? [later(2)] : [])])
+  const p = /\bask plan (small|long|wild|names|large|changed|alone|single)\b/.exec(text)
+  if (p) await Promise.all([askPlan(p[1]), ...(/\band colour\b/.test(text) ? [later(1)] : [])])
   if (/\bhold\b/.test(text) && existsSync(kept)) {
     writeFileSync(keptFile('held'), 'held\n')
     while (!existsSync(keptFile('go')) && !interrupted) await sleep(20)

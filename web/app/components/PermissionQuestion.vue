@@ -42,8 +42,10 @@ const props = withDefaults(
   }>(),
   { epoch: 0, answersElsewhere: false },
 )
-/** The card grows with no entry coming: its input was read, or its reason came, and is drawn next (ChatView's keepCard). */
-const emit = defineEmits<{ drawing: [] }>()
+/** The card grows with no entry coming: its input was read, or its reason came, and is drawn next (ChatView's drawing). */
+const emit = defineEmits<{ drawing: []; answered: [] }>()
+/** An answer given here, once it is over (ChatView's goOn). */
+const mine = useOwnAnswer(() => props.entry, () => emit('answered'))
 
 const open = computed(() => props.entry.state === 'open')
 /** A request a tool server passed on: no call, the server's claims. */
@@ -246,6 +248,7 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
   sending.value = true
   said.value = ''
   const words = asksMessage.value ? message.value.trim() : ''
+  mine.given()
   try {
     await props.answer({
       question: props.entry.question ?? '',
@@ -262,6 +265,7 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
       // Its card drawn closed already: it grows by the reason. Otherwise the reason is drawn with the entry's end.
       if (!open.value) emit('drawing')
     }
+    mine.took()
   } catch (e) {
     said.value = (e instanceof ReplyError && PERMISSION_FAILED[e.code]) || 'The answer was not sent.'
   } finally {
@@ -272,6 +276,7 @@ async function send(choice: 'allow_once' | 'allow_session' | 'deny') {
 
 <template>
   <section
+    ref="root"
     class="flex flex-col gap-2.5 rounded-lg border px-3.5 py-3"
     :class="open ? 'border-warning bg-warning/10' : 'border-default bg-elevated/40'"
     data-permission-question

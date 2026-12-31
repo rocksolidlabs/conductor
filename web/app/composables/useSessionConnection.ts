@@ -229,6 +229,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       .catch(() => undefined)
       .finally(() => {
         if (!beside && reading === t) reading = undefined
+        if (!beside && transport.value === t) transcript.readIn()
         transcriptVersion.value = transcript.version
       })
   }
@@ -261,7 +262,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
         transcriptVersion.value = transcript.version
         // A replay that left changes out is read back before its mark is held (see Chat sessions: `more`).
         if (msg.t === 'page' && msg.more && transcript.gap !== null) readBack()
-      }
+      } else transcriptVersion.value = transcript.version
       // The agent's commands: the whole list each time, a higher rev replacing the one held.
       if (msg.t === 'commands' && (!commands.value || msg.rev > commands.value.rev)) commands.value = { rev: msg.rev, list: msg.commands, more: !!msg.more }
       for (const cb of transcripts) cb(msg)
