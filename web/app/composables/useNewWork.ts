@@ -276,7 +276,7 @@ function makeNewWork() {
       if (opening !== openings) return
       memory = withRecord(memory, recorded)
       // Kept here as well: the next opening reads this page's own memory alone.
-      if (recorded) writeLast(launchStorage(), memory)
+      if (recorded && left === undefined) writeLast(launchStorage(), memory)
       if (!placed) place.value = recorded?.place === 'keep' ? 'keep' : 'start'
       for (const [id, w] of recordWays(recorded)) keptWays.set(id, w)
       // Run as as the record says, unless a side was pressed meanwhile.

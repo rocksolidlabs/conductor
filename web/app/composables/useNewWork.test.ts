@@ -711,6 +711,19 @@ it("what the server's record says of the last launch stands at the second openin
   expect([work.model.value, work.effort.value]).toEqual(['opus', 'high'])
 })
 
+it("the server's record come after its frame is gone writes over nothing kept since", async () => {
+  const late = held<unknown>()
+  vi.stubGlobal('useSessions', () => ({ ...sessionsStub(), lastLaunch: late.ask }))
+  const old = frame()
+  useLaunchModal().show()
+  await settle()
+  old.gone()
+  const written = vi.spyOn(localStorage, 'setItem')
+  late.calls[0]!.answer({ v: 1, agent: 'claude', models: { claude: { model: 'opus', effort: 'high' } } })
+  await settle()
+  expect(written).not.toHaveBeenCalled()
+})
+
 describe('the effort goes as the model does', () => {
   const list = () => {
     const c = catalogOf('claude', 'codex', 'plain')
