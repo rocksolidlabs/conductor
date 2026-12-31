@@ -566,14 +566,15 @@ function makeNewWork() {
   const keeping = ref(false)
   let keepAsks = 0
   let offeredFor = ''
-  /** The folder the letters and the project now in the fields were chosen for. */
+  /** The folder with no project whose offer the letters and the project now in the fields stand for; '' for none. */
   let chosenIn = ''
   function offerKeep(r: KeepAt) {
     keepAt.value = r
+    if (!r.free?.some((p) => p.key === keepFree.value)) keepFree.value = ''
     const offer = `${r.letters ?? ''} ${r.folder}`
     if (offer === offeredFor) return
     offeredFor = offer
-    chosenIn = r.folder
+    chosenIn = r.project ? '' : r.folder
     keepLetters.value = r.letters ?? ''
     keepFree.value = ''
   }
@@ -603,13 +604,14 @@ function makeNewWork() {
     const said = useLine()
     const words = message.value
     const folder = folderUsed.value
-    /** The folder whose letters stood in the box at the press. */
-    const shownIn = chosenIn
+    /** The folder whose letters or project stood in the box at the press, sound. */
+    const shownIn = keepFree.value || !lettersProblem(keepLetters.value) ? chosenIn : ''
     const chosen = keepFree.value ? { project: keepFree.value } : { letters: keepLetters.value }
     const back = page.holdFocus()
     submitting.value = true
     keeping.value = true
     let sent = false
+    let posted = false
     try {
       const ready = await page.folderReady()
       if (!current() || firstLines.era !== era) return
@@ -620,17 +622,18 @@ function makeNewWork() {
       starting.value = sent = true
       error.value = ''
       errorCode.value = ''
-      if (unanswered?.words !== words || unanswered.folder !== folder) unanswered = { opId: mintCommandId(), words, folder }
       // Where it goes is read at the press: what was chosen for this folder goes with it, however far the box's own read has come.
       const at = await dispatch.keepAt(folder)
       if (firstLines.era !== era) return
       if (!at.project && at.folder !== shownIn) {
-        // Letters not shown yet are shown first; the next press keeps.
+        // Letters not shown yet, or wrong ones, are shown first; the next press keeps.
         if (!current()) return
         offerKeep(at)
         submitting.value = false
         return back()
       }
+      if (unanswered?.words !== words || unanswered.folder !== folder) unanswered = { opId: mintCommandId(), words, folder }
+      posted = true
       const { ticket } = await dispatch.keep({ opId: unanswered.opId, folder, words, ...(at.project ? {} : chosen) })
       unanswered = null
       said.add({ title: `Kept as ${ticket.key}`, icon: 'i-lucide-ticket', color: 'neutral', actions: [{ label: 'Open', to: ticketPath(ticket.key) }] })
@@ -643,7 +646,7 @@ function makeNewWork() {
       state.name = ''
     } catch (e) {
       const status = e instanceof ApiError ? e.status : 0
-      if (status >= 400 && status < 500) unanswered = null
+      if (posted && status >= 400 && status < 500) unanswered = null
       if (!current()) return
       submitting.value = false
       error.value = (e as Error).message

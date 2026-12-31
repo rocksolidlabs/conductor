@@ -652,6 +652,46 @@ describe('Keep in Dispatch', () => {
     await settle()
     expect(sent(0)).toMatchObject({ letters: 'SHO' })
   })
+  it('a folder whose project went away has its letters shown first; letters since emptied are never sent', async () => {
+    const { work, page } = await box()
+    keepsAt = { folder: '/home/me', letters: 'ME' }
+    await work.keep(page)
+    expect([keeps.calls.length, work.keepLetters.value]).toEqual([0, 'ME'])
+    // Emptied, and the place read again while the press is made: the field's own refusal comes back in its place.
+    work.keepLetters.value = ''
+    work.moveTo('start')
+    await nextTick()
+    work.moveTo('keep')
+    await work.keep(page)
+    expect([keeps.calls.length, !!work.lettersWrong.value]).toEqual([0, true])
+  })
+  it('a picked project that is no longer free is let go, and the letters stand in its place', async () => {
+    keepsAt = { folder: '/home/me/shop', letters: 'SHO', free: [{ key: 'FREE', name: 'Ideas' }] }
+    const { work, page } = await box()
+    work.keepFree.value = 'FREE'
+    keepsAt = { folder: '/home/me/shop', letters: 'SHO' }
+    void work.keep(page)
+    await settle()
+    keeps.calls[0]!.fail(new ApiError(409, 'invalid', 'FREE has a folder of its own already'))
+    await settle()
+    expect([work.keepFree.value, work.keepLetters.value]).toEqual(['', 'SHO'])
+  })
+  it('a read refused between two sends of the same words leaves their id as it was', async () => {
+    let gone = false
+    vi.stubGlobal('useDispatchApi', () => ({ keepAt: async () => (gone ? Promise.reject(new ApiError(400, 'invalid_cwd', 'gone')) : { ...keepsAt }), keep: keeps.ask }))
+    const { work, page } = await box()
+    const send = async () => (void work.keep(page), await settle())
+    await send()
+    keeps.calls[0]!.fail(new ApiError(0, 'network', 'lost'))
+    await settle()
+    gone = true
+    await send()
+    expect(work.error.value).toBe('gone')
+    gone = false
+    await send()
+    expect(keeps.calls).toHaveLength(2)
+    expect(sent(1).opId).toBe(sent(0).opId)
+  })
   it('without words nothing is kept', async () => {
     const { work, page } = await box(' ')
     void work.keep(page)
