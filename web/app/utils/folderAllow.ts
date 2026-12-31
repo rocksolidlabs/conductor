@@ -16,6 +16,8 @@ export interface RootCheck {
   link?: boolean
   refused?: string
   wide?: string
+  /** The branch checked out where an allowed folder leads. */
+  branch?: string
 }
 
 /** The press's answer, as the desktop app's bridge gives it (desktop/src/allow.ts AllowAnswer). */

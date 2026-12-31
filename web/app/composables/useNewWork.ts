@@ -7,10 +7,11 @@ import { splitArgs } from '~/utils/argv'
 import { cloneArgsShown, cloneCwd, cloneLaunchArgs, cloneLaunchCwd, cloneName, cloneNameError, cloneRefusal, inRunWorktree, missingSourceAgent, yoloStored } from '~/utils/clone'
 import { hostAdapter, hostCommand } from '~/utils/hostCommand'
 import { accountChoices, accountOfLaunch, capacityKey, faceWords, modelProblem, type CapacityQuery } from '~/utils/capacity'
-import { argsNameModel, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, namePreview, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage, type LaunchRefusal } from '~/utils/launch'
+import { argsHoldYolo, argsNameModel, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, namePreview, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage, type LaunchRefusal } from '~/utils/launch'
 import { effectiveYolo, hasYoloRecipe, yoloSummary, yoloUnavailable } from '~/utils/yolo'
 import { heldPress } from '~/utils/heldPress'
 import { launchTask, offersRunAs, readRunAs, writeRunAs } from '~/utils/launchWay'
+import { enterLine, type FolderRead } from '~/utils/newWork'
 import { markInput } from '~/utils/boxLine'
 import { OwnLines } from '~/utils/rowDrafts'
 import { afterLaunch, launchStorage, readLast, recordWays, recordWithin, withRecord, writeLast, type LastLaunch } from '~/utils/lastLaunch'
@@ -31,6 +32,9 @@ export interface NewWorkPage {
   /** The session launched takes the cursor: closing, the page does not hand it back to what opened it. */
   keepCursorAway: () => void
 }
+
+/** How long typing in the folder must stop before the box reads it, as the folder's own line waits. */
+const FOLDER_PAUSE_MS = 500
 
 const NEW_WORK: InjectionKey<NewWork> = Symbol('newWork')
 
@@ -452,6 +456,35 @@ function makeNewWork() {
     )
   }
   const folderPlaceholder = computed(() => (cloning.value ? `${cloning.value.name}'s folder` : selected.value?.cwd || defaultFolder.value))
+  // The folder a start would really use: the one typed, else the agent's own, else the server's default (''). The box reads what the server
+  // says of it (its real place, whether agents may use it, its branch): as it opens, as the folder or the agent changes (at once for a
+  // jump, once typing stops else), and as the window gets the focus back, for a branch changed elsewhere. An answer overtaken is dropped.
+  const folderUsed = computed(() => state.cwd || selected.value?.cwd || '')
+  const folderRead = ref<FolderRead | null>(null)
+  let folderAsks = 0
+  let folderTimer: ReturnType<typeof setTimeout> | undefined
+  async function readFolder() {
+    clearTimeout(folderTimer)
+    const n = ++folderAsks
+    const asked = folderUsed.value
+    const r = admin.hasToken.value ? await api.checkRoot(asked).catch(() => null) : null
+    if (n === folderAsks) folderRead.value = r && { asked, path: r.path, state: r.state, branch: r.branch }
+  }
+  watch([() => launchModal.box.value, folderUsed, () => state.agentId], ([shown, now], [was, before]) => {
+    clearTimeout(folderTimer)
+    if (!shown || left !== undefined) return
+    const typing = was && Math.abs(now.length - before.length) === 1 && (now.startsWith(before) || before.startsWith(now))
+    if (typing) folderTimer = setTimeout(() => void readFolder(), FOLDER_PAUSE_MS)
+    else void readFolder()
+  })
+  const readShown = () => void (launchModal.box.value && readFolder())
+  if (typeof window !== 'undefined') window.addEventListener('focus', readShown)
+  onScopeDispose(() => {
+    clearTimeout(folderTimer)
+    if (typeof window !== 'undefined') window.removeEventListener('focus', readShown)
+  })
+  /** What was read of the folder as it stands now; null while it is not known, or could not be. */
+  const folderNow = computed(() => (folderRead.value?.asked === folderUsed.value ? folderRead.value : null))
   const cwdRefused = ref<(LaunchRefusal & { cwd: string }) | null>(null)
   /** The folder's refusal while the field still holds the folder refused. */
   const folderRefusal = computed(() => (cwdRefused.value && cwdRefused.value.cwd === state.cwd ? cwdRefused.value : null))
@@ -488,6 +521,24 @@ function makeNewWork() {
     if (cloning.value) return !cloneNamed.value.problem
     return state.runsOn === 'server' && !messageError.value
   })
+
+  /** The line beside Enter, on a phone or not (utils/newWork.ts, enterLine). */
+  const enterSays = (phone: boolean) =>
+    enterLine({
+      starting: submitting.value || starting.value,
+      blocked: !!folderRefusal.value || (!!folderNow.value && folderNow.value.state !== 'allowed'),
+      tooLong: !!messageError.value,
+      argWants: argsShown.value && !!argsProblem.value,
+      words: !!message.value.trim(),
+      takesWords: takesMessage.value,
+      agent: selected.value?.name ?? '',
+      folder: folderNow.value?.path || folderUsed.value || defaultFolder.value,
+      branch: folderNow.value?.branch,
+      way: showsRunAs.value ? runAs.value : undefined,
+      yolo: !hasYoloRecipe(selected.value) || argsHoldYolo(selected.value!.command, selected.value!.yolo?.args) ? 'none' : yolo.value ? 'on' : 'off',
+      args: extraArgs.value.length > 0,
+      phone,
+    })
 
   /** The arguments a clone launches with: the source's as recorded while their line is as it was, else the line split. */
   function cloneArgs(): string[] {
@@ -635,7 +686,7 @@ function makeNewWork() {
     yoloShown, yoloOff, accounts, adapter, account, decided, takesAccount, accountsUnread,
     model, modelError, modelNames, modelTwice, argsShown, argsProblem, recipeArgs, runsView,
     capacityQuery, usageOpen, usageFace, note, plainServer, command, localReady, arrived,
-    folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused,
+    folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, enterSays,
     moreOpen, hasMore, moreLine,
   }
 }

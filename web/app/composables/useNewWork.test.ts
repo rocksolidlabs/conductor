@@ -33,7 +33,18 @@ let changes: Ref<number>
 let catalog: ReturnType<typeof held<Catalog>>
 let create: ReturnType<typeof held<SessionInfo>>
 let clone: ReturnType<typeof held<SessionInfo>>
+let checked: string[]
 let reads: { accounts: number; paths: number; last: number }
+
+/** The server as the launch asks it. */
+const sessionsStub = () => ({
+  catalogInfo: catalog.ask,
+  create: create.ask,
+  clone: clone.ask,
+  lastLaunch: async () => (reads.last++, null),
+  listPaths: async () => (reads.paths++, { dir: '/home/me' }),
+  checkRoot: async (path: string) => (checked.push(path), { path: path || '/home/me', state: 'allowed', branch: 'main' }),
+})
 
 beforeEach(() => {
   states = new Map()
@@ -42,6 +53,7 @@ beforeEach(() => {
   catalog = held()
   create = held()
   clone = held()
+  checked = []
   reads = { accounts: 0, paths: 0, last: 0 }
   const kept = new Map<string, string>()
   vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) })
@@ -50,13 +62,7 @@ beforeEach(() => {
     return states.get(key) as Ref<T>
   })
   vi.stubGlobal('useLaunchModal', useLaunchModal)
-  vi.stubGlobal('useSessions', () => ({
-    catalogInfo: catalog.ask,
-    create: create.ask,
-    clone: clone.ask,
-    lastLaunch: async () => (reads.last++, null),
-    listPaths: async () => (reads.paths++, { dir: '/home/me' }),
-  }))
+  vi.stubGlobal('useSessions', sessionsStub)
   vi.stubGlobal('useWorkbenchToken', () => ({ token: ref('t'), hasToken: ref(true), changes }))
   vi.stubGlobal('useAttention', () => ({ sessions }))
   vi.stubGlobal('useApiBase', () => ({ httpBase: ref('http://conductor.test') }))
@@ -292,6 +298,7 @@ for (const [how, overlap] of [['taken off before the next is up', false], ['take
         catalogInfo: catalog.ask,
         create: create.ask,
         listPaths: async () => ({ dir: '/home/me' }),
+        checkRoot: async () => ({ path: '/home/me', state: 'allowed' }),
         lastLaunch: async () => (reads.last++, { agent: 'claude', models: { claude: { model: 'opus', names: ['opus'] } } }),
       }))
       const first = frame()
@@ -344,6 +351,53 @@ for (const [how, overlap] of [['taken off before the next is up', false], ['take
     }
   })
 }
+
+describe('the folder the line beside Enter names', () => {
+  const said = (work: Work) => work.enterSays(false).map((p) => p.text).join('')
+  async function boxed() {
+    const work = await opened()
+    useLaunchModal().open.value = false
+    useLaunchModal().box.value = true
+    await settle()
+    work.message.value = 'Go.'
+    return work
+  }
+  it("is the one the start would use, read as it changes: the one typed, else the agent's own, else the server's default", async () => {
+    vi.stubGlobal('useSessions', () => ({ ...sessionsStub(), checkRoot: async (path: string) => (checked.push(path), { path: path || '/home/me', state: path === '/gone' ? 'missing' : 'allowed', branch: path === '/plain' ? undefined : 'main' }) }))
+    const work = await boxed()
+    expect(said(work)).toBe('Enter starts Claude Code in me, on main.')
+    work.state.cwd = '/repo/shop'
+    await settle()
+    expect(said(work)).toBe('Enter starts Claude Code in shop, on main.')
+    work.state.cwd = '/plain'
+    await settle()
+    expect(said(work)).toBe('Enter starts Claude Code in plain.')
+    work.state.cwd = '/gone'
+    await settle()
+    expect(said(work)).toBe('Nothing starts in this folder.')
+    expect(checked.slice(-4)).toEqual(['', '/repo/shop', '/plain', '/gone'])
+  })
+  it('an answer for a folder since changed says nothing of the one that stands', async () => {
+    const late = held<{ path: string; state: string; branch?: string }>()
+    vi.stubGlobal('useSessions', () => ({ ...sessionsStub(), checkRoot: late.ask }))
+    const work = await boxed()
+    work.state.cwd = '/repo/shop'
+    await settle()
+    expect(late.calls.at(-1)!.args[0]).toBe('/repo/shop')
+    late.calls.at(-1)!.answer({ path: '/repo/shop', state: 'allowed', branch: 'pay' })
+    await settle()
+    late.calls[0]!.answer({ path: '/home/me', state: 'allowed', branch: 'main' })
+    await settle()
+    expect(said(work)).toBe('Enter starts Claude Code in shop, on pay.')
+  })
+  it('an answer that fails names the folder alone', async () => {
+    vi.stubGlobal('useSessions', () => ({ ...sessionsStub(), checkRoot: async () => Promise.reject(new Error('down')) }))
+    const work = await boxed()
+    work.state.cwd = '/repo/shop'
+    await settle()
+    expect(said(work)).toBe('Enter starts Claude Code in shop.')
+  })
+})
 
 describe('one start at a time, and its words', () => {
   /** A press sent, its folder checked: the start is on its way. */

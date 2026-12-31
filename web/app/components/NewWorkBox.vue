@@ -16,7 +16,7 @@ const work = useNewWork()
 const {
   state, message, onTaskInput, messageError, hasWords, submitting, starting, launchable, error, errorCode,
   offered, listNote, yoloShown, yoloOff, note, nameField, argsProblem, argsShown,
-  folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, moreLine,
+  folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, enterSays, runAs, moreLine,
 } = work
 const whoId = useId()
 const root = useTemplateRef<HTMLElement>('root')
@@ -80,6 +80,12 @@ const start = () => void work.submit(page)
 
 /** Whether Enter starts now: without words, or for an agent that takes none, only the Start button does. */
 const enterStarts = computed(() => launchable.value && hasWords.value)
+
+// The line beside Enter: drawn with its button (the way), and said once more to a screen reader as its words change.
+const phone = useIsPhone()
+const line = computed(() => enterSays(phone.value))
+const lineSaid = computed(() => line.value.map((p) => p.text).join(''))
+const otherWay = () => (runAs.value = runAs.value === 'protocol' ? 'terminal' : 'protocol')
 
 /** Enter in the words and in Name starts, and Ctrl or Cmd+Enter from any field; a plain Enter is never a new line in the words. */
 function onKeyCapture(e: KeyboardEvent) {
@@ -160,16 +166,27 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
           <UTooltip text="The agent runs commands and changes files without asking you.">
             <div class="flex min-w-0 items-center max-sm:min-h-11" :inert="submitting || undefined" data-launch-yolo>
               <USwitch v-model="yoloShown" :disabled="!!yoloOff" :ui="{ label: 'font-medium' }" data-yolo-switch>
-                <template #label>Yolo <span class="font-normal text-muted" data-yolo-words>{{ yoloOff || 'skips permission prompts' }}</span></template>
+                <template #label>Yolo <span class="font-normal text-muted" data-yolo-words>{{ yoloOff || 'runs without asking' }}</span></template>
               </USwitch>
             </div>
           </UTooltip>
-          <div class="ms-auto flex items-center gap-2" :inert="submitting || undefined">
+          <div class="ms-auto" :inert="submitting || undefined">
             <UButton label="All choices" color="neutral" variant="ghost" class="max-sm:min-h-11" data-new-work-all @click="allChoices" />
-            <UButton label="Start" icon="i-lucide-play" :loading="submitting || starting" :disabled="!state.agentId || !!messageError || (argsShown && !!argsProblem)" class="max-sm:min-h-11" data-new-work-start @click="start">
+          </div>
+        </div>
+        <div class="flex w-full items-center gap-3 max-sm:flex-col max-sm:items-stretch" :inert="submitting || undefined">
+          <p class="min-w-0 flex-1 text-sm text-muted [overflow-wrap:anywhere]" data-new-work-line>
+            <template v-for="(p, i) in line" :key="i">
+              <b v-if="p.kind === 'strong'" class="font-semibold text-highlighted">{{ p.text }}</b>
+              <span v-else-if="p.kind === 'folder'" class="font-medium text-default" :title="p.title" data-line-folder>{{ p.text }}</span>
+              <button v-else-if="p.kind === 'way'" type="button" class="font-medium text-default underline decoration-dotted underline-offset-2 hover:decoration-solid" data-line-way @click="otherWay">{{ p.text }}</button>
+              <template v-else>{{ p.text }}</template>
+            </template>
+          </p>
+          <span class="sr-only" aria-live="polite" data-new-work-said>{{ lineSaid }}</span>
+            <UButton label="Start" icon="i-lucide-play" :loading="submitting || starting" :disabled="!state.agentId || !!messageError || (argsShown && !!argsProblem)" class="justify-center max-sm:min-h-11" data-new-work-start @click="start">
               <template v-if="enterStarts" #trailing><UKbd value="enter" size="sm" class="max-sm:hidden" data-new-work-enter /></template>
             </UButton>
-          </div>
         </div>
       </div>
     </template>

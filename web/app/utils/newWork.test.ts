@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { restsPageKeys } from './newWork'
+import { enterLine, folderName, restsPageKeys, type EnterState } from './newWork'
 
 const key = (key: string, over = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, ...over })
 
@@ -11,5 +11,61 @@ describe('the keys the box keeps from the page behind it', () => {
     expect(restsPageKeys(key('n'), true)).toBe(false)
     for (const chord of ['ctrlKey', 'metaKey', 'altKey']) expect(restsPageKeys(key('n', { [chord]: true }), false), chord).toBe(false)
     for (const k of ['Escape', 'Tab', 'Enter', 'ArrowDown', 'F2']) expect(restsPageKeys(key(k), false), k).toBe(false)
+  })
+})
+
+const LIVE: EnterState = { starting: false, blocked: false, tooLong: false, argWants: false, words: true, takesWords: true, agent: 'Claude Code', folder: '/home/me/shop-web', branch: 'main', yolo: 'off', args: false, phone: false }
+const said = (over: Partial<EnterState> = {}) => enterLine({ ...LIVE, ...over }).map((p) => p.text).join('')
+
+describe('the line beside Enter', () => {
+  it('names the agent, the folder, its branch and whether it asks', () => {
+    expect(said()).toBe('Enter starts Claude Code in shop-web, on main. It asks first.')
+    expect(said({ yolo: 'on' })).toBe('Enter starts Claude Code in shop-web, on main, with Yolo: it runs without asking.')
+    expect(said({ yolo: 'none' })).toBe('Enter starts Claude Code in shop-web, on main.')
+    expect(said({ branch: undefined })).toBe('Enter starts Claude Code in shop-web. It asks first.')
+    expect(said({ folder: '', branch: undefined })).toBe('Enter starts Claude Code. It asks first.')
+    expect(said({ way: 'protocol' })).toBe('Enter starts Claude Code in shop-web, on main, in Chat. It asks first.')
+    expect(said({ way: 'terminal', yolo: 'on' })).toBe('Enter starts Claude Code in shop-web, on main, in its terminal, with Yolo: it runs without asking.')
+    expect(said({ args: true })).toBe('Enter starts Claude Code in shop-web, on main, with your arguments.')
+  })
+  it('gives the folder its whole path, and makes the way alone a button', () => {
+    const parts = enterLine({ ...LIVE, way: 'protocol' })
+    expect(parts.find((p) => p.kind === 'folder')).toEqual({ text: 'shop-web', kind: 'folder', title: '/home/me/shop-web' })
+    expect(parts.filter((p) => p.kind === 'way').map((p) => p.text)).toEqual(['in Chat'])
+    expect(parts.filter((p) => p.kind === 'strong').map((p) => p.text)).toEqual(['Claude Code'])
+  })
+  it('says why Enter starts nothing, the first reason that holds', () => {
+    const off: Partial<EnterState> = { starting: true, blocked: true, tooLong: true, argWants: true, words: false, takesWords: false }
+    const inOrder: Array<[keyof EnterState, string]> = [
+      ['starting', 'A start is on its way.'],
+      ['blocked', 'Nothing starts in this folder.'],
+      ['argWants', 'An argument has no value yet: nothing starts.'],
+      ['words', 'No words yet: Enter does nothing, Start opens it and waits.'],
+      ['takesWords', 'Enter does nothing: Claude Code takes no first words. Start opens it, and your words stay here.'],
+    ]
+    for (const [key, words] of inOrder) {
+      expect(said(off), key).toBe(words)
+      off[key] = LIVE[key] as never
+    }
+    expect(said({ tooLong: true })).toBe('The words are too long: nothing starts.')
+  })
+  it('on a phone names no key and begins with the verb', () => {
+    expect(said({ phone: true })).toBe('Starts Claude Code in shop-web, on main. It asks first.')
+    expect(said({ phone: true, words: false })).toBe('No words yet: Start opens it and waits.')
+    expect(said({ phone: true, takesWords: false })).toBe('Claude Code takes no first words. Start opens it, and your words stay here.')
+  })
+  it('in no state says "asks first" with arguments typed or without a recipe, "Enter starts" when it would not, or "not in git"', () => {
+    const flip = [true, false]
+    for (const starting of flip) for (const blocked of flip) for (const tooLong of flip) for (const words of flip) for (const takesWords of flip) for (const args of flip) for (const argWants of flip) for (const phone of flip) for (const yolo of ['on', 'off', 'none'] as const) for (const branch of ['main', undefined]) {
+      const line = said({ starting, blocked, tooLong, words, takesWords, args, argWants, phone, yolo, branch })
+      const live = !starting && !blocked && !tooLong && !argWants && words && takesWords
+      expect(/^(Enter s|S)tarts /.test(line)).toBe(live)
+      expect(line.includes('asks first')).toBe(live && !args && yolo === 'off')
+      expect(line).not.toContain('git')
+      if (phone) expect(line).not.toContain('Enter')
+    }
+  })
+  it("a folder's name is the last of its path", () => {
+    expect(['/a/shop', '/a/shop/', '/', '~/shop', 'shop'].map(folderName)).toEqual(['shop', 'shop', '/', 'shop', 'shop'])
   })
 })

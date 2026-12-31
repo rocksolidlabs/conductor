@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import type { Locator, Page, Route } from '@playwright/test'
@@ -47,6 +47,8 @@ const chip = (within: Locator, id: string) => within.locator(`[data-launch-agent
 const mark = () => randomBytes(3).toString('hex')
 
 async function openBox(page: Page, agent = 'prompted'): Promise<Locator> {
+  // The keys are listened to once the page stands: a press before that is nobody's.
+  await expect(page.getByRole('button', { name: 'New work' }).first()).toBeVisible()
   // The key's twin that a terminal lets through: a session's page may have given its terminal the cursor.
   await page.keyboard.press('Alt+n')
   const box = boxOf(page)
@@ -243,13 +245,13 @@ for (const [id, what] of [['chat-asks', 'shows its question in the terminal firs
     const page = await dayPage(browser, { server: own.started })
     const keys = typed(page)
     const box = await openBox(page, id)
-    // Run as is the dialog's until the line beside Enter has it.
-    await box.locator('[data-new-work-all]').click()
-    await page.locator('[data-run-as-side="protocol"]').click()
-    const dialog = page.getByRole('dialog', { name: 'Launch agent' })
-    const task = dialog.locator('[data-launch-message-input]')
+    if ((await lineOf(box).locator('[data-line-way]').count()) === 0) await wordsIn(box).fill('say hello')
+    const way = lineOf(box).locator('[data-line-way]')
+    if ((await way.textContent()) !== 'in Chat') await way.click()
+    await expect(way).toHaveText('in Chat')
     const seen = starts(page)
-    await task.fill('say hello')
+    const task = wordsIn(box)
+    await task.focus()
     await task.press('End')
     await page.keyboard.down('Enter')
     const s = await started(seen)
@@ -416,6 +418,85 @@ test("a plain key pressed in the box outside a field is not the page's behind it
   expect((await own.api.session(s.id)).attention).toMatchObject({ state: 'needs_input', source: 'trust' })
   await expect(page.getByRole('dialog')).toHaveCount(1)
   await expect(box).toBeVisible()
+})
+
+const lineOf = (box: Locator) => box.locator('[data-new-work-line]')
+/** A folder of the spec's own; a repository on `branch` when one is named, no git needed for it. */
+function folder(name: string, branch?: string): string {
+  const dir = join(own.root, name)
+  mkdirSync(branch ? join(dir, '.git') : dir, { recursive: true })
+  if (branch) onBranch(dir, branch)
+  return dir
+}
+const onBranch = (dir: string, branch: string) => writeFileSync(join(dir, '.git', 'HEAD'), `ref: refs/heads/${branch}\n`)
+
+test('the line beside Enter names the folder a start would use and its branch, and follows both', async ({ browser }) => {
+  const [shop, api, plain] = [folder('shop-web', 'main'), folder('shop-api', 'feat/pay'), folder('notes')]
+  const page = await dayPage(browser, { server: own.started })
+  const box = await openBox(page)
+  const line = lineOf(box)
+  await expect(line).toHaveText('No words yet: Enter does nothing, Start opens it and waits.')
+  await wordsIn(box).fill('say hello')
+  // Nothing typed: the server's default folder, the scratch repository.
+  await expect(line).toHaveText(/^Enter starts Claude Code in repo, on \S+\. It asks first\.$/)
+  const type = async (dir: string) => {
+    await box.locator('[data-dir-input] input[role="combobox"]').fill(dir)
+    await wordsIn(box).click()
+  }
+  await type(shop)
+  await expect(line).toHaveText('Enter starts Claude Code in shop-web, on main. It asks first.')
+  await expect(line.locator('[data-line-folder]')).toHaveAttribute('title', shop)
+  await type(api)
+  await expect(line).toHaveText('Enter starts Claude Code in shop-api, on feat/pay. It asks first.')
+  await type(plain)
+  await expect(line).toHaveText('Enter starts Claude Code in notes. It asks first.')
+  await type(join(own.root, 'not-there'))
+  await expect(line).toHaveText('Nothing starts in this folder.')
+  // Changed on disk meanwhile: read again as the window gets the focus.
+  await type(api)
+  await expect(line).toContainText('on feat/pay')
+  onBranch(api, 'main')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(line).toHaveText('Enter starts Claude Code in shop-api, on main. It asks first.')
+  await expect(box.locator('[data-new-work-said]')).toHaveText('Enter starts Claude Code in shop-api, on main. It asks first.')
+  // The start goes where the line says.
+  const held = await holdStarts(page)
+  await page.keyboard.press('Enter')
+  await expect.poll(() => held.length).toBe(1)
+  expect(held[0]!.request().postDataJSON()).toMatchObject({ cwd: api })
+  await expect(line).toHaveText('A start is on its way.')
+  await held[0]!.abort()
+})
+
+test('the line says what Yolo does, and nothing of asking for a shell; the way in it is a press that changes it', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started })
+  const box = await openBox(page)
+  const line = lineOf(box)
+  await wordsIn(box).fill('say hello')
+  await expect(line).toContainText('It asks first.')
+  const yolo = box.locator('[data-yolo-switch]')
+  await expect(box.locator('[data-yolo-words]')).toHaveText('runs without asking')
+  await yolo.click()
+  await expect(yolo).toHaveAttribute('aria-checked', 'true')
+  await expect(line).toContainText(', with Yolo: it runs without asking.')
+  await expect(line).not.toContainText('asks first')
+  await chip(box, 'shell').click()
+  await expect(yolo).toBeDisabled()
+  await expect(yolo).toHaveAttribute('aria-checked', 'false')
+  await expect(box.locator('[data-yolo-words]')).toHaveText('does not apply to a shell')
+  await expect(line).not.toContainText('ask')
+
+  await chip(box, 'chat-open').click()
+  const way = line.locator('[data-line-way]')
+  await expect(way).toHaveText('in its terminal')
+  await way.click()
+  await expect(way).toHaveText('in Chat')
+  const held = await holdStarts(page)
+  await wordsIn(box).focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => held.length).toBe(1)
+  expect(held[0]!.request().postDataJSON()).toMatchObject({ agentId: 'chat-open', way: 'protocol' })
+  await held[0]!.abort()
 })
 
 for (const size of [{ width: 1440, height: 900 }, { width: 2000, height: 810 }, { width: 390, height: 844, touch: true }]) {
