@@ -256,6 +256,33 @@ test("Enter held through a start never answers the new agent's first question in
   await expect.poll(() => keys.text.slice(before.length)).toMatch(/^\u001b[[O]B$/)
 })
 
+test('the new terminal takes the keys also when it is there before the box has gone from the page', async ({ browser }) => {
+  budget(4 * STEP_MS)
+  const page = await dayPage(browser, { server: own.started })
+  const keys = typed(page)
+  const box = await openBox(page, 'asks')
+  const seen = starts(page)
+  await page.keyboard.type('say hello')
+  // The box stays in its closing animation, the focus in it, until it is let go: a slow machine's order, held.
+  const closing = page.locator('[role="dialog"][data-state="closed"]')
+  const paused = await page.addStyleTag({ content: '[role="dialog"][data-state="closed"] { animation-play-state: paused !important }' })
+  await page.keyboard.down('Enter')
+  const s = await started(seen)
+  await expect(terminalKeys(page)).toBeFocused()
+  await expect(closing).toHaveCount(1)
+  await paused.evaluate((el) => (el as Element).remove())
+  await expect(box).toHaveCount(0)
+  await expect(closing).toHaveCount(0)
+  await expect(page.locator('[data-quick-reply]').getByRole('button', { name: 'Yes, trust this folder' })).toBeVisible({ timeout: 2 * STEP_MS })
+  await settled(page)
+  await expect(terminalKeys(page)).toBeFocused()
+  await repeats(page)
+  await page.keyboard.up('Enter')
+  await settled(page)
+  expect(keys.text).not.toContain('\r')
+  expect((await own.api.session(s.id)).attention).toMatchObject({ state: 'needs_input', source: 'trust' })
+})
+
 for (const [id, what] of [['chat-asks', 'shows its question in the terminal first'], ['chat-open', 'opens its chat at once']] as const) {
   test(`Enter held through a start as a chat that ${what} answers nothing and sends nothing`, async ({ browser }) => {
     budget(5 * STEP_MS)

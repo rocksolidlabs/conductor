@@ -934,11 +934,14 @@ function nvimOpen(path: string): Promise<NvimEvent> {
 function nvimInput(id: string, keys: string, seq?: number): void {
   conn.nvimInput(id, keys, seq)
 }
-/** Whether nothing holds the focus (the page itself, or this terminal): a terminal that connects may take it then. */
+/**
+ * Whether nothing holds the focus (the page itself, or this terminal): a terminal that connects may take it then. A dialog that closed
+ * holds none, though it keeps it until its closing animation ends: a session it started can be here before that, and asks only once.
+ */
 function focusIsFree(): boolean {
   if (typeof document === 'undefined') return true
   const el = document.activeElement
-  return !el || el === document.body || !!(host.value && host.value.contains(el))
+  return !el || el === document.body || !!host.value?.contains(el) || !!el.closest('[role="dialog"][data-state="closed"]')
 }
 function nvimSwap(id: string, choice: NvimSwapChoice): void {
   conn.nvimSwap(id, choice)
