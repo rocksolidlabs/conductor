@@ -118,12 +118,12 @@ test('the operator allows a call shown whole, opens a long one before allowing, 
     } finally {
       await second.context().close()
     }
-    // The step keeps what the operator said, and none of the sentence that was put before it for the agent (#1427).
+    // The step says in fixed words that it was denied: neither what the operator said, nor the sentence put before it for the agent (#1427).
     budget(4 * STEP_MS)
     const steps = chat.locator('[data-chat-steps]').last()
     await steps.locator('[data-chat-steps-line]').click()
     await steps.locator('[data-tool-step-row]').last().click()
-    await expect(steps.locator('[data-tool-output]')).toHaveText(`${String.fromCodePoint(0x65e5).repeat(3)} Use make instead.`)
+    await expect(steps.locator('[data-tool-output]')).toHaveText("Denied in the person's own words.")
 
     // Characters a person cannot see: each a mark, and one line says so; nothing of them is in what the question draws.
     rmSync(stubFile(own, conv, 'denied'), { force: true })
