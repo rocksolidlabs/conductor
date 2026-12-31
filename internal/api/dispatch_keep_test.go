@@ -233,7 +233,10 @@ func TestKeepRefusalsAndBounds(t *testing.T) {
 func TestKeepWithoutDispatch(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
+	// Given back before the server ends, which closes it.
+	ds := e.srv.dispatch
 	e.srv.dispatch = nil
+	t.Cleanup(func() { e.srv.dispatch = ds })
 	e.expect(t, "POST", "/api/dispatch/keep", keepBodyOf(e.root, "x", nil), http.StatusServiceUnavailable, "dispatch_unavailable")
 	e.expect(t, "GET", "/api/dispatch/keep", nil, http.StatusServiceUnavailable, "dispatch_unavailable")
 }
