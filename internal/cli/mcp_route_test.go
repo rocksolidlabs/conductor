@@ -242,7 +242,7 @@ func TestTheOperatorsAnswerReachesTheAgent(t *testing.T) {
 	rc := newRouteChat(t, true)
 	for i, c := range []struct{ choice, message, want, state string }{
 		{proto.PermissionAllowOnce, "", allowed, session.PermissionAllowed},
-		{proto.PermissionDeny, "Run make test instead.", denied("Run make test instead."), session.PermissionDenied},
+		{proto.PermissionDeny, "Run make test instead.", denied(session.DeniedSayingWords + `\n` + "Run make test instead."), session.PermissionDenied},
 		{proto.PermissionDeny, "", denied(session.OperatorDeniedWords), session.PermissionDenied},
 	} {
 		ref := fmt.Sprintf("toolu_%d", i)
@@ -419,7 +419,7 @@ func TestTheToolAndTheRouteBoundTheSameBody(t *testing.T) {
 	if err := rc.answer(e, proto.PermissionDeny, "Too much."); err != nil {
 		t.Fatal(err)
 	}
-	if text := documented(t, rc.c.byID(1)); text != denied("Too much.") {
+	if text := documented(t, rc.c.byID(1)); text != denied(session.DeniedSayingWords+`\n`+"Too much.") {
 		t.Fatalf("a body at the bound: %s", text)
 	}
 	past := sized("toolu_past", api.MaxPermissionBody+1)

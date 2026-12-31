@@ -1287,3 +1287,35 @@ func TestClaudeReplayByNoNameSaysSo(t *testing.T) {
 		t.Fatalf("named %+v, by no name %+v", named, unnamed)
 	}
 }
+
+// A denied call's result is what the person said, without the sentence
+// Conductor put before it for the agent (#1427); a result that ran and only
+// prints the sentence is kept as it is.
+func TestClaudeKeepsADenysWordsAlone(t *testing.T) {
+	said := session.DeniedSayingWords + "\nRun make clean instead."
+	for _, c := range []struct {
+		name    string
+		isError bool
+		content any
+		want    string
+	}{
+		{"a deny's words", true, said, "Run make clean instead."},
+		{"in a block", true, []map[string]string{{"type": "text", "text": said}}, "Run make clean instead."},
+		{"a deny without words", true, session.OperatorDeniedWords, session.OperatorDeniedWords},
+		{"the sentence further in", true, "It said: " + said, "It said: " + said},
+		{"a command that prints it", false, said, said},
+	} {
+		line, err := json.Marshal(map[string]any{"type": "user", "parent_tool_use_id": nil, "message": map[string]any{"role": "user",
+			"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "t1", "is_error": c.isError, "content": c.content}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := &recorder{}
+		if err := NewClaude(&discard{}, strings.NewReader(string(line)+"\n"), ClaudeOptions{}).Read(context.Background(), rec); !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+		if ended := rec.kinds("tool_ended"); len(ended) != 1 || string(ended[0].res.Output) != c.want {
+			t.Errorf("%s: %+v", c.name, ended)
+		}
+	}
+}

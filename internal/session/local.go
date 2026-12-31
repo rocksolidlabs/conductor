@@ -2348,12 +2348,16 @@ func cleanRows(m string) string {
 }
 
 // shownWords is the message a question's rows show as: every run of white
-// space one space, and words longer than a message can be cut on a
-// character boundary with an ellipsis at their end, so that a long command
-// reads as cut rather than as all there is.
+// space one space, and words longer than a message can be cut (cutWords).
 func shownWords(rows string) string {
 	_, rows = widthOf(rows)
-	words := strings.Join(strings.Fields(rows), " ")
+	return cutWords(strings.Join(strings.Fields(rows), " "))
+}
+
+// cutWords is words, cut on a character boundary with an ellipsis at their
+// end when they are longer than a message can be, so that a long command
+// reads as cut rather than as all there is.
+func cutWords(words string) string {
 	const more = "…"
 	if len(words) > MaxAttentionMessage {
 		cut := MaxAttentionMessage - len(more)
@@ -2915,7 +2919,7 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		}
 		message = shownWords(rows)
 	}
-	message = CleanMessage(message)
+	message = CleanAttention(message)
 	words := rows
 	if words == "" {
 		words = message

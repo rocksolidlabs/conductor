@@ -71,6 +71,16 @@ export const BOUNDS = { title: 200, brief: 2 << 10, summaryBrief: 280, question:
 
 const ANSWERER = 'you, the operator'
 
+/** An answer's own words that say it lasts, in a no as well (inbox.go, grantingWords), and those that say so of a yes alone (lastingWords). */
+const GRANTS = /\balways\s+allow\b|\bdon['’]t\s+ask\s+again\b/i
+const LASTS = /\bfor\s+this\s+session\b|\ballow\s+reading\s+from\b/i
+/** What a choice's words make of it (inbox.go, numbered): it lasts, or its number, none where words speak of lasting or are cut. */
+function marks(label: string, i: number, cut: boolean): { lasts?: true; key?: number } {
+  const speaks = LASTS.test(label)
+  if (GRANTS.test(label) || (speaks && !/^no\b/i.test(label))) return { lasts: true }
+  return i < 9 && !speaks && !cut && !label.endsWith('…') ? { key: i + 1 } : {}
+}
+
 /** What Go's encoding/json escapes in six bytes that JSON.stringify does not: <, >, &, and the two line and paragraph separators. */
 const SIX = new RegExp(`[<>&${String.fromCharCode(0x2028, 0x2029)}]`, 'g')
 
@@ -188,9 +198,11 @@ export function wholeItem(it: StubItem): Record<string, unknown> {
       const [sess, qid] = it.ref.slice('question:'.length).split('/') as [string, string]
       const name = it.title.replace(/^.* in (.*) asks$/, '$1')
       const route = `/ws/sessions/${sess}`
-      const actions: Array<Record<string, unknown>> = it.choices.map((label) => ({ name: 'answer', label, input: `${label}\r`, expect: qid, scope: `Types ${keysWords(label)} into the terminal of ${name}: the choice '${label}'`, route }))
+      // Words within the "…" of their bound are cut (questionItem).
+      const cut = Buffer.byteLength(it.question) >= BOUNDS.question - 4
+      const actions: Array<Record<string, unknown>> = it.choices.map((label, i) => ({ name: 'answer', label, input: `${label}\r`, ...marks(label, i, cut), expect: qid, scope: `Types ${keysWords(label)} into the terminal of ${name}: the choice '${label}'`, route }))
       if (it.line ?? true) actions.push({ name: 'answer', label: 'Reply with a line', text: true, expect: qid, scope: `Types the line you write into the terminal of ${name} and enters it`, route })
-      out = { ...common, ...head, revision: qid, blocking: { words: 'Asker (e2e stub) does nothing until it is answered', refs: null }, actions, recommended: -1, evidence: [{ ref: `session:${sess}`, label: `the session ${name}'s terminal` }] }
+      out = { ...common, ...head, revision: qid, ...(cut ? { cut } : {}), blocking: { words: 'Asker (e2e stub) does nothing until it is answered', refs: null }, actions, recommended: -1, evidence: [{ ref: `session:${sess}`, label: `the session ${name}'s terminal` }] }
       break
     }
     case 'plan': {
@@ -204,7 +216,7 @@ export function wholeItem(it: StubItem): Record<string, unknown> {
         ...(it.stale ? { now: 'The approval no longer holds: the description changed since revision 1 was approved; approve again' } : {}),
         blocking: { words: `Nothing runs for ${key} until a revision is approved and launched`, refs: [`ticket:${key}`] },
         actions: [
-          { name: 'approve', label: 'Approve', expect: '1', ticketRev: 1, scope: `Approves revision ${n} of ${key}: crew Stub crew with the tasks build and the agents worker-cli, at base aaaaaaaaaaaa, against the ticket at revision 1; yolo off: the agents ask before they act, as they do on their own; launching is a separate step on the ticket page`, route: `POST /api/dispatch/plans/${plan}/approve` },
+          { name: 'approve', label: 'Approve', key: 1, expect: '1', ticketRev: 1, scope: `Approves revision ${n} of ${key}: crew Stub crew with the tasks build and the agents worker-cli, at base aaaaaaaaaaaa, against the ticket at revision 1; yolo off: the agents ask before they act, as they do on their own; launching is a separate step on the ticket page`, route: `POST /api/dispatch/plans/${plan}/approve` },
           { name: 'withdraw', label: 'Withdraw', expect: '1', scope: `Withdraws revision ${n} of ${key} at its revision 1: it can no longer be approved or launched`, confirm: true, route: `POST /api/dispatch/plans/${plan}/withdraw` },
         ],
         recommended: -1,
@@ -225,10 +237,10 @@ export function wholeItem(it: StubItem): Record<string, unknown> {
       const route = `POST /api/runs/${run.id}/tasks/${t.id}/`
       const actions: Array<Record<string, unknown>> = []
       for (const c of t.commands ?? []) {
-        if (c === 'retry') actions.push({ name: 'retry', label: 'Retry', expect: rev, scope: `Allows ${t.id} one more attempt (attempt ${t.attempts + 1}), started at commit ${short(a?.result ?? '')} with what its last attempt found; ${waits}; at run revision ${rev}`, route: route + 'retry' })
+        if (c === 'retry') actions.push({ name: 'retry', label: 'Retry', key: 1, expect: rev, scope: `Allows ${t.id} one more attempt (attempt ${t.attempts + 1}), started at commit ${short(a?.result ?? '')} with what its last attempt found; ${waits}; at run revision ${rev}`, route: route + 'retry' })
         if (c === 'accept') actions.push({ name: 'accept', label: 'Accept anyway', expect: rev, scope: `Takes attempt ${a?.n}'s commit ${short(a?.result ?? '')} as ${t.id}'s result though it failed its checks; ${waits} and start from it; at run revision ${rev}`, confirm: true, route: route + 'accept' })
       }
-      if ((it.recheck ?? true) && a?.result) actions.push({ name: 'recheck', label: 'Check again', expect: rev, scope: `Checks attempt ${a.n}'s commit ${short(a.result)} again as it is, nothing changed, in a new attempt not counted against ${t.id}; if it passes it is ${t.id}'s result and ${waits}; at run revision ${rev}`, route: route + 'recheck', attempt: a.n, commit: a.result })
+      if ((it.recheck ?? true) && a?.result) actions.push({ name: 'recheck', label: 'Check again', key: actions.length + 1, expect: rev, scope: `Checks attempt ${a.n}'s commit ${short(a.result)} again as it is, nothing changed, in a new attempt not counted against ${t.id}; if it passes it is ${t.id}'s result and ${waits}; at run revision ${rev}`, route: route + 'recheck', attempt: a.n, commit: a.result })
       const evidence = [
         { ref: `run:${run.id}`, label: `the run ${run.name}` },
         { ref: it.ref, label: `the task ${t.id}` },

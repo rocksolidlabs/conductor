@@ -9,6 +9,7 @@ import {
   choicesWords,
   decisionIdOf,
   firstToOpen,
+  staysAnswered,
   inboxEmpty,
   inboxSections,
   kindLook,
@@ -18,8 +19,10 @@ import {
   rowLine,
   showingWords,
   trackKey,
+  type InboxAction,
   type RecentEntry,
 } from '~/utils/inbox'
+import type { ReplyTaken } from '~/utils/reply'
 
 // Needs you (docs/plans/decision-inbox.md, Program item MB0, PR-2): every item a person must decide, oldest first, then
 // what this browser acted on in the last day with the four steps of each action. Built for a phone first: one column below sm, the
@@ -75,8 +78,16 @@ const pick = computed(() => pickShown(sections.value, openRef.value))
  * open.
  */
 const wide = useMedia('(min-width: 1024px)')
+/** The items this window answered and left (#1436), each as it was then, until a list comes without it (the first may come late): none opens again by itself. */
+const answered = ref<Array<{ ref: string; since: string }>>([])
 watch(
-  () => firstToOpen(wide.value, openRef.value, sections.value),
+  () => state.value.items,
+  (items) => {
+    if (answered.value.length) answered.value = answered.value.filter((r) => items.some((s) => staysAnswered([r], s)))
+  },
+)
+watch(
+  () => firstToOpen(wide.value, openRef.value, sections.value, answered.value),
   (r) => {
     if (r) void router.replace({ query: { ...route.query, item: r, receipt: undefined, attempt: undefined } })
   },
@@ -87,11 +98,48 @@ watch(
  * The open item: read whole, answered, and what became of it (useWaitingItem). It writes no address of its own: an action taken on an
  * item a Recent row opened drops that row's action from the query here, so the card shows the new one's steps.
  */
-const { item, missing, record, now, latest, delivery, busy, refusal, unknown, out, act, comment, reread, confirmQuestion, askBrakeman, askingBrakeman, askAbout } = useWaitingItem(
+const { item, missing, gone, record, now, latest, delivery, busy, refusal, unknown, out, act, comment, reread, confirmQuestion, askBrakeman, askingBrakeman, askAbout } = useWaitingItem(
   () => openRef.value,
   () => openAction.value,
   () => void router.replace({ query: { ...route.query, receipt: undefined, attempt: undefined } }),
 )
+/** The items an answer of this window is on its way for: until it is done, its board rests. */
+const answering = ref<string[]>([])
+const pill = useNeedsCursor()
+const rests = useAnswerRest(() => item.value, () => !!pill.shown.value)
+/** The open board takes no press: it has just appeared or changed (useAnswerRest), or an answer to it is on its way. */
+const resting = computed(() => rests.value || (!!item.value && answering.value.includes(item.value.ref)))
+/** The person went to another page, or to another item, since the last press here: from as soon as they set out. */
+let elsewhere = false
+onBeforeRouteLeave(() => {
+  elsewhere = true
+})
+onBeforeRouteUpdate((to, from) => {
+  if (to.query.item !== from.query.item) elsewhere = true
+})
+/**
+ * An answer of this window. Once it is confirmed and the item, read again, has no answer left or is gone, the page leaves it (#1436): at
+ * lg the oldest open item opens in its place, below it the list shows. Nothing else moves the page: an answer refused, not confirmed or
+ * not sent stays with its reason, as does an item that asks again or that someone else closed, and one that comes back after the person
+ * went elsewhere moves nothing.
+ */
+async function answer(r: string, a: InboxAction, text?: string, taken?: ReplyTaken) {
+  answering.value = [...answering.value, r]
+  elsewhere = false
+  const since = item.value?.since ?? ''
+  try {
+    const how = await act(r, a, text, taken)
+    if (elsewhere || how !== 'confirmed' || openRef.value !== r || !(gone.value || item.value?.actions.length === 0)) return
+    answered.value = [...answered.value, { ref: r, since }]
+    await router.replace({ query: { ...route.query, item: undefined, receipt: undefined, attempt: undefined } })
+  } finally {
+    const i = answering.value.indexOf(r)
+    answering.value = answering.value.filter((_, k) => k !== i)
+  }
+}
+/** The number keys answer the open item here: at lg, where they are drawn, and while no pill takes the digits for its own question. */
+const numbers = computed(() => wide.value && !pill.shown.value)
+useAnswerKeys({ numbers: () => numbers.value, item: () => item.value, resting: () => resting.value || !!busy.value, answer: (r, a) => void answer(r, a) })
 /** Who reads the page: its own responses on a record are judged by the read with it (SW1 PR-9). */
 const operatorSubject = useOperatorSubject()
 /** Whether the record's DecisionRespond draws its buttons: its card then leaves out its option rows (UX1 PR-20). */
@@ -243,12 +291,14 @@ const lastClosed = computed(() => lastClosedWords(state.value.closed, recent.val
             :busy="busy"
             :refusal="refusal"
             :unknown="unknown"
+            :resting="resting"
+            :numbers="numbers"
             :ask-brakeman="askBrakeman"
             :asking-brakeman="askingBrakeman"
             :confirm-question="confirmQuestion"
             :drawn="record.decision.value?.request.evidence"
             :record-shown="!!record.decision.value && record.decision.value.id === decisionIdOf(item.ref)"
-            @act="act"
+            @act="answer"
             @comment="comment"
             @reread="reread"
             @ask="askAbout"

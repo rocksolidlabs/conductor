@@ -1377,7 +1377,7 @@ func (h *HostedSession) setAttention(state session.AttentionState, message, sour
 	if state != session.AttentionNeedsInput || len(plan) > proto.MaxPlanPath {
 		plan = ""
 	}
-	message = session.CleanMessage(message)
+	message = session.CleanAttention(message)
 	if !session.ValidKind(kind) {
 		kind = ""
 	}

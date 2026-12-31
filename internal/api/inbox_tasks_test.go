@@ -95,6 +95,10 @@ func TestInboxTaskItemsFollowTheEngine(t *testing.T) {
 			t.Fatalf("action %+v", a)
 		}
 	}
+	// Numbered by their places; one that asks first keeps its place and has none (#1436).
+	if r, a, c := actionOf(t, it, crew.TaskRetry), actionOf(t, it, crew.TaskAccept), actionOf(t, it, crew.TaskRecheck); r.Key != 1 || a.Key != 0 || c.Key != 3 {
+		t.Fatalf("the keys: %d %d %d", r.Key, a.Key, c.Key)
+	}
 	if !actionOf(t, it, crew.TaskAccept).Confirm || !strings.Contains(actionOf(t, it, crew.TaskAccept).Scope, "attempt 3") {
 		t.Fatalf("accept: %+v", actionOf(t, it, crew.TaskAccept))
 	}
@@ -396,6 +400,9 @@ func TestABlockerIsOneItem(t *testing.T) {
 	}
 	it := e.itemOf(t, ref)
 	cancel := actionOf(t, it, crew.TaskCancel)
+	if cancel.Key != 0 {
+		t.Fatalf("a task's command on a question has a key: %+v", cancel)
+	}
 	if !strings.Contains(it.Brief, "build is blocked: the API key is missing") || cancel.Label != "Cancel task build" || cancel.Expect == q || actionOf(t, it, "answer").Expect != q {
 		t.Fatalf("the blocker's item: %+v", it)
 	}

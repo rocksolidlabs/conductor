@@ -1,9 +1,11 @@
 package session
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
 )
@@ -76,8 +78,48 @@ func TestCleanMessage(t *testing.T) {
 	if got := CleanMessage("  hi\x00there\x1b[0m  "); got != "hithere[0m" {
 		t.Fatalf("got %q", got)
 	}
+	// Words cut where white space stands are at their bound all the same,
+	// cleaned once or again; words that were not cut are trimmed.
+	head, gap := strings.Repeat("x", MaxAttentionMessage-10), strings.Repeat(" ", 20)
+	for name, c := range map[string]struct{ in, want string }{
+		"more words than fit":          {head + gap + "and many more", head + " and many"},
+		"white space again":            {head + gap + "and" + gap + "many more", head + " and many"},
+		"its last space at the bound":  {strings.Repeat("x", MaxAttentionMessage-1) + gap + "y", strings.Repeat("x", MaxAttentionMessage-1)},
+		"white space was all too many": {head + gap + "and", head + " and"},
+		"white space alone past it":    {head + gap, head},
+		"a character across the bound": {strings.Repeat("x", 496) + strings.Repeat(" ", 8) + "\U0001F600", strings.Repeat("x", 496)},
+		"words that fit after a gap":   {strings.Repeat("x", 480) + strings.Repeat(" ", 19) + "é and more", strings.Repeat("x", 480) + " é and more"},
+		"a long word of wide letters":  {strings.Repeat("x", 497) + "\U0001F600", strings.Repeat("x", 497)},
+	} {
+		got := CleanMessage(c.in)
+		if j, err := json.Marshal(got); err != nil || got != c.want || CleanMessage(got) != got || !utf8.ValidString(got) || len(j)-2 > MaxAttentionMessage {
+			t.Errorf("%s: %d bytes ending %q, then %d", name, len(got), got[max(0, len(got)-12):], len(CleanMessage(got)))
+		}
+	}
 	if got := CleanMessage(strings.Repeat("x", 600)); len(got) != MaxAttentionMessage {
 		t.Fatalf("len %d", len(got))
+	}
+}
+
+// Words the server cuts for an attention say so, wherever white space stood:
+// at their bound, with "…" at their end, and the same cleaned again (#1436).
+func TestCleanAttentionMarksItsCut(t *testing.T) {
+	for name, in := range map[string]string{
+		"white space at the start":  "    " + strings.Repeat("x", 700),
+		"white space at the cut":    strings.Repeat("x", 492) + strings.Repeat(" ", 8) + "and a clause",
+		"a character across it":     strings.Repeat("x", 495) + "\U0001F600 and more",
+		"control characters inside": strings.Repeat("x\x00", 600),
+	} {
+		got := CleanAttention(in)
+		if len(got) < MaxAttentionMessage-3 || len(got) > MaxAttentionMessage || !strings.HasSuffix(got, "…") || !utf8.ValidString(got) || CleanAttention(got) != got || CleanMessage(got) != got {
+			t.Errorf("%s: %d bytes ending %q", name, len(got), got[max(0, len(got)-12):])
+		}
+	}
+	whole := strings.Repeat("x", MaxAttentionMessage)
+	for in, want := range map[string]string{"  hi\x00there ": "hithere", whole: whole, "  " + whole + "  ": whole} {
+		if got := CleanAttention(in); got != want {
+			t.Errorf("not cut: %d bytes, want %d", len(got), len(want))
+		}
 	}
 }
 

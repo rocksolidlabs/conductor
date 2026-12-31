@@ -345,6 +345,16 @@ export async function viaMore(page: Page, name: string): Promise<void> {
 }
 
 /**
+ * Opens an item this page has just answered on Needs you: once the answer is taken the page leaves the item (#1436), and what became
+ * of it is under Recent, its latest action first.
+ */
+export async function openAnswered(page: Page, ref: string): Promise<void> {
+  await expect.poll(() => new URL(page.url()).searchParams.get('item'), { message: `the page leaves ${ref}` }).not.toBe(ref)
+  await page.locator(`[data-recent-row="${ref}"]`).first().click()
+  await expect(page.locator(`[data-inbox-item="${ref}"]`)).toBeVisible()
+}
+
+/**
  * The address of the page of what needs you with `ref` the open item, as the router spells it (it may leave `:` and `/` unencoded).
  * On a wide window the page opens its oldest item by itself through the address (UX1 PR-21), so a spec that means "the page is open"
  * reads the path (`pagePath`), and one that means "this item is open" reads this.
