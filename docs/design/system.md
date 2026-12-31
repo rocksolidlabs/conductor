@@ -522,12 +522,18 @@ Enter does and what else the box shows:
   with nothing sent to it.
 - Brakeman's answer arrives as a board. Asking needs no Yolo.
 
-Not yet: everywhere. Launch agent, New ticket and Launch run are three
-doors to three forms, a crew is launched from the Crews page, and Brakeman
-is asked on a page of its own. A copy of its own for one agent alone is
-not built: only a crew's members have one.
+Built: the box with its words, Name, Who, Where, Yolo and Start, as a panel
+over the page (a dialog to the keys). All choices shows the Launch agent
+dialog over the same opening, with everything it had; whatever brings an
+agent, a folder or arguments along opens that dialog.
 
-Checks: none yet.
+Not yet: Ask Brakeman; crews and New crew under Who; names in the words that
+become choices; a copy of its own for one agent (only a crew's members have
+one); the plus in a phone's bottom bar. New ticket and Launch run keep doors
+of their own.
+
+Checks: `web/e2e/new-work.spec.ts`, `web/app/utils/newWork.test.ts`,
+`web/app/composables/useNewWork.test.ts`.
 
 ### The words of the design
 

@@ -1,0 +1,177 @@
+<script setup lang="ts">
+import type { SessionInfo } from '~/composables/useSessions'
+import type { NewWorkPage } from '~/composables/useNewWork'
+import { chipStep, launchKey } from '~/utils/launch'
+import { restsPageKeys } from '~/utils/newWork'
+import type { AllowWay } from '~/utils/folderAllow'
+
+/**
+ * The box that New work opens (docs/design/system.md, The box that starts work): what you want, who does it and where, and Start. What
+ * it knows is the shared launch (useNewWork), the Launch agent dialog's too: All choices shows that dialog over the same opening. What
+ * looks for an element is here.
+ */
+const open = defineModel<boolean>('open', { default: false })
+const emit = defineEmits<{ launched: [session: SessionInfo] }>()
+const work = useNewWork()
+const {
+  state, message, onTaskInput, messageError, hasWords, submitting, starting, launchable, error, errorCode,
+  offered, listNote, yoloShown, yoloOff, note, nameField, argsProblem, argsShown,
+  folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, moreLine,
+} = work
+const whoId = useId()
+const root = useTemplateRef<HTMLElement>('root')
+const box = () => root.value?.closest<HTMLElement>('[role="dialog"]') ?? null
+const find = (selector: string) => box()?.querySelector<HTMLElement>(selector) ?? null
+const WORDS = 'textarea[data-new-work-words]'
+
+// The folder's line (FolderAllowLine), as the dialog has it: checked again before every start.
+const folderLine = useTemplateRef<{ check: () => Promise<boolean>; blocks: boolean; way: AllowWay }>('folderLine')
+const lineBlocks = computed(() => !!folderLine.value?.blocks)
+function onFolderAllowed() {
+  cwdRefused.value = null
+  void nextTick(() => find('[data-new-work-start]')?.focus())
+}
+async function folderReady(): Promise<boolean> {
+  return !folderLine.value || folderUnchecked.value || folderLine.value.check()
+}
+const focusFolder = () => void nextTick(() => find('[data-dir-input] input')?.focus())
+
+// The agents as chips: one Tab stop, the arrows within it; a press of the pointer hands the cursor back to the words.
+const chipIds = computed(() => offered.value.map((a) => a.id))
+const chipTab = (id: string) => ((chipIds.value.includes(state.agentId) ? state.agentId : chipIds.value[0]) === id ? 0 : -1)
+function onChipKey(e: KeyboardEvent) {
+  const next = chipStep(chipIds.value, state.agentId, e.key)
+  if (!next) return
+  e.preventDefault()
+  state.agentId = next
+  void nextTick(() => find(`[data-launch-agent="${CSS.escape(next)}"]`)?.focus())
+}
+function pickChip(id: string, e: MouseEvent) {
+  state.agentId = id
+  if (e.detail > 0) find(WORDS)?.focus()
+}
+
+// The cursor: in the words as the box opens, and as it closes back on what opened it, unless the new session takes it or All choices
+// shows the dialog (which then gives it back itself).
+let opener: HTMLElement | null = null
+let keepCursorAway = false
+function onOpenFocus(e: Event) {
+  e.preventDefault()
+  opener = document.activeElement as HTMLElement | null
+  find(WORDS)?.focus()
+}
+function onCloseFocus(e: Event) {
+  if (keepCursorAway) e.preventDefault()
+  keepCursorAway = false
+}
+function allChoices() {
+  keepCursorAway = true
+  work.allChoices(opener)
+}
+
+/** From the press until its answer the fields take no input; the focus waits on the box itself, where Escape still closes it. */
+function holdFocus(): () => void {
+  const was = document.activeElement as HTMLElement | null
+  box()?.focus()
+  return () => void nextTick(() => was?.isConnected && was.focus())
+}
+const page: NewWorkPage = { emit, holdFocus, folderReady, focusFolder, folderLine: () => folderLine.value, keepCursorAway: () => (keepCursorAway = true) }
+const start = () => void work.submit(page)
+
+/** Whether Enter starts now: without words, or for an agent that takes none, only the Start button does. */
+const enterStarts = computed(() => launchable.value && hasWords.value)
+
+/** Enter in the words and in Name starts, and Ctrl or Cmd+Enter from any field; a plain Enter is never a new line in the words. */
+function onKeyCapture(e: KeyboardEvent) {
+  const at = e.target as HTMLElement | null
+  const inWords = !!at?.matches?.(WORDS)
+  const starts = launchKey(e, inWords || !!at?.matches?.('input[data-new-work-name]'))
+  if (starts || (inWords && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229)) e.preventDefault()
+  if (!starts) return
+  e.stopPropagation()
+  if (enterStarts.value) start()
+}
+/** A plain key pressed outside a text field is not the page's behind. */
+function onKey(e: KeyboardEvent) {
+  if (restsPageKeys(e, !!(e.target as HTMLElement | null)?.closest?.('input, textarea, [contenteditable]'))) e.stopPropagation()
+}
+const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, onKeydownCapture: onKeyCapture, onKeydown: onKey }
+</script>
+
+<template>
+  <UModal v-model:open="open" title="What's next?" :ui="{ content: 'max-w-xl', body: 'p-0 sm:p-0', footer: 'p-4 sm:px-5' }" :content="content">
+    <template #body>
+      <div ref="root" class="flex flex-col gap-4 p-4 sm:p-5" :aria-busy="submitting || undefined" :inert="submitting || undefined" data-new-work>
+        <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-triangle-alert" :title="error" :data-launch-error-code="errorCode || undefined" data-launch-error />
+        <div class="flex flex-col gap-2">
+          <UFormField name="words" :error="messageError || undefined">
+            <UTextarea v-model="message" autoresize :rows="3" :maxrows="6" placeholder="Write it as you would to a colleague" aria-label="What's next?" class="w-full" enterkeyhint="go" data-new-work-words @input="onTaskInput" />
+          </UFormField>
+          <UFormField label="Name" name="name" orientation="horizontal" :ui="{ root: 'items-center justify-start gap-3', container: 'min-w-0 flex-1', label: 'text-muted' }">
+            <UInput v-model="state.name" size="sm" :placeholder="nameField.placeholder" class="w-full" data-new-work-name />
+          </UFormField>
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <span :id="whoId" class="text-sm font-medium">Who</span>
+          <div class="flex flex-wrap gap-1.5" role="radiogroup" :aria-labelledby="whoId" data-new-work-who @keydown="onChipKey">
+            <UTooltip v-for="a in offered" :key="a.id" :text="a.description" :disabled="!a.description">
+              <button
+                type="button"
+                role="radio"
+                :aria-checked="state.agentId === a.id"
+                :tabindex="chipTab(a.id)"
+                class="flex min-w-0 max-w-full items-center gap-2 rounded-md border px-2 py-1 text-left text-sm transition-colors max-sm:min-h-11"
+                :class="state.agentId === a.id ? 'border-primary bg-primary/5 font-semibold ring-1 ring-primary' : 'border-default font-medium hover:border-accented'"
+                :data-launch-agent="a.id"
+                @click="pickChip(a.id, $event)"
+              >
+                <SessionAvatar :agent-id="a.id" size="sm" :solid="state.agentId === a.id" />
+                <span class="min-w-0 [overflow-wrap:anywhere]">{{ a.name }}</span>
+              </button>
+            </UTooltip>
+            <p v-if="listNote === 'checking'" class="flex items-center gap-2 text-sm text-muted" data-agents-checking>
+              <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" /> Checking which agents are installed here…
+            </p>
+            <p v-else-if="listNote" class="text-sm text-muted" data-none-available>
+              <template v-if="listNote === 'none-installed'">No agent in the catalog is installed on this server. <NuxtLink to="/agents" class="underline" @click="open = false">See the Agents page</NuxtLink> for what is missing.</template>
+              <template v-else>No agents in the catalog.</template>
+            </p>
+          </div>
+          <!-- What is set in All choices and not shown here is named, and is a press away. -->
+          <button v-if="moreLine" type="button" class="self-start text-left text-sm text-muted underline-offset-2 hover:underline [overflow-wrap:anywhere] max-sm:min-h-11" data-new-work-with @click="allChoices">With <code class="font-mono">{{ moreLine }}</code></button>
+          <p v-if="note" role="status" class="flex items-start gap-1.5 text-sm [overflow-wrap:anywhere]" :class="note.tone === 'error' ? 'text-error' : 'text-warning'" data-launch-note :data-launch-note-tone="note.tone">
+            <UIcon name="i-lucide-triangle-alert" class="mt-0.5 size-4 flex-none" />{{ note.words }}
+          </p>
+        </div>
+
+        <UFormField label="Where" name="cwd" :error="(folderRefusal && !lineBlocks ? folderRefusal.words : lineBlocks) || undefined" data-new-work-where>
+          <DirInput v-model="state.cwd" :placeholder="folderPlaceholder" name="cwd" picker-title="Where the session runs" lined />
+          <FolderAllowLine ref="folderLine" :path="folderSent" :off="folderUnchecked" @use="(p: string) => (state.cwd = p)" @allowed="onFolderAllowed" @leave="open = false" />
+          <template v-if="folderRefusal && !lineBlocks" #error>
+            <span data-launch-folder-refused>{{ folderRefusal.words }}<template v-if="folderRefusal.settings"> <NuxtLink to="/settings?section=folders" class="underline" @click="open = false">Settings</NuxtLink>{{ folderRefusal.after }}</template></span>
+          </template>
+        </UFormField>
+      </div>
+    </template>
+    <template #footer>
+      <div class="flex w-full flex-col gap-3">
+        <div class="flex w-full flex-wrap items-center gap-x-4 gap-y-2">
+          <UTooltip text="The agent runs commands and changes files without asking you.">
+            <div class="flex min-w-0 items-center max-sm:min-h-11" :inert="submitting || undefined" data-launch-yolo>
+              <USwitch v-model="yoloShown" :disabled="!!yoloOff" :ui="{ label: 'font-medium' }" data-yolo-switch>
+                <template #label>Yolo <span class="font-normal text-muted" data-yolo-words>{{ yoloOff || 'skips permission prompts' }}</span></template>
+              </USwitch>
+            </div>
+          </UTooltip>
+          <div class="ms-auto flex items-center gap-2" :inert="submitting || undefined">
+            <UButton label="All choices" color="neutral" variant="ghost" class="max-sm:min-h-11" data-new-work-all @click="allChoices" />
+            <UButton label="Start" icon="i-lucide-play" :loading="submitting || starting" :disabled="!state.agentId || !!messageError || (argsShown && !!argsProblem)" class="max-sm:min-h-11" data-new-work-start @click="start">
+              <template v-if="enterStarts" #trailing><UKbd value="enter" size="sm" class="max-sm:hidden" data-new-work-enter /></template>
+            </UButton>
+          </div>
+        </div>
+      </div>
+    </template>
+  </UModal>
+</template>

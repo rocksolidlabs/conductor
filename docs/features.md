@@ -835,6 +835,30 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   reload forgets them. The global palette's row for a live run reads Message
   the crew…, and its verb Message to <run>: "…".
 
+### New work
+
+- **New work opens one box, "What's next?"** (#1465): the words first, the
+  cursor in them; a small Name, its placeholder the name the words give; Who,
+  the agents as chips, opening on the one used last; Where; Yolo; Start; and
+  **All choices**, which shows the Launch agent dialog over the same opening,
+  everything as it stands and nothing read again. The button above the
+  sessions' list, the rail's plus, `N`, Commands, the empty pages, Agents and
+  the welcome's plain buttons open it. What brings an agent, a folder or
+  arguments along (Launch <agent> here, Launch another like this, Clone with
+  options…) opens the dialog, as before.
+- **Enter starts** from the words and from Name, Ctrl or Cmd+Enter from any
+  field; Shift+Enter is a new line. Without words Enter does nothing, and
+  Start opens the agent with nothing sent. An agent that takes no first words
+  is opened by Start alone, and the words stay for the next start.
+- **One agent, never two.** A start on its way holds every further one, also
+  after the box was closed and opened again, and the key that started an agent
+  (or opened the box) types nothing anywhere until it is let go: not in the
+  new terminal, not in Chat, not on a button (`utils/heldPress.ts`). Both hold
+  in the dialog too.
+- The words live as long as the page: closed and opened again they stand, a
+  reload or another sign-in empties them. While the box is open a plain
+  letter or digit pressed outside a field is not the page's.
+
 ### Launch agent
 
 - **Launch agent** (UX3 R26, R26b, #1164). The dialog says what it is for
