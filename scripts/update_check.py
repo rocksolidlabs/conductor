@@ -235,7 +235,7 @@ class Sitting:
                 read(f"/api/runs/{id}/tasks/{task['id']}")  # its attempts and what each handed in, the ledger's own
             read(f"/api/runs/{id}/candidates")
 
-        for path in ("/api/dispatch/people", "/api/dispatch/views", "/api/ui/layout", "/api/ui/palette", "/api/ui/pins"):
+        for path in ("/api/dispatch/people", "/api/dispatch/views", "/api/ui/layout", "/api/ui/palette", "/api/ui/pins", "/api/launch/last"):
             read(path)
         for record in read("/api/history/sessions")["records"]:
             read(f"/api/history/sessions/{record['id']}")
@@ -303,6 +303,12 @@ class Sitting:
         self.ends(self.do("POST", f"/api/crews/{crew.get('crew', crew)['id']}/launch", {})["run"]["id"])
         session = self.do("POST", "/api/sessions", {"agentId": "shell", "name": "Shell " + tag, "cwd": str(self.root / "home" / "repo")})
         self.do("DELETE", "/api/sessions/" + session.get("session", session)["id"])
+        if not first:  # What the published release has no route or field for yet: the last launch's effort, then its place.
+            session = self.do("POST", "/api/sessions", {"agentId": "thinker", "effort": "high", "cwd": str(self.root / "home" / "repo")})
+            self.do("DELETE", "/api/sessions/" + session.get("session", session)["id"])
+            said["/api/launch/last", "models.thinker.effort"] = "high"
+            self.op("/keep", folder=str(self.root / "home" / "repo"), words="Kept " + tag)
+            said["/api/launch/last", "place"] = "keep"
         return said
 
     def said(self):
@@ -330,7 +336,8 @@ def check(published, this, where):
     subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "First"], check=True)
     (where / "robot.py").write_text(ROBOT)
     robot = {"id": "robot", "name": "Robot", "command": [sys.executable, str(where / "robot.py")], "allowArgs": True, "signal": {"kind": "none"}}
-    (where / "conductor.json").write_text(json.dumps({"catalog": {"agents": [robot]}}))
+    thinker = {**robot, "id": "thinker", "name": "Thinker", "adapter": "claude"}
+    (where / "conductor.json").write_text(json.dumps({"catalog": {"agents": [robot, thinker]}}))
     s = Sitting(published, where)
     try:
         s.make("before the update", True)
