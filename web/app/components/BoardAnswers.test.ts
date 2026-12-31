@@ -13,13 +13,17 @@ describe('a board that rests', () => {
   it('disables every answer, the Send of its line, every command and the yes of a question asked first', () => {
     const pressed = tags('UButton').filter((t) => /data-inbox-action=|data-inbox-line-send|data-inbox-confirm/.test(t))
     expect(pressed.length).toBeGreaterThanOrEqual(4)
-    for (const t of pressed) expect(t).toMatch(/:disabled="[^"]*\bresting\b[^"]*"/)
+    for (const t of pressed) {
+      expect(t).toMatch(/:disabled="[^"]*\bresting\b[^"]*"/)
+      expect(t, 'a press begun on it is seen in every browser').toContain('disabled:pointer-events-none')
+    }
   })
 
   it('sends nothing for a press that reaches it all the same: a click, Send, Enter in the field, a yes', () => {
-    expect(src).toMatch(/function press\(a: InboxAction\) \{\n {2}if \(props\.resting\) return\n/)
-    expect(src).toMatch(/function confirm\(\) \{\n {2}if \(props\.resting\) return\n/)
-    expect(src).toMatch(/function sendLine\(\) \{\n {2}const a = line\.value\n {2}if \(props\.resting \|\| /)
+    expect(src).toContain('const dropped = () => props.resting || pressInRest()')
+    expect(src).toMatch(/function press\(a: InboxAction\) \{\n {2}if \(dropped\(\)\) return\n/)
+    expect(src).toMatch(/function confirm\(\) \{\n {2}if \(dropped\(\)\) return\n/)
+    expect(src).toMatch(/function sendLine\(\) \{\n {2}const a = line\.value\n {2}if \(dropped\(\) \|\| /)
   })
 
   it('leaves its field open to typing, and the ways out of it', () => {

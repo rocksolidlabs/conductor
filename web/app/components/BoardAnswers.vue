@@ -97,13 +97,22 @@ const question = computed(() => {
   return { title: `${a.label}?`, detail: a.scope }
 })
 
+/**
+ * The press that reaches an answer began while the board rested, though it is let go after: dropped as one made whole in the rest is.
+ * A disabled answer lets the pointer through to the board (`disabled:pointer-events-none`): not every browser says that a press began on
+ * a disabled button.
+ */
+const pressInRest = usePressInRest(() => !!props.resting)
+/** Nothing pressed now is sent. */
+const dropped = () => props.resting || pressInRest()
+
 function press(a: InboxAction) {
-  if (props.resting) return
+  if (dropped()) return
   if (a.confirm) asking.value = a
   else emit('act', props.item.ref, a)
 }
 function confirm() {
-  if (props.resting) return
+  if (dropped()) return
   const a = asking.value
   asking.value = null
   if (a) emit('act', props.item.ref, a)
@@ -111,7 +120,7 @@ function confirm() {
 /** Sends the typed line; it stays in the field until the page says it was sent (`taken`), as typed when it was not (#654). */
 function sendLine() {
   const a = line.value
-  if (props.resting || !a || !text.value.trim()) return
+  if (dropped() || !a || !text.value.trim()) return
   emit('act', props.item.ref, a, text.value, holdLine(text))
 }
 /** A held key's repeats answer nothing: Enter's in the line's field or on a button, Space's on a button. A comment's text keeps them. */
@@ -133,7 +142,7 @@ const WORDS = { label: 'text-clip whitespace-normal overflow-visible min-w-0 tex
     <UAlert v-if="card && item.now" :color="item.actions.length ? 'warning' : 'neutral'" variant="subtle" :icon="item.actions.length ? 'i-lucide-triangle-alert' : 'i-lucide-info'" :title="item.now" data-inbox-now />
     <p v-if="cardYolo && item.actions.length" class="text-xs text-warning text-pretty" data-inbox-plan-yolo>{{ cardYolo.label }}: {{ cardYolo.words }}</p>
     <div v-for="a in answers" :key="`${a.name}:${a.input}`" class="flex flex-col gap-1">
-      <UButton :label="a.label" color="primary" variant="soft" size="lg" block class="min-h-11 justify-start text-left" :ui="WORDS" :loading="busy === a.label" :disabled="!!busy || resting" :aria-keyshortcuts="numbers && a.key ? String(a.key) : undefined" :data-inbox-action="a.name" :data-action-label="a.label" @click="press(a)">
+      <UButton :label="a.label" color="primary" variant="soft" size="lg" block class="min-h-11 justify-start text-left disabled:pointer-events-none" :ui="WORDS" :loading="busy === a.label" :disabled="!!busy || resting" :aria-keyshortcuts="numbers && a.key ? String(a.key) : undefined" :data-inbox-action="a.name" :data-action-label="a.label" @click="press(a)">
         <template v-if="numbers && a.key && busy !== a.label" #leading><span :class="CAP" data-mono="key" :data-key="a.key" aria-hidden="true" /></template>
       </UButton>
       <p v-if="scopesShown" class="text-xs text-muted text-pretty" data-action-scope>{{ a.scope }}</p>
@@ -146,7 +155,7 @@ const WORDS = { label: 'text-clip whitespace-normal overflow-visible min-w-0 tex
     <form v-if="line" class="flex flex-col gap-1" data-inbox-line @submit.prevent="sendLine">
       <div class="flex gap-2">
         <UInput v-model="text" :placeholder="line.label" size="lg" class="min-w-0 flex-1" :disabled="!!busy" data-inbox-line-input />
-        <UButton type="submit" label="Send" icon="i-lucide-send" size="lg" class="min-h-11" :loading="busy === line.label" :disabled="!!busy || resting || !text.trim()" data-inbox-line-send />
+        <UButton type="submit" label="Send" icon="i-lucide-send" size="lg" class="min-h-11 disabled:pointer-events-none" :loading="busy === line.label" :disabled="!!busy || resting || !text.trim()" data-inbox-line-send />
       </div>
       <p v-if="scopesShown" class="text-xs text-muted text-pretty" data-action-scope>{{ line.scope }}</p>
     </form>
@@ -154,7 +163,7 @@ const WORDS = { label: 'text-clip whitespace-normal overflow-visible min-w-0 tex
     <div v-if="lasting.length" class="mt-4 flex flex-col gap-2" data-inbox-lasting>
       <p class="text-xs text-muted">{{ MODE_CHOICE }}</p>
       <div v-for="a in lasting" :key="`${a.name}:${a.input}`" class="flex flex-col gap-1">
-        <UButton :label="a.label" color="warning" variant="soft" size="lg" block class="min-h-11 justify-start text-left" :ui="WORDS" :loading="busy === a.label" :disabled="!!busy || resting" :data-inbox-action="a.name" :data-action-label="a.label" @click="press(a)" />
+        <UButton :label="a.label" color="warning" variant="soft" size="lg" block class="min-h-11 justify-start text-left disabled:pointer-events-none" :ui="WORDS" :loading="busy === a.label" :disabled="!!busy || resting" :data-inbox-action="a.name" :data-action-label="a.label" @click="press(a)" />
         <p v-if="scopesShown" class="text-xs text-muted text-pretty" data-action-scope>{{ a.scope }}</p>
       </div>
     </div>
@@ -178,7 +187,7 @@ const WORDS = { label: 'text-clip whitespace-normal overflow-visible min-w-0 tex
         :icon="a.name === 'start' ? 'i-lucide-play' : undefined"
         size="lg"
         block
-        class="min-h-11 justify-start text-left"
+        class="min-h-11 justify-start text-left disabled:pointer-events-none"
         :ui="WORDS"
         :loading="busy === a.label"
         :disabled="!!busy || resting"
@@ -222,7 +231,7 @@ const WORDS = { label: 'text-clip whitespace-normal overflow-visible min-w-0 tex
       <template #footer>
         <div class="flex w-full justify-end gap-2" @keydown.capture="dropRepeat">
           <UButton label="Keep it" color="neutral" variant="ghost" class="min-h-11" @click="asking = null" />
-          <UButton :label="asking?.label ?? ''" :color="asking?.name === 'accept' ? 'warning' : 'error'" class="min-h-11" :disabled="resting" data-inbox-confirm @click="confirm" />
+          <UButton :label="asking?.label ?? ''" :color="asking?.name === 'accept' ? 'warning' : 'error'" class="min-h-11 disabled:pointer-events-none" :disabled="resting" data-inbox-confirm @click="confirm" />
         </div>
       </template>
     </UModal>

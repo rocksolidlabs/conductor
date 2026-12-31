@@ -144,6 +144,65 @@ test('two clicks on one spot answer the first question; the board that takes its
   await answeredWith(b, 'no')
 })
 
+/** A press begun on `at` while the board rests and let go once it is lit: the test's `down` and `up`, a real mouse's or finger's. */
+async function across(page: Page, o: Question, down: () => Promise<void>, up: () => Promise<void>) {
+  await rests(page, o)
+  await page.clock.runFor(REST_MS - 125)
+  await expect(choice(page, o, 'Yes')).toBeDisabled()
+  await down()
+  await page.clock.runFor(125)
+  await expect(choice(page, o, 'Yes')).toBeEnabled()
+  await up()
+}
+
+test('a mouse pressed while the board rests and let go once it is lit answers nothing; the next click does', async ({ browser }) => {
+  const a = await question('across a', 'First?', YES_NO)
+  const b = await question('across b', 'Second?', YES_NO)
+  const page = await held(browser)
+  await lights(page, a)
+  await page.keyboard.press('1')
+  await rests(page, b)
+  await page.mouse.move(...(await centre(choice(page, b, 'Yes'))))
+  await across(page, b, () => page.mouse.down(), () => page.mouse.up())
+  await choice(page, b, 'No').click()
+  // Had the first press been sent, the session's first line would be its yes.
+  await answeredWith(b, 'no')
+  await answeredWith(a, 'yes')
+})
+
+test('a finger put down while the board rests and lifted once it is lit answers nothing; the next tap does', async ({ browser }) => {
+  const b = await question('finger', 'First?', YES_NO)
+  const page = await held(browser, undefined, { width: 390, height: 844, touch: true })
+  await page.locator(`[data-inbox-row="${b.ref}"]`).tap()
+  await rests(page, b)
+  const [x, y] = await centre(choice(page, b, 'Yes'))
+  const cdp = await page.context().newCDPSession(page)
+  await across(
+    page,
+    b,
+    async () => void (await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })),
+    async () => void (await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })),
+  )
+  await choice(page, b, 'No').tap()
+  await answeredWith(b, 'no')
+})
+
+test('a No that allows from now on stands apart, in amber, with no number', async ({ browser }) => {
+  const a = await question('a no that grants', 'Should I ask before each edit?', [
+    { label: 'Yes, ask each time', input: 'ask\r' },
+    { label: 'No, always allow edits', input: 'always\r' },
+    { label: "No, don't ask again", input: 'never\r' },
+  ])
+  const page = await held(browser)
+  await lights(page, a, 'Yes, ask each time')
+  await expect(card(page, a).locator('[data-inbox-lasting] [data-inbox-action]')).toHaveText(['No, always allow edits', "No, don't ask again"])
+  expect(await caps(page)).toEqual({ 'Yes, ask each time': '1', 'No, always allow edits': '', "No, don't ask again": '' })
+  await page.keyboard.press('2')
+  await page.keyboard.press('3')
+  await page.keyboard.press('1')
+  await answeredWith(a, 'ask')
+})
+
 test('Enter held on a focused answer answers one question', async ({ browser }) => {
   const a = await question('enter a', 'First?', YES_NO)
   const b = await question('enter b', 'Second?', YES_NO)

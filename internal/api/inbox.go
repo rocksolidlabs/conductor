@@ -318,18 +318,23 @@ func (it *inboxItem) number() {
 	}
 }
 
-// lastingWords are an answer's own words that say it allows from now on, for
-// one its agent's recipe does not mark (session.Option's Mode).
-var lastingWords = regexp.MustCompile(`(?i)\balways\s+allow\b|\bdon['’]t\s+ask\s+again\b|\bfor\s+this\s+session\b|\ballow\s+reading\s+from\b`)
+// grantingWords are an answer's own words that say it allows from now on,
+// for one its agent's recipe does not mark (session.Option's Mode): in a no
+// as well, whose question may be the other way round ("Should I ask before
+// each edit?": "No, always allow edits").
+var grantingWords = regexp.MustCompile(`(?i)\balways\s+allow\b|\bdon['’]t\s+ask\s+again\b`)
+
+// lastingWords speak of lasting, and say that a yes does; in a no they may
+// as well refuse ("No, skip for this session").
+var lastingWords = regexp.MustCompile(`(?i)\bfor\s+this\s+session\b|\ballow\s+reading\s+from\b`)
 
 // widerYes begins a yes that says more than yes: each known one of an agent's
 // dialog lasts, and its words may have been cut to their first row on the way
 // here (a session on another computer), so it has no key whatever they say.
 var widerYes = regexp.MustCompile(`(?i)^yes,\s+(and|allow)\b`)
 
-// saysNo begins a no: most allow nothing, whatever words follow, so none is
-// said to last by its words. Words cannot tell the few that do ("No, always
-// allow edits"), so one that speaks of lasting has no key all the same.
+// saysNo begins a no: one that only speaks of lasting (lastingWords) is not
+// said to last, but has no key all the same.
 var saysNo = regexp.MustCompile(`(?i)^no\b`)
 
 // numberedOption is a choice of the agent's question with what its place in
@@ -349,8 +354,8 @@ func numbered(a session.Attention, cut bool) []numberedOption {
 	out := make([]numberedOption, len(a.Options))
 	for i, o := range a.Options {
 		words, known := a.ChoiceWords(i)
-		speaks := lastingWords.MatchString(words)
-		out[i] = numberedOption{Option: o, lasts: o.Mode || speaks && !saysNo.MatchString(o.Label)}
+		grants, speaks := grantingWords.MatchString(words), lastingWords.MatchString(words)
+		out[i] = numberedOption{Option: o, lasts: o.Mode || grants || speaks && !saysNo.MatchString(o.Label)}
 		wider := a.Source == session.SourceQuestion && widerYes.MatchString(o.Label)
 		if i < 9 && known && !out[i].lasts && !speaks && !wider && !cut && a.Source != session.SourceTrust {
 			out[i].key = i + 1
