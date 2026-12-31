@@ -184,7 +184,7 @@ export class Transcript {
     }
   }
 
-  /** The connection's own read-back ended, whole or not: the chat counts as read in, which its page is told. */
+  /** The connection's own read-back ended, whole or not, or a page of its replay is refused: the chat counts as read in, which its page is told. */
   readIn(): void {
     this.due = null
     this.version++
@@ -217,7 +217,7 @@ export class Transcript {
       return true
     }
     if (msg.t !== 'page' || msg.reqId) return false
-    if (!pageValid(msg.entries)) return !!(this.due = null)
+    if (!pageValid(msg.entries)) return this.readIn(), false
     for (const e of msg.entries) this.put(e)
     let seq = this.due?.first ?? 0
     while (this.entries.has(seq)) seq++

@@ -504,6 +504,20 @@ describe("a chat's reading-in (#1461)", () => {
   })
 })
 
+describe("a replay's page refused (#1461)", () => {
+  it('tellsThePage: what it holds is not taken, and the page is told that the chat is no longer read in', async () => {
+    const f = fakeTransport()
+    const conn = useSessionConnection(() => f.transport)
+    await conn.connect({ cols: 80, rows: 24 })
+    conn.transcript.welcome({ way: 'protocol', transcript: { first: 1, last: 9, mark: 9 } })
+    const was = conn.transcriptVersion.value
+    f.owner.transcript({ t: 'page', entries: [{ seq: 9 }] as never, first: 1, last: 9 })
+    expect(conn.transcript.due).toBeNull()
+    expect(conn.transcript.entries.size).toBe(0)
+    expect(conn.transcriptVersion.value).toBeGreaterThan(was)
+  })
+})
+
 describe('one read of the history at a time (#1415)', () => {
   const entry = (seq: number, over = {}) => ({ seq, mark: seq, rev: 0, at: '2026-12-29T00:00:00Z', kind: 'text' as const, turn: 1, text: `words ${seq}`, ...over })
   const run = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => entry(from + i))

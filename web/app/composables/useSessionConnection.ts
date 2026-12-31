@@ -258,8 +258,9 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
     t.onControl((msg) => control(t, msg))
     t.onTranscript((msg) => {
       if (transport.value !== t) return
-      if (transcript.take(msg)) {
-        transcriptVersion.value = transcript.version
+      const took = transcript.take(msg)
+      transcriptVersion.value = transcript.version
+      if (took) {
         // A replay that left changes out is read back before its mark is held (see Chat sessions: `more`).
         if (msg.t === 'page' && msg.more && transcript.gap !== null) readBack()
       }
