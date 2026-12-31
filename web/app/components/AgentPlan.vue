@@ -30,8 +30,7 @@ const props = withDefaults(
 /** The plan's text came and is drawn next: the chat then places the card (ChatView's drawing). */
 const emit = defineEmits<{ drawing: []; answered: [] }>()
 /** An answer given here, once it is over (ChatView's goOn). */
-const root = useTemplateRef<HTMLElement>('root')
-const mine = useOwnAnswer(() => root.value, () => props.entry, () => emit('answered'))
+const mine = useOwnAnswer(() => props.entry, () => emit('answered'))
 
 const open = computed(() => props.entry.state === 'open')
 const end = computed(() => permissionEnd(props.entry))

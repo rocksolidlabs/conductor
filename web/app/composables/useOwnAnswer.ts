@@ -8,14 +8,15 @@ export function isTall(card: HTMLElement | null): boolean {
 
 /**
  * An answer a person gives in a chat's card, as the card itself follows it: `done` runs once the answer was taken and the card is drawn
- * closed, in whichever order the two come, for a card that was tall as the answer was given (`always`: whatever its height).
+ * closed, in whichever order the two come, for a card (its `root`) that was tall as the answer was given (`always`: whatever its height).
  */
-export function useOwnAnswer(card: () => HTMLElement | null, entry: () => TranscriptEntry, done: () => void) {
+export function useOwnAnswer(entry: () => TranscriptEntry, done: () => void) {
+  const card = useTemplateRef<HTMLElement>('root')
   const taken = ref(false)
   let tall = false
   watch(() => taken.value && entry().state !== 'open', (over) => over && tall && done(), { flush: 'post' })
   return {
-    given: () => (tall = isTall(card())),
+    given: () => (tall = isTall(card.value)),
     took: (always = false) => {
       tall ||= always
       taken.value = true

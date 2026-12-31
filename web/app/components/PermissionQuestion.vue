@@ -45,8 +45,7 @@ const props = withDefaults(
 /** The card grows with no entry coming: its input was read, or its reason came, and is drawn next (ChatView's drawing). */
 const emit = defineEmits<{ drawing: []; answered: [] }>()
 /** An answer given here, once it is over (ChatView's goOn). */
-const root = useTemplateRef<HTMLElement>('root')
-const mine = useOwnAnswer(() => root.value, () => props.entry, () => emit('answered'))
+const mine = useOwnAnswer(() => props.entry, () => emit('answered'))
 
 const open = computed(() => props.entry.state === 'open')
 /** A request a tool server passed on: no call, the server's claims. */
