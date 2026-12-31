@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -174,7 +175,7 @@ func (s *Server) handleSelfCrew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op := func() dispatch.Op { return dispatch.Op{Actor: agentActor(info.AgentID), ID: rand.Text()} }
-	if tk.Project, err = s.folderProject(ctx, ds, op, info.Cwd); err != nil {
+	if tk.Project, err = s.folderProject(ctx, ds, op, info.Cwd, ""); err != nil {
 		s.formFailed(w, "project", err)
 		return
 	}
@@ -251,18 +252,40 @@ func (s *Server) asSession(c *crew.Crew, local *session.Local) {
 	}
 }
 
-// folderProject is the key of the project a session's folder cwd is in: the
-// one whose folder is cwd, or the nearest above it in the same repository;
-// made when there is none, named for the folder.
-func (s *Server) folderProject(ctx context.Context, ds *dispatch.Store, op func() dispatch.Op, cwd string) (string, error) {
+// folderProject is the key of the project the folder cwd is in (projectAt);
+// made when there is none, named for the folder, its key letters, or where
+// none are given the first of projectKeyOf's that is free.
+func (s *Server) folderProject(ctx context.Context, ds *dispatch.Store, op func() dispatch.Op, cwd, letters string) (string, error) {
 	s.formed.making.Lock()
 	defer s.formed.making.Unlock()
+	if key, err := s.projectAt(ctx, ds, cwd); err != nil || key != "" {
+		return key, err
+	}
+	name := folderProjectName(cwd)
+	first := cmp.Or(letters, projectKeyOf(name))
+	for n := 1; ; n++ {
+		key := first
+		if n > 1 {
+			key += strconv.Itoa(n)
+		}
+		rc, err := ds.CreateProject(ctx, op(), dispatch.NewProject{Key: key, Name: cmp.Or(name, key), Cwd: cwd})
+		if err == nil && rc.Refusal == dispatch.RefusalKeyTaken && letters == "" && n < 999 {
+			continue
+		}
+		return key, refusedOp(rc, err)
+	}
+}
+
+// projectAt is the key of the project the folder cwd is in: the one whose
+// folder is cwd, or the nearest above it in the same repository; "" for
+// none. Outside a repository only a project of cwd itself counts.
+func (s *Server) projectAt(ctx context.Context, ds *dispatch.Store, cwd string) (string, error) {
 	folders, err := ds.ProjectFolders(ctx)
 	if err != nil {
 		return "", err
 	}
 	_, repo, err := gitcli.RepoOf(ctx, cwd)
-	if err != nil {
+	if err != nil && !errors.Is(err, gitcli.ErrNotRepo) && !errors.Is(err, exec.ErrNotFound) {
 		return "", err
 	}
 	key, nearest := "", ""
@@ -271,13 +294,21 @@ func (s *Server) folderProject(ctx context.Context, ds *dispatch.Store, op func(
 		if err != nil || !folderWithin(cwd, dir) || len(dir) <= len(nearest) {
 			continue
 		}
-		if _, common, err := gitcli.RepoOf(ctx, dir); err == nil && common == repo {
-			key, nearest = f.Key, dir
+		if dir != cwd {
+			if repo == "" {
+				continue
+			}
+			if _, common, err := gitcli.RepoOf(ctx, dir); err != nil || common != repo {
+				continue
+			}
 		}
+		key, nearest = f.Key, dir
 	}
-	if key != "" {
-		return key, nil
-	}
+	return key, nil
+}
+
+// folderProjectName is the name of a project made for the folder cwd.
+func folderProjectName(cwd string) string {
 	name := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || r == utf8.RuneError {
 			return -1
@@ -287,18 +318,7 @@ func (s *Server) folderProject(ctx context.Context, ds *dispatch.Store, op func(
 	if r := []rune(name); len(r) > dispatch.MaxProjectName {
 		name = string(r[:dispatch.MaxProjectName])
 	}
-	first := projectKeyOf(name)
-	for n := 1; ; n++ {
-		key := first
-		if n > 1 {
-			key += strconv.Itoa(n)
-		}
-		rc, err := ds.CreateProject(ctx, op(), dispatch.NewProject{Key: key, Name: cmp.Or(name, key), Cwd: cwd})
-		if err == nil && rc.Refusal == dispatch.RefusalKeyTaken && n < 999 {
-			continue
-		}
-		return key, refusedOp(rc, err)
-	}
+	return name
 }
 
 // projectKeyOf is a project's key for a folder's name, at most three
