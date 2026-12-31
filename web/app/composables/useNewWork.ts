@@ -1,6 +1,7 @@
 import { computed, hasInjectionContext, inject, onScopeDispose, provide, reactive, ref, watch, type InjectionKey } from 'vue'
 import type { AgentInfo, LaunchFolder, SessionInfo } from '~/composables/useSessions'
 import type { LaunchPrefill } from '~/composables/useLaunchModal'
+import type { KeepAt } from '~/composables/useDispatch'
 import { ApiError } from '~/composables/useApi'
 import { launchListNote, serverAgents, SHELL_ID } from '~/utils/agents'
 import { splitArgs } from '~/utils/argv'
@@ -11,7 +12,9 @@ import { argsHoldYolo, argsNameEffort, argsNameModel, launchNote, launchRefusal,
 import { effectiveYolo, hasYoloRecipe, yoloSummary, yoloUnavailable } from '~/utils/yolo'
 import { heldPress } from '~/utils/heldPress'
 import { launchTask, offersRunAs, readRunAs, writeRunAs } from '~/utils/launchWay'
-import { enterLine, whoLine, type FolderRead } from '~/utils/newWork'
+import { enterLine, lettersProblem, whoLine, type FolderRead } from '~/utils/newWork'
+import { ticketPath } from '~/utils/dispatch'
+import { mintCommandId } from '~/utils/tasks'
 import { markInput } from '~/utils/boxLine'
 import { OwnLines } from '~/utils/rowDrafts'
 import { afterLaunch, launchStorage, readLast, recordWays, recordWithin, withRecord, writeLast, type LastLaunch } from '~/utils/lastLaunch'
@@ -539,6 +542,91 @@ function makeNewWork() {
     return state.runsOn === 'server' && !messageError.value
   })
 
+  // Keep in Dispatch (#1465): the words become a ticket of the folder's project, and nothing starts. Where a folder has no project the
+  // letters its keys will carry are offered, to be changed before its first ticket, beside the projects that name no folder.
+  const dispatch = useDispatchApi()
+  const said = useLine()
+  const keepAt = ref<KeepAt | null>(null)
+  const keepLetters = ref('')
+  /** The project with no folder picked to take this one; '' for a new one. */
+  const keepFree = ref('')
+  const keeping = ref(false)
+  let keepAsks = 0
+  let offeredFor = ''
+  function readKeep() {
+    const n = ++keepAsks
+    const now = folderNow.value
+    if (!launchModal.box.value || now?.state !== 'allowed') return void (keepAt.value = null)
+    dispatch.keepAt(now.asked).then(
+      (r) => {
+        if (n !== keepAsks) return
+        keepAt.value = r
+        const offer = `${r.letters ?? ''} ${r.folder}`
+        if (offer === offeredFor) return
+        offeredFor = offer
+        keepLetters.value = r.letters ?? ''
+        keepFree.value = ''
+      },
+      () => n === keepAsks && (keepAt.value = null),
+    )
+  }
+  watch([() => launchModal.box.value, folderNow], readKeep)
+  const lettersWrong = computed(() => (keepAt.value && !keepAt.value.project && !keepFree.value ? lettersProblem(keepLetters.value) : ''))
+  /** Whether a press of Keep in Dispatch keeps now. */
+  const keepable = computed(() => !submitting.value && !starting.value && !!message.value.trim() && !lettersWrong.value)
+  /** A keep that was sent and never answered: the same words for the same folder go under its id again, so that they make one ticket. */
+  let unanswered: { opId: string; words: string; folder: string } | null = null
+
+  async function keep(page: NewWorkPage) {
+    if (!keepable.value) return
+    held.use()
+    const era = firstLines.era
+    const sentFrom = openings
+    const current = () => open.value && openings === sentFrom
+    const words = message.value
+    const folder = folderUsed.value
+    const none = keepAt.value && !keepAt.value.project
+    const how = !none ? {} : keepFree.value ? { project: keepFree.value } : { letters: keepLetters.value }
+    const back = page.holdFocus()
+    submitting.value = true
+    keeping.value = true
+    try {
+      const ready = await page.folderReady()
+      if (!current() || firstLines.era !== era) return
+      if (!ready) {
+        submitting.value = false
+        return page.focusFolder()
+      }
+      starting.value = true
+      error.value = ''
+      errorCode.value = ''
+      if (unanswered?.words !== words || unanswered.folder !== folder) unanswered = { opId: mintCommandId(), words, folder }
+      const { ticket } = await dispatch.keep({ opId: unanswered.opId, folder, words, ...how })
+      unanswered = null
+      said.add({ title: `Kept as ${ticket.key}`, icon: 'i-lucide-ticket', color: 'neutral', actions: [{ label: 'Open', to: ticketPath(ticket.key) }] })
+      if (message.value === words) {
+        message.value = ''
+        ownTask.set('')
+      }
+      if (openings !== sentFrom) return
+      open.value = false
+      state.name = ''
+    } catch (e) {
+      const status = e instanceof ApiError ? e.status : 0
+      if (status >= 400 && status < 500) unanswered = null
+      if (!current()) return
+      submitting.value = false
+      error.value = (e as Error).message
+      errorCode.value = e instanceof ApiError ? e.code : ''
+      readKeep()
+      back()
+    } finally {
+      starting.value = false
+      keeping.value = false
+      if (openings === sentFrom) submitting.value = false
+    }
+  }
+
   /** The line under Who, '' for an agent with nothing of the four to choose. */
   const whoSays = computed(() => {
     const of = accounts.doc.value?.accounts.find((a) => a.id === account.value)
@@ -556,6 +644,7 @@ function makeNewWork() {
   const enterSays = (phone: boolean) =>
     enterLine({
       starting: submitting.value || starting.value,
+      keeping: keeping.value,
       blocked: !!folderRefusal.value || !!folderNow.value?.state && folderNow.value.state !== 'allowed',
       tooLong: !!messageError.value,
       argWants: argsShown.value && !!argsProblem.value,
@@ -723,6 +812,6 @@ function makeNewWork() {
     model, efforts, effort, whoSays, modelError, modelNames, modelTwice, argsShown, argsProblem, recipeArgs, runsView,
     capacityQuery, usageOpen, usageFace, note, plainServer, command, localReady, arrived,
     folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, enterSays, usedFolders, folderNow, folderChosen, readFolder,
-    moreOpen, hasMore, moreLine,
+    moreOpen, hasMore, moreLine, keep, keeping, keepable, keepAt, keepLetters, keepFree, lettersWrong,
   }
 }

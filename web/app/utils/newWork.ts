@@ -68,10 +68,22 @@ export function folderChips(used: Array<{ path: string; branch?: string }>, end:
   return shown.map(({ path, branch }) => ({ path, branch, label: twice(path) ? path.split('/').filter(Boolean).slice(-2).join('/') || path : folderName(path) }))
 }
 
+/** The letters of a project's key as they are typed: capitals and digits, six at most. */
+export function keyLetters(typed: string): string {
+  return typed.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)
+}
+
+/** What is wrong with the letters of a project's key; '' for nothing. */
+export function lettersProblem(letters: string): string {
+  return /^[A-Z][A-Z0-9]{1,5}$/.test(letters) ? '' : 'Two to six letters or digits, a letter first.'
+}
+
 /** What the line beside Enter is made from: the box's state as it stands. */
 export interface EnterState {
   /** A start is on its way. */
   starting: boolean
+  /** The words are being kept in Dispatch. */
+  keeping?: boolean
   /** The folder cannot be used: its own line says why. */
   blocked: boolean
   tooLong: boolean
@@ -107,6 +119,7 @@ export interface LinePart {
  */
 export function enterLine(s: EnterState): LinePart[] {
   const say = (text: string) => [{ text }]
+  if (s.keeping) return say('It is being kept.')
   if (s.starting) return say('A start is on its way.')
   if (!s.agent) return []
   if (s.blocked) return say('Nothing starts in this folder.')

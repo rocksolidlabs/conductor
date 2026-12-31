@@ -3,7 +3,7 @@ import type { SessionInfo } from '~/composables/useSessions'
 import type { NewWorkPage } from '~/composables/useNewWork'
 import { SHELL_ID } from '~/utils/agents'
 import { chipStep, launchKey } from '~/utils/launch'
-import { folderChips, readLine, restsPageKeys, type FolderChip } from '~/utils/newWork'
+import { folderChips, folderName, keyLetters, readLine, restsPageKeys, type FolderChip } from '~/utils/newWork'
 import type { AllowWay } from '~/utils/folderAllow'
 
 /**
@@ -18,6 +18,7 @@ const {
   state, message, onTaskInput, messageError, hasWords, submitting, starting, launchable, error, errorCode,
   offered, listNote, yoloShown, yoloOff, note, nameField, argsProblem, argsShown, whoSays, modelError, modelTwice, selected,
   folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, usedFolders, folderNow, folderChosen, readFolder, runsOnChoice, enterSays, runAs,
+  keeping, keepable, keepAt, keepLetters, keepFree, lettersWrong,
 } = work
 const whoId = useId()
 const root = useTemplateRef<HTMLElement>('root')
@@ -132,6 +133,13 @@ function holdFocus(): () => void {
 }
 const page: NewWorkPage = { emit, holdFocus, folderReady, focusFolder, folderLine: () => folderLine.value, keepCursorAway: () => (keepCursorAway = true) }
 const start = () => void work.submit(page)
+const keep = () => void work.keep(page)
+
+// A folder with no project in Dispatch: the letters of the one made for it, or a project that names no folder yet.
+const NEW_PROJECT = 'new'
+const keepProjects = computed(() => [{ label: 'A new project', value: NEW_PROJECT }, ...(keepAt.value?.free ?? []).map((p) => ({ label: `${p.key} · ${p.name}`, value: p.key }))])
+const keepInto = computed({ get: () => keepFree.value || NEW_PROJECT, set: (v: string) => (keepFree.value = v === NEW_PROJECT ? '' : v) })
+const letters = computed({ get: () => keepLetters.value, set: (v: string) => (keepLetters.value = keyLetters(v)) })
 
 /** Whether Enter starts now: with words an agent that takes them, with none a shell; else only the Start button does. */
 const enterStarts = computed(() => launchable.value && (hasWords.value || (state.agentId === SHELL_ID && !message.value.trim())))
@@ -254,6 +262,18 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
             <span data-launch-folder-refused>{{ folderRefusal.words }}<template v-if="folderRefusal.settings"> <NuxtLink to="/settings?section=folders" class="underline" @click="open = false">Settings</NuxtLink>{{ folderRefusal.after }}</template></span>
           </template>
         </UFormField>
+
+        <div v-if="keepAt && !keepAt.project" class="flex flex-col gap-1.5 text-sm" data-new-work-project>
+          <p class="text-muted [overflow-wrap:anywhere]">{{ folderName(keepAt.folder) }} has no project in Dispatch yet. Its first ticket makes one.</p>
+          <div class="flex flex-wrap items-start gap-3">
+            <UFormField v-if="keepAt.free?.length" label="Project" name="keepProject" class="min-w-0">
+              <USelect v-model="keepInto" :items="keepProjects" size="sm" class="w-56 max-w-full" data-new-work-into />
+            </UFormField>
+            <UFormField v-if="!keepFree" label="Letters of its tickets" name="keepLetters" :error="lettersWrong || undefined">
+              <UInput v-model="letters" size="sm" class="w-28" :ui="{ base: 'font-mono' }" autocomplete="off" spellcheck="false" data-new-work-letters />
+            </UFormField>
+          </div>
+        </div>
       </div>
     </template>
     <template #footer>
@@ -280,7 +300,8 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
             </template>
           </p>
           <span class="sr-only" aria-live="polite" data-new-work-said>{{ lineSaid }}</span>
-            <UButton label="Start" icon="i-lucide-play" :loading="submitting || starting" :disabled="!state.agentId || !!messageError || (argsShown && !!argsProblem)" class="justify-center max-sm:min-h-11" data-new-work-start @click="start">
+            <UButton label="Keep in Dispatch" color="neutral" variant="outline" :loading="keeping" :disabled="!keepable" class="justify-center max-sm:min-h-11" data-new-work-keep @click="keep" />
+            <UButton label="Start" icon="i-lucide-play" :loading="(submitting || starting) && !keeping" :disabled="!state.agentId || !!messageError || (argsShown && !!argsProblem)" class="justify-center max-sm:min-h-11" data-new-work-start @click="start">
               <template v-if="enterStarts" #trailing><UKbd value="enter" size="sm" class="max-sm:hidden" data-new-work-enter /></template>
             </UButton>
         </div>

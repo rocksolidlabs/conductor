@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRenderer, h, nextTick, ref, type Ref } from 'vue'
 import type { AgentInfo, SessionInfo } from './useSessions'
+import type { KeepAt, KeepReply } from './useDispatch'
 import { ApiError } from './useApi'
 import { useLaunchModal } from './useLaunchModal'
 // Imported with the file, not inside a test. Its auto-imports are globals read when it is made, stubbed below.
@@ -33,6 +34,9 @@ let changes: Ref<number>
 let catalog: ReturnType<typeof held<Catalog>>
 let create: ReturnType<typeof held<SessionInfo>>
 let clone: ReturnType<typeof held<SessionInfo>>
+let keeps: ReturnType<typeof held<KeepReply>>
+let keepsAt: KeepAt
+let said: Array<{ title: string; actions: Array<{ label: string; to: string }> }>
 let checked: string[]
 let reads: { accounts: number; paths: number; last: number }
 
@@ -54,6 +58,9 @@ beforeEach(() => {
   catalog = held()
   create = held()
   clone = held()
+  keeps = held()
+  keepsAt = { folder: '/home/me', project: { key: 'CND', name: 'Conductor' } }
+  said = []
   checked = []
   reads = { accounts: 0, paths: 0, last: 0 }
   const kept = new Map<string, string>()
@@ -64,6 +71,8 @@ beforeEach(() => {
   })
   vi.stubGlobal('useLaunchModal', useLaunchModal)
   vi.stubGlobal('useSessions', sessionsStub)
+  vi.stubGlobal('useDispatchApi', () => ({ keepAt: async () => ({ ...keepsAt }), keep: keeps.ask }))
+  vi.stubGlobal('useLine', () => ({ add: (m: (typeof said)[number]) => void said.push(m) }))
   vi.stubGlobal('useWorkbenchToken', () => ({ token: ref('t'), hasToken: ref(true), changes }))
   vi.stubGlobal('useAttention', () => ({ sessions }))
   vi.stubGlobal('useApiBase', () => ({ httpBase: ref('http://conductor.test') }))
@@ -419,6 +428,86 @@ describe('the folder the line beside Enter names', () => {
     work.state.cwd = '/repo/shop'
     await settle()
     expect(said(work)).toBe('Enter starts Claude Code in shop.')
+  })
+})
+
+describe('Keep in Dispatch', () => {
+  /** The box open on words, its folder read, and its page. */
+  async function box(words = 'Cart total\nIt is wrong.') {
+    const work = here()
+    useLaunchModal().box.value = true
+    await settle()
+    catalog.calls.at(-1)?.answer(catalogOf('claude'))
+    work.message.value = words
+    await settle()
+    const p = pageOf()
+    p.page.folderReady = async () => true
+    return { work, ...p }
+  }
+  const sent = (i: number) => keeps.calls[i]!.args[0] as { opId: string; words: string; folder: string; letters?: string; project?: string }
+  const kept = (key: string): KeepReply => ({ ticket: { key, title: 'Cart total' }, project: { key: 'CND', made: false } })
+
+  it('keeps the words once however often it is pressed, says it at the foot with the way there, and empties the box', async () => {
+    const { work, page } = await box()
+    void work.keep(page)
+    void work.keep(page)
+    await settle()
+    expect(work.enterSays(false)).toEqual([{ text: 'It is being kept.' }])
+    void work.submit(page)
+    await settle()
+    expect(keeps.calls).toHaveLength(1)
+    expect(create.calls).toHaveLength(0)
+    expect(sent(0)).toEqual({ opId: expect.stringMatching(/^[0-9a-f]{16}$/), words: 'Cart total\nIt is wrong.', folder: '' })
+    keeps.calls[0]!.answer(kept('CND-7'))
+    await settle()
+    expect(said).toMatchObject([{ title: 'Kept as CND-7', actions: [{ label: 'Open', to: '/dispatch/CND/7' }] }])
+    expect([work.message.value, useLaunchModal().box.value, work.starting.value, work.submitting.value]).toEqual(['', false, false, false])
+  })
+  it('with no answer the same words go again under the same id, other words under another; after a refusal too', async () => {
+    const { work, page, told } = await box()
+    const press = async (fail: Error) => {
+      void work.keep(page)
+      await settle()
+      keeps.calls.at(-1)!.fail(fail)
+      await settle()
+    }
+    await press(new ApiError(0, 'network', 'Cannot reach the server'))
+    expect([work.error.value, work.message.value, useLaunchModal().box.value]).toEqual(['Cannot reach the server', 'Cart total\nIt is wrong.', true])
+    expect(told).toEqual(['held', 'back'])
+    await press(new ApiError(409, 'key_taken', 'taken'))
+    expect(sent(1).opId).toBe(sent(0).opId)
+    await press(new ApiError(503, 'dispatch_unavailable', 'no'))
+    expect(sent(2).opId).not.toBe(sent(0).opId)
+    work.message.value = 'other words'
+    await press(new ApiError(0, 'network', 'no'))
+    expect(sent(3).opId).not.toBe(sent(2).opId)
+    expect(said).toEqual([])
+  })
+  it('a folder with no project offers its letters, which go with the words; wrong ones keep nothing; a project with no folder goes in their place', async () => {
+    keepsAt = { folder: '/home/me/shop', letters: 'SHO', free: [{ key: 'FREE', name: 'Ideas' }] }
+    const { work, page } = await box()
+    expect(work.keepLetters.value).toBe('SHO')
+    work.keepLetters.value = 'S'
+    expect(work.keepable.value).toBe(false)
+    work.keepLetters.value = 'SHOP'
+    void work.keep(page)
+    await settle()
+    expect(sent(0)).toMatchObject({ letters: 'SHOP' })
+    keeps.calls[0]!.fail(new ApiError(409, 'key_taken', 'taken'))
+    await settle()
+    // The same offer read again leaves what was typed.
+    expect(work.keepLetters.value).toBe('SHOP')
+    work.keepFree.value = 'FREE'
+    void work.keep(page)
+    await settle()
+    expect(sent(1)).toMatchObject({ project: 'FREE' })
+    expect(sent(1)).not.toHaveProperty('letters')
+  })
+  it('without words nothing is kept', async () => {
+    const { work, page } = await box(' ')
+    void work.keep(page)
+    await settle()
+    expect(keeps.calls).toHaveLength(0)
   })
 })
 

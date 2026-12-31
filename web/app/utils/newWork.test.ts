@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { enterLine, folderChips, folderName, readLine, restsPageKeys, whoLine, type EnterState } from './newWork'
+import { enterLine, folderChips, folderName, readLine, keyLetters, lettersProblem, restsPageKeys, whoLine, type EnterState } from './newWork'
 
 const key = (key: string, over = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, ...over })
 
@@ -116,5 +116,14 @@ describe('the line under Who', () => {
     expect(whoLine({ usage: [], args: true })).toBe('With your arguments')
     expect(whoLine({ usage: [], effort: 'high', args: false })).toBe('High effort')
     expect(whoLine({ usage: ['Reading…'], args: false })).toBe('Reading…')
+  })
+})
+
+describe('the letters of a new project', () => {
+  it('are capitals and digits, two to six, a letter first', () => {
+    expect(keyLetters('sh-op 1é')).toBe('SHOP1')
+    expect(keyLetters('abcdefgh')).toBe('ABCDEF')
+    for (const ok of ['SA', 'SHOP', 'A1', 'ABCDEF']) expect(lettersProblem(ok)).toBe('')
+    for (const bad of ['', 'S', '1A', 'ABCDEFG', 'sa']) expect(lettersProblem(bad)).toBe('Two to six letters or digits, a letter first.')
   })
 })

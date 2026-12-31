@@ -548,6 +548,61 @@ test('the shell stands last under Who, is no agent, and says so', async ({ brows
   await expect(box.locator('[data-new-work-shell]')).toHaveText('A program of its own, not an agent')
 })
 
+test('Keep in Dispatch: two lines are a ticket of the folder\'s project, its first with the letters shown, and nothing starts', async ({ browser }) => {
+  const dir = folder(`shop-${mark()}`)
+  const page = await dayPage(browser, { server: own.started })
+  const seen = starts(page)
+  let box = await openBox(page)
+  const keep = () => box.locator('[data-new-work-keep]')
+  const letters = () => box.locator('input[data-new-work-letters]')
+  await expect(keep()).toBeDisabled()
+  await (await folderField(box)).fill(dir)
+  await wordsIn(box).fill('Cart total\nIt is wrong with a coupon.')
+  await expect(letters()).toHaveValue(/^[A-Z][A-Z0-9]+$/)
+  await letters().fill('s')
+  await expect(keep()).toBeDisabled()
+  const key = `K${mark().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-5)}`
+  await letters().fill(key.toLowerCase())
+  await expect(letters()).toHaveValue(key)
+  // Held, and pressed twice: one ticket.
+  let posts = 0
+  let go = () => {}
+  const held = new Promise<void>((r) => (go = r))
+  await page.route('**/api/dispatch/keep', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    posts++
+    await held
+    await route.fallback()
+  })
+  await keep().dblclick()
+  await expect.poll(() => posts).toBe(1)
+  await expect(lineOf(box)).toHaveText('It is being kept.')
+  go()
+  await expect(box).toHaveCount(0)
+  const said = page.locator('[data-line-left]').filter({ hasText: `Kept as ${key}-1` }).first()
+  await expect(said).toBeVisible()
+  await said.getByRole('link', { name: 'Open' }).or(said.getByRole('button', { name: 'Open' })).click()
+  await expect(page).toHaveURL(new RegExp(`/dispatch/${key}/1$`))
+  const t = await own.api.ok<{ ticket: { title: string; description: string } }>('GET', `/api/dispatch/tickets/${key}-1`)
+  expect(t.ticket).toMatchObject({ title: 'Cart total', description: 'It is wrong with a coupon.' })
+  // Once more there: no letters are asked, and the ticket is the next. Its words went with the first.
+  box = await openBox(page)
+  await expect(wordsIn(box)).toHaveValue('')
+  await (await folderField(box)).fill(dir)
+  await wordsIn(box).fill('second')
+  await expect(box.locator('[data-new-work-read]')).toBeVisible()
+  await expect(box.locator('[data-new-work-project]')).toHaveCount(0)
+  await page.unroute('**/api/dispatch/keep')
+  await page.route('**/api/dispatch/keep', (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'dispatch_unavailable', message: 'Dispatch is read-only' } }) }) : route.fallback()))
+  await keep().click()
+  await expect(box.locator('[data-launch-error]')).toContainText('Dispatch is read-only')
+  await expect(wordsIn(box)).toHaveValue('second')
+  await page.unroute('**/api/dispatch/keep')
+  await keep().click()
+  await expect(page.locator('[data-line-left]').filter({ hasText: `Kept as ${key}-2` }).first()).toBeVisible()
+  expect(seen.posts).toBe(0)
+})
+
 const folderChip = (box: Locator, path: string) => box.locator(`[data-folder-chip="${path}"]`)
 
 test('Where shows the folders used last by name, the last used lit; another one pressed is where the start goes, and no chip moves', async ({ browser }) => {

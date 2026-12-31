@@ -876,6 +876,16 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   of it ("git, main", "not in git"). Seen from another machine the button
   reads "Another folder or machine" and holds On this computer, which shows
   the dialog on that choice.
+- **Keep in Dispatch** writes the words down as a ticket and starts nothing:
+  the first line is its name, the rest its description (a first line longer
+  than a name may be is cut at a word, and the description then holds all of
+  it). The ticket goes to the project of the folder under Where, or the
+  nearest above it in the same repository. A folder with no project gets one
+  with its first ticket: the box shows the letters its tickets will carry,
+  to be changed before that, and offers the projects that name no folder yet,
+  one of which then takes the folder. The box closes, and the line at the foot
+  says "Kept as SA-1" with Open; a refusal stays in the box with the words. A
+  press sent twice makes one ticket (`POST /api/dispatch/keep`).
 - **One agent, never two.** A start on its way holds every further one, also
   after the box was closed and opened again, and the key that started an agent
   (or opened the box) types nothing anywhere until it is let go: not in the
