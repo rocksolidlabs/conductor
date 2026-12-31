@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -147,6 +148,55 @@ func TestRootCheckCallsAFolderThatCannotBeOpenedUnreadable(t *testing.T) {
 
 // The check's own bounds: a path of 4097 bytes, a NUL, a query that cannot
 // be read are 400; 4096 bytes are checked.
+// headAt makes dir a repository with its HEAD as head says.
+func headAt(t *testing.T, dir, head string) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(mkdir(t, filepath.Join(dir, ".git")), "HEAD"), []byte(head+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// The check names the branch a launch in the folder would stand on, and says
+// nothing of the repository of a folder agents may not use.
+func TestRootCheckNamesTheBranch(t *testing.T) {
+	for _, browse := range []string{config.BrowseRoots, config.BrowseAny} {
+		e := newTestEnv(t, func(c *config.Config) { c.Paths.Browse = browse })
+		repo := headAt(t, filepath.Join(e.root, "shop"), "ref: refs/heads/feat/pay")
+		detached := headAt(t, filepath.Join(e.root, "detached"), strings.Repeat("a", 40))
+		outside := headAt(t, realRoot(t, t.TempDir()), "ref: refs/heads/secret")
+		for _, tc := range []struct{ name, path, branch string }{
+			{"a repository", repo, "feat/pay"},
+			{"a folder deep in it", mkdir(t, filepath.Join(repo, "a", "b")), "feat/pay"},
+			{"no branch checked out", detached, ""},
+			{"no repository", mkdir(t, filepath.Join(e.root, "plain")), ""},
+			{"outside the folders agents may use", outside, ""},
+		} {
+			out := e.checkRoot(tc.path)
+			if got, there := out["branch"]; str(got) != tc.branch || there != (tc.branch != "") {
+				t.Errorf("%s, %s: branch %v, want %q", browse, tc.name, got, tc.branch)
+			}
+		}
+		// Changed on disk, the next check says so.
+		headAt(t, repo, "ref: refs/heads/main")
+		if out := e.checkRoot(repo); out["branch"] != "main" {
+			t.Errorf("after a change: %v", out["branch"])
+		}
+	}
+}
+
+// A reply with each of its texts at its bound, every byte escaped.
+func TestRootCheckReplyIsBounded(t *testing.T) {
+	long := strings.Repeat("\x01", maxPathQuery)
+	b, err := json.Marshal(rootCheckReply{Path: long, Real: long, State: "not_directory", Link: true, Refused: "conductor_data", Wide: "holds_data", Branch: strings.Repeat("\x01", session.MaxBranchLen)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > 64<<10 {
+		t.Errorf("%d bytes", len(b))
+	}
+}
+
 func TestRootCheckBoundsItsPath(t *testing.T) {
 	e := newTestEnv(t, nil)
 	for _, q := range []string{
