@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
-import { atRest, budget, dayPage, expect, test, type Session } from './fixtures'
+import { atRest, budget, dayPage, expect, openLaunchDialog, test, type Session } from './fixtures'
 import { ownServer, type OwnServer } from './own-server'
 
 // What Launch agent and New agent trial start from comes back on a page of a new origin, as the desktop app's page is after each
@@ -49,8 +49,7 @@ async function freshPage(browser: Parameters<typeof dayPage>[0]): Promise<Page> 
 
 async function openLaunch(page: Page): Promise<Locator> {
   budget(2 * STEP_MS)
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
   return dialog
 }

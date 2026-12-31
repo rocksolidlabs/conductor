@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserContext, Locator, Page, Route } from '@playwright/test'
-import { DAILY, atRest, dayPage, expect, test, type Session } from './fixtures'
+import { DAILY, atRest, dayPage, expect, openLaunchDialog, test, type Session } from './fixtures'
 import { noSideways, tapTarget } from './layout'
 import { ownServer, type OwnServer } from './own-server'
 
@@ -123,8 +123,7 @@ async function allowElsewhere(path: string) {
 
 /** The Launch dialog on the prompted stub, at rest. */
 async function openLaunch(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
   // By its id: while the built-in Claude Code's program is still being looked up it is listed too, under the same name (#281).
   const radio = dialog.locator('[data-launch-agent="prompted"]')

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DAILY, atRest, dayPage, expect, openMore, test } from './fixtures'
+import { DAILY, atRest, dayPage, expect, openLaunchDialog, openMore, test } from './fixtures'
 import { noSideways, probeColour, tapTarget } from './layout'
 import { ownServer, type OwnServer } from './own-server'
 
@@ -56,8 +56,7 @@ test.afterAll(async () => {
 
 /** The Launch dialog opened from the page's Launch agent button, once its Launch button is drawn. */
 async function openLaunch(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
   return dialog
 }

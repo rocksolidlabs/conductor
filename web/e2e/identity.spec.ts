@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures'
+import { expect, openLaunchDialog, test } from './fixtures'
 
 // The identity probe: each stub answers --version as its agent does, and the
 // Agents page says so; the goose stub answers as the Go migrations tool, an
@@ -31,7 +31,7 @@ test('the Launch dialog does not offer the impostor, and a plain launch of it is
     }, { timeout: 30_000 })
     .toBe(false)
   await page.goto('/')
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
+  await openLaunchDialog(page)
   const agents = page.getByRole('dialog').getByRole('radiogroup', { name: 'Agent' })
   await expect(agents.getByRole('radio', { name: 'Claude Code (e2e stub)' })).toBeVisible()
   await expect(agents.getByRole('radio', { name: 'Goose (e2e stub)' })).toHaveCount(0)

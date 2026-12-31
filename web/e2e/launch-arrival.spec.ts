@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, openSync } from 'node:fs'
 import { join } from 'node:path'
-import { endHosted, expect, hostedName, hostedSession, openMore, test } from './fixtures'
+import { endHosted, expect, hostedName, hostedSession, openLaunchDialog, openMore, test } from './fixtures'
 import { serverBinary } from './server'
 
 // The launch dialog's On this computer waits for the session the person starts in their own terminal: once a hosted session of the
@@ -24,8 +24,7 @@ test.afterEach(async ({ api }) => {
 test('On this computer: the session started there arrives, the dialog closes and the page is its own', async ({ page, api, state }) => {
   hostName = hostedName('arrival')
   await page.goto(`http://conductor.test:${state.port}/`)
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   await openMore(dialog)
   await dialog.getByRole('button', { name: 'On this computer' }).click()
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(hostName)
