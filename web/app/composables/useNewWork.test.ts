@@ -643,6 +643,17 @@ describe('Keep in Dispatch', () => {
   })
 })
 
+it("what the server's record says of the last launch stands at the second opening too, with nothing started between", async () => {
+  vi.stubGlobal('useSessions', () => ({ ...sessionsStub(), lastLaunch: async () => ({ v: 1, agent: 'claude', models: { claude: { model: 'opus', effort: 'high' } } }) }))
+  const list = catalogOf('claude')
+  list.agents = list.agents.map((a) => ({ ...a, efforts: ['low', 'high'] }))
+  const work = await opened(undefined, list)
+  expect([work.model.value, work.effort.value]).toEqual(['opus', 'high'])
+  await closed()
+  await opened(undefined, list)
+  expect([work.model.value, work.effort.value]).toEqual(['opus', 'high'])
+})
+
 describe('the effort goes as the model does', () => {
   const list = () => {
     const c = catalogOf('claude', 'codex', 'plain')
