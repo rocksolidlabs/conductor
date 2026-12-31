@@ -626,3 +626,25 @@ test('several lines sent from further up are followed, though their reply comes 
     await page.context().close()
   }
 })
+
+test("a tile of the Yard never places a tall question: it shows the end, as the question comes and as it is answered", async ({ browser }) => {
+  const { page, s } = await tall(browser, 'e2e tall tile', LOW[0]!)
+  const yard = await dayPage(browser, { server: own.started, width: 1440, height: 480, path: '/yard' })
+  try {
+    budget(4 * STEP_MS + 4 * LONG_MS)
+    const tile = yard.locator(`[data-session-tile][data-session-id="${s.id}"] [data-chat-tile]`)
+    await expect(tile).toBeVisible({ timeout: LONG_MS })
+    const end = () => expect.poll(() => tile.locator('[data-chat-scroll]').evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight))).toBeLessThanOrEqual(1)
+    const card = await asked(page, 'question long talk on')
+    const there = tile.locator('[data-agent-question]')
+    await expect(there).toHaveAttribute('data-permission-state', 'open', { timeout: LONG_MS })
+    expect(await there.evaluate((el) => (el as HTMLElement).offsetHeight - el.closest('[data-chat-scroll]')!.clientHeight), 'the card is taller than the tile').toBeGreaterThan(48)
+    await end()
+    await card.locator('button[data-agent-question-choice]').first().click()
+    await expect(there).not.toHaveAttribute('data-permission-state', 'open', { timeout: LONG_MS })
+    await end()
+  } finally {
+    await yard.context().close()
+    await page.context().close()
+  }
+})
