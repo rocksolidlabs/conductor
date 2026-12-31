@@ -84,6 +84,16 @@ describe("the server's record of the last launch (R89)", () => {
   })
 })
 
+it("keeps each agent's last effort beside its model, the server's record over it, and none where none was set", () => {
+  let v = afterLaunch({ models: {} }, launched({ model: 'opus', effort: 'high' }))
+  v = afterLaunch(v, launched({ agent: 'codex' }))
+  const back = readLast({ getItem: () => JSON.stringify(v) })
+  expect(back.models.claude).toEqual({ model: 'opus', names: ['opus'], effort: 'high' })
+  expect(back.models.codex).toEqual({ model: '', names: [] })
+  expect(withRecord(back, { agent: 'claude', models: { claude: { model: '', names: [], effort: 'low' } } }).models.claude).toEqual({ model: '', names: [], effort: 'low' })
+  expect(afterLaunch(v, launched({ model: 'opus' })).models.claude).toEqual({ model: 'opus', names: ['opus'] })
+})
+
 describe("the wait for the server's record, and each agent's way in it", () => {
   it('waits LAST_LAUNCH_WAIT_MS, or what the page was given as conductorLastLaunchMs when it is a positive number', () => {
     expect(lastLaunchWaitMs({})).toBe(LAST_LAUNCH_WAIT_MS)

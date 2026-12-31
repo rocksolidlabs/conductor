@@ -23,6 +23,11 @@ const (
 	// OperatorDeniedWords are what the agent is told with the operator's
 	// deny when the operator wrote no message of their own.
 	OperatorDeniedWords = "The operator denied this call."
+	// DeniedSayingWords is Claude Code's own sentence before what a person
+	// said as they denied a call: the words of a deny alone it gives the
+	// model as the call's result, and the model may take them for no more
+	// than that (#1427). A line break and the words follow it.
+	DeniedSayingWords = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:"
 )
 
 var (
@@ -194,6 +199,7 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 	if !allow {
 		v.ByPerson = true
 		v.Message = CleanMessage(a.Message)
+		v.OwnWords = v.Message != "" && r.plain != plainPlan
 		if a.Revise != "" {
 			// What a plan should do differently, word for word.
 			v.Message = a.Revise

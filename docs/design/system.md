@@ -319,12 +319,37 @@ a field, are not drawn. A maintainer decides before the queue has number
 keys. Until then a digit typed in a field is text, and one press has one
 board as its target.
 
-Not yet: everywhere. Today's number keys cannot be used for a queue:
+Not yet: everywhere but the Needs you page, as below. Other number keys
+cannot be used for a queue:
 `QuickReplyBar.vue` listens on the window, once for each bar on the page.
 It skips fields and terminals, but with a bar on each board one digit
 could answer several.
 
-Checks: none yet.
+On the Needs you page (#1436) these hold today:
+
+- Every board that appears, or whose question or answers change while it
+  is shown, rests for a second: its answers are dim and disabled, and no
+  click, tap or key answers, nor does a press begun in that second and let
+  go after it. The repeats of a held key never answer.
+- Once this window's own answer is taken and nothing is left to answer, the
+  page leaves the board: the oldest open one takes its place, and on a
+  phone the list shows. No one else's answer moves the page.
+- From 1024 px, an answer of the open board shows its number in a key cap,
+  the agent's own number, so that numbers may skip. None is given to an
+  answer that lasts or that asks first, to a question asked at start, to
+  one whose words are cut, to a dialog's "Yes, and …" or "Yes, allow …",
+  to a "No" whose words speak of what lasts ("No, skip for this session"),
+  to a plan with Yolo on, or to a run's decision.
+- A digit in a field, a terminal, the sidebar's list, the palette or a
+  run's tile, or while the pill or a dialog shows, is not the board's.
+- What lasts stands under the other answers and the field, in amber, with
+  one line that says so: a "No" that allows from now on as well ("No,
+  always allow edits").
+- A board is at most 700 px wide, and an answer's words wrap, never cut.
+
+Checks: `answer-keys.spec.ts`, `BoardAnswers.test.ts`,
+`useAnswerRest.test.ts`, `usePressInRest.test.ts` and
+`useAnswerKeys.test.ts`, for that page.
 
 ### Stop, and the words that wait
 
@@ -522,12 +547,20 @@ Enter does and what else the box shows:
   with nothing sent to it.
 - Brakeman's answer arrives as a board. Asking needs no Yolo.
 
-Not yet: everywhere. Launch agent, New ticket and Launch run are three
-doors to three forms, a crew is launched from the Crews page, and Brakeman
-is asked on a page of its own. A copy of its own for one agent alone is
-not built: only a crew's members have one.
+Built: the box with its switch (Start and Keep in Dispatch, each showing its
+key beside its name), its words, Name, Who, Where and Yolo, as a panel over
+the page (a dialog to the keys). All choices shows the Launch agent
+dialog over the same opening, with everything it had; whatever brings an
+agent, a folder or arguments along opens that dialog.
 
-Checks: none yet.
+Not yet: Ask Brakeman, whose choice is not shown and whose key does nothing;
+crews and New crew under Who; names in the words that
+become choices; a copy of its own for one agent (only a crew's members have
+one); the plus in a phone's bottom bar. New ticket and Launch run keep doors
+of their own.
+
+Checks: `web/e2e/new-work.spec.ts`, `web/app/utils/newWork.test.ts`,
+`web/app/composables/useNewWork.test.ts`.
 
 ### The words of the design
 

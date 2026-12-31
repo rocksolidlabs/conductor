@@ -47,6 +47,13 @@ export interface InboxAction {
   scope: string
   /** Asked first (Accept anyway, Cancel, Withdraw). */
   confirm?: boolean
+  /**
+   * The number key that presses it, 1 to 9: its place in the agent's own list (its item's, for a task's or a plan's). None for one
+   * that lasts or asks first, for a question asked at start, and where the question's words are cut.
+   */
+  key?: number
+  /** It allows from now on, not this request alone: drawn apart, in amber, and no number presses it. */
+  lasts?: boolean
   /** The operation's own route: `/ws/sessions/{id}` (the answer message), `POST /api/…`. */
   route: string
   /** The ref the action's steps are read under, when not the item's own: a blocker's question tracks its task's Cancel as the task's. */
@@ -84,6 +91,8 @@ export interface InboxItem {
   /** brief:<br-n>/<item>, the card the brief came from. */
   card?: string
   question: string
+  /** The question's words are at their bound: more of them may stand where it was asked. */
+  cut?: boolean
   answerer: string
   routedTo?: Array<{ kind: string; name: string }>
   routedRule?: string
@@ -472,11 +481,21 @@ export function rowLine(s: Pick<InboxSummary, 'title' | 'question' | 'brief'>): 
 }
 
 /**
- * The item a wide window opens by itself (UX1 PR-21): the oldest open row's ref when the window is at lg (`wide`), no item is in the
- * query and the list holds an open row; '' otherwise. Rows answered and not yet applied, alone, open nothing.
+ * Whether the listed row is a board this window answered (`answered`, each as it was then), which never opens again by itself (#1436).
+ * Only a task listed as failed later than the one answered asks anew: its ref is the same for every attempt. A question's ref says
+ * which question it is, so its time is never compared, and a time the same or older is a list that has not caught up.
  */
-export function firstToOpen(wide: boolean, openRef: string, sections: { open: ReadonlyArray<Pick<InboxSummary, 'ref'>> }): string {
-  return wide && !openRef ? (sections.open[0]?.ref ?? '') : ''
+export function staysAnswered(answered: ReadonlyArray<Pick<InboxSummary, 'ref' | 'since'>>, row: Pick<InboxSummary, 'ref' | 'since'>): boolean {
+  return answered.some((a) => a.ref === row.ref && !(row.ref.startsWith('task:') && Date.parse(row.since) > Date.parse(a.since)))
+}
+
+/**
+ * The item a wide window opens by itself (UX1 PR-21): the oldest open row's ref when the window is at lg (`wide`), no item is in the
+ * query and the list holds an open row; '' otherwise. Rows answered and not yet applied, alone, open nothing, and the items this
+ * window answered are passed over (staysAnswered).
+ */
+export function firstToOpen(wide: boolean, openRef: string, sections: { open: ReadonlyArray<Pick<InboxSummary, 'ref' | 'since'>> }, answered: ReadonlyArray<Pick<InboxSummary, 'ref' | 'since'>> = []): string {
+  return wide && !openRef ? (sections.open.find((s) => !staysAnswered(answered, s))?.ref ?? '') : ''
 }
 
 /**

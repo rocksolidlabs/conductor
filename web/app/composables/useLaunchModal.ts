@@ -10,9 +10,16 @@ export interface LaunchPrefill {
   clone?: { id: string; name: string; attempt: boolean; /** The source's directory as launched: a clone with the field blank runs there. */ cwd: string }
 }
 
-/** Open state of the Launch agent dialog, shared by the sidebar button, the N shortcut and the palette; `prefill` is taken as it opens. */
+// What the cursor goes back to once the dialog that All choices opened closes: what had opened the box. An element, so no app state.
+let opener: HTMLElement | null = null
+
+/**
+ * Where a launch shows, shared by the sidebar button, the N shortcut and the palette: the New work box (`box`), which asks for the words
+ * first, or the Launch agent dialog (`open`), for whatever brings something along; `prefill` is taken as it opens. One opening at a time.
+ */
 export function useLaunchModal() {
   const open = useState<boolean>('launchOpen', () => false)
+  const box = useState<boolean>('newWorkOpen', () => false)
   const prefill = useState<LaunchPrefill | null>('launchPrefill', () => null)
   // Counts the prefills given (#434 review round 1): one given while the dialog is open already (the palette's Clone with options…
   // of another session, over the dialog) is taken as a new opening; a bare show() while it is open changes nothing in it.
@@ -22,15 +29,31 @@ export function useLaunchModal() {
   const shown = useState<number>('launchShown', () => 0)
   return {
     open,
+    box,
+    /** All choices: the dialog over the same opening. Shown before the box goes, so that the opening is never seen closed. */
+    allChoices: (from: HTMLElement | null) => {
+      if (!box.value) return
+      opener = from
+      open.value = true
+      box.value = false
+    },
+    /** What had opened the box the dialog came from, once; null for a dialog opened by itself. */
+    takeOpener: (): HTMLElement | null => {
+      const from = opener
+      opener = null
+      return from?.isConnected ? from : null
+    },
     prefill,
     asked,
     shown,
     show: (p?: LaunchPrefill) => {
-      if (!p && open.value) return
+      if (!p && (open.value || box.value)) return
+      opener = null
       prefill.value = p ?? null
       if (p) asked.value++
       shown.value++
-      open.value = true
+      open.value = !!p
+      box.value = !p
     },
   }
 }

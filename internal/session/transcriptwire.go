@@ -146,7 +146,8 @@ func (r *transcriptRing) span() (first, last uint64) {
 }
 
 // pageFrames cuts entries, each as entryJSON makes it, into TRANSCRIPT pages
-// of at most proto.TranscriptPageRoom of entries, in order, each naming
+// of at most proto.MaxTranscriptPage entries (a client refuses a larger
+// page whole) and proto.TranscriptPageRoom of them, in order, each naming
 // reqID and saying first, last and more; one empty page when there are
 // none and empty is true.
 func pageFrames(reqID string, entries [][]byte, first, last uint64, more, empty bool) [][]byte {
@@ -160,7 +161,7 @@ func pageFrames(reqID string, entries [][]byte, first, last uint64, more, empty 
 		page.Entries, used = []json.RawMessage{}, -1
 	}
 	for _, b := range entries {
-		if len(page.Entries) > 0 && used+1+len(b) > proto.TranscriptPageRoom {
+		if len(page.Entries) == proto.MaxTranscriptPage || len(page.Entries) > 0 && used+1+len(b) > proto.TranscriptPageRoom {
 			flush()
 		}
 		page.Entries = append(page.Entries, b)

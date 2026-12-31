@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { type Api, expect, test, type Session } from './fixtures'
+import { type Api, expect, openAnswered, test, type Session } from './fixtures'
 import { stubFiles } from './held-helpers'
 
 // Needs you, a line typed as a question's answer (#1405), sent to a real session of the suite's server: by Send and by Enter it is
@@ -40,7 +40,8 @@ for (const way of WAYS) {
     await expect(p.send).toBeEnabled()
     await press(page, way, p)
     await expect.poll(() => o.stub.entered(line), { message: 'the line is entered into the session' }).toBe(true)
-    // Taken: its steps say so, and the field is gone with the question.
+    // Taken: the page leaves it; opened again, its steps say so, and the field is gone with the question.
+    await openAnswered(page, o.ref)
     await expect(p.card.locator('[data-step="validated"]')).toHaveAttribute('data-step-state', 'done')
     await expect(p.field).toHaveCount(0)
     expect(o.stub.typedLines().split('\n').filter((l) => l === line)).toHaveLength(1)
@@ -56,6 +57,8 @@ for (const way of WAYS) {
     await page.goto(`/decisions?item=${encodeURIComponent(o.ref)}`)
     const p = parts(page, o.ref)
     await p.field.fill(line)
+    // The board has rested: the press below is refused by the session, not swallowed here.
+    await expect(p.send).toBeEnabled()
     await api.ok('POST', `/api/sessions/${o.s.id}/attention`, { state: 'working' })
     await expect(page.locator(`[data-inbox-row="${o.ref}"]`)).toHaveCount(0)
     await expect(p.field).toHaveValue(line)

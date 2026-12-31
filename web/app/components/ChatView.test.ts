@@ -96,16 +96,16 @@ describe('the chat', () => {
     expect(terminal).toContain(':opens-changes="opensChanges"')
     expect(terminal).toContain('opensChanges: false')
     const pages = (p: string) => readFileSync(new URL(`../pages/${p}`, import.meta.url), 'utf8')
-    // The session's whole view is SessionView, which its page and a crew's page draw (UX3 R72).
-    const sessionView = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+    // The session's whole view is SessionBoard, which its page and a crew's page draw through SessionView (UX3 R72).
+    const sessionView = readFileSync(new URL('./SessionBoard.vue', import.meta.url), 'utf8')
     expect(sessionView).toMatch(/operator\s+opens-changes/)
     for (const p of ['yard.vue', 'roundhouse.vue', 'join/[token].vue']) expect(pages(p), p).not.toContain('opens-changes')
   })
 
   it("noBarBesideTheQuestion: where the chat shows a permission question, no reply bar repeats it", () => {
     const pages = (p: string) => readFileSync(new URL(`../pages/${p}`, import.meta.url), 'utf8')
-    // The session's whole view is SessionView, which its page and a crew's page draw (UX3 R72).
-    const sessionView = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+    // The session's whole view is SessionBoard, which its page and a crew's page draw through SessionView (UX3 R72).
+    const sessionView = readFileSync(new URL('./SessionBoard.vue', import.meta.url), 'utf8')
     expect(sessionView).toContain(`<QuickReplyBar v-else-if="!askInChat && !(way === 'protocol' && answersInChat(attention))"`)
     expect(sessionView).toContain(`<QuickReplyBar v-if="!answersInChat(attention)"`)
     expect(pages('join/[token].vue')).toContain(`<QuickReplyBar v-if="!(joinWay === 'protocol' && answersInChat(attention))"`)
@@ -126,7 +126,7 @@ describe('the chat', () => {
     // The terminal hands the page's card to its chat, and the session page fills it in Chat alone.
     const terminal = readFileSync(new URL('./TerminalView.vue', import.meta.url), 'utf8')
     expect(terminal).toContain('<template v-if="$slots.ask" #ask><slot name="ask" /></template>')
-    const page = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8') // the session's whole view (UX3 R72)
+    const page = readFileSync(new URL('./SessionBoard.vue', import.meta.url), 'utf8') // the session's whole view (UX3 R72)
     expect(page).toContain('<template v-if="askInChat" #ask>')
   })
 
@@ -241,7 +241,7 @@ describe('the chat', () => {
   })
 
   it('namesTheAgentWhereverItsPictureIs: every page that hands the chat an agent\'s id hands it the agent\'s name too', () => {
-    const pages = ['../components/SessionView.vue', '../pages/join/[token].vue', '../pages/yard.vue', '../pages/roundhouse.vue']
+    const pages = ['../components/SessionBoard.vue', '../pages/join/[token].vue', '../pages/yard.vue', '../pages/roundhouse.vue']
     for (const page of pages) {
       const src = readFileSync(new URL(page, import.meta.url), 'utf8')
       const views = src.match(/<TerminalView\b[^>]*?\/?>/g) ?? []
@@ -281,7 +281,7 @@ describe('the chat', () => {
     expect(terminal).toContain('<ChatView v-else-if="chatShown" tile :connection="conn" read-only :operator="operator" class="absolute inset-0 z-10" />')
     const pages = (p: string) => readFileSync(new URL(`../pages/${p}`, import.meta.url), 'utf8')
     for (const p of ['yard.vue', 'roundhouse.vue', 'join/[token].vue']) expect(pages(p), p).not.toContain('open-terminal')
-    const sessionView = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+    const sessionView = readFileSync(new URL('./SessionBoard.vue', import.meta.url), 'utf8')
     expect(sessionView).toContain(':open-terminal="terminalSide ? openTerminal : null"')
     // The same press as the switch's Terminal side: its held words or its move, through the page's own handlers.
     expect(sessionView).toContain("const p = sidePress(switched.value, 'terminal')")
@@ -345,7 +345,7 @@ describe('a held message (issue 1382)', () => {
 })
 
 describe("the page's More, a phone's switch", () => {
-  const session = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+  const session = readFileSync(new URL('./SessionBoard.vue', import.meta.url), 'utf8')
   it("presses a side as the switch does: the selected Terminal of a session that opens in Chat ends the opening", () => {
     expect(session).toContain('onSelect: () => pressSide(w),')
     expect(session).toMatch(/function pressSide\(side: SessionWay\) \{\n\s+const p = sidePress\(switched\.value, side\)/)
@@ -354,7 +354,7 @@ describe("the page's More, a phone's switch", () => {
 })
 
 describe('a session that ends while it opens', () => {
-  const session = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+  const session = readFileSync(new URL('./SessionBoard.vue', import.meta.url), 'utf8')
   it('is not starting and opens nothing: the terminal is drawn, and no line says a move to come', () => {
     expect(terminal).toContain("const starting = computed(() => !props.compact && !ended.value && ")
     expect(terminal).toContain(":data-opening=\"starting ? 'starting' : conn.opens.value && !ended ? 'shown' : undefined\"")

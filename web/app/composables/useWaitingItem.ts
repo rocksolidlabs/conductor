@@ -1,6 +1,10 @@
 import { KIND_SUBJECTS } from '~/utils/brakeman'
+import type { ActCame } from './useInboxActs'
 import { onceTaken, type ReplyTaken } from '~/utils/reply'
 import { decisionIdOf, recentFor, trackKey, unknownWords, type InboxAction, type InboxItem, type RecentEntry } from '~/utils/inbox'
+
+/** What the page says of a ref the server holds nothing by. */
+const NOT_HELD = 'Nothing the server holds goes by this name now.'
 
 /**
  * One waiting item, read whole and answered over the workbench's own routes (#1405): the item with its one-at-a-time reads, its DR1
@@ -44,6 +48,8 @@ export function useWaitingItem(openRef: () => string, openAction: () => { receip
   /** The open item as last read whole; null before it is read, or when it names nothing the server holds (`missing`). */
   const item = ref<InboxItem | null>(null)
   const missing = ref('')
+  /** The server holds nothing by the ref now, which no failed read says. */
+  const gone = computed(() => missing.value === NOT_HELD)
   /** The feedback of the item shown, and only of it: an action under way, or its refusal, on another item is that item's. */
   const shownFeedback = computed(() => (item.value ? acts.feedback.value[item.value.ref] : undefined))
   const busy = computed(() => shownFeedback.value?.busy ?? '')
@@ -89,7 +95,7 @@ export function useWaitingItem(openRef: () => string, openAction: () => { receip
     } catch (e) {
       if (n !== opened) return
       item.value = null
-      missing.value = (e as { status?: number }).status === 404 ? 'Nothing the server holds goes by this name now.' : (e as Error).message
+      missing.value = (e as { status?: number }).status === 404 ? NOT_HELD : (e as Error).message
     }
   }
   watch(openRef, (r) => {
@@ -161,9 +167,10 @@ export function useWaitingItem(openRef: () => string, openAction: () => { receip
   /**
    * Does one action through its own operation's route (useInboxActs: its receipt kept in this browser's recent list before the reply
    * comes back, its one outcome decided there). The action names the item it was drawn for: one pressed for an item no longer shown
-   * does nothing. Whatever item is shown when it comes back is read again.
+   * does nothing. Whatever item is shown when it comes back is read once more before this answers what the send came to (nothing when
+   * nothing was sent for it): one read begun then, however long others go on asking for more; the list follows by itself.
    */
-  async function act(ref: string, a: InboxAction, text?: string, taken?: ReplyTaken) {
+  async function act(ref: string, a: InboxAction, text?: string, taken?: ReplyTaken): Promise<ActCame['how'] | undefined> {
     const it = item.value
     if (!it || it.ref !== ref || acts.pending(ref)) {
       taken?.('held')
@@ -176,8 +183,11 @@ export function useWaitingItem(openRef: () => string, openAction: () => { receip
     const told = onceTaken(taken)
     const came = await acts.act(it, a, text, told)
     told(!came ? 'held' : came.how === 'confirmed' || came.how === 'unconfirmed' ? 'sent' : 'refused')
-    await readItem()
+    // A read begun before the answer came back may land after this one: another follows it.
+    if (reader) reader.again = true
+    await readOnce(opened)
     void inbox.changed()
+    return came?.how
   }
 
   /**
@@ -194,5 +204,5 @@ export function useWaitingItem(openRef: () => string, openAction: () => { receip
     await acts.comment(it, ticket, body)
   }
 
-  return { item, missing, record, now, latest, delivery, busy, refusal, unknown, out, act, comment, reread, confirmQuestion, askBrakeman, askingBrakeman, askAbout }
+  return { item, missing, gone, record, now, latest, delivery, busy, refusal, unknown, out, act, comment, reread, confirmQuestion, askBrakeman, askingBrakeman, askAbout }
 }

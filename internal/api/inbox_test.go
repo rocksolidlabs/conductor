@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -283,6 +285,147 @@ func TestInboxHeldTurnOffersNoAnswer(t *testing.T) {
 	}
 }
 
+// What a board's number keys rest on (#1436): an answer's key is its place
+// in the agent's own list, whatever the order it is drawn in; one that lasts
+// (marked by the recipe, or by its words) is said to and has none, nor has
+// any answer at start, of a question whose words are cut, or past 9. A line
+// is offered only where the session takes one.
+func TestInboxNumbersTheAnswers(t *testing.T) {
+	e := newTestEnv(t, nil)
+	id := sessionHex("numbers")
+	claude := []session.Option{{Label: "Yes", Input: "1"}, {Label: "Yes, and always allow access to tmp/ from this project", Input: "2"}, {Label: "Yes, and use auto mode", Input: "3", Mode: true}, {Label: "No", Input: "4"}}
+	many := make([]session.Option, 11)
+	for i := range many {
+		many[i] = session.Option{Label: fmt.Sprintf("c%d", i+1), Input: "x"}
+	}
+	plain := []session.Option{{Label: "Yes", Input: "1"}, {Label: "No", Input: "2"}}
+	yesNo := []string{"Yes 1", "No 2"}
+	for name, c := range map[string]struct {
+		a    session.Attention
+		want []string
+		line bool
+		cut  bool
+	}{
+		"the agent's places": {a: session.Attention{Message: "Allow?", Source: session.SourceQuestion, Kind: session.KindPermission, Options: claude},
+			want: []string{"Yes 1", "Yes, and always allow access to tmp/ from this project 0 lasts", "No 4", "Yes, and use auto mode 0 lasts"}},
+		"the other wording": {a: session.Attention{Message: "Run it?", Source: session.SourceQuestion, Kind: session.KindPermission, Options: []session.Option{{Label: "Yes, and don't ask again for this command", Input: "1"}, {Label: "Yes, and don’t ask again", Input: "2"}, {Label: "Do not ask against it", Input: "3"}}},
+			want: []string{"Yes, and don't ask again for this command 0 lasts", "Yes, and don’t ask again 0 lasts", "Do not ask against it 3"}},
+		"a label cut, its words not known": {a: session.Attention{Message: "Edit it?", Source: session.SourceQuestion, Kind: session.KindPermission, Options: []session.Option{{Label: "Yes", Input: "1"}, {Label: "Yes, and allow Claude to edit files in this project's…", Input: "2"}, {Label: "Yes, allow reading from tmp/ from this project", Input: "3"}, {Label: "No", Input: "4"}}},
+			want: []string{"Yes 1", "Yes, and allow Claude to edit files in this project's… 0", "Yes, allow reading from tmp/ from this project 0 lasts", "No 4"}},
+		"a first row alone, from another computer": {a: session.Attention{Message: "Edit it?", Source: session.SourceQuestion, Kind: session.KindPermission, Options: []session.Option{{Label: "Yes, proceed", Input: "1"}, {Label: "Yes, and allow Claude to edit files in this project's .claude", Input: "2"}, {Label: "Yes, manually approve edits", Input: "3"}, {Label: "No", Input: "4"}}},
+			want: []string{"Yes, proceed 1", "Yes, and allow Claude to edit files in this project's .claude 0", "Yes, manually approve edits 3", "No 4"}},
+		"a yes and more, in words not known to last": {a: session.Attention{Message: "Allow it?", Source: session.SourceQuestion, Kind: session.KindPermission, Options: []session.Option{{Label: "Yes, and allow access to tmp/", Input: "1"}, {Label: "Yes, allow all edits during this session", Input: "2"}, {Label: "Yes, and add tests", Input: "3"}}},
+			want: []string{"Yes, and allow access to tmp/ 0", "Yes, allow all edits during this session 0", "Yes, and add tests 0"}},
+		"a yes and more, not off the screen": {a: session.Attention{Message: "Build it?", Source: session.SourceAPI, Options: []session.Option{{Label: "Yes, and add tests", Input: "1"}}}, want: []string{"Yes, and add tests 1"}},
+		"a no, whatever it says": {a: session.Attention{Message: "Read it?", Source: session.SourceQuestion, Kind: session.KindPermission, Options: []session.Option{{Label: "Yes", Input: "1"}, {Label: "No, skip for this session", Input: "2"}, {Label: "No, don't allow reading from tmp", Input: "3"}, {Label: "No, and tell Claude what to do differently", Input: "4"}}},
+			want: []string{"Yes 1", "No, skip for this session 0", "No, don't allow reading from tmp 0", "No, and tell Claude what to do differently 4"}},
+		"a no that grants": {a: session.Attention{Message: "Should I ask before each edit?", Source: session.SourceAPI, Options: []session.Option{{Label: "Yes, ask each time", Input: "1"}, {Label: "No, always allow edits", Input: "2"}, {Label: "No, don’t ask again", Input: "3"}, {Label: "No, stop here", Input: "4"}}},
+			want: []string{"Yes, ask each time 1", "No, always allow edits 0 lasts", "No, don’t ask again 0 lasts", "No, stop here 4"}},
+		"at start":                   {a: session.Attention{Message: "Trust it?", Source: session.SourceTrust, Kind: session.KindPrompt, Options: plain}, want: []string{"Yes 0", "No 0"}},
+		"at start, with no choices":  {a: session.Attention{Message: "The code?", Source: session.SourceTrust, Kind: session.KindPrompt}},
+		"a permission not read":      {a: session.Attention{Message: "Allow?", Source: session.SourceAPI, Kind: session.KindPermission}},
+		"a dialog that wants words":  {a: session.Attention{Message: "Which?", Source: session.SourceQuestion, Kind: session.KindPrompt, Options: plain}, want: yesNo},
+		"words cut to their bound":   {a: session.Attention{Message: strings.Repeat("a", session.MaxAttentionMessage-4), Source: session.SourceAPI, Kind: session.KindPrompt, Options: plain}, want: []string{"Yes 0", "No 0"}, line: true, cut: true},
+		"words just under the bound": {a: session.Attention{Message: strings.Repeat("a", session.MaxAttentionMessage-5), Source: session.SourceAPI, Options: plain}, want: yesNo},
+		"past nine":                  {a: session.Attention{Message: "Which?", Source: session.SourceAPI, Options: many}, want: []string{"c1 1", "c2 2", "c3 3", "c4 4", "c5 5", "c6 6", "c7 7", "c8 8", "c9 9", "c10 0"}},
+		"a prompt":                   {a: session.Attention{Message: "Which?", Source: session.SourceAPI, Kind: session.KindPrompt, Options: plain}, want: yesNo, line: true},
+		"a question with no choices": {a: session.Attention{Message: "Which name?", Source: session.SourceAPI}, line: true},
+	} {
+		c.a.State, c.a.ID = session.AttentionNeedsInput, "00000000000000aa"
+		it, ok := e.srv.newInboxRead(context.Background()).questionItem(session.Info{ID: id, Name: "numbers", Attention: c.a})
+		if !ok {
+			t.Fatalf("%s: no item", name)
+		}
+		var got []string
+		line := false
+		for _, a := range it.Actions {
+			if a.Text {
+				line = true
+				if a.Key != 0 || a.Lasts {
+					t.Errorf("%s: the line %+v", name, a)
+				}
+				continue
+			}
+			words := fmt.Sprintf("%s %d", a.Label, a.Key)
+			if a.Lasts {
+				words += " lasts"
+			}
+			got = append(got, words)
+		}
+		if !slices.Equal(got, c.want) || line != c.line || it.Cut != c.cut {
+			t.Errorf("%s: %q, a line %v, cut %v", name, got, line, it.Cut)
+		}
+	}
+}
+
+// A question an agent's own report made too long is known as cut wherever the
+// cut fell, on this computer and from another, and its answers have no number
+// (#1436).
+func TestInboxKnowsAReportItCut(t *testing.T) {
+	e := newTestEnv(t, nil)
+	fs := newFakeSession(t, e, sessionHex("cut"), session.Options{})
+	options := []session.Option{{Label: "Yes", Input: "1"}, {Label: "No", Input: "2"}}
+	hs := hostedSession(t, e, dialFakeHost(t, e, "hosted-agent-token").sessionID)
+	for name, words := range map[string]string{
+		"white space at the start": "    " + strings.Repeat("x", 700),
+		"white space at the cut":   strings.Repeat("x", 492) + strings.Repeat(" ", 8) + "and a clause",
+	} {
+		fs.l.SetAttentionFull(session.AttentionNeedsInput, words, session.SourceAPI, session.KindPermission, options)
+		hs.HostAttentionKept(session.AttentionNeedsInput, words, session.SourceAPI, session.KindPermission, options, "00000000000000aa", false, "", "", nil)
+		for _, info := range []session.Info{fs.l.Info(), hs.Info()} {
+			it, ok := e.srv.newInboxRead(context.Background()).questionItem(info)
+			if !ok || !it.Cut || !strings.HasSuffix(it.Question, "…") {
+				t.Fatalf("%s, %s: an item %v, cut %v, %d bytes", name, info.Kind, ok, ok && it.Cut, len(info.Attention.Message))
+			}
+			for _, a := range it.Actions {
+				if a.Key != 0 {
+					t.Errorf("%s, %s: %q has the key %d", name, info.Kind, a.Label, a.Key)
+				}
+			}
+		}
+	}
+}
+
+// What a choice allows is read in its whole words, as its dialog drew them,
+// not in its label: the first row, cut at its bound (#1436).
+func TestInboxNumbersByAChoicesWholeWords(t *testing.T) {
+	e := newTestEnv(t, nil)
+	rule := strings.Repeat("─", 80)
+	for name, c := range map[string]struct {
+		rows []string
+		want []string
+	}{
+		"Claude Code's own words, past a label's bound": {
+			rows: []string{" ❯ 1. Yes", "   2. Yes, and allow Claude to edit files in this project's .claude folder for", "      this session", "   3. Yes, allow reading from tmp/ from this project", "   4. No"},
+			want: []string{"1", "lasts", "lasts", "4"}},
+		"a break inside the words": {
+			rows: []string{" ❯ 1. Yes", "   2. Yes, and always", "      allow access to tmp/", "   3. Yes, and don't", "      ask again", "   4. A long answer whose words go on past the bound of a label and say nothing", "      that lasts"},
+			want: []string{"1", "lasts", "lasts", "4"}},
+	} {
+		fs := newFakeSession(t, e, sessionHex(name), session.Options{Questions: []session.StartupQuestion{{Pattern: regexp.MustCompile(`Do you want to proceed\?`), Anytime: true, FromScreen: true}}})
+		screen := append([]string{rule, " Do you want to proceed?"}, append(c.rows, "", " Esc to cancel")...)
+		if err := fs.proc.Print("\x1b[2J\x1b[H" + strings.Join(screen, "\r\n")); err != nil {
+			t.Fatal(err)
+		}
+		shownDialog(t, fs)
+		it, ok := e.srv.newInboxRead(context.Background()).questionItem(fs.l.Info())
+		if !ok {
+			t.Fatalf("%s: no item", name)
+		}
+		var got []string
+		for _, a := range it.Actions {
+			says := strconv.Itoa(a.Key)
+			if a.Lasts {
+				says = "lasts"
+			}
+			got = append(got, says)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q, of %+v", name, got, c.want, it.Actions)
+		}
+	}
+}
+
 // A question that mirrors a durable decision (Program item DR1) is an item
 // with no answer: the session refuses every reply naming it, so the inbox
 // offers none, and its words name the decision and where it is answered
@@ -456,7 +599,7 @@ func maxItem() *inboxItem {
 		Question: esc(session.MaxAttentionMessage), Answerer: fitText(esc(200), 120), RoutedRule: fitText(esc(400), 200),
 		Revision: strings.Repeat("9", 64), Now: fitText(esc(900), 500), WhyHuman: fitText(esc(3000), 1<<10),
 		Uncertainty: fitText(esc(3000), 1<<10), Authorizes: fitText(esc(3000), 1<<10), CardRev: strings.Repeat("9", 64),
-		CardNote: fitText(esc(400), 200), Recommended: 5, State: ledger.DecisionSuperseded}
+		CardNote: fitText(esc(400), 200), Recommended: 5, State: ledger.DecisionSuperseded, Cut: true}
 	it.Subject = it.Ref
 	for range ext.MaxDestinations {
 		it.RoutedTo = append(it.RoutedTo, inboxDestination{Kind: "person", Name: strings.Repeat("<", ext.MaxDestinationName)})
@@ -470,7 +613,7 @@ func maxItem() *inboxItem {
 	five := 5
 	for range inboxActions {
 		it.Actions = append(it.Actions, inboxAction{Name: "answer", Label: fitText(esc(100), 80), Input: ctl, Text: true, Choice: &five, Expect: strings.Repeat("9", 64),
-			TicketRev: 1 << 62, Scope: fitText(esc(2000), 1<<10), Confirm: true, Route: fitText(esc(400), 200)})
+			TicketRev: 1 << 62, Scope: fitText(esc(2000), 1<<10), Confirm: true, Key: 9, Lasts: true, Route: fitText(esc(400), 200)})
 	}
 	for range 6 {
 		it.Considered = append(it.Considered, cardAlternative{Label: fitText(esc(400), 320), Tradeoffs: fitText(esc(3000), 1<<10)})

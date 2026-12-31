@@ -97,7 +97,7 @@ describe('the inspector rail', () => {
     const inspector = readFileSync(new URL('../components/SessionInspector.vue', import.meta.url), 'utf8')
     expect(inspector).toContain('<TouchedList v-else :rows="touched.rows.value" @open="emit(\'openFile\', { path: $event })" />')
     // With nothing kept, the session page opens the panel on Session; ?tab=session and the palette's row reach it, a sheet below xl.
-    const page = readFileSync(new URL('../components/SessionView.vue', import.meta.url), 'utf8')
+    const page = readFileSync(new URL('../components/SessionBoard.vue', import.meta.url), 'utf8')
     expect(page).toContain("const tab = ref<InspectorView>('session')")
     // A server session's Host is the sidebar row's own word for where it runs, from the one constant.
     expect(page).toContain("host: hosted ? s.hostName || 'its host' : SERVER_WORD,")

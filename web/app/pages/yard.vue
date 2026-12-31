@@ -56,7 +56,7 @@ const gridState = computed(() => pageState({ read: attention.loaded.value, error
 const focusState = computed(() => (focused.value ? 'content' : attention.loaded.value ? 'missing' : attention.error.value ? 'failed' : 'reading'))
 const shownState = computed(() => (focusId.value ? focusState.value : gridState.value))
 const emptyActions = [
-  { label: 'Launch agent', icon: 'i-lucide-play', kbd: 'N', onClick: () => useLaunchModal().show() },
+  { label: 'New work', icon: 'i-lucide-play', kbd: 'N', onClick: () => useLaunchModal().show() },
   { label: 'How to bring one in', icon: 'i-lucide-book-open', to: QUICK_START_URL, external: true },
 ]
 const missingActions = computed(() => [

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { holdLine, type ReplyTaken } from '~/utils/reply'
 import type { InboxAction, InboxItem } from '~/utils/inbox'
+import { MODE_CHOICE } from '~/utils/attention'
 import { yoloWords } from '~/utils/dispatchPlans'
 
 /**
@@ -22,6 +23,10 @@ const props = defineProps<{
   refusal?: string
   /** The words of an action whose outcome nobody confirmed; none otherwise. */
   unknown?: string
+  /** The board has just appeared or changed (useAnswerRest): every answer is disabled and nothing pressed is sent; the field takes words. */
+  resting?: boolean
+  /** Each answer with a number key shows it (`key`): the page takes the digits (useAnswerKeys). */
+  numbers?: boolean
   /** The question Accept anyway and Cancel ask, the run page's (useTaskCommands.question). */
   confirmQuestion?: (a: InboxAction) => { title: string; detail: string }
   /** A decision link's page: a session's terminal, one tab away, in place of the workbench's route. */
@@ -41,7 +46,10 @@ const cardYolo = computed(() => (card.value?.yolo ? yoloWords(true) : null))
 /** A command's fine print is in view: always, but for a plan's card, where Details opens it. */
 const audit = computed(() => !card.value || scopesOpen.value)
 const scopesShown = computed(() => !folds.value || scopesOpen.value)
-const answers = computed(() => props.item.actions.filter((a) => a.name === 'answer' && !a.text))
+const choices = computed(() => props.item.actions.filter((a) => a.name === 'answer' && !a.text))
+/** The answers to this request alone, and, apart from them, those that allow from now on. */
+const answers = computed(() => choices.value.filter((a) => !a.lasts))
+const lasting = computed(() => choices.value.filter((a) => a.lasts))
 const line = computed(() => props.item.actions.find((a) => a.name === 'answer' && a.text))
 const commands = computed(() => props.item.actions.filter((a) => a.name !== 'answer'))
 /** A question whose turn is held for the terminal: no answer at all, the terminal first in its evidence. */
@@ -60,6 +68,16 @@ const inChat = computed(() => {
   return !!id && attentionStore.value.sessions.get(id)?.way === 'protocol'
 })
 const openWords = computed(() => (inChat.value ? 'Open the chat' : 'Open the terminal'))
+/**
+ * The quiet line of a question that is answered here but not whole: its words are cut, or it takes keys and no words of the person's.
+ * It names the place the button beside it opens.
+ */
+const way = computed(() => {
+  if (props.item.kind !== 'question' || !(choices.value.length || line.value)) return ''
+  const place = inChat.value ? 'chat' : 'terminal'
+  if (props.item.cut) return `This question is cut here. Read it whole in the ${place} before you answer.`
+  return line.value ? '' : `To answer in your own words, open the ${place}.`
+})
 function openTheTerminal() {
   if (terminal.value && props.openTerminal) props.openTerminal(terminal.value.ref)
 }
@@ -79,11 +97,22 @@ const question = computed(() => {
   return { title: `${a.label}?`, detail: a.scope }
 })
 
+/**
+ * The press that reaches an answer began while the board rested, though it is let go after: dropped as one made whole in the rest is.
+ * A disabled answer lets the pointer through to the board (`disabled:pointer-events-none`): not every browser says that a press began on
+ * a disabled button.
+ */
+const pressInRest = usePressInRest(() => !!props.resting)
+/** Nothing pressed now is sent. */
+const dropped = () => props.resting || pressInRest()
+
 function press(a: InboxAction) {
+  if (dropped()) return
   if (a.confirm) asking.value = a
   else emit('act', props.item.ref, a)
 }
 function confirm() {
+  if (dropped()) return
   const a = asking.value
   asking.value = null
   if (a) emit('act', props.item.ref, a)
@@ -91,30 +120,55 @@ function confirm() {
 /** Sends the typed line; it stays in the field until the page says it was sent (`taken`), as typed when it was not (#654). */
 function sendLine() {
   const a = line.value
-  if (!a || !text.value.trim()) return
+  if (dropped() || !a || !text.value.trim()) return
   emit('act', props.item.ref, a, text.value, holdLine(text))
 }
+/** A held key's repeats answer nothing: Enter's in the line's field or on a button, Space's on a button. A comment's text keeps them. */
+function dropRepeat(e: KeyboardEvent) {
+  const on = e.target as HTMLElement
+  if (e.repeat && (e.key === 'Enter' ? !on.closest('textarea') : e.key === ' ' && !!on.closest('button'))) e.preventDefault()
+}
+
+/** The key cap before an answer's words: its number is drawn, never text, so that the button's words stay its own. */
+const CAP = 'inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm border border-current/40 px-1 font-mono text-[11px] before:content-[attr(data-key)]'
+/** An answer's words wrap inside its button, a long word broken, and are never cut (Nuxt UI's label is one cut line). */
+const WORDS = { label: 'text-clip whitespace-normal overflow-visible min-w-0 text-left [overflow-wrap:anywhere]' }
 </script>
 
 <template>
-  <section class="flex flex-col gap-2" data-inbox-actions>
+  <section class="flex max-w-[700px] flex-col gap-2" data-inbox-actions :data-resting="resting || undefined" @keydown.capture="dropRepeat">
     <h3 v-if="!card" class="text-xs font-semibold uppercase tracking-wide text-muted">{{ item.actions.length ? 'Your choices' : 'Nothing to choose here' }}</h3>
     <!-- A plan's card: why its run could not start, and the Yolo warning, above its button. -->
     <UAlert v-if="card && item.now" :color="item.actions.length ? 'warning' : 'neutral'" variant="subtle" :icon="item.actions.length ? 'i-lucide-triangle-alert' : 'i-lucide-info'" :title="item.now" data-inbox-now />
     <p v-if="cardYolo && item.actions.length" class="text-xs text-warning text-pretty" data-inbox-plan-yolo>{{ cardYolo.label }}: {{ cardYolo.words }}</p>
     <div v-for="a in answers" :key="`${a.name}:${a.input}`" class="flex flex-col gap-1">
-      <UButton :label="a.label" color="primary" variant="soft" size="lg" block class="min-h-11 justify-start text-left" :loading="busy === a.label" :disabled="!!busy" :data-inbox-action="a.name" :data-action-label="a.label" @click="press(a)" />
+      <UButton :label="a.label" color="primary" variant="soft" size="lg" block class="min-h-11 justify-start text-left disabled:pointer-events-none" :ui="WORDS" :loading="busy === a.label" :disabled="!!busy || resting" :aria-keyshortcuts="numbers && a.key ? String(a.key) : undefined" :data-inbox-action="a.name" :data-action-label="a.label" @click="press(a)">
+        <template v-if="numbers && a.key && busy !== a.label" #leading><span :class="CAP" data-mono="key" :data-key="a.key" aria-hidden="true" /></template>
+      </UButton>
       <p v-if="scopesShown" class="text-xs text-muted text-pretty" data-action-scope>{{ a.scope }}</p>
+    </div>
+    <div v-if="way" class="flex flex-wrap items-center gap-x-2 text-sm text-muted" data-inbox-way>
+      <p class="text-pretty">{{ way }}</p>
+      <UButton v-if="terminalTo" :to="terminalTo" :label="openWords" color="neutral" variant="ghost" class="min-h-11" />
+      <UButton v-else-if="terminalOpens" :label="openWords" color="neutral" variant="ghost" class="min-h-11" @click="openTheTerminal" />
     </div>
     <form v-if="line" class="flex flex-col gap-1" data-inbox-line @submit.prevent="sendLine">
       <div class="flex gap-2">
         <UInput v-model="text" :placeholder="line.label" size="lg" class="min-w-0 flex-1" :disabled="!!busy" data-inbox-line-input />
-        <UButton type="submit" label="Send" icon="i-lucide-send" size="lg" class="min-h-11" :loading="busy === line.label" :disabled="!!busy || !text.trim()" data-inbox-line-send />
+        <UButton type="submit" label="Send" icon="i-lucide-send" size="lg" class="min-h-11 disabled:pointer-events-none" :loading="busy === line.label" :disabled="!!busy || resting || !text.trim()" data-inbox-line-send />
       </div>
       <p v-if="scopesShown" class="text-xs text-muted text-pretty" data-action-scope>{{ line.scope }}</p>
     </form>
+    <!-- What lasts stands apart, under the others and the field, and has no number. -->
+    <div v-if="lasting.length" class="mt-4 flex flex-col gap-2" data-inbox-lasting>
+      <p class="text-xs text-muted">{{ MODE_CHOICE }}</p>
+      <div v-for="a in lasting" :key="`${a.name}:${a.input}`" class="flex flex-col gap-1">
+        <UButton :label="a.label" color="warning" variant="soft" size="lg" block class="min-h-11 justify-start text-left disabled:pointer-events-none" :ui="WORDS" :loading="busy === a.label" :disabled="!!busy || resting" :data-inbox-action="a.name" :data-action-label="a.label" @click="press(a)" />
+        <p v-if="scopesShown" class="text-xs text-muted text-pretty" data-action-scope>{{ a.scope }}</p>
+      </div>
+    </div>
     <UButton
-      v-if="folds && !card && (answers.length || line)"
+      v-if="folds && !card && (choices.length || line)"
       label="Details"
       :icon="scopesOpen ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
       color="neutral"
@@ -133,13 +187,17 @@ function sendLine() {
         :icon="a.name === 'start' ? 'i-lucide-play' : undefined"
         size="lg"
         block
-        class="min-h-11 justify-start text-left"
+        class="min-h-11 justify-start text-left disabled:pointer-events-none"
+        :ui="WORDS"
         :loading="busy === a.label"
-        :disabled="!!busy"
+        :disabled="!!busy || resting"
+        :aria-keyshortcuts="numbers && a.key ? String(a.key) : undefined"
         :data-inbox-action="a.name"
         :data-action-label="a.label"
         @click="press(a)"
-      />
+      >
+        <template v-if="numbers && a.key && busy !== a.label" #leading><span :class="CAP" data-mono="key" :data-key="a.key" aria-hidden="true" /></template>
+      </UButton>
       <p v-if="audit" class="text-xs text-muted text-pretty" data-action-scope>{{ a.scope }}</p>
     </div>
     <!-- A turn held for the terminal: the session refuses every reply naming it, so none is offered; its terminal goes on. -->
@@ -171,9 +229,9 @@ function sendLine() {
 
     <UModal v-model:open="askOpen" :title="question.title" :description="question.detail">
       <template #footer>
-        <div class="flex w-full justify-end gap-2">
+        <div class="flex w-full justify-end gap-2" @keydown.capture="dropRepeat">
           <UButton label="Keep it" color="neutral" variant="ghost" class="min-h-11" @click="asking = null" />
-          <UButton :label="asking?.label ?? ''" :color="asking?.name === 'accept' ? 'warning' : 'error'" class="min-h-11" data-inbox-confirm @click="confirm" />
+          <UButton :label="asking?.label ?? ''" :color="asking?.name === 'accept' ? 'warning' : 'error'" class="min-h-11 disabled:pointer-events-none" :disabled="resting" data-inbox-confirm @click="confirm" />
         </div>
       </template>
     </UModal>

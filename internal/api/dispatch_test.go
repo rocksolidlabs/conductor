@@ -309,6 +309,9 @@ var dispatchRequests = map[string]struct {
 	"POST /api/dispatch/publications/{id}/check":    {"/api/dispatch/publications/0123456789abcdef/check", map[string]any{}},
 	"POST /api/dispatch/publications/{id}/close":    {"/api/dispatch/publications/0123456789abcdef/close", map[string]any{"opId": "f3"}},
 	"POST /api/dispatch/publications/{id}/discard":  {"/api/dispatch/publications/0123456789abcdef/discard", map[string]any{"opId": "f4"}},
+	// Work kept from New work's box (dispatch_keep.go).
+	"GET /api/dispatch/keep":  {"/api/dispatch/keep", nil},
+	"POST /api/dispatch/keep": {"/api/dispatch/keep", map[string]any{"opId": "k1", "folder": "", "words": "x"}},
 	// A project's share and its rekey (dispatch_share.go).
 	"POST /api/dispatch/projects/{key}/share": {"/api/dispatch/projects/CND/share", map[string]any{"opId": "g1"}},
 	"POST /api/dispatch/projects/{key}/rekey": {"/api/dispatch/projects/CND/rekey", map[string]any{"opId": "g2", "key": "NEW"}},
@@ -1585,7 +1588,7 @@ func TestDispatchReadsRefuseParametersTheyDoNotTake(t *testing.T) {
 			e.expect(t, method, path+sep+q, nil, http.StatusBadRequest, "invalid_request")
 		}
 	})
-	if reads != 26 {
+	if reads != 27 {
 		t.Fatalf("%d reads", reads)
 	}
 }
@@ -1699,10 +1702,11 @@ func TestDispatchEveryWriteBodyIsBounded(t *testing.T) {
 		"POST /api/dispatch/tickets/{key}/pull-request": maxTicketBody,
 		"POST /api/dispatch/projects/{key}/share":       maxShareBody,
 		"POST /api/dispatch/projects/{key}/rekey":       maxShareBody,
+		"POST /api/dispatch/keep":                       maxKeepBody,
 	}
 	// A ticket's create checks its project's key before the store sees
 	// the body.
-	fields := map[string]string{"POST /api/dispatch/tickets": `"project":"CND",`, "POST /api/dispatch/projects/{key}/rekey": `"key":"NEW",`}
+	fields := map[string]string{"POST /api/dispatch/tickets": `"project":"CND",`, "POST /api/dispatch/projects/{key}/rekey": `"key":"NEW",`, "POST /api/dispatch/keep": `"words":"x",`}
 	// A share needs a sync provider, which this server has not: a body at
 	// its bound is read whole, then refused for the provider.
 	noSync := map[string]bool{"POST /api/dispatch/projects/{key}/share": true}
@@ -1766,7 +1770,7 @@ func TestDispatchEveryWriteBodyIsBounded(t *testing.T) {
 			}
 		}
 	}
-	if writes != 53 {
+	if writes != 54 {
 		t.Fatalf("%d writes", writes)
 	}
 }

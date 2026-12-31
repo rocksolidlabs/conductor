@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { dayPage, expect, test } from './fixtures'
-import { budget, chatServer, firstTurn, joined, launch, LONG_MS, openSession, readStub, say, STEP_MS, stubFile, toChat } from './chat-fixtures'
+import { budget, chatServer, DENIED_SAYING, firstTurn, joined, launch, LONG_MS, openSession, readStub, say, STEP_MS, stubFile, toChat } from './chat-fixtures'
 import type { OwnServer } from './own-server'
 
 // A question a chat's agent asks with its own question tool (issue 1355), against the chat's stub on a server of the spec's own: the
@@ -103,7 +103,7 @@ test('a deny carries its reason; several questions, and one that takes several c
     await expect(card(page)).toHaveAttribute('data-permission-state', 'open', { timeout: LONG_MS })
     await card(page).locator('[data-permission-message]').fill('Decide yourself.')
     await card(page).locator('[data-permission-deny]').click()
-    await expect.poll(() => readStub(own, conv, 'denied'), { timeout: LONG_MS }).toBe('Decide yourself.\n')
+    await expect.poll(() => readStub(own, conv, 'denied'), { timeout: LONG_MS }).toBe(`${DENIED_SAYING}\nDecide yourself.\n`)
     await expect(card(page).locator('[data-permission-end]')).toHaveText(/^Denied/)
     for (const kind of ['two', 'several']) {
       rmSync(stubFile(own, conv, 'denied'), { force: true })

@@ -2,7 +2,7 @@ import type { Route } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { firstDraw } from './decisions-helpers'
-import { atRest, budget, expect, standingRoute, test } from './fixtures'
+import { atRest, budget, expect, openLaunchDialog, standingRoute, test } from './fixtures'
 
 const STEP_MS = 15_000
 
@@ -15,8 +15,7 @@ test('a big folder says how many more it holds, and typing narrows it to the who
   const big = join(state.root, 'bigdir')
   for (let i = 0; i < 80; i++) mkdirSync(join(big, `project-${String(i).padStart(3, '0')}`), { recursive: true })
   await page.goto('/')
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   const field = dialog.getByRole('combobox').first()
   await field.click()
   await field.fill(big + '/')
@@ -42,7 +41,7 @@ test('a folder whose name holds a semicolon is listed as itself', async ({ page,
   const semi = join(state.root, 'semi;colon')
   mkdirSync(join(semi, 'inside-the-semicolon'), { recursive: true })
   await page.goto('/')
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
+  await openLaunchDialog(page)
   const field = page.getByRole('dialog').getByRole('combobox').first()
   await field.click()
   await field.fill(semi + '/')
@@ -57,8 +56,7 @@ test('a chosen folder leaves the working-directory field focused, its caret and 
   for (const name of ['alpha-service', 'beta-service']) mkdirSync(join(long, name), { recursive: true })
   mkdirSync(join(long, 'alpha-service', 'inner'), { recursive: true }) // what the picker lists once it is on alpha-service
   await page.goto('/')
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   const field = dialog.getByRole('combobox').first()
   // The end state, within a moment: the pick lands in the field a tick after the choice, and its listing comes back after that.
   const atEnd = async (path: string) => {
@@ -112,8 +110,7 @@ test('the folder field keeps the left edge of its text still before, during and 
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
 
   budget(8 * STEP_MS)
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   await expect(dialog.locator('[data-launch-submit]')).toBeEnabled()
   const wrap = dialog.locator('[data-dir-input]')
   const field = wrap.locator('input[role="combobox"]')

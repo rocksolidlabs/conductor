@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/agents"
@@ -368,6 +369,56 @@ func launchModel(agent catalog.Agent, model string, args []string) ([]string, *a
 		return nil, newAPIError(http.StatusBadRequest, "invalid_request", "the arguments choose a model already: set the model in one place")
 	}
 	return ad.ModelArgs(model), nil
+}
+
+// The most levels of effort the catalog lists of an agent, and the longest.
+const maxEfforts, maxEffortLen = 12, 32
+
+// effortsOf is the levels of effort a launch of agent may ask for, the
+// lowest first: those its own help lists, as this server has read it, else
+// its adapter's; none for an agent without one, or whose entry takes no
+// arguments.
+func (s *Server) effortsOf(agent catalog.Agent) []string {
+	ad, ok := agents.Get(agent.Adapter)
+	if !ok || ad.Effort == nil || !agent.AllowArgs {
+		return nil
+	}
+	if flags, ok := s.flagsRead(agent); ok && ad.Effort.Flag != "" {
+		for _, f := range flags {
+			if f.Name != ad.Effort.Flag || len(f.Choices) == 0 {
+				continue
+			}
+			var levels []string
+			for _, c := range f.Choices {
+				if len(c.Value) <= maxEffortLen && len(levels) < maxEfforts {
+					levels = append(levels, c.Value)
+				}
+			}
+			return levels
+		}
+	}
+	return ad.Effort.Levels
+}
+
+// launchEffort is the arguments that choose effort for agent, none for "":
+// refused for an agent without one, for a level that is not its own, and
+// beside any of args, the launch's own arguments, that chooses one.
+func (s *Server) launchEffort(agent catalog.Agent, effort string, args []string) ([]string, *apiError) {
+	if effort == "" {
+		return nil, nil
+	}
+	levels := s.effortsOf(agent)
+	switch {
+	case len(levels) == 0:
+		return nil, newAPIError(http.StatusBadRequest, "invalid_request", agent.Name+" takes no effort")
+	case !slices.Contains(levels, effort):
+		return nil, newAPIError(http.StatusBadRequest, "invalid_request", agent.Name+"'s effort is one of "+strings.Join(levels, ", "))
+	}
+	ad, _ := agents.Get(agent.Adapter)
+	if ad.Effort.Chosen(args) {
+		return nil, newAPIError(http.StatusBadRequest, "invalid_request", "the arguments choose an effort already: set the effort in one place")
+	}
+	return ad.Effort.Args(effort), nil
 }
 
 // bindMembers binds each member of ms as its session will be started

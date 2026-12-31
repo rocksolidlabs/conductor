@@ -950,6 +950,27 @@ export interface OpBody {
   byName?: string
 }
 
+/** Where work kept in a folder goes (GET /api/dispatch/keep): its project, else the letters a new one gets and the projects with no folder. */
+export interface KeepAt {
+  folder: string
+  project?: { key: string; name: string }
+  letters?: string
+  free?: Array<{ key: string; name: string }>
+}
+
+/** POST /api/dispatch/keep: words kept as a ticket of the folder's project; `letters` or `project` only where it has none. */
+export interface KeepBody extends OpBody {
+  folder: string
+  words: string
+  letters?: string
+  project?: string
+}
+
+export interface KeepReply {
+  ticket: { key: string; title: string }
+  project: { key: string; made: boolean }
+}
+
 /**
  * A press of Sync's body (POST /api/dispatch/projects/{key}/sync): the project as the page read it, its id and tracker address, which the
  * server compares with the project before it does anything; `quiet`, the page's own sync as it opens.
@@ -1299,6 +1320,8 @@ export function useDispatchApi() {
     /** A page of a list of tickets; `query` is the API's query string (utils/dispatchQuery.ts, apiQuery), without its `?`. */
     tickets: (query: string) => request<TicketsPage>('/api/dispatch/tickets' + (query ? `?${query}` : '')),
     ticket: (key: string) => request<{ ticket: DispatchTicket }>(`/api/dispatch/tickets/${enc(key)}`).then((r) => r.ticket),
+    keepAt: (folder: string) => request<KeepAt>(`/api/dispatch/keep?folder=${enc(folder)}`),
+    keep: (body: KeepBody) => request<KeepReply>('/api/dispatch/keep', { method: 'POST', body }),
     createTicket: (body: OpBody & NewTicket) => request<TicketReply>('/api/dispatch/tickets', { method: 'POST', body }),
     editTicket: (key: string, body: OpBody & TicketEdit) => request<TicketReply>(`/api/dispatch/tickets/${enc(key)}/edit`, { method: 'POST', body }),
     /** A page of a ticket's history after the change `after` (its seq; 0 from the start), oldest first, at most `limit` rows (1 to 500; 100 when absent). */

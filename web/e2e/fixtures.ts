@@ -318,6 +318,15 @@ export async function atRest(l: Locator): Promise<void> {
 /** The owner's daily window: the desktop app wide and short. A spec of a screen people work in all day measures it at this size too. */
 export const DAILY = { width: 2000, height: 810 }
 
+/** Opens the Launch agent dialog with nothing brought along, as a person reaches it, and returns it. The one place that knows the way. */
+export async function openLaunchDialog(page: Page): Promise<Locator> {
+  await page.getByRole('button', { name: 'New work' }).first().click()
+  await page.locator('[data-new-work-all]').click()
+  // The box gone, its closing animation with it: one dialog on the page.
+  await expect(page.locator('[data-new-work]')).toHaveCount(0)
+  return page.getByRole('dialog')
+}
+
 /**
  * Opens the fold named More options (MoreOptions.vue) inside `scope` (a dialog, a form) and returns its body (`data-more`) at rest:
  * the button is pressed only when it is not expanded, so a fold already open stays open. A form that opens its fold by itself
@@ -342,6 +351,16 @@ export async function viaMore(page: Page, name: string): Promise<void> {
   await page.locator('#dashboard-sidebar-main [data-sidebar-tile="more"]').click()
   await page.getByRole('menuitem', { name: new RegExp(`^${name}`) }).click()
   await expect(page.getByRole('menu')).toHaveCount(0)
+}
+
+/**
+ * Opens an item this page has just answered on Needs you: once the answer is taken the page leaves the item (#1436), and what became
+ * of it is under Recent, its latest action first.
+ */
+export async function openAnswered(page: Page, ref: string): Promise<void> {
+  await expect.poll(() => new URL(page.url()).searchParams.get('item'), { message: `the page leaves ${ref}` }).not.toBe(ref)
+  await page.locator(`[data-recent-row="${ref}"]`).first().click()
+  await expect(page.locator(`[data-inbox-item="${ref}"]`)).toBeVisible()
 }
 
 /**

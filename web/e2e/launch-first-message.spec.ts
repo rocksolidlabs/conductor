@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
-import { budget, dayPage, expect, test, useTheme, type Session } from './fixtures'
+import { budget, dayPage, expect, openLaunchDialog, test, useTheme, type Session } from './fixtures'
 import { inside, noSideways } from './layout'
 import { ownServer, type OwnServer } from './own-server'
 
@@ -50,8 +50,7 @@ test.afterAll(async () => {
 
 /** The Launch dialog opened from the page's Launch agent button. */
 async function openLaunch(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
   return dialog
 }

@@ -198,8 +198,8 @@ that order.
   `/mnt/c/...`), and one on a Mac (the folder is used by its path there,
   checked before and after each git): the trial starts, the folder holds one
   commit and its files, and a second launch makes none.
-- **Allow this folder in the desktop app, by hand** (UX3 R30, R65). Launch
-  agent on a folder outside those agents may use: Allow this folder, the home
+- **Let agents work in a folder, in the desktop app, by hand** (UX3 R30, R65). Launch
+  agent on a folder outside those agents may use: Let agents work in <folder>, the home
   folder's question, a link's Use that folder, and the folder kept in
   Settings after the app restarts. On Windows the press is not offered yet.
   The same press under the folder of a crew, an agent trial, a Dispatch
@@ -548,8 +548,8 @@ that order.
   ended session, a session hosted from another machine: no tab, no
   button, the key does nothing, and nothing says why.
 - `editorTabs.ts` (`openShell`, `withShell`), `ShellPane.vue`,
-  `EditorArea.vue`, `SessionView.vue`; `editorTabs.test.ts`,
-  `useShortcuts.test.ts`; `web/e2e/shell-tab.spec.ts`.
+  `EditorArea.vue`, `SessionBoard.vue`, `SessionView.vue` (the key);
+  `editorTabs.test.ts`, `useShortcuts.test.ts`; `web/e2e/shell-tab.spec.ts`.
 
 ## The six screens made simpler (UX3, #1174; 2026-11-27)
 
@@ -835,6 +835,73 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   reload forgets them. The global palette's row for a live run reads Message
   the crew…, and its verb Message to <run>: "…".
 
+### New work
+
+- **New work opens one box, "What's next?"** (#1465): the words first, the
+  cursor in them; a small Name, its placeholder the name the words give; Who,
+  the agents as chips, opening on the one used last, never on the shell;
+  Where; Yolo; Start; and
+  **All choices**, which shows the Launch agent dialog over the same opening,
+  everything as it stands and nothing read again. The button above the
+  sessions' list, the rail's plus, `N`, Commands, the empty pages, Agents and
+  the welcome's plain buttons open it. What brings an agent, a folder or
+  arguments along (Launch <agent> here, Launch another like this, Clone with
+  options…) opens the dialog, as before.
+- **Enter starts** from the words and from Name, Ctrl or Cmd+Enter from any
+  field; Shift+Enter is a new line. Without words Enter opens a shell when a
+  shell is chosen, and else does nothing: Start opens the agent with nothing
+  sent. An agent that takes no first words
+  is opened by Start alone, and the words stay for the next start.
+- **The line beside Enter** says what Enter will do now: "Enter starts Claude
+  Code in shop-web, on main. It asks first.", with Yolo "it runs without
+  asking", with arguments typed "with your arguments", and where the agent can
+  run as a chat a word that is a button, "in Chat" or "in its terminal". Where
+  Enter would start nothing it says why. The folder is the one a start would
+  use, its branch the one the server read (`GET /api/roots/check`), read again
+  as the box opens, as the folder or the agent changes and as the window gets
+  the focus. A branch that changed since the line named it holds the start
+  back once: the line shows the new one, and the next press starts. On a
+  phone the line names no key.
+- **Who** is the agents this server can start, as chips, then "A shell", a
+  program of its own. The line under them says what this start will use ("Its
+  own model, on Work, 5-hour 12%", "opus, high effort, on Work, 5-hour 12%,
+  with your arguments"); a press opens Model, Effort, Account and More
+  arguments under it, the dialog's own fields. **Effort** is Claude Code's and
+  Codex's: their own levels, sent as their own argument, kept with the model
+  for that agent's next start, and refused in words beside one typed in the
+  arguments. The dialog has it beside Model.
+- **Where** is the folders used last as chips, five of them, three on a phone,
+  in the order of their names, the last one used lit (`GET
+  /api/launch/folders`); one chosen that is not among them stands at the end.
+  **Another folder** opens the field to type a path, with what the server read
+  of it ("git, main", "not in git"). Seen from another machine the button
+  reads "Another folder or machine" and holds On this computer, which shows
+  the dialog on that choice.
+- **The switch** at the top says what Enter does: **Start** or **Keep in
+  Dispatch**, moved by a press, by Alt 1 and Alt 2 from anywhere in the box
+  (each choice shows its key), or by the arrows while it holds the focus; never
+  by what is written. The box opens on the one used last on this server, after
+  a restart too. On Keep in Dispatch only Where stands under the words.
+- **Keep in Dispatch** writes the words down as a ticket and starts nothing:
+  the first line is its name, the rest its description (a first line longer
+  than a name may be is cut at a word, and the description then holds all of
+  it). The ticket goes to the project of the folder under Where, or the
+  nearest above it in the same repository. A folder with no project gets one
+  with its first ticket: the box shows the letters its tickets will carry,
+  to be changed before that, and offers the projects that name no folder yet,
+  one of which then takes the folder. The box closes, and the line at the foot
+  says "Kept as SA-1" with Open; a refusal stays in the box with the words. A
+  press sent twice makes one ticket (`POST /api/dispatch/keep`).
+- **One agent, never two.** A start on its way holds every further one, also
+  after the box was closed and opened again, and the key that started an agent
+  (or opened the box) types nothing anywhere until it is let go: not in the
+  new terminal, not in Chat, not on a button (`utils/heldPress.ts`). Both hold
+  in the dialog too.
+- The words live as long as the page: closed and opened again they stand, a
+  reload or another sign-in empties them. A start or a keep that closes the
+  box empties the Name and the typed arguments too. While the box is open a
+  plain letter or digit pressed outside a field is not the page's.
+
 ### Launch agent
 
 - **Launch agent** (UX3 R26, R26b, #1164). The dialog says what it is for
@@ -896,11 +963,12 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   /api/roots/check`) says of the folder named, checked as it is picked or
   typed and again before every launch; a folder agents cannot use is never
   sent. In the desktop app, for a folder under none agents may use, the line
-  offers Allow this folder: one press asks the app (never the page) to allow
+  offers Let agents work in <its name>: one press asks the app (never the page) to allow
   exactly the folder the check named, the real one where a link leads
   elsewhere, and the launch goes on there with nothing else in the dialog lost
   ("Agents can use this folder now. Saved in Settings.", Settings a link). A home folder, one above it, or one
-  that holds Conductor's data or an account's login asks first, Cancel holding
+  that holds Conductor's data or an account's login asks first (Let agents work
+  in all of <its name>), Cancel holding
   the focus. A folder never allowed from the app's screens (the whole disk,
   Conductor's data or an account's login, a name with a comma, a hidden
   character or a space at an end, another user's folder, a path too long)
@@ -3147,7 +3215,7 @@ open deferred item from rounds 1 and 2, then the features below.
   content wins over an error beside it, and empty needs a read, so the Yard,
   the Roundhouse, the home and the sidebar's line never draw their empty
   picture before the sessions are read. The welcome is the home's alone;
-  the Yard says "Nothing is running…" with Launch agent and a link to the
+  the Yard says "Nothing is running…" with New work and a link to the
   README's Quick start; a focused session that went is not found, with its
   record. History with nothing typed and nothing kept says "No session is
   kept yet."; its search caption folds to "About this page" (`PageAbout`)
@@ -3199,7 +3267,7 @@ open deferred item from rounds 1 and 2, then the features below.
   each program now and reads the agents again: one found turns the card
   into its Launch button at once, none says "Looked again: still none
   found." A read of the agents that failed says the server's words, with
-  Launch agent and Read again.
+  New work and Read again.
   Someone coming back with nothing running finds, under the Or line, "Pick
   up where you left off": the three sessions of this server that ended
   last (no crew's member, none hosted, only those whose agent has a

@@ -88,7 +88,7 @@ describe("Clone with options…'s read of the source's launch", () => {
     const modal = useLaunchModal()
     const a = clone.withOptions(session('a'))
     modal.show()
-    expect(modal.open.value).toBe(true)
+    expect(modal.box.value).toBe(true)
     expect(modal.prefill.value).toBeNull()
     const asked = modal.asked.value
     held.get('a')!.answer()

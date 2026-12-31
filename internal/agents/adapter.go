@@ -135,6 +135,10 @@ type Adapter struct {
 	// given a model beside one is refused. A way the agent's own
 	// configuration or environment chooses one is not seen.
 	ChoosesModel func(args []string) bool
+	// Effort, when set, is how one launch chooses how hard the agent thinks;
+	// nil for an agent whose effort Conductor has not checked: none can be
+	// set for it.
+	Effort *EffortRecipe
 	// AllowTools, when set, returns the arguments that let the agent call
 	// every tool of the MCP server named server without asking for each,
 	// for one launch (Claude Code's allow rule, Codex's approval mode for
@@ -145,6 +149,22 @@ type Adapter struct {
 	// help cannot say about them (flags.go): an arguments field offers
 	// them. nil for an agent whose help Conductor has not read.
 	Flags *FlagsRecipe
+}
+
+// EffortRecipe is an agent's own choice of effort for one launch.
+type EffortRecipe struct {
+	// Levels are the agent's levels, the lowest first, as its own program
+	// names them: what a launch may ask for until the server has read the
+	// agent's help and Flag's choices there.
+	Levels []string
+	// Flag is the flag whose choices in the agent's help are its levels;
+	// "" for an agent whose help lists none.
+	Flag string
+	// Args returns the arguments that choose level, one of the levels.
+	Args func(level string) []string
+	// Chosen says whether a launch's own arguments read as choosing one, in
+	// any form of the agent's, as ChoosesModel does for a model.
+	Chosen func(args []string) bool
 }
 
 // mcpServerName is what an MCP server's name must be for AllowTools to

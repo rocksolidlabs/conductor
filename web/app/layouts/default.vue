@@ -22,6 +22,8 @@ const desktop = useDesktop()
 const sidebar = useSidebar()
 const shortcuts = useShortcutsModal()
 const launch = useLaunchModal()
+// What a launch knows, one place for everything in this frame.
+provideNewWork()
 const palette = usePalette()
 const cursor = useNeedsCursor()
 // Fullscreen: one listener and one F shortcut for every page under this layout.
@@ -428,6 +430,7 @@ defineShortcuts({
     <CommandPalette @token="showToken = true" />
     <NeedsYouPill />
     <LaunchSessionModal v-model:open="launch.open.value" @launched="(s) => navigateTo(`/sessions/${s.id}`)" />
+    <NewWorkBox v-model:open="launch.box.value" @launched="(s) => navigateTo(`/sessions/${s.id}`)" />
     <RenameSessionModal />
     <CloneSessionModal />
     <DecisionModal />

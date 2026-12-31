@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { argsHoldYolo, argsNameModel, chipStep, cutAtWord, firstMessageLine, isLoopbackHost, launchKey, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, namePreview, noTaskLine, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage } from './launch'
+import { argsHoldYolo, argsNameEffort, argsNameModel, chipStep, cutAtWord, firstMessageLine, isLoopbackHost, launchKey, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, namePreview, noTaskLine, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage } from './launch'
 
 describe('showsRunsOn', () => {
   it('never asks in the desktop app', () => {
@@ -168,6 +168,7 @@ describe("the closed line of Launch agent's More options", () => {
     expect(optionsSummary({})).toBe('')
     expect(optionsSummary({ model: '', args: ' ' })).toBe('')
     expect(optionsSummary({ model: 'opus' })).toBe('opus')
+    expect(optionsSummary({ model: 'opus', effort: 'high', args: '--fast' })).toBe('opus · high effort · --fast')
     expect(optionsSummary({ model: ' opus ', args: '--add-dir ../shared' })).toBe('opus · --add-dir ../shared')
     expect(optionsSummary({ args: '--model opus "two words"' })).toBe('--model opus "two words"')
   })
@@ -260,3 +261,8 @@ describe("the line under Launch agent's Account", () => {
   })
 })
 
+
+it("an effort typed is seen in each agent's spelling", () => {
+  for (const args of [['--effort', 'low'], ['--effort=low'], ['-c', 'model_reasoning_effort=low'], ['-cmodel_reasoning_effort=low'], ['--config=model_reasoning_effort="low"'], ['-c', ' model_reasoning_effort = "low"']]) expect(argsNameEffort(args), args.join(' ')).toBe(true)
+  for (const args of [[], ['--efforts'], ['-c', 'model=o3'], ['-c', 'model_reasoning_summary=none']]) expect(argsNameEffort(args), args.join(' ')).toBe(false)
+})

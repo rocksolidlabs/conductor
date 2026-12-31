@@ -1,11 +1,16 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { MAX_ALLOW_PATH, allowWay, answerLine, checkLine, pressTarget, refusedWords, wideQuestion, type RootCheck } from './folderAllow'
+import { allowWords, FOLDER_CHECK_WAIT_MS, MAX_ALLOW_PATH, allowWay, answerLine, checkLine, folderCheckWaitMs, pressTarget, refusedWords, wideQuestion, type RootCheck } from './folderAllow'
 
 // Allow this folder (UX3 R30): the line under a folder field, made from the server's check, what this app can do, and the press.
 
 const outside = (over: Partial<RootCheck> = {}): RootCheck => ({ path: '/home/ada/Downloads', state: 'outside', ...over })
 const said = (l: ReturnType<typeof checkLine>) => (l ? [l.words, l.folder ?? '', l.settings ? 'Settings' : '', l.after ?? ''].filter(Boolean).join(' ').replace(/\s+/g, ' ').replace(/ ([.,?])/g, '$1') : null)
+
+it("the press names the folder it allows, and a wide one's says that it is all of it", () => {
+  expect(allowWords('/w/shop-api')).toBe('Let agents work in shop-api')
+  expect(allowWords('/home/ada/', true)).toBe('Let agents work in all of ada')
+})
 
 describe('the way on, from the app and the server', () => {
   it('presses only in the desktop app whose bridge offers it and whose server holds its key', () => {
@@ -80,9 +85,9 @@ describe('the press', () => {
     expect(pressTarget({ path: '/home/ada/dl', real: '/srv/dl', state: 'outside' })).toBe('/srv/dl')
   })
   it('asks first for a wide folder, in the words for its kind', () => {
-    expect(wideQuestion('home', '/home/ada')).toEqual({ words: 'Allow your whole home folder,', folder: '/home/ada', after: '? Agents could read and change everything in it.' })
-    expect(wideQuestion('above_home', '/home')).toEqual({ words: 'Allow all of', folder: '/home', after: '? Your home folder is inside it, and agents could read and change everything there.' })
-    expect(wideQuestion('holds_data', '/srv')).toEqual({ words: 'Allow all of', folder: '/srv', after: "? Conductor's data or an account's login is inside it, and agents could read it." })
+    expect(wideQuestion('home', '/home/ada')).toEqual({ words: 'Let agents work in all of your home folder,', folder: '/home/ada', after: '? They could read and change everything in it.' })
+    expect(wideQuestion('above_home', '/home')).toEqual({ words: 'Let agents work in all of', folder: '/home', after: '? Your home folder is inside it, and they could read and change everything there.' })
+    expect(wideQuestion('holds_data', '/srv')).toEqual({ words: 'Let agents work in all of', folder: '/srv', after: "? Conductor's data or an account's login is inside it, and they could read it." })
   })
   it('says what became of the folder', () => {
     const c = outside()
@@ -102,11 +107,11 @@ describe('the press', () => {
     expect(answerLine({ ok: false, code: 'folder_wide', message: '', wide: 'above_home' }, c)).toMatchObject({ state: 'wide', button: 'wide', wide: 'above_home' })
     expect(answerLine({ ok: false, code: 'folder_wide', message: '', wide: 'nope' }, c)).toMatchObject({ button: '', state: 'refused' })
     expect(answerLine({ ok: false, code: 'folder_missing', message: '' }, c).words).toBe('There is no folder at this path.')
-    expect(answerLine({ ok: false, code: 'busy', message: 'the settings are being saved: try again' }, c)).toMatchObject({ button: 'allow', words: 'Conductor is busy. Press Allow this folder again in a moment.' })
-    expect(answerLine({ ok: false, code: 'no_answer', message: '' }, c)).toMatchObject({ button: 'allow', words: 'Conductor did not answer. Press Allow this folder again in a moment.' })
+    expect(answerLine({ ok: false, code: 'busy', message: 'the settings are being saved: try again' }, c)).toMatchObject({ button: 'allow', words: 'Conductor is busy. Press Let agents work in Downloads again in a moment.' })
+    expect(answerLine({ ok: false, code: 'no_answer', message: '' }, c)).toMatchObject({ button: 'allow', words: 'Conductor did not answer. Press Let agents work in Downloads again in a moment.' })
     // Another press cannot help a server that limits requests: no button.
     expect(answerLine({ ok: false, code: 'rate_limited', message: '' }, c)).toMatchObject({ button: '', words: 'Conductor is refusing requests for now. Try again later.' })
-    expect(answerLine({ ok: false, code: 'folder_changed', message: '' }, c)).toMatchObject({ button: 'allow', words: 'The folder changed as it was allowed. Press Allow this folder again.' })
+    expect(answerLine({ ok: false, code: 'folder_changed', message: '' }, c)).toMatchObject({ button: 'allow', words: 'The folder changed as it was allowed. Press Let agents work in Downloads again.' })
     expect(answerLine({ ok: false, code: 'too_many_roots', message: 'agents may use at most 64 folders' }, c)).toMatchObject({ button: '', settings: true, words: 'Agents can use no more folders. Remove one in', after: ', or pick a folder agents can use.' })
     expect(answerLine({ ok: false, code: 'not_the_app', message: '' }, c).button).toBe('')
     // A refusal this page does not know offers no button that could not help.
@@ -143,5 +148,13 @@ describe('FolderAllowLine.vue', () => {
   })
   it('never puts the focus on the press: the line exposes no way to focus its button', () => {
     expect(src).not.toContain('focusAction')
+  })
+})
+
+describe('the wait for a check', () => {
+  it('is FOLDER_CHECK_WAIT_MS, or what the page was given as conductorFolderCheckMs when it is a positive number', () => {
+    expect(folderCheckWaitMs({})).toBe(FOLDER_CHECK_WAIT_MS)
+    expect(folderCheckWaitMs({ conductorFolderCheckMs: 120_000 })).toBe(120_000)
+    for (const v of [0, -1, '5000', Number.NaN, Number.POSITIVE_INFINITY]) expect(folderCheckWaitMs({ conductorFolderCheckMs: v })).toBe(FOLDER_CHECK_WAIT_MS)
   })
 })

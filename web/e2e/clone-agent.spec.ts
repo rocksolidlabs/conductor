@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test, type Session } from './fixtures'
+import { expect, openLaunchDialog, test, type Session } from './fixtures'
 
 // Clone on the Agents page (#291): a copy of an agent with its whole
 // configuration under a name and an ID of its own, here Claude Code's stub
@@ -67,7 +67,7 @@ test('Clone fills the form from the agent, and the copy is a catalog agent of it
 
 test('the copy is offered to launch, runs with its environment and finds the skill under its configuration directory', async ({ page, api, state }) => {
   await page.goto('/agents')
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
+  await openLaunchDialog(page)
   const agents = page.getByRole('dialog').getByRole('radiogroup', { name: 'Agent' })
   await expect(agents.getByRole('radio', { name: 'Claude Code (e2e stub) (copy)' })).toBeVisible()
   await page.keyboard.press('Escape')

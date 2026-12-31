@@ -55,7 +55,7 @@ type permissionReply struct {
 
 // permissionReplyOf is v as the prompt tool's answer: allow (with the
 // input that answers a question), or a deny with its
-// words; a withdrawal is the deny Claude Code drops for a call it decided.
+// words, a person's own after Claude Code's sentence for them; a withdrawal is the deny Claude Code drops for a call it decided.
 func permissionReplyOf(v session.Verdict) permissionReply {
 	switch {
 	case v.Allow:
@@ -65,6 +65,9 @@ func permissionReplyOf(v session.Verdict) permissionReply {
 		return permissionReply{Behavior: "deny", Message: &m}
 	}
 	m := v.Message
+	if v.OwnWords {
+		m = session.DeniedSayingWords + "\n" + m
+	}
 	return permissionReply{Behavior: "deny", Message: &m}
 }
 

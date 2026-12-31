@@ -85,8 +85,29 @@ func TestPermissionThroughTheRoute(t *testing.T) {
 	r2 := openEntry(t, l, "c-2")
 	op.send(permissionAnswer(r2, "a2", proto.PermissionDeny, "Run make clean instead."))
 	op.until("the deny's word", func(c chatFrame) bool { return c.names("a2") && c.m["t"] == proto.CtlAnswerOK }, nil)
-	if status, out := h2.answered(t); status != http.StatusOK || out["behavior"] != "deny" || out["message"] != "Run make clean instead." {
+	if status, out := h2.answered(t); status != http.StatusOK || out["behavior"] != "deny" || out["message"] != session.DeniedSayingWords+"\nRun make clean instead." {
 		t.Fatalf("the denied POST: %d %v", status, out)
+	}
+
+	// Every other refusal is the words it was (#1427): a deny with no
+	// words of the person's (a blank message is none), one of the agent's
+	// question with words as a call's, and a plan sent back.
+	for i, c := range []struct{ tool, input, message, revise, want string }{
+		{"Bash", `{"command":"a"}`, "", "", session.OperatorDeniedWords},
+		{"Bash", `{"command":"b"}`, "  ", "", session.OperatorDeniedWords},
+		{session.QuestionTool, `{"questions":[{"question":"Which?","header":"C","multiSelect":false,"options":[{"label":"Red","description":"W"},{"label":"Blue","description":"C"}]}]}`, "Decide yourself.", "", session.DeniedSayingWords + "\nDecide yourself."},
+		{session.PlanTool, `{"plan":"# Plan"}`, "", "Smaller steps.", "Smaller steps."},
+		{session.PlanTool, `{"plan":"# Plan two"}`, "Not now.", "", "Not now."},
+	} {
+		call, req := fmt.Sprintf("d-%d", i), fmt.Sprintf("ad%d", i)
+		f.ToolStarted(session.ToolStep{Ref: call, Name: c.tool, Input: []byte(c.input)})
+		held := postPermission(e, id, tok, permissionBody(call, c.tool, c.input))
+		o := openEntry(t, l, call)
+		op.send(proto.MustControl(proto.PermissionAnswer{T: proto.CtlPermissionAnswer, ReqID: req, Question: o.Question, Call: o.Call, Sha256: o.InputSha256, Choice: proto.PermissionDeny, Message: c.message, Revise: c.revise}))
+		op.until("a deny's word", func(m chatFrame) bool { return m.names(req) && m.m["t"] == proto.CtlAnswerOK }, nil)
+		if status, out := held.answered(t); status != http.StatusOK || out["behavior"] != "deny" || out["message"] != c.want {
+			t.Fatalf("denied %q %q %q: %d %v", c.tool, c.message, c.revise, status, out)
+		}
 	}
 
 	// A question of the agent's own tool: the item says the agent asks one,

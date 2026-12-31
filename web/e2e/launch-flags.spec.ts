@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page, Route } from '@playwright/test'
-import { DAILY, atRest, dayPage, expect, openMore, test } from './fixtures'
+import { DAILY, atRest, dayPage, expect, openLaunchDialog, openMore, test } from './fixtures'
 import { ownServer, type OwnServer } from './own-server'
 
 // Launch agent's Extra arguments offers the agent's own flags as the person types, then the values of the flag picked (UX3 R48,
@@ -38,8 +38,7 @@ test.afterAll(async () => {
 })
 
 async function openLaunch(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
   return dialog
 }

@@ -130,6 +130,9 @@ func (s *Server) dispatchRoutes() []dispatchRoute {
 		{"POST /api/dispatch/projects/{key}/milestones", s.handleDispatchCreateMilestone},
 		{"POST /api/dispatch/projects/{key}/milestones/{id}/edit", s.handleDispatchEditMilestone},
 		{"POST /api/dispatch/projects/{key}/milestones/{id}/delete", s.handleDispatchDeleteMilestone},
+		// Work kept from New work's box (dispatch_keep.go).
+		{"GET /api/dispatch/keep", s.handleDispatchKeepAt},
+		{"POST /api/dispatch/keep", s.handleDispatchKeep},
 		{"GET /api/dispatch/people", s.handleDispatchPeople},
 		{"POST /api/dispatch/people", s.handleDispatchAddPerson},
 		{"GET /api/dispatch/tickets", s.handleDispatchTickets},

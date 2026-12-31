@@ -37,6 +37,10 @@ const props = defineProps<{
   refusal?: string
   /** The words of an action whose outcome nobody confirmed (sent, and no word will come), with a way to read again; none otherwise. */
   unknown?: string
+  /** The board has just appeared or changed: its answers take no press (BoardAnswers). */
+  resting?: boolean
+  /** Its answers show the number keys that press them (BoardAnswers). */
+  numbers?: boolean
   /** The subject Ask Brakeman asks Brakeman to explain, at once (the page sends it: `ask`), when the server has Brakeman. */
   askBrakeman?: string
   /** Whether that ask is on its way. */
@@ -179,6 +183,8 @@ function sendComment() {
       :busy="busy"
       :refusal="refusal"
       :unknown="unknown"
+      :resting="resting"
+      :numbers="numbers"
       :confirm-question="confirmQuestion"
       :open-terminal="openTerminal"
       @act="(ref, action, text, taken) => emit('act', ref, action, text, taken)"

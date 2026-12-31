@@ -86,8 +86,8 @@ test('a server with nothing on it: the Yard and the Roundhouse draw the one empt
     const phone = win === PHONE
     budget(2 * 2 * 12 * STEP_MS) // two pages, two themes, each a load and the reads of readEmpty
     for (const [path, o] of [
-      ['/yard', { panel: '#dashboard-panel-wall', about: ABOUT.yard, why: YARD_WHY, action: 'Launch agent', kbd: 'N' }],
-      ['/roundhouse', { panel: '#dashboard-panel-carousel', about: ABOUT.roundhouse, why: ROUNDHOUSE_WHY, action: 'Launch agent', kbd: 'N' }],
+      ['/yard', { panel: '#dashboard-panel-wall', about: ABOUT.yard, why: YARD_WHY, action: 'New work', kbd: 'N' }],
+      ['/roundhouse', { panel: '#dashboard-panel-carousel', about: ABOUT.roundhouse, why: ROUNDHOUSE_WHY, action: 'New work', kbd: 'N' }],
     ] as const) {
       const page = await dayPage(browser, { ...win, path, server: srv.started })
       const at = `${path} at ${win.width}`
@@ -103,7 +103,7 @@ test('a server with nothing on it: the Yard and the Roundhouse draw the one empt
       await page.context().close()
     }
   }
-  // The phone's Sessions page: the welcome in place of the list's empty line (the UX review's P17), Launch agent standing above it.
+  // The phone's Sessions page: the welcome in place of the list's empty line (the UX review's P17), New work standing above it.
   const page = await dayPage(browser, { ...PHONE, path: '/sessions', server: srv.started })
   await expect(page.locator('[data-welcome]')).toBeVisible()
   await expect(page.locator('[data-sidebar-empty]')).toHaveCount(0)
@@ -126,13 +126,13 @@ test('a server whose one session has exited: the home says to resume it from Exi
     await expect.poll(async () => (await srv.api.session(s.id)).status, { message: 'the session ends' }).toMatch(/^(exited|stopped)$/)
 
     const page = await dayPage(browser, { ...DESK, path: '/', server: srv.started })
-    await readEmpty(page, 'the home', { panel: '#dashboard-panel-home', why: HOME_WHY, action: 'Launch agent', kbd: 'N' })
+    await readEmpty(page, 'the home', { panel: '#dashboard-panel-home', why: HOME_WHY, action: 'New work', kbd: 'N' })
     // Listed under Exited, so the sidebar has no empty line.
     await expect(page.locator('[data-sidebar-section="exited"]')).toBeVisible()
     await expect(page.locator('[data-sidebar-empty]')).toHaveCount(0)
 
     await page.goto('/yard')
-    await readEmpty(page, 'the Yard', { panel: '#dashboard-panel-wall', about: ABOUT.yard, why: YARD_WHY, action: 'Launch agent', kbd: 'N' })
+    await readEmpty(page, 'the Yard', { panel: '#dashboard-panel-wall', about: ABOUT.yard, why: YARD_WHY, action: 'New work', kbd: 'N' })
   } finally {
     await srv.stop()
   }

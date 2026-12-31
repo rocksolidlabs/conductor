@@ -209,6 +209,8 @@ export interface AgentInfo {
    * that cannot, and every agent of an older server), never false. The Launch dialog then keeps the task as the session's first line.
    */
   opensChat?: boolean
+  /** The levels of effort a launch of the agent may ask for, the lowest first; absent for an agent without one. */
+  efforts?: string[]
   /** That question's answers, as the choices a page offers. */
   trustAnswers?: AgentAnswer[]
   /** Its other startup questions (round 13: Codex's "Hooks need review"), held like the trust question. */
@@ -1052,12 +1054,20 @@ export interface LastLaunchRecord {
   agent?: string
   folder?: string
   /** `way`: the way of its last launch, Terminal or Chat (none in a record of an older server). */
-  models: Record<string, { model: string; names: string[]; way?: 'terminal' | 'protocol' }>
+  models: Record<string, { model: string; names: string[]; way?: 'terminal' | 'protocol'; effort?: string }>
   order?: string[]
+  /** What New work's switch was last used for; none reads as start. */
+  place?: 'start' | 'keep'
   /** The last new agent trial the server took: its agents, its folder, and each folder's Check line as its words. */
   trial?: { agents: string[]; folder: string; checks: Array<{ folder: string; check: string[] }> }
   /** The note on Chat's terms was drawn once. */
   chatNoted?: boolean
+}
+/** GET /api/launch/folders: the folders a person last started a session of this server in, the last first, at most five. */
+export interface LaunchFolder {
+  path: string
+  name: string
+  branch?: string
 }
 export interface PathsReply {
   dir: string
@@ -1089,7 +1099,7 @@ export function useSessions() {
     /** Starts a new session like a server session (#434): what the body leaves out is the source's launch; the name must be no listed session's. */
     clone: (id: string, body: CloneRequest) => request<SessionInfo>(`/api/sessions/${encodeURIComponent(id)}/clone`, { method: 'POST', body }),
     /** `yolo` overrides the server's default for this launch; left out, the default holds. */
-    create: (body: { agentId: string; name?: string; cwd?: string; args?: string[]; cols?: number; rows?: number; yolo?: boolean; account?: string; model?: string; message?: string; way?: 'terminal' | 'protocol' }) =>
+    create: (body: { agentId: string; name?: string; cwd?: string; args?: string[]; cols?: number; rows?: number; yolo?: boolean; account?: string; model?: string; effort?: string; message?: string; way?: 'terminal' | 'protocol' }) =>
       request<SessionInfo>('/api/sessions', { method: 'POST', body }),
     /** Starts an ended session again: resumed with its agent's recipe when it has had a turn, else relaunched (`notice` says why). */
     resumeSession: (id: string) => request<ResumeResult>(`/api/sessions/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
@@ -1261,6 +1271,7 @@ export function useSessions() {
     /** OS user running the server; the default display name for admins. */
     /** The last launch on this server: its agent, its folder and each agent's model; `{v: 1, models: {}}` before any. */
     lastLaunch: () => request<LastLaunchRecord>('/api/launch/last'),
+    launchFolders: () => request<{ folders: LaunchFolder[] }>('/api/launch/folders'),
     /** The note on Chat's terms was drawn: no page draws it again (POST /api/launch/chat-noted). */
     chatNoted: () => request<void>('/api/launch/chat-noted', { method: 'POST', body: {} }),
     whoami: () => request<{ user: string; host: string; switchyard: boolean; home?: string; version?: string; folders?: string }>('/api/whoami'),
