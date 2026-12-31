@@ -335,8 +335,8 @@ function show(from: HTMLElement[]) {
   if (card) el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
   stood = atChatEnd(el)
 }
-/** The pane has drawn its talk whole, once for all its connections: until then each draw is its first again, as older entries come above what it drew. */
-const isReadIn = () => !!conn.welcome.value && !conn.transcript.due
+/** The pane has drawn its talk whole, once for all its connections: until then (an empty talk is not) each draw is its first again, as older entries come above what it drew. */
+const isReadIn = () => conn.transcript.entries.size > 0 && !conn.transcript.due
 let readIn = isReadIn()
 /**
  * The draw under way: whether the person stood at the end before it (while the observer has not yet seen a pane of another size, as the
