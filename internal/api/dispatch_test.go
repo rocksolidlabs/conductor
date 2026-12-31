@@ -1702,10 +1702,11 @@ func TestDispatchEveryWriteBodyIsBounded(t *testing.T) {
 		"POST /api/dispatch/tickets/{key}/pull-request": maxTicketBody,
 		"POST /api/dispatch/projects/{key}/share":       maxShareBody,
 		"POST /api/dispatch/projects/{key}/rekey":       maxShareBody,
+		"POST /api/dispatch/keep":                       maxKeepBody,
 	}
 	// A ticket's create checks its project's key before the store sees
 	// the body.
-	fields := map[string]string{"POST /api/dispatch/tickets": `"project":"CND",`, "POST /api/dispatch/projects/{key}/rekey": `"key":"NEW",`}
+	fields := map[string]string{"POST /api/dispatch/tickets": `"project":"CND",`, "POST /api/dispatch/projects/{key}/rekey": `"key":"NEW",`, "POST /api/dispatch/keep": `"words":"x",`}
 	// A share needs a sync provider, which this server has not: a body at
 	// its bound is read whole, then refused for the provider.
 	noSync := map[string]bool{"POST /api/dispatch/projects/{key}/share": true}
@@ -1769,7 +1770,7 @@ func TestDispatchEveryWriteBodyIsBounded(t *testing.T) {
 			}
 		}
 	}
-	if writes != 53 {
+	if writes != 54 {
 		t.Fatalf("%d writes", writes)
 	}
 }

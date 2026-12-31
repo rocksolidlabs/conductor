@@ -221,10 +221,10 @@ func TestKeepRefusalsAndBounds(t *testing.T) {
 	e.kept(t, keepBodyOf(dir, "x\n"+strings.Repeat("\n\"", dispatch.MaxTicketDescription/2-1)+"zz", nil))
 	done := doneOf(t)
 	for i := range maxKeepFree + 1 {
-		done(e.srv.dispatch.CreateProject(t.Context(), adminOp(""), dispatch.NewProject{Key: fmt.Sprintf("F%d", i+100), Name: strings.Repeat("ü", dispatch.MaxProjectName)}))
+		done(e.srv.dispatch.CreateProject(t.Context(), adminOp(""), dispatch.NewProject{Key: fmt.Sprintf("F%d", i+100), Name: strings.Repeat("<", dispatch.MaxProjectName)}))
 	}
 	status, data, out := e.call(t, "GET", "/api/dispatch/keep?folder="+url.QueryEscape(e.root), nil)
-	if n := len(out["free"].([]any)); status != http.StatusOK || n != maxKeepFree || len(data) > 32<<10 {
+	if n := len(out["free"].([]any)); status != http.StatusOK || n != maxKeepFree || len(data) > 64<<10-6*4096 {
 		t.Fatalf("%d: %d projects offered in %d bytes", status, n, len(data))
 	}
 }
