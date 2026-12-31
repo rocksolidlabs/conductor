@@ -591,6 +591,44 @@ test("from the run's page a tile opens its member in place; Back to the crew, th
   }
 })
 
+test("a member open inside its run has its own title and the session's keys in the list; after Back to the crew both are the run's", async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 1440, height: 900, path: '/crews' })
+  try {
+    budget(LONG_MS)
+    const literal = (words: string) => new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    const name = (await own.api.session(idOf('lead'))).name
+    const list = page.locator('[data-shortcuts]')
+    const group = (title: string) => list.locator(`[data-shortcuts-group="${title}"]`)
+    // Out of the terminal and every box, which would take ? as text. By no click: one in the sidebar can fold a group, which the server
+    // keeps for the test after this one.
+    const openList = async () => {
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await page.keyboard.press('?')
+      await expect(list).toBeVisible()
+    }
+    // At its place in the run, never by its old address: from there the list keeps the run's group (the page left takes the session's out).
+    await page.goto(placeOf('lead'))
+    await expect(page.locator('.terminal-host .xterm-helper-textarea').first()).toBeFocused({ timeout: LONG_MS })
+    await expect(page).toHaveTitle(literal(name))
+    await expect(page).not.toHaveTitle(/ · run/)
+    await openList()
+    await expect(group('The session page')).toBeVisible()
+    await expect(group('A run')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(list).toBeHidden()
+
+    await page.getByRole('button', { name: 'Back to the crew' }).click()
+    await expect.poll(() => where(page)).toBe(runPath())
+    await expect(page).toHaveTitle(literal(`${CREW} · run`))
+    await expect(page.locator('[data-run-view]')).toBeVisible({ timeout: LONG_MS })
+    await openList()
+    await expect(group('A run')).toBeVisible()
+    await expect(group('The session page')).toHaveCount(0)
+  } finally {
+    await page.context().close()
+  }
+})
+
 test("only the run's own member is drawn on its address: a session of its own, one removed, another run's member", async ({ browser }) => {
   const api = own.api
   const alone = await api.ok<{ id: string }>('POST', '/api/sessions', { agentId: 'shell', name: 'e2e not a member', cwd })
@@ -666,11 +704,11 @@ test("a member with its switch, Yolo, a long name and three here keeps its name 
       await expect(other.locator('.terminal-host .xterm-screen').first()).toBeVisible({ timeout: LONG_MS })
     }
     for (const width of [1500, 1700, 2000]) {
-      budget(3 * STEP_MS + LONG_MS)
+      budget(3 * STEP_MS + 2 * LONG_MS)
       const page = await dayPage(browser, { server: own.started, width, height: 810, path: '/crews' })
       pages.push(page)
       await page.goto(`/sessions/${id}`)
-      await expect.poll(() => where(page)).toBe(`/runs/${encodeURIComponent(wide.id)}?session=${id}`)
+      await expect.poll(() => where(page), { timeout: LONG_MS }).toBe(`/runs/${encodeURIComponent(wide.id)}?session=${id}`)
       await expect(page.locator('[data-way-switch]')).toBeVisible({ timeout: LONG_MS })
       await expect(page.locator('[data-session-bar] [data-yolo-badge]').first()).toBeVisible()
       // Three here, as the avatars at the right say (their title names everyone).

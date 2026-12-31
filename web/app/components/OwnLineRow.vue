@@ -6,7 +6,7 @@ import { UNCONFIRMED_LINE } from '~/utils/transcript'
 /**
  * A line of this window's own as the person's row (design 11's message row): their picture and name, then the text. The chat draws a
  * session's first line so while it waits (ChatView); the session's page draws the task the same way under the line that says the move
- * to come while the agent's own program asks first (SessionView), cut to two lines there (`clamp`): the whole text stays in the row,
+ * to come while the agent's own program asks first (SessionBoard), cut to two lines there (`clamp`): the whole text stays in the row,
  * read whole by a screen reader, and its title shows it on hover. The row is text alone: it takes no focus and no key.
  */
 const props = defineProps<{

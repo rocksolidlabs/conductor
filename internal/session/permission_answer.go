@@ -168,8 +168,8 @@ func (s *Local) AnswerPermission(ctx context.Context, by *Subscription, a proto.
 	// No longer open: no end, bound or timer reaches it from here.
 	s.removePermissionLocked(p, r, &out)
 	r.handed = true
-	if a.Text != "" || r.plain == plainPlan && (a.Revise != "" || a.Message != "") {
-		p.typed[r.call] = r.stepDigest
+	if words := typedWords(r, a, allow); words != "" && r.call != "" {
+		p.typed[r.call] = typedCall{digest: r.stepDigest, words: words}
 	}
 	d := p.driver
 	s.mu.Unlock()

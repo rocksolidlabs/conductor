@@ -359,6 +359,21 @@ describe('chatBlocks', () => {
 
   const drawn = (entries: TranscriptEntry[]) => chatBlocks(entries).map((b) => (b.kind === 'turn' ? `${b.key}:${b.prompts.map((p) => p.text).join('+')}:${b.outcome}` : b.entry.words))
 
+  it('a message after a move between ways stands at the end, above its reply, though the turns are counted anew (#1375)', () => {
+    const words = (seq: number, turn: number, text: string) => e(seq, seq, { kind: 'text', turn, ref: `w${seq}`, text, final: true })
+    const moved = (seq: number, way: string) => e(seq, seq, { kind: 'notice', code: 'moved', words: `Moved to ${way}.`, turn: 0 })
+    const two = [said(1, 1, 'one'), start(2, 1), words(3, 1, 'first'), end(4, 1), said(5, 2, 'two'), start(6, 2), words(7, 2, 'second'), end(8, 2)]
+    const third = [said(11, 1, 'three'), start(12, 1), words(13, 1, 'third'), end(14, 1)]
+    const shape = (es: TranscriptEntry[]) => chatBlocks(es).map((b) => (b.kind === 'turn' ? [b.prompts.map((p) => p.text).join(), ...b.items.map((i) => (i.kind === 'text' ? i.text : i.kind))].join(': ') : b.entry.words))
+    for (const notices of [[moved(9, 'the terminal'), moved(10, 'Chat')], [moved(10, 'Chat')]]) {
+      const all = [...two, ...notices, ...third]
+      expect(shape(all)).toEqual(['one: first', 'two: second', ...notices.map((n) => n.words), 'three: third'])
+      expect(replyTurn(chatBlocks(all))?.prompts.map((p) => p.text)).toEqual(['three'])
+      // Before its turn starts it stands there too.
+      expect(shape(all.slice(0, -3))).toEqual(['one: first', 'two: second', ...notices.map((n) => n.words), 'three'])
+    }
+  })
+
   it('draws the held messages last, whatever came after them, and none that was never sent', () => {
     const held = [said(1, 1, 'go'), start(2, 1), said(3, 2, 'one', 'held'), said(4, 2, 'gone', 'withdrawn'), said(5, 2, 'two', 'held'), end(6, 1, 'interrupted'), said(7, 2, 'after'), start(8, 2), end(9, 2)]
     expect(drawn(held)).toEqual(['0:1:go:interrupted', '0:2:after:done', `${HELD_KEY}:one+two:`])

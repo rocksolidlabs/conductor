@@ -1094,14 +1094,17 @@ width. A fenced block is a framed box whose head says `<language> · <N>
 lines` in the code font, with Copy at its right where its lines stand
 in the reply as written but for white space at their start (a quote's
 block has none); its code scrolls sideways inside the box, and its head
-stays at the pane's top while the block's code is in view. The box to write in is one framed box, its field one row until the text
+stays at the pane's top while the block's code is in view. A table has a line around each cell, room inside it and a shaded
+head, and scrolls sideways in its own box; a task list has its boxes
+where the bullets stood, as the Files preview draws both. The box to write in is one framed box, its field one row until the text
 needs a second, with Send at its right foot (below `sm` the buttons wrap
 to a line under the field only while Stop turn shows), ringed in the focus colour while it has the keyboard; under it one line of keys, each a chip (`UKbd`):
 `@` a file and `/` a command where the box offers them, `Enter` sends ·
 `Shift Enter` new line except on a phone. A tile keeps its small form.
 
 Checks: `web/e2e/chat-rows.spec.ts` (the rows at the column's left, a
-block's head and its Copy read back exactly, the keys' line);
+block's head and its Copy read back exactly, a table and a task list, the
+keys' line);
 `web/e2e/chat-width.spec.ts` (each Chat width measured at 2000 x 810, the
 three alike at 1440); `web/e2e/chat-box.spec.ts` (one row, 12 px under
 the last reply, a phone's Send beside the field at rest);

@@ -410,6 +410,16 @@ function onRootKey(e: KeyboardEvent) {
   if (palette.open.value && e.key !== 'Tab') e.stopPropagation()
 }
 
+/**
+ * A held key's repeats press nothing in the palette (the sessions' list's rule, SessionSidebar.vue onKey): the press that asked a
+ * question never answers it (#1312). Read before any row, field or button; the arrows, and a Space typed in a field, keep theirs.
+ */
+function dropRepeat(e: KeyboardEvent) {
+  if (!e.repeat || !(e.key === 'Enter' || (e.key === ' ' && (e.target as HTMLElement).closest('button')))) return
+  e.preventDefault()
+  e.stopPropagation()
+}
+
 /** The input's keys: ↓ into the list, ↵ the first row, Esc closes (the modal's own Escape listens on the document, which onRootKey keeps the key from). */
 function onInputKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
@@ -552,7 +562,7 @@ function pieces(text: string): [string, string, string] {
 <template>
   <UModal v-model:open="palette.open.value" title="Command palette" description="Find a session, run, crew, file or action and act on it without leaving the page." :ui="{ content: 'sm:max-w-[680px] sm:top-[10vh] sm:translate-y-0 max-h-[80vh] overflow-hidden' }">
     <template #content>
-      <div class="flex max-h-[80vh] min-h-0 flex-col" data-palette :data-palette-mode="mode" @keydown="onRootKey">
+      <div class="flex max-h-[80vh] min-h-0 flex-col" data-palette :data-palette-mode="mode" @keydown.capture="dropRepeat" @keydown="onRootKey">
         <!-- The input, with the mode's chip while a prefix is typed. -->
         <div class="flex items-center gap-2 border-b border-default px-3 py-2">
           <UBadge v-if="mode !== 'search'" :label="MODE_NAMES[mode]" color="neutral" variant="subtle" size="sm" data-palette-chip />

@@ -113,7 +113,7 @@ describe("the agent's box", () => {
     // The chat hands the answer to its page, which answers through answerQuestion, save a plan's, which it sends itself; the card in Chat draws no field of its own.
     expect(view).toContain('@answer="boxAnswer"')
     expect(view).toContain("if (!plan) return emit('reply', text, question, taken)")
-    const page = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8') // the session's whole view (UX3 R72)
+    const page = readFileSync(new URL('./SessionBoard.vue', import.meta.url), 'utf8') // the session's whole view (UX3 R72)
     expect(page).toMatch(/:asked="chatAsked"\s*@reply="reply"/)
     expect(page).toContain('answers pastes :field="false"')
     const bar = readFileSync(new URL('./QuickReplyBar.vue', import.meta.url), 'utf8')
@@ -232,7 +232,7 @@ describe('To agent', () => {
     const panel = readFileSync(new URL('./ChatPanel.vue', import.meta.url), 'utf8')
     const sheet = readFileSync(new URL('./ChatSheet.vue', import.meta.url), 'utf8')
     const inspector = readFileSync(new URL('./SessionInspector.vue', import.meta.url), 'utf8')
-    const session = readFileSync(new URL('./SessionView.vue', import.meta.url), 'utf8')
+    const session = readFileSync(new URL('./SessionBoard.vue', import.meta.url), 'utf8')
     const join = readFileSync(new URL('../pages/join/[token].vue', import.meta.url), 'utf8')
     expect(panel).toContain('const agentOk = computed(() => canSendToAgent(props.role, props.ended, props.noMessage))')
     expect(panel).toContain(':can-send-to-agent="agentOk"')

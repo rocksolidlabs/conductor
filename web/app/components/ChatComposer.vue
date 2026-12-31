@@ -152,7 +152,7 @@ const boxPlaceholder = computed(() => {
   const a = props.agent?.asked
   // Where the line of keys is drawn under the box, it says what @ and / do: the placeholder names the agent alone.
   if (!a?.reply) return props.agent?.expand && !keysShown.value ? `Message ${who.value} · @ for a file, / for a command` : `Message ${who.value}`
-  if (a.plan) return 'Approve the plan above, or write what should be different'
+  if (a.plan) return 'Write what should be different'
   return a.choices ? 'Pick an answer above, or type your own' : `Answer ${who.value}…`
 })
 /** The agent's line begins with /: what the session does with a command is said then, and only then. */
@@ -209,9 +209,9 @@ function send(to: string) {
   if (props.agent?.holdsOne) return
   const key = lineKey.value
   const mine = expandsLine(true, own, key, draft.value)
-  // A line the owner refused (`not_sent`) comes back into its own session's box, as a message bound to no question: at once if that
-  // box is empty, else when the person empties it (RowDrafts.putBack). It is the page's line then: sent again unchanged, it goes as
-  // written.
+  // A line of which nothing reached the agent (NOTHING_DELIVERED, utils/pendingLine.ts) comes back into its own session's box, as a
+  // message bound to no question: at once if that box is empty, else when the person empties it (RowDrafts.putBack). It is the page's
+  // line then: sent again unchanged, it goes as written.
   const back = (text: string) => lines.putBack(key, text)
   emit('send', draft.value, to, { own: mine, back })
   draft.value = ''

@@ -27,7 +27,7 @@ const props = withDefaults(
   }>(),
   { agentName: undefined, epoch: 0, answersElsewhere: false, tile: false },
 )
-/** The open plan's text came and is drawn next: the chat then places the card (ChatView's placePlan). */
+/** The plan's text came and is drawn next: the chat then places the card (ChatView's placePlan; keepCard for an answered one). */
 const emit = defineEmits<{ drawing: [] }>()
 
 const open = computed(() => props.entry.state === 'open')
@@ -52,7 +52,7 @@ async function load() {
     if (part.cut || sha256Sync(part.bytes) !== plan.sha256) throw new Error('not the plan the entry names')
     text.value = new TextDecoder().decode(part.bytes)
     // Said with the text set and not yet drawn: the chat measures where the person is, and moves once the plan is drawn.
-    if (open.value) emit('drawing')
+    emit('drawing')
   } catch (e) {
     unread.value = e instanceof ReplyError && e.code === 'transcript_gone' ? 'That part of the chat is no longer kept.' : 'Conductor cannot show this plan exactly.'
   } finally {

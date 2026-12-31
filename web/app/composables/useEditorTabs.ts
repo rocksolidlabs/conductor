@@ -3,13 +3,21 @@ import { commitAgainst, type CommitChangeRow } from '~/utils/commits'
 import { emptyTabs, openPreview, openTab, toggleFold, type TabsState } from '~/utils/editorTabs'
 import { LINK_OFFER_TOAST, linkHost, linkOfferNote, openWebLink, shownLink } from '~/utils/terminalLinks'
 
+/** The fold's keys: T, and Alt+T while typing in a terminal. Called by the page that hears them. */
+export function useFoldKeys(fold: () => void) {
+  defineShortcuts({
+    t: fold,
+    alt_t: { usingInput: true, handler: fold },
+  })
+}
+
 /**
  * The files a page has open in its editor area (design 4b): the tabs, how a
  * path the agent printed opens, what a link it printed says once opened, and the fold (T; Alt+T while
  * typing in a terminal). One per page: the session page, the Yard's
- * focused tile, a guest's join page.
+ * focused tile, a guest's join page. `keys: false` leaves the fold's keys to the caller's page (useFoldKeys).
  */
-export function useEditorTabs() {
+export function useEditorTabs({ keys = true }: { keys?: boolean } = {}) {
   const msg = useLine()
   const tabs = ref<TabsState>(emptyTabs())
   const editorOpen = computed(() => tabs.value.tabs.length > 0 && !tabs.value.folded)
@@ -70,10 +78,7 @@ export function useEditorTabs() {
     if (tabs.value.tabs.length) tabs.value = toggleFold(tabs.value)
   }
 
-  defineShortcuts({
-    t: fold,
-    alt_t: { usingInput: true, handler: fold },
-  })
+  if (keys) useFoldKeys(fold)
 
   return { tabs, editorOpen, openFile, previewFile, linkOpened, linkOffered, openDiff, openCommitDiff, fold }
 }

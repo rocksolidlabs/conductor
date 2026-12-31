@@ -160,6 +160,7 @@ const canExpand = computed(() => controls.value && conn.expand.value)
 
 async function send(text: string, how?: { own: boolean; back: (text: string) => void }) {
   said.value = ''
+  void nextTick(toEnd)
   props.pending?.unsay(props.pendingKey)
   // While the chat starts, a line is the session's first: kept to go once the chat is ready (a second is held in the box).
   if (opening.value) {
@@ -227,7 +228,12 @@ const openPlan = computed(() => {
 })
 const boxAsked = computed(() => (openPlan.value ? { id: openPlan.value.question, choices: false, reply: true, plan: true } : props.asked))
 /** A line the box sends as an answer: a plan's goes back with it, any other is the page's to answer (`reply`). */
-async function boxAnswer(text: string, question: string | undefined, taken: ReplyTaken) {
+async function boxAnswer(text: string, question: string | undefined, told: ReplyTaken) {
+  const taken: ReplyTaken = (outcome) => {
+    told(outcome)
+    // Taken, it is a message sent: the conversation's end, under the words it is drawn with.
+    if (outcome === 'sent') void nextTick(toEnd)
+  }
   const plan = question ? entries.value.find((e) => e.kind === 'permission' && e.question === question && asksPlan(e)) : undefined
   if (!plan) return emit('reply', text, question, taken)
   said.value = ''
@@ -291,6 +297,31 @@ async function files(words: string): Promise<{ paths: string[]; more: boolean }>
 // person is, is measured as each change arrives, before it is drawn (`flush: 'pre'`): an input opened at the chat's end grows below it
 // with no scroll, and a person reading it is not at the bottom, so the next change never carries the page past what they read.
 const scroller = ref<HTMLElement | null>(null)
+/** The conversation's end: a message sent from here goes to it, wherever its writer stood. */
+function toEnd() {
+  const el = scroller.value
+  if (el) el.scrollTop = el.scrollHeight
+}
+/**
+ * Whether the person stood at the end at the last look, and the pane's size then. The page looks at every scroll and as the pane or the
+ * talk changes size: a pane of another size (a taller box, a file opened, the window), which no entry says and no scroll follows, is
+ * brought to its end again for one who stood there. Then it measures anew. A pane hidden in place has no size and measures as at its
+ * end: it is not looked at, and shown again it is a pane of another size.
+ */
+let stood = true
+let pane = ''
+const paneSize = (el: HTMLElement) => `${el.offsetWidth}x${el.offsetHeight}`
+function look() {
+  const el = scroller.value
+  if (!el) return
+  if (!el.offsetHeight) {
+    pane = ''
+    return
+  }
+  if ((stood || props.tile) && paneSize(el) !== pane) toEnd()
+  pane = paneSize(el)
+  stood = atChatEnd(el)
+}
 watch(
   () => conn.transcriptVersion.value,
   () => {
@@ -311,12 +342,32 @@ watch(
  */
 function placePlan(question: string | undefined) {
   const el = scroller.value
-  if (!el || props.tile || !atChatEnd(el)) return
+  if (!el?.offsetHeight || props.tile || !atChatEnd(el)) return
   void nextTick(() => {
     const card = Array.from(el.querySelectorAll<HTMLElement>('[data-agent-plan]')).find((c) => c.dataset.question === question)
     if (card) el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
+    stood = atChatEnd(el)
   })
 }
+
+/**
+ * Any other card about to grow with no entry coming (its `drawing`): a person at the chat's end stays there, and an open card longer
+ * than the pane is read from its first line.
+ */
+function keepCard({ question, state }: TranscriptEntry) {
+  const el = scroller.value
+  if (!el?.offsetHeight || (!props.tile && !atChatEnd(el))) return
+  void nextTick(() => {
+    toEnd()
+    const card = !props.tile && state === 'open' && Array.from(el.querySelectorAll<HTMLElement>('[data-permission-question]')).find((c) => c.dataset.question === question)
+    if (!card) return
+    const c = card.getBoundingClientRect()
+    const top = el.getBoundingClientRect().top
+    if (c.top < top && c.bottom > top) el.scrollTop += c.top - top - 12
+    stood = atChatEnd(el)
+  })
+}
+const cardDraws = (e: TranscriptEntry) => (asksPlan(e) && e.state === 'open' ? placePlan(e.question) : keepCard(e))
 
 /** The oldest open permission question, brought into view (the reply bar's "Answer it in the chat."): a plan from its first line. */
 function showQuestion() {
@@ -369,8 +420,17 @@ watch(
 let sized: ResizeObserver | undefined
 onMounted(() => {
   if (typeof ResizeObserver === 'undefined' || !scroller.value) return
-  sized = new ResizeObserver(() => measureAway())
-  sized.observe(scroller.value)
+  pane = paneSize(scroller.value)
+  // Before measureAway on the same scroll (`capture`): the line it shows makes the pane lower, and one who just left the end would be
+  // taken back to it.
+  scroller.value.addEventListener('scroll', look, { passive: true, capture: true })
+  sized = new ResizeObserver(() => {
+    look()
+    measureAway()
+  })
+  // The pane by its border box: a scroll bar that comes is no change of the pane.
+  sized.observe(scroller.value, { box: 'border-box' })
+  sized.observe(scroller.value.firstElementChild!)
 })
 onBeforeUnmount(() => sized?.disconnect())
 // A copy, a cut or a drag of a selection that meets a permission card writes the card's text as the session made it (utils/cardCopy.ts).
@@ -392,7 +452,7 @@ function takeCursor() {
 }
 onMounted(() =>
   void nextTick(() => {
-    if (props.tile && scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
+    toEnd()
     takeCursor()
     launchedCursor()
   }),
@@ -461,9 +521,9 @@ watch(openPlan, (now, was) => {
             <template v-for="it in b.items" :key="it.kind === 'text' ? `t${it.seq}` : `e${it.entry.seq}`">
               <ChatWords v-if="it.kind === 'text'" :text="it.text" />
               <InlineDiff v-else-if="it.kind === 'file'" :entry="it.entry" :read="read" :can-open="false" />
-              <AgentPlan v-else-if="asksPlan(it.entry)" :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :tile="tile" :agent-name="agentName" :read="read" :answer="answer" :epoch="epoch" @drawing="placePlan(it.entry.question)" />
-              <AgentQuestion v-else-if="asksQuestion(it.entry)" :entry="it.entry" :can-answer="canReply" :answers-elsewhere="answersElsewhere" :answer="answer" />
-              <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" />
+              <AgentPlan v-else-if="asksPlan(it.entry)" :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :tile="tile" :agent-name="agentName" :read="read" :answer="answer" :epoch="epoch" @drawing="cardDraws(it.entry)" />
+              <AgentQuestion v-else-if="asksQuestion(it.entry)" :entry="it.entry" :can-answer="canReply" :answers-elsewhere="answersElsewhere" :answer="answer" @drawing="cardDraws(it.entry)" />
+              <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" @drawing="cardDraws(it.entry)" />
             </template>
             <p v-if="b.outcome === 'interrupted'" class="text-xs text-muted" data-chat-turn-stopped>The turn was stopped.</p>
           </section>
@@ -521,9 +581,9 @@ watch(openPlan, (now, was) => {
                   <!-- The agent's words, each block rendered by its own component, again only when its text changed. -->
                   <ChatWords v-if="it.kind === 'text'" :text="it.text" framed :seq="it.seq" />
                   <InlineDiff v-else-if="it.kind === 'file'" class="-ml-2" :entry="it.entry" :read="read" :can-open="!readOnly && opensChanges" @open-diff="emit('openDiff', $event)" />
-                  <AgentPlan v-else-if="asksPlan(it.entry)" :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :tile="tile" :agent-name="agentName" :read="read" :answer="answer" :epoch="epoch" @drawing="placePlan(it.entry.question)" />
-                  <AgentQuestion v-else-if="asksQuestion(it.entry)" :entry="it.entry" :can-answer="canReply" :answers-elsewhere="answersElsewhere" :answer="answer" />
-                  <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" />
+                  <AgentPlan v-else-if="asksPlan(it.entry)" :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :tile="tile" :agent-name="agentName" :read="read" :answer="answer" :epoch="epoch" @drawing="cardDraws(it.entry)" />
+                  <AgentQuestion v-else-if="asksQuestion(it.entry)" :entry="it.entry" :can-answer="canReply" :answers-elsewhere="answersElsewhere" :answer="answer" @drawing="cardDraws(it.entry)" />
+                  <PermissionQuestion v-else :entry="it.entry" :can-answer="canAnswer" :answers-elsewhere="answersElsewhere" :read-card="cardOf" :answer="answer" :epoch="epoch" @drawing="cardDraws(it.entry)" />
                 </template>
                 <p v-if="b.outcome === 'interrupted'" class="text-xs text-muted" data-chat-turn-stopped>The turn was stopped.</p>
                 <div v-if="actionTurn?.key === b.key && (replyText(b) || (controls && askAgainText(b)))" class="-ml-2 flex gap-1" data-chat-reply-actions>

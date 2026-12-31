@@ -435,8 +435,8 @@ function asItWent(entries: readonly TranscriptEntry[]): TranscriptEntry[] {
 }
 
 /**
- * The chat's blocks from the entries in seq order: each turn (a new one wherever the turn's number goes back, as after a move to the
- * terminal and back), its messages, the agent's words joined by `ref` with its file changes and permission questions where they came,
+ * The chat's blocks from the entries in seq order: each turn (a new one after a move between ways, which counts the turns anew, and
+ * wherever the turn's number goes back, as where the page does not hold the move's notice), its messages, the agent's words joined by `ref` with its file changes and permission questions where they came,
  * and its tool steps apart (the one folded line); a notice as a block of its own. The held messages are the last block (HELD_KEY),
  * above the box whatever came after them; a message never sent (`withdrawn`) is in none.
  */
@@ -461,9 +461,13 @@ export function chatBlocks(entries: readonly TranscriptEntry[]): ChatBlock[] {
   for (const e of asItWent(entries)) {
     if (e.kind === 'notice') {
       blocks.push({ kind: 'notice', key: `n${e.seq}`, entry: e })
+      if (e.code === 'moved') {
+        epoch++
+        top = 0
+      }
       continue
     }
-    // A turn's start where its number was already begun (or a lower one): the session's count began again (a move back to the chat).
+    // A turn's start where its number was already begun (or a lower one): the session's count began again (a move whose notice is not here).
     if (e.kind === 'turn' && e.phase === 'start' && (e.turn < top || started.has(`${epoch}:${e.turn}`))) {
       epoch++
       top = 0

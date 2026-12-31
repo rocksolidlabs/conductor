@@ -85,7 +85,7 @@ test('a plan reads as a plan, is sent back in the box and approved, and a viewer
     // What should be different: the chat's own box, a line break in it, longer than a deny's message may be.
     const words = `Use tabs.\nNot spaces. ${'And say why. '.repeat(50)}End`
     expect(words.length).toBeGreaterThan(500)
-    await expect(box(page)).toHaveAttribute('placeholder', /write what should be different/)
+    await expect(box(page)).toHaveAttribute('placeholder', 'Write what should be different')
     await box(page).fill(words)
     await expect(send(page)).toHaveText('Send back')
     await send(page).click()
@@ -176,6 +176,54 @@ test('a long plan opens at its first line, approved by the keyboard; where the a
     await approve(page).focus()
     await page.keyboard.press('Enter')
     await expect(page.locator('[data-chat-view]')).toContainText('stub builds the plan', { timeout: LONG_MS })
+  } finally {
+    await page.context().close()
+  }
+})
+
+test('on a phone a plan sent back with a few lines: the new one opens at its first line with no press, and the hint reads whole', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started, width: 390, height: 844, touch: true })
+  try {
+    await chat(page, 'e2e chat plan phone back')
+    await say(page, 'ask plan long')
+    budget(10 * STEP_MS + 4 * LONG_MS)
+    const q = await waits(page, 1)
+    await expect(box(page)).toHaveAttribute('placeholder', 'Write what should be different')
+    // The hint's width in the field's own font, and the room the field has for it.
+    const hint = await box(page).evaluate((el: HTMLTextAreaElement) => {
+      const css = getComputedStyle(el)
+      const pen = document.createElement('canvas').getContext('2d')!
+      pen.font = css.font
+      return { words: pen.measureText(el.placeholder).width, room: el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) }
+    })
+    expect(hint.words, JSON.stringify(hint)).toBeLessThan(hint.room)
+    // Read to its end, then sent back.
+    const scroll = page.locator('[data-chat-scroll]')
+    await scroll.evaluate((el) => (el.scrollTop = el.scrollHeight))
+    await expect(q.locator('[data-agent-plan-approve]')).toBeInViewport({ ratio: 1 })
+    await box(page).fill('Use tabs.\nNot spaces.\nSay why.')
+    await expect(send(page)).toHaveText('Send back')
+    await send(page).click()
+    const opens = async (round: number) => {
+      const next = await waits(page, round)
+      await expect(page.locator('[data-agent-plan-typed]')).toHaveCount(round - 1)
+      await expect
+        .poll(() => next.evaluate((el) => {
+          const c = el.getBoundingClientRect(), s = el.closest('[data-chat-scroll]')!.getBoundingClientRect()
+          const top = Math.round(c.top - s.top)
+          return c.bottom > s.bottom && top >= 0 && top < 40 ? 'opens at its first line' : `top ${top}, bottom ${Math.round(c.bottom - s.bottom)} past`
+        }))
+        .toBe('opens at its first line')
+      await expect(page.locator('[data-chat-permission-show]')).toHaveCount(0)
+    }
+    await opens(2)
+    await expect(page.locator('[data-agent-plan-typed]')).toHaveText('Use tabs.\nNot spaces.\nSay why.')
+    // Sent back from its first line, far from the end: the next one opens so too.
+    budget(4 * STEP_MS + 2 * LONG_MS)
+    await box(page).fill('Shorter.')
+    await expect(send(page)).toHaveText('Send back')
+    await send(page).click()
+    await opens(3)
   } finally {
     await page.context().close()
   }
