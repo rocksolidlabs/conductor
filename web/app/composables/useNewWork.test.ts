@@ -43,6 +43,7 @@ const sessionsStub = () => ({
   clone: clone.ask,
   lastLaunch: async () => (reads.last++, null),
   listPaths: async () => (reads.paths++, { dir: '/home/me' }),
+  launchFolders: async () => ({ folders: [] as Array<{ path: string; name: string }> }),
   checkRoot: async (path: string) => (checked.push(path), { path: path || '/home/me', state: 'allowed', branch: 'main' }),
 })
 
@@ -299,6 +300,7 @@ for (const [how, overlap] of [['taken off before the next is up', false], ['take
         create: create.ask,
         listPaths: async () => ({ dir: '/home/me' }),
         checkRoot: async () => ({ path: '/home/me', state: 'allowed' }),
+        launchFolders: async () => ({ folders: [] }),
         lastLaunch: async () => (reads.last++, { agent: 'claude', models: { claude: { model: 'opus', names: ['opus'] } } }),
       }))
       const first = frame()

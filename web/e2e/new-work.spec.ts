@@ -44,6 +44,14 @@ const boxOf = (page: Page) => page.getByRole('dialog', { name: "What's next?" })
 const wordsIn = (box: Locator) => box.locator('textarea[data-new-work-words]')
 const startOf = (box: Locator) => box.locator('[data-new-work-start]')
 const chip = (within: Locator, id: string) => within.locator(`[data-launch-agent="${id}"]`)
+/** The typed folder's field, behind the last button of Where. */
+async function folderField(box: Locator): Promise<Locator> {
+  const field = box.locator('[data-dir-input] input[role="combobox"]')
+  if (await field.isVisible()) await field.focus()
+  else await box.locator('[data-new-work-another]').click()
+  await expect(field).toBeFocused()
+  return field
+}
 const mark = () => randomBytes(3).toString('hex')
 
 async function openBox(page: Page, agent = 'prompted'): Promise<Locator> {
@@ -201,8 +209,7 @@ test('Enter in Name starts, Enter in the folder does not, and Ctrl+Enter starts 
   await expect(name).toBeFocused()
   await expect(name).toHaveAttribute('placeholder', 'say hello')
   await page.keyboard.type('named here')
-  const folder = box.locator('[data-dir-input] input[role="combobox"]')
-  await folder.focus()
+  await folderField(box)
   await page.keyboard.press('Enter')
   await settled(page)
   expect(seen.posts).toBe(0)
@@ -370,7 +377,7 @@ test('All choices is the dialog over the same opening, and Escape there closes b
   await chip(box, 'prompted').click()
   await wordsIn(box).fill('the same words')
   await box.locator('input[data-new-work-name]').fill('the same name')
-  await box.locator('[data-dir-input] input[role="combobox"]').fill(own.repo)
+  await (await folderField(box)).fill(own.repo)
   await box.locator('[data-yolo-switch]').click()
   const yolo = await box.locator('[data-yolo-switch]').getAttribute('aria-checked')
   let reads = 0
@@ -440,7 +447,7 @@ test('the line beside Enter names the folder a start would use and its branch, a
   // Nothing typed: the server's default folder, the scratch repository.
   await expect(line).toHaveText(/^Enter starts Claude Code in repo, on \S+\. It asks first\.$/)
   const type = async (dir: string) => {
-    await box.locator('[data-dir-input] input[role="combobox"]').fill(dir)
+    await (await folderField(box)).fill(dir)
     await wordsIn(box).click()
   }
   await type(shop)
@@ -466,6 +473,65 @@ test('the line beside Enter names the folder a start would use and its branch, a
   expect(held[0]!.request().postDataJSON()).toMatchObject({ cwd: api })
   await expect(line).toHaveText('A start is on its way.')
   await held[0]!.abort()
+})
+
+const folderChip = (box: Locator, path: string) => box.locator(`[data-folder-chip="${path}"]`)
+
+test('Where shows the folders used last by name, the last used lit; another one pressed is where the start goes, and no chip moves', async ({ browser }) => {
+  const tag = mark()
+  const [b, c, a] = [folder(`b-${tag}`, 'main'), folder(`c-${tag}`), folder(`a-${tag}`, 'feat/pay')]
+  for (const cwd of [b, c, a]) made.push((await own.api.ok<Session>('POST', '/api/sessions', { agentId: 'prompted', name: 'used here', cwd })).id)
+  const page = await dayPage(browser, { server: own.started })
+  let box = await openBox(page)
+  const ours = () => box.locator('[data-folder-chip]').evaluateAll((els, t) => els.map((e) => e.getAttribute('data-folder-chip')!).filter((p) => p.endsWith(t)), tag)
+  await expect.poll(ours).toEqual([a, b, c])
+  await expect(folderChip(box, a)).toHaveAttribute('aria-checked', 'true')
+  await expect(folderChip(box, a)).toHaveText(`a-${tag}feat/pay`)
+  const all = await box.locator('[data-folder-chip]').allTextContents()
+  await wordsIn(box).fill('say hello')
+  await folderChip(box, b).click()
+  await expect(folderChip(box, b)).toHaveAttribute('aria-checked', 'true')
+  await expect(wordsIn(box)).toBeFocused()
+  await expect(lineOf(box)).toHaveText(`Enter starts Claude Code in b-${tag}, on main. It asks first.`)
+  expect(await box.locator('[data-folder-chip]').allTextContents()).toEqual(all)
+  const seen = starts(page)
+  await page.keyboard.press('Enter')
+  expect((await started(seen)).cwd).toBe(b)
+  await expect(box).toHaveCount(0)
+  box = await openBox(page)
+  await expect.poll(ours).toEqual([a, b, c])
+  await expect(folderChip(box, b)).toHaveAttribute('aria-checked', 'true')
+  // One Tab stop, the arrows within it.
+  await folderChip(box, b).focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(folderChip(box, c)).toBeFocused()
+  await expect(folderChip(box, c)).toHaveAttribute('aria-checked', 'true')
+  await expect(folderChip(box, b)).toHaveAttribute('tabindex', '-1')
+})
+
+test('Another folder opens the field in place, says what was read of it, and the folder typed stands lit at the end', async ({ browser }) => {
+  const tag = mark()
+  const [plain, repo] = [folder(`plain-${tag}`), folder(`repo-${tag}`, 'main')]
+  const page = await dayPage(browser, { server: own.started })
+  const box = await openBox(page)
+  await wordsIn(box).fill('say hello')
+  const read = box.locator('[data-new-work-read]')
+  await expect(box.locator('[data-new-work-another]')).toHaveAttribute('aria-expanded', 'false')
+  await (await folderField(box)).fill(plain)
+  await expect(read).toHaveText('not in git')
+  await expect(lineOf(box)).toHaveText(`Enter starts Claude Code in plain-${tag}. It asks first.`)
+  await (await folderField(box)).fill(repo)
+  await expect(read).toHaveText('git, main')
+  await wordsIn(box).click()
+  await box.locator('[data-new-work-another]').click()
+  await expect(box.locator('[data-dir-input]')).toHaveCount(0)
+  await expect(box.locator('[data-folder-chip]').last()).toHaveAttribute('data-folder-chip', repo)
+  await expect(folderChip(box, repo)).toHaveAttribute('aria-checked', 'true')
+  // Another one pressed: it stands where it stood, a press away.
+  await box.locator('[data-folder-chip]').first().click()
+  await expect(folderChip(box, repo)).toHaveAttribute('aria-checked', 'false')
+  await folderChip(box, repo).click()
+  await expect(lineOf(box)).toContainText(`in repo-${tag}, on main`)
 })
 
 test('the line says what Yolo does, and nothing of asking for a shell; the way in it is a press that changes it', async ({ browser }) => {
@@ -509,7 +575,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 2000, height: 810 }, 
       await wordsIn(box).fill(['one', 'two', 'three', 'four', 'five', 'six'].join('\n'))
       const long = join(own.root, 'a-folder-with-a-long-name', 'x'.repeat(200 - own.root.length))
       mkdirSync(long, { recursive: true })
-      await box.locator('[data-dir-input] input[role="combobox"]').fill(long)
+      await (await folderField(box)).fill(long)
       await wordsIn(box).click()
       await atRest(box)
       await expect(startOf(box)).toBeInViewport({ ratio: 1 })

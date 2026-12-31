@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { enterLine, folderName, restsPageKeys, type EnterState } from './newWork'
+import { enterLine, folderChips, folderName, readLine, restsPageKeys, type EnterState } from './newWork'
 
 const key = (key: string, over = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, ...over })
 
@@ -67,5 +67,31 @@ describe('the line beside Enter', () => {
   })
   it("a folder's name is the last of its path", () => {
     expect(['/a/shop', '/a/shop/', '/', '~/shop', 'shop'].map(folderName)).toEqual(['shop', 'shop', '/', 'shop', 'shop'])
+  })
+})
+
+describe('the chips under Where', () => {
+  const used = ['/w/shop', '/w/notes', '/w/api', '/x/shop', '/w/zoo'].map((path) => ({ path }))
+  const labels = (...a: Parameters<typeof folderChips>) => folderChips(...a).map((c) => c.label)
+  it('stand in the order of their names, two of one name with the folder above them', () => {
+    expect(labels(used, null, false)).toEqual(['api', 'notes', 'w/shop', 'x/shop', 'zoo'])
+    expect(labels([...used].reverse(), null, false)).toEqual(['api', 'notes', 'w/shop', 'x/shop', 'zoo'])
+  })
+  it('on a phone are the three used last, in the same order', () => {
+    expect(labels(used, null, true)).toEqual(['api', 'notes', 'shop'])
+  })
+  it('hold the chosen folder that is not among them at the end, and one that is once', () => {
+    expect(labels(used.slice(0, 2), { path: '/a/first' }, false)).toEqual(['notes', 'shop', 'first'])
+    expect(labels(used.slice(0, 2), { path: '/a/shop', branch: 'pay' }, false)).toEqual(['notes', 'w/shop', 'a/shop'])
+    expect(labels(used.slice(0, 2), { path: '/w/shop' }, false)).toEqual(['notes', 'shop'])
+    expect(labels([], { path: '/' }, false)).toEqual(['/'])
+  })
+  it('the line under a typed folder says what was read of it', () => {
+    const read = { asked: '/a', path: '/a', state: 'allowed' }
+    expect(readLine({ ...read, git: true, branch: 'main' })).toBe('git, main')
+    expect(readLine({ ...read, git: true })).toBe('git, no branch checked out')
+    expect(readLine(read)).toBe('not in git')
+    expect(readLine({ ...read, state: 'missing' })).toBe('')
+    expect(readLine(null)).toBe('')
   })
 })

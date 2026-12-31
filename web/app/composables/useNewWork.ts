@@ -1,5 +1,5 @@
 import { computed, hasInjectionContext, inject, onScopeDispose, provide, reactive, ref, watch, type InjectionKey } from 'vue'
-import type { AgentInfo, SessionInfo } from '~/composables/useSessions'
+import type { AgentInfo, LaunchFolder, SessionInfo } from '~/composables/useSessions'
 import type { LaunchPrefill } from '~/composables/useLaunchModal'
 import { ApiError } from '~/composables/useApi'
 import { launchListNote, serverAgents } from '~/utils/agents'
@@ -468,7 +468,7 @@ function makeNewWork() {
     const n = ++folderAsks
     const asked = folderUsed.value
     const r = admin.hasToken.value ? await api.checkRoot(asked).catch(() => null) : null
-    if (n === folderAsks) folderRead.value = r && { asked, path: r.path, state: r.state, branch: r.branch }
+    if (n === folderAsks) folderRead.value = { asked, path: r?.path ?? asked, real: r?.real, state: r?.state ?? '', branch: r?.branch, git: r?.git }
   }
   watch([() => launchModal.box.value, folderUsed, () => state.agentId], ([shown, now], [was, before]) => {
     clearTimeout(folderTimer)
@@ -477,13 +477,20 @@ function makeNewWork() {
     if (typing) folderTimer = setTimeout(() => void readFolder(), FOLDER_PAUSE_MS)
     else void readFolder()
   })
+  // The folders used last on this server, read as the box opens and held while it stands.
+  const usedFolders = ref<LaunchFolder[]>([])
+  watch(() => launchModal.box.value, (shown) => {
+    if (shown && admin.hasToken.value) api.launchFolders().then((r) => (usedFolders.value = r.folders), () => {})
+  })
+  /** The folder a start would use, by its path as the server names it, as far as it is known. */
+  const folderChosen = computed(() => folderNow.value?.real || folderNow.value?.path || folderUsed.value || defaultFolder.value)
   const readShown = () => void (launchModal.box.value && readFolder())
   if (typeof window !== 'undefined') window.addEventListener('focus', readShown)
   onScopeDispose(() => {
     clearTimeout(folderTimer)
     if (typeof window !== 'undefined') window.removeEventListener('focus', readShown)
   })
-  /** What was read of the folder as it stands now; null while it is not known, or could not be. */
+  /** What was read of the folder as it stands now; null while it is not known. */
   const folderNow = computed(() => (folderRead.value?.asked === folderUsed.value ? folderRead.value : null))
   const cwdRefused = ref<(LaunchRefusal & { cwd: string }) | null>(null)
   /** The folder's refusal while the field still holds the folder refused. */
@@ -526,7 +533,7 @@ function makeNewWork() {
   const enterSays = (phone: boolean) =>
     enterLine({
       starting: submitting.value || starting.value,
-      blocked: !!folderRefusal.value || (!!folderNow.value && folderNow.value.state !== 'allowed'),
+      blocked: !!folderRefusal.value || !!folderNow.value?.state && folderNow.value.state !== 'allowed',
       tooLong: !!messageError.value,
       argWants: argsShown.value && !!argsProblem.value,
       words: !!message.value.trim(),
@@ -686,7 +693,7 @@ function makeNewWork() {
     yoloShown, yoloOff, accounts, adapter, account, decided, takesAccount, accountsUnread,
     model, modelError, modelNames, modelTwice, argsShown, argsProblem, recipeArgs, runsView,
     capacityQuery, usageOpen, usageFace, note, plainServer, command, localReady, arrived,
-    folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, enterSays,
+    folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, enterSays, usedFolders, folderNow, folderChosen,
     moreOpen, hasMore, moreLine,
   }
 }

@@ -1059,6 +1059,12 @@ export interface LastLaunchRecord {
   /** The note on Chat's terms was drawn once. */
   chatNoted?: boolean
 }
+/** GET /api/launch/folders: the folders a person last started a session of this server in, the last first, at most five. */
+export interface LaunchFolder {
+  path: string
+  name: string
+  branch?: string
+}
 export interface PathsReply {
   dir: string
   entries: PathEntry[]
@@ -1261,6 +1267,7 @@ export function useSessions() {
     /** OS user running the server; the default display name for admins. */
     /** The last launch on this server: its agent, its folder and each agent's model; `{v: 1, models: {}}` before any. */
     lastLaunch: () => request<LastLaunchRecord>('/api/launch/last'),
+    launchFolders: () => request<{ folders: LaunchFolder[] }>('/api/launch/folders'),
     /** The note on Chat's terms was drawn: no page draws it again (POST /api/launch/chat-noted). */
     chatNoted: () => request<void>('/api/launch/chat-noted', { method: 'POST', body: {} }),
     whoami: () => request<{ user: string; host: string; switchyard: boolean; home?: string; version?: string; folders?: string }>('/api/whoami'),

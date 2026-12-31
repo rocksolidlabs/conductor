@@ -19,8 +19,37 @@ export function folderName(path: string): string {
 export interface FolderRead {
   asked: string
   path: string
+  /** Where it leads, as the server names it. */
+  real?: string
+  /** '' where the read failed. */
   state: string
   branch?: string
+  /** In a repository, with a branch checked out or none. */
+  git?: boolean
+}
+
+/** What the server read of a folder typed, as the quiet line under the field says it; '' for a folder that cannot be used, whose own line says why. */
+export function readLine(r: FolderRead | null): string {
+  if (r?.state !== 'allowed') return ''
+  return r.git ? `git, ${r.branch ?? 'no branch checked out'}` : 'not in git'
+}
+
+/** A folder as a chip under Where; `label` its name, after the folder above it where another chip has the same name. */
+export interface FolderChip {
+  path: string
+  label: string
+  branch?: string
+}
+
+/**
+ * The chips under Where: the folders used last (`used`, the last first; a phone shows three), in the order of their names, so that no
+ * chip changes place with a press or a start; then the folder chosen that is not among them.
+ */
+export function folderChips(used: Array<{ path: string; branch?: string }>, end: { path: string; branch?: string } | null, phone: boolean): FolderChip[] {
+  const shown = used.slice(0, phone ? 3 : 5).sort((a, b) => folderName(a.path).localeCompare(folderName(b.path)) || a.path.localeCompare(b.path))
+  if (end && !shown.some((f) => f.path === end.path)) shown.push(end)
+  const twice = (path: string) => shown.filter((f) => folderName(f.path) === folderName(path)).length > 1
+  return shown.map(({ path, branch }) => ({ path, branch, label: twice(path) ? path.split('/').filter(Boolean).slice(-2).join('/') || path : folderName(path) }))
 }
 
 /** What the line beside Enter is made from: the box's state as it stands. */

@@ -198,8 +198,8 @@ that order.
   `/mnt/c/...`), and one on a Mac (the folder is used by its path there,
   checked before and after each git): the trial starts, the folder holds one
   commit and its files, and a second launch makes none.
-- **Allow this folder in the desktop app, by hand** (UX3 R30, R65). Launch
-  agent on a folder outside those agents may use: Allow this folder, the home
+- **Let agents work in a folder, in the desktop app, by hand** (UX3 R30, R65). Launch
+  agent on a folder outside those agents may use: Let agents work in <folder>, the home
   folder's question, a link's Use that folder, and the folder kept in
   Settings after the app restarts. On Windows the press is not offered yet.
   The same press under the folder of a crew, an agent trial, a Dispatch
@@ -850,6 +850,21 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   field; Shift+Enter is a new line. Without words Enter does nothing, and
   Start opens the agent with nothing sent. An agent that takes no first words
   is opened by Start alone, and the words stay for the next start.
+- **The line beside Enter** says what Enter will do now: "Enter starts Claude
+  Code in shop-web, on main. It asks first.", with Yolo "it runs without
+  asking", with arguments typed "with your arguments", and where the agent can
+  run as a chat a word that is a button, "in Chat" or "in its terminal". Where
+  Enter would start nothing it says why. The folder is the one a start would
+  use, its branch the one the server read (`GET /api/roots/check`), read again
+  as the box opens, as the folder or the agent changes and as the window gets
+  the focus. On a phone it names no key.
+- **Where** is the folders used last as chips, five of them, three on a phone,
+  in the order of their names, the last one used lit (`GET
+  /api/launch/folders`); one chosen that is not among them stands at the end.
+  **Another folder** opens the field to type a path, with what the server read
+  of it ("git, main", "not in git"). Seen from another machine the button
+  reads "Another folder or machine" and holds On this computer, which shows
+  the dialog on that choice.
 - **One agent, never two.** A start on its way holds every further one, also
   after the box was closed and opened again, and the key that started an agent
   (or opened the box) types nothing anywhere until it is let go: not in the
@@ -920,11 +935,12 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   /api/roots/check`) says of the folder named, checked as it is picked or
   typed and again before every launch; a folder agents cannot use is never
   sent. In the desktop app, for a folder under none agents may use, the line
-  offers Allow this folder: one press asks the app (never the page) to allow
+  offers Let agents work in <its name>: one press asks the app (never the page) to allow
   exactly the folder the check named, the real one where a link leads
   elsewhere, and the launch goes on there with nothing else in the dialog lost
   ("Agents can use this folder now. Saved in Settings.", Settings a link). A home folder, one above it, or one
-  that holds Conductor's data or an account's login asks first, Cancel holding
+  that holds Conductor's data or an account's login asks first (Let agents work
+  in all of <its name>), Cancel holding
   the focus. A folder never allowed from the app's screens (the whole disk,
   Conductor's data or an account's login, a name with a comma, a hidden
   character or a space at an end, another user's folder, a path too long)

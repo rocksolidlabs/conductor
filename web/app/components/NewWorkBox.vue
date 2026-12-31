@@ -2,7 +2,7 @@
 import type { SessionInfo } from '~/composables/useSessions'
 import type { NewWorkPage } from '~/composables/useNewWork'
 import { chipStep, launchKey } from '~/utils/launch'
-import { restsPageKeys } from '~/utils/newWork'
+import { folderChips, readLine, restsPageKeys, type FolderChip } from '~/utils/newWork'
 import type { AllowWay } from '~/utils/folderAllow'
 
 /**
@@ -16,7 +16,7 @@ const work = useNewWork()
 const {
   state, message, onTaskInput, messageError, hasWords, submitting, starting, launchable, error, errorCode,
   offered, listNote, yoloShown, yoloOff, note, nameField, argsProblem, argsShown,
-  folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, enterSays, runAs, moreLine,
+  folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, usedFolders, folderNow, folderChosen, runsOnChoice, enterSays, runAs, moreLine,
 } = work
 const whoId = useId()
 const root = useTemplateRef<HTMLElement>('root')
@@ -34,7 +34,51 @@ function onFolderAllowed() {
 async function folderReady(): Promise<boolean> {
   return !folderLine.value || folderUnchecked.value || folderLine.value.check()
 }
-const focusFolder = () => void nextTick(() => find('[data-dir-input] input')?.focus())
+function focusFolder() {
+  another.value = true
+  void nextTick(() => find('[data-dir-input] input')?.focus())
+}
+
+// Where: the folders used last as chips, and the field for any other behind the last button. The chosen folder that is not among them
+// stands at the end; while the field is open, and once another chip is pressed, the one that stood there does.
+const phone = useIsPhone()
+const another = ref(false)
+const stood = ref<{ path: string; branch?: string } | null>(null)
+const isUsed = (path: string) => folderChips(usedFolders.value, null, phone.value).some((f) => f.path === path)
+const atEnd = computed(() => (another.value || !folderChosen.value || isUsed(folderChosen.value) ? stood.value : { path: folderChosen.value, branch: folderNow.value?.branch }))
+const folders = computed(() => folderChips(usedFolders.value, atEnd.value, phone.value))
+/** The branch of the chosen folder is the one read last, as the line beside Enter says it. */
+const branchOf = (f: FolderChip) => (f.path === folderChosen.value && folderNow.value?.state ? folderNow.value.branch : f.branch)
+const chosenIn = computed(() => folders.value.some((f) => f.path === folderChosen.value))
+const folderTab = (path: string, i: number) => ((chosenIn.value ? path === folderChosen.value : i === 0) ? 0 : -1)
+watch(open, (shown) => {
+  if (!shown) return
+  another.value = false
+  stood.value = null
+})
+function pickFolder(path: string, e?: MouseEvent) {
+  stood.value = atEnd.value
+  another.value = false
+  state.cwd = path
+  if (e && e.detail > 0) find(WORDS)?.focus()
+}
+function onFolderKey(e: KeyboardEvent) {
+  const next = chipStep(folders.value.map((f) => f.path), folderChosen.value, e.key)
+  if (!next) return
+  e.preventDefault()
+  pickFolder(next)
+  void nextTick(() => find(`[data-folder-chip="${CSS.escape(next)}"]`)?.focus())
+}
+function toggleAnother() {
+  if (another.value) return void (another.value = false)
+  stood.value = atEnd.value
+  focusFolder()
+}
+/** The dialog on its choice of this computer, with what was written. */
+function onThisComputer() {
+  state.runsOn = 'local'
+  allChoices()
+}
 
 // The agents as chips: one Tab stop, the arrows within it; a press of the pointer hands the cursor back to the words.
 const chipIds = computed(() => offered.value.map((a) => a.id))
@@ -82,7 +126,6 @@ const start = () => void work.submit(page)
 const enterStarts = computed(() => launchable.value && hasWords.value)
 
 // The line beside Enter: drawn with its button (the way), and said once more to a screen reader as its words change.
-const phone = useIsPhone()
 const line = computed(() => enterSays(phone.value))
 const lineSaid = computed(() => line.value.map((p) => p.text).join(''))
 const otherWay = () => (runAs.value = runAs.value === 'protocol' ? 'terminal' : 'protocol')
@@ -152,7 +195,31 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
         </div>
 
         <UFormField label="Where" name="cwd" :error="(folderRefusal && !lineBlocks ? folderRefusal.words : lineBlocks) || undefined" data-new-work-where>
-          <DirInput v-model="state.cwd" :placeholder="folderPlaceholder" name="cwd" picker-title="Where the session runs" lined />
+          <div class="flex flex-wrap items-center gap-1.5">
+            <div v-if="folders.length" class="contents" role="radiogroup" aria-label="Where" data-new-work-folders @keydown="onFolderKey">
+              <UTooltip v-for="(f, i) in folders" :key="f.path" :text="f.path">
+                <button
+                  type="button"
+                  role="radio"
+                  :aria-checked="f.path === folderChosen"
+                  :tabindex="folderTab(f.path, i)"
+                  class="flex min-w-0 max-w-full items-baseline gap-1.5 rounded-md border px-2 py-1 text-left text-sm transition-colors max-sm:min-h-11 max-sm:items-center"
+                  :class="f.path === folderChosen ? 'border-primary bg-primary/5 font-semibold ring-1 ring-primary' : 'border-default font-medium hover:border-accented'"
+                  :data-folder-chip="f.path"
+                  @click="pickFolder(f.path, $event)"
+                >
+                  <span class="min-w-0 [overflow-wrap:anywhere]">{{ f.label }}</span>
+                  <span v-if="branchOf(f)" class="min-w-0 truncate text-xs font-normal text-muted" data-folder-branch>{{ branchOf(f) }}</span>
+                </button>
+              </UTooltip>
+            </div>
+            <button type="button" class="rounded-md border border-dashed border-accented px-2 py-1 text-sm text-muted hover:text-default max-sm:min-h-11" :aria-expanded="another" data-new-work-another @click="toggleAnother">{{ runsOnChoice ? 'Another folder or machine' : 'Another folder' }}</button>
+          </div>
+          <div v-if="another" class="mt-2 flex flex-col gap-1.5" data-new-work-another-panel>
+            <DirInput v-model="state.cwd" :placeholder="folderPlaceholder" name="cwd" picker-title="Where the session runs" lined />
+            <p v-if="state.cwd && readLine(folderNow)" class="text-sm text-muted [overflow-wrap:anywhere]" data-new-work-read>{{ readLine(folderNow) }}</p>
+            <UButton v-if="runsOnChoice" label="On this computer" icon="i-lucide-laptop" color="neutral" variant="outline" size="sm" class="self-start max-sm:min-h-11" data-new-work-local @click="onThisComputer" />
+          </div>
           <FolderAllowLine ref="folderLine" :path="folderSent" :off="folderUnchecked" @use="(p: string) => (state.cwd = p)" @allowed="onFolderAllowed" @leave="open = false" />
           <template v-if="folderRefusal && !lineBlocks" #error>
             <span data-launch-folder-refused>{{ folderRefusal.words }}<template v-if="folderRefusal.settings"> <NuxtLink to="/settings?section=folders" class="underline" @click="open = false">Settings</NuxtLink>{{ folderRefusal.after }}</template></span>

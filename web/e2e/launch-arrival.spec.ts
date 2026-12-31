@@ -21,6 +21,24 @@ test.afterEach(async ({ api }) => {
   hostName = ''
 })
 
+test("New work's box: On this computer, behind the last button of Where, is the dialog on that choice with what was written", async ({ page, state }) => {
+  await page.goto(`http://conductor.test:${state.port}/`)
+  await page.getByRole('button', { name: 'New work' }).first().click()
+  const box = page.getByRole('dialog', { name: "What's next?" })
+  await box.locator('textarea[data-new-work-words]').fill('kept words')
+  await box.locator('input[data-new-work-name]').fill('kept name')
+  await box.getByRole('button', { name: 'Another folder or machine' }).click()
+  await box.getByRole('button', { name: 'On this computer' }).click()
+  await expect(box).toHaveCount(0)
+  const dialog = page.getByRole('dialog', { name: 'Launch agent' })
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('kept name')
+  await expect(dialog).toContainText('conductor host')
+  // Opened again, the box starts work on this server, its words as they were.
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'New work' }).first().click()
+  await expect(box.locator('textarea[data-new-work-words]')).toHaveValue('kept words')
+})
+
 test('On this computer: the session started there arrives, the dialog closes and the page is its own', async ({ page, api, state }) => {
   hostName = hostedName('arrival')
   await page.goto(`http://conductor.test:${state.port}/`)

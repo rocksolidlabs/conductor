@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { BrowserContext, Locator, Page, Route } from '@playwright/test'
 import { DAILY, atRest, dayPage, expect, openLaunchDialog, test, type Session } from './fixtures'
 import { noSideways, tapTarget } from './layout'
@@ -177,6 +177,7 @@ test('one press allows a folder agents cannot use yet, exactly the folder named,
   expect(launches(), 'nothing was sent').toBe(0)
   // One press: the app is asked once, for exactly the folder the line names.
   const allow = dialog.locator('[data-launch-allow]')
+  await expect(allow).toHaveText(`Let agents work in ${basename(folder)}`)
   await allow.click()
   await expect(line(dialog)).toHaveAttribute('data-folder-state', 'allowed_now')
   // Kept: said with its check mark, and Settings a link, where it can be taken back.
@@ -240,7 +241,7 @@ test('a wide folder asks first: Cancel holds the focus and allows nothing, the s
   await expect(allow).toBeVisible()
   await allow.click()
   await expect(line(dialog)).toHaveAttribute('data-folder-state', 'wide')
-  await expect(line(dialog).locator('[data-folder-words]')).toHaveText(`Allow your whole home folder, ${folder}? Agents could read and change everything in it.`)
+  await expect(line(dialog).locator('[data-folder-words]')).toHaveText(`Let agents work in all of your home folder, ${folder}? They could read and change everything in it.`)
   const cancel = dialog.locator('[data-folder-cancel]')
   await expect(cancel).toBeFocused()
   // A double press lands on Cancel: nothing is asked.
@@ -466,6 +467,33 @@ test('a text is checked as typed: a space at its end is no other folder, and an 
   expect(asked).toEqual([])
 })
 
+test("New work's box: the press names the folder, and Start then starts there", async ({ browser }) => {
+  const { page, asked } = await folderPage(browser, 'press')
+  await page.getByRole('button', { name: 'New work' }).first().click()
+  const box = page.getByRole('dialog', { name: "What's next?" })
+  await box.locator('[data-launch-agent="prompted"]').click()
+  const folder = outside('shop-api')
+  await box.locator('[data-new-work-another]').click()
+  await box.locator('[data-dir-input] input[role="combobox"]').fill(folder)
+  await box.locator('textarea[data-new-work-words]').fill('say hello')
+  await expect(box.locator('[data-new-work-line]')).toHaveText('Nothing starts in this folder.')
+  // Closed, the field takes nothing with it: the line and its press stand under the chips.
+  await box.locator('[data-new-work-another]').click()
+  await expect(box.locator('[data-folder-chip]').last()).toHaveAttribute('data-folder-chip', folder)
+  const allow = box.locator('[data-launch-allow]')
+  await expect(allow).toHaveText('Let agents work in shop-api')
+  await allow.click()
+  await expect(line(box)).toHaveText('Agents can use this folder now. Saved in Settings.')
+  expect(asked).toEqual([{ path: folder, confirmed: '' }])
+  await expect(box.locator('[data-new-work-line]')).toContainText('in shop-api')
+  await expect(box.locator('[data-new-work-start]')).toBeFocused()
+  const answered = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/sessions')
+  await page.keyboard.press('Enter')
+  const s = (await (await answered).json()) as Session
+  if (s.id) made.push(s.id)
+  expect(s.cwd).toBe(folder)
+})
+
 test('a press refused keeps Folder and the task; a check after it decides, and the launch goes through once the cause is gone', async ({ browser }) => {
   const { page, asked, answer } = await folderPage(browser, 'press')
   const dialog = await openLaunch(page)
@@ -475,7 +503,7 @@ test('a press refused keeps Folder and the task; a check after it decides, and t
   // The app answers busy, then that the folder is missing.
   answer({ ok: false, code: 'busy', message: 'the settings are being saved: try again' })
   await dialog.locator('[data-launch-allow]').click()
-  await expect(line(dialog).locator('[data-folder-words]')).toHaveText('Conductor is busy. Press Allow this folder again in a moment.')
+  await expect(line(dialog).locator('[data-folder-words]')).toHaveText(`Conductor is busy. Press Let agents work in ${basename(folder)} again in a moment.`)
   answer({ ok: false, code: 'folder_missing', message: 'no folder at this path' })
   await dialog.locator('[data-launch-allow]').click()
   await expect(line(dialog)).toHaveText('There is no folder at this path.')
@@ -634,7 +662,7 @@ test('a press answered busy goes with a later check that fails: no button left t
   await typeFolder(dialog, folder)
   answer({ ok: false, code: 'busy', message: 'the settings are being saved: try again' })
   await dialog.locator('[data-launch-allow]').click()
-  await expect(line(dialog).locator('[data-folder-words]')).toHaveText('Conductor is busy. Press Allow this folder again in a moment.')
+  await expect(line(dialog).locator('[data-folder-words]')).toHaveText(`Conductor is busy. Press Let agents work in ${basename(folder)} again in a moment.`)
   // The folder's next check fails at the network: the busy line and its button go with it.
   const match = (u: URL) => u.pathname === '/api/roots/check' && u.searchParams.get('path') === folder
   await page.route(match, (r) => r.abort())

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { allowWay, answerLine, checkLine, folderCheckWaitMs, pressTarget, wideQuestion, type AllowAnswer, type FolderLine, type RootCheck } from '~/utils/folderAllow'
+import { allowWay, allowWords, answerLine, checkLine, folderCheckWaitMs, pressTarget, wideQuestion, type AllowAnswer, type FolderLine, type RootCheck } from '~/utils/folderAllow'
 
 /**
  * The line under a folder field (UX3 R30, R76): what the server's check says of the folder the field names, and, in the desktop app,
@@ -116,6 +116,9 @@ const line = computed<FolderLine | null>(() => {
   return checkLine(c, way.value, (props.focused || fieldFocused.value) && launchedWith.value !== props.path, props.path)
 })
 
+/** The folder a press would allow, for its words. */
+const target = computed(() => (current.value ? pressTarget(current.value) : props.path))
+
 /** Whether the folder as it stands may be launched in: false only for a line that blocks it. */
 const blocks = computed(() => !!line.value?.blocks)
 
@@ -213,12 +216,12 @@ defineExpose({ check, blocks, way })
       </p>
       <UButton
         v-if="line.button === 'allow'"
-        label="Allow this folder"
+        :label="allowWords(target)"
         icon="i-lucide-folder-plus"
         color="neutral"
         variant="outline"
         size="sm"
-        class="max-sm:min-h-11"
+        class="max-w-full max-sm:min-h-11"
         :loading="pressing"
         data-launch-allow
         @click="allow()"
@@ -226,12 +229,12 @@ defineExpose({ check, blocks, way })
       <template v-else-if="line.button === 'wide'">
         <UButton label="Cancel" color="neutral" variant="outline" size="sm" class="max-sm:min-h-11" data-folder-cancel @click="cancelWide" />
         <UButton
-          label="Allow the whole folder"
+          :label="allowWords(target, true)"
           icon="i-lucide-folder-plus"
           color="neutral"
           variant="outline"
           size="sm"
-          class="max-sm:min-h-11"
+          class="max-w-full max-sm:min-h-11"
           :loading="pressing"
           :data-folder-wide="line.wide"
           data-launch-allow-wide
