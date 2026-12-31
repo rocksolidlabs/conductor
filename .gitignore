@@ -2,6 +2,7 @@ bin/
 conductor.d/
 internal/web/dist/*
 !internal/web/dist/.gitkeep
+/node_modules/
 web/node_modules/
 web/.nuxt/
 web/.output/
