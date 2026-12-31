@@ -260,9 +260,9 @@ function makeNewWork() {
     fieldsOf = p?.agentId ?? state.agentId
     if (p?.yolo !== undefined) state.yolo = p.yolo
     let wantedAgent = p?.agentId
-    // The box opens on the agent used last and never on the shell: one left picked, started or not, gives way to
-    // it, as each list of this opening has it, until the person picks: `put` is what the opening itself put there.
-    let put = launchModal.box.value && state.agentId === SHELL_ID ? SHELL_ID : ''
+    // The box opens on the agent used last and never on the shell: one left picked, started or not, gives way
+    // once, by the first list of this opening that has an agent. After that nothing but the person changes the pick.
+    let offShell = launchModal.box.value && state.agentId === SHELL_ID
     // What the last launch left (utils/lastLaunch.ts), never for a clone: the fold as it was left, each agent's model and the names
     // typed; and, at the page's first opening, its agent and folder (after that the dialog keeps what was last picked, as it always has).
     // A prefill wins.
@@ -301,9 +301,9 @@ function makeNewWork() {
     }
     const wanted = () => {
       if (opening !== openings) return
-      if (put) {
-        if (state.agentId !== put) put = ''
-        else state.agentId = put = offered.value.find((a) => a.id === memory?.agent)?.id ?? firstOffered()
+      if (offShell) {
+        state.agentId = offered.value.find((a) => a.id === memory?.agent)?.id ?? firstOffered()
+        offShell = state.agentId === SHELL_ID
       } else if (wantedAgent && offered.value.some((a) => a.id === wantedAgent)) {
         state.agentId = wantedAgent
         wantedAgent = undefined

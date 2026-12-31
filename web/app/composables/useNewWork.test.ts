@@ -847,21 +847,23 @@ describe('the box opens on the agent used last, never on the shell', () => {
     await opened(undefined, list())
     expect(work.state.agentId).toBe('shell')
   })
-  it('the last agent back in the list only as it is read again: it is picked, unless another was picked meanwhile', async () => {
+  it('the list read again moves no pick, though the last agent is back in it: not the one put there, not one pressed', async () => {
     const work = await opened(undefined, list('claude', 'codex'))
     await start(work, 'codex')
-    for (const pick of ['', 'shell']) {
+    for (const pick of ['claude', 'shell']) {
       // The page's last catalog has no Codex.
       await opened(undefined, list('claude'))
       await start(work, 'shell')
       useLaunchModal().show()
       await settle()
       expect(work.state.agentId).toBe('claude')
-      if (pick) work.state.agentId = pick
+      work.state.agentId = 'shell'
       await settle()
-      catalog.calls.at(-1)!.answer(list('claude', 'codex'))
+      work.state.agentId = pick
       await settle()
-      expect(work.state.agentId).toBe(pick || 'codex')
+      catalog.calls.at(-1)!.answer(list('codex', 'claude'))
+      await settle()
+      expect(work.state.agentId).toBe(pick)
       await closed()
     }
   })

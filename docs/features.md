@@ -898,9 +898,9 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   new terminal, not in Chat, not on a button (`utils/heldPress.ts`). Both hold
   in the dialog too.
 - The words live as long as the page: closed and opened again they stand, a
-  reload or another sign-in empties them. Words sent or kept take the
-  Name and the typed arguments with them. While the box is open a plain
-  letter or digit pressed outside a field is not the page's.
+  reload or another sign-in empties them. A start or a keep that closes the
+  box empties the Name and the typed arguments too. While the box is open a
+  plain letter or digit pressed outside a field is not the page's.
 
 ### Launch agent
 
