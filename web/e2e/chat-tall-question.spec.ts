@@ -87,10 +87,10 @@ async function tellSizes(page: Page) {
 }
 
 /** The page's session socket, whose messages a test can keep back, or answer in the server's place. */
-interface Wire { hold?: (text: string) => boolean; refuse?: (text: string) => boolean; passed: string[]; kept: (() => void)[]; release: () => void }
+interface Wire { hold?: (text: string) => boolean; refuse?: (text: string) => boolean; passed: string[]; kept: (() => void)[]; release: () => void; drop: () => void }
 const wires = new WeakMap<Page, Wire>()
 async function tapWire(page: Page) {
-  const wire: Wire = { passed: [], kept: [], release: () => {
+  const wire: Wire = { passed: [], kept: [], drop: () => {}, release: () => {
     wire.hold = undefined
     wire.kept.splice(0).forEach((f) => f())
   } }
@@ -98,11 +98,18 @@ async function tapWire(page: Page) {
   const said = (m: string | Buffer) => (typeof m === 'string' ? m : m.toString('utf8'))
   await page.routeWebSocket((url) => url.pathname.startsWith('/ws/sessions/'), (ws: WebSocketRoute) => {
     const server = ws.connectToServer()
+    wire.drop = () => {
+      void server.close()
+      void ws.close({ code: 1012 })
+    }
     ws.onMessage((m) => {
       const text = said(m)
-      const reqId = /"reqId":"([^"]+)"/.exec(text)?.[1]
-      if (reqId && text.includes('"permission_answer"') && wire.refuse?.(text))
-        ws.send(Buffer.concat([Buffer.from([0x03]), Buffer.from(JSON.stringify({ t: 'error', reqId, code: 'question_answered', message: 'That question is over.' }))]))
+      const requestId = /"reqId":"([^"]+)"/.exec(text)?.[1]
+      const code = text.includes('"permission_answer"') ? 'question_answered' : 'transcript_gone'
+      if (requestId && (code === 'question_answered' || text.includes('"transcript_get"')) && wire.refuse?.(text)) {
+        wire.passed.push(`refused ${code}`)
+        ws.send(Buffer.concat([Buffer.from([0x03]), Buffer.from(JSON.stringify({ t: 'error', requestId, code, message: 'Refused.' }))]))
+      }
       else server.send(m)
     })
     server.onMessage((m) => {
@@ -292,7 +299,8 @@ test('an answer refused moves nothing, and takes nothing from the answer given b
     const choice = (c: Locator) => c.locator('button[data-agent-question-choice]').first()
     const at = await place(page)
     await choice(second).evaluate((el: HTMLElement) => el.click())
-    await expect(second.locator('[data-permission-said]')).toBeAttached({ timeout: LONG_MS })
+    await expect(second.locator('[data-permission-said]')).toHaveText(/\S/, { timeout: STEP_MS })
+    await expect(second.locator('[data-permission-said]')).not.toHaveText('The answer was not sent.')
     await settled(page)
     expect(await place(page)).toBe(at)
     // Both pressed at once.
@@ -561,3 +569,37 @@ for (const [ask, count, talk] of [
       await page.context().close()
     }
   })
+
+test('a chat whose read-back was refused moves nobody who reads further up as its connection is made again', async ({ browser }) => {
+  const { page } = await tall(browser, 'e2e tall again', LOW[0]!, 'asker-proto')
+  try {
+    budget(8 * STEP_MS + 6 * LONG_MS)
+    // More than a replay brings: the page reads the rest back.
+    for (const n of [1, 2]) {
+      await say(page, `many ${n}`)
+      await expect(chat(page).locator('[data-chat-turn][data-turn-outcome="done"]').last()).toContainText(`stub chat: many ${n}`, { timeout: LONG_MS })
+    }
+    const wire = wires.get(page)!
+    const pages = () => wire.passed.filter((t) => t.includes('{"t":"page","entries"')).length
+    wire.refuse = (text) => text.includes('"before"')
+    const refused = async (go: () => Promise<unknown>) => {
+      wire.passed.length = 0
+      await go()
+      await expect.poll(() => wire.passed.includes('refused transcript_gone'), { timeout: LONG_MS }).toBe(true)
+      expect(pages()).toBeGreaterThan(1)
+      await settled(page)
+    }
+    await refused(() => page.reload())
+    await atEnd(page)
+    await scroller(page).evaluate((el) => (el.scrollTop -= 600))
+    await settled(page)
+    const at = await place(page)
+    await refused(async () => {
+      wire.drop()
+      await page.getByRole('button', { name: 'Reconnect', exact: true }).click({ timeout: LONG_MS })
+    })
+    expect(await place(page)).toBe(at)
+  } finally {
+    await page.context().close()
+  }
+})

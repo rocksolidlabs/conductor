@@ -333,7 +333,7 @@ function show(from: HTMLElement[]) {
   if (card) el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
   stood = atChatEnd(el)
 }
-/** The pane has drawn its talk whole: until then each draw is its first again, as older entries come above what it drew. */
+/** The pane has drawn its talk whole, once for all its connections: until then each draw is its first again, as older entries come above what it drew. */
 const isReadIn = () => !!conn.welcome.value && !conn.transcript.due
 let readIn = isReadIn()
 /**
@@ -346,7 +346,7 @@ function drawing(question?: string) {
   if (!draw) {
     const el = scroller.value
     draw = { first: !readIn, stood: !readIn || !el || props.tile || (paneSize(el) === pane ? atChatEnd(el) : stood), had: cards(), grown: [] }
-    readIn = isReadIn()
+    readIn ||= isReadIn()
     void nextTick(() => {
       const d = draw!
       draw = undefined
