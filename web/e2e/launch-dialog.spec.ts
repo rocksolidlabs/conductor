@@ -145,8 +145,12 @@ test('Ctrl+Enter launches from the folder field', async ({ browser }) => {
   await expect(dialog.locator('[data-launch-error]')).toBeVisible()
 })
 
-/** Holds every folder check the page asks from now on (GET /api/roots/check), in the order asked. */
+/**
+ * Holds every folder check the page asks from now on (GET /api/roots/check), in the order asked. The page waits for them as long as the
+ * test may run: its own 5 s would abort a check held longer on a loaded machine, and `release` then waits for a request that never ends.
+ */
 async function holdChecks(page: Page): Promise<{ held: Route[]; release: (r: Route) => Promise<void>; releaseAll: () => Promise<void> }> {
+  await page.evaluate((ms) => void ((window as Window & { conductorFolderCheckMs?: number }).conductorFolderCheckMs = ms), test.info().timeout)
   const held: Route[] = []
   const match = (u: URL) => u.pathname === '/api/roots/check'
   await page.route(match, (r) => void held.push(r))

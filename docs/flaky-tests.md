@@ -866,6 +866,11 @@ add its rule here.
   name. While a built-in agent's program is still being looked up the server
   lists it as available, so it stands beside a spec's own of the same name
   (`launch-dialog.spec.ts`, `chip`; #281).
+- A request a test holds outlives the page's own patience with it. The
+  folder's line gives up on its check after 5 s and aborts it; a test that
+  held the check longer waited for a request that never finished. Give the
+  page the test's wait through its seam (`conductorFolderCheckMs`, set by
+  `holdChecks` in `launch-dialog.spec.ts`; #281).
 - Prove a flake fix the way it failed: `go test -race -count=30` (on the
   Mac too when it flaked there), `npx playwright test <spec> --repeat-each
   10`, and once more under load.

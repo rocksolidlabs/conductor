@@ -217,3 +217,13 @@ export function answerLine(a: AllowAnswer, c: RootCheck, typed = c.path): Folder
       return blocked('outside', 'Conductor did not allow this folder. Add it in', { settings: true, after: ', or pick another.' })
   }
 }
+
+/**
+ * How long a folder's check is waited for: FOLDER_CHECK_WAIT_MS, or what the page was given as `conductorFolderCheckMs` (a positive
+ * number on the window, an e2e spec's that holds the check, so that only a hang bounds it).
+ */
+export const FOLDER_CHECK_WAIT_MS = 5000
+export function folderCheckWaitMs(scope: { conductorFolderCheckMs?: unknown } = globalThis as { conductorFolderCheckMs?: unknown }): number {
+  const ms = scope.conductorFolderCheckMs
+  return typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? ms : FOLDER_CHECK_WAIT_MS
+}

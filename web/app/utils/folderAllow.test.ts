@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { MAX_ALLOW_PATH, allowWay, answerLine, checkLine, pressTarget, refusedWords, wideQuestion, type RootCheck } from './folderAllow'
+import { FOLDER_CHECK_WAIT_MS, MAX_ALLOW_PATH, allowWay, answerLine, checkLine, folderCheckWaitMs, pressTarget, refusedWords, wideQuestion, type RootCheck } from './folderAllow'
 
 // Allow this folder (UX3 R30): the line under a folder field, made from the server's check, what this app can do, and the press.
 
@@ -143,5 +143,13 @@ describe('FolderAllowLine.vue', () => {
   })
   it('never puts the focus on the press: the line exposes no way to focus its button', () => {
     expect(src).not.toContain('focusAction')
+  })
+})
+
+describe('the wait for a check', () => {
+  it('is FOLDER_CHECK_WAIT_MS, or what the page was given as conductorFolderCheckMs when it is a positive number', () => {
+    expect(folderCheckWaitMs({})).toBe(FOLDER_CHECK_WAIT_MS)
+    expect(folderCheckWaitMs({ conductorFolderCheckMs: 120_000 })).toBe(120_000)
+    for (const v of [0, -1, '5000', Number.NaN, Number.POSITIVE_INFINITY]) expect(folderCheckWaitMs({ conductorFolderCheckMs: v })).toBe(FOLDER_CHECK_WAIT_MS)
   })
 })
