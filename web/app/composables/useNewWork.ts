@@ -568,21 +568,21 @@ function makeNewWork() {
   let offeredFor = ''
   /** The folder the letters and the project now in the fields were chosen for. */
   let chosenIn = ''
+  function offerKeep(r: KeepAt) {
+    keepAt.value = r
+    const offer = `${r.letters ?? ''} ${r.folder}`
+    if (offer === offeredFor) return
+    offeredFor = offer
+    chosenIn = r.folder
+    keepLetters.value = r.letters ?? ''
+    keepFree.value = ''
+  }
   function readKeep() {
     const n = ++keepAsks
     const now = folderNow.value
     if (!launchModal.box.value || place.value !== 'keep' || now?.state !== 'allowed') return void (keepAt.value = null)
     dispatch.keepAt(now.asked).then(
-      (r) => {
-        if (n !== keepAsks) return
-        keepAt.value = r
-        const offer = `${r.letters ?? ''} ${r.folder}`
-        if (offer === offeredFor) return
-        offeredFor = offer
-        chosenIn = r.folder
-        keepLetters.value = r.letters ?? ''
-        keepFree.value = ''
-      },
+      (r) => n === keepAsks && offerKeep(r),
       () => n === keepAsks && (keepAt.value = null),
     )
   }
@@ -603,6 +603,9 @@ function makeNewWork() {
     const said = useLine()
     const words = message.value
     const folder = folderUsed.value
+    /** The folder whose letters stood in the box at the press. */
+    const shownIn = chosenIn
+    const chosen = keepFree.value ? { project: keepFree.value } : { letters: keepLetters.value }
     const back = page.holdFocus()
     submitting.value = true
     keeping.value = true
@@ -620,8 +623,15 @@ function makeNewWork() {
       if (unanswered?.words !== words || unanswered.folder !== folder) unanswered = { opId: mintCommandId(), words, folder }
       // Where it goes is read at the press: what was chosen for this folder goes with it, however far the box's own read has come.
       const at = await dispatch.keepAt(folder)
-      const how = at.project || at.folder !== chosenIn ? {} : keepFree.value ? { project: keepFree.value } : { letters: keepLetters.value }
-      const { ticket } = await dispatch.keep({ opId: unanswered.opId, folder, words, ...how })
+      if (firstLines.era !== era) return
+      if (!at.project && at.folder !== shownIn) {
+        // Letters not shown yet are shown first; the next press keeps.
+        if (!current()) return
+        offerKeep(at)
+        submitting.value = false
+        return back()
+      }
+      const { ticket } = await dispatch.keep({ opId: unanswered.opId, folder, words, ...(at.project ? {} : chosen) })
       unanswered = null
       said.add({ title: `Kept as ${ticket.key}`, icon: 'i-lucide-ticket', color: 'neutral', actions: [{ label: 'Open', to: ticketPath(ticket.key) }] })
       if (message.value === words) {

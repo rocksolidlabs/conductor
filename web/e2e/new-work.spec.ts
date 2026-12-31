@@ -592,6 +592,8 @@ test('the switch: Alt 2 keeps and Alt 1 starts, Enter does what it says, and it 
   await expect(wordsIn(box)).toHaveValue(words)
   await expect(lineOf(box)).toHaveText(`Enter only keeps it, as a ticket in ${basename(dir)}. Nothing starts. It waits in Dispatch.`)
   for (const gone of ['[data-new-work-who]', '[data-launch-yolo]', '[data-new-work-name]', '[data-new-work-start]']) await expect(box.locator(gone)).toHaveCount(0)
+  // Its letters stand before the press: a press before them would only show them.
+  await expect(box.locator('input[data-new-work-letters]')).toBeVisible()
   const seen = starts(page)
   await page.keyboard.press('Enter')
   await expect(box).toHaveCount(0)
