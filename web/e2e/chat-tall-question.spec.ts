@@ -603,3 +603,26 @@ test('a chat whose read-back was refused moves nobody who reads further up as it
     await page.context().close()
   }
 })
+
+test('several lines sent from further up are followed, though their reply comes before the page is told of its size', async ({ browser }) => {
+  const { page } = await tall(browser, 'e2e tall lines', { width: 1440, height: 700 })
+  try {
+    budget(3 * STEP_MS + 2 * LONG_MS)
+    await scroller(page).evaluate((el) => (el.scrollTop -= 300))
+    const high = await paneHeight(page)
+    await box(page).fill(Array.from({ length: 6 }, (_, i) => `line ${i + 1}`).join('\n'))
+    await expect.poll(() => paneHeight(page)).toBeLessThan(high - 48)
+    await settled(page)
+    // The next frame's words, the sizes and the scrolls, come after the reply.
+    await holdSizes(page)
+    await page.evaluate(() => window.addEventListener('scroll', (e) => (window as unknown as Sizes).sizes.held && e.stopImmediatePropagation(), { capture: true }))
+    await box(page).press('Enter')
+    await expect(chat(page)).toContainText('stub chat: line 1', { timeout: LONG_MS })
+    await ended(page)
+    await atEnd(page)
+    await tellSizes(page)
+    await atEnd(page)
+  } finally {
+    await page.context().close()
+  }
+})

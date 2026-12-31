@@ -301,7 +301,9 @@ const scroller = ref<HTMLElement | null>(null)
 /** The conversation's end: a message sent from here goes to it, wherever its writer stood. */
 function toEnd() {
   const el = scroller.value
-  if (el) el.scrollTop = el.scrollHeight
+  if (!el) return
+  el.scrollTop = el.scrollHeight
+  stood = atChatEnd(el)
 }
 /**
  * Whether the person stood at the end at the last look, and the pane's size then. The page looks at every scroll and as the pane or the
