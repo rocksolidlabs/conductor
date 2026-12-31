@@ -323,7 +323,12 @@ test("a failed task's Check again names its candidate; refused once the candidat
   await expect(card.locator('[data-inbox-action="recheck"] ~ [data-action-scope]')).toContainText(`attempt 4's commit ${recheck.commit!.slice(0, 12)}`)
   await card.locator('[data-inbox-action="recheck"]').tap()
   budget(3)
-  await openAnswered(phone, ref)
+  // The page leaves the card once it has nothing to answer; the check may fail again before the page has read that, and then the card
+  // asks anew (attempt 5's) and stays, its steps on it.
+  const anew = card.locator('[data-inbox-action="recheck"] ~ [data-action-scope]').filter({ hasText: `attempt 5's commit` })
+  const left = () => new URL(phone.url()).searchParams.get('item') !== ref
+  await expect.poll(async () => left() || (await anew.count()) > 0, { timeout: STEP_MS, message: 'the card is left, or asks anew' }).toBe(true)
+  if (left()) await openAnswered(phone, ref)
   await expect.poll(async () => (await stepStates(phone)).validated, { timeout: STEP_MS }).toBe('done')
   await expect.poll(async () => (await stepStates(phone)).resumed, { timeout: STEP_MS }).toBe('done')
   await expect(card.locator('[data-step="resumed"] [data-step-words]')).toContainText('attempt 5 checks the candidate again')
