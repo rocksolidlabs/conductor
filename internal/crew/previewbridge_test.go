@@ -64,7 +64,7 @@ func TestTheBridgeURLReachesServices(t *testing.T) {
 		t.Fatalf("the engine's bridge: %q", e.PreviewBridge())
 	}
 	run := launchManaged(t, e, repoManifestCrew(dir, namesManifest("http://127.0.0.1:${CONDUCTOR_PORT_WEB}/"), work("build", "lead")))
-	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	a := waitApp(t, e, run.ID, "build")
 	wt := a.Attempt.Worktree
 	if got := readState(t, wt, "web.bridge"); got != testBridge {
 		t.Fatalf("the service's CONDUCTOR_PREVIEW_BRIDGE: %q", got)
@@ -101,7 +101,7 @@ func TestNoBridgeWithoutAPreview(t *testing.T) {
 			e, fl, _ := managedEngine(t)
 			e.SetPreviewBridge(tc.bridge)
 			run := launchManaged(t, e, repoManifestCrew(dir, namesManifest(tc.preview), work("build", "lead")))
-			a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+			a := waitApp(t, e, run.ID, "build")
 			if got := readState(t, a.Attempt.Worktree, "web.bridge"); got != "" {
 				t.Fatalf("the service's CONDUCTOR_PREVIEW_BRIDGE: %q", got)
 			}
@@ -129,7 +129,7 @@ func TestTheTreeSecretIsInNoReceipt(t *testing.T) {
 	man := namesManifest(preview)
 	man.Setup = append(man.Setup, shStep("say", `printf 'the secret: %s\n' "$CONDUCTOR_TREE_SECRET"`))
 	run := launchManaged(t, e, repoManifestCrew(dir, man, work("build", "lead")))
-	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	a := waitApp(t, e, run.ID, "build")
 	wt := a.Attempt.Worktree
 	hex64 := regexp.MustCompile(`^[0-9a-f]{64}$`)
 	worktree := readState(t, wt, "web.secret")

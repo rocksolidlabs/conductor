@@ -6,8 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -30,6 +32,8 @@ const taskUsage = `Usage:
                                                say what stops your attempt; the people watching see it and are asked
   conductor task checkpoint --done TEXT --remaining TEXT [--notes TEXT]
                                                save where you got to, tied to your worktree's commit (commit first)
+  conductor task app [--again]                 start your worktree's app, the services of its project manifest, and wait
+                                               for it; --again starts one that runs anew, on your code as it is
   conductor task ticket [--json]               print the Dispatch ticket your run was launched from or is linked to, or its JSON
   conductor task ticket comment TEXT...        comment on that ticket, as your run's member
   conductor task decide --type clarification|approval|assignment --question TEXT [--context TEXT]
@@ -142,7 +146,7 @@ func runTask(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
-	case "context", "result", "send", "inbox", "ack", "blocked", "checkpoint", "ticket", "decide", "decision", "withdraw", "lookup":
+	case "context", "result", "send", "inbox", "ack", "blocked", "checkpoint", "app", "ticket", "decide", "decision", "withdraw", "lookup":
 	default:
 		fmt.Fprint(stderr, taskUsage)
 		return 2, fmt.Errorf("task: unknown command %q", sub)
@@ -167,6 +171,7 @@ func runTask(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	done := fs.String("done", "", "checkpoint: what is done")
 	remaining := fs.String("remaining", "", "checkpoint: what remains")
 	notes := fs.String("notes", "", "checkpoint: anything the next attempt should know")
+	again := fs.Bool("again", false, "app: start one that runs anew, on your code as it is")
 	op := fs.String("op", "", "lookup: symbol, references, dependencies or impact")
 	symbol := fs.String("symbol", "", "lookup: the symbol asked about")
 	lookPath := fs.String("path", "", "lookup: a file, relative to the repository's top")
@@ -360,6 +365,13 @@ func runTask(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		cp, _ := a["checkpoint"].(map[string]any)
 		fmt.Fprintf(stdout, "checkpoint saved at %v\n", cp["commit"])
 		return 0, nil
+	case "app":
+		text, err := startOwnApp(ctx, c, *again)
+		if err != nil {
+			return 1, err
+		}
+		fmt.Fprintln(stdout, text)
+		return 0, nil
 	default:
 		var res crew.Result
 		if *file != "" {
@@ -475,4 +487,32 @@ func parseFinding(s string) (crew.Finding, error) {
 		return crew.Finding{}, fmt.Errorf("a finding's severity is blocker, major, minor or nit: %q", s)
 	}
 	return fd, nil
+}
+
+// startOwnApp asks for the app of the session's worktree (task app, and the
+// tool task_app), and says where it is; one that did not start is an error
+// with why.
+func startOwnApp(ctx context.Context, c *crewClient, again bool) (string, error) {
+	var out struct {
+		App crew.App `json:"app"`
+	}
+	if err := c.into(ctx, http.MethodPost, "/task/app", map[string]any{"again": again}, &out); err != nil {
+		return "", err
+	}
+	app := out.App
+	switch app.State {
+	case crew.AppRunning:
+		var b strings.Builder
+		b.WriteString("the app runs")
+		for i, name := range slices.Sorted(maps.Keys(app.Ports)) {
+			fmt.Fprintf(&b, "%s%s at 127.0.0.1:%d", map[bool]string{true: ": ", false: ", "}[i == 0], name, app.Ports[name])
+		}
+		if app.Preview != "" {
+			fmt.Fprintf(&b, "; its preview is %s ($CONDUCTOR_PREVIEW_URL)", app.Preview)
+		}
+		return b.String(), nil
+	case crew.AppStarting:
+		return "the app is still starting: ask again to wait for it", nil
+	}
+	return "", fmt.Errorf("the app did not start: %s", app.Why)
 }

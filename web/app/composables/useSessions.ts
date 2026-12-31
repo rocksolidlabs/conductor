@@ -763,11 +763,16 @@ export interface RunAttempt {
   /** The context it was given, block by block, never the text (CT-3), in a task's own read alone (`runTask`); absent for none. */
   context?: AttemptContextRow[]
   /**
-   * The URL a person opens to look at the attempt's work (EN1): its worktree's preview, from the worktree's `tree.ready` until the first
-   * of the attempt's close and one of the worktree's services exiting on its own; absent otherwise, while the run stops, and for a run
-   * the server has let go. On the server's loopback, not proxied: it opens in a new tab.
+   * The URL a person opens to look at the attempt's work (EN1): its worktree's preview, from the worktree's `tree.ready` until the
+   * attempt's close; absent otherwise, while the run stops, and for a run the server has let go. On the server's loopback, not proxied:
+   * it opens in a new tab.
    */
   preview?: string
+  /**
+   * The app behind it, the manifest's services: nothing answers at `preview` until it runs, and it runs once the agent or a person asks
+   * for it. Absent for a manifest without services.
+   */
+  app?: 'stopped' | 'starting' | 'running'
   /**
    * Where the attempt ran (C10): its run's Runtime's name for where it runs, `native` for this machine's processes; a run record saved
    * before the server kept it has none. Not a crew's `where` (`server` or `host`).
@@ -955,7 +960,7 @@ export interface RunInfo {
   manifest?: RunManifest
   /** The run's trees being ended: an outcome means every attempt is closed, not that every tree has ended. */
   cleaning?: number
-  /** A managed run's outcome once every task is terminal: it is `finished` then, its idle sessions kept for a look. */
+  /** A managed run's outcome once every task is terminal: it is `finished` then, its sessions ending with their agents' turns. */
   outcome?: 'succeeded' | 'failed' | 'cancelled'
   /** When a managed run's outcome was set: its end, which nothing logged or ended after it moves; absent while it has none. */
   finishedAt?: string

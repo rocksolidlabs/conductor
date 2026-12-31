@@ -100,7 +100,7 @@ func evicted(t *testing.T, e *Engine, fl *fakeLauncher, l *fakeLedger, dir strin
 // from the ledger: in a preview-only context the engine keeps apart, so
 // Get still has no run, nothing is launched or scheduled and no row of the
 // run, its tasks or attempts is written; the preview's receipts are the
-// attempt's, numbered after its last (k 3, after the worktree's and the
+// attempt's, numbered after its last (the worktree's setup and the
 // checkout's), its tree's secret among the engine's, a second open of the
 // candidate refused as with a run the engine holds. The idle end ends it
 // (its URL cleared before its service is signalled, each writer once) and
@@ -137,8 +137,8 @@ func TestAPreviewOpensForAnEvictedRun(t *testing.T) {
 	if row.Dir != checkout || row.Commit != ts.Attempt.Result || row.OpenedBy != "admin" || row.Where != "native" || row.Preview == "" {
 		t.Fatalf("the ready row: %+v", row)
 	}
-	for _, id := range []string{"deps", "web", "up"} {
-		if r, ok := rowOf(l.stepRows(run.ID, "build", 1), id, 3); !ok || r.Dir != checkout || r.Subject != ts.Attempt.Result {
+	for id, k := range map[string]int{"deps": 3, "web": 2, "up": 2} {
+		if r, ok := rowOf(l.stepRows(run.ID, "build", 1), id, k); !ok || r.Dir != checkout || r.Subject != ts.Attempt.Result {
 			t.Fatalf("the preview's %s receipt: %+v %v\n%s", id, r, ok, rowWords(l.stepRows(run.ID, "build", 1)))
 		}
 	}

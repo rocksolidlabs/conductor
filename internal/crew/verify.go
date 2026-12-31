@@ -650,13 +650,14 @@ type WorktreePreview struct {
 	Dir    string
 	Secret string
 	Where  string
+	// App is the attempt's app behind it, State "" for none.
+	App App
 }
 
 // WorktreePreview is the worktree preview of the attempt n of the task of
 // the run, as AttemptState.Preview offers it: from its worktree's
-// tree.ready until the attempt's close, a service of the worktree exiting
-// on its own, or the run's stop; ok false otherwise, and for a run the
-// engine does not hold.
+// tree.ready until the attempt's close or the run's stop; ok false
+// otherwise, and for a run the engine does not hold.
 func (e *Engine) WorktreePreview(runID, taskID string, n int) (WorktreePreview, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -674,7 +675,11 @@ func (e *Engine) WorktreePreview(runID, taskID string, n int) (WorktreePreview, 
 		}
 		for _, tr := range a.trees {
 			if tr.kind == ledger.TreeWorktree && tr.preview == a.preview {
-				return WorktreePreview{URL: a.preview, Root: r.cwd, Dir: tr.dir, Secret: tr.secret, Where: string(a.where)}, true
+				wp := WorktreePreview{URL: a.preview, Root: r.cwd, Dir: tr.dir, Secret: tr.secret, Where: string(a.where)}
+				if tr.onAsk() {
+					wp.App = tr.appNow()
+				}
+				return wp, true
 			}
 		}
 	}

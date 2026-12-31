@@ -16,9 +16,9 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/session"
 )
 
-// A managed run finished by its outcome has ended: what becomes of its
-// members' sessions afterwards (a person stopping one from its page, the
-// run's Stop, the server's stop and its next start) leaves its state and
+// A managed run finished by its outcome has ended, and its members' sessions
+// stop by themselves (letGo): that, the run's Stop, the server's stop and its
+// next start leave its state and
 // its outcome as they were, in the engine and in the ledger, for members
 // in their terminals and as chats. A run stopped while it runs is still
 // recorded stopped.
@@ -156,19 +156,21 @@ func TestAFinishedRunKeepsItsOutcomeWhateverBecomesOfItsMembersSessions(t *testi
 				}
 				lines := len(heldFinished(t, e, run.ID, outcome, ended, "its outcome").Log)
 				lead := sessionByID(t, fl, build.Attempt.SessionID)
-				if lead.Info().Status.Ended() {
-					t.Fatal("the lead's session ended with the run: it stays for a look")
+				// The run is done: its agents stop, the lead among them, once
+				// its turn is over, which a chat's agent says.
+				if way.chat {
+					if lead.Info().Status.Ended() {
+						t.Fatal("the lead's chat ended in its last turn")
+					}
+					fp, _ := chatOf(t, fl, attemptName("lead", "build", 1))
+					turnEnds(t, fp, "done")
 				}
-
-				// A person stops the lead's session from its page.
-				if err := lead.Stop(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+				waitFake(t, "the lead's session ended by itself", func() bool { return lead.Info().Status.Ended() })
 				waitFake(t, "the lead marked ended", func() bool {
 					r, _ := e.Get(run.ID)
 					return slices.ContainsFunc(r.Members, func(m MemberState) bool { return m.Name == "lead" && m.Status == MemberEnded })
 				})
-				heldFinished(t, e, run.ID, outcome, ended, "the lead's session's stop")
+				heldFinished(t, e, run.ID, outcome, ended, "the lead's session's end")
 				// Its line in the run's log: the stop's, waited for where the
 				// log holds it.
 				letLeadNote()
@@ -179,7 +181,7 @@ func TestAFinishedRunKeepsItsOutcomeWhateverBecomesOfItsMembersSessions(t *testi
 					t.Fatalf("a provider's stop of the finished run: %v", err)
 				}
 
-				// The run's Stop stops the sessions left, and the run keeps
+				// The run's Stop stops what is left, and the run keeps
 				// its outcome: nothing of a stop is written, before or after
 				// the Stop returns.
 				if err := e.Stop(t.Context(), run.ID); err != nil {

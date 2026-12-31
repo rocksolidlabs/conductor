@@ -490,12 +490,12 @@ palette.registerPage(() => {
     const actions: Action[] = []
     if (a.open) actions.push({ id: 'open-attempt', kind: 'page', target: t.id, label: "Open the attempt's session", icon: 'i-lucide-terminal', run: () => openSession(t.attempt!.sessionId!) })
     // The attempt's preview (EN1): in a new tab (at the label's admin URL when it names its tree's secret), or framed on the preview
-    // page, Open in Conductor, where it is captured.
+    // page, Open in Conductor, where it is captured; there too while its app does not run yet, which that page starts.
     const preview = a.preview
     const n = t.attempt?.n ?? 0
     // The label is read ahead as the palette lists the row, so choosing it opens the tab at once.
     if (preview) previewOpen.prime({ run: r.id, task: t.id, attempt: n }, preview)
-    if (preview) actions.push({ id: 'open-preview', kind: 'page', target: t.id, label: 'Open preview', icon: 'i-lucide-external-link', run: () => void previewOpen.newTab({ run: r.id, task: t.id, attempt: n }, preview) })
+    if (preview) actions.push({ id: 'open-preview', kind: 'page', target: t.id, label: 'Open preview', icon: a.previewStarts ? 'i-lucide-scan' : 'i-lucide-external-link', run: () => void (a.previewStarts ? router.push(previewPath({ run: r.id, task: t.id, attempt: n })) : previewOpen.newTab({ run: r.id, task: t.id, attempt: n }, preview)) })
     if (a.inConductor) actions.push({ id: 'open-in-conductor', kind: 'page', target: t.id, label: 'Open in Conductor', icon: 'i-lucide-scan', run: () => void router.push(previewPath({ run: r.id, task: t.id, attempt: n })) })
     // A candidate's preview (PV1 PR-8): its checkout made and the preview page opened at its seq; while one is open, Open it.
     if (a.previewing) {

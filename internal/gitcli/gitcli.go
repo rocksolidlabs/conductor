@@ -439,3 +439,33 @@ func RevisionOf(ctx context.Context, dir string) (Revision, error) {
 	}
 	return rev, nil
 }
+
+// AllIn reports whether target has all that commit changed since the two
+// parted, also when it came as another commit (a squash, a rebase): merging
+// commit into target, in the object store alone, changes nothing. No merge
+// driver the configuration names runs. An error is a git without that merge
+// (before 2.38), or its failure.
+func AllIn(ctx context.Context, dir, commit, target string) (bool, error) {
+	loc := []string{"-C", dir}
+	drivers, err := Run(ctx, dir, "config", "-z", "--name-only", "--get-regexp", `^merge\..*\.driver$`)
+	if err != nil && ExitStatus(err) != 1 {
+		return false, err
+	}
+	for key := range strings.SplitSeq(drivers, "\x00") {
+		if strings.Contains(key, "=") {
+			return false, fmt.Errorf("git: the configuration names a merge driver %q that cannot be turned off", key)
+		}
+		if key != "" {
+			loc = append(loc, "-c", key+"=false")
+		}
+	}
+	merged, err := run(ctx, loc, []string{"merge-tree", "--write-tree", target, commit})
+	if ExitStatus(err) == 1 {
+		return false, nil // the two conflict
+	}
+	if err != nil {
+		return false, err
+	}
+	tree, err := Run(ctx, dir, "rev-parse", "--verify", target+"^{tree}")
+	return err == nil && strings.TrimSpace(merged) == strings.TrimSpace(tree), err
+}

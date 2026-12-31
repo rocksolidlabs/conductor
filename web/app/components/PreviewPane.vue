@@ -13,7 +13,9 @@ import { desktopPreviewBridge } from '~/utils/screenshotDesktop'
  * Tablet 820 × 1180, Phone 390 × 844: the frame that many CSS pixels, scaled down to fit), Refresh, New tab and Capture, which puts
  * the page into selection mode through the bridge (usePreviewBridge) and opens the capture editor over the frame's edge. The frame keeps
  * the page's own origin and its scripts (`allow-scripts allow-same-origin allow-forms allow-popups`, as the session's link tab
- * always had), sends no referrer, and is never the workbench itself, under any spelling of its address.
+ * always had), sends no referrer, and is never the workbench itself, under any spelling of its address. The services behind an
+ * attempt's preview run only once somebody asks for them: opening it asks (usePreviewLabel), and until they answer the pane says so
+ * in the frame's place, or why they stopped, with Start it again.
  */
 const props = defineProps<{
   /** An attempt's preview: its run, task, attempt and, for a candidate's checkout, `seq`. */
@@ -58,7 +60,9 @@ watch(
 const address = computed(() => moved.value || src.value)
 const workbench = typeof location === 'undefined' ? '' : location.origin
 const self = computed(() => !!src.value && isWorkbench(src.value, workbench))
-const framed = computed(() => !!src.value && !self.value && !!originOf(src.value))
+/** The app behind an attempt's preview runs, or runs as long as its tree does (a candidate's checkout, a link): until then, no frame. */
+const up = computed(() => !labels.app.value || labels.app.value === 'running')
+const framed = computed(() => up.value && !!src.value && !self.value && !!originOf(src.value))
 const words = computed(() => labelWords(labels.label.value, props.target ? { task: props.target.task, attempt: props.target.attempt } : null))
 watch(words, (w) => emit('label', w), { immediate: true })
 
@@ -349,7 +353,7 @@ defineExpose({ capture, session, again, refresh })
       </div>
       <template v-if="!compact">
         <IconButton icon="i-lucide-refresh-cw" size="xs" color="neutral" variant="ghost" label="Refresh" :disabled="!framed" data-preview-refresh @click="refresh" />
-        <IconButton icon="i-lucide-external-link" size="xs" color="neutral" variant="ghost" label="New tab" :to="src || undefined" :disabled="!src" target="_blank" rel="noopener noreferrer" external data-preview-newtab />
+        <IconButton icon="i-lucide-external-link" size="xs" color="neutral" variant="ghost" label="New tab" :to="(up && src) || undefined" :disabled="!up || !src" target="_blank" rel="noopener noreferrer" external data-preview-newtab />
       </template>
       <IconButton icon="i-lucide-images" size="xs" color="neutral" :variant="editorOpen ? 'soft' : 'ghost'" :label="editorOpen ? 'Hide the captures' : 'Show the captures'" :aria-pressed="editorOpen" data-preview-captures @click="editorOpen ? (editorOpen = false) : openEditor()" />
       <UButton label="Capture" icon="i-lucide-scan" size="xs" class="flex-none" :loading="session.state.busy === 'shot'" :disabled="!framed || selecting" data-preview-capture @click="capture" />
@@ -399,8 +403,14 @@ defineExpose({ capture, session, again, refresh })
         </div>
         <p v-else-if="target?.seq && labels.missing.value && checkout === 'resolved'" class="p-6 text-sm text-muted" data-preview-opening>The candidate's checkout is being made: its setup runs and its services start, then its preview shows here.</p>
         <p v-else-if="target?.seq && labels.missing.value" class="p-6 text-sm text-muted" data-preview-missing>No preview of this candidate's checkout is open now: it was closed, it ended, or it has not started.</p>
-        <p v-else-if="target && labels.missing.value" class="p-6 text-sm text-muted" data-preview-missing>No preview of this attempt is open now: its tree has ended or its services are not ready.</p>
+        <p v-else-if="target && labels.missing.value" class="p-6 text-sm text-muted" data-preview-missing>No preview of this attempt is open now: its attempt has ended, or its folder is not ready yet.</p>
         <p v-else-if="!src" class="p-6 text-sm text-muted">Reading the preview…</p>
+        <p v-else-if="labels.app.value === 'starting'" class="p-6 text-sm text-muted" data-preview-app="starting">The app is starting: its first start can take a few minutes. It shows here once it answers.</p>
+        <div v-else-if="!up" class="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm" data-preview-app="stopped">
+          <span class="text-default">The app isn't running.</span>
+          <span v-if="labels.why.value" class="max-h-1/2 max-w-prose overflow-auto break-words text-muted" data-preview-app-why>{{ labels.why.value }}</span>
+          <UButton label="Start it again" icon="i-lucide-rotate-cw" size="sm" color="neutral" variant="outline" data-preview-app-start @click="labels.startApp()" />
+        </div>
         <p v-else-if="!framed" class="p-6 text-sm text-muted">Only an http or https address is framed.</p>
         <div v-else class="overflow-hidden" :style="holder">
           <iframe

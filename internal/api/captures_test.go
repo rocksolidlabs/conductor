@@ -852,22 +852,20 @@ func TestAnEditOfACaptureOfNoPreviewHoldsNoSecret(t *testing.T) {
 	p.keptNowhere(t, p.secret)
 }
 
-// An edit made once the preview was withdrawn (its service exited on its
-// own) while the attempt still runs is scrubbed of its tree's secret.
-func TestAnEditAfterThePreviewWasWithdrawnHoldsNoSecret(t *testing.T) {
+// An edit made once the app behind the preview stopped (its service exited
+// on its own) while the attempt still runs is scrubbed of its tree's secret.
+func TestAnEditAfterTheAppStoppedHoldsNoSecret(t *testing.T) {
 	p := previewEnv(t, nil)
+	startedApp(t, p.e, runningAttempt(t, p.e, p.run, "build", 1)["sessionId"].(string))
 	c := created(t, p.e, p.body(t, p.label(t), button()), nil)
-	// The service ends on its own: the preview is withdrawn, the attempt
+	// The service ends on its own: the app has stopped, the attempt
 	// runs on, its tree and its secret held.
 	resp, err := http.Get(p.page + "exit")
 	if err == nil {
 		resp.Body.Close()
 	}
-	if !waitFor(time.Minute, func() bool {
-		status, _, _ := p.e.callAs(t, adminToken, "GET", "/api/runs/"+p.run+"/tasks/build/attempts/1/preview", nil)
-		return status == http.StatusNotFound
-	}) {
-		t.Fatal("the preview was not withdrawn")
+	if !waitFor(time.Minute, func() bool { return p.label(t)["app"] == crew.AppStopped }) {
+		t.Fatal("the app did not stop")
 	}
 	if !slices.Contains(p.e.srv.runs.TreeSecrets(), p.secret) {
 		t.Fatal("the tree's secret is no longer held: the attempt ended")

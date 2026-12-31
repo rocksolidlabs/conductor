@@ -81,6 +81,7 @@ var (
 		"inbox_read":        "reads what other members sent",
 		"inbox_ack":         "changes the run's record of messages",
 		"context_lookup":    "reads beyond the session's own record, through a provider",
+		"task_app":          "starts the project's services, which run the worktree's code outside the agent's own permissions",
 		"decision_request":  "opens a durable decision a router may send outward",
 		"decision_list":     "reads decision records others answer and comment on",
 		"decision_read":     "reads decision records others answer and comment on",

@@ -59,8 +59,9 @@ import (
 // proc.ServeGrace), its end recorded once (service.ended). The ready probes
 // (runProbe) then wait for them to answer, and tree.ready (treeReady)
 // records the tree usable: the attempt's preview is its worktree's URL from
-// then until the attempt's close, or until a service of the worktree exits
-// on its own (watchService).
+// then until the attempt's close. A worktree's services, the attempt's app,
+// start only when its agent or a person asks for them (app.go), so its
+// tree.ready comes before they do.
 //
 // A run without a manifest (no setup, no manifest) makes no tree and
 // keeps no step receipt: it runs as it did before manifests.
@@ -211,6 +212,13 @@ type tree struct {
 	ready                 bool
 	dead                  *treeService
 	died                  chan struct{}
+	// app is the start of the services of a tree that starts them when
+	// asked (onAsk; app.go), under way or done, nil while they are stopped,
+	// and appWhy why they stopped last, or did not start. Both under e.mu;
+	// apps is held by the one that starts or stops them.
+	app    *appStart
+	appWhy string
+	apps   sync.Mutex
 }
 
 // service is a service process of a tree as the engine holds it: the
@@ -389,6 +397,7 @@ func (t *tree) task() *TaskManifest {
 	tm := t.man.task()
 	tm.Ports = maps.Clone(t.ports)
 	tm.Preview = t.preview
+	tm.onAsk = t.onAsk()
 	for _, ch := range t.man.m.Services {
 		tm.Services = append(tm.Services, ch.ID)
 	}
@@ -814,27 +823,22 @@ func (e *Engine) ending(t *tree) bool {
 // beside the probes, so a change is the phase's (stage "ready"); then
 // tree.ready recorded (treeReady), before the launch or the first check
 // rests on the tree. A service that exits before then fails the tree at it
-// ("service <id>"). It returns the stage of a failure ("setup <id>",
+// ("service <id>"). A worktree is ready once its setup has run: its services
+// and their probes wait for somebody to ask for its app (app.go). It returns
+// the stage of a failure ("setup <id>",
 // "service <id>", "ready <id>", "ready") with its words, "" and nil once
 // the tree is ready. The caller holds t (busy, from resolveTree).
 func (e *Engine) prepareTree(ctx context.Context, r *run, a *attempt, t *tree) (string, error) {
 	for _, ch := range t.man.m.Setup {
-		if _, err := e.runStep(ctx, r, a, t, ledger.PhaseSetup, ch, 0); err != nil {
+		if err := e.setUp(ctx, r, a, t, ch); err != nil {
 			return "setup " + ch.ID, err
 		}
 	}
-	for _, ch := range t.man.m.Services {
-		if dead := e.deadService(t); dead != nil {
-			return "service " + dead.ch.ID, errors.New(beforeReadyWords(dead))
-		}
-		if err := e.startService(ctx, r, a, t, ch); err != nil {
-			return "service " + ch.ID, err
-		}
+	if t.onAsk() {
+		return e.treeReady(ctx, r, a, t)
 	}
-	for _, p := range t.man.m.Ready {
-		if stage, err := e.runProbe(ctx, r, a, t, p); err != nil {
-			return stage, err
-		}
+	if stage, err := e.serve(ctx, r, a, t); err != nil {
+		return stage, err
 	}
 	if t.kind == ledger.TreeCheckout && (len(t.man.m.Services) > 0 || len(t.man.m.Ready) > 0) {
 		moved, changed, _, err := checkoutIntact(ctx, t.dir, t.commit)
@@ -846,6 +850,26 @@ func (e *Engine) prepareTree(ctx context.Context, r *run, a *attempt, t *tree) (
 		}
 	}
 	return e.treeReady(ctx, r, a, t)
+}
+
+// serve starts t's services, each running before the next, and waits for its
+// ready probes to pass. It returns the stage and words of a failure, as
+// prepareTree does. The caller holds t.
+func (e *Engine) serve(ctx context.Context, r *run, a *attempt, t *tree) (string, error) {
+	for _, ch := range t.man.m.Services {
+		if dead := e.deadService(t); dead != nil {
+			return "service " + dead.ch.ID, errors.New(beforeReadyWords(t, dead))
+		}
+		if err := e.startService(ctx, r, a, t, ch); err != nil {
+			return "service " + ch.ID, err
+		}
+	}
+	for _, p := range t.man.m.Ready {
+		if stage, err := e.runProbe(ctx, r, a, t, p); err != nil {
+			return stage, err
+		}
+	}
+	return "", nil
 }
 
 // deadService is the first of t's services that exited on its own before
@@ -888,17 +912,17 @@ const foregroundRule = "a service must stay in the foreground"
 // beforeReadyWords says why a service that exited before its tree was
 // ready fails the tree; one that exited 0 is told the rule
 // (foregroundRule).
-func beforeReadyWords(ts *treeService) string {
-	res := ts.svc.Result()
+func beforeReadyWords(t *tree, ts *treeService) string {
+	res, what := ts.svc.Result(), t.name()
 	switch {
 	case res.Signal != "":
-		return fmt.Sprintf("%s was ended by a signal (%s) before the tree was ready", ts.ch.ID, res.Signal)
+		return fmt.Sprintf("%s was ended by a signal (%s) before %s was ready", ts.ch.ID, res.Signal, what)
 	case res.Exit == 0:
-		return fmt.Sprintf("%s exited 0 before the tree was ready: %s", ts.ch.ID, foregroundRule)
+		return fmt.Sprintf("%s exited 0 before %s was ready: %s", ts.ch.ID, what, foregroundRule)
 	case res.Exit > 0:
-		return fmt.Sprintf("%s exited %d before the tree was ready%s", ts.ch.ID, res.Exit, tailWords(lastOutput(res, checkTail)))
+		return fmt.Sprintf("%s exited %d before %s was ready%s", ts.ch.ID, res.Exit, what, tailWords(lastOutput(res, checkTail)))
 	}
-	return fmt.Sprintf("%s ended before the tree was ready: %s", ts.ch.ID, session.CleanMessage(res.Err))
+	return fmt.Sprintf("%s ended before %s was ready: %s", ts.ch.ID, what, session.CleanMessage(res.Err))
 }
 
 // serviceExit says how a service's process ended, in words: "exited 1",
@@ -1048,10 +1072,9 @@ func (e *Engine) serviceNotRun(r *run, a *attempt, t *tree, row ledger.CheckRow,
 // on its own, and its end is recorded here: service.ended with its exit,
 // its row finished with its words. Before the tree is ready that is the
 // tree's failure, and the phase waiting on a probe is told at once (t.dead,
-// t.died). After it, the tree no longer answers whole: in a worktree the
-// attempt's preview is withdrawn in the same transaction, and the run log
-// says so; the attempt's state is untouched (its session goes on, and the
-// tree's end stops the rest when the attempt closes). One that exited 0 is
+// t.died). After it, the tree no longer answers whole, and the run log says
+// so: a worktree's app is stopped until it is asked for again (appLost), its
+// attempt untouched, and a candidate's preview goes. One that exited 0 is
 // told the foreground rule either way, in its row, its service.ended and
 // the run log's line: with no ready probe to wait on, a daemonizer's exit
 // comes once the tree is in use.
@@ -1078,26 +1101,33 @@ func (e *Engine) watchService(r *run, a *attempt, t *tree, ts *treeService) {
 				// shutdown's (Drain), not this exit.
 				t.owner.serviceLost(r, t)
 			}
-			if !t.ready && t.dead == nil {
+			if !t.inUse() && t.dead == nil {
 				t.dead = ts
 				close(t.died)
 			}
-		case !t.ready:
-			words, why = beforeReadyWords(ts), "it exited before the tree was ready"
+		case !t.inUse():
+			words, why = beforeReadyWords(t, ts), "it exited before "+t.name()+" was ready"
 			if t.dead == nil {
 				t.dead = ts
 				close(t.died)
 			}
 		default:
-			words, why = fmt.Sprintf("%s %s while the tree was in use%s", ts.ch.ID, serviceExit(res), tailWords(lastOutput(res, checkTail))), "it exited while the tree was in use"
+			inUse := " while " + t.name() + " was in use"
+			words, why = ts.ch.ID+" "+serviceExit(res)+inUse+tailWords(lastOutput(res, checkTail)), "it exited"+inUse
 			rule := ""
 			if res.Exit == 0 {
 				rule = ": " + foregroundRule
-				words, why = ts.ch.ID+" exited 0 while the tree was in use"+rule, "it exited 0 while the tree was in use"+rule
+				words, why = ts.ch.ID+" exited 0"+inUse+rule, "it exited 0"+inUse+rule
 			}
-			withdrawn := t.owner.serviceLost(r, t)
+			withdrawn := ""
+			if t.onAsk() {
+				withdrawn = "; the app is stopped until it is asked for again"
+				e.appLost(r, t, words)
+			} else {
+				withdrawn = t.owner.serviceLost(r, t)
+			}
 			whose := t.whose()
-			r.note(session.ActivityError, "task %s: attempt %d: %sservice %s %s while the tree was in use%s%s", a.t.def.ID, a.n, whose, ts.ch.ID, serviceExit(res), rule, withdrawn)
+			r.note(session.ActivityError, "task %s: attempt %d: %sservice %s %s%s%s%s", a.t.def.ID, a.n, whose, ts.ch.ID, serviceExit(res), inUse, rule, withdrawn)
 		}
 		fin := ts.finished(res, words)
 		out := ev("service.ended", serviceEndedPayload(a, t, ts, res, why))
@@ -1243,11 +1273,12 @@ func (e *Engine) runProbe(ctx context.Context, r *run, a *attempt, t *tree, p Pr
 	deadline := time.Now().Add(timeout)
 	// A try is cut once a service of the tree has exited (t.died): the tree
 	// has failed at that service, and the try's answer would say nothing.
+	died := t.died
 	tctx, cut := context.WithCancelCause(ctx)
 	defer cut(nil)
 	go func() {
 		select {
-		case <-t.died:
+		case <-died:
 			cut(errServiceExited)
 		case <-tctx.Done():
 		}
@@ -1298,7 +1329,7 @@ func (e *Engine) runProbe(ctx context.Context, r *run, a *attempt, t *tree, p Pr
 		select {
 		case <-wait.C:
 		case <-pctx.Done():
-		case <-t.died:
+		case <-died:
 		}
 		wait.Stop()
 		if dead = e.deadService(t); dead != nil {
@@ -1333,7 +1364,7 @@ func (e *Engine) runProbe(ctx context.Context, r *run, a *attempt, t *tree, p Pr
 	interrupted := false
 	switch {
 	case dead != nil:
-		stage, words = "service "+dead.ch.ID, beforeReadyWords(dead)
+		stage, words = "service "+dead.ch.ID, beforeReadyWords(t, dead)
 	case ctx.Err() != nil && !passed:
 		interrupted = true
 		stage, words = "ready "+p.ID, e.interruptedWhy(r, a, Check{ID: p.ID})
@@ -1451,7 +1482,7 @@ func (e *Engine) treeReady(ctx context.Context, r *run, a *attempt, t *tree) (st
 	})
 	switch {
 	case dead != nil:
-		return "service " + dead.ch.ID, errors.New(beforeReadyWords(dead))
+		return "service " + dead.ch.ID, errors.New(beforeReadyWords(t, dead))
 	case closed:
 		return "ready", errAttemptClosed
 	case err != nil && ctx.Err() != nil:
@@ -2254,8 +2285,8 @@ func (e *Engine) endServices(ctx context.Context, r *run, t *tree, why string) {
 	// the tree lets go of them (Codex's review of #441, round 2). An ended
 	// tree stays its attempt's as long as the engine holds the run, and
 	// would keep each service's log, output and handle with it; nothing
-	// reads them now, no phase or check holding a tree whose end has
-	// begun.
+	// reads them now: no phase or check holds a tree whose end has begun,
+	// and an app that is stopped starts others.
 	e.mu.Lock()
 	t.services, t.dead = nil, nil
 	e.mu.Unlock()

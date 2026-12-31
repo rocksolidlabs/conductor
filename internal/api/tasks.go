@@ -28,8 +28,9 @@ func (s *Server) taskSession(w http.ResponseWriter, r *http.Request, agentOnly b
 		return nil, false
 	}
 	if agentOnly {
-		// A result is always the agent's own: the workbench token submits
-		// none, so a person cannot finish a task for an agent by mistake.
+		// A result, and an ask for its app, is always the agent's own: the
+		// workbench token submits none, so a person cannot finish a task for
+		// an agent by mistake, and has a route of their own for the app.
 		switch s.agentTokenOK(r, d) {
 		case agentTokenServed:
 			return d, true
@@ -42,7 +43,7 @@ func (s *Server) taskSession(w http.ResponseWriter, r *http.Request, agentOnly b
 			return nil, false
 		}
 		if p.admin {
-			writeError(w, http.StatusForbidden, "agent_only", "a result is submitted by the attempt's own session, with its token")
+			writeError(w, http.StatusForbidden, "agent_only", "only the attempt's own session does this, with its token")
 			return nil, false
 		}
 		if !s.limiter.allow(clientKey(r)) {
@@ -163,6 +164,8 @@ func (s *Server) taskError(w http.ResponseWriter, what, id string, err error) {
 		writeError(w, http.StatusConflict, "stale_attempt", err.Error())
 	case errors.Is(err, crew.ErrNotRunning):
 		writeError(w, http.StatusConflict, "not_running", err.Error())
+	case errors.Is(err, crew.ErrNoApp):
+		writeError(w, http.StatusConflict, "no_app", err.Error())
 	case errors.Is(err, crew.ErrOffBranch):
 		writeError(w, http.StatusConflict, "off_branch", err.Error())
 	case errors.Is(err, crew.ErrCommitMissing):

@@ -295,7 +295,8 @@ off the hooks, the file system monitor, the pager, external diff and text
 conversion, the editor, credential helpers, transports and every clean,
 smudge and process filter the configuration may name) and starts the member
 in its own worktree under
-`<cwd>/.conductor/worktrees`; it never removes one. A launch returns once the
+`<cwd>/.conductor/worktrees`; it removes only a finished managed run's, once
+its work is merged (`tidy.go`, below). A launch returns once the
 sessions exist; a goroutine per member, on the run's own context, then waits
 until the session is ready (its agent reports `needs_input` or `done`, or its
 output goes quiet, and it is not between two screens of its start), held while
@@ -450,7 +451,20 @@ server's `envPassthrough` allows and its environment has), its ports drawn
 state directory made (`.conductor/state`, through an `os.Root`), its setup
 steps, its services (the Runtime's `Serve`, under the run's teardown
 context, never the attempt's), its readiness probes (a command, or one `GET` on the
-loopback with no redirect followed), then `tree.ready` with the preview. The
+loopback with no redirect followed), then `tree.ready` with the preview. A
+worktree is ready without its services: they are the attempt's *app*, which
+`app.go` starts once its agent or a person who opens its preview asks, and
+which nothing of Conductor's stands in for until then (nothing listens on
+its ports, so an agent that frees a port ends no one). A setup step that is
+an npm install shares its packages between the trees (`packages.go`): the
+first tree's `node_modules` is kept as a set under
+`.conductor/packages/node_modules/<command>/<what it installs>` (under that
+name, so that a test runner or a linter of the project's own folder passes
+over it) and hard-linked into the
+next tree, npm confirming it there; npm replaces a file rather than write
+into it, so a tree's change is its own, and a set whose files were written
+in place is not handed on. (While two trees share a file, an edit made
+inside it by hand shows in both, as with pnpm's store.) The
 checkout runs the manifest's verify steps after the task's checks. The
 prerequisites run once per run in the crew's directory before the first
 attempt, and again at each unpause. Every step goes through the tree's
@@ -466,8 +480,15 @@ words (`pausedWhy`); one that fails in the checkout of a result is the
 result's, counted as a failing check is. However a tree ends (a result
 taken, a check failed, a cancel, a withdrawal, a stop, the server's
 shutdown), `endTree` waits for it to be quiet, stops its services, runs its
-cleanup steps, releases its ports and records `tree.ended`; nothing removes
-the tree itself. A stop ends the run's services beside its sessions before
+cleanup steps, releases its ports and records `tree.ended`; the folder
+stays. Once a run is finished its members' sessions end with their agents'
+turns, and once every result it took is merged its folders are removed
+(`tidy.go`, looked at every minute from `RunMaintenance`): merged is what the
+crew folder's own branch, the one it follows or the one `origin` calls its
+own holds, as this repository knows them, by ancestry or by content (`git
+merge-tree`, so a squash and a rebase count whoever hosts the repository),
+and a folder with anything of its own (a commit, a change, an unknown file, a
+repository) or somebody in it stays, as every branch does. A stop ends the run's services beside its sessions before
 `recordStop`, and the server's shutdown arms a cut-off first
 (`Engine.Draining`) so the teardown fits its budget; a service or a check a crash
 left running is reported at the next start, never signalled. The run page shows
@@ -575,6 +596,10 @@ and `conductor:capturePreview`, answer the workbench's main frame alone
 workbench, the app's own file pages and any other origin are refused, and
 each acts on the asking window only. The preload is never put into a
 frame, and the shell adds no permission and no webview.
+
+An attempt's preview starts its app: the page asks for it once as it opens
+(`usePreviewLabel`), and says in the frame's place that it is starting, or
+why it stopped, with a press that starts it again.
 
 Conductor's own app is previewed the same way, from the repository's
 `conductor.manifest.json`: a tree's services are a Conductor server of the

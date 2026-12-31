@@ -936,3 +936,77 @@ func TestRunBoundedEndsWithItsContext(t *testing.T) {
 		t.Fatalf("an ended context: %v", err)
 	}
 }
+
+// AllIn finds a branch's changes in what it was merged into, also when they
+// came as one other commit and more was made beside them; not a branch with
+// one change more, nor one that conflicts. It changes nothing of the
+// repository and runs no merge driver the configuration names: a file that
+// needs one has not been merged, as far as it can say.
+func TestAllIn(t *testing.T) {
+	dir := repo(t)
+	ctx := context.Background()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := Run(ctx, dir, args...)
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(out)
+	}
+	put := func(name, body string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "-A")
+		git("commit", "-q", "-m", name)
+		return git("rev-parse", "HEAD")
+	}
+	main := git("symbolic-ref", "--short", "HEAD")
+	git("checkout", "-q", "-b", "work")
+	first := put("a.txt", "a\n")
+	work := put("README.md", "# repo\n\nONE\ntwo\n")
+	git("checkout", "-q", main)
+	put("other.txt", "beside\n")
+	in := func(commit string) bool {
+		t.Helper()
+		before := git("status", "--porcelain") + git("for-each-ref")
+		ok, err := AllIn(ctx, dir, commit, "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after := git("status", "--porcelain") + git("for-each-ref"); after != before {
+			t.Fatalf("the repository changed from %q to %q", before, after)
+		}
+		return ok
+	}
+	if in(work) {
+		t.Fatal("work nobody merged is in")
+	}
+	put("a.txt", "a\n")
+	if !in(first) || in(work) {
+		t.Fatal("a branch's first change is merged, its second is not")
+	}
+	put("README.md", "# repo\n\nONE\ntwo\n")
+	put("README.md", "# repo, more\n\nONE\ntwo\n")
+	if !in(work) {
+		t.Fatal("work merged as other commits, with more beside it, is not in")
+	}
+	put("README.md", "# repo\n\nthree\ntwo\n")
+	if in(work) {
+		t.Fatal("work that conflicts is in")
+	}
+	// A driver that would take the branch's side and say so.
+	ran := filepath.Join(t.TempDir(), "ran")
+	git("config", "merge.theirs.driver", "touch '"+ran+"' && cp %B %A")
+	put(".gitattributes", "README.md merge=theirs\n")
+	if in(work) {
+		t.Fatal("work a merge driver would have to merge is in")
+	}
+	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the merge driver ran: %v", err)
+	}
+	if ok, _ := AllIn(ctx, dir, "no-such-commit", "HEAD"); ok {
+		t.Fatal("a commit that is not there is in")
+	}
+}

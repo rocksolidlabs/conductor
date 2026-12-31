@@ -24,8 +24,8 @@ import (
 // it calls each, written out here and not read from compareDoors: the
 // guide, its run and its ticket, its task, its inbox, a message to its
 // lane, the inbox's acknowledgement, a report, ask, a link opened for the
-// person, a checkpoint, a blocker, a chat's permission request and, last,
-// the task's result.
+// person, a checkpoint, a blocker, its worktree's app, a chat's permission
+// request and, last, the task's result.
 var laneDoors = []struct {
 	pattern string
 	body    any
@@ -42,6 +42,7 @@ var laneDoors = []struct {
 	{"POST /api/sessions/{id}/open", map[string]any{"url": "https://example.test/"}},
 	{"POST /api/sessions/{id}/task/checkpoint", map[string]any{"done": "the index", "remaining": "the tests"}},
 	{"POST /api/sessions/{id}/task/blocked", map[string]any{"reason": "the data is missing", "message": "Where is it?"}},
+	{"POST /api/sessions/{id}/task/app", nil},
 	// A chat's permission request (a session in its terminal answers the
 	// deny of a call it is not making, 200).
 	{"POST /api/sessions/{id}/permission", map[string]any{"call": "c-1", "tool": "Bash", "input": map[string]any{"command": "make"}}},
@@ -55,7 +56,9 @@ var laneDoors = []struct {
 // opens these doors and the ticket's comment and no other.
 func TestALaneIsServedEveryDoorItMustHave(t *testing.T) {
 	idp := &tokenIdentity{}
-	ce := newCompareEnv(t, compareOpts{identity: idp})
+	ce := newCompareEnv(t, compareOpts{identity: idp, shape: func(c *crew.Crew) {
+		c.Manifest = &crew.Manifest{Services: []crew.Check{{ID: "web", Argv: []string{"sleep", "600"}}}}
+	}})
 	asked := len(idp.askedTokens())
 	open := []string{laneCommentPattern}
 	for _, d := range laneDoors {

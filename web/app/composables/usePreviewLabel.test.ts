@@ -91,3 +91,72 @@ describe('usePreviewOpen', () => {
     expect(opened).toEqual(['http://127.0.0.1:41000/'])
   })
 })
+
+// The app behind an attempt's preview runs only once somebody asks for it: opening its preview asks, once for each target, and the pane
+// is told its state from the ask on.
+describe("usePreviewLabel's app", () => {
+  type App = { app?: string; appWhy?: string }
+  /** A server that answers the label with \`now\` and starts the app at a POST: \`posts\` are the routes asked. */
+  async function server(now: App, start: () => App = () => ({ app: 'starting' })) {
+    const s = { now, posts: [] as string[] }
+    vi.stubGlobal('useApi', () => ({
+      request: async (path: string, init?: { method?: string }) => {
+        if (init?.method !== 'POST') return { url: 'http://127.0.0.1:41000/', ...s.now }
+        s.posts.push(path)
+        s.now = start()
+        return { app: s.now }
+      },
+    }))
+    const { usePreviewLabel } = await import('./usePreviewLabel')
+    const target = vue.ref({ run: 'r-12345678', task: 'build', attempt: 1 } as { run: string; task: string; attempt: number; seq?: number })
+    const moves = vue.ref(0)
+    const l = usePreviewLabel(
+      () => target.value,
+      () => moves.value,
+    )
+    const settle = () => new Promise((r) => setTimeout(r, 0))
+    await settle()
+    return { ...s, s, l, target, settle, move: async (to: App) => ((s.now = to), moves.value++, await settle()) }
+  }
+  const PATH = '/api/runs/r-12345678/tasks/build/attempts/1/app'
+
+  it('is asked for once as the preview opens, and never again by itself', async () => {
+    const { s, l, move } = await server({ app: 'stopped' })
+    expect([s.posts, l.app.value, l.why.value]).toEqual([[PATH], 'starting', ''])
+    await move({ app: 'running' })
+    expect(l.app.value).toBe('running')
+    // It ends by itself: said, with why, and started again by the person alone.
+    await move({ app: 'stopped', appWhy: 'service web exited with 3' })
+    expect([s.posts.length, l.app.value, l.why.value]).toEqual([1, 'stopped', 'service web exited with 3'])
+    await l.startApp()
+    expect([s.posts.length, l.app.value]).toEqual([2, 'starting'])
+    l.stop()
+  })
+
+  it('that runs as the preview opens is not asked for, nor is it once it stops', async () => {
+    const { s, l, move } = await server({ app: 'running' })
+    await move({ app: 'stopped', appWhy: 'service web exited with 3' })
+    expect([s.posts, l.app.value]).toEqual([[], 'stopped'])
+    l.stop()
+  })
+
+  it("is asked for again for another attempt, and not for a candidate's checkout, whose services run with it", async () => {
+    const { s, l, target, settle } = await server({ app: 'stopped' }, () => ({ app: 'stopped' }))
+    target.value = { run: 'r-12345678', task: 'build', attempt: 2 }
+    await settle()
+    expect(s.posts).toEqual([PATH, PATH.replace('/1/', '/2/')])
+    s.now = {}
+    target.value = { run: 'r-12345678', task: 'build', attempt: 3, seq: 1 }
+    await settle()
+    expect([s.posts.length, l.app.value]).toEqual([2, undefined])
+    l.stop()
+  })
+
+  it('that could not be asked for says so', async () => {
+    const { l } = await server({ app: 'stopped' }, () => {
+      throw new Error('the attempt has ended')
+    })
+    expect([l.app.value, l.why.value]).toEqual(['stopped', 'the attempt has ended'])
+    l.stop()
+  })
+})

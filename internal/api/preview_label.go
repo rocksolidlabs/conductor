@@ -361,6 +361,11 @@ type previewLabel struct {
 	Where        string    `json:"where"`
 	ReadAt       time.Time `json:"readAt"`
 	Unread       string    `json:"unread,omitempty"`
+	// App is the state of the app behind a worktree's preview, and AppWhy
+	// why it stopped or did not start (crew.App); absent for a preview
+	// whose services run as long as it does.
+	App    string `json:"app,omitempty"`
+	AppWhy string `json:"appWhy,omitempty"`
 }
 
 // labelURL is the preview as a caller opens it: for the admin the tree's
@@ -418,7 +423,9 @@ func (s *Server) handlePreviewLabel(w http.ResponseWriter, r *http.Request) {
 	scrubSecrets(&paths, s.runs.TreeSecrets())
 	cut := labelPaths(paths)
 	l := previewLabel{Tree: dispatch.TreeWorktree, Commit: read.Commit, Content: read.Content, Changed: read.Changed, ChangedPaths: cut,
-		ChangedCut: len(cut) < read.Changed, Mutable: true, State: "ready", Where: cmpOr(wp.Where, "native"), ReadAt: time.Now().UTC()}
+		ChangedCut: len(cut) < read.Changed, Mutable: true, State: "ready", Where: cmpOr(wp.Where, "native"), ReadAt: time.Now().UTC(),
+		App: wp.App.State, AppWhy: wp.App.Why}
+	scrubSecrets(&l.AppWhy, s.runs.TreeSecrets())
 	if seq > 0 {
 		// A checkout is the commit as committed while it holds nothing
 		// else that git sees; the label shows so, the save's

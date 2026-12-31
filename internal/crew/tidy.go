@@ -1,0 +1,284 @@
+package crew
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
+	"github.com/rocksolidlabs/conductor/internal/gitcli"
+	"github.com/rocksolidlabs/conductor/internal/session"
+)
+
+// What a finished run leaves. Its agents stop once their last turn is over.
+// Once its work is merged, the folders it was made in go: the attempts'
+// worktrees, and the checkouts of their results and previews. Every branch
+// stays, and with it every commit; a folder that holds a commit or a change
+// that is not merged stays, and so does one somebody works in.
+
+// tidyEvery is how often the ended runs' folders are looked at.
+const tidyEvery = time.Minute
+
+// letGo stops the agents of r, finished by its outcome, each once its turn is
+// over (the last result is submitted within one) and at most readyCap later.
+// A run opened again meanwhile keeps them: its next attempts let them go. The
+// caller holds e.mu.
+func (e *Engine) letGo(r *run) {
+	for _, id := range r.sessionIDs() {
+		l, ok := e.lookup(id)
+		if !ok || l.Info().Status.Ended() {
+			continue
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(r.teardown, readyCap)
+			defer cancel()
+			turnOver(ctx, l)
+			e.mu.Lock()
+			finished := r.outcome != ""
+			e.mu.Unlock()
+			if finished {
+				stopLocal(l)
+			}
+		}()
+	}
+}
+
+// turnOver waits for l's agent to be done with its turn: it says so, or, in a
+// terminal, its screen has been still a while (readyAt).
+func turnOver(ctx context.Context, l *session.Local) {
+	for start := time.Now(); ; {
+		att := l.AgentAttention()
+		ready, _, _ := readyAt(readiness{state: att.State, source: att.Source, lastOutput: l.LastOutputAt()}, start, time.Now())
+		if ready && !(inChat(l) && att.State == session.AttentionWorking) {
+			return
+		}
+		select {
+		case <-l.Ended():
+			return
+		case <-ctx.Done():
+			return
+		case <-time.After(productReady.poll):
+		}
+	}
+}
+
+// TidyFolders removes the folders of the ended runs in l whose work is merged,
+// and the shared packages no folder uses any more, now and every tidyEvery,
+// until ctx is over. inUse says whether a session works in a folder.
+func (e *Engine) TidyFolders(ctx context.Context, l *ledger.Ledger, inUse func(dir string) bool, log *slog.Logger) {
+	for seen := map[string]string{}; ; {
+		if err := e.tidy(ctx, l, inUse, log, seen); err != nil && ctx.Err() == nil {
+			log.Warn("the ended runs' folders could not be looked at", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(tidyEvery):
+		}
+	}
+}
+
+// tidy is one look of TidyFolders. seen has, for each run, what work was
+// merged into when all its folders were looked at: until that moves, there is
+// nothing new to find in them.
+func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir string) bool, log *slog.Logger, seen map[string]string) error {
+	runs, err := l.RunFolders(ctx)
+	if err != nil {
+		return err
+	}
+	byID, projects, targets := map[string]ledger.RunFolder{}, map[string]bool{}, map[string][]string{}
+	for _, r := range runs {
+		byID[r.ID] = r
+	}
+	for _, r := range runs {
+		root := filepath.Dir(r.Worktree)
+		cwd, ok := strings.CutSuffix(root, string(filepath.Separator)+filepath.Join(worktreesDir, r.ID))
+		if !ok || checkWorktreesDir(cwd) != nil {
+			continue
+		}
+		projects[cwd] = true
+		// The work of a run that another continues is that one's.
+		end := r
+		for next, ok := byID[end.ContinuedBy]; ok; next, ok = byID[end.ContinuedBy] {
+			end = next
+		}
+		if _, err := os.Lstat(root); err != nil || end.State != ledger.RunFinished {
+			continue
+		}
+		into, ok := targets[cwd]
+		if !ok {
+			into = mergeTargets(ctx, cwd)
+			targets[cwd] = into
+		}
+		at := end.ID + " " + strings.Join(into, " ")
+		if len(into) == 0 || seen[r.ID] == at {
+			continue
+		}
+		tasks, err := l.Tasks(ctx, end.ID)
+		if err != nil {
+			return err
+		}
+		if e.tidyRun(ctx, r.ID, cwd, root, tasks, into, inUse, log) {
+			seen[r.ID] = at
+		}
+	}
+	for cwd := range projects {
+		prunePackages(cwd)
+	}
+	return ctx.Err()
+}
+
+// tidyRun removes the run's folders under root, once every result of tasks is
+// in one of into and there is one: each folder whose own commit is too, and
+// that holds no change. It reports false when one was in use, which is worth
+// another look.
+func (e *Engine) tidyRun(ctx context.Context, runID, cwd, root string, tasks []ledger.TaskRow, into []string, inUse func(dir string) bool, log *slog.Logger) (settled bool) {
+	merged := slices.Clone(into)
+	for _, t := range tasks {
+		switch {
+		case t.ResultCommit == "":
+		case mergedIn(ctx, cwd, t.ResultCommit, into):
+			merged = append(merged, t.ResultCommit)
+		default:
+			return ctx.Err() == nil
+		}
+	}
+	if len(merged) == len(into) {
+		return true
+	}
+	folders, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	settled, removed := true, 0
+	for _, f := range folders {
+		dir := filepath.Join(root, f.Name())
+		switch {
+		case strings.HasPrefix(f.Name(), goneFolder):
+			_ = os.RemoveAll(dir)
+			continue
+		case !f.IsDir():
+			continue
+		case inUse(dir):
+			settled = false
+			continue
+		case !onlyMerged(ctx, cwd, dir, merged):
+			continue
+		}
+		switch err := e.dropFolder(ctx, runID, cwd, dir, merged, inUse); {
+		case err == nil:
+			removed++
+		case errors.Is(err, errRunBusy):
+			return false
+		default:
+			log.Warn("a finished run's folder could not be removed", "run", runID, "folder", dir, "error", err)
+		}
+	}
+	_ = os.Remove(root) // once nothing is in it
+	if removed > 0 {
+		log.Info("a run's work is merged: its folders are removed", "run", runID, "removed", removed)
+	}
+	return settled && ctx.Err() == nil
+}
+
+// onlyMerged reports whether dir is a worktree of repo's repository that holds
+// nothing of its own: its commit in one of merged, no change to a file, none
+// that git does not know of, and no repository inside it.
+func onlyMerged(ctx context.Context, repo, dir string, merged []string) bool {
+	top, common, err := gitcli.RepoOf(ctx, dir)
+	_, own, oerr := gitcli.RepoOf(ctx, repo)
+	if err != nil || oerr != nil || !sameFolder(top, dir) || !sameFolder(common, own) {
+		return false
+	}
+	head, err := headCommit(ctx, dir)
+	if err != nil || !mergedIn(ctx, repo, head, merged) {
+		return false
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".gitmodules")); err == nil {
+		return false
+	}
+	_, changes, _, err := gitcli.Porcelain(ctx, dir)
+	return err == nil && len(changes) == 0
+}
+
+// goneFolder begins the name of a folder being removed.
+const goneFolder = ".gone-"
+
+// errRunBusy is a run with something of it running or a preview open, or a
+// folder of it that somebody has just taken up.
+var errRunBusy = errors.New("something of the run is running")
+
+// dropFolder removes the worktree dir of repo, its place first and in one
+// step, so that no stop of the server leaves a part of it there. git keeps one
+// that is locked, and so does this. It is made under the lock every worktree
+// is made under, which may be long in coming: a run opened again, a preview,
+// and what somebody did in dir meanwhile are seen there first.
+func (e *Engine) dropFolder(ctx context.Context, runID, repo, dir string, merged []string, inUse func(dir string) bool) error {
+	gone := filepath.Join(filepath.Dir(dir), goneFolder+filepath.Base(dir))
+	if err := func() error {
+		e.gitMu.Lock()
+		defer e.gitMu.Unlock()
+		if e.busyRun(runID) || inUse(dir) || !onlyMerged(ctx, repo, dir, merged) {
+			return errRunBusy
+		}
+		if err := os.Rename(dir, gone); err != nil {
+			return err
+		}
+		if _, err := gitcli.Run(ctx, repo, "worktree", "remove", dir); err != nil {
+			return errors.Join(err, os.Rename(gone, dir))
+		}
+		return nil
+	}(); err != nil {
+		return err
+	}
+	return os.RemoveAll(gone)
+}
+
+// busyRun reports whether something of the run runs, or a preview of it is
+// open.
+func (e *Engine) busyRun(runID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, p := range e.previews {
+		if p.r.id == runID {
+			return true
+		}
+	}
+	r := e.runs[runID]
+	return r != nil && !e.idle(r)
+}
+
+// mergeTargets are the commits that work is merged into: the branch repo has
+// checked out (but a crew's), the one it follows, and the one its origin calls
+// its own, each as this repository knows it: nothing is fetched.
+func mergeTargets(ctx context.Context, repo string) []string {
+	revs := []string{"refs/remotes/origin/HEAD"}
+	if on, err := gitcli.Run(ctx, repo, "symbolic-ref", "--quiet", "HEAD"); err == nil && !strings.HasPrefix(on, "refs/heads/crew/") {
+		revs = append(revs, "HEAD", "@{upstream}")
+	}
+	var out []string
+	for _, rev := range revs {
+		id, err := gitcli.Run(ctx, repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+		if id = strings.TrimSpace(id); err == nil && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// mergedIn reports whether all of commit is in one of into: it is an ancestor
+// of it, or its changes are all there, merged as another commit.
+func mergedIn(ctx context.Context, repo, commit string, into []string) bool {
+	return slices.ContainsFunc(into, func(target string) bool {
+		if ok, err := isAncestor(ctx, repo, commit, target); err != nil || ok {
+			return err == nil
+		}
+		ok, err := gitcli.AllIn(ctx, repo, commit, target)
+		return err == nil && ok
+	})
+}

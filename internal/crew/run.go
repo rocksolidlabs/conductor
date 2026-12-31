@@ -443,6 +443,9 @@ type Engine struct {
 	// by number (steps.go: a number is one tree's at a time). Both under mu.
 	envPassthrough []string
 	ports          map[int]*tree
+	// installs holds each set of npm packages while a tree installs it, by
+	// its folder (packages.go: installing). Under mu.
+	installs map[string]chan struct{}
 	// previews are the candidates' preview checkouts open now, at most
 	// maxPreviews (preview.go), under mu. When a test sets them: idleTimer
 	// is their idle end's and their owed writes' timer in place of
@@ -2626,7 +2629,7 @@ func (r *run) outcomeCommitted() bool { return r.outcome == r.ledgerOutcome && !
 // it starts from now (r.ending) until the stop has waited for its starts.
 // What still runs of it ends at once, as a stop ends it: its previews
 // (their reason the run's stop), the services of its trees and its
-// previews', and the sessions its members keep for a look. An outcome
+// previews', and the sessions whose agents have not ended their turn. An outcome
 // whose transaction has not committed is then decided first, under the
 // run's transaction lock, before anything is waited for: put back, or
 // still uncommitted, the run is stopped as any running run is (its context
@@ -3280,8 +3283,8 @@ func runState(r Run) (string, int) {
 	case r.StoppedAt != nil:
 		return RunStopped, needs
 	case r.Managed != nil && r.Outcome != "":
-		// A managed run is finished once every task is terminal: its idle
-		// sessions stay for a look, and do not keep it running.
+		// A managed run is finished once every task is terminal: its
+		// sessions, ending with their turns, do not keep it running.
 		return RunFinished, 0
 	case r.Managed == nil && ended == len(r.Members):
 		return RunFinished, 0

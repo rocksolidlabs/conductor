@@ -472,7 +472,7 @@ describe('sidebarModel: Finished apart from Working (UX1 PR-14)', () => {
   })
 
   it('places a run that has ended with finished members in Finished, its capsule finished too', () => {
-    // A managed run finished by its outcome, its members' sessions kept for a look, each finished its turn.
+    // A managed run finished by its outcome, its members' sessions not ended yet, each finished its turn.
     const r1 = run({ members: [member('a'), member('b')], managed: { revision: 4 }, outcome: 'succeeded', state: 'finished' })
     const m = sidebarModel([done('a', 5, crew('r1', 'a')), done('b', 6, crew('r1', 'b'))], (id) => (id === 'r1' ? r1 : undefined))
     expect(ids(m.finished)).toEqual(['r1[a,b]'])

@@ -75,8 +75,21 @@ func servicePid(t *testing.T, path string) int {
 	return pid
 }
 
+// startedApp asks for the app of the worktree the session sid works in, as its
+// agent does (conductor task app), and waits until it runs.
+func startedApp(t *testing.T, e *testEnv, sid string) map[string]any {
+	t.Helper()
+	status, data, out := e.callAs(t, e.agentToken(sid), "POST", "/api/sessions/"+sid+"/task/app", nil)
+	app, _ := out["app"].(map[string]any)
+	if status != http.StatusOK || app["state"] != crew.AppRunning {
+		t.Fatalf("the app: %d %s", status, data)
+	}
+	return app
+}
+
 // A tree's service, its probe and the preview, through the server (EN1
-// PR-4): the service, a real HTTP server on the tree's port, answers the
+// PR-4): asked for by the attempt's agent, the service, a real HTTP server on
+// the tree's port, answers the
 // probe over HTTP; the run's read offers the attempt's preview, which
 // answers; the steps route has the service's row running and the probe's
 // with its expanded URL as its command. The run stopped, the preview is
@@ -94,6 +107,9 @@ func TestAServiceItsProbeAndThePreviewReadThroughTheRoutes(t *testing.T) {
 	preview, _ := a["preview"].(string)
 	if !previewPattern.MatchString(preview) {
 		t.Fatalf("the attempt's preview: %v", a)
+	}
+	if app := startedApp(t, e, a["sessionId"].(string)); app["preview"] != preview {
+		t.Fatalf("the app's preview: %v, the attempt's %s", app, preview)
 	}
 	resp, err := http.Get(preview)
 	if err != nil {
@@ -153,7 +169,7 @@ func TestTheNextStartNamesAServiceTheLastServerLeftRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runningAttempt(t, e, run.ID, "build", 1)
+	startedApp(t, e, runningAttempt(t, e, run.ID, "build", 1)["sessionId"].(string))
 	n := servicePid(t, pidFile)
 	pid := strconv.Itoa(n)
 	// The owner ends here: its ledger closed with the service running.

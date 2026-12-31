@@ -226,7 +226,7 @@ func TestATreesCleanupRunsOnceItEnds(t *testing.T) {
 			build := work("build", "lead")
 			build.Checks = []Check{shStep("unit", tc.check)}
 			run := launchManaged(t, e, repoManifestCrew(dir, m, build))
-			a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+			a := waitApp(t, e, run.ID, "build")
 			commitResult(t, e, a, "built.txt", "yes\n", "built")
 			l.waitTreeRowsEnded(t, run.ID, "build", 1, ledger.TreeWorktree, ledger.TreeCheckout)
 			wt := a.Attempt.Worktree
@@ -377,7 +377,7 @@ func TestAStopMidServiceRunsTheCleanup(t *testing.T) {
 		e, _, l := managedEngine(t)
 		m := Manifest{Services: []Check{serviceLoop("web", "web.pid", false)}, Ready: []Probe{byFile("up", "web.pid")}, Cleanup: []Check{cleanedMark}}
 		run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
-		a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+		a := waitApp(t, e, run.ID, "build")
 		pid := pidIn(t, stateFile(a.Attempt.Worktree, "web.pid"))
 		stopRun(t, e, run.ID)
 		if alive(pid) {
@@ -403,7 +403,7 @@ func TestAStopMidServiceRunsTheCleanup(t *testing.T) {
 		t.Cleanup(func() { open(t, gate) })
 		m := Manifest{Services: []Check{serviceLoop("web", "web.pid", false)}, Ready: []Probe{byFile("up", "web.pid")}, Cleanup: []Check{shStep("slow", gated(gate))}}
 		run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
-		a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+		a := waitApp(t, e, run.ID, "build")
 		pid := pidIn(t, stateFile(a.Attempt.Worktree, "web.pid"))
 		short, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -448,7 +448,7 @@ func TestThePreviewIsGoneWhileACleanupStepIsHeld(t *testing.T) {
 	m := Manifest{Ports: []string{"web"}, Services: []Check{serviceLoop("web", "web.pid", false)}, Ready: []Probe{{ID: "page", URL: "http://127.0.0.1:${CONDUCTOR_PORT_WEB}/", IntervalSeconds: 1}},
 		Preview: "http://127.0.0.1:${CONDUCTOR_PORT_WEB}/", Cleanup: []Check{shStep("slow", gated(gate))}}
 	run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
-	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	a := waitApp(t, e, run.ID, "build")
 	if a.Attempt.Preview != url {
 		t.Fatalf("the preview while the attempt runs: %q", a.Attempt.Preview)
 	}
