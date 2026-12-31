@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"unicode"
@@ -46,11 +47,12 @@ func (s *Server) handleDispatchKeepAt(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q, ok := queryValues(w, r)
-	if !ok {
+	q, err := readQuery(r, "folder")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	folder, ok := pathQuery(w, q, "folder")
+	folder, ok := pathQuery(w, url.Values(q), "folder")
 	if !ok {
 		return
 	}

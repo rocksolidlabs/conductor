@@ -1588,7 +1588,7 @@ func TestDispatchReadsRefuseParametersTheyDoNotTake(t *testing.T) {
 			e.expect(t, method, path+sep+q, nil, http.StatusBadRequest, "invalid_request")
 		}
 	})
-	if reads != 26 {
+	if reads != 27 {
 		t.Fatalf("%d reads", reads)
 	}
 }
