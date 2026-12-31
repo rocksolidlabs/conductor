@@ -309,6 +309,9 @@ var dispatchRequests = map[string]struct {
 	"POST /api/dispatch/publications/{id}/check":    {"/api/dispatch/publications/0123456789abcdef/check", map[string]any{}},
 	"POST /api/dispatch/publications/{id}/close":    {"/api/dispatch/publications/0123456789abcdef/close", map[string]any{"opId": "f3"}},
 	"POST /api/dispatch/publications/{id}/discard":  {"/api/dispatch/publications/0123456789abcdef/discard", map[string]any{"opId": "f4"}},
+	// Work kept from New work's box (dispatch_keep.go).
+	"GET /api/dispatch/keep":  {"/api/dispatch/keep", nil},
+	"POST /api/dispatch/keep": {"/api/dispatch/keep", map[string]any{"opId": "k1", "folder": "", "words": "x"}},
 	// A project's share and its rekey (dispatch_share.go).
 	"POST /api/dispatch/projects/{key}/share": {"/api/dispatch/projects/CND/share", map[string]any{"opId": "g1"}},
 	"POST /api/dispatch/projects/{key}/rekey": {"/api/dispatch/projects/CND/rekey", map[string]any{"opId": "g2", "key": "NEW"}},
