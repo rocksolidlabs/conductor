@@ -29,6 +29,7 @@ const made = (id: string) => ({ id, name: id, kind: 'server', status: 'running' 
 
 let states: Map<string, Ref<unknown>>
 let sessions: Ref<SessionInfo[]>
+let changes: Ref<number>
 let catalog: ReturnType<typeof held<Catalog>>
 let create: ReturnType<typeof held<SessionInfo>>
 let clone: ReturnType<typeof held<SessionInfo>>
@@ -37,6 +38,7 @@ let reads: { accounts: number; paths: number; last: number }
 beforeEach(() => {
   states = new Map()
   sessions = ref([])
+  changes = ref(0)
   catalog = held()
   create = held()
   clone = held()
@@ -55,7 +57,7 @@ beforeEach(() => {
     lastLaunch: async () => (reads.last++, null),
     listPaths: async () => (reads.paths++, { dir: '/home/me' }),
   }))
-  vi.stubGlobal('useWorkbenchToken', () => ({ token: ref('t'), hasToken: ref(true) }))
+  vi.stubGlobal('useWorkbenchToken', () => ({ token: ref('t'), hasToken: ref(true), changes }))
   vi.stubGlobal('useAttention', () => ({ sessions }))
   vi.stubGlobal('useApiBase', () => ({ httpBase: ref('http://conductor.test') }))
   vi.stubGlobal('usePendingLines', () => ({ era: 0 }))
@@ -126,6 +128,7 @@ async function opened(p?: Parameters<ReturnType<typeof useLaunchModal>['show']>[
 }
 async function closed() {
   useLaunchModal().open.value = false
+  useLaunchModal().box.value = false
   await settle()
 }
 const SOURCE = { id: 'src', name: 'source', attempt: false, cwd: '/repo/src' }
@@ -136,7 +139,7 @@ function type(work: Work) {
   work.message.value = 'Fix the tests.'
   work.model.value = 'opus'
 }
-const fields = (work: Work) => ({ ...work.state, message: work.message.value, model: work.model.value, error: work.error.value, refusal: work.folderRefusal.value, open: useLaunchModal().open.value })
+const fields = (work: Work) => ({ ...work.state, message: work.message.value, model: work.model.value, error: work.error.value, refusal: work.folderRefusal.value, open: useLaunchModal().open.value || useLaunchModal().box.value })
 
 describe('one place, whoever shows it', () => {
   it('gives every caller the same instance: words written through one are read through the other', async () => {
@@ -225,6 +228,7 @@ describe('an answer that comes in a later opening touches nothing in it', () => 
     await opened()
     type(work)
     work.state.name = 'the next one'
+    work.message.value = 'Something else.'
     return { work, press, told, before: fields(work) }
   }
   for (const [what, prefill, sent] of [['a clone', cloneOf, () => clone], ['a launch', undefined, () => create]] as const) {
@@ -340,6 +344,62 @@ for (const [how, overlap] of [['taken off before the next is up', false], ['take
     }
   })
 }
+
+describe('one start at a time, and its words', () => {
+  /** A press sent, its folder checked: the start is on its way. */
+  async function sent(work: Work) {
+    const { page, check } = pageOf()
+    const press = work.submit(page)
+    check.calls[0]!.answer(true)
+    await settle()
+    return press
+  }
+  it('a start on its way holds the next one, also in a later opening, until it is answered', async () => {
+    const work = await opened()
+    work.message.value = 'Once.'
+    void sent(work)
+    await settle()
+    expect(create.calls).toHaveLength(1)
+    await closed()
+    await opened()
+    expect(work.launchable.value).toBe(false)
+    const again = pageOf()
+    await work.submit(again.page)
+    expect(again.told).toEqual([])
+    expect(again.check.calls).toHaveLength(0)
+    create.calls[0]!.answer(made('s1'))
+    await settle()
+    expect(work.launchable.value).toBe(true)
+    expect(work.message.value).toBe('')
+    expect(create.calls).toHaveLength(1)
+  })
+
+  it('an agent that takes no words leaves them where they are', async () => {
+    const work = await opened(undefined, { agents: [{ ...AGENTS[0]!, firstMessage: false }], yoloDefault: false })
+    work.message.value = 'For the next one.'
+    expect(work.hasWords.value).toBe(false)
+    const press = sent(work)
+    await settle()
+    expect((create.calls[0]!.args[0] as { message?: string }).message).toBeUndefined()
+    create.calls[0]!.answer(made('s1'))
+    await press
+    expect(fields(work)).toMatchObject({ message: 'For the next one.', open: false })
+  })
+
+  it("another sign-in of the window empties the words, the Name and the arguments, each agent's", async () => {
+    const work = await opened()
+    type(work)
+    work.state.agentId = 'codex'
+    await nextTick()
+    work.state.args = '--codex'
+    changes.value++
+    expect(work.message.value).toBe('')
+    expect(work.state).toMatchObject({ name: '', args: '', cwd: '/repo/mine' })
+    work.state.agentId = 'claude'
+    await nextTick()
+    expect(work.state.args).toBe('')
+  })
+})
 
 describe('the rules of the fields', () => {
   it('on this computer, a session of the name given that was not there at the opening has arrived', async () => {

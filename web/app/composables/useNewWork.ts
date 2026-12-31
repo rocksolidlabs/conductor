@@ -9,6 +9,7 @@ import { hostAdapter, hostCommand } from '~/utils/hostCommand'
 import { accountChoices, accountOfLaunch, capacityKey, faceWords, modelProblem, type CapacityQuery } from '~/utils/capacity'
 import { argsNameModel, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, namePreview, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage, type LaunchRefusal } from '~/utils/launch'
 import { effectiveYolo, hasYoloRecipe, yoloSummary, yoloUnavailable } from '~/utils/yolo'
+import { heldPress } from '~/utils/heldPress'
 import { launchTask, offersRunAs, readRunAs, writeRunAs } from '~/utils/launchWay'
 import { markInput } from '~/utils/boxLine'
 import { OwnLines } from '~/utils/rowDrafts'
@@ -52,16 +53,41 @@ type NewWork = ReturnType<typeof makeNewWork>
 
 function makeNewWork() {
   const launchModal = useLaunchModal()
-  // Whether the launch is shown is the app's; once this place's frame is gone, an answer still on its way finds it as it was left, and
-  // closes nothing of the next frame's.
+  // Whether the launch is shown, in the New work box or in the Launch agent dialog, is the app's: All choices goes from the one to the
+  // other within one opening. Once this place's frame is gone, an answer still on its way finds it as it was left, and closes nothing
+  // of the next frame's.
+  const shown = () => launchModal.open.value || launchModal.box.value
   let left: boolean | undefined
-  onScopeDispose(() => (left = launchModal.open.value))
+  onScopeDispose(() => (left = shown()))
   const open = computed({
-    get: () => left ?? launchModal.open.value,
+    get: () => left ?? shown(),
     set: (v) => {
-      if (left === undefined) launchModal.open.value = v
+      if (left !== undefined) return
+      launchModal.open.value = v
+      launchModal.box.value = false
     },
   })
+
+  // The key that opened this place, or started an agent from it, types nothing where the cursor goes next, however long it is held: not
+  // in the words, not in the new session's terminal or chat, not on a button (utils/heldPress.ts).
+  const held = heldPress()
+  function onHeldKey(e: KeyboardEvent) {
+    if (!held.drops(e)) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+  if (typeof window !== 'undefined') {
+    for (const type of ['keydown', 'keyup'] as const) {
+      window.addEventListener(type, onHeldKey, true)
+      onScopeDispose(() => window.removeEventListener(type, onHeldKey, true))
+    }
+  }
+
+  /** All choices: the same opening in the Launch agent dialog, nothing set back and nothing read again. `from` is what had opened the box. */
+  function allChoices(from: HTMLElement | null) {
+    held.use()
+    launchModal.allChoices(from)
+  }
 
   /** Counts the openings: a catalog answer of an earlier one applies to nothing. */
   let openings = 0
@@ -74,6 +100,8 @@ function makeNewWork() {
   // The last catalog this page fetched (round 14): the dialog opened again lists it at once and refreshes it behind.
   const cachedCatalog = useState<{ agents: AgentInfo[]; yoloDefault: boolean } | null>('launchCatalog', () => null)
   const submitting = ref(false)
+  /** A start is on its way: sent, and not answered yet. No opening sets it back, so that one closed and opened again starts no second agent. */
+  const starting = ref(false)
   const error = ref('')
   /** The refusal's code, marked on the top alert (data-launch-error-code), never said in its words. */
   const errorCode = ref('')
@@ -93,6 +121,19 @@ function makeNewWork() {
   }
   /** The app's store of sessions' first lines: a launch that opens in Chat leaves its task there (usePendingLines). */
   const firstLines = usePendingLines()
+  /** The words are sent with a start: the agent takes them, and there are some. */
+  const hasWords = computed(() => takesMessage.value && !!message.value.trim())
+  // What was typed is the person's who held the window's sign-in: another one starts empty, as the sessions' first lines do (usePendingLines).
+  watch(
+    () => admin.changes.value,
+    () => {
+      message.value = ''
+      ownTask.set('')
+      Object.assign(state, { name: '', args: '' })
+      perAgent.clear()
+    },
+    { flush: 'sync' },
+  )
   const messageError = computed(() => (takesMessage.value ? messageProblem(message.value) : ''))
   const namePlaceholder = computed(() => namePlaceholderFor(selected.value, takesMessage.value, message.value))
 
@@ -170,6 +211,9 @@ function makeNewWork() {
   // Every opening, and a prefill given while the dialog is open already (the palette's Clone with options… of another session).
   watch([open, launchModal.asked], async ([v]) => {
     if (!v) return
+    held.use()
+    // The box starts work on this server alone.
+    if (launchModal.box.value) state.runsOn = 'server'
     error.value = ''
     errorCode.value = ''
     cwdRefused.value = null
@@ -439,7 +483,7 @@ function makeNewWork() {
 
   /** Whether a press of Launch (or Clone), or its keys, sends now. */
   const launchable = computed(() => {
-    if (submitting.value || !state.agentId) return false
+    if (submitting.value || starting.value || !state.agentId) return false
     if (argsShown.value && argsProblem.value) return false
     if (cloning.value) return !cloneNamed.value.problem
     return state.runsOn === 'server' && !messageError.value
@@ -474,6 +518,7 @@ function makeNewWork() {
   async function submit(page: NewWorkPage) {
     const { emit, holdFocus, folderReady, focusFolder, folderLine, keepCursorAway } = page
     if (!launchable.value) return
+    held.use()
     // The window's credentials at the press, before anything is read or awaited: they changing on the way (the folder's check, the
     // launch's answer) sends nothing, and an answer after a change keeps nothing for the session it made.
     const era = firstLines.era
@@ -504,6 +549,8 @@ function makeNewWork() {
     }
     // Remembered only once the server took the launch: never the arguments, the task, the name, the account or Yolo.
     const remembered = { agent: state.agentId, folder: state.cwd, model: takesAccount.value ? model.value : '', moreOpen: moreOpen.value }
+    const words = message.value
+    const named = state.name
     const ownFirst = !!task.firstLine && ownTask.is('', message.value)
     const back = holdFocus()
     if (onServer) {
@@ -524,6 +571,7 @@ function makeNewWork() {
     // The folder the server refused, still the one pressed for: nothing is sent, and the cursor goes where it is to be changed.
     if (cwdRefused.value && cwdRefused.value.cwd === remembered.folder) return focusFolder()
     submitting.value = true
+    starting.value = true
     error.value = ''
     errorCode.value = ''
     try {
@@ -546,13 +594,18 @@ function makeNewWork() {
       // The launch takes the person to the session's page (the layout's `launched`): the page says it started, so no toast says it
       // again over the page (it covered the box's Send).
       emit('launched', session)
+      // The words go once they were sent, and only the words that were: an agent that takes none leaves them, and so does a later
+      // opening in which others were written meanwhile.
+      if ((task.message || task.firstLine) && message.value === words) {
+        message.value = ''
+        ownTask.set('')
+        if (state.name === named) state.name = ''
+      }
       if (openings !== sentFrom) return
       open.value = false
       state.name = ''
       state.args = ''
       model.value = ''
-      message.value = ''
-      ownTask.set('')
       perAgent.delete(body.agentId)
     } catch (e) {
       if (!current()) return
@@ -570,12 +623,13 @@ function makeNewWork() {
         back()
       }
     } finally {
+      starting.value = false
       if (openings === sentFrom) submitting.value = false
     }
   }
 
   return {
-    state, message, onTaskInput, messageError, submitting, error, errorCode, submit,
+    state, message, onTaskInput, messageError, hasWords, submitting, starting, launchable, allChoices, error, errorCode, submit,
     cloning, cloneNamed, nameField, sharedTree, missingAgent,
     selected, offered, offersMessage, takesMessage, listNote, runsOnChoice, runAs, showsRunAs,
     yoloShown, yoloOff, accounts, adapter, account, decided, takesAccount, accountsUnread,

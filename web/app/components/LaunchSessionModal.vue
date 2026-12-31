@@ -14,7 +14,7 @@ const msg = useLine()
 // What the launch knows (its words, its choices, its start) is the frame's, shared: useNewWork. What looks for an element is here.
 const work = useNewWork()
 const {
-  state, message, onTaskInput, messageError, submitting, error, errorCode,
+  state, message, onTaskInput, messageError, submitting, starting, error, errorCode,
   cloning, cloneNamed, nameField, sharedTree, missingAgent,
   selected, offered, offersMessage, takesMessage, listNote, runsOnChoice, runAs, showsRunAs,
   yoloShown, yoloOff, accounts, adapter, account, decided, takesAccount, accountsUnread,
@@ -104,7 +104,10 @@ function placeFocus(): boolean {
 /** The dialog launched a session whose box takes the cursor: closing, it does not hand the cursor back to what opened it. */
 let keepCursorAway = false
 function onCloseFocus(e: Event) {
-  if (keepCursorAway) e.preventDefault()
+  // Opened by the box's All choices: the button pressed there is gone, and what opened the box gets the cursor back.
+  const from = launchModal.takeOpener()
+  if (keepCursorAway || from) e.preventDefault()
+  if (!keepCursorAway) from?.focus()
   keepCursorAway = false
 }
 function onOpenFocus(e: Event) {
@@ -313,7 +316,7 @@ const submit = () => work.submit(page)
         <div class="ms-auto flex items-center gap-2">
           <UButton label="Cancel" color="neutral" variant="ghost" class="max-sm:min-h-11" @click="open = false" />
           <UButton v-if="cloning" label="Clone" icon="i-lucide-copy" :loading="submitting" :disabled="!state.agentId || !!cloneNamed.problem" class="max-sm:min-h-11" data-launch-clone-submit @click="submit" />
-          <UButton v-else-if="state.runsOn === 'server'" label="Launch" icon="i-lucide-play" :loading="submitting" :disabled="!state.agentId || !!messageError || (argsShown && !!argsProblem)" class="max-sm:min-h-11" data-launch-submit @click="submit" />
+          <UButton v-else-if="state.runsOn === 'server'" label="Launch" icon="i-lucide-play" :loading="submitting || starting" :disabled="!state.agentId || !!messageError || (argsShown && !!argsProblem)" class="max-sm:min-h-11" data-launch-submit @click="submit" />
         </div>
       </div>
     </template>
