@@ -583,6 +583,24 @@ describe('Keep in Dispatch', () => {
     await settle()
     expect(create.calls).toHaveLength(1)
   })
+  it('the project picked for a folder goes with the words also while where they go is read again', async () => {
+    const reads = held<KeepAt>()
+    vi.stubGlobal('useDispatchApi', () => ({ keepAt: reads.ask, keep: keeps.ask }))
+    const at: KeepAt = { folder: '/home/me/shop', letters: 'SHO', free: [{ key: 'FREE', name: 'Ideas' }] }
+    const { work, page } = await box()
+    reads.calls.at(-1)!.answer(at)
+    await settle()
+    work.keepFree.value = 'FREE'
+    work.moveTo('start')
+    await settle()
+    work.moveTo('keep')
+    await settle()
+    void work.keep(page)
+    await settle()
+    for (const c of reads.calls.slice(1)) c.answer(at)
+    await settle()
+    expect(sent(0)).toMatchObject({ project: 'FREE' })
+  })
   it('without words nothing is kept', async () => {
     const { work, page } = await box(' ')
     void work.keep(page)
