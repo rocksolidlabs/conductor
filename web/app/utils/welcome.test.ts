@@ -6,7 +6,7 @@ describe('welcomeTips', () => {
   it("says what each of the welcome's choices does, an agent's by its name and version, the examples in the words Crews says", () => {
     expect(welcomeTips.agent('Claude Code', '2.1.318')).toBe('Opens the Launch dialog with Claude Code 2.1.318 picked.')
     expect(welcomeTips.agent('Claude Code')).toBe('Opens the Launch dialog with Claude Code picked.')
-    expect(welcomeTips.more).toBe('Opens the Launch dialog with every agent this machine has.')
+    expect(welcomeTips.more).toBe('Opens New work with every agent this machine has.')
     expect(welcomeTips.host).toBe('Opens the Quick start: how to run conductor host on another machine.')
     expect(welcomeTips.examples).toBe(EXAMPLES_LINE)
     // Each a sentence of its own, none the same as another, none speaking of a tab.

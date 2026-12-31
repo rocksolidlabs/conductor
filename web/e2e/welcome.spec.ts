@@ -298,7 +298,7 @@ test("the server's record of the last launch outlasts its restart: with no memor
 const EXAMPLES_TIP = 'Adds five ready-made crews to Crews; nothing starts until you launch one.'
 const TIPS = {
   agent: (name: string, version?: string) => `Opens the Launch dialog with ${name}${version ? ` ${version}` : ''} picked.`,
-  more: 'Opens the Launch dialog with every agent this machine has.',
+  more: 'Opens New work with every agent this machine has.',
   host: 'Opens the Quick start: how to run conductor host on another machine.',
   examples: EXAMPLES_TIP,
 }

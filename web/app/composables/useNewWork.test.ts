@@ -365,6 +365,44 @@ for (const [how, overlap] of [['taken off before the next is up', false], ['take
   })
 }
 
+describe('the box and the dialog show one opening', () => {
+  it('nothing brought along opens the box, something does the dialog, and neither opens over the other by itself', async () => {
+    const modal = useLaunchModal()
+    const shows = () => [modal.box.value, modal.open.value]
+    await opened()
+    expect(shows()).toEqual([true, false])
+    modal.show()
+    expect(modal.shown.value).toBe(1)
+    modal.show({ agentId: 'codex' })
+    expect(shows()).toEqual([false, true])
+    modal.show()
+    expect(shows()).toEqual([false, true])
+    expect(modal.shown.value).toBe(2)
+  })
+
+  it('All choices shows the dialog with everything as it stands, reads nothing again, and closing closes both', async () => {
+    const work = await opened()
+    type(work)
+    work.yoloShown.value = true
+    const before = { ...fields(work), asked: catalog.calls.length, ...reads }
+    work.allChoices(null)
+    await settle()
+    expect([useLaunchModal().box.value, useLaunchModal().open.value]).toEqual([false, true])
+    expect({ ...fields(work), asked: catalog.calls.length, ...reads }).toEqual(before)
+    useLaunchModal().open.value = false
+    await settle()
+    expect(fields(work).open).toBe(false)
+  })
+
+  it('the box starts work on this server, whatever the dialog was left on', async () => {
+    const work = await opened({ agentId: 'claude' })
+    work.state.runsOn = 'local'
+    await closed()
+    await opened()
+    expect(work.state.runsOn).toBe('server')
+  })
+})
+
 describe('the folder the line beside Enter names', () => {
   const said = (work: Work) => work.enterSays(false).map((p) => p.text).join('')
   async function boxed() {

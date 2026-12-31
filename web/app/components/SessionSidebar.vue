@@ -564,7 +564,7 @@ const otherPins = computed(() => remotePins(otherRemote.records.value))
 <template>
   <div class="flex h-full min-h-0 flex-col">
     <div class="flex flex-col gap-2.5 px-1 pb-2">
-      <UButton label="Launch agent" icon="i-lucide-plus" block @click="launch.show()">
+      <UButton label="New work" icon="i-lucide-plus" block @click="launch.show()">
         <template #trailing><UKbd value="N" size="sm" class="ml-auto opacity-70" /></template>
       </UButton>
       <!-- ↓ in the filter moves into the list (the key bubbles from the field to here). The field spans the list's width, as

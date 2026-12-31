@@ -3212,7 +3212,7 @@ open deferred item from rounds 1 and 2, then the features below.
   content wins over an error beside it, and empty needs a read, so the Yard,
   the Roundhouse, the home and the sidebar's line never draw their empty
   picture before the sessions are read. The welcome is the home's alone;
-  the Yard says "Nothing is running…" with Launch agent and a link to the
+  the Yard says "Nothing is running…" with New work and a link to the
   README's Quick start; a focused session that went is not found, with its
   record. History with nothing typed and nothing kept says "No session is
   kept yet."; its search caption folds to "About this page" (`PageAbout`)
@@ -3264,7 +3264,7 @@ open deferred item from rounds 1 and 2, then the features below.
   each program now and reads the agents again: one found turns the card
   into its Launch button at once, none says "Looked again: still none
   found." A read of the agents that failed says the server's words, with
-  Launch agent and Read again.
+  New work and Read again.
   Someone coming back with nothing running finds, under the Or line, "Pick
   up where you left off": the three sessions of this server that ended
   last (no crew's member, none hosted, only those whose agent has a

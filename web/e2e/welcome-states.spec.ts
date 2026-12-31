@@ -6,7 +6,7 @@ import { START_WAIT_MS } from './server'
 
 // The welcome says what it found (UX3): while it looks, a disabled button where the main one will be; with no coding agent, so in plain
 // words, or that the agent is on Windows alone, with Choose an agent to install and Look again, which asks the machine now and answers
-// in place; with the agents not read, the server's words, Launch agent and Read again. Each step waits on a route the test holds and
+// in place; with the agents not read, the server's words, New work and Read again. Each step waits on a route the test holds and
 // lets go, never on a time; the routes are set over dayPage's standing route, before the page loads again.
 
 /** An expect's bound and an action's (the config's expect timeout). */
@@ -22,7 +22,7 @@ const WORDS = {
 /** The tooltips of the two buttons these states add a tooltip to, in the words of utils/welcome.ts. */
 const TIPS = {
   agents: 'Opens Agents: the agents Conductor knows, and which of them this machine has.',
-  launch: 'Opens the Launch dialog, which looks for the agents on this machine again.',
+  launch: 'Opens New work, which looks for the agents on this machine again.',
 }
 
 /** Hovered, `button` shows its tooltip, whose words are its description; the pointer moved away, it closes. */
@@ -196,7 +196,7 @@ test('an agent the server found on Windows alone is named, with what to do about
   await expect(card.locator('[data-welcome-again]')).toBeVisible()
 })
 
-test('a read of the agents that failed says the server words, Launch agent opens the dialog, and Read again shows the card, in both themes and on a phone', async ({ browser }) => {
+test('a read of the agents that failed says the server words, New work opens the box, and Read again shows the card, in both themes and on a phone', async ({ browser }) => {
   const srv = await server()
   budget(3 * 14 * STEP_MS)
   const refused = json({ error: { code: 'catalog_failed', message: 'the catalog could not be read' } }, 500)
@@ -214,7 +214,7 @@ test('a read of the agents that failed says the server words, Launch agent opens
     const launch = card.locator('[data-welcome-launch]')
     if (o.touch) await launch.tap()
     else await launch.click()
-    const dialog = page.getByRole('dialog')
+    const dialog = page.getByRole('dialog', { name: "What's next?" })
     await expect(dialog, at).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(dialog, at).toHaveCount(0)

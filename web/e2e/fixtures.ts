@@ -320,7 +320,10 @@ export const DAILY = { width: 2000, height: 810 }
 
 /** Opens the Launch agent dialog with nothing brought along, as a person reaches it, and returns it. The one place that knows the way. */
 export async function openLaunchDialog(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
+  await page.getByRole('button', { name: 'New work' }).first().click()
+  await page.locator('[data-new-work-all]').click()
+  // The box gone, its closing animation with it: one dialog on the page.
+  await expect(page.locator('[data-new-work]')).toHaveCount(0)
   return page.getByRole('dialog')
 }
 

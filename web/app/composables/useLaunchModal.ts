@@ -47,13 +47,13 @@ export function useLaunchModal() {
     asked,
     shown,
     show: (p?: LaunchPrefill) => {
-      if (!p && open.value) return
+      if (!p && (open.value || box.value)) return
       opener = null
       prefill.value = p ?? null
       if (p) asked.value++
       shown.value++
-      open.value = true
-      box.value = false
+      open.value = !!p
+      box.value = !p
     },
   }
 }
