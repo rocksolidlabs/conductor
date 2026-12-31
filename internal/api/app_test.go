@@ -85,6 +85,10 @@ func TestAnAppsFailureHoldsNoSecretOverHTTP(t *testing.T) {
 	if l := p.label(t); l["app"] != crew.AppStopped || l["appWhy"] != why {
 		t.Fatalf("the label: %v", l)
 	}
+	// The run's log, which every member reads, names the service alone.
+	if _, data, _ := e.callAs(t, e.agentToken(sid), "GET", "/api/sessions/"+sid+"/run", nil); !strings.Contains(string(data), "the app did not start: service web") || strings.Contains(string(data), "no database for") {
+		t.Fatalf("the run: %s", data)
+	}
 }
 
 // Who may ask, and for what: an attempt's own session, never a person with the
@@ -156,5 +160,24 @@ func TestASessionWorksInItsFolder(t *testing.T) {
 	}
 	if !waitFor(10*time.Second, func() bool { return !e.srv.worksIn(at) }) {
 		t.Fatalf("a session that ended still works in %s", at)
+	}
+}
+
+// One whose stop failed works there until its process has ended, listed or not.
+func TestASessionWhoseStopFailedWorksInItsFolder(t *testing.T) {
+	e, terms, _ := outlivingNative(t)
+	l, p := outlivedStop(t, e, terms, false)
+	at := l.Info().Cwd
+	if !e.srv.worksIn(at) {
+		t.Fatalf("a process runs in %s", at)
+	}
+	e.srv.registry.Remove(l.Info().ID)
+	if !e.srv.worksIn(at) {
+		t.Fatalf("the process of a removed session runs in %s", at)
+	}
+	p.End(0)
+	<-l.ProcessDone()
+	if e.srv.worksIn(at) {
+		t.Fatalf("no process runs in %s", at)
 	}
 }

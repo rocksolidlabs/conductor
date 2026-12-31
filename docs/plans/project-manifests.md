@@ -1762,8 +1762,8 @@ overturned is rewritten here before the PRs are cut.
   caches under `HOME` are reached as today. Reason: every sharing scheme
   (symlinks, copies) breaks the isolation a worktree gives; a project that
   needs one names its cache directory in its own tool's environment. *Ended
-  for npm's packages 2026-12-31, the owner's (#1488): a second tree gets
-  them by hard links, in which what npm changes in one tree is that tree's
+  for npm's packages 2026-12-31, the owner's (#1488): a second tree shares
+  the first one's files, and what npm changes in one tree is that tree's
   alone.*
 - **R11, the migration's number** is the one after main's when the PR is
   cut; the Program gives C10 version 5, and the second of the two to land

@@ -114,6 +114,8 @@ func TestAnAppRunsOnceItIsAskedFor(t *testing.T) {
 	}
 	ended(t, "the first web", web)
 	ended(t, "the first db", db)
+	// The probe waits for web alone: the new db writes its number in its own time.
+	waitFake(t, "the new db", func() bool { return pidIn(t, stateFile(wt, "db.pid")) != db })
 	web2, db2 := pidIn(t, stateFile(wt, "web.pid")), pidIn(t, stateFile(wt, "db.pid"))
 	if web2 == web || db2 == db || !alive(web2) || !alive(db2) {
 		t.Fatalf("the services started anew: web %d then %d, db %d then %d", web, web2, db, db2)
@@ -148,7 +150,7 @@ func TestAnAppThatDoesNotStartSaysWhy(t *testing.T) {
 	}
 	ended(t, "db", pidIn(t, stateFile(a.Attempt.Worktree, "db.pid")))
 	r, _ := e.Get(run.ID)
-	if last := r.Log[len(r.Log)-1].Message; !strings.HasPrefix(last, "task build: attempt 1: the app did not start: web exited 1") {
+	if last := r.Log[len(r.Log)-1].Message; !strings.HasPrefix(last, "task build: attempt 1: the app did not start: service web") {
 		t.Fatalf("the run's log: %q", last)
 	}
 	if ts := taskOf(t, e, run.ID, "build"); ts.Attempt.State != ledger.AttemptRunning || ts.Attempt.App != AppStopped {

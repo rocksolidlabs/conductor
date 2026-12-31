@@ -249,19 +249,22 @@ anywhere, and what came of each. No setting was added.
 - **A second worktree gets its packages in seconds and takes almost no
   extra disk.** An npm install among a manifest's setup steps is run once per
   package list: the first worktree installs as the manifest says, the next
-  is given the same files by hard links and npm confirms it. Measured on this
+  is given the same files (clones on macOS, hard links elsewhere) and npm
+  confirms it. Measured on this
   repository's own web packages (40,199 files, 704 MB): a clean install
   takes 46 to 78 seconds, a shared one 17. pnpm, Bun, uv and Go share by
   themselves.
 - **An agent adds or removes a package; no other worktree changes.** npm puts
   another file in a file's place and never writes into one, so what it does
-  is its own worktree's. An edit made by hand inside a package's file is
-  the exception: it shows in the worktrees that share the file now, as with
-  pnpm's store, and is never handed on: the next worktree, and so the
-  checkout a result is checked in, finds the file changed and installs anew.
+  is its own worktree's. The exception, on Linux, is a program that rewrites
+  a package's file in place, such as a project's own patch script: that shows
+  in the worktrees that share the file now, as with pnpm's store. It is never
+  handed on: packages are shared only byte for byte as npm left them, so the
+  next worktree, and with it the checkout a result is checked in, installs
+  anew.
 - **The project's package list changes; Conductor installs once, and later
   worktrees share the new set.** Two worktrees that ask at once install once.
-  A set no worktree uses goes once a newer one is there.
+  A set that no worktree asked for in a day goes, but the last one.
 - **The app's servers start only when an agent or a person uses them.** The
   agent asks with one call (`task_app`, `conductor task app`; `--again` starts
   it on the code as it is then) and is told where it answers or why it did
@@ -278,14 +281,18 @@ anywhere, and what came of each. No setting was added.
   folders go away by themselves; folders with unmerged work stay.** Each
   session ends with its agent's turn, a minute later at most; it stays to be
   read, and is not started again. Merged is what git finds in the project's
-  own branches, whoever hosts them: a merge, a squash and a rebase alike. A
+  own branches, whoever hosts them: a merge, a squash and a rebase alike.
+  (Later work often changes a squash's lines again: of 232 merges of this
+  repository replayed as squashes, 230 are still seen with all the later ones
+  on top, where a look at the last commit alone saw about half after five.) A
   folder stays while it holds a commit, a change or a file that is not
   merged, or while somebody works in it, and no branch is ever removed.
   What git ignores goes with its folder. Finished crews of before the update
   are looked at the same way.
 
 Not here: a folder whose work was merged only on the host, until the person
-has pulled or fetched; packages of a crew that runs on another machine;
+has pulled or fetched; one rebased there commit by commit whose lines later
+work changed before that; packages of a crew that runs on another machine;
 yarn's packages.
 
 ## Start on a ticket (#1333; 2026-12-22)

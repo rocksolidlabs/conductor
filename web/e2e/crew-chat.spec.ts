@@ -27,6 +27,8 @@ test.beforeAll(async () => {
       { id: 'claude-chat', from: 'claude', env: CHAT, protocol: { name: 'claude-stream-json' }, promptShape: STUB_PROMPT },
       // A version no chat runs on: a Chat crew's member of it is kept in its terminal at its launch.
       { id: 'claude-old', from: 'claude', env: { ...CHAT, STUB_CLAUDE_VERSION: '2.0.0' }, protocol: { name: 'claude-stream-json' }, promptShape: STUB_PROMPT },
+      // One that submits no result, so that its run goes on and the other members' sessions with it.
+      { id: 'claude-idle', from: 'claude', env: { ...CHAT, STUB_PROTOCOL_WORKER: '' }, protocol: { name: 'claude-stream-json' }, promptShape: STUB_PROMPT },
       {
         id: 'claude-trust',
         from: 'claude',
@@ -122,7 +124,10 @@ test('a managed run of two chat members: each attempt runs as a chat, its task f
 
 test('a member whose stub asks the trust question first is held, answered on its session page, then moved, its prompt in the chat', async ({ browser }) => {
   const api = own.api
-  const crewId = await chatCrew('e2e chat trust', [{ name: 'solo', agentId: 'claude-trust', task: 'build' }])
+  const crewId = await chatCrew('e2e chat trust', [
+    { name: 'solo', agentId: 'claude-trust', task: 'build' },
+    { name: 'beside', agentId: 'claude-idle', task: 'docs' },
+  ])
   const run = await api.launchCrew(crewId)
   runs.push(run.id)
   let r: Run = run

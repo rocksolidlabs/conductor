@@ -5322,13 +5322,16 @@ and the like, naming no package) shares its packages between the trees of
 the crew's folder. The first tree installs as the step says, and its
 `node_modules` is kept as a set in `.conductor/packages`; a later tree
 whose command, npm and Node.js versions and package lists are the same is
-given the set by hard links, then npm confirms it and runs the project's own scripts
-(`npm --prefix web install --no-save --prefer-offline …`, which is that
-step's receipt). One tree installs a set at a time, the others wait for it.
-npm puts another file in a file's place, so what an agent adds or removes
-changes no other tree; a set in which a package's file was changed in place is not
-handed on, and a tree that cannot share installs as the step says. A set no
-tree uses goes once a newer one is there.
+given the set, its files taking no room twice (each a clone on macOS, one
+more name of the same file elsewhere), then npm confirms it and runs the
+project's own scripts (`npm --prefix web install --no-save --prefer-offline
+…`, which is that step's receipt). One tree installs a set at a time, the
+others wait for it. npm puts another file in a file's place, so what an agent
+adds or removes changes no other tree. On Linux, what a program writes into a
+package's file in place shows in the trees that share the file then, and in
+no later one: a set is handed on only byte for byte as npm left it. A tree
+that cannot share installs as the step says. A set nobody asked for in a day
+goes, but the command's last.
 
 An attempt's worktree is ready after its setup steps: its services, the
 app, run once somebody asks for them (The app of an attempt, below). In a
@@ -5384,7 +5387,9 @@ exited 0 while the app was in use: a service must stay in the foreground;
 …"), stops the other services and leaves the app `stopped` with why; the
 attempt goes on, and the next to ask starts it anew. So a service that
 cannot start is told to who asked for it, or fails the result whose
-checkout it is started in, and never keeps an attempt from starting.
+checkout it is started in, and never keeps an attempt from starting. The run
+log names what failed ("task build: attempt 2: the app did not start: service
+web"), and what the service printed is for who asked.
 
 In a checkout, once the tree is ready, the task's checks run and after them
 the manifest's `verify` steps, in order, each a check of the crew's: one at
@@ -5430,12 +5435,15 @@ stopped (one continued: once its continuation is finished). When every
 result the run took is in the branch the crew's folder has checked out, the
 branch that one follows or the one `origin` calls its own, as this
 repository knows them (nothing is fetched), by a merge or as other commits (a
-squash, a rebase: found with git 2.38 or newer, no merge driver run), each
-of its worktrees, checkouts and preview checkouts is removed, with what git
-ignores there. One stays when a commit in it is not merged, a file is
-changed or not known to git, a repository or a submodule is in it, git's own
-lock is on it, a session works in it, or a preview of the run is open. Every
-branch stays, and the ledger's records with it.
+squash, a rebase: found with git 2.38 or newer, no merge driver run; a squash
+also once later commits have changed the same lines), or in a result that is,
+each of its worktrees, checkouts and preview checkouts is removed, with what
+git ignores there. One stays when a commit in it is not merged, a file is
+changed (one git is told to pass over too) or not known to git, a repository
+or a submodule is in it, git's own lock is on it, a session works in it, or a
+preview of the run is open. A run whose folders and branches are as they were
+at the last look is looked at again an hour later. Every branch stays, and
+the ledger's records with it.
 
 A step, a service or a probe that fails in an attempt's worktree, or a
 manifest that cannot be resolved there (stage `setup <id>`, `service <id>`,

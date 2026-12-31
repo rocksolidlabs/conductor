@@ -38,10 +38,15 @@ export function usePreviewLabel(target: () => LabelTarget | null, revision: () =
   const label = ref<PreviewLabel | null>(null)
   const error = ref('')
   const missing = ref(false)
-  const asking = ref(false)
-  const refused = ref('')
-  const app = computed(() => (asking.value ? 'starting' : label.value?.app))
-  const why = computed(() => label.value?.appWhy || refused.value)
+  /** The apps asked for whose answer is still out, by their routes, and what the last refusal said: another target may be chosen meanwhile. */
+  const asking = ref<string[]>([])
+  const refused = ref({ path: '', said: '' })
+  const here = () => {
+    const t = target()
+    return t && !t.seq ? appPath(t) : ''
+  }
+  const app = computed(() => (asking.value.includes(here()) ? 'starting' : label.value?.app))
+  const why = computed(() => label.value?.appWhy || (refused.value.path === here() ? refused.value.said : ''))
   let opened = ''
   let started = 0
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -74,24 +79,23 @@ export function usePreviewLabel(target: () => LabelTarget | null, revision: () =
   }
 
   async function startApp() {
-    const t = target()
-    if (!t || asking.value) return
-    asking.value = true
-    refused.value = ''
+    const path = here()
+    if (!path || asking.value.includes(path)) return
+    asking.value = [...asking.value, path]
+    refused.value = { path, said: '' }
     try {
-      await request(appPath(t), { method: 'POST' })
+      await request(path, { method: 'POST' })
       await read()
     } catch (e) {
-      refused.value = (e as Error).message
+      refused.value = { path, said: (e as Error).message }
     } finally {
-      asking.value = false
+      asking.value = asking.value.filter((p) => p !== path)
     }
   }
   watch(label, (l) => {
-    const t = target()
-    const key = t && l?.app ? appPath(t) : ''
-    if (!key || key === opened) return
-    opened = key
+    const path = l?.app ? here() : ''
+    if (!path || path === opened) return
+    opened = path
     if (l!.app === 'stopped') void startApp()
   })
 

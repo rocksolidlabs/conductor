@@ -1749,14 +1749,17 @@ func (s *Server) RunMaintenance(ctx context.Context) {
 	}
 }
 
-// worksIn reports whether a session that has not ended works in dir or below.
+// worksIn reports whether a session that has not ended works in dir or below,
+// or one whose process runs on after a stop that failed.
 func (s *Server) worksIn(dir string) bool {
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real // as a session's folder is named
 	}
-	return slices.ContainsFunc(s.registry.List(), func(info session.Info) bool {
-		return !info.Status.Ended() && (info.Cwd == dir || strings.HasPrefix(info.Cwd, dir+string(filepath.Separator)))
-	})
+	in := func(info session.Info) bool {
+		return info.Cwd == dir || strings.HasPrefix(info.Cwd, dir+string(filepath.Separator))
+	}
+	return slices.ContainsFunc(s.registry.List(), func(info session.Info) bool { return !info.Status.Ended() && in(info) }) ||
+		slices.ContainsFunc(s.registry.Holders(), func(d session.Driver) bool { return in(d.Info()) })
 }
 
 // recordsGrace is how long Shutdown waits, past its own context, for the

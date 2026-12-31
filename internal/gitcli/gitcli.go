@@ -442,9 +442,10 @@ func RevisionOf(ctx context.Context, dir string) (Revision, error) {
 
 // AllIn reports whether target has all that commit changed since the two
 // parted, also when it came as another commit (a squash, a rebase): merging
-// commit into target, in the object store alone, changes nothing. No merge
-// driver the configuration names runs. An error is a git without that merge
-// (before 2.38), or its failure.
+// commit into target, in the object store alone, changes nothing. It had it
+// all too when that is so of a commit on target's own line, whatever became of
+// the same lines later. No merge driver the configuration names runs. An error
+// is a git without that merge (before 2.38), or its failure.
 func AllIn(ctx context.Context, dir, commit, target string) (bool, error) {
 	loc := []string{"-C", dir}
 	drivers, err := Run(ctx, dir, "config", "-z", "--name-only", "--get-regexp", `^merge\..*\.driver$`)
@@ -459,13 +460,46 @@ func AllIn(ctx context.Context, dir, commit, target string) (bool, error) {
 			loc = append(loc, "-c", key+"=false")
 		}
 	}
-	merged, err := run(ctx, loc, []string{"merge-tree", "--write-tree", target, commit})
-	if ExitStatus(err) == 1 {
-		return false, nil // the two conflict
+	in := func(target, tree string) (bool, error) {
+		merged, err := run(ctx, loc, []string{"merge-tree", "--write-tree", target, commit})
+		if ExitStatus(err) == 1 {
+			return false, nil // the two conflict
+		}
+		return err == nil && strings.TrimSpace(merged) == strings.TrimSpace(tree), err
 	}
+	tree, err := Run(ctx, dir, "rev-parse", "--verify", target+"^{tree}")
 	if err != nil {
 		return false, err
 	}
-	tree, err := Run(ctx, dir, "rev-parse", "--verify", target+"^{tree}")
-	return err == nil && strings.TrimSpace(merged) == strings.TrimSpace(tree), err
+	if ok, err := in(target, tree); ok || err != nil {
+		return ok, err
+	}
+	// A squash changed every file that commit did: only such a commit is asked.
+	base, err := Run(ctx, dir, "merge-base", target, commit)
+	if err != nil {
+		return false, err
+	}
+	base = strings.TrimSpace(base)
+	names, err := Run(ctx, dir, "diff", "--name-only", "--no-renames", "-z", base, commit)
+	if err != nil {
+		return false, err
+	}
+	files := strings.Split(strings.TrimSuffix(names, "\x00"), "\x00")
+	log := []string{"log", "--reverse", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--name-only", "--format=%x00%H%n%T", base + ".." + target, "--"}
+	for _, file := range files {
+		log = append(log, ":(top,literal)"+file)
+	}
+	line, err := Run(ctx, dir, log...)
+	if err != nil {
+		return false, err
+	}
+	for each := range strings.SplitSeq(line, "\x00") {
+		ids, changed, _ := strings.Cut(each, "\n\n")
+		if id, tree, _ := strings.Cut(ids, "\n"); strings.Count(changed, "\n") == len(files) {
+			if ok, err := in(id, tree); ok || err != nil {
+				return ok, err
+			}
+		}
+	}
+	return false, nil
 }

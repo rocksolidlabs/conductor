@@ -2,18 +2,19 @@ package crew
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/rocksolidlabs/conductor/ext"
@@ -26,25 +27,29 @@ import (
 // A setup step that is an npm install runs as the manifest says in the first
 // tree that asks for its packages. They are kept from there as a set, under
 // .conductor/packages beside the worktrees. The next tree that asks for the
-// same is given the set: each package file is one more name of the set's own
-// file (a hard link), so it takes no room, and npm then confirms the tree and
-// runs the project's own scripts (npm install --no-save), in seconds. npm
-// never writes into a package's file, it puts another in its place, so what
-// an agent adds or removes in its tree changes no other.
+// same is given the set, whose files take no room twice (shareFile), and npm
+// then confirms the tree and runs the project's own scripts (npm install
+// --no-save), in seconds. npm never writes into a package's file, it puts
+// another in its place, so what an agent adds or removes in its tree changes
+// no other.
 //
 // The same is: the command, the versions of npm and Node.js, and every
-// package list under its folder (packageSet). A set is only handed on as npm
-// left it: a file in it newer than the list npm writes last was written by
-// something else, and the set is dropped (sharePackages). A tree that cannot
-// share installs as its manifest says. pnpm and Bun share by themselves.
+// package list under its folder (packageSet). A set is only handed on byte for
+// byte as npm left it: one that something else wrote into is dropped. A tree
+// that cannot share installs as its manifest says. pnpm and Bun share by
+// themselves.
 
 // packagesDir is where the sets are, under the crew's working directory:
 // <the command>/<what it installs>, each the content of a node_modules, and
 // under that name, which what reads a whole project passes over.
 var packagesDir = filepath.Join(".conductor", "packages", "node_modules")
 
-// npmList is the list npm writes into node_modules once it has installed.
-const npmList = ".package-lock.json"
+// npmList is the list npm writes into node_modules once it has installed, and
+// setSum what a set adds: the sum of all it holds, as npm left it.
+const (
+	npmList = ".package-lock.json"
+	setSum  = ".conductor-sum"
+)
 
 // npmInstall reads argv as an npm install of a package list, in dir under
 // the working directory, and gives the command that has npm confirm packages
@@ -135,7 +140,7 @@ func (e *Engine) setUp(ctx context.Context, r *run, a *attempt, t *tree, ch Chec
 			return err
 		}
 		done()
-		if sharePackages(s.dir, s.modules) == nil {
+		if s.share() == nil {
 			confirm := ch
 			confirm.Argv = s.confirm
 			if _, err := e.runStep(ctx, r, a, t, ledger.PhaseSetup, confirm, 0); err == nil || ctx.Err() != nil {
@@ -186,10 +191,29 @@ func (s packageSet) keep() error {
 	}
 	defer os.RemoveAll(tmp)
 	whole := filepath.Join(tmp, "set")
-	if err := sharePackages(s.modules, whole); err != nil {
+	sum, err := sharePackages(s.modules, whole)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(whole, setSum), []byte(sum), 0o644); err != nil {
 		return err
 	}
 	return os.Rename(whole, s.dir)
+}
+
+// share gives the set to the tree. It fails for one that is not as npm left it.
+func (s packageSet) share() error {
+	at, now := filepath.Join(s.dir, setSum), time.Now()
+	want, err := os.ReadFile(at)
+	if err != nil {
+		return err
+	}
+	_ = os.Chtimes(at, now, now) // it is used (prunePackages)
+	sum, err := sharePackages(s.dir, s.modules)
+	if err == nil && sum != string(want) {
+		err = errors.New("something wrote into the set")
+	}
+	return err
 }
 
 // dropPackages removes a set, out of its place first: a tree being given it
@@ -201,17 +225,18 @@ func dropPackages(dir string) {
 	}
 }
 
-// sharePackages makes to the packages at from: its folders made, its links
-// made again, and each package's file one more name of the same file. What a
-// tool or npm keeps beside the packages and writes in place, npm's own list
-// last, is copied, and a tool's cache is left out. It fails for a package's
-// file newer than the list: npm wrote the list once it had installed, so
-// something else wrote the file.
-func sharePackages(from, to string) error {
+// sharePackages makes to the packages at from, and sums up their names, modes
+// and bytes: its folders and links are made again, and each package's file is
+// shared (shareFile). What a tool or npm keeps beside the packages and writes
+// in place, npm's own list last, is copied, and a tool's cache is left out. It
+// fails for a package's file newer than the list: npm wrote the list once it
+// had installed, so something else wrote the file.
+func sharePackages(from, to string) (sum string, err error) {
 	list, err := os.Stat(filepath.Join(from, npmList))
 	if err != nil {
-		return err
+		return "", err
 	}
+	all := sha256.New()
 	if err := filepath.WalkDir(from, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -223,7 +248,7 @@ func sharePackages(from, to string) error {
 		dst := filepath.Join(to, rel)
 		top, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
 		switch {
-		case top == ".cache" || strings.HasPrefix(top, ".vite"):
+		case top == setSum || top == ".cache" || strings.HasPrefix(top, ".vite"):
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -238,24 +263,35 @@ func sharePackages(from, to string) error {
 			if filepath.IsAbs(target) {
 				return fmt.Errorf("%s is a link to %s", rel, target)
 			}
+			fmt.Fprintf(all, "%s\x00%s\x00", rel, target)
 			return os.Symlink(target, dst)
 		case rel == npmList:
 			return nil
-		case strings.HasPrefix(top, "."):
-			return copyFile(p, dst)
 		}
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		fmt.Fprintf(all, "%s\x00%v\x00%d\x00", rel, info.Mode(), info.Size())
+		if _, err := io.Copy(all, f); err != nil {
+			return err
+		}
+		if strings.HasPrefix(top, ".") {
+			return copyFile(p, dst)
+		}
 		if info.ModTime().After(list.ModTime()) {
 			return fmt.Errorf("%s was written after npm installed it", rel)
 		}
-		return os.Link(p, dst)
+		return shareFile(p, dst)
 	}); err != nil {
-		return err
+		return "", err
 	}
-	return copyFile(filepath.Join(from, npmList), filepath.Join(to, npmList))
+	return hex.EncodeToString(all.Sum(nil)), copyFile(filepath.Join(from, npmList), filepath.Join(to, npmList))
 }
 
 // copyFile makes to a copy of the file at from, with its mode.
@@ -272,48 +308,34 @@ func copyFile(from, to string) error {
 }
 
 // prunePackages removes the sets under the crew's working directory cwd that
-// no tree uses any more: of each command's sets the newest stays, for the
-// next crew, and so does one with a file some tree still has. What a server
-// that ended left half made or half removed goes a day later.
+// nobody asked for in the last day, but of each command's the one used last,
+// for the next crew. What a server that ended left half made or half removed
+// goes a day later too.
 func prunePackages(cwd string) {
 	parts, _ := filepath.Glob(filepath.Join(cwd, packagesDir, "*", ".*-*"))
 	for _, part := range parts {
-		if info, err := os.Lstat(part); err == nil && time.Since(info.ModTime()) > 24*time.Hour {
+		if unused(part) > 24*time.Hour {
 			_ = os.RemoveAll(part)
 		}
 	}
 	commands, _ := filepath.Glob(filepath.Join(cwd, packagesDir, "*"))
 	for _, command := range commands {
-		sets, _ := filepath.Glob(filepath.Join(command, "[0-9a-f]*", npmList))
-		made := func(list string) time.Time {
-			info, err := os.Stat(list)
-			if err != nil {
-				return time.Time{}
-			}
-			return info.ModTime()
-		}
-		slices.SortFunc(sets, func(a, b string) int { return made(b).Compare(made(a)) })
-		for _, list := range sets[min(1, len(sets)):] {
-			if dir := filepath.Dir(list); !packagesUsed(dir) {
-				dropPackages(dir)
+		sums, _ := filepath.Glob(filepath.Join(command, "[0-9a-f]*", setSum))
+		slices.SortFunc(sums, func(a, b string) int { return cmp.Compare(unused(a), unused(b)) })
+		for _, sum := range sums[min(1, len(sums)):] {
+			if unused(sum) > 24*time.Hour {
+				dropPackages(filepath.Dir(sum))
 			}
 		}
 	}
 }
 
-// packagesUsed reports whether a file of the set dir has another name: some
-// tree was given it, and is there still.
-func packagesUsed(dir string) bool {
-	used := errors.New("used")
-	return errors.Is(filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
-			return nil
-		}
-		if info, err := d.Info(); err == nil {
-			if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
-				return used
-			}
-		}
-		return nil
-	}), used)
+// unused is how long ago the file or folder at path was last written, or, for
+// a set's sum, the set last shared.
+func unused(path string) time.Duration {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0
+	}
+	return time.Since(info.ModTime())
 }

@@ -1,10 +1,10 @@
 package crew
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,8 +17,9 @@ func nobody(string) bool { return false }
 
 // mergedRun is a run in dir whose one task is done, its result (built.txt and
 // a line of README) committed in its worktree and checked, and its agent
-// stopped; look is one look at the ended runs' folders.
-func mergedRun(t *testing.T, e *Engine, fl *fakeLauncher, ld *ledger.Ledger, dir string, m Manifest) (runID string, a AttemptState, look func(inUse func(string) bool)) {
+// stopped; look is one look at the ended runs' folders, and seen what the
+// looks before it saw.
+func mergedRun(t *testing.T, e *Engine, fl *fakeLauncher, ld *ledger.Ledger, dir string, m Manifest) (runID string, a AttemptState, seen map[string]looked, look func(inUse func(string) bool)) {
 	t.Helper()
 	run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
 	ts := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
@@ -29,19 +30,13 @@ func mergedRun(t *testing.T, e *Engine, fl *fakeLauncher, ld *ledger.Ledger, dir
 	ledgerRun(t, ld, run.ID, "finished", finishedAs(ledger.OutcomeSucceeded))
 	waitFake(t, "the agent stopped", func() bool { return sessionByID(t, fl, ts.Attempt.SessionID).Info().Status.Ended() })
 	waitFake(t, "the run at rest", func() bool { return !e.busyRun(run.ID) })
-	seen := map[string]string{}
-	return run.ID, *taskOf(t, e, run.ID, "build").Attempt, func(inUse func(string) bool) {
+	seen = map[string]looked{}
+	return run.ID, *taskOf(t, e, run.ID, "build").Attempt, seen, func(inUse func(string) bool) {
 		t.Helper()
 		if err := e.tidy(t.Context(), ld, inUse, slog.New(slog.DiscardHandler), seen); err != nil {
 			t.Fatal(err)
 		}
 	}
-}
-
-// isThere reports whether something is at path.
-func isThere(path string) bool {
-	_, err := os.Lstat(path)
-	return err == nil
 }
 
 // back sets the file's time some hours back.
@@ -67,7 +62,7 @@ func merge(t *testing.T, dir, commit string) {
 func TestAMergedRunsFoldersGo(t *testing.T) {
 	dir := newRepo(t)
 	e, fl, ld := decisionEngineAt(t, t.TempDir())
-	_, a, look := mergedRun(t, e, fl, ld, dir, Manifest{Setup: []Check{shStep("deps", "true")}})
+	_, a, _, look := mergedRun(t, e, fl, ld, dir, Manifest{Setup: []Check{shStep("deps", "true")}})
 	writeFile(t, filepath.Join(dir, "README"), "one\ntwo\nTHREE\n")
 	commitAll(t, dir, "main moves on")
 	look(nobody)
@@ -85,6 +80,39 @@ func TestAMergedRunsFoldersGo(t *testing.T) {
 	}
 	if at := strings.TrimSpace(runGit(t, dir, "rev-parse", a.Branch)); at != a.Result {
 		t.Fatalf("the branch is at %s, not at the result %s", at, a.Result)
+	}
+}
+
+// A task that goes on with another's work may write the same line again: both
+// are merged once the last is, squashed. A result that is not merged keeps
+// every folder of its run.
+func TestAChainsFoldersGoOnceItsLastResultIsMerged(t *testing.T) {
+	dir := newRepo(t)
+	e, _, _ := decisionEngineAt(t, t.TempDir())
+	root, aside := filepath.Join(dir, worktreesDir, "run"), filepath.Join(t.TempDir(), "aside")
+	result := func(wt, from, file, content string) ledger.TaskRow {
+		t.Helper()
+		runGit(t, dir, "worktree", "add", "-q", "--detach", wt, from)
+		writeFile(t, filepath.Join(wt, file), content)
+		commitAll(t, wt, content)
+		return ledger.TaskRow{ResultCommit: strings.TrimSpace(runGit(t, wt, "rev-parse", "HEAD"))}
+	}
+	first := result(filepath.Join(root, "build.1"), "HEAD", "README", "ONE\ntwo\nthree\n")
+	last := result(filepath.Join(root, "more.1"), first.ResultCommit, "README", "ONE AGAIN\ntwo\nthree\n")
+	other := result(aside, "HEAD", "other.txt", "yes\n")
+	runGit(t, dir, "merge", "-q", "--squash", last.ResultCommit)
+	commitAll(t, dir, "squashed")
+	tidy := func(rows ...ledger.TaskRow) {
+		t.Helper()
+		e.tidyRun(t.Context(), "run", dir, root, rows, mergeTargets(t.Context(), dir), nobody, slog.New(slog.DiscardHandler))
+	}
+	tidy(first, other, last)
+	if !isThere(filepath.Join(root, "build.1")) || !isThere(filepath.Join(root, "more.1")) {
+		t.Fatal("a folder went while a result is not merged")
+	}
+	tidy(first, last)
+	if isThere(root) {
+		t.Fatal("the run's folders are still there")
 	}
 }
 
@@ -136,8 +164,12 @@ func TestAFolderWithSomethingOfItsOwnStays(t *testing.T) {
 	e, _, _ := decisionEngineAt(t, t.TempDir())
 	const nothing = "nothing of its own"
 	for name, own := range map[string]func(t *testing.T, wt string){
-		nothing:                func(*testing.T, string) {},
-		"a change":             func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, "README"), "mine\n") },
+		nothing:    func(*testing.T, string) {},
+		"a change": func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, "README"), "mine\n") },
+		"a change git is told to pass over": func(t *testing.T, wt string) {
+			runGit(t, wt, "update-index", "--skip-worktree", "README")
+			writeFile(t, filepath.Join(wt, "README"), "mine\n")
+		},
 		"a file git knows not": func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, "notes.txt"), "mine\n") },
 		"a commit": func(t *testing.T, wt string) {
 			writeFile(t, filepath.Join(wt, "more.txt"), "mine\n")
@@ -160,6 +192,8 @@ func TestAFolderWithSomethingOfItsOwnStays(t *testing.T) {
 			if own != nil {
 				own(t, wt)
 			}
+			back(t, filepath.Dir(wt), 1)
+			before, _ := os.Stat(filepath.Dir(wt))
 			err := e.dropFolder(t.Context(), "run", dir, wt, mergeTargets(t.Context(), dir), func(string) bool { return own == nil })
 			if name == nothing {
 				if err != nil || isThere(wt) {
@@ -167,8 +201,9 @@ func TestAFolderWithSomethingOfItsOwnStays(t *testing.T) {
 				}
 				return
 			}
-			if b, _ := os.ReadFile(filepath.Join(wt, "built.txt")); err == nil || string(b) != "yes\n" {
-				t.Fatalf("the folder was touched: %q %v", b, err)
+			after, _ := os.Stat(filepath.Dir(wt))
+			if !errors.Is(err, errRunBusy) || !isThere(filepath.Join(wt, "built.txt")) || !after.ModTime().Equal(before.ModTime()) {
+				t.Fatalf("the folder was touched: %v", err)
 			}
 		})
 	}
@@ -179,7 +214,7 @@ func TestAFolderWithSomethingOfItsOwnStays(t *testing.T) {
 func TestAFolderSomebodyWorksInGoesOnceTheyLeave(t *testing.T) {
 	dir := newRepo(t)
 	e, fl, ld := decisionEngineAt(t, t.TempDir())
-	_, a, look := mergedRun(t, e, fl, ld, dir, Manifest{})
+	_, a, _, look := mergedRun(t, e, fl, ld, dir, Manifest{})
 	merge(t, dir, a.Result)
 	look(func(dir string) bool { return dir == a.Worktree })
 	if !isThere(a.Worktree) || isThere(a.Worktree+".check") {
@@ -197,7 +232,7 @@ func TestAFolderSomebodyWorksInGoesOnceTheyLeave(t *testing.T) {
 func TestOnlyAFinishedRunsFoldersGo(t *testing.T) {
 	dir := newRepo(t)
 	e, _, ld := decisionEngineAt(t, t.TempDir())
-	seen := map[string]string{}
+	seen := map[string]looked{}
 	look := func(what, wt string, stays bool) {
 		t.Helper()
 		if err := e.tidy(t.Context(), ld, nobody, slog.New(slog.DiscardHandler), seen); err != nil {
@@ -241,77 +276,94 @@ func TestOnlyAFinishedRunsFoldersGo(t *testing.T) {
 	look("the continuation", a.Attempt.Worktree, false)
 }
 
-// A preview open on a merged run keeps its folders until it closes, and a
-// folder whose removal the server's end cut short goes at the next look.
+// A preview open on a merged run keeps its folders until it closes. A folder
+// whose removal the server's end cut short goes at the next look, one with a
+// file of its own once it has none, within the hour, and a preview opened
+// later as it closes.
 func TestAnOpenPreviewKeepsTheRunsFolders(t *testing.T) {
 	dir := newRepo(t)
 	e, fl, ld := decisionEngineAt(t, t.TempDir())
-	runID, a, look := mergedRun(t, e, fl, ld, dir, previewManifest())
+	runID, a, seen, look := mergedRun(t, e, fl, ld, dir, previewManifest())
 	merge(t, dir, a.Result)
-	openPreview(t, e, runID)
-	waitFake(t, "the preview ready", func() bool {
-		p := taskOf(t, e, runID, "build").Attempt.Previewing
-		return p != nil && p.State == ledger.PreviewReady
-	})
+	open := func() {
+		openPreview(t, e, runID)
+		waitFake(t, "the preview ready", func() bool {
+			p := taskOf(t, e, runID, "build").Attempt.Previewing
+			return p != nil && p.State == ledger.PreviewReady
+		})
+	}
+	closed := func(seq int) {
+		if err := e.ClosePreview(runID, "build", 1, seq); err != nil {
+			t.Fatal(err)
+		}
+		waitFake(t, "the run at rest", func() bool { return !e.busyRun(runID) })
+	}
+	notes := filepath.Join(a.Worktree, "notes.txt")
+	writeFile(t, notes, "mine\n")
+	open()
 	look(nobody)
 	for _, d := range []string{a.Worktree, a.Worktree + ".check", a.Worktree + ".preview"} {
 		if !isThere(d) {
 			t.Fatalf("%s went while the preview is open", d)
 		}
 	}
-	if err := e.ClosePreview(runID, "build", 1, 1); err != nil {
-		t.Fatal(err)
-	}
-	waitFake(t, "the run at rest", func() bool { return !e.busyRun(runID) })
+	closed(1)
 	if err := os.MkdirAll(filepath.Join(filepath.Dir(a.Worktree), goneFolder+"build.0", "part"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	look(nobody)
+	if left, _ := os.ReadDir(filepath.Dir(a.Worktree)); len(left) != 1 || !isThere(notes) {
+		t.Fatalf("beside the folder with a file of its own: %v", left)
+	}
+	os.Remove(notes)
+	seen[runID] = looked{seen[runID].at, time.Now().Add(-lookAgain)}
+	look(nobody)
 	if isThere(filepath.Dir(a.Worktree)) {
 		t.Fatal("the run's folder is still there")
 	}
+	open()
+	look(nobody)
+	closed(2)
+	look(nobody)
+	if isThere(filepath.Dir(a.Worktree)) {
+		t.Fatal("the folder of the preview opened later is still there")
+	}
 }
 
-// Of the shared packages no folder uses, the newest set stays, for the next
-// run; an older one goes, and one a folder uses stays.
-func TestPackagesNoFolderUsesGo(t *testing.T) {
+// Of a command's shared packages the set used last stays, for the next run,
+// and so does any other used within the day: two runs may need two of them.
+func TestPackagesNobodyUsedForADayGo(t *testing.T) {
 	dir := t.TempDir()
-	set := func(name string, age int) string {
+	set := func(name string, hours int) string {
 		p := filepath.Join(dir, packagesDir, "c0", name)
 		if err := os.MkdirAll(filepath.Join(p, "dep"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, filepath.Join(p, "dep", "index.js"), name)
-		writeFile(t, filepath.Join(p, npmList), "{}")
-		back(t, filepath.Join(p, npmList), age)
+		writeFile(t, filepath.Join(p, setSum), "")
+		back(t, filepath.Join(p, setSum), hours)
 		return p
 	}
-	newest, used, old := set("aa", 0), set("bb", 1), set("cc", 2)
+	last, other, old := set("aa", 1), set("bb", 23), set("cc", 25)
 	// What an interrupted copy and an interrupted removal left, the first a day ago.
-	left, fresh := filepath.Join(filepath.Dir(newest), ".new-1"), filepath.Join(filepath.Dir(newest), ".gone-2")
+	left, fresh := filepath.Join(filepath.Dir(last), ".new-1"), filepath.Join(filepath.Dir(last), ".gone-2")
 	for _, part := range []string{left, fresh} {
 		if err := os.Mkdir(part, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	back(t, left, 25)
-	if err := os.Link(filepath.Join(used, "dep", "index.js"), filepath.Join(dir, "a-tree-has-it")); err != nil {
-		t.Fatal(err)
-	}
 	prunePackages(dir)
-	if !isThere(newest) || !isThere(used) || isThere(old) {
-		t.Fatalf("the sets left: newest %v, used %v, old %v", isThere(newest), isThere(used), isThere(old))
+	if !isThere(last) || !isThere(other) || isThere(old) {
+		t.Fatalf("the sets left: the last %v, another of the day %v, an old one %v", isThere(last), isThere(other), isThere(old))
 	}
 	if isThere(left) || !isThere(fresh) {
 		t.Fatalf("what a server that ended left: a day old %v, a new one %v", isThere(left), isThere(fresh))
 	}
 	os.Remove(fresh)
-	os.Remove(filepath.Join(dir, "a-tree-has-it"))
+	back(t, filepath.Join(last, setSum), 30)
+	back(t, filepath.Join(other, setSum), 31)
 	prunePackages(dir)
-	if !isThere(newest) || isThere(used) {
-		t.Fatalf("the sets left once no folder uses one: newest %v, the other %v", isThere(newest), isThere(used))
-	}
-	if left, _ := os.ReadDir(filepath.Dir(newest)); !slices.ContainsFunc(left, func(d os.DirEntry) bool { return d.Name() == "aa" }) || len(left) != 1 {
-		t.Fatalf("left behind: %v", left)
+	if left, _ := os.ReadDir(filepath.Dir(last)); len(left) != 1 || left[0].Name() != "aa" {
+		t.Fatalf("a day later: %v", left)
 	}
 }

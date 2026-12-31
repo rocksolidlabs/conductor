@@ -996,6 +996,28 @@ func TestAllIn(t *testing.T) {
 	if in(work) {
 		t.Fatal("work that conflicts is in")
 	}
+	// Squashed into one commit, work is in whatever becomes of its lines later;
+	// it is not where another commit changed the same files.
+	for _, squashed := range []bool{true, false} {
+		git("checkout", "-q", "--detach", first+"^")
+		if squashed {
+			git("merge", "-q", "--squash", work)
+		} else if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("other\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		put("beside.txt", "beside\n")
+		if !squashed {
+			put("README.md", "# repo\n\nother\ntwo\n")
+			git("reset", "-q", "--soft", "HEAD~2")
+			git("commit", "-q", "-m", "other")
+		}
+		put("a.txt", "b\n")
+		put("README.md", "# repo\n\nthree\ntwo\n")
+		if in(work) != squashed {
+			t.Fatalf("work squashed %v, its lines changed later: in %v", squashed, !squashed)
+		}
+	}
+	git("checkout", "-q", main)
 	// A driver that would take the branch's side and say so.
 	ran := filepath.Join(t.TempDir(), "ran")
 	git("config", "merge.theirs.driver", "touch '"+ran+"' && cp %B %A")

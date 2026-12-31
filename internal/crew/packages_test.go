@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +82,12 @@ const (
 
 func inWeb(tree, name string) string { return filepath.Join(tree, "web", "node_modules", name) }
 
+// shared reports whether a and b are one package's file, shared: two names of
+// it, or, on macOS, where shareFile makes a clone, a file that is there.
+func shared(t *testing.T, a, b string) bool {
+	return oneFile(t, a, b) || runtime.GOOS == "darwin"
+}
+
 // oneFile reports whether a and b are two names of one file.
 func oneFile(t *testing.T, a, b string) bool {
 	t.Helper()
@@ -105,13 +112,21 @@ func TestTheNextTreeSharesTheInstalledPackages(t *testing.T) {
 	e, _, l := managedEngine(t)
 	run := launchManaged(t, e, repoManifestCrew(dir, webDeps, work("build", "lead")))
 	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	sums, _ := filepath.Glob(filepath.Join(dir, packagesDir, "*", "*", setSum))
+	if len(sums) != 1 {
+		t.Fatalf("the sets: %v", sums)
+	}
+	back(t, sums[0], 48)
 	commitResult(t, e, a, "built.txt", "yes\n", "built")
 	waitTask(t, e, run.ID, "build", ledger.TaskSucceeded, 1)
 	if got := calls(); !slices.Equal(got, []string{installed, confirmed}) {
 		t.Fatalf("npm was asked: %q", got)
 	}
+	if unused(sums[0]) > time.Hour {
+		t.Fatal("the set is not known to be used")
+	}
 	wt, check := a.Attempt.Worktree, a.Attempt.Worktree+".check"
-	if !oneFile(t, inWeb(wt, "left/index.js"), inWeb(check, "left/index.js")) {
+	if !shared(t, inWeb(wt, "left/index.js"), inWeb(check, "left/index.js")) {
 		t.Fatal("the checkout has a copy of the package of its own")
 	}
 	if link, err := os.Readlink(inWeb(check, ".bin/left")); err != nil || link != "../left/index.js" {
@@ -191,32 +206,52 @@ func TestAChangedPackageListIsInstalledOnce(t *testing.T) {
 	stopRun(t, e, run.ID)
 }
 
-// A set that is not as npm left it serves nobody: a package's file written
-// in place in one tree, which the others share, makes the next tree install
-// its own.
+// A set that is not as npm left it, byte for byte, serves nobody: a package's
+// file written in place, whatever time it bears, and one gone from the set
+// make the next tree install its own.
 func TestAPackageChangedInPlaceIsNotHandedOn(t *testing.T) {
-	calls, _ := smallNpm(t)
-	dir := npmRepo(t, "one")
-	e, _, _ := managedEngine(t)
-	run := launchManaged(t, e, repoManifestCrew(dir, webDeps, work("build", "lead")))
-	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
-	f := inWeb(a.Attempt.Worktree, "left/index.js")
-	if err := os.WriteFile(f, []byte("mended here"), 0o644); err != nil {
-		t.Fatal(err)
+	mend := func(t *testing.T, set string) string {
+		f := filepath.Join(set, "left/index.js")
+		if err := os.WriteFile(f, []byte("our"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return f
 	}
-	later := time.Now().Add(time.Second)
-	if err := os.Chtimes(f, later, later); err != nil {
-		t.Fatal(err)
+	for name, change := range map[string]func(t *testing.T, set string){
+		"written": func(t *testing.T, set string) { back(t, mend(t, set), -1) },
+		"written with the time it had": func(t *testing.T, set string) {
+			was, err := os.Stat(filepath.Join(set, "left/index.js"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(mend(t, set), was.ModTime(), was.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"gone": func(t *testing.T, set string) { os.Remove(filepath.Join(set, "left/index.js")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls, _ := smallNpm(t)
+			dir := npmRepo(t, "one")
+			e, _, _ := managedEngine(t)
+			run := launchManaged(t, e, repoManifestCrew(dir, webDeps, work("build", "lead")))
+			a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+			sets, _ := filepath.Glob(filepath.Join(dir, packagesDir, "*", "*"))
+			if len(sets) != 1 {
+				t.Fatalf("the sets: %v", sets)
+			}
+			change(t, sets[0])
+			commitResult(t, e, a, "built.txt", "yes\n", "built")
+			waitTask(t, e, run.ID, "build", ledger.TaskSucceeded, 1)
+			if got := calls(); !slices.Equal(got, []string{installed, installed}) {
+				t.Fatalf("npm was asked: %q", got)
+			}
+			if got, _ := os.ReadFile(inWeb(a.Attempt.Worktree+".check", "left/index.js")); string(got) != "one" {
+				t.Fatalf("the checkout's package: %q", got)
+			}
+			stopRun(t, e, run.ID)
+		})
 	}
-	commitResult(t, e, a, "built.txt", "yes\n", "built")
-	waitTask(t, e, run.ID, "build", ledger.TaskSucceeded, 1)
-	if got := calls(); !slices.Equal(got, []string{installed, installed}) {
-		t.Fatalf("npm was asked: %q", got)
-	}
-	if got, _ := os.ReadFile(inWeb(a.Attempt.Worktree+".check", "left/index.js")); string(got) != "one" {
-		t.Fatalf("the checkout's package: %q", got)
-	}
-	stopRun(t, e, run.ID)
 }
 
 // A project whose packages cannot be shared installs in every tree, as its
@@ -325,7 +360,7 @@ func TestAnAgentsPackagesAreItsTreesAlone(t *testing.T) {
 	}
 	a, b = waitFor("a"), waitFor("b")
 	one, two := a.Attempt.Worktree, b.Attempt.Worktree
-	if !oneFile(t, inWeb(one, "left/cli.js"), inWeb(two, "left/cli.js")) {
+	if !shared(t, inWeb(one, "left/cli.js"), inWeb(two, "left/cli.js")) {
 		t.Fatal("the second tree has its own copies")
 	}
 	for _, tree := range []string{one, two} {

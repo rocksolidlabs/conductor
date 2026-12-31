@@ -176,11 +176,11 @@ func (e *Engine) runApp(r *run, a *attempt, t *tree, s *appStart) {
 	e.mu.Lock()
 	t.dead, t.died = nil, make(chan struct{})
 	e.mu.Unlock()
-	_, err := e.serve(a.ctx, r, a, t)
+	stage, err := e.serve(a.ctx, r, a, t)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if dead := t.exited(); err == nil && dead != nil {
-		err = errors.New(beforeReadyWords(t, dead))
+		stage, err = "service "+dead.ch.ID, errors.New(beforeReadyWords(t, dead))
 	}
 	if err != nil {
 		ending := t.ending || a.ctx.Err() != nil
@@ -191,7 +191,8 @@ func (e *Engine) runApp(r *run, a *attempt, t *tree, s *appStart) {
 		}
 		t.app, t.appWhy = nil, session.CleanMessage(err.Error())
 		if !ending {
-			r.note(session.ActivityError, "task %s: attempt %d: the app did not start: %s", a.t.def.ID, a.n, t.appWhy)
+			// The whole run reads its log: what the service printed is for who asked.
+			r.note(session.ActivityError, "task %s: attempt %d: the app did not start: %s", a.t.def.ID, a.n, stage)
 		}
 	}
 	close(s.done)

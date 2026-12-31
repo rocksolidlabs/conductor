@@ -97,13 +97,13 @@ describe('usePreviewOpen', () => {
 describe("usePreviewLabel's app", () => {
   type App = { app?: string; appWhy?: string }
   /** A server that answers the label with \`now\` and starts the app at a POST: \`posts\` are the routes asked. */
-  async function server(now: App, start: () => App = () => ({ app: 'starting' })) {
+  async function server(now: App, start: () => App | Promise<App> = () => ({ app: 'starting' })) {
     const s = { now, posts: [] as string[] }
     vi.stubGlobal('useApi', () => ({
       request: async (path: string, init?: { method?: string }) => {
         if (init?.method !== 'POST') return { url: 'http://127.0.0.1:41000/', ...s.now }
         s.posts.push(path)
-        s.now = start()
+        s.now = await start()
         return { app: s.now }
       },
     }))
@@ -149,6 +149,21 @@ describe("usePreviewLabel's app", () => {
     target.value = { run: 'r-12345678', task: 'build', attempt: 3, seq: 1 }
     await settle()
     expect([s.posts.length, l.app.value]).toEqual([2, undefined])
+    l.stop()
+  })
+
+  it('is asked for as another attempt is chosen while the first ask is still out, and what comes of that one is not said there', async () => {
+    const asks: { answer: (a: App) => void; refuse: (e: Error) => void }[] = []
+    const { s, l, target, settle } = await server({ app: 'stopped' }, () => new Promise((answer, refuse) => asks.push({ answer, refuse })))
+    target.value = { run: 'r-12345678', task: 'build', attempt: 2 }
+    await settle()
+    expect([s.posts, l.app.value]).toEqual([[PATH, PATH.replace('/1/', '/2/')], 'starting'])
+    asks[0]!.refuse(new Error('the attempt has ended'))
+    await settle()
+    expect([l.app.value, l.why.value]).toEqual(['starting', ''])
+    asks[1]!.answer({ app: 'running' })
+    await settle()
+    expect([s.posts.length, l.app.value]).toEqual([2, 'running'])
     l.stop()
   })
 

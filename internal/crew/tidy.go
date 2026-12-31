@@ -3,6 +3,8 @@ package crew
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -21,8 +23,20 @@ import (
 // stays, and with it every commit; a folder that holds a commit or a change
 // that is not merged stays, and so does one somebody works in.
 
-// tidyEvery is how often the ended runs' folders are looked at.
-const tidyEvery = time.Minute
+// tidyEvery is how often the ended runs' folders are looked at, and lookAgain
+// how long one is passed over that is as it was, whose work's target is too:
+// what kept a folder may have gone from within it.
+const (
+	tidyEvery = time.Minute
+	lookAgain = time.Hour
+)
+
+// looked is what a run's folders and its work's target were at a look, and
+// when that was.
+type looked struct {
+	at   string
+	when time.Time
+}
 
 // letGo stops the agents of r, finished by its outcome, each once its turn is
 // over (the last result is submitted within one) and at most readyCap later.
@@ -68,10 +82,10 @@ func turnOver(ctx context.Context, l *session.Local) {
 }
 
 // TidyFolders removes the folders of the ended runs in l whose work is merged,
-// and the shared packages no folder uses any more, now and every tidyEvery,
-// until ctx is over. inUse says whether a session works in a folder.
+// and the shared packages no new folder asks for any more, now and every
+// tidyEvery, until ctx is over. inUse says whether a session works in a folder.
 func (e *Engine) TidyFolders(ctx context.Context, l *ledger.Ledger, inUse func(dir string) bool, log *slog.Logger) {
-	for seen := map[string]string{}; ; {
+	for seen := map[string]looked{}; ; {
 		if err := e.tidy(ctx, l, inUse, log, seen); err != nil && ctx.Err() == nil {
 			log.Warn("the ended runs' folders could not be looked at", "error", err)
 		}
@@ -83,10 +97,10 @@ func (e *Engine) TidyFolders(ctx context.Context, l *ledger.Ledger, inUse func(d
 	}
 }
 
-// tidy is one look of TidyFolders. seen has, for each run, what work was
-// merged into when all its folders were looked at: until that moves, there is
-// nothing new to find in them.
-func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir string) bool, log *slog.Logger, seen map[string]string) error {
+// tidy is one look of TidyFolders. seen has, for each run, the last look at all
+// its folders: until what work is merged into moves, or a folder comes or goes,
+// they are looked at again only after lookAgain.
+func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir string) bool, log *slog.Logger, seen map[string]looked) error {
 	runs, err := l.RunFolders(ctx)
 	if err != nil {
 		return err
@@ -107,7 +121,8 @@ func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir stri
 		for next, ok := byID[end.ContinuedBy]; ok; next, ok = byID[end.ContinuedBy] {
 			end = next
 		}
-		if _, err := os.Lstat(root); err != nil || end.State != ledger.RunFinished {
+		info, err := os.Lstat(root)
+		if err != nil || end.State != ledger.RunFinished {
 			continue
 		}
 		into, ok := targets[cwd]
@@ -115,8 +130,8 @@ func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir stri
 			into = mergeTargets(ctx, cwd)
 			targets[cwd] = into
 		}
-		at := end.ID + " " + strings.Join(into, " ")
-		if len(into) == 0 || seen[r.ID] == at {
+		at := fmt.Sprint(end.ID, into, info.ModTime().UnixNano())
+		if last := seen[r.ID]; len(into) == 0 || last.at == at && time.Since(last.when) < lookAgain {
 			continue
 		}
 		tasks, err := l.Tasks(ctx, end.ID)
@@ -124,7 +139,7 @@ func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir stri
 			return err
 		}
 		if e.tidyRun(ctx, r.ID, cwd, root, tasks, into, inUse, log) {
-			seen[r.ID] = at
+			seen[r.ID] = looked{at, time.Now()}
 		}
 	}
 	for cwd := range projects {
@@ -138,13 +153,18 @@ func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir stri
 // that holds no change. It reports false when one was in use, which is worth
 // another look.
 func (e *Engine) tidyRun(ctx context.Context, runID, cwd, root string, tasks []ledger.TaskRow, into []string, inUse func(dir string) bool, log *slog.Logger) (settled bool) {
-	merged := slices.Clone(into)
+	merged, left := slices.Clone(into), []string{}
 	for _, t := range tasks {
 		switch {
 		case t.ResultCommit == "":
 		case mergedIn(ctx, cwd, t.ResultCommit, into):
 			merged = append(merged, t.ResultCommit)
 		default:
+			left = append(left, t.ResultCommit)
+		}
+	}
+	for _, commit := range left { // one that another went on from is merged with that one
+		if !mergedIn(ctx, cwd, commit, merged[len(into):]) {
 			return ctx.Err() == nil
 		}
 	}
@@ -186,9 +206,10 @@ func (e *Engine) tidyRun(ctx context.Context, runID, cwd, root string, tasks []l
 	return settled && ctx.Err() == nil
 }
 
-// onlyMerged reports whether dir is a worktree of repo's repository that holds
-// nothing of its own: its commit in one of merged, no change to a file, none
-// that git does not know of, and no repository inside it.
+// onlyMerged reports whether dir is a worktree of repo's repository, not locked
+// there, that holds nothing of its own: its commit in one of merged, no change
+// to a file, staged or passed over by git status (checkoutIntact), no file that
+// git does not know of, and no repository inside it.
 func onlyMerged(ctx context.Context, repo, dir string, merged []string) bool {
 	top, common, err := gitcli.RepoOf(ctx, dir)
 	_, own, oerr := gitcli.RepoOf(ctx, repo)
@@ -199,14 +220,25 @@ func onlyMerged(ctx context.Context, repo, dir string, merged []string) bool {
 	if err != nil || !mergedIn(ctx, repo, head, merged) {
 		return false
 	}
-	if _, err := os.Lstat(filepath.Join(dir, ".gitmodules")); err == nil {
+	lock, err := gitcli.Run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", "locked")
+	if err != nil || isThere(strings.TrimSpace(lock)) || isThere(filepath.Join(dir, ".gitmodules")) {
 		return false
 	}
-	_, changes, _, err := gitcli.Porcelain(ctx, dir)
-	return err == nil && len(changes) == 0
+	if _, changes, _, err := gitcli.Porcelain(ctx, dir); err != nil || len(changes) > 0 {
+		return false
+	}
+	moved, changed, unknown, err := checkoutIntact(ctx, dir, head)
+	return err == nil && !moved && len(changed)+len(unknown) == 0
 }
 
-// goneFolder begins the name of a folder being removed.
+// isThere reports whether something is at path, or may be.
+func isThere(path string) bool {
+	_, err := os.Lstat(path)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// goneFolder begins the name of a folder being removed, given to one that may
+// go (dropFolder) and to nothing else in a run's folder.
 const goneFolder = ".gone-"
 
 // errRunBusy is a run with something of it running or a preview open, or a
@@ -214,10 +246,10 @@ const goneFolder = ".gone-"
 var errRunBusy = errors.New("something of the run is running")
 
 // dropFolder removes the worktree dir of repo, its place first and in one
-// step, so that no stop of the server leaves a part of it there. git keeps one
-// that is locked, and so does this. It is made under the lock every worktree
-// is made under, which may be long in coming: a run opened again, a preview,
-// and what somebody did in dir meanwhile are seen there first.
+// step, so that no stop of the server leaves a part of it there. It is made
+// under the lock every worktree is made under, which may be long in coming: a
+// run opened again, a preview, and what somebody did in dir meanwhile are seen
+// there first.
 func (e *Engine) dropFolder(ctx context.Context, runID, repo, dir string, merged []string, inUse func(dir string) bool) error {
 	gone := filepath.Join(filepath.Dir(dir), goneFolder+filepath.Base(dir))
 	if err := func() error {
@@ -274,11 +306,11 @@ func mergeTargets(ctx context.Context, repo string) []string {
 // mergedIn reports whether all of commit is in one of into: it is an ancestor
 // of it, or its changes are all there, merged as another commit.
 func mergedIn(ctx context.Context, repo, commit string, into []string) bool {
-	return slices.ContainsFunc(into, func(target string) bool {
-		if ok, err := isAncestor(ctx, repo, commit, target); err != nil || ok {
-			return err == nil
-		}
-		ok, err := gitcli.AllIn(ctx, repo, commit, target)
-		return err == nil && ok
-	})
+	in := func(is func(ctx context.Context, repo, commit, target string) (bool, error)) bool {
+		return slices.ContainsFunc(into, func(target string) bool {
+			ok, err := is(ctx, repo, commit, target)
+			return err == nil && ok
+		})
+	}
+	return in(isAncestor) || in(gitcli.AllIn)
 }

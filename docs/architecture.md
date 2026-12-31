@@ -460,11 +460,12 @@ an npm install shares its packages between the trees (`packages.go`): the
 first tree's `node_modules` is kept as a set under
 `.conductor/packages/node_modules/<command>/<what it installs>` (under that
 name, so that a test runner or a linter of the project's own folder passes
-over it) and hard-linked into the
-next tree, npm confirming it there; npm replaces a file rather than write
-into it, so a tree's change is its own, and a set whose files were written
-in place is not handed on. (While two trees share a file, an edit made
-inside it by hand shows in both, as with pnpm's store.) The
+over it) and shared with the next tree (`shareFile`: a clone of each file on
+macOS, a hard link elsewhere), npm confirming it there; npm replaces a file
+rather than write into it, so a tree's change is its own, and a set is handed
+on only byte for byte as npm left it. (While two trees have one hard-linked
+file, what a program writes into it in place shows in both, as with pnpm's
+store.) The
 checkout runs the manifest's verify steps after the task's checks. The
 prerequisites run once per run in the crew's directory before the first
 attempt, and again at each unpause. Every step goes through the tree's
@@ -485,10 +486,12 @@ stays. Once a run is finished its members' sessions end with their agents'
 turns, and once every result it took is merged its folders are removed
 (`tidy.go`, looked at every minute from `RunMaintenance`): merged is what the
 crew folder's own branch, the one it follows or the one `origin` calls its
-own holds, as this repository knows them, by ancestry or by content (`git
-merge-tree`, so a squash and a rebase count whoever hosts the repository),
-and a folder with anything of its own (a commit, a change, an unknown file, a
-repository) or somebody in it stays, as every branch does. A stop ends the run's services beside its sessions before
+own holds, as this repository knows them, by ancestry or by content
+(`gitcli.AllIn`, a `git merge-tree` that changes nothing, now or at the
+commit that squashed the work, so a squash and a rebase count whoever hosts
+the repository), and a folder with anything of its own (a commit, a change, an
+unknown file, a repository) or somebody in it, a process that outlived its
+session's stop too, stays, as every branch does. A stop ends the run's services beside its sessions before
 `recordStop`, and the server's shutdown arms a cut-off first
 (`Engine.Draining`) so the teardown fits its budget; a service or a check a crash
 left running is reported at the next start, never signalled. The run page shows
