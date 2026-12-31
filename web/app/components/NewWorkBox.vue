@@ -320,8 +320,8 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
     </template>
     <template #footer>
       <div class="flex w-full flex-col gap-3">
-        <div v-if="onStart" class="flex w-full flex-wrap items-center gap-x-4 gap-y-2">
-          <UTooltip text="The agent runs commands and changes files without asking you.">
+        <div class="flex w-full flex-wrap items-center gap-x-4 gap-y-2">
+          <UTooltip v-if="onStart" text="The agent runs commands and changes files without asking you.">
             <div class="flex min-w-0 items-center max-sm:min-h-11" :inert="submitting || undefined" data-launch-yolo>
               <USwitch v-model="yoloShown" :disabled="!!yoloOff" :ui="{ label: 'font-medium' }" data-yolo-switch>
                 <template #label>Yolo <span class="font-normal text-muted" data-yolo-words>{{ yoloOff || 'runs without asking' }}</span></template>
