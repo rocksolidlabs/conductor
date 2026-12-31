@@ -333,20 +333,24 @@ function show(from: HTMLElement[]) {
   if (card) el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
   stood = atChatEnd(el)
 }
+/** The pane has drawn its talk whole: until then each draw is its first again, as older entries come above what it drew. */
+const isReadIn = () => !!conn.welcome.value && !conn.transcript.due
+let readIn = isReadIn()
 /**
  * The draw under way: whether the person stood at the end before it (while the observer has not yet seen a pane of another size, as the
  * last look found), the cards that stood drawn, and those that grow in it with no entry coming (their `drawing`). One step after it
  * places its cards together. One who reads further up stays.
  */
-let draw: { stood: boolean; had: HTMLElement[]; grown: (string | undefined)[] } | undefined
+let draw: { first: boolean; stood: boolean; had: HTMLElement[]; grown: (string | undefined)[] } | undefined
 function drawing(question?: string) {
   if (!draw) {
     const el = scroller.value
-    draw = { stood: !el || props.tile || (paneSize(el) === pane ? atChatEnd(el) : stood), had: cards(), grown: [] }
+    draw = { first: !readIn, stood: !readIn || !el || props.tile || (paneSize(el) === pane ? atChatEnd(el) : stood), had: cards(), grown: [] }
+    readIn = isReadIn()
     void nextTick(() => {
       const d = draw!
       draw = undefined
-      if (d.stood) show(cards().filter((c) => !d.had.includes(c) || d.grown.includes(c.dataset.question)))
+      if (d.stood) show(cards().filter((c) => d.first || !d.had.includes(c) || d.grown.includes(c.dataset.question)))
     })
   }
   if (question) draw.grown.push(question)

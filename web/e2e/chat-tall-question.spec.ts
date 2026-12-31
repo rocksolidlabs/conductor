@@ -504,3 +504,60 @@ test('lines pasted into the box while the agent talks leave its reader at the en
     await page.context().close()
   }
 })
+
+for (const [ask, count, talk] of [
+  ['ask both', 2, 'short'],
+  ['ask three', 3, 'short'],
+  ['ask both', 2, 'long'],
+] as const)
+  test(`a chat of a ${talk} talk opened anew with ${count} tall questions, never in a terminal, is read from the first of them, then the next, then the end`, async ({ browser }) => {
+    const s = await own.api.ok<Session>('POST', '/api/sessions', { agentId: 'claude-open', name: `e2e tall straight ${talk} ${count}`, way: 'protocol' })
+    sessions.push(s.id)
+    const page = await dayPage(browser, { server: own.started, ...LOW[0]! })
+    await tapWire(page)
+    try {
+      budget(10 * STEP_MS + 10 * LONG_MS)
+      await openSession(page, s.id, 'protocol')
+      let conv = ''
+      await expect
+        .poll(async () => {
+          const now = await own.api.session(s.id)
+          conv = now.way === 'protocol' && now.agentSession?.id !== s.agentSession?.id ? (now.agentSession?.id ?? '') : ''
+          return conv
+        }, { timeout: LONG_MS })
+        .not.toBe('')
+      await expect(chat(page).locator('[data-chat-starting]')).toHaveCount(0, { timeout: LONG_MS })
+      await say(page, Array.from({ length: 30 }, (_, i) => `row ${i + 1}`).join('\n'))
+      await expect(chat(page).locator('[data-chat-turn][data-turn-outcome="done"]').last()).toContainText('stub chat: row 1', { timeout: LONG_MS })
+      if (talk === 'long') {
+        await say(page, 'many')
+        await expect(chat(page).locator('[data-chat-turn][data-turn-outcome="done"]').last()).toContainText('stub chat: many', { timeout: LONG_MS })
+      }
+      await say(page, ask)
+      for (let n = 1; n <= count; n++) {
+        if (n > 1) writeFileSync(stubFile(own, conv, 'again'), String(n - 1))
+        await expect(open(page)).toHaveCount(n, { timeout: LONG_MS })
+      }
+      const wire = wires.get(page)!
+      wire.passed.length = 0
+      await page.reload()
+      await expect(open(page)).toHaveCount(count, { timeout: LONG_MS })
+      await expect(chat(page)).toContainText('stub chat: row 1', { timeout: LONG_MS })
+      await expect(chat(page).locator('[data-notice-code="moved"]')).toHaveCount(0)
+      // The open questions first, then the oldest entries, then, of a long talk, the ones between.
+      const pages = () => wire.passed.filter((t) => t.includes('{"t":"page","entries"')).length
+      await expect.poll(pages, { timeout: LONG_MS }).toBe(talk === 'long' ? 3 : 2)
+      if (talk === 'long') await expect(chat(page)).toContainText('piece 150 ')
+      await settled(page)
+      for (let n = 0; n < count; n++) {
+        await isTall(page, cards(page).nth(n))
+        await atFirstLine(cards(page).nth(n))
+        await press(page, cards(page).nth(n))
+        await expect(open(page)).toHaveCount(count - n - 1, { timeout: LONG_MS })
+      }
+      await expect(chat(page)).toContainText('stub was told: Red', { timeout: LONG_MS })
+      await atEnd(page)
+    } finally {
+      await page.context().close()
+    }
+  })

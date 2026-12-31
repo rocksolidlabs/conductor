@@ -105,6 +105,8 @@ export class Transcript {
   /** Back from its terminal: the window `readAway` reads (after `after`, before `before`), and the highest mark taken since it left. */
   private returning: { after: number; before: number; mark: number } | null = null
   private size = 0
+  /** The chat is still read in: what its welcome named, until the page holds all of it or its own read-back ended. Null on a resume. */
+  due: Welcome['transcript'] | null = null
 
   /** The entries in seq order. */
   list(): TranscriptEntry[] {
@@ -128,6 +130,7 @@ export class Transcript {
     // Its replay opens its own gap, from its own last seq down; what an earlier connection heard may have changed since.
     this.back = null
     if (w.transcript && w.transcript.mark < this.mark) this.clear()
+    this.due = (!this.mark && w.transcript?.last && w.transcript) || null
   }
 
   /** The session runs in its terminal now (a `way` message, a welcome): what it adds meanwhile is read back on its return. */
@@ -181,6 +184,12 @@ export class Transcript {
     }
   }
 
+  /** The connection's own read-back ended, whole or not: the chat counts as read in, which its page is told. */
+  readIn(): void {
+    this.due = null
+    this.version++
+  }
+
   clear(): void {
     this.entries.clear()
     this.mark = 0
@@ -208,8 +217,11 @@ export class Transcript {
       return true
     }
     if (msg.t !== 'page' || msg.reqId) return false
-    if (!pageValid(msg.entries)) return false
+    if (!pageValid(msg.entries)) return !!(this.due = null)
     for (const e of msg.entries) this.put(e)
+    let seq = this.due?.first ?? 0
+    while (this.entries.has(seq)) seq++
+    if (this.due && seq > this.due.last) this.due = null
     const top = msg.entries.reduce((m, e) => Math.max(m, e.mark), 0)
     if (msg.more && msg.entries.length) {
       this.back ??= { before: msg.last + 1, mark: this.mark, heard: new Set() }

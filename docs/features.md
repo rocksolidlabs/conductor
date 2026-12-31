@@ -1272,9 +1272,8 @@ not take stays in its terminal, the switch saying which.
   or above the talk or the window gets smaller; a card taller than the pane
   opens at its first line, and answered here it takes you on to the next such
   card, or else to the end (#1461). Further up nothing moves what you read,
-  but such an answer and a
-  message you send: it takes you to the end. Back from the terminal the chat
-  shows its newest.
+  but such an answer and a message you send: it takes you to the end. Back
+  from the terminal the chat shows its newest.
 
 - **When Chat is off for a Codex session.** A Codex terminal's window title
   names the conversation it shows (Conductor asks Codex for it at the

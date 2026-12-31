@@ -135,7 +135,7 @@ describe('the chat', () => {
     // A tile never answers (permissionFoot: a tile's foot is never buttons).
     expect(view).toContain("const canAnswer = computed(() => foot.value === 'buttons')")
     expect(permissionFoot({ tile: true, readOnly: false, answerer: true })).not.toBe('buttons')
-    expect(view).toContain('draw = { stood: !el || props.tile || ')
+    expect(view).toContain('draw = { first: !readIn, stood: !readIn || !el || props.tile || ')
     expect(view).toContain('const card = !props.tile && from.find(isTall)')
     expect(view).toContain(':inert="tile || undefined"')
     expect(view).toContain(':data-chat-tile="tile ? \'\' : undefined"')

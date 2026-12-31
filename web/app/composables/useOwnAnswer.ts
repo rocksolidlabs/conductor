@@ -1,9 +1,9 @@
 import type { TranscriptEntry } from '~/utils/protocol'
 
 /** Whether a chat's card is open and higher than the pane it stands in, less the 12 px of room above and under the pane's rows. */
-export function isTall(card: HTMLElement): boolean {
-  const pane = card.closest<HTMLElement>('[data-chat-scroll]')
-  return !!pane && card.dataset.permissionState === 'open' && card.offsetHeight > pane.clientHeight - 24
+export function isTall(card: HTMLElement | null): boolean {
+  const pane = card?.closest<HTMLElement>('[data-chat-scroll]')
+  return !!card && !!pane && card.dataset.permissionState === 'open' && card.offsetHeight > pane.clientHeight - 24
 }
 
 /**
@@ -15,10 +15,7 @@ export function useOwnAnswer(card: () => HTMLElement | null, entry: () => Transc
   let tall = false
   watch(() => taken.value && entry().state !== 'open', (over) => over && tall && done(), { flush: 'post' })
   return {
-    given: () => {
-      const el = card()
-      tall = !!el && isTall(el)
-    },
+    given: () => (tall = isTall(card())),
     took: (always = false) => {
       tall ||= always
       taken.value = true

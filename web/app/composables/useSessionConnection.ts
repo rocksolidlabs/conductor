@@ -229,6 +229,7 @@ export function useSessionConnection(createTransport: () => TerminalTransport): 
       .catch(() => undefined)
       .finally(() => {
         if (!beside && reading === t) reading = undefined
+        if (!beside && transport.value === t) transcript.readIn()
         transcriptVersion.value = transcript.version
       })
   }

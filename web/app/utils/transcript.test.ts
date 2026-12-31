@@ -27,6 +27,44 @@ describe('Transcript', () => {
     expect(t.entries.size).toBe(2)
   })
 
+  it('saysWhetherAChatIsStillReadIn: until every entry its welcome names is held, or its own read-back ended however it did; never on a resume', () => {
+    const page = (from: number, to: number, more = false) => ({ t: 'page' as const, entries: Array.from({ length: to - from + 1 }, (_, i) => e(from + i, from + i)), first: 1, last: 151, ...(more ? { more } : {}) })
+    const opened = () => {
+      const t = new Transcript()
+      t.welcome({ way: 'protocol', transcript: { first: 1, last: 151, mark: 151 } })
+      return t
+    }
+    const t = opened()
+    // The open question first, then the oldest entries, then the ones between.
+    for (const [from, to] of [[151, 151], [1, 80]] as const) {
+      t.take(page(from, to))
+      expect(t.due).not.toBeNull()
+    }
+    t.take(page(81, 150))
+    expect(t.due).toBeNull()
+    // Over, it stays over for the connection; one made again after a mark held misses changes alone.
+    t.take({ t: 'entry', entry: e(152, 152) })
+    expect(t.due).toBeNull()
+    t.welcome({ way: 'protocol', transcript: { first: 1, last: 160, mark: 170 } })
+    expect(t.due).toBeNull()
+    // A read-back that ended, whole or not, is one more version: the page draws, and knows.
+    const back = opened()
+    back.take(page(100, 151, true))
+    expect(back.due).not.toBeNull()
+    const was = back.version
+    back.readIn()
+    expect(back.due).toBeNull()
+    expect(back.version).toBe(was + 1)
+    // A page refused is never held: nothing waits for it.
+    const refused = opened()
+    expect(refused.take({ ...page(1, 1), entries: [{ seq: 1 } as TranscriptEntry] })).toBe(false)
+    expect(refused.due).toBeNull()
+    // A chat with nothing in it has nothing to read in.
+    const empty = new Transcript()
+    empty.welcome({ way: 'protocol', transcript: { first: 0, last: 0, mark: 0 } })
+    expect(empty.due).toBeNull()
+  })
+
   it('keepsResumePoint: the highest mark held is the next hello\'s transcriptAfter, and a replay that left changes out moves it only once read back', async () => {
     const t = new Transcript()
     t.take({ t: 'entry', entry: e(1, 5) })

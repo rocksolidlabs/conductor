@@ -40,6 +40,7 @@
 //
 // The chat's screens' specs (row 7) script a turn by words in its message, each where it says:
 //   "steps"      two Bash steps (`ls`, `cat notes.txt`) with their outputs, before the words
+//   "many"       150 pieces of words of about 1.5 KiB each, before the turn's words
 //   "edit"       an Edit step that really writes notes.txt in the folder (a line added), its patch the file change's diff
 //   "hold"       the turn's words wait at a gate of its own: <conversation>.held is written as it waits, and it goes on once
 //                <conversation>.go exists in $HOME/.stub-sessions (or the turn is interrupted)
@@ -354,6 +355,10 @@ async function steps(text) {
     const b = toolUse('Bash', { command: 'cat notes.txt', description: 'Read the notes' })
     toolResult(b, 'alpha\nbeta', false, { stdout: 'alpha\nbeta', stderr: '', interrupted: false, isImage: false })
   }
+  // Written at once, about 1.5 KiB each: the session's replay of them takes more than one page.
+  for (let i = 0; /\bmany\b/.test(text) && i < 150; i++)
+    send({ type: 'assistant', message: { model: 'stub', id: id('msg'), type: 'message', role: 'assistant', content: [{ type: 'text', text: `piece ${i + 1} ${'word '.repeat(298)}` }],
+      stop_reason: null, usage: { input_tokens: 2, output_tokens: 3 } }, parent_tool_use_id: null, session_id: session, uuid: uuid() })
   if (/\bedit\b/.test(text)) {
     const path = join(process.cwd(), 'notes.txt')
     const before = existsSync(path) ? readFileSync(path, 'utf8') : ''
