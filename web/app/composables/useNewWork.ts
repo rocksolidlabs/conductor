@@ -699,7 +699,7 @@ function makeNewWork() {
     yoloShown, yoloOff, accounts, adapter, account, decided, takesAccount, accountsUnread,
     model, modelError, modelNames, modelTwice, argsShown, argsProblem, recipeArgs, runsView,
     capacityQuery, usageOpen, usageFace, note, plainServer, command, localReady, arrived,
-    folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, enterSays, usedFolders, folderNow, folderChosen,
+    folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, enterSays, usedFolders, folderNow, folderChosen, readFolder,
     moreOpen, hasMore, moreLine,
   }
 }

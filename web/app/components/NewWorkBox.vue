@@ -17,7 +17,7 @@ const work = useNewWork()
 const {
   state, message, onTaskInput, messageError, hasWords, submitting, starting, launchable, error, errorCode,
   offered, listNote, yoloShown, yoloOff, note, nameField, argsProblem, argsShown,
-  folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, usedFolders, folderNow, folderChosen, runsOnChoice, enterSays, runAs, moreLine,
+  folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, usedFolders, folderNow, folderChosen, readFolder, runsOnChoice, enterSays, runAs, moreLine,
 } = work
 const whoId = useId()
 const root = useTemplateRef<HTMLElement>('root')
@@ -30,6 +30,7 @@ const folderLine = useTemplateRef<{ check: () => Promise<boolean>; blocks: boole
 const lineBlocks = computed(() => !!folderLine.value?.blocks)
 function onFolderAllowed() {
   cwdRefused.value = null
+  void readFolder()
   void nextTick(() => find('[data-new-work-start]')?.focus())
 }
 async function folderReady(): Promise<boolean> {
@@ -217,9 +218,10 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
             <button type="button" class="rounded-md border border-dashed border-accented px-2 py-1 text-sm text-muted hover:text-default max-sm:min-h-11" :aria-expanded="another" data-new-work-another @click="toggleAnother">{{ runsOnChoice ? 'Another folder or machine' : 'Another folder' }}</button>
           </div>
           <div v-if="another" class="mt-2 flex flex-col gap-1.5" data-new-work-another-panel>
+            <!-- Above the field, whose list opens under it as it gets the cursor. -->
+            <UButton v-if="runsOnChoice" label="On this computer" icon="i-lucide-laptop" color="neutral" variant="outline" size="sm" class="self-start max-sm:min-h-11" data-new-work-local @click="onThisComputer" />
             <DirInput v-model="state.cwd" :placeholder="folderPlaceholder" name="cwd" picker-title="Where the session runs" lined />
             <p v-if="state.cwd && readLine(folderNow)" class="text-sm text-muted [overflow-wrap:anywhere]" data-new-work-read>{{ readLine(folderNow) }}</p>
-            <UButton v-if="runsOnChoice" label="On this computer" icon="i-lucide-laptop" color="neutral" variant="outline" size="sm" class="self-start max-sm:min-h-11" data-new-work-local @click="onThisComputer" />
           </div>
           <FolderAllowLine ref="folderLine" :path="folderSent" :off="folderUnchecked" @use="(p: string) => (state.cwd = p)" @allowed="onFolderAllowed" @leave="open = false" />
           <template v-if="folderRefusal && !lineBlocks" #error>
