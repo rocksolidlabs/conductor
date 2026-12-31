@@ -557,22 +557,19 @@ describe('Keep in Dispatch', () => {
     await settle()
     expect(work.state).toMatchObject({ name: '', args: '' })
   })
-  it.each([
-    ['the same words standing: they go with the Name and the arguments', undefined, { name: '', args: '' }, ''],
-    ['other words written since: nothing goes', 'The next thing.', { name: 'cart', args: '--model=earlier' }, 'The next thing.'],
-  ])('a keep answered in a later opening, %s', async (_, since, left, words) => {
+  it('a keep answered in a later opening takes no field of it but its own words: a clone opened meanwhile keeps its arguments', async () => {
     const { work, page } = await box()
-    Object.assign(work.state, { name: 'cart', args: '--model=earlier' })
+    work.state.args = '--verbose'
     void work.keep(page)
     await settle()
     await closed()
-    useLaunchModal().box.value = true
+    useLaunchModal().show(cloneOf)
     await settle()
-    if (since) work.message.value = since
+    work.state.name = 'copy'
     keeps.calls[0]!.answer(kept('CND-7'))
     await settle()
-    expect(work.state).toMatchObject(left)
-    expect([work.message.value, useLaunchModal().box.value]).toEqual([words, true])
+    expect(work.state).toMatchObject({ name: 'copy', args: '--verbose' })
+    expect([work.message.value, useLaunchModal().open.value]).toEqual(['', true])
   })
   it('with no answer the same words go again under the same id, other words under another; after a refusal too', async () => {
     const { work, page, told } = await box()
@@ -849,6 +846,31 @@ describe('the box opens on the agent used last, never on the shell', () => {
     await closed()
     await opened(undefined, list())
     expect(work.state.agentId).toBe('shell')
+  })
+  it('the last agent back in the list only as it is read again: it is picked, unless another was picked meanwhile', async () => {
+    const work = await opened(undefined, list('claude', 'codex'))
+    await start(work, 'codex')
+    for (const pick of ['', 'shell']) {
+      // The page's last catalog has no Codex.
+      await opened(undefined, list('claude'))
+      await start(work, 'shell')
+      useLaunchModal().show()
+      await settle()
+      expect(work.state.agentId).toBe('claude')
+      if (pick) work.state.agentId = pick
+      await settle()
+      catalog.calls.at(-1)!.answer(list('claude', 'codex'))
+      await settle()
+      expect(work.state.agentId).toBe(pick || 'codex')
+      await closed()
+    }
+  })
+  it('an agent installed since the page read its list with nothing but the shell is picked', async () => {
+    const work = await opened(undefined, list())
+    expect(work.state.agentId).toBe('shell')
+    await closed()
+    await opened(undefined, list('claude'))
+    expect(work.state.agentId).toBe('claude')
   })
   it('the dialog opened for the shell keeps it', async () => {
     const work = await opened({ agentId: 'shell' }, list('claude'))
