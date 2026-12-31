@@ -54,6 +54,9 @@ type catalogEntry struct {
 	// OpensChat says a launch of the agent as Chat that carries no first
 	// message opens in Chat (opensChat): true, or absent, never false.
 	OpensChat bool `json:"opensChat,omitempty"`
+	// Efforts are the levels of effort a launch of the agent may ask for
+	// (POST /api/sessions' effort), the lowest first; absent for none.
+	Efforts []string `json:"efforts,omitempty"`
 }
 
 // takesFirstMessage says a launch of a takes a first message: the server
@@ -82,6 +85,12 @@ func entry(a catalog.Agent, cat, base catalog.Catalog, installed func(program st
 			e.Available = false
 		}
 	}
+	return e
+}
+
+// withEfforts is e with the levels of effort a launch of its agent may ask for.
+func (s *Server) withEfforts(e catalogEntry) catalogEntry {
+	e.Efforts = s.effortsOf(e.Agent)
 	return e
 }
 
@@ -118,10 +127,11 @@ type saveAgentRequest struct {
 	Available json.RawMessage `json:"available,omitempty"`
 	Checking  json.RawMessage `json:"checking,omitempty"`
 	Recheck   json.RawMessage `json:"recheck,omitempty"`
-	// FirstMessage and OpensChat, which the listing adds, are taken and
-	// ignored too.
+	// FirstMessage, OpensChat and Efforts, which the listing adds, are taken
+	// and ignored too.
 	FirstMessage json.RawMessage `json:"firstMessage,omitempty"`
 	OpensChat    json.RawMessage `json:"opensChat,omitempty"`
+	Efforts      json.RawMessage `json:"efforts,omitempty"`
 }
 
 // handleCatalog lists the launchable agents, env values masked, and the IDs
@@ -233,7 +243,7 @@ func (s *Server) entriesOf(ctx context.Context, cat catalog.Catalog, list []cata
 	identity := func(a catalog.Agent) *Identity { return ids[a.ID] }
 	out := make([]catalogEntry, 0, len(list))
 	for _, a := range list {
-		e := entry(a, cat, s.base, installed, identity)
+		e := s.withEfforts(entry(a, cat, s.base, installed, identity))
 		if len(a.Command) > 0 {
 			ans := answers[a.Command[0]]
 			e.OnWindows = ans.onWindows
@@ -283,7 +293,7 @@ func (s *Server) saveAgent(ctx context.Context, a catalog.Agent) (catalogEntry, 
 	if aerr != nil {
 		return catalogEntry{}, aerr
 	}
-	return entry(saved, cat, s.base, s.installedNow(ctx), s.identityNow(ctx)), nil
+	return s.withEfforts(entry(saved, cat, s.base, s.installedNow(ctx), s.identityNow(ctx))), nil
 }
 
 // storeAgent is saveAgent's edit. It holds catalogEditMu from reading the
@@ -394,7 +404,7 @@ func (s *Server) unhideAgent(ctx context.Context, id string) (catalogEntry, bool
 	if aerr != nil {
 		return catalogEntry{}, false, aerr
 	}
-	return entry(a, cat, s.base, s.installedNow(ctx), s.identityNow(ctx)), ok, nil
+	return s.withEfforts(entry(a, cat, s.base, s.installedNow(ctx), s.identityNow(ctx))), ok, nil
 }
 
 // unhide is unhideAgent's edit, under catalogEditMu: it returns the agent the
@@ -450,7 +460,7 @@ func (s *Server) cloneAgent(ctx context.Context, from string, a catalog.Agent) (
 	if aerr != nil {
 		return catalogEntry{}, aerr
 	}
-	return entry(saved, cat, s.base, s.installedNow(ctx), s.identityNow(ctx)), nil
+	return s.withEfforts(entry(saved, cat, s.base, s.installedNow(ctx), s.identityNow(ctx))), nil
 }
 
 // storeClone saves a, a client's copy of the agent from, filled from the

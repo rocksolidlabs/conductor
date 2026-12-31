@@ -132,6 +132,34 @@ func TestLastLaunchAfter(t *testing.T) {
 	}
 }
 
+// Each agent keeps its last effort beside its model, for that agent alone; a record without one reads whole, and one at every
+// bound is under the record's.
+func TestLastLaunchKeepsTheEffort(t *testing.T) {
+	d := emptyLastLaunch().after("claude", "", "opus", "").withEffort("claude", "high").after("codex", "", "", "").withEffort("codex", "")
+	if d.Models["claude"].Effort != "high" || d.Models["codex"].Effort != "" || !d.sound() {
+		t.Fatalf("kept: %+v", d.Models)
+	}
+	if d = d.after("claude", "", "opus", "").withEffort("claude", ""); d.Models["claude"].Effort != "" {
+		t.Fatalf("a launch with none: %+v", d.Models["claude"])
+	}
+	if d = d.withEffort("claude", strings.Repeat("x", maxEffortLen+1)); d.Models["claude"].Effort != "" || !d.sound() {
+		t.Fatal("an effort past its bound was kept")
+	}
+	d.Models["claude"] = lastLaunchModel{Names: []string{}, Effort: strings.Repeat("x", maxEffortLen+1)}
+	if d.sound() {
+		t.Fatal("a record with an effort past its bound reads as sound")
+	}
+	var old lastLaunch
+	if err := json.Unmarshal([]byte(`{"v":1,"agent":"claude","models":{"claude":{"model":"opus","names":["opus"]}},"order":["claude"]}`), &old); err != nil || !old.sound() || old.Models["claude"].Effort != "" {
+		t.Fatalf("a record of before: %v %+v", err, old)
+	}
+	e := newBindEnv(t, nil)
+	e.launch(t, "claude-p", map[string]any{"effort": "high"})
+	if m := lastLaunchOf(t, e.testEnv).Models["claude-p"]; m.Effort != "high" {
+		t.Fatalf("a launch's effort: %+v", m)
+	}
+}
+
 // A record that does not read (broken, past its bound, of another shape) is read as none, and the next launch writes a whole one.
 func TestLastLaunchReadsABrokenRecordAsNone(t *testing.T) {
 	e := newTestEnv(t, nil)

@@ -29,6 +29,9 @@ import (
 
 var errShuttingDown = errors.New("server shutting down")
 
+// maxLaunchArgs is the most arguments of its own a launch takes.
+const maxLaunchArgs = 64
+
 type createSessionRequest struct {
 	AgentID string   `json:"agentId"`
 	Name    string   `json:"name"`
@@ -45,6 +48,10 @@ type createSessionRequest struct {
 	// adapter's flag ("" for the agent's default).
 	Account string `json:"account,omitempty"`
 	Model   string `json:"model,omitempty"`
+	// Effort is how hard the agent thinks, one of its own levels
+	// (effortsOf); "" for the agent's default. It joins Args as the agent's
+	// own argument, so the record, a resume and a clone carry it with them.
+	Effort string `json:"effort,omitempty"`
 	// Message is the launch's first message (P19): typed into the agent
 	// once the session is ready (crew.TypeFirstMessage), at most
 	// proto.MaxSubmit bytes; spaces alone are none. A session launched
@@ -191,7 +198,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	// Kept for the next opening of Launch agent and the welcome, after a
 	// restart too (last_launch.go): never its arguments, name or task.
-	s.noteLaunch(req.AgentID, req.Cwd, req.Model, req.Way)
+	s.noteLaunch(req.AgentID, req.Cwd, req.Model, req.Effort, req.Way)
 	switch {
 	case req.opens:
 		// It opens in Chat: its first welcome said so (Options.Opens), and
@@ -277,7 +284,7 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	if len(req.Args) > 0 && !agent.AllowArgs && !req.conductorArgs {
 		return nil, newAPIError(http.StatusBadRequest, "args_not_allowed", "this agent does not accept extra arguments")
 	}
-	if len(req.Args) > 64 {
+	if len(req.Args) > maxLaunchArgs {
 		return nil, newAPIError(http.StatusBadRequest, "invalid_request", "too many arguments")
 	}
 	for _, a := range req.Args {
@@ -290,6 +297,14 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 			return nil, aerr
 		}
 	}
+	effortArgs, aerr := s.launchEffort(agent, req.Effort, req.Args)
+	if aerr != nil {
+		return nil, aerr
+	}
+	if len(req.Args)+len(effortArgs) > maxLaunchArgs {
+		return nil, newAPIError(http.StatusBadRequest, "invalid_request", "too many arguments")
+	}
+	req.Args = append(slices.Clip(req.Args), effortArgs...)
 	cwdInput := req.Cwd
 	if cwdInput == "" {
 		cwdInput = agent.Cwd

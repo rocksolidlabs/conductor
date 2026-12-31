@@ -141,6 +141,55 @@ func TestModelFlagsMatchTheCLIs(t *testing.T) {
 	}
 }
 
+// An effort is the agent's own: Claude Code's help lists its flag and exactly
+// the levels, and Codex reads the setting and lists each of them for every
+// model it offers.
+func TestEffortsMatchTheCLIs(t *testing.T) {
+	t.Run("claude", func(t *testing.T) {
+		e, help := adapter(t, "claude").Effort, helpOf(t, "claude")
+		inHelp(t, "claude", help, e.Args("high"))
+		if !strings.Contains(strings.Join(strings.Fields(help), " "), "("+strings.Join(e.Levels, ", ")+")") {
+			t.Errorf("claude's help does not list %v", e.Levels)
+		}
+	})
+	t.Run("codex", func(t *testing.T) {
+		e := adapter(t, "codex").Effort
+		if out, err := codexTakes(t, "effort", e.Args("high")...); err != nil {
+			t.Fatalf("codex refuses %q: %v\n%s", e.Args("high"), err, out)
+		}
+		out, err := runCLI(t, cli(t, "codex"), "debug", "models")
+		if err != nil {
+			t.Fatalf("codex debug models: %v\n%s", err, out)
+		}
+		at := strings.Index(out, "{")
+		if at < 0 {
+			t.Fatalf("codex debug models prints no JSON:\n%.400s", out)
+		}
+		var list struct {
+			Models []struct {
+				Slug   string `json:"slug"`
+				Levels []struct {
+					Effort string `json:"effort"`
+				} `json:"supported_reasoning_levels"`
+			} `json:"models"`
+		}
+		if err := json.NewDecoder(strings.NewReader(out[at:])).Decode(&list); err != nil || len(list.Models) == 0 {
+			t.Fatalf("codex debug models: %v, %d models", err, len(list.Models))
+		}
+		for _, m := range list.Models {
+			has := map[string]bool{}
+			for _, l := range m.Levels {
+				has[l.Effort] = true
+			}
+			for _, level := range e.Levels {
+				if !has[level] {
+					t.Errorf("codex's %s has no effort %s: %v", m.Slug, level, m.Levels)
+				}
+			}
+		}
+	})
+}
+
 func TestClaudeAllowedToolsMatchesTheCLI(t *testing.T) {
 	inHelp(t, "claude", helpOf(t, "claude"), adapter(t, "claude").AllowTools("conductor"))
 }

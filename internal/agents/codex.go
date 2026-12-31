@@ -200,7 +200,15 @@ func codexAdapter() Adapter {
 			return []string{"--model=" + model}
 		},
 		ChoosesModel: codexChoosesModel,
-		Flags:        codexFlags,
+		// `codex debug models` (0.179.0) lists each model's levels: these are
+		// the ones every model it offers has, the most a launch that may
+		// name any of them can promise. Its help names none.
+		Effort: &EffortRecipe{
+			Levels: []string{"low", "medium", "high", "xhigh", "max"},
+			Args:   func(level string) []string { return []string{"-c", "model_reasoning_effort=" + level} },
+			Chosen: func(args []string) bool { return codexOverrides(args, "model_reasoning_effort") },
+		},
+		Flags: codexFlags,
 		// Codex asks before every tool of an MCP server ("Allow the
 		// conductor MCP server to run tool …?" in 0.163.0), whatever the
 		// sandbox, unless the server's default_tools_approval_mode is
@@ -265,9 +273,17 @@ const codexReadOnlyApprovals = `approval_policy={granular={sandbox_approval=fals
 // attached or not), or a configuration override of model (-c or --config,
 // its key=value apart or attached).
 func codexChoosesModel(args []string) bool {
-	model := func(kv string) bool {
+	return codexOverrides(args, "model") || slices.ContainsFunc(args, func(a string) bool {
+		return a == "--model" || strings.HasPrefix(a, "--model=") || strings.HasPrefix(a, "-m") && !strings.HasPrefix(a, "--")
+	})
+}
+
+// codexOverrides says args hold a configuration override of key (-c or
+// --config, its key=value apart or attached).
+func codexOverrides(args []string, key string) bool {
+	names := func(kv string) bool {
 		k, _, ok := strings.Cut(kv, "=")
-		return ok && strings.Trim(strings.TrimSpace(k), `"'`) == "model"
+		return ok && strings.Trim(strings.TrimSpace(k), `"'`) == key
 	}
 	for i, a := range args {
 		next := ""
@@ -275,11 +291,9 @@ func codexChoosesModel(args []string) bool {
 			next = args[i+1]
 		}
 		switch {
-		case a == "--model" || strings.HasPrefix(a, "--model="),
-			strings.HasPrefix(a, "-m") && !strings.HasPrefix(a, "--"),
-			(a == "-c" || a == "--config") && model(next),
-			strings.HasPrefix(a, "--config=") && model(strings.TrimPrefix(a, "--config=")),
-			strings.HasPrefix(a, "-c") && !strings.HasPrefix(a, "--") && len(a) > 2 && model(strings.TrimPrefix(a[2:], "=")):
+		case (a == "-c" || a == "--config") && names(next),
+			strings.HasPrefix(a, "--config=") && names(strings.TrimPrefix(a, "--config=")),
+			strings.HasPrefix(a, "-c") && !strings.HasPrefix(a, "--") && len(a) > 2 && names(strings.TrimPrefix(a[2:], "=")):
 			return true
 		}
 	}

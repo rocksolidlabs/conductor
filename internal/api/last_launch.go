@@ -23,7 +23,7 @@ import (
 // not). It holds the agent launched (never the built-in shell, which is
 // no agent to start with), the folder as the launch named it ("" for the
 // server's default), and for each agent its last model, the model names
-// it was last launched with, newest first, and the way it was launched
+// it was last launched with, newest first, its last effort and the way it was launched
 // (its terminal or Chat): never the arguments (they can hold a key), the
 // task, the name, the account or yolo. A new agent trial the server took
 // (POST /api/crews/templates/compare) records its agents, its folder and,
@@ -73,6 +73,9 @@ type lastLaunchModel struct {
 	// Way is the way it was last launched: "terminal" or "protocol" (as
 	// a chat); none for a record written before ways were kept.
 	Way string `json:"way,omitempty"`
+	// Effort is the effort it was last launched with; none for the agent's
+	// default, and for a record written before efforts were kept.
+	Effort string `json:"effort,omitempty"`
 }
 
 // lastTrialCheck is a folder's last Check line, as its words.
@@ -130,7 +133,7 @@ func (d lastLaunch) sound() bool {
 	seen := make(map[string]bool, len(d.Order))
 	for _, id := range d.Order {
 		m, ok := d.Models[id]
-		if !ok || seen[id] || len(m.Names) > lastLaunchNames || !keptText(m.Model, lastLaunchModelLen) || (m.Way != "" && m.Way != lastWayTerminal && m.Way != lastWayProtocol) {
+		if !ok || seen[id] || len(m.Names) > lastLaunchNames || !keptText(m.Model, lastLaunchModelLen) || !keptText(m.Effort, maxEffortLen) || (m.Way != "" && m.Way != lastWayTerminal && m.Way != lastWayProtocol) {
 			return false
 		}
 		seen[id] = true
@@ -205,6 +208,15 @@ func (d lastLaunch) after(agent, folder, model, way string) lastLaunch {
 		next.Order = next.Order[1:]
 	}
 	return next
+}
+
+// withEffort is d with effort as the one agent was last launched with.
+func (d lastLaunch) withEffort(agent, effort string) lastLaunch {
+	if m, ok := d.Models[agent]; ok && keptText(effort, maxEffortLen) {
+		m.Effort = effort
+		d.Models[agent] = m
+	}
+	return d
 }
 
 // afterTrial is d with a trial of agents in folder, its Check line check
@@ -296,11 +308,11 @@ func (s *Server) changeLastLaunch(change func(lastLaunch) lastLaunch) {
 }
 
 // noteLaunch records a launch on this server that started, the way way.
-func (s *Server) noteLaunch(agent, folder, model, way string) {
+func (s *Server) noteLaunch(agent, folder, model, effort, way string) {
 	if agent == "" {
 		return
 	}
-	s.changeLastLaunch(func(d lastLaunch) lastLaunch { return d.after(agent, folder, model, way) })
+	s.changeLastLaunch(func(d lastLaunch) lastLaunch { return d.after(agent, folder, model, way).withEffort(agent, effort) })
 }
 
 // noteTrial records a new agent trial the server took: its agents, its
