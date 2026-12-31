@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs'
-import type { Browser, Locator, Page } from '@playwright/test'
+import type { Browser, Locator, Page, WebSocketRoute } from '@playwright/test'
 import { dayPage, expect, test, type Session } from './fixtures'
 import { budget, firstTurn, LONG_MS, openSession, say, STEP_MS, stubFile, toChat } from './chat-fixtures'
 import { ownServer, type OwnServer } from './own-server'
@@ -16,6 +16,8 @@ test.beforeAll(async () => {
   own = await ownServer('chat-tall-question', {
     agents: [
       { id: 'codex-proto', from: 'codex', env: { STUB_CODEX_VERSION: '0.172.0', STUB_NODE: process.execPath }, protocol: { name: 'codex-app-server' }, oneWord: true },
+      // One that opens straight in Chat, by its prompt.
+      { id: 'claude-open', from: 'claude', env: { STUB_CLAUDE_VERSION: '2.1.331', STUB_NODE: process.execPath }, promptShape: String.raw`(?m)^> ?[^\n]*\s*\z`, protocol: { name: 'claude-stream-json' } },
       { id: 'asker-proto', from: 'claude', env: { STUB_CLAUDE_VERSION: '2.1.331', STUB_NODE: process.execPath }, protocol: { name: 'claude-stream-json' } },
     ],
   })
@@ -28,7 +30,7 @@ test.afterAll(async () => {
 
 const LOW = [
   { width: 1440, height: 360 },
-  { width: 390, height: 500, touch: true },
+  { width: 390, height: 440, touch: true },
 ]
 const chat = (page: Page) => page.locator('[data-chat-view]')
 const scroller = (page: Page) => chat(page).locator('[data-chat-scroll]')
@@ -42,10 +44,20 @@ const place = (page: Page) => scroller(page).evaluate((el) => el.scrollTop)
 /** How far a card's top lies under the pane's: 12 px where its first line is read. */
 const top = (card: Locator) => card.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest('[data-chat-scroll]')!.getBoundingClientRect().top))
 const atFirstLine = (card: Locator) => expect.poll(() => top(card)).toBe(12)
+/** Well past the pane: at its first line its reader is no longer near the end. */
 const isTall = async (page: Page, card: Locator) =>
-  expect(await card.evaluate((el) => (el as HTMLElement).offsetHeight), 'the card is taller than its pane').toBeGreaterThan(await paneHeight(page))
-/** The first choice pressed as it stands: nothing scrolls. */
-const pick = (card: Locator) => card.locator('button[data-agent-question-choice]').first().evaluate((el: HTMLElement) => el.click())
+  expect(await card.evaluate((el) => (el as HTMLElement).offsetHeight), 'the card is taller than its pane').toBeGreaterThan((await paneHeight(page)) + 24)
+/** The first choice pressed by the page's own mouse where it stands in view: nothing scrolls first. */
+async function press(page: Page, card: Locator, choice = 0) {
+  const at = await card.locator('button[data-agent-question-choice]').nth(choice).evaluate((el) => {
+    const b = el.getBoundingClientRect(), s = el.closest('[data-chat-scroll]')!.getBoundingClientRect()
+    const top = Math.max(b.top, s.top), bottom = Math.min(b.bottom, s.bottom)
+    return { x: b.left + 40, y: (top + bottom) / 2, seen: bottom - top }
+  })
+  expect(at.seen, 'the choice is in view').toBeGreaterThan(8)
+  await page.mouse.click(at.x, at.y)
+}
+const settled = (page: Page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 
 /** The page's size observers, whose word a test can keep back (`sizes`): what the page has laid out and not yet been told of. */
 async function gateSizes(page: Page) {
@@ -74,12 +86,56 @@ async function tellSizes(page: Page) {
   expect(n, 'the observers had something to say').toBeGreaterThan(0)
 }
 
+/** The page's session socket, whose messages a test can keep back, or answer in the server's place. */
+interface Wire { hold?: (text: string) => boolean; refuse?: (text: string) => boolean; passed: string[]; kept: (() => void)[]; release: () => void }
+const wires = new WeakMap<Page, Wire>()
+async function tapWire(page: Page) {
+  const wire: Wire = { passed: [], kept: [], release: () => {
+    wire.hold = undefined
+    wire.kept.splice(0).forEach((f) => f())
+  } }
+  wires.set(page, wire)
+  const said = (m: string | Buffer) => (typeof m === 'string' ? m : m.toString('utf8'))
+  await page.routeWebSocket((url) => url.pathname.startsWith('/ws/sessions/'), (ws: WebSocketRoute) => {
+    const server = ws.connectToServer()
+    ws.onMessage((m) => {
+      const text = said(m)
+      const reqId = /"reqId":"([^"]+)"/.exec(text)?.[1]
+      if (reqId && text.includes('"permission_answer"') && wire.refuse?.(text))
+        ws.send(Buffer.concat([Buffer.from([0x03]), Buffer.from(JSON.stringify({ t: 'error', reqId, code: 'question_answered', message: 'That question is over.' }))]))
+      else server.send(m)
+    })
+    server.onMessage((m) => {
+      const pass = () => {
+        wire.passed.push(said(m).slice(0, 200))
+        ws.send(m)
+      }
+      if (wire.hold?.(said(m)) || (wire.hold && wire.kept.length && said(m).includes('"t":"entry"') && wire.hold('"t":"entry"'))) wire.kept.push(pass)
+      else pass()
+    })
+  })
+}
+/** The two words on an answer, in the order asked for: its card's entry (`closed`), and that it was taken. */
+async function inOrder(page: Page, first: 'closed' | 'taken', give: () => Promise<void>, closed: Locator) {
+  const wire = wires.get(page)!
+  wire.passed.length = 0
+  wire.hold = (text) => (first === 'closed' ? text.includes('"answer_ok"') : text.includes('"t":"entry"'))
+  await give()
+  if (first === 'closed') await expect(closed).not.toHaveAttribute('data-permission-state', 'open', { timeout: LONG_MS })
+  else await expect.poll(() => wire.passed.some((t) => t.includes('"answer_ok"')), { timeout: LONG_MS }).toBe(true)
+  await expect.poll(() => wire.kept.length, { timeout: LONG_MS }).toBeGreaterThan(0)
+  await settled(page)
+  wire.release()
+  await expect(closed).not.toHaveAttribute('data-permission-state', 'open', { timeout: LONG_MS })
+}
+
 /** A chat whose talk is taller than its pane. */
 async function tall(browser: Browser, name: string, size: { width?: number; height?: number; touch?: boolean }, agentId = 'codex-proto') {
   const s = await own.api.ok<Session>('POST', '/api/sessions', { agentId, name })
   sessions.push(s.id)
   const page = await dayPage(browser, { server: own.started, ...size })
   await gateSizes(page)
+  await tapWire(page)
   const root = await openSession(page, s.id)
   await firstTurn(page, own.api, s.id)
   const thread = (await own.api.session(s.id)).agentSession?.id ?? ''
@@ -97,7 +153,7 @@ async function tall(browser: Browser, name: string, size: { width?: number; heig
     await expect(chat(page).getByText(`stub line ${told}`, { exact: true })).toBeAttached()
   }
   /** The turn under way asks its question once more. */
-  const again = () => writeFileSync(stubFile(own, thread, 'again'), 'again\n')
+  const again = () => writeFileSync(stubFile(own, thread, 'again'), '1')
   return { page, s, tell, again }
 }
 
@@ -111,46 +167,34 @@ async function asked(page: Page, ask = 'question four talk on'): Promise<Locator
   return cards(page).first()
 }
 
-async function finish(page: Page) {
-  await say(page, 'finish')
-  budget(LONG_MS)
-  await expect(chat(page)).not.toHaveAttribute('data-turn-running', 'true', { timeout: LONG_MS })
-  await atEnd(page)
+const ended = (page: Page) => expect(chat(page)).not.toHaveAttribute('data-turn-running', 'true', { timeout: LONG_MS })
+/** Another window of the operator's on the session. */
+async function another(browser: Browser, id: string) {
+  const p = await dayPage(browser, { server: own.started })
+  await openSession(p, id, 'protocol')
+  return p
 }
+const none = (page: Page, count = 0) => expect(open(page)).toHaveCount(count, { timeout: LONG_MS })
 
 for (const size of LOW) {
-  for (const how of ['answered', 'answered in a second window', 'stopped'] as const)
-    test(`a question taller than the pane is read from its first line, and ${how} the end is followed, at ${size.width}`, async ({ browser }) => {
-      const { page, s, tell } = await tall(browser, `e2e tall ${how} ${size.width}`, size)
-      const second = how === 'answered in a second window' ? await dayPage(browser, { server: own.started }) : undefined
+  for (const how of ['the mouse', 'Tab and Enter'] as const)
+    test(`a tall question is read from its first line; answered by ${how} the chat goes on to its end, at ${size.width}`, async ({ browser }) => {
+      const { page, tell } = await tall(browser, `e2e tall ${how} ${size.width}`, size)
       try {
-        if (second) await openSession(second, s.id, 'protocol')
         const card = await asked(page)
-        // Words that come under it leave it there.
-        await tell(2)
-        await atFirstLine(card)
         budget(3 * STEP_MS + 2 * LONG_MS)
-        if (how === 'stopped') await page.locator('[data-chat-box]').getByRole('button', { name: 'Stop turn' }).click()
+        if (how === 'the mouse') await press(page, card)
         else {
-          if (second) await expect(open(second)).toHaveCount(1, { timeout: LONG_MS })
-          await pick(second ? open(second) : card)
+          // From the talk above the card, as a person who tabs through the page; the last choice lies under the pane.
+          await card.locator('button[data-agent-question-choice]').first().evaluate((el: HTMLElement) => el.focus({ preventScroll: true }))
+          for (let i = 0; i < 3; i++) await page.keyboard.press('Tab')
+          await page.keyboard.press('Enter')
         }
-        await expect(open(page)).toHaveCount(0, { timeout: LONG_MS })
+        await none(page)
         await atEnd(page)
-        if (how !== 'stopped') {
-          for (let i = 0; i < 12; i++) await tell(1)
-          await atEnd(page)
-        }
-        // The next turn too, begun by nobody here: a message of one's own goes to the end anyway.
-        if (how === 'answered in a second window') {
-          await say(second!, 'finish')
-          await expect(chat(page)).not.toHaveAttribute('data-turn-running', 'true', { timeout: LONG_MS })
-          await say(second!, 'the next turn')
-          await expect(chat(page)).toContainText('stub chat: the next turn', { timeout: LONG_MS })
-          await atEnd(page)
-        } else if (how === 'answered') await finish(page)
+        for (let i = 0; i < 12; i++) await tell(1)
+        await atEnd(page)
       } finally {
-        await second?.context().close()
         await page.context().close()
       }
     })
@@ -160,48 +204,73 @@ for (const size of LOW) {
     try {
       const first = await asked(page, 'ask both')
       again()
-      budget(8 * STEP_MS + 5 * LONG_MS)
-      await expect(open(page)).toHaveCount(2, { timeout: LONG_MS })
+      budget(6 * STEP_MS + 4 * LONG_MS)
+      await none(page, 2)
       await atFirstLine(first)
-      // The box taller, and as it was.
-      const high = await paneHeight(page)
-      await box(page).fill('one\ntwo\nthree')
-      await expect.poll(() => paneHeight(page)).toBeLessThan(high)
-      await atFirstLine(first)
-      await box(page).fill('')
-      await expect.poll(() => paneHeight(page)).toBe(high)
-      await atFirstLine(first)
-      // The chat opened anew: the first open one again.
-      await page.reload()
-      await expect(open(page)).toHaveCount(2, { timeout: LONG_MS })
-      await expect(chat(page)).toContainText('stub chat: row 1', { timeout: LONG_MS })
-      await atFirstLine(first)
-
-      await pick(first)
-      await expect(open(page)).toHaveCount(1, { timeout: LONG_MS })
+      await press(page, first)
+      await none(page, 1)
       await atFirstLine(cards(page).nth(1))
-      await pick(cards(page).nth(1))
+      await press(page, cards(page).nth(1))
       await expect(chat(page)).toContainText('stub was told: Red', { timeout: LONG_MS })
       await atEnd(page)
     } finally {
       await page.context().close()
     }
   })
+}
 
-  test(`a tall question that takes another's place is read from its first line, at ${size.width}`, async ({ browser }) => {
-    const { page, tell, again } = await tall(browser, `e2e tall replaced ${size.width}`, size)
+test('a choice pressed from the middle of the card takes the chat on too', async ({ browser }) => {
+  const { page, tell } = await tall(browser, 'e2e tall middle', LOW[0]!)
+  try {
+    const card = await asked(page)
+    await tell(8)
+    await scroller(page).evaluate((el) => (el.scrollTop += 60))
+    await settled(page)
+    budget(LONG_MS)
+    await press(page, card, 2)
+    await none(page)
+    await atEnd(page)
+    await tell(6)
+    await atEnd(page)
+  } finally {
+    await page.context().close()
+  }
+})
+
+for (const first of ['closed', 'taken'] as const) {
+  for (const plan of ['tall', 'fitting'] as const)
+    test(`a ${plan} plan sent back through the box shows the tall question under it, ${first} first`, async ({ browser }) => {
+      const { page, again } = await tall(browser, `e2e tall plan ${plan} ${first}`, plan === 'tall' ? LOW[0]! : { width: 1440, height: 400 }, 'asker-proto')
+      try {
+        await say(page, `ask plan ${plan === 'tall' ? 'alone' : 'single'} and colour`)
+        budget(6 * STEP_MS + 5 * LONG_MS)
+        const card = chat(page).locator('[data-agent-plan]')
+        await expect(card.locator('[data-agent-plan-text]')).toContainText('Plan 1', { timeout: LONG_MS })
+        again()
+        await expect(open(page)).toHaveCount(1, { timeout: LONG_MS })
+        await box(page).fill('Use tabs.')
+        await isTall(page, open(page))
+        await inOrder(page, first, () => page.locator('[data-chat-box]').getByRole('button', { name: 'Send back' }).click(), card)
+        await expect(card.locator('[data-agent-plan-typed]')).toHaveText('Use tabs.')
+        await atFirstLine(open(page))
+        await press(page, open(page))
+        await expect(chat(page)).toContainText('stub was told: Red', { timeout: LONG_MS })
+        await atEnd(page)
+      } finally {
+        await page.context().close()
+      }
+    })
+
+  test(`a long typed answer to a tall question leaves the reply in view, ${first} first`, async ({ browser }) => {
+    const { page, tell } = await tall(browser, `e2e tall typed ${first}`, LOW[1]!)
     try {
-      await asked(page)
-      await tell(2)
-      again()
-      budget(3 * STEP_MS + 2 * LONG_MS)
-      await expect(cards(page)).toHaveCount(2, { timeout: LONG_MS })
-      await expect(open(page)).toHaveCount(1)
-      await atFirstLine(cards(page).nth(1))
-      await tell(2)
-      await atFirstLine(cards(page).nth(1))
-      await pick(cards(page).nth(1))
-      await expect(open(page)).toHaveCount(0, { timeout: LONG_MS })
+      const card = await asked(page)
+      budget(4 * STEP_MS + 3 * LONG_MS)
+      const words = card.locator('[data-agent-question-text]')
+      await words.fill('a longer answer in my own words, '.repeat(6).trim())
+      await inOrder(page, first, () => words.press('Enter'), card)
+      expect(await card.locator('[data-agent-question-typed]').evaluate((el) => (el as HTMLElement).offsetHeight)).toBeGreaterThan(70)
+      await atEnd(page)
       await tell(12)
       await atEnd(page)
     } finally {
@@ -210,71 +279,145 @@ for (const size of LOW) {
   })
 }
 
-test('a tall question keeps its first line as the line that names one above it comes', async ({ browser }) => {
-  const { page, again } = await tall(browser, 'e2e tall away', { width: 1440, height: 600 }, 'asker-proto')
+test('an answer refused moves nothing, and takes nothing from the answer given beside it', async ({ browser }) => {
+  const { page, again } = await tall(browser, 'e2e tall refused', LOW[0]!, 'asker-proto')
   try {
-    // The first fits as it comes; then the window is made low, and the second comes.
-    await say(page, 'ask both')
-    budget(4 * STEP_MS + 3 * LONG_MS)
-    await expect(open(page)).toHaveCount(1, { timeout: LONG_MS })
-    await atEnd(page)
-    await page.setViewportSize({ width: 1440, height: 400 })
-    await isTall(page, open(page))
-    await atEnd(page)
+    const first = await asked(page, 'ask both')
     again()
-    await expect(open(page)).toHaveCount(2, { timeout: LONG_MS })
-    await expect(chat(page).locator('[data-chat-permission-away]')).toBeVisible()
-    await atFirstLine(cards(page).nth(1))
-    await pick(cards(page).nth(1))
-    await expect(open(page)).toHaveCount(1, { timeout: LONG_MS })
-    await atEnd(page)
+    budget(5 * STEP_MS + 4 * LONG_MS)
+    await none(page, 2)
+    const second = cards(page).nth(1)
+    const id = await second.getAttribute('data-question')
+    wires.get(page)!.refuse = (text) => text.includes(id!)
+    const choice = (c: Locator) => c.locator('button[data-agent-question-choice]').first()
+    const at = await place(page)
+    await choice(second).evaluate((el: HTMLElement) => el.click())
+    await expect(second.locator('[data-permission-said]')).toBeAttached({ timeout: LONG_MS })
+    await settled(page)
+    expect(await place(page)).toBe(at)
+    // Both pressed at once.
+    await page.evaluate(() => document.querySelectorAll('[data-agent-question]').forEach((c) => c.querySelector<HTMLElement>('button[data-agent-question-choice]')!.click()))
+    await none(page, 1)
+    await atFirstLine(second)
+    await expect(first).toHaveAttribute('data-permission-state', 'allowed')
   } finally {
     await page.context().close()
   }
 })
 
-test('one who scrolls up from the question is moved by nothing that comes', async ({ browser }) => {
-  const { page, tell } = await tall(browser, 'e2e tall left', LOW[0]!)
+for (const how of ['answered in another window', 'stopped'] as const) {
+  test(`one at a tall question's first line is moved by nothing as it is ${how}`, async ({ browser }) => {
+    const { page, s, tell } = await tall(browser, `e2e tall stays ${how}`, LOW[0]!)
+    const second = await another(browser, s.id)
+    try {
+      // Its words alone are taller than the pane: closed, its card still is.
+      const card = await asked(page, 'question long talk on')
+      budget(3 * STEP_MS + 3 * LONG_MS)
+      if (how === 'stopped') await second.locator('[data-chat-box]').getByRole('button', { name: 'Stop turn' }).click()
+      else await open(second).locator('button[data-agent-question-choice]').first().click()
+      await none(page)
+      await settled(page)
+      expect(Math.abs((await top(card)) - 12), 'the card stands where it stood').toBeLessThanOrEqual(1)
+      expect(await card.evaluate((el) => (el as HTMLElement).offsetHeight)).toBeGreaterThan(await paneHeight(page))
+      if (how !== 'stopped') await tell(6)
+      else await say(second, 'the next turn')
+      if (how === 'stopped') await expect(chat(page)).toContainText('stub chat: the next turn', { timeout: LONG_MS })
+      expect(Math.abs((await top(card)) - 12), 'the card stands where it stood').toBeLessThanOrEqual(1)
+    } finally {
+      await second.context().close()
+      await page.context().close()
+    }
+  })
+}
+
+test('a question whose card gets short as another window answers it leaves its reader at the end, and the reply is followed', async ({ browser }) => {
+  const { page, s, tell } = await tall(browser, 'e2e tall short', LOW[0]!)
+  const second = await another(browser, s.id)
   try {
     await asked(page)
-    // Past the slack of the end, so that the end is not where they stand.
-    await scroller(page).evaluate((el) => (el.scrollTop -= 40))
-    await expect.poll(() => below(page)).toBeGreaterThan(48)
+    budget(2 * LONG_MS)
+    await open(second).locator('button[data-agent-question-choice]').first().click()
+    await none(page)
+    await tell(12)
+    await atEnd(page)
+  } finally {
+    await second.context().close()
+    await page.context().close()
+  }
+})
+
+test('one who reads further up is moved by nothing: a reply, a question, its answer elsewhere, its turn stopped', async ({ browser }) => {
+  const { page, s, tell, again } = await tall(browser, 'e2e tall left', LOW[0]!)
+  const second = await another(browser, s.id)
+  try {
+    await asked(page)
+    await scroller(page).evaluate((el) => (el.scrollTop -= 200))
+    await settled(page)
     const at = await place(page)
+    budget(6 * STEP_MS + 5 * LONG_MS)
     await tell(12)
     expect(await place(page)).toBe(at)
-    // Its end too: the first choice pressed from there.
-    await pick(open(page))
-    budget(LONG_MS)
-    await expect(open(page)).toHaveCount(0, { timeout: LONG_MS })
+    again()
+    await expect(cards(page)).toHaveCount(2, { timeout: LONG_MS })
+    await settled(page)
+    expect(await place(page)).toBe(at)
+    await open(second).locator('button[data-agent-question-choice]').first().click()
+    await none(page)
     await tell(3)
     expect(await place(page)).toBe(at)
+    await second.locator('[data-chat-box]').getByRole('button', { name: 'Stop turn' }).click()
+    await ended(page)
+    await settled(page)
+    expect(await place(page)).toBe(at)
+  } finally {
+    await second.context().close()
+    await page.context().close()
+  }
+})
+
+test('a question at its first line keeps its place as the box grows and a file opens', async ({ browser }) => {
+  const { page } = await tall(browser, 'e2e tall room', LOW[0]!)
+  try {
+    await say(page, 'edit please')
+    budget(4 * STEP_MS + 2 * LONG_MS)
+    await expect(chat(page).locator('[data-file-change-open-diff]')).toHaveCount(1, { timeout: LONG_MS })
+    await ended(page)
+    const card = await asked(page)
+    const shape = () => scroller(page).evaluate((el) => `${el.clientWidth}x${el.clientHeight}`)
+    let was = await shape()
+    await box(page).fill('one\ntwo\nthree')
+    await expect.poll(shape).not.toBe(was)
+    await settled(page)
+    await atFirstLine(card)
+    was = await shape()
+    await chat(page).locator('[data-file-change-open-diff]').evaluate((el: HTMLElement) => el.click())
+    await expect(page.locator('[data-editor-tab]').filter({ hasText: 'notes.txt' })).toBeVisible({ timeout: STEP_MS })
+    await expect.poll(shape).not.toBe(was)
+    await settled(page)
+    await atFirstLine(card)
   } finally {
     await page.context().close()
   }
 })
 
-test('a question that just fits its pane changes nothing: the end is followed', async ({ browser }) => {
-  const { page, again } = await tall(browser, 'e2e tall fits', { width: 1440, height: 700 }, 'asker-proto')
+test('a question that just fits changes nothing, and one past the pane by a hair is followed as one that fits', async ({ browser }) => {
+  const { page, tell } = await tall(browser, 'e2e tall fits', { width: 1440, height: 700 })
   try {
-    await say(page, 'ask both')
-    budget(6 * STEP_MS + 3 * LONG_MS)
-    await expect(open(page)).toHaveCount(1, { timeout: LONG_MS })
+    await say(page, 'question four talk on')
+    budget(5 * STEP_MS + 3 * LONG_MS)
+    await none(page, 1)
     await atEnd(page)
-    // The pane made 23 px higher than the card.
     const height = await open(page).evaluate((el) => (el as HTMLElement).offsetHeight)
-    await page.setViewportSize({ width: 1440, height: 700 + height + 23 - (await paneHeight(page)) })
-    await expect.poll(() => paneHeight(page)).toBe(height + 23)
-    await atEnd(page)
-    await box(page).fill('one\ntwo')
-    await expect.poll(() => paneHeight(page)).toBeLessThan(height + 23)
-    await atEnd(page)
-    await box(page).fill('')
-    await expect.poll(() => paneHeight(page)).toBe(height + 23)
-    await atEnd(page)
-    again()
-    await expect(open(page)).toHaveCount(2, { timeout: LONG_MS })
-    await atEnd(page)
+    const pane = async (high: number) => {
+      await page.setViewportSize({ width: 1440, height: page.viewportSize()!.height + high - (await paneHeight(page)) })
+      await expect.poll(() => paneHeight(page)).toBe(high)
+    }
+    for (const more of [25, -10]) {
+      await pane(height + more)
+      await atEnd(page)
+      await tell(1)
+      await atEnd(page)
+    }
   } finally {
     await page.context().close()
   }
@@ -338,6 +481,26 @@ test('a tall question that comes before the page is told of a lower pane is read
     await atFirstLine(open(page))
   } finally {
     await second.context().close()
+    await page.context().close()
+  }
+})
+
+test('lines pasted into the box while the agent talks leave its reader at the end', async ({ browser }) => {
+  const { page, tell } = await tall(browser, 'e2e tall paste', { width: 1440, height: 700 })
+  try {
+    await say(page, 'question five talk on')
+    await tell(1)
+    await holdSizes(page)
+    const high = await paneHeight(page)
+    await box(page).fill(Array.from({ length: 6 }, (_, i) => `line ${i + 1}`).join('\n'))
+    await expect.poll(() => paneHeight(page)).toBeLessThan(high - 48)
+    await tell(1)
+    await atEnd(page)
+    await tellSizes(page)
+    await atEnd(page)
+    await tell(3)
+    await atEnd(page)
+  } finally {
     await page.context().close()
   }
 })

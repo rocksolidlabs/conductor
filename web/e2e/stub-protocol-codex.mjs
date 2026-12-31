@@ -39,8 +39,8 @@
 //                 <thread>.allowed holds the request's id and "accept"; refused, the call is skipped and <thread>.denied
 //                 holds its id, its action and the reason its _meta gives ("-" for none). "ask server wide" is the same with a
 //                 tool whose printable name is 101 bytes long.
-//   "question one|two|four|five|path"  a question asked without the turn waiting for its answer (the shape recorded of Codex 0.179.0:
-//                 an agentMessage that carries `questions`): one of three choices, two at once, one of four choices or five, one whose words
+//   "question one|two|four|long|five|path"  a question asked without the turn waiting for its answer (the shape recorded of Codex 0.179.0:
+//                 an agentMessage that carries `questions`): one of three choices, two at once, one of four choices, one of many lines, one of five choices, one whose words
 //                 and first choice hold a long file path. The turn then goes on: each message steered into it is answered "stub
 //                 heard: <it>" (an answer frame's as its answers, "picked <answer>"), until a frame came, a message that says
 //                 "finish", <thread>.go or an interrupt, and meanwhile it says as many lines of its own, "stub line <n>", as
@@ -199,6 +199,7 @@ const QUESTIONS = {
   late: [ONE],
   two: [ONE, { title: 'Which size do you want?', options: ['Small', 'Large'] }],
   four: [{ title: 'Which season suits you?', options: ['Spring', 'Summer', 'Autumn', 'Winter'] }],
+  long: [{ title: 'Which season suits you, and why does it? '.repeat(60).trim(), options: ['Spring', 'Summer'] }],
   five: [{ title: 'Which day suits you?', options: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'] }],
   path: [{ title: `Which file should change, ${LONG_PATH} or another?`, options: [LONG_PATH, 'Another'] }],
 }
@@ -261,7 +262,7 @@ async function run(text) {
   }
   const m = /\bask (command|edit|withdraw|server wide|server)\b/.exec(text)
   if (m) await ask(m[1])
-  const q = /\bquestion (one|two|four|five|path|late)\b/.exec(text)
+  const q = /\bquestion (one|two|four|long|five|path|late)\b/.exec(text)
   if (q) await question(q[1], /\btalk on\b/.test(text))
   if (/\bhold\b/.test(text) && existsSync(kept)) {
     keep('held', 'held\n')
