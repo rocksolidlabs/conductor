@@ -462,6 +462,20 @@ describe('the folder the line beside Enter names', () => {
     creates.calls[0]!.answer({ id: 'x' } as SessionInfo)
     await sent
   })
+  it('a branch that cannot be read at the press starts nothing once; the line then names none, and the next press starts', async () => {
+    let down = false
+    vi.stubGlobal('useSessions', () => ({ ...sessionsStub(), checkRoot: async (path: string) => (down ? Promise.reject(new Error('down')) : { path: path || '/home/me', state: 'allowed', branch: 'main' }) }))
+    const work = await boxed()
+    down = true
+    const { page } = pageOf()
+    page.folderReady = async () => true
+    await work.submit(page)
+    expect(create.calls).toHaveLength(0)
+    expect(said(work)).not.toContain('main')
+    void work.submit(page)
+    await settle()
+    expect(create.calls).toHaveLength(1)
+  })
   it('an answer that fails names the folder alone', async () => {
     vi.stubGlobal('useSessions', () => ({ ...sessionsStub(), checkRoot: async () => Promise.reject(new Error('down')) }))
     const work = await boxed()

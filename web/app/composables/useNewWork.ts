@@ -754,7 +754,8 @@ function makeNewWork() {
     if (onServer) {
       // The folder checked first (R30): one agents cannot use is not sent. Held as sending meanwhile, so a second press waits.
       submitting.value = true
-      // The box named a branch, or none: another one by now starts nothing, and is shown (decided 2026-12-30).
+      // The box named a branch, or none: another one by now, or one that cannot be read, starts
+      // nothing, and the line shows what is known; the next press starts (decided 2026-12-30).
       const told = launchModal.box.value && folderNow.value?.state === 'allowed' ? folderNow.value : null
       const [ready, now] = await Promise.all([folderReady(), told && readFolder()])
       if (!current()) return
@@ -765,7 +766,7 @@ function makeNewWork() {
       // The fields take input again before the cursor goes to one (focusFolder waits for them to be drawn so).
       submitting.value = false
       if (!ready) return focusFolder()
-      if (told && now?.state === 'allowed' && now.branch !== told.branch) return back()
+      if (told && (now?.state !== 'allowed' || now.branch !== told.branch)) return back()
     }
     if (source && cloneBody) return submitClone(source, cloneBody, sentFrom, back, emit)
     if (!body.agentId || !onServer) return
