@@ -161,6 +161,42 @@ func TestLastLaunchKeepsTheEffort(t *testing.T) {
 }
 
 // A record that does not read (broken, past its bound, of another shape) is read as none, and the next launch writes a whole one.
+// The switch's place: keep after a keep, start after a start, whatever the
+// keep was refused for leaves it, and the rest of the record stands.
+func TestLastLaunchKeepsThePlace(t *testing.T) {
+	e := dispatchEnv(t)
+	place := func() any { return e.expect(t, "GET", "/api/launch/last", nil, http.StatusOK, "")["place"] }
+	if p := place(); p != nil {
+		t.Fatalf("before anything: %v", p)
+	}
+	start := map[string]any{"agentId": "cat", "cwd": e.root}
+	launchFor(t, e, start)
+	if p := place(); p != "start" {
+		t.Fatalf("after a start: %v", p)
+	}
+	e.expect(t, "POST", "/api/dispatch/keep", keepBodyOf("/", "x", nil), http.StatusBadRequest, "invalid_cwd")
+	if p := place(); p != "start" {
+		t.Fatalf("after a keep refused: %v", p)
+	}
+	e.kept(t, keepBodyOf(e.root, "x", nil))
+	out := e.expect(t, "GET", "/api/launch/last", nil, http.StatusOK, "")
+	if out["place"] != "keep" || out["agent"] != "cat" || out["folder"] != e.root {
+		t.Fatalf("after a keep: %v", out)
+	}
+	launchFor(t, e, start)
+	if p := place(); p != "start" {
+		t.Fatalf("after a start again: %v", p)
+	}
+	// A record of an older version reads whole; another word is no record.
+	d := emptyLastLaunch()
+	if !d.sound() {
+		t.Fatal("a record with no place does not read")
+	}
+	if d.Place = "brakeman"; d.sound() {
+		t.Fatal("another place reads")
+	}
+}
+
 func TestLastLaunchReadsABrokenRecordAsNone(t *testing.T) {
 	e := newTestEnv(t, nil)
 	dir := filepath.Join(e.srv.store.Dir(), "launch")

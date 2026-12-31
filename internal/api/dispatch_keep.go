@@ -134,7 +134,7 @@ type keepBody struct {
 // folder, words, letters?, project?}, at most maxKeepBody; 201 {ticket:
 // {key, title}, project: {key, made}}. The ticket is written under opId and
 // what its project takes under ids derived from it, so the same press again
-// makes nothing twice.
+// makes nothing twice. The last launch's record then says keep.
 func (s *Server) handleDispatchKeep(w http.ResponseWriter, r *http.Request) {
 	ds, ok := s.dispatchWriter(w)
 	if !ok {
@@ -193,6 +193,7 @@ func (s *Server) handleDispatchKeep(w http.ResponseWriter, r *http.Request) {
 		s.formFailed(w, "ticket", err)
 		return
 	}
+	s.noteKeep()
 	writeDispatch(w, http.StatusCreated, map[string]any{
 		"ticket":  map[string]any{"key": rc.Key, "title": title},
 		"project": map[string]any{"key": key, "made": made > 0},
