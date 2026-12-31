@@ -27,14 +27,19 @@ const props = withDefaults(
   }>(),
   { agentName: undefined, epoch: 0, answersElsewhere: false, tile: false },
 )
-/** The plan's text came and is drawn next: the chat then places the card (ChatView's placePlan; keepCard for an answered one). */
-const emit = defineEmits<{ drawing: [] }>()
+/** The plan's text came and is drawn next: the chat then places the card (ChatView's drawing). */
+const emit = defineEmits<{ drawing: []; answered: [] }>()
+/** An answer given here, once it is over (ChatView's goOn). */
+const root = useTemplateRef<HTMLElement>('root')
+const mine = useOwnAnswer(() => root.value, () => props.entry, () => emit('answered'))
 
 const open = computed(() => props.entry.state === 'open')
 const end = computed(() => permissionEnd(props.entry))
 const typed = useTypedAnswers()
 /** What this tab sent the plan back with, once it was taken. */
 const own = computed(() => (props.entry.state === 'denied' ? typed.of(props.entry.question ?? '') : ''))
+// Sent back through the box: its words are kept as the line is taken.
+watch(() => typed.of(props.entry.question ?? ''), (words) => words && mine.took(true))
 const text = ref('')
 const unread = ref('')
 const asWritten = ref(false)
@@ -66,8 +71,10 @@ async function approve() {
   if (!open.value || !props.canAnswer || sending.value || !text.value) return
   sending.value = true
   said.value = ''
+  mine.given()
   try {
     await props.answer({ question: props.entry.question ?? '', call: props.entry.call ?? '', sha256: props.entry.inputSha256 ?? '', cardSha256: props.entry.cardSha256, choice: 'allow_once' })
+    mine.took()
   } catch (e) {
     said.value = (e instanceof ReplyError && PERMISSION_FAILED[e.code]) || 'The answer was not sent.'
   } finally {
@@ -82,6 +89,7 @@ function dropRepeat(e: KeyboardEvent) {
 
 <template>
   <section
+    ref="root"
     class="flex flex-col gap-2.5 rounded-lg border px-3.5 py-3"
     :class="open ? 'border-warning bg-warning/10' : 'border-default bg-elevated/40'"
     data-permission-question

@@ -135,7 +135,8 @@ describe('the chat', () => {
     // A tile never answers (permissionFoot: a tile's foot is never buttons).
     expect(view).toContain("const canAnswer = computed(() => foot.value === 'buttons')")
     expect(permissionFoot({ tile: true, readOnly: false, answerer: true })).not.toBe('buttons')
-    expect(view).toContain('return props.tile || !!parked || atChatEnd(el)')
+    expect(view).toContain('draw = { stood: !el || props.tile || ')
+    expect(view).toContain('const card = !props.tile && from.find(isTall)')
     expect(view).toContain(':inert="tile || undefined"')
     expect(view).toContain(':data-chat-tile="tile ? \'\' : undefined"')
     // The box is the controls' alone, and the Stop is the box's.
@@ -158,8 +159,8 @@ describe('the chat', () => {
     expect(atChatEnd({ scrollHeight: 2000, scrollTop: 1500 - CHAT_END_SLACK + 1, clientHeight: 500 })).toBe(true)
     // An input opened at the end grew below: the same place is no longer the end.
     expect(atChatEnd({ scrollHeight: 2800, scrollTop: 1500, clientHeight: 500 })).toBe(false)
-    expect(view).toMatch(/watch\(\s*\(\) => conn\.transcriptVersion\.value,\s*\(\) => \{\s*const el = scroller\.value\s*before = el \? followsNow\(el\) : stood\s*(\/\/[^\n]*\s*)?if \(before\) void nextTick\(keep\)/)
-    expect(view).toContain("{ flush: 'pre' },")
+    expect(view).toContain('(paneSize(el) === pane ? atChatEnd(el) : stood)')
+    expect(view).toContain("watch([() => conn.transcriptVersion.value, () => props.starting], () => drawing(), { flush: 'pre' })")
     expect(view).not.toContain('atBottom')
     // The browser spec that judges the follow measures the end by the same slack (it cannot import this module).
     expect(readFileSync(new URL('../../e2e/chat-permission.spec.ts', import.meta.url), 'utf8')).toContain(`const CHAT_END_SLACK = ${CHAT_END_SLACK}\n`)

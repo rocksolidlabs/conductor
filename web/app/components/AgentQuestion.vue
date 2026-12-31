@@ -25,8 +25,11 @@ const props = withDefaults(
   }>(),
   { answersElsewhere: false },
 )
-/** The card grows by its reason, drawn next with no entry coming (ChatView's keepCard). */
-const emit = defineEmits<{ drawing: [] }>()
+/** The card grows by its reason, drawn next with no entry coming (ChatView's drawing). */
+const emit = defineEmits<{ drawing: []; answered: [] }>()
+/** An answer given here, once it is over (ChatView's goOn). */
+const root = useTemplateRef<HTMLElement>('root')
+const mine = useOwnAnswer(() => root.value, () => props.entry, () => emit('answered'))
 
 const open = computed(() => props.entry.state === 'open')
 const asked = computed(() => parseAsk(props.entry.ask))
@@ -50,12 +53,14 @@ async function send(a: Pick<PermissionAnswer, 'choice' | 'pick' | 'text' | 'mess
   if (!open.value || !props.canAnswer || sending.value) return
   sending.value = true
   said.value = ''
+  mine.given()
   try {
     await props.answer({ question: props.entry.question ?? '', call: props.entry.call ?? '', sha256: props.entry.inputSha256 ?? '', ...a })
     if (a.text) typed.remember(props.entry.question, a.text)
     if (a.message) typed.remember(props.entry.question, a.message)
     // Its card drawn closed already: it grows by the reason. Otherwise the reason is drawn with the entry's end.
     if (a.message && !open.value) emit('drawing')
+    mine.took()
   } catch (e) {
     said.value = (e instanceof ReplyError && PERMISSION_FAILED[e.code]) || 'The answer was not sent.'
   } finally {
@@ -77,6 +82,7 @@ function dropRepeat(e: KeyboardEvent) {
 
 <template>
   <section
+    ref="root"
     class="flex flex-col gap-2.5 rounded-lg border px-3.5 py-3"
     :class="open ? 'border-warning bg-warning/10' : 'border-default bg-elevated/40'"
     data-permission-question

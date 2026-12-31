@@ -1270,9 +1270,9 @@ not take stays in its terminal, the switch saying which.
 - **The Chat view keeps its end in view** (#1378). At the end of a chat you
   stay there when a question arrives, your message grows, a file opens beside
   or above the talk or the window gets smaller; a card taller than the pane
-  opens at its first line and stays there until it is answered or you scroll
-  (#1461), then the end is followed again. Further up nothing moves what you
-  read, but a
+  opens at its first line, and answered here it takes you on to the next such
+  card, or else to the end (#1461). Further up nothing moves what you read,
+  but such an answer and a
   message you send: it takes you to the end. Back from the terminal the chat
   shows its newest.
 
