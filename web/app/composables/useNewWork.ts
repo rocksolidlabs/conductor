@@ -128,6 +128,17 @@ function makeNewWork() {
   }
   /** The app's store of sessions' first lines: a launch that opens in Chat leaves its task there (usePendingLines). */
   const firstLines = usePendingLines()
+  /**
+   * The words that were sent or kept go, with the Name and the arguments typed for them, so that the next start has none of them. What
+   * was changed since the press stays: words written in a later opening are for another start, and keep all they have.
+   */
+  function wordsWent(sent: { words: string; name: string; args: string }) {
+    if (message.value !== sent.words) return
+    message.value = ''
+    ownTask.set('')
+    if (state.name === sent.name) state.name = ''
+    if (state.args === sent.args) state.args = ''
+  }
   /** The words are sent with a start: the agent takes them, and there are some. */
   const hasWords = computed(() => takesMessage.value && !!message.value.trim())
   // What was typed is the person's who held the window's sign-in: another one starts empty, as the sessions' first lines do (usePendingLines).
@@ -603,6 +614,7 @@ function makeNewWork() {
     // Made at the press: what is said belongs to who holds the window then (useLine).
     const said = useLine()
     const words = message.value
+    const typed = { words, name: state.name, args: state.args }
     const folder = folderUsed.value
     /** The folder whose letters or project stood in the box at the press, sound. */
     const shownIn = keepFree.value || !lettersProblem(keepLetters.value) ? chosenIn : ''
@@ -637,13 +649,11 @@ function makeNewWork() {
       const { ticket } = await dispatch.keep({ opId: unanswered.opId, folder, words, ...(at.project ? {} : chosen) })
       unanswered = null
       said.add({ title: `Kept as ${ticket.key}`, icon: 'i-lucide-ticket', color: 'neutral', actions: [{ label: 'Open', to: ticketPath(ticket.key) }] })
-      if (message.value === words) {
-        message.value = ''
-        ownTask.set('')
-      }
+      wordsWent(typed)
       if (openings !== sentFrom) return
       open.value = false
       state.name = ''
+      state.args = ''
     } catch (e) {
       const status = e instanceof ApiError ? e.status : 0
       if (posted && status >= 400 && status < 500) unanswered = null
@@ -768,8 +778,7 @@ function makeNewWork() {
     }
     // Remembered only once the server took the launch: never the arguments, the task, the name, the account or Yolo.
     const remembered = { agent: state.agentId, folder: state.cwd, model: takesAccount.value ? model.value : '', effort: effort.value, moreOpen: moreOpen.value }
-    const words = message.value
-    const named = state.name
+    const typed = { words: message.value, name: state.name, args: state.args }
     const ownFirst = !!task.firstLine && ownTask.is('', message.value)
     const back = holdFocus()
     if (onServer) {
@@ -819,11 +828,7 @@ function makeNewWork() {
       emit('launched', session)
       // The words go once they were sent, and only the words that were: an agent that takes none leaves them, and so does a later
       // opening in which others were written meanwhile.
-      if ((task.message || task.firstLine) && message.value === words) {
-        message.value = ''
-        ownTask.set('')
-        if (state.name === named) state.name = ''
-      }
+      if (task.message || task.firstLine) wordsWent(typed)
       if (openings !== sentFrom) return
       open.value = false
       state.name = ''

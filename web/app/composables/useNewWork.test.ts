@@ -538,6 +538,42 @@ describe('Keep in Dispatch', () => {
     expect(said).toMatchObject([{ title: 'Kept as CND-7', actions: [{ label: 'Open', to: '/dispatch/CND/7' }] }])
     expect([work.message.value, useLaunchModal().box.value, work.starting.value, work.submitting.value]).toEqual(['', false, false, false])
   })
+  it('a keep that was made takes the arguments typed for a start with it; a refused or a closed one leaves them', async () => {
+    const { work, page } = await box()
+    work.state.name = 'cart'
+    work.state.args = '--model=earlier'
+    void work.keep(page)
+    await settle()
+    keeps.calls[0]!.fail(new ApiError(503, 'dispatch_unavailable', 'no'))
+    await settle()
+    expect(work.state).toMatchObject({ name: 'cart', args: '--model=earlier' })
+    await closed()
+    useLaunchModal().box.value = true
+    await settle()
+    expect(work.state).toMatchObject({ name: 'cart', args: '--model=earlier' })
+    void work.keep(page)
+    await settle()
+    keeps.calls[1]!.answer(kept('CND-7'))
+    await settle()
+    expect(work.state).toMatchObject({ name: '', args: '' })
+  })
+  it.each([
+    ['the same words standing: they go with the Name and the arguments', undefined, { name: '', args: '' }, ''],
+    ['other words written since: nothing goes', 'The next thing.', { name: 'cart', args: '--model=earlier' }, 'The next thing.'],
+  ])('a keep answered in a later opening, %s', async (_, since, left, words) => {
+    const { work, page } = await box()
+    Object.assign(work.state, { name: 'cart', args: '--model=earlier' })
+    void work.keep(page)
+    await settle()
+    await closed()
+    useLaunchModal().box.value = true
+    await settle()
+    if (since) work.message.value = since
+    keeps.calls[0]!.answer(kept('CND-7'))
+    await settle()
+    expect(work.state).toMatchObject(left)
+    expect([work.message.value, useLaunchModal().box.value]).toEqual([words, true])
+  })
   it('with no answer the same words go again under the same id, other words under another; after a refusal too', async () => {
     const { work, page, told } = await box()
     const press = async (fail: Error) => {
