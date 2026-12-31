@@ -36,6 +36,7 @@ let create: ReturnType<typeof held<SessionInfo>>
 let clone: ReturnType<typeof held<SessionInfo>>
 let keeps: ReturnType<typeof held<KeepReply>>
 let keepsAt: KeepAt
+let place: 'start' | 'keep' | ''
 let said: Array<{ title: string; actions: Array<{ label: string; to: string }> }>
 let checked: string[]
 let reads: { accounts: number; paths: number; last: number }
@@ -45,7 +46,7 @@ const sessionsStub = () => ({
   catalogInfo: catalog.ask,
   create: create.ask,
   clone: clone.ask,
-  lastLaunch: async () => (reads.last++, null),
+  lastLaunch: async () => (reads.last++, place ? { v: 1, models: {}, place } : null),
   listPaths: async () => (reads.paths++, { dir: '/home/me' }),
   launchFolders: async () => ({ folders: [] as Array<{ path: string; name: string }> }),
   checkRoot: async (path: string) => (checked.push(path), { path: path || '/home/me', state: 'allowed', branch: 'main' }),
@@ -61,6 +62,7 @@ beforeEach(() => {
   keeps = held()
   keepsAt = { folder: '/home/me', project: { key: 'CND', name: 'Conductor' } }
   said = []
+  place = ''
   checked = []
   reads = { accounts: 0, paths: 0, last: 0 }
   const kept = new Map<string, string>()
@@ -439,6 +441,7 @@ describe('Keep in Dispatch', () => {
     await settle()
     catalog.calls.at(-1)?.answer(catalogOf('claude'))
     work.message.value = words
+    work.moveTo('keep')
     await settle()
     const p = pageOf()
     p.page.folderReady = async () => true
@@ -502,6 +505,22 @@ describe('Keep in Dispatch', () => {
     await settle()
     expect(sent(1)).toMatchObject({ project: 'FREE' })
     expect(sent(1)).not.toHaveProperty('letters')
+  })
+  it('the switch opens where it was used last on this server, then stays where it was put; a move while the words go is none', async () => {
+    place = 'keep'
+    const work = here()
+    useLaunchModal().box.value = true
+    await settle()
+    expect(work.place.value).toBe('keep')
+    work.moveTo('start')
+    useLaunchModal().box.value = false
+    await settle()
+    useLaunchModal().box.value = true
+    await settle()
+    expect(work.place.value).toBe('start')
+    work.submitting.value = true
+    work.moveTo('keep')
+    expect(work.place.value).toBe('start')
   })
   it('without words nothing is kept', async () => {
     const { work, page } = await box(' ')

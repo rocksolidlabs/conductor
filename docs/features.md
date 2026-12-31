@@ -876,6 +876,11 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   of it ("git, main", "not in git"). Seen from another machine the button
   reads "Another folder or machine" and holds On this computer, which shows
   the dialog on that choice.
+- **The switch** at the top says what Enter does: **Start** or **Keep in
+  Dispatch**, moved by a press, by Alt 1 and Alt 2 from anywhere in the box
+  (each choice shows its key), or by the arrows while it holds the focus; never
+  by what is written. The box opens on the one used last on this server, after
+  a restart too. On Keep in Dispatch only Where stands under the words.
 - **Keep in Dispatch** writes the words down as a ticket and starts nothing:
   the first line is its name, the rest its description (a first line longer
   than a name may be is cut at a word, and the description then holds all of

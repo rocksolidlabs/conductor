@@ -1056,6 +1056,8 @@ export interface LastLaunchRecord {
   /** `way`: the way of its last launch, Terminal or Chat (none in a record of an older server). */
   models: Record<string, { model: string; names: string[]; way?: 'terminal' | 'protocol'; effort?: string }>
   order?: string[]
+  /** What New work's switch was last used for; none reads as start. */
+  place?: 'start' | 'keep'
   /** The last new agent trial the server took: its agents, its folder, and each folder's Check line as its words. */
   trial?: { agents: string[]; folder: string; checks: Array<{ folder: string; check: string[] }> }
   /** The note on Chat's terms was drawn once. */

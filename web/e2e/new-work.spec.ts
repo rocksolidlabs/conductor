@@ -1,8 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { Locator, Page, Route } from '@playwright/test'
 import { atRest, budget, dayPage, expect, test, type Session } from './fixtures'
+import { walk, worst } from './contrast'
 import { noSideways } from './layout'
 import { ownServer, type OwnServer } from './own-server'
 
@@ -53,14 +54,23 @@ async function folderField(box: Locator): Promise<Locator> {
   return field
 }
 const mark = () => randomBytes(3).toString('hex')
+const place = (box: Locator, id: 'start' | 'keep') => box.locator(`[data-new-work-place="${id}"]`)
 
-async function openBox(page: Page, agent = 'prompted'): Promise<Locator> {
+/** The box as New work opens it: on the choice used last. */
+async function openAsLeft(page: Page): Promise<Locator> {
   // The keys are listened to once the page stands: a press before that is nobody's.
   await expect(page.getByRole('button', { name: 'New work' }).first()).toBeVisible()
   // The key's twin that a terminal lets through: a session's page may have given its terminal the cursor.
   await page.keyboard.press('Alt+n')
   const box = boxOf(page)
   await expect(wordsIn(box)).toBeFocused()
+  await atRest(box)
+  return box
+}
+/** The box on Start, with the agent chosen. */
+async function openBox(page: Page, agent = 'prompted'): Promise<Locator> {
+  const box = await openAsLeft(page)
+  await place(box, 'start').click()
   await chip(box, agent).click()
   await expect(chip(box, agent)).toHaveAttribute('aria-checked', 'true')
   await expect(wordsIn(box)).toBeFocused()
@@ -548,13 +558,82 @@ test('the shell stands last under Who, is no agent, and says so', async ({ brows
   await expect(box.locator('[data-new-work-shell]')).toHaveText('A program of its own, not an agent')
 })
 
+test("with Yolo on for new work the box opens with it on; without words Enter still does nothing, and with them the line says it runs without asking", async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started })
+  await page.route('**/api/catalog', async (route) => {
+    const r = await route.fetch()
+    await route.fulfill({ response: r, json: { ...((await r.json()) as object), yoloDefault: true } })
+  })
+  const box = await openBox(page)
+  await expect(box.locator('[data-yolo-switch]')).toHaveAttribute('aria-checked', 'true')
+  await expect(box.locator('[data-yolo-words]')).toHaveText('runs without asking')
+  const seen = starts(page)
+  await page.keyboard.press('Enter')
+  await settled(page)
+  expect(seen.posts).toBe(0)
+  await wordsIn(box).fill('say hello')
+  await expect(lineOf(box)).toHaveText(/, with Yolo: it runs without asking\.$/)
+})
+
+test('the switch: Alt 2 keeps and Alt 1 starts, Enter does what it says, and it opens where it was used last, after a restart too', async ({ browser }) => {
+  let page = await dayPage(browser, { server: own.started })
+  let box = await openBox(page)
+  const dir = folder(`later-${mark()}`)
+  await (await folderField(box)).fill(dir)
+  const words = 'keep this in dispatch, or ask brakeman'
+  await wordsIn(box).fill(words)
+  // Nothing written moves it, nor does Alt 3.
+  await page.keyboard.press('Alt+3')
+  await expect(place(box, 'start')).toHaveAttribute('aria-checked', 'true')
+  await expect(box.getByRole('radiogroup', { name: 'What Enter does' }).getByRole('radio')).toHaveCount(2)
+  await page.keyboard.press('Alt+2')
+  await expect(place(box, 'keep')).toHaveAttribute('aria-checked', 'true')
+  await expect(wordsIn(box)).toBeFocused()
+  await expect(wordsIn(box)).toHaveValue(words)
+  await expect(lineOf(box)).toHaveText(`Enter only keeps it, as a ticket in ${basename(dir)}. Nothing starts. It waits in Dispatch.`)
+  for (const gone of ['[data-new-work-who]', '[data-launch-yolo]', '[data-new-work-name]', '[data-new-work-start]', '[data-new-work-all]']) await expect(box.locator(gone)).toHaveCount(0)
+  const seen = starts(page)
+  await page.keyboard.press('Enter')
+  await expect(box).toHaveCount(0)
+  await expect(page.locator('[data-line-left]').filter({ hasText: 'Kept as ' }).first()).toBeVisible()
+  expect(seen.posts).toBe(0)
+  // Another page, on the server started again: still on Keep, where no words keep nothing.
+  await page.context().close()
+  await own.restart()
+  page = await dayPage(browser, { server: own.started })
+  box = await openAsLeft(page)
+  await expect(place(box, 'keep')).toHaveAttribute('aria-checked', 'true')
+  await expect(lineOf(box)).toHaveText('No words yet: Enter does nothing.')
+  await page.keyboard.press('Enter')
+  await expect(box).toBeVisible()
+  await page.keyboard.press('Alt+1')
+  await chip(box, 'prompted').click()
+  await wordsIn(box).fill('say hello')
+  const again = starts(page)
+  await page.keyboard.press('Enter')
+  await started(again)
+  await page.context().close()
+  page = await dayPage(browser, { server: own.started })
+  box = await openAsLeft(page)
+  await expect(place(box, 'start')).toHaveAttribute('aria-checked', 'true')
+  // The cursor in a field the other choice does not have goes to the words, so that the keys still reach the box; the arrows move too.
+  await box.locator('input[data-new-work-name]').focus()
+  await page.keyboard.press('Alt+2')
+  await expect(wordsIn(box)).toBeFocused()
+  await place(box, 'keep').focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(place(box, 'start')).toBeFocused()
+  await expect(place(box, 'start')).toHaveAttribute('aria-checked', 'true')
+})
+
 test('Keep in Dispatch: two lines are a ticket of the folder\'s project, its first with the letters shown, and nothing starts', async ({ browser }) => {
   const dir = folder(`shop-${mark()}`)
   const page = await dayPage(browser, { server: own.started })
   const seen = starts(page)
-  let box = await openBox(page)
+  let box = await openAsLeft(page)
   const keep = () => box.locator('[data-new-work-keep]')
   const letters = () => box.locator('input[data-new-work-letters]')
+  await place(box, 'keep').click()
   await expect(keep()).toBeDisabled()
   await (await folderField(box)).fill(dir)
   await wordsIn(box).fill('Cart total\nIt is wrong with a coupon.')
@@ -586,8 +665,9 @@ test('Keep in Dispatch: two lines are a ticket of the folder\'s project, its fir
   const t = await own.api.ok<{ ticket: { title: string; description: string } }>('GET', `/api/dispatch/tickets/${key}-1`)
   expect(t.ticket).toMatchObject({ title: 'Cart total', description: 'It is wrong with a coupon.' })
   // Once more there: no letters are asked, and the ticket is the next. Its words went with the first.
-  box = await openBox(page)
+  box = await openAsLeft(page)
   await expect(wordsIn(box)).toHaveValue('')
+  await expect(place(box, 'keep')).toHaveAttribute('aria-checked', 'true')
   await (await folderField(box)).fill(dir)
   await wordsIn(box).fill('second')
   await expect(box.locator('[data-new-work-read]')).toBeVisible()
@@ -702,6 +782,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 2000, height: 810 }, 
       const page = await dayPage(browser, { server: own.started, ...size, theme, ...(size.touch ? { path: '/sessions' } : {}) })
       await page.getByRole('button', { name: /New work/ }).first().click()
       const box = boxOf(page)
+      await place(box, 'start').click()
       await chip(box, 'prompted').click()
       await wordsIn(box).fill(['one', 'two', 'three', 'four', 'five', 'six'].join('\n'))
       const long = join(own.root, 'a-folder-with-a-long-name', 'x'.repeat(200 - own.root.length))
@@ -713,6 +794,17 @@ for (const size of [{ width: 1440, height: 900 }, { width: 2000, height: 810 }, 
       await expect(box.locator('[data-launch-yolo]')).toBeInViewport({ ratio: 1 })
       await noSideways(page, { root: box })
       await page.screenshot({ path: test.info().outputPath('box.png') })
+      const seen = await walk(page, box)
+      expect(seen.failures, worst(seen.failures)).toEqual([])
+      // On Keep in Dispatch: the switch whole, its button in view, and every text over its floor too.
+      await place(box, 'keep').click()
+      await expect(box.locator('[data-new-work-letters]')).toBeVisible()
+      await atRest(box)
+      for (const whole of [place(box, 'start'), place(box, 'keep'), box.locator('[data-new-work-keep]')]) await expect(whole).toBeInViewport({ ratio: 1 })
+      await noSideways(page, { root: box })
+      const kept = await walk(page, box)
+      expect(kept.failures, worst(kept.failures)).toEqual([])
+      await page.screenshot({ path: test.info().outputPath('box-keep.png') })
     })
   }
 }

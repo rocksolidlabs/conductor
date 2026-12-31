@@ -10,6 +10,20 @@ export function restsPageKeys(e: Pressed, inText: boolean): boolean {
   return !inText && !e.ctrlKey && !e.metaKey && !e.altKey && [...e.key].length === 1
 }
 
+/** What Enter does in the box: starts, or keeps the words as a ticket in Dispatch. */
+export type Place = 'start' | 'keep'
+/** The switch at the top of the box, each choice with the digit that Alt takes to it. */
+export const PLACES: Array<{ id: Place; label: string; digit: string }> = [
+  { id: 'start', label: 'Start', digit: '1' },
+  { id: 'keep', label: 'Keep in Dispatch', digit: '2' },
+]
+
+/** The choice a key moves the switch to: Alt alone with its digit, by the key's place on the board, since with Alt it may type a sign. */
+export function placeKey(e: Pressed & Pick<KeyboardEvent, 'code' | 'shiftKey'>): Place | undefined {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return undefined
+  return PLACES.find((p) => e.code === `Digit${p.digit}`)?.id
+}
+
 /** The last name of a folder's path: what a chip and the line beside Enter call it (`/` for the disk itself). */
 export function folderName(path: string): string {
   return path.replace(/\/+$/, '').split('/').pop() || path
@@ -78,12 +92,23 @@ export function lettersProblem(letters: string): string {
   return /^[A-Z][A-Z0-9]{1,5}$/.test(letters) ? '' : 'Two to six letters or digits, a letter first.'
 }
 
+/** The line beside Enter while the switch is on Keep in Dispatch. */
+export function keepLine(s: { keeping: boolean; blocked: boolean; words: boolean; lettersWrong: boolean; folder: string; phone: boolean }): LinePart[] {
+  const say = (text: string) => [{ text }]
+  if (s.keeping) return say('It is being kept.')
+  if (s.blocked) return say('Nothing is kept for this folder.')
+  if (!s.words) return say(s.phone ? 'No words yet: nothing is kept.' : 'No words yet: Enter does nothing.')
+  if (s.lettersWrong) return say('The letters are not a key yet: nothing is kept.')
+  const line: LinePart[] = [{ text: s.phone ? 'Keeps it as a ticket' : 'Enter only keeps it, as a ticket' }]
+  if (s.folder) line.push({ text: ' in ' }, { text: folderName(s.folder), kind: 'folder', title: s.folder })
+  line.push({ text: '. Nothing starts. It waits in Dispatch.' })
+  return line
+}
+
 /** What the line beside Enter is made from: the box's state as it stands. */
 export interface EnterState {
   /** A start is on its way. */
   starting: boolean
-  /** The words are being kept in Dispatch. */
-  keeping?: boolean
   /** The folder cannot be used: its own line says why. */
   blocked: boolean
   tooLong: boolean
@@ -119,7 +144,6 @@ export interface LinePart {
  */
 export function enterLine(s: EnterState): LinePart[] {
   const say = (text: string) => [{ text }]
-  if (s.keeping) return say('It is being kept.')
   if (s.starting) return say('A start is on its way.')
   if (!s.agent) return []
   if (s.blocked) return say('Nothing starts in this folder.')

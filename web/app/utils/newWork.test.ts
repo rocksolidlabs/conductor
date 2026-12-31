@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { enterLine, folderChips, folderName, readLine, keyLetters, lettersProblem, restsPageKeys, whoLine, type EnterState } from './newWork'
+import { enterLine, folderChips, folderName, readLine, keepLine, keyLetters, lettersProblem, placeKey, restsPageKeys, whoLine, type EnterState } from './newWork'
 
 const key = (key: string, over = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, ...over })
 
@@ -125,5 +125,22 @@ describe('the letters of a new project', () => {
     expect(keyLetters('abcdefgh')).toBe('ABCDEF')
     for (const ok of ['SA', 'SHOP', 'A1', 'ABCDEF']) expect(lettersProblem(ok)).toBe('')
     for (const bad of ['', 'S', '1A', 'ABCDEFG', 'sa']) expect(lettersProblem(bad)).toBe('Two to six letters or digits, a letter first.')
+  })
+})
+
+describe("the box's switch", () => {
+  const key = (code: string, o: Partial<KeyboardEvent> = {}) => ({ key: '¡', code, altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, ...o })
+  it('Alt 1 and Alt 2 move it; Alt 3, another modifier beside Alt and a plain digit move nothing', () => {
+    expect([placeKey(key('Digit1')), placeKey(key('Digit2'))]).toEqual(['start', 'keep'])
+    for (const e of [key('Digit3'), key('KeyN'), key('Digit1', { ctrlKey: true }), key('Digit2', { shiftKey: true }), key('Digit2', { metaKey: true }), key('Digit2', { altKey: false })]) expect(placeKey(e)).toBeUndefined()
+  })
+  const text = (o: Partial<Parameters<typeof keepLine>[0]> = {}) => keepLine({ keeping: false, blocked: false, words: true, lettersWrong: false, folder: '/w/shop-web', phone: false, ...o }).map((p) => p.text).join('')
+  it('on Keep the line says that Enter only keeps it and that nothing starts', () => {
+    expect(text()).toBe('Enter only keeps it, as a ticket in shop-web. Nothing starts. It waits in Dispatch.')
+    expect(text({ phone: true })).toBe('Keeps it as a ticket in shop-web. Nothing starts. It waits in Dispatch.')
+    expect(text({ words: false })).toBe('No words yet: Enter does nothing.')
+    expect(text({ lettersWrong: true })).toBe('The letters are not a key yet: nothing is kept.')
+    expect(text({ blocked: true })).toBe('Nothing is kept for this folder.')
+    expect(text({ keeping: true, words: false })).toBe('It is being kept.')
   })
 })

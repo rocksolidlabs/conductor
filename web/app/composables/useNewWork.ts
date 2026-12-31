@@ -12,7 +12,7 @@ import { argsHoldYolo, argsNameEffort, argsNameModel, launchNote, launchRefusal,
 import { effectiveYolo, hasYoloRecipe, yoloSummary, yoloUnavailable } from '~/utils/yolo'
 import { heldPress } from '~/utils/heldPress'
 import { launchTask, offersRunAs, readRunAs, writeRunAs } from '~/utils/launchWay'
-import { enterLine, lettersProblem, whoLine, type FolderRead } from '~/utils/newWork'
+import { enterLine, keepLine, lettersProblem, whoLine, type FolderRead, type Place } from '~/utils/newWork'
 import { ticketPath } from '~/utils/dispatch'
 import { mintCommandId } from '~/utils/tasks'
 import { markInput } from '~/utils/boxLine'
@@ -275,6 +275,7 @@ function makeNewWork() {
       const recorded = await recordWithin(() => api.lastLaunch())
       if (opening !== openings) return
       memory = withRecord(memory, recorded)
+      if (!placed) place.value = recorded?.place === 'keep' ? 'keep' : 'start'
       for (const [id, w] of recordWays(recorded)) keptWays.set(id, w)
       // Run as as the record says, unless a side was pressed meanwhile.
       if (state.agentId && runAs.value === before) runAs.value = wayOf(state.agentId)
@@ -546,6 +547,17 @@ function makeNewWork() {
   // letters its keys will carry are offered, to be changed before its first ticket, beside the projects that name no folder.
   const dispatch = useDispatchApi()
   const said = useLine()
+  // The switch at the top of the box: where it was used last on this server, read at the page's first opening, then as it was put.
+  const place = ref<Place>('start')
+  let placed = false
+  function moveTo(to: Place) {
+    if (submitting.value) return
+    placed = true
+    if (place.value === to) return
+    place.value = to
+    error.value = ''
+    errorCode.value = ''
+  }
   const keepAt = ref<KeepAt | null>(null)
   const keepLetters = ref('')
   /** The project with no folder picked to take this one; '' for a new one. */
@@ -556,7 +568,7 @@ function makeNewWork() {
   function readKeep() {
     const n = ++keepAsks
     const now = folderNow.value
-    if (!launchModal.box.value || now?.state !== 'allowed') return void (keepAt.value = null)
+    if (!launchModal.box.value || place.value !== 'keep' || now?.state !== 'allowed') return void (keepAt.value = null)
     dispatch.keepAt(now.asked).then(
       (r) => {
         if (n !== keepAsks) return
@@ -570,7 +582,7 @@ function makeNewWork() {
       () => n === keepAsks && (keepAt.value = null),
     )
   }
-  watch([() => launchModal.box.value, folderNow], readKeep)
+  watch([() => launchModal.box.value, place, folderNow], readKeep)
   const lettersWrong = computed(() => (keepAt.value && !keepAt.value.project && !keepFree.value ? lettersProblem(keepLetters.value) : ''))
   /** Whether a press of Keep in Dispatch keeps now. */
   const keepable = computed(() => !submitting.value && !starting.value && !!message.value.trim() && !lettersWrong.value)
@@ -640,12 +652,19 @@ function makeNewWork() {
     })
   })
 
+  const folderBlocked = computed(() => !!folderRefusal.value || (!!folderNow.value?.state && folderNow.value.state !== 'allowed'))
   /** The line beside Enter, on a phone or not (utils/newWork.ts, enterLine). */
   const enterSays = (phone: boolean) =>
-    enterLine({
-      starting: submitting.value || starting.value,
+    place.value === 'keep' ? keepLine({
       keeping: keeping.value,
-      blocked: !!folderRefusal.value || !!folderNow.value?.state && folderNow.value.state !== 'allowed',
+      blocked: folderBlocked.value,
+      words: !!message.value.trim(),
+      lettersWrong: !!lettersWrong.value,
+      folder: folderNow.value?.path || folderUsed.value || defaultFolder.value,
+      phone,
+    }) : enterLine({
+      starting: submitting.value || starting.value,
+      blocked: folderBlocked.value,
       tooLong: !!messageError.value,
       argWants: argsShown.value && !!argsProblem.value,
       words: !!message.value.trim(),
@@ -812,6 +831,6 @@ function makeNewWork() {
     model, efforts, effort, whoSays, modelError, modelNames, modelTwice, argsShown, argsProblem, recipeArgs, runsView,
     capacityQuery, usageOpen, usageFace, note, plainServer, command, localReady, arrived,
     folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, enterSays, usedFolders, folderNow, folderChosen, readFolder,
-    moreOpen, hasMore, moreLine, keep, keeping, keepable, keepAt, keepLetters, keepFree, lettersWrong,
+    moreOpen, hasMore, moreLine, place, moveTo, keep, keeping, keepable, keepAt, keepLetters, keepFree, lettersWrong,
   }
 }

@@ -3,7 +3,7 @@ import type { SessionInfo } from '~/composables/useSessions'
 import type { NewWorkPage } from '~/composables/useNewWork'
 import { SHELL_ID } from '~/utils/agents'
 import { chipStep, launchKey } from '~/utils/launch'
-import { folderChips, folderName, keyLetters, readLine, restsPageKeys, type FolderChip } from '~/utils/newWork'
+import { folderChips, folderName, keyLetters, PLACES, placeKey, readLine, restsPageKeys, type FolderChip, type Place } from '~/utils/newWork'
 import type { AllowWay } from '~/utils/folderAllow'
 
 /**
@@ -18,7 +18,7 @@ const {
   state, message, onTaskInput, messageError, hasWords, submitting, starting, launchable, error, errorCode,
   offered, listNote, yoloShown, yoloOff, note, nameField, argsProblem, argsShown, whoSays, modelError, modelTwice, selected,
   folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, usedFolders, folderNow, folderChosen, readFolder, runsOnChoice, enterSays, runAs,
-  keeping, keepable, keepAt, keepLetters, keepFree, lettersWrong,
+  place, moveTo, keeping, keepable, keepAt, keepLetters, keepFree, lettersWrong,
 } = work
 const whoId = useId()
 const root = useTemplateRef<HTMLElement>('root')
@@ -141,23 +141,47 @@ const keepProjects = computed(() => [{ label: 'A new project', value: NEW_PROJEC
 const keepInto = computed({ get: () => keepFree.value || NEW_PROJECT, set: (v: string) => (keepFree.value = v === NEW_PROJECT ? '' : v) })
 const letters = computed({ get: () => keepLetters.value, set: (v: string) => (keepLetters.value = keyLetters(v)) })
 
+// The switch: one Tab stop, the arrows within it. Moved by its key the cursor stays where it is, unless its field is not drawn on the
+// other choice; pressed with the pointer it goes back to the words.
+const onStart = computed(() => place.value === 'start')
+function move(to: Place, words = false) {
+  moveTo(to)
+  void nextTick(() => {
+    if (words || !box()?.contains(document.activeElement) || document.activeElement === box()) find(WORDS)?.focus()
+  })
+}
+function onPlaceKey(e: KeyboardEvent) {
+  const next = chipStep(PLACES.map((p) => p.id), place.value, e.key) as Place | undefined
+  if (!next) return
+  e.preventDefault()
+  moveTo(next)
+  void nextTick(() => find(`[data-new-work-place="${next}"]`)?.focus())
+}
+
 /** Whether Enter starts now: with words an agent that takes them, with none a shell; else only the Start button does. */
-const enterStarts = computed(() => launchable.value && (hasWords.value || (state.agentId === SHELL_ID && !message.value.trim())))
+const enterStarts = computed(() => onStart.value && launchable.value && (hasWords.value || (state.agentId === SHELL_ID && !message.value.trim())))
 
 // The line beside Enter: drawn with its button (the way), and said once more to a screen reader as its words change.
 const line = computed(() => enterSays(phone.value))
 const lineSaid = computed(() => line.value.map((p) => p.text).join(''))
 const otherWay = () => (runAs.value = runAs.value === 'protocol' ? 'terminal' : 'protocol')
 
-/** Enter in the words and in Name starts, and Ctrl or Cmd+Enter from any field; a plain Enter is never a new line in the words. */
+/** Alt with its digit moves the switch. Enter in the words, in Name and in the letters does what the switch says, and Ctrl or Cmd+Enter from any field; a plain Enter is never a new line in the words. */
 function onKeyCapture(e: KeyboardEvent) {
+  const to = placeKey(e)
+  if (to) {
+    e.preventDefault()
+    if (!submitting.value) move(to)
+    return
+  }
   const at = e.target as HTMLElement | null
   const inWords = !!at?.matches?.(WORDS)
-  const starts = launchKey(e, inWords || !!at?.matches?.('input[data-new-work-name]'))
+  const starts = launchKey(e, inWords || !!at?.matches?.('input[data-new-work-name], input[data-new-work-letters]'))
   if (starts || (inWords && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229)) e.preventDefault()
   if (!starts) return
   e.stopPropagation()
-  if (enterStarts.value) start()
+  if (!onStart.value) keep()
+  else if (enterStarts.value) start()
 }
 /** A plain key pressed outside a text field is not the page's behind. */
 function onKey(e: KeyboardEvent) {
@@ -171,16 +195,34 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
     <template #body>
       <div ref="root" class="flex flex-col gap-4 p-4 sm:p-5" :aria-busy="submitting || undefined" :inert="submitting || undefined" data-new-work>
         <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-triangle-alert" :title="error" :data-launch-error-code="errorCode || undefined" data-launch-error />
+        <div class="grid grid-cols-2 gap-1 rounded-md bg-elevated p-1" role="radiogroup" aria-label="What Enter does" data-new-work-switch @keydown="onPlaceKey">
+          <button
+            v-for="p in PLACES"
+            :key="p.id"
+            type="button"
+            role="radio"
+            :aria-checked="place === p.id"
+            :tabindex="place === p.id ? 0 : -1"
+            :aria-keyshortcuts="`Alt+${p.digit}`"
+            class="flex min-w-0 items-center justify-center gap-2 rounded px-2 py-1 text-sm transition-colors max-sm:min-h-11"
+            :class="place === p.id ? 'bg-default font-semibold text-highlighted ring-1 ring-primary' : 'font-medium text-default hover:bg-accented/50'"
+            :data-new-work-place="p.id"
+            @click="move(p.id, $event.detail > 0)"
+          >
+            <span class="min-w-0 [overflow-wrap:anywhere]">{{ p.label }}</span>
+            <span class="flex flex-none items-center gap-0.5 max-sm:hidden" aria-hidden="true"><UKbd value="alt" size="sm" /><UKbd :value="p.digit" size="sm" /></span>
+          </button>
+        </div>
         <div class="flex flex-col gap-2">
-          <UFormField name="words" :error="messageError || undefined">
-            <UTextarea v-model="message" autoresize :rows="3" :maxrows="6" placeholder="Write it as you would to a colleague" aria-label="What's next?" class="w-full" enterkeyhint="go" data-new-work-words @input="onTaskInput" />
+          <UFormField name="words" :error="(onStart && messageError) || undefined">
+            <UTextarea v-model="message" autoresize :rows="3" :maxrows="6" :placeholder="onStart ? 'Write it as you would to a colleague' : 'Say what should be done one day'" aria-label="What's next?" class="w-full" enterkeyhint="go" data-new-work-words @input="onTaskInput" />
           </UFormField>
-          <UFormField label="Name" name="name" orientation="horizontal" :ui="{ root: 'items-center justify-start gap-3', container: 'min-w-0 flex-1', label: 'text-muted' }">
+          <UFormField v-if="onStart" label="Name" name="name" orientation="horizontal" :ui="{ root: 'items-center justify-start gap-3', container: 'min-w-0 flex-1', label: 'text-muted' }">
             <UInput v-model="state.name" size="sm" :placeholder="nameField.placeholder" class="w-full" data-new-work-name />
           </UFormField>
         </div>
 
-        <div class="flex flex-col gap-1.5">
+        <div v-if="onStart" class="flex flex-col gap-1.5">
           <span :id="whoId" class="text-sm font-medium">Who</span>
           <div class="flex flex-wrap gap-1.5" role="radiogroup" :aria-labelledby="whoId" data-new-work-who @keydown="onChipKey">
             <UTooltip v-for="a in chips" :key="a.id" :text="a.description" :disabled="!a.description">
@@ -249,11 +291,11 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
                 </button>
               </UTooltip>
             </div>
-            <button type="button" class="rounded-md border border-dashed border-accented px-2 py-1 text-sm text-muted hover:text-default max-sm:min-h-11" :aria-expanded="another" data-new-work-another @click="toggleAnother">{{ runsOnChoice ? 'Another folder or machine' : 'Another folder' }}</button>
+            <button type="button" class="rounded-md border border-dashed border-accented px-2 py-1 text-sm text-muted hover:text-default max-sm:min-h-11" :aria-expanded="another" data-new-work-another @click="toggleAnother">{{ runsOnChoice && onStart ? 'Another folder or machine' : 'Another folder' }}</button>
           </div>
           <div v-if="another" class="mt-2 flex flex-col gap-1.5" data-new-work-another-panel>
             <!-- Above the field, whose list opens under it as it gets the cursor. -->
-            <UButton v-if="runsOnChoice" label="On this computer" icon="i-lucide-laptop" color="neutral" variant="outline" size="sm" class="self-start max-sm:min-h-11" data-new-work-local @click="onThisComputer" />
+            <UButton v-if="runsOnChoice && onStart" label="On this computer" icon="i-lucide-laptop" color="neutral" variant="outline" size="sm" class="self-start max-sm:min-h-11" data-new-work-local @click="onThisComputer" />
             <DirInput v-model="state.cwd" :placeholder="folderPlaceholder" name="cwd" picker-title="Where the session runs" lined />
             <p v-if="state.cwd && readLine(folderNow)" class="text-sm text-muted [overflow-wrap:anywhere]" data-new-work-read>{{ readLine(folderNow) }}</p>
           </div>
@@ -278,7 +320,7 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
     </template>
     <template #footer>
       <div class="flex w-full flex-col gap-3">
-        <div class="flex w-full flex-wrap items-center gap-x-4 gap-y-2">
+        <div v-if="onStart" class="flex w-full flex-wrap items-center gap-x-4 gap-y-2">
           <UTooltip text="The agent runs commands and changes files without asking you.">
             <div class="flex min-w-0 items-center max-sm:min-h-11" :inert="submitting || undefined" data-launch-yolo>
               <USwitch v-model="yoloShown" :disabled="!!yoloOff" :ui="{ label: 'font-medium' }" data-yolo-switch>
@@ -300,10 +342,12 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
             </template>
           </p>
           <span class="sr-only" aria-live="polite" data-new-work-said>{{ lineSaid }}</span>
-            <UButton label="Keep in Dispatch" color="neutral" variant="outline" :loading="keeping" :disabled="!keepable" class="justify-center max-sm:min-h-11" data-new-work-keep @click="keep" />
-            <UButton label="Start" icon="i-lucide-play" :loading="(submitting || starting) && !keeping" :disabled="!state.agentId || !!messageError || (argsShown && !!argsProblem)" class="justify-center max-sm:min-h-11" data-new-work-start @click="start">
-              <template v-if="enterStarts" #trailing><UKbd value="enter" size="sm" class="max-sm:hidden" data-new-work-enter /></template>
-            </UButton>
+          <UButton v-if="!onStart" label="Keep in Dispatch" icon="i-lucide-ticket" :loading="keeping" :disabled="!keepable" class="justify-center max-sm:min-h-11" data-new-work-keep @click="keep">
+            <template v-if="keepable" #trailing><UKbd value="enter" size="sm" class="max-sm:hidden" data-new-work-enter /></template>
+          </UButton>
+          <UButton v-else label="Start" icon="i-lucide-play" :loading="submitting || starting" :disabled="!state.agentId || !!messageError || (argsShown && !!argsProblem)" class="justify-center max-sm:min-h-11" data-new-work-start @click="start">
+            <template v-if="enterStarts" #trailing><UKbd value="enter" size="sm" class="max-sm:hidden" data-new-work-enter /></template>
+          </UButton>
         </div>
       </div>
     </template>

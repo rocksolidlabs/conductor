@@ -522,12 +522,14 @@ Enter does and what else the box shows:
   with nothing sent to it.
 - Brakeman's answer arrives as a board. Asking needs no Yolo.
 
-Built: the box with its words, Name, Who, Where, Yolo and Start, as a panel
-over the page (a dialog to the keys). All choices shows the Launch agent
+Built: the box with its switch (Start and Keep in Dispatch, each showing its
+key beside its name), its words, Name, Who, Where and Yolo, as a panel over
+the page (a dialog to the keys). All choices shows the Launch agent
 dialog over the same opening, with everything it had; whatever brings an
 agent, a folder or arguments along opens that dialog.
 
-Not yet: Ask Brakeman; crews and New crew under Who; names in the words that
+Not yet: Ask Brakeman, whose choice is not shown and whose key does nothing;
+crews and New crew under Who; names in the words that
 become choices; a copy of its own for one agent (only a crew's members have
 one); the plus in a phone's bottom bar. New ticket and Launch run keep doors
 of their own.
