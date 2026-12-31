@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/rocksolidlabs/conductor/internal/config"
 	"github.com/rocksolidlabs/conductor/internal/dispatch"
 )
 
@@ -233,7 +232,8 @@ func TestKeepRefusalsAndBounds(t *testing.T) {
 // Without Dispatch's store both routes say so.
 func TestKeepWithoutDispatch(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *config.Config) { cfg.DataDir = "" })
-	e.expect(t, "POST", "/api/dispatch/keep", keepBodyOf(e.root, "x", nil), http.StatusServiceUnavailable, "store_unavailable")
-	e.expect(t, "GET", "/api/dispatch/keep", nil, http.StatusServiceUnavailable, "store_unavailable")
+	e := newTestEnv(t, nil)
+	e.srv.dispatch = nil
+	e.expect(t, "POST", "/api/dispatch/keep", keepBodyOf(e.root, "x", nil), http.StatusServiceUnavailable, "dispatch_unavailable")
+	e.expect(t, "GET", "/api/dispatch/keep", nil, http.StatusServiceUnavailable, "dispatch_unavailable")
 }
