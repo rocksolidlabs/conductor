@@ -301,7 +301,7 @@ function makeNewWork() {
     }
     const wanted = () => {
       if (opening !== openings) return
-      if (offShell) {
+      if (offShell && launchModal.box.value && state.agentId === SHELL_ID) {
         state.agentId = offered.value.find((a) => a.id === memory?.agent)?.id ?? firstOffered()
         offShell = state.agentId === SHELL_ID
       } else if (wantedAgent && offered.value.some((a) => a.id === wantedAgent)) {

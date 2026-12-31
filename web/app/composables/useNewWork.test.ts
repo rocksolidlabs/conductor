@@ -874,6 +874,20 @@ describe('the box opens on the agent used last, never on the shell', () => {
     await opened(undefined, list('claude'))
     expect(work.state.agentId).toBe('claude')
   })
+  it('an agent picked for this computer in the dialog, while the list is read again, stands', async () => {
+    const work = await opened(undefined, list())
+    await closed()
+    useLaunchModal().show()
+    await settle()
+    work.allChoices(null)
+    work.state.runsOn = 'local'
+    await settle()
+    work.state.agentId = 'codex'
+    await settle()
+    catalog.calls.at(-1)!.answer(list('claude', 'codex'))
+    await settle()
+    expect(work.state).toMatchObject({ agentId: 'codex', runsOn: 'local' })
+  })
   it('the dialog opened for the shell keeps it', async () => {
     const work = await opened({ agentId: 'shell' }, list('claude'))
     expect(work.state.agentId).toBe('shell')
