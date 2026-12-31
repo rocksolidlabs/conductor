@@ -357,6 +357,34 @@ func TestInboxNumbersTheAnswers(t *testing.T) {
 	}
 }
 
+// A question an agent's own report made too long is known as cut wherever the
+// cut fell, on this computer and from another, and its answers have no number
+// (#1436).
+func TestInboxKnowsAReportItCut(t *testing.T) {
+	e := newTestEnv(t, nil)
+	fs := newFakeSession(t, e, sessionHex("cut"), session.Options{})
+	options := []session.Option{{Label: "Yes", Input: "1"}, {Label: "No", Input: "2"}}
+	hs := hostedSession(t, e, dialFakeHost(t, e, "hosted-agent-token").sessionID)
+	for name, words := range map[string]string{
+		"white space at the start": "    " + strings.Repeat("x", 700),
+		"white space at the cut":   strings.Repeat("x", 492) + strings.Repeat(" ", 8) + "and a clause",
+	} {
+		fs.l.SetAttentionFull(session.AttentionNeedsInput, words, session.SourceAPI, session.KindPermission, options)
+		hs.HostAttentionKept(session.AttentionNeedsInput, words, session.SourceAPI, session.KindPermission, options, "00000000000000aa", false, "", "", nil)
+		for _, info := range []session.Info{fs.l.Info(), hs.Info()} {
+			it, ok := e.srv.newInboxRead(context.Background()).questionItem(info)
+			if !ok || !it.Cut || !strings.HasSuffix(it.Question, "…") {
+				t.Fatalf("%s, %s: an item %v, cut %v, %d bytes", name, info.Kind, ok, ok && it.Cut, len(info.Attention.Message))
+			}
+			for _, a := range it.Actions {
+				if a.Key != 0 {
+					t.Errorf("%s, %s: %q has the key %d", name, info.Kind, a.Label, a.Key)
+				}
+			}
+		}
+	}
+}
+
 // What a choice allows is read in its whole words, as its dialog drew them,
 // not in its label: the first row, cut at its bound (#1436).
 func TestInboxNumbersByAChoicesWholeWords(t *testing.T) {

@@ -528,6 +528,13 @@ func trimMessage(m string) string {
 	return m
 }
 
+// CleanAttention is an attention's message as the server keeps it: cleaned as
+// CleanMessage, and cut with an ellipsis at its end (cutWords), so that a
+// question that was cut is known as cut wherever white space stood in it.
+func CleanAttention(m string) string {
+	return cutWords(strings.TrimSpace(cleanRows(m)))
+}
+
 // CleanMessage bounds and strips control characters from a user or agent
 // supplied attention message.
 func CleanMessage(m string) string {

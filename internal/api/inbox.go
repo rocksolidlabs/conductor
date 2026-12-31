@@ -637,8 +637,9 @@ func (rd *inboxRead) questionItem(info session.Info) (*inboxItem, bool) {
 		it.Blocking.Words = fitText(agent+" does nothing until it is answered", 500)
 		// The choices, a mode choice last as the reply bar orders them,
 		// then a line for a question that takes one.
-		// A cut question's words end within the last character's bytes of
-		// their bound, less one white space (at most 4 short of it).
+		// A cut question's words end with "…" at most 3 bytes short of their
+		// bound (session.CleanAttention). A host of an earlier version cuts
+		// its own reports without it, and may leave them shorter.
 		it.Cut = len(a.Message) >= session.MaxAttentionMessage-4
 		opts := numbered(a, it.Cut)
 		slices.SortStableFunc(opts, func(x, y numberedOption) int {

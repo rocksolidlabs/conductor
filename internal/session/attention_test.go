@@ -101,6 +101,28 @@ func TestCleanMessage(t *testing.T) {
 	}
 }
 
+// Words the server cuts for an attention say so, wherever white space stood:
+// at their bound, with "…" at their end, and the same cleaned again (#1436).
+func TestCleanAttentionMarksItsCut(t *testing.T) {
+	for name, in := range map[string]string{
+		"white space at the start":  "    " + strings.Repeat("x", 700),
+		"white space at the cut":    strings.Repeat("x", 492) + strings.Repeat(" ", 8) + "and a clause",
+		"a character across it":     strings.Repeat("x", 495) + "\U0001F600 and more",
+		"control characters inside": strings.Repeat("x\x00", 600),
+	} {
+		got := CleanAttention(in)
+		if len(got) < MaxAttentionMessage-3 || len(got) > MaxAttentionMessage || !strings.HasSuffix(got, "…") || !utf8.ValidString(got) || CleanAttention(got) != got || CleanMessage(got) != got {
+			t.Errorf("%s: %d bytes ending %q", name, len(got), got[max(0, len(got)-12):])
+		}
+	}
+	whole := strings.Repeat("x", MaxAttentionMessage)
+	for in, want := range map[string]string{"  hi\x00there ": "hithere", whole: whole, "  " + whole + "  ": whole} {
+		if got := CleanAttention(in); got != want {
+			t.Errorf("not cut: %d bytes, want %d", len(got), len(want))
+		}
+	}
+}
+
 func TestCleanName(t *testing.T) {
 	cases := map[string]string{
 		"  Priya Shah ":          "Priya Shah",
