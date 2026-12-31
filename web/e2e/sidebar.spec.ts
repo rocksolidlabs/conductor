@@ -732,13 +732,13 @@ test.describe('the full sidebar\'s width', () => {
       const root = page.locator('#dashboard-sidebar-main')
       const header = root.locator('[data-slot="header"]')
       const name = header.locator('[data-sidebar-name]')
-      const launch = root.getByRole('button', { name: /Launch agent/ }).first()
+      const launch = root.getByRole('button', { name: /New work/ }).first()
       async function shownWhole(at: string) {
         for (const part of ['[data-sidebar-mark]', '[data-sidebar-name]', '[data-header-account]']) await inside(header.locator(part), root)
         // Alerts and the collapse are in your menu, not in the header.
         await expect(header.locator('[data-header-alerts]'), at).toHaveCount(0)
         await expect(header.locator('[data-sidebar-collapse]'), at).toHaveCount(0)
-        // "Conductor", not "C…"; "Launch agent", not "Launch ag…" (#906, row 4).
+        // "Conductor", not "C…"; "New work", not "New w…" (#906, row 4).
         await expect(name).toHaveText('Conductor')
         await uncut(name)
         await uncut(launch.locator('[data-slot="label"]'))
@@ -794,13 +794,13 @@ test.describe('the full sidebar\'s width', () => {
     await expect.poll(() => width(page)).toBeCloseTo(336, 0)
   })
 
-  test('the filter lines up with Launch agent, at the width it opens with, dragged wider, and on the phone\'s list (#702)', async ({ page }) => {
+  test('the filter lines up with New work, at the width it opens with, dragged wider, and on the phone\'s list (#702)', async ({ page }) => {
     await open(page)
     const root = page.locator('#dashboard-sidebar-main')
-    /** The left and right edges of the filter and of Launch agent, which agree within a pixel. */
+    /** The left and right edges of the filter and of New work, which agree within a pixel. */
     async function linedUp(scope: Locator, at: string) {
       const field = (await scope.getByPlaceholder('Filter sessions, runs, people').boundingBox())!
-      const button = (await scope.getByRole('button', { name: /Launch agent/ }).first().boundingBox())!
+      const button = (await scope.getByRole('button', { name: /New work/ }).first().boundingBox())!
       expect(Math.abs(field.x - button.x), `left edges ${at}`).toBeLessThanOrEqual(1)
       expect(Math.abs(field.x + field.width - (button.x + button.width)), `right edges ${at}`).toBeLessThanOrEqual(1)
     }
@@ -962,7 +962,7 @@ test.describe('the full sidebar\'s width', () => {
     }, ready)
   }
 
-  test('at the minimum the header, Launch agent, the filter and a pending update sit inside the sidebar', async ({ page, state }) => {
+  test('at the minimum the header, New work, the filter and a pending update sit inside the sidebar', async ({ page, state }) => {
     // The desktop app's bridge with an update ready: the header's widest, its update button beside your menu.
     await desktopApp(page, state, '0.7.0-rc.99')
     await open(page)
@@ -974,7 +974,7 @@ test.describe('the full sidebar\'s width', () => {
     const parts = [
       header.locator('[data-header-update]'),
       header.locator('[data-header-account]'),
-      root.getByRole('button', { name: /Launch agent/ }).first(),
+      root.getByRole('button', { name: /New work/ }).first(),
       root.getByRole('textbox').first(),
     ]
     for (const part of parts) await fitsSidebar(page, part)

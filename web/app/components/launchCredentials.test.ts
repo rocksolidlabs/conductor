@@ -14,7 +14,8 @@ describe("the Launch dialog across a change of the window's credentials", () => 
     expect(era).toBeLessThan(submit.indexOf('await '))
     expect(submit.match(/const era = firstLines\.era/g)).toHaveLength(1)
     // After the folder's check: a change aborts before the clone or the launch is sent.
-    const check = submit.indexOf('await folderReady()')
+    const check = submit.indexOf('await Promise.all([folderReady()')
+    expect(check).toBeGreaterThan(-1)
     const abort = submit.indexOf('if (firstLines.era !== era) {', check)
     expect(abort).toBeGreaterThan(check)
     expect(abort).toBeLessThan(submit.indexOf('submitClone('))

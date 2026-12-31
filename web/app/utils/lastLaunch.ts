@@ -1,6 +1,6 @@
 /**
  * What the Launch agent dialog remembers of the last launch, per viewer, in this app's storage under one key: the agent (never the
- * built-in shell), the folder, for each agent its last model and the last model names typed, and whether More options was left
+ * built-in shell), the folder, for each agent its last model, its last effort and the last model names typed, and whether More options was left
  * open. Written only after a launch the server took; read as the dialog opens. Never kept: the arguments (they can hold a key), the
  * task, the name, the account picked and Yolo (which follows Settings' default at every opening). In the desktop app this lasts while
  * Conductor runs: the app's server takes a fresh port at each start, and what a page keeps goes with it. Every read and write is
@@ -24,6 +24,8 @@ export interface AgentMemory {
   model: string
   /** The model names typed at its launches, newest first, each once. */
   names: string[]
+  /** The effort of its last launch, absent for the agent's own choice. */
+  effort?: string
 }
 
 export interface LastLaunch {
@@ -58,7 +60,7 @@ export function readLast(storage: Readable): LastLaunch {
       if (!m || typeof m !== 'object' || Array.isArray(m)) continue
       const r = m as Record<string, unknown>
       const names = Array.isArray(r.names) ? [...new Set(r.names.filter((n): n is string => text(n) && !!n.trim()))].slice(0, NAMES_KEPT) : []
-      out.models[id] = { model: text(r.model) ? r.model : '', names }
+      out.models[id] = { model: text(r.model) ? r.model : '', names, ...(text(r.effort) && r.effort ? { effort: r.effort } : {}) }
     }
   }
   return out
@@ -69,6 +71,7 @@ export interface Launched {
   agent: string
   folder: string
   model: string
+  effort?: string
   moreOpen: boolean
 }
 
@@ -79,7 +82,7 @@ export function afterLaunch(prev: LastLaunch, l: Launched): LastLaunch {
   const names = model ? [model, ...before.filter((n) => n !== model)].slice(0, NAMES_KEPT) : before
   // The launched agent's entry moves to the end: the oldest launched is the first let go.
   const rest = Object.entries(prev.models).filter(([id]) => id !== l.agent)
-  const models = Object.fromEntries([...rest, [l.agent, { model, names }] as const].slice(-AGENTS_KEPT))
+  const models = Object.fromEntries([...rest, [l.agent, { model, names, ...(l.effort ? { effort: l.effort } : {}) }] as const].slice(-AGENTS_KEPT))
   return {
     agent: l.agent === SHELL_ID ? prev.agent : l.agent,
     folder: l.folder.trim(),
@@ -102,7 +105,7 @@ export function writeLast(storage: Writable, v: LastLaunch): void {
  * outlasts a restart of the server, which this app's storage does not): the server's agent, folder and models win, since it saw
  * every launch; the fold's state is this viewer's own. No record (an older server, a refusal): the memory as it is.
  */
-export function withRecord(local: LastLaunch, rec: { agent?: string; folder?: string; models?: Record<string, { model?: unknown; names?: unknown }> } | null | undefined): LastLaunch {
+export function withRecord(local: LastLaunch, rec: { agent?: string; folder?: string; models?: Record<string, { model?: unknown; names?: unknown; effort?: unknown }> } | null | undefined): LastLaunch {
   if (!rec || typeof rec !== 'object') return local
   const read = readLast({ getItem: () => JSON.stringify({ agent: rec.agent, folder: rec.folder, models: rec.models }) })
   if (!read.agent && read.folder === undefined && !Object.keys(read.models).length) return local

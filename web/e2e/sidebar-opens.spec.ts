@@ -71,10 +71,10 @@ for (const [w, h] of [
     const page = await dayPage(browser, { width: w, height: h, path: '/crews' })
     await fullAt(page, OPEN, 'as it opens')
     const side = root(page)
-    // The header, Launch agent and the filter.
+    // The header, New work and the filter.
     await uncut(side.locator('[data-sidebar-name]'))
     await inside(side.locator('[data-header-account]'), side)
-    await uncut(side.getByRole('button', { name: /Launch agent/ }).first().locator('[data-slot="label"]'))
+    await uncut(side.getByRole('button', { name: /New work/ }).first().locator('[data-slot="label"]'))
     await placeholderWhole(side.getByPlaceholder('Filter sessions, runs, people'))
     // A wide list: a row's question and its choices are in the row, each choice whole and inside the sidebar.
     await expect(list(page)).toHaveAttribute('data-list-width', 'wide')

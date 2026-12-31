@@ -230,7 +230,7 @@ usePalette().registerPage(() => ({
   label: 'Agents',
   rows: [
     { key: 'page:add', label: 'Add agent', icon: 'i-lucide-plus', run: addAgent },
-    { key: 'page:launch', label: 'Launch an agent', icon: 'i-lucide-play', kbds: ['N'], run: () => launch.show() },
+    { key: 'page:launch', label: 'New work', words: ['Launch an agent'], icon: 'i-lucide-play', kbds: ['N'], run: () => launch.show() },
     { key: 'page:refresh', label: 'Refresh', icon: 'i-lucide-refresh-cw', run: refresh },
     ...(integrations.value ?? []).filter((i) => i.installable && !i.installed).map((i) => ({ key: `page:install:${i.id}`, label: `Install hooks for ${i.name}`, detail: i.where, icon: 'i-lucide-plug', run: () => installHooks(i) })),
     ...agents.value.map((a) => ({ key: `page:edit:${a.id}`, label: `Edit ${a.name}`, detail: a.description || a.command.join(' '), agentId: a.id, run: () => editAgent(a) })),
@@ -250,7 +250,7 @@ usePalette().registerPage(() => ({
           <IconButton icon="i-lucide-refresh-cw" color="neutral" variant="outline" :loading="loading" label="Refresh" data-agents-refresh @click="refresh"><span class="max-sm:sr-only">Refresh</span></IconButton>
           <!-- Its label is the icon's on a phone: About this page sits beside it once the catalog has an agent. -->
           <IconButton icon="i-lucide-plus" color="neutral" variant="outline" label="Add agent" @click="addAgent"><span class="max-sm:sr-only">Add agent</span></IconButton>
-          <UButton label="Launch agent" icon="i-lucide-play" @click="launch.show()" />
+          <UButton label="New work" icon="i-lucide-play" @click="launch.show()" />
           <FullscreenButton />
         </template>
       </UDashboardNavbar>

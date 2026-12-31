@@ -7,10 +7,10 @@ import { EXAMPLES_LINE } from './crews'
 export const welcomeTips = {
   /** An agent's button: the dialog opens with it picked; its version, when its check found one, rides here, not on the button. */
   agent: (name: string, version?: string) => `Opens the Launch dialog with ${name}${version ? ` ${version}` : ''} picked.`,
-  more: 'Opens the Launch dialog with every agent this machine has.',
+  more: 'Opens New work with every agent this machine has.',
   agents: 'Opens Agents: the agents Conductor knows, and which of them this machine has.',
-  /** The catalog not read: the dialog reads it again and says why. */
-  launch: 'Opens the Launch dialog, which looks for the agents on this machine again.',
+  /** The catalog not read: the box reads it again and says why. */
+  launch: 'Opens New work, which looks for the agents on this machine again.',
   host: 'Opens the Quick start: how to run conductor host on another machine.',
   examples: EXAMPLES_LINE,
 } as const

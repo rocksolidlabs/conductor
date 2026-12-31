@@ -50,8 +50,8 @@ function openExited() {
         <span class="rounded-full bg-default px-1.5 text-[10px] font-semibold leading-4 text-muted" data-rail-count="news">{{ rail.news }}</span>
       </UTooltip>
     </div>
-    <UTooltip text="Launch agent" :kbds="['N']" :content="{ side: 'right' }">
-      <UButton icon="i-lucide-plus" size="sm" aria-label="Launch agent" @click="launch.show()" />
+    <UTooltip text="New work" :kbds="['N']" :content="{ side: 'right' }">
+      <UButton icon="i-lucide-plus" size="sm" aria-label="New work" @click="launch.show()" />
     </UTooltip>
     <UTooltip text="Filter sessions" :kbds="['/']" :content="{ side: 'right' }">
       <UButton icon="i-lucide-search" color="neutral" variant="ghost" size="sm" class="hover:bg-canvas-hover active:bg-canvas-hover" aria-label="Filter sessions" @click="emit('search')" />

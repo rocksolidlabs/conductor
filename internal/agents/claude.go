@@ -206,6 +206,16 @@ func claudeAdapter() Adapter {
 		ChoosesModel: func(args []string) bool {
 			return slices.ContainsFunc(args, func(a string) bool { return a == "--model" || strings.HasPrefix(a, "--model=") })
 		},
+		// `claude --help` (2.1.358) lists the levels, which the recipes tier
+		// reads.
+		Effort: &EffortRecipe{
+			Levels: []string{"low", "medium", "high", "xhigh", "max"},
+			Flag:   "--effort",
+			Args:   func(level string) []string { return []string{"--effort=" + level} },
+			Chosen: func(args []string) bool {
+				return slices.ContainsFunc(args, func(a string) bool { return a == "--effort" || strings.HasPrefix(a, "--effort=") })
+			},
+		},
 		AllowTools: func(server string) []string {
 			if !mcpServerName.MatchString(server) {
 				return nil

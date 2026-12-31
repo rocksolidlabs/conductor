@@ -318,6 +318,15 @@ export async function atRest(l: Locator): Promise<void> {
 /** The owner's daily window: the desktop app wide and short. A spec of a screen people work in all day measures it at this size too. */
 export const DAILY = { width: 2000, height: 810 }
 
+/** Opens the Launch agent dialog with nothing brought along, as a person reaches it, and returns it. The one place that knows the way. */
+export async function openLaunchDialog(page: Page): Promise<Locator> {
+  await page.getByRole('button', { name: 'New work' }).first().click()
+  await page.locator('[data-new-work-all]').click()
+  // The box gone, its closing animation with it: one dialog on the page.
+  await expect(page.locator('[data-new-work]')).toHaveCount(0)
+  return page.getByRole('dialog')
+}
+
 /**
  * Opens the fold named More options (MoreOptions.vue) inside `scope` (a dialog, a form) and returns its body (`data-more`) at rest:
  * the button is pressed only when it is not expanded, so a fold already open stays open. A form that opens its fold by itself

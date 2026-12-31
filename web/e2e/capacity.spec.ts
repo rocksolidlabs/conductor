@@ -2,7 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, openMore, test, type Api, type Session } from './fixtures'
+import { expect, openLaunchDialog, openMore, test, type Api, type Session } from './fixtures'
 import type { Locator, Page, Response, Route } from '@playwright/test'
 
 // Accounts and the capacity panel (docs/plans/capacity.md, Program item AC1, PR-5). Every account is a folder of this spec's own
@@ -98,8 +98,7 @@ function agentSessionOf(s: Session): string {
  * file reads is in view under the row.
  */
 async function launchDialog(page: Page, agentName: string, usage = true): Promise<Locator> {
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   const agent = dialog.getByRole('radiogroup', { name: 'Agent' }).getByRole('radio', { name: agentName })
   await agent.click()
   await expect(agent).toHaveAttribute('aria-checked', 'true')

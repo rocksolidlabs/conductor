@@ -14,6 +14,20 @@ const MaxBranchLen = 200
 // It reads .git/HEAD directly so no git binary is needed; a .git *file*
 // (worktrees, submodules) is followed to its gitdir.
 func GitBranch(dir string) string {
+	gitDir := gitDirAbove(dir)
+	if gitDir == "" {
+		return ""
+	}
+	return branchFromHead(rawJoin(gitDir, "HEAD"))
+}
+
+// InRepository reports whether dir is in a repository, by the walk GitBranch
+// makes: also with no branch checked out.
+func InRepository(dir string) bool { return gitDirAbove(dir) != "" }
+
+// gitDirAbove is the git directory of the repository containing dir, "" for
+// none.
+func gitDirAbove(dir string) string {
 	if dir == "" {
 		return ""
 	}
@@ -25,12 +39,9 @@ func GitBranch(dir string) string {
 		gitPath := filepath.Join(dir, ".git")
 		if fi, err := os.Stat(gitPath); err == nil {
 			if !fi.IsDir() {
-				gitPath = gitDirFromFile(gitPath, dir)
-				if gitPath == "" {
-					return ""
-				}
+				return gitDirFromFile(gitPath, dir)
 			}
-			return branchFromHead(rawJoin(gitPath, "HEAD"))
+			return gitPath
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {

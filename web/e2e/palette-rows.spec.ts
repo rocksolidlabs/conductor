@@ -253,9 +253,9 @@ test("the other pages: the Yard's chips, the Roundhouse's switches and rotation,
   await asked
   await expect(page.locator('[data-agents-reporting]').getByText('(refreshed)').first()).toBeVisible()
   await page.unroute('**/api/integrations')
-  // Agents: Launch opens the dialog.
+  // Agents: New work opens the box.
   await runRow(page, 'page:launch')
-  await expect(page.getByLabel('Folder', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('dialog', { name: "What's next?" })).toBeVisible({ timeout: 15_000 })
   await page.keyboard.press('Escape')
   // Settings in the browser is the server's file and a notice: no Save row that could never act (the desktop app's rows are
   // the app's, under the settings spec's stand-in bridge).
@@ -463,7 +463,7 @@ test('verbs and switches: go, mark, share, answer; the theme, the sidebar, notif
   await runRow(page, 'action:notifications', '> notifications')
   expect(await switchOf(page, 'action:notifications', '> notifications')).toBe(notifications === 'on' ? 'off' : 'on')
   await runRow(page, 'action:notifications', '> notifications')
-  // Dialogs: Your name, Keyboard shortcuts, Launch.
+  // Dialogs: Your name, Keyboard shortcuts, New work (by the name it had, too).
   await runRow(page, 'action:name', '> your name')
   await expect(page.locator('[data-name-dialog]')).toBeVisible()
   await page.keyboard.press('Escape')
@@ -471,7 +471,7 @@ test('verbs and switches: go, mark, share, answer; the theme, the sidebar, notif
   await expect(page.locator('[data-shortcuts]')).toBeVisible()
   await page.keyboard.press('Escape')
   await runRow(page, 'action:launch', '> launch an agent')
-  await expect(page.getByLabel('Folder', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('dialog', { name: "What's next?" })).toBeVisible({ timeout: 15_000 })
   await page.keyboard.press('Escape')
   // The prefixes each pick their kind.
   for (const [prefix, chip] of [['>', 'Actions'], ['#', 'Runs and crews'], [':', 'Files'], ['@', 'People'], ['!', 'Events'], ['?', 'Shortcuts'], ['~', 'History']] as const) {

@@ -1,19 +1,24 @@
 import { computed, hasInjectionContext, inject, onScopeDispose, provide, reactive, ref, watch, type InjectionKey } from 'vue'
-import type { AgentInfo, SessionInfo } from '~/composables/useSessions'
+import type { AgentInfo, LaunchFolder, SessionInfo } from '~/composables/useSessions'
 import type { LaunchPrefill } from '~/composables/useLaunchModal'
+import type { KeepAt } from '~/composables/useDispatch'
 import { ApiError } from '~/composables/useApi'
-import { launchListNote, serverAgents } from '~/utils/agents'
+import { launchListNote, serverAgents, SHELL_ID } from '~/utils/agents'
 import { splitArgs } from '~/utils/argv'
 import { cloneArgsShown, cloneCwd, cloneLaunchArgs, cloneLaunchCwd, cloneName, cloneNameError, cloneRefusal, inRunWorktree, missingSourceAgent, yoloStored } from '~/utils/clone'
 import { hostAdapter, hostCommand } from '~/utils/hostCommand'
 import { accountChoices, accountOfLaunch, capacityKey, faceWords, modelProblem, type CapacityQuery } from '~/utils/capacity'
-import { argsNameModel, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, namePreview, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage, type LaunchRefusal } from '~/utils/launch'
+import { argsHoldYolo, argsNameEffort, argsNameModel, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, namePreview, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage, type LaunchRefusal } from '~/utils/launch'
 import { effectiveYolo, hasYoloRecipe, yoloSummary, yoloUnavailable } from '~/utils/yolo'
+import { heldPress } from '~/utils/heldPress'
 import { launchTask, offersRunAs, readRunAs, writeRunAs } from '~/utils/launchWay'
+import { enterLine, keepLine, lettersProblem, whoLine, type FolderRead, type Place } from '~/utils/newWork'
+import { ticketPath } from '~/utils/dispatch'
+import { mintCommandId } from '~/utils/tasks'
 import { markInput } from '~/utils/boxLine'
 import { OwnLines } from '~/utils/rowDrafts'
 import { afterLaunch, launchStorage, readLast, recordWays, recordWithin, withRecord, writeLast, type LastLaunch } from '~/utils/lastLaunch'
-import type { AllowWay } from '~/utils/folderAllow'
+import { folderCheckWaitMs, type AllowWay } from '~/utils/folderAllow'
 import type { SessionWay } from '~/utils/protocol'
 
 /** What a press reaches in the page it was made in: handed in at each press and never kept, so that two places that show the launch cannot mix. */
@@ -30,6 +35,9 @@ export interface NewWorkPage {
   /** The session launched takes the cursor: closing, the page does not hand it back to what opened it. */
   keepCursorAway: () => void
 }
+
+/** How long typing in the folder must stop before the box reads it, as the folder's own line waits. */
+const FOLDER_PAUSE_MS = 500
 
 const NEW_WORK: InjectionKey<NewWork> = Symbol('newWork')
 
@@ -52,16 +60,41 @@ type NewWork = ReturnType<typeof makeNewWork>
 
 function makeNewWork() {
   const launchModal = useLaunchModal()
-  // Whether the launch is shown is the app's; once this place's frame is gone, an answer still on its way finds it as it was left, and
-  // closes nothing of the next frame's.
+  // Whether the launch is shown, in the New work box or in the Launch agent dialog, is the app's: All choices goes from the one to the
+  // other within one opening. Once this place's frame is gone, an answer still on its way finds it as it was left, and closes nothing
+  // of the next frame's.
+  const shown = () => launchModal.open.value || launchModal.box.value
   let left: boolean | undefined
-  onScopeDispose(() => (left = launchModal.open.value))
+  onScopeDispose(() => (left = shown()))
   const open = computed({
-    get: () => left ?? launchModal.open.value,
+    get: () => left ?? shown(),
     set: (v) => {
-      if (left === undefined) launchModal.open.value = v
+      if (left !== undefined) return
+      launchModal.open.value = v
+      launchModal.box.value = false
     },
   })
+
+  // The key that opened this place, or started an agent from it, types nothing where the cursor goes next, however long it is held: not
+  // in the words, not in the new session's terminal or chat, not on a button (utils/heldPress.ts).
+  const held = heldPress()
+  function onHeldKey(e: KeyboardEvent) {
+    if (!held.drops(e)) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+  if (typeof window !== 'undefined') {
+    for (const type of ['keydown', 'keyup'] as const) {
+      window.addEventListener(type, onHeldKey, true)
+      onScopeDispose(() => window.removeEventListener(type, onHeldKey, true))
+    }
+  }
+
+  /** All choices: the same opening in the Launch agent dialog, nothing set back and nothing read again. `from` is what had opened the box. */
+  function allChoices(from: HTMLElement | null) {
+    held.use()
+    launchModal.allChoices(from)
+  }
 
   /** Counts the openings: a catalog answer of an earlier one applies to nothing. */
   let openings = 0
@@ -74,6 +107,8 @@ function makeNewWork() {
   // The last catalog this page fetched (round 14): the dialog opened again lists it at once and refreshes it behind.
   const cachedCatalog = useState<{ agents: AgentInfo[]; yoloDefault: boolean } | null>('launchCatalog', () => null)
   const submitting = ref(false)
+  /** A start is on its way: sent, and not answered yet. No opening sets it back, so that one closed and opened again starts no second agent. */
+  const starting = ref(false)
   const error = ref('')
   /** The refusal's code, marked on the top alert (data-launch-error-code), never said in its words. */
   const errorCode = ref('')
@@ -93,6 +128,19 @@ function makeNewWork() {
   }
   /** The app's store of sessions' first lines: a launch that opens in Chat leaves its task there (usePendingLines). */
   const firstLines = usePendingLines()
+  /** The words are sent with a start: the agent takes them, and there are some. */
+  const hasWords = computed(() => takesMessage.value && !!message.value.trim())
+  // What was typed is the person's who held the window's sign-in: another one starts empty, as the sessions' first lines do (usePendingLines).
+  watch(
+    () => admin.changes.value,
+    () => {
+      message.value = ''
+      ownTask.set('')
+      Object.assign(state, { name: '', args: '' })
+      perAgent.clear()
+    },
+    { flush: 'sync' },
+  )
   const messageError = computed(() => (takesMessage.value ? messageProblem(message.value) : ''))
   const namePlaceholder = computed(() => namePlaceholderFor(selected.value, takesMessage.value, message.value))
 
@@ -162,14 +210,19 @@ function makeNewWork() {
   const listNote = computed(() => launchListNote({ loading: loading.value, known: agents.value.length, offered: offered.value.length, onServer: state.runsOn === 'server' }))
   // A clone never falls back to another agent: the source's, not offered by this opening's read (gone, or not installed here), is said so.
   const missingAgent = computed(() => (cloning.value ? missingSourceAgent(sourceAgent.value, offered.value, catalogRead.value) : ''))
+  /** The agent picked where none is known: the first offered, in the box never the shell while there is another. */
+  const firstOffered = () => ((launchModal.box.value && offered.value.find((a) => a.id !== SHELL_ID)) || offered.value[0])?.id ?? ''
   // The pick stays one the tab offers.
   watch(offered, (list) => {
-    if (!list.some((a) => a.id === state.agentId)) state.agentId = cloning.value ? '' : (list[0]?.id ?? '')
+    if (!list.some((a) => a.id === state.agentId)) state.agentId = cloning.value ? '' : firstOffered()
   })
 
   // Every opening, and a prefill given while the dialog is open already (the palette's Clone with options… of another session).
   watch([open, launchModal.asked], async ([v]) => {
     if (!v) return
+    held.use()
+    // The box starts work on this server alone.
+    if (launchModal.box.value) state.runsOn = 'server'
     error.value = ''
     errorCode.value = ''
     cwdRefused.value = null
@@ -179,6 +232,7 @@ function makeNewWork() {
     launchAccount.forAgent = ''
     launchAccount.picked = ''
     model.value = ''
+    effortHeld.value = ''
     void accounts.store.load()
     knownHosted.value = new Set(live.sessions.value.filter((s) => s.kind === 'hosted').map((s) => s.id))
     state.yolo = undefined
@@ -206,6 +260,9 @@ function makeNewWork() {
     fieldsOf = p?.agentId ?? state.agentId
     if (p?.yolo !== undefined) state.yolo = p.yolo
     let wantedAgent = p?.agentId
+    // The box opens on the agent used last and never on the shell: one left picked, started or not, gives way
+    // once, by the first list of this opening that has an agent. After that nothing but the person changes the pick.
+    let offShell = launchModal.box.value && state.agentId === SHELL_ID
     // What the last launch left (utils/lastLaunch.ts), never for a clone: the fold as it was left, each agent's model and the names
     // typed; and, at the page's first opening, its agent and folder (after that the dialog keeps what was last picked, as it always has).
     // A prefill wins.
@@ -223,6 +280,9 @@ function makeNewWork() {
       const recorded = await recordWithin(() => api.lastLaunch())
       if (opening !== openings) return
       memory = withRecord(memory, recorded)
+      // Kept here as well: the next opening reads this page's own memory alone.
+      if (recorded && left === undefined) writeLast(launchStorage(), memory)
+      if (!placed) place.value = recorded?.place === 'keep' ? 'keep' : 'start'
       for (const [id, w] of recordWays(recorded)) keptWays.set(id, w)
       // Run as as the record says, unless a side was pressed meanwhile.
       if (state.agentId && runAs.value === before) runAs.value = wayOf(state.agentId)
@@ -235,15 +295,19 @@ function makeNewWork() {
         if (p?.cwd === undefined && memory.folder !== undefined && !state.cwd) state.cwd = memory.folder
       }
       moreOpen.value = memory.moreOpen ?? false
-      for (const [id, m] of Object.entries(memory.models)) perAgent.set(id, { model: m.model, args: '' })
+      for (const [id, m] of Object.entries(memory.models)) perAgent.set(id, { model: m.model, effort: m.effort ?? '', args: '' })
       model.value = memory.models[fieldsOf]?.model ?? ''
+      effortHeld.value = memory.models[fieldsOf]?.effort ?? ''
     }
     const wanted = () => {
       if (opening !== openings) return
-      if (wantedAgent && offered.value.some((a) => a.id === wantedAgent)) {
+      if (offShell && launchModal.box.value && state.agentId === SHELL_ID) {
+        state.agentId = offered.value.find((a) => a.id === memory?.agent)?.id ?? firstOffered()
+        offShell = state.agentId === SHELL_ID
+      } else if (wantedAgent && offered.value.some((a) => a.id === wantedAgent)) {
         state.agentId = wantedAgent
         wantedAgent = undefined
-      } else if (!cloning.value && !state.agentId && offered.value[0]) state.agentId = offered.value[0].id
+      } else if (!cloning.value && !state.agentId && offered.value[0]) state.agentId = firstOffered()
     }
     if (cachedCatalog.value) {
       agents.value = cachedCatalog.value.agents
@@ -289,6 +353,10 @@ function makeNewWork() {
   const capacity = useCapacity()
   const launchAccount = reactive<{ forAgent: string; picked: string }>({ forAgent: '', picked: '' })
   const model = ref('')
+  // The effort goes as the model does: the picked agent's, kept for its next start, one of its own levels or '' for its own choice.
+  const effortHeld = ref('')
+  const efforts = computed(() => (!cloning.value && state.runsOn === 'server' && selected.value?.efforts) || [])
+  const effort = computed({ get: () => (efforts.value.includes(effortHeld.value) ? effortHeld.value : ''), set: (v: string) => (effortHeld.value = v) })
   const adapter = computed(() => selected.value?.adapter || undefined)
   const choices = computed(() => accountChoices(accounts.doc.value, adapter.value))
   const takesAccount = computed(() => !cloning.value && state.runsOn === 'server' && choices.value.length > 0)
@@ -366,7 +434,7 @@ function makeNewWork() {
 
   // Model and arguments belong to the agent picked: picking another keeps them for the first and shows the other's, as last typed in
   // this opening (never stored: arguments can hold a key). A clone keeps its own fields across a pick, by its rules.
-  const perAgent = new Map<string, { model: string; args: string }>()
+  const perAgent = new Map<string, { model: string; effort: string; args: string }>()
   /** The memory of the last launch, as this opening read it; whether the page's first opening has taken its agent and folder. */
   const lastMemory = ref<LastLaunch>({ models: {} })
   let memoryTaken = false
@@ -378,9 +446,10 @@ function makeNewWork() {
     () => state.agentId,
     (id) => {
       if (cloning.value || id === fieldsOf) return
-      if (fieldsOf) perAgent.set(fieldsOf, { model: model.value, args: state.args })
+      if (fieldsOf) perAgent.set(fieldsOf, { model: model.value, effort: effortHeld.value, args: state.args })
       const kept = perAgent.get(id)
       model.value = kept?.model ?? ''
+      effortHeld.value = kept?.effort ?? ''
       state.args = kept?.args ?? ''
       fieldsOf = id
     },
@@ -395,7 +464,7 @@ function makeNewWork() {
   // A last flag in Extra arguments that wants a value and has none (AgentArgsField's `problem`): Launch waits for it.
   const argsProblem = ref('')
 
-  const modelTwice = computed(() => (takesAccount.value && !!model.value.trim() && argsNameModel(extraArgs.value) ? 'The model is set here and in Model. Keep one of them.' : ''))
+  const modelTwice = computed(() => (takesAccount.value && !!model.value.trim() && argsNameModel(extraArgs.value) ? 'The model is set here and in Model. Keep one of them.' : effort.value && argsNameEffort(extraArgs.value) ? 'The effort is set here and in Effort. Keep one of them.' : ''))
 
   // Folder: its placeholder is the folder a launch that names none runs in (the agent's own, else the server's default, which GET
   // /api/paths names for an empty prefix); a refusal of the folder is said under it, and Launch sends nothing until it changes.
@@ -408,6 +477,44 @@ function makeNewWork() {
     )
   }
   const folderPlaceholder = computed(() => (cloning.value ? `${cloning.value.name}'s folder` : selected.value?.cwd || defaultFolder.value))
+  // The folder a start would really use: the one typed, else the agent's own, else the server's default (''). The box reads what the server
+  // says of it (its real place, whether agents may use it, its branch): as it opens, as the folder or the agent changes (at once for a
+  // jump, once typing stops else), and as the window gets the focus back, for a branch changed elsewhere. An answer overtaken is dropped.
+  const folderUsed = computed(() => state.cwd || selected.value?.cwd || '')
+  const folderRead = ref<FolderRead | null>(null)
+  let folderAsks = 0
+  let folderTimer: ReturnType<typeof setTimeout> | undefined
+  async function readFolder(): Promise<FolderRead> {
+    clearTimeout(folderTimer)
+    const n = ++folderAsks
+    const asked = folderUsed.value
+    const r = admin.hasToken.value ? await api.checkRoot(asked, AbortSignal.timeout(folderCheckWaitMs())).catch(() => null) : null
+    const read = { asked, path: r?.path ?? asked, real: r?.real, state: r?.state ?? '', branch: r?.branch, git: r?.git }
+    if (n === folderAsks) folderRead.value = read
+    return read
+  }
+  watch([() => launchModal.box.value, folderUsed, () => state.agentId], ([shown, now], [was, before]) => {
+    clearTimeout(folderTimer)
+    if (!shown || left !== undefined) return
+    const typing = was && Math.abs(now.length - before.length) === 1 && (now.startsWith(before) || before.startsWith(now))
+    if (typing) folderTimer = setTimeout(() => void readFolder(), FOLDER_PAUSE_MS)
+    else void readFolder()
+  })
+  // The folders used last on this server, read as the box opens and held while it stands.
+  const usedFolders = ref<LaunchFolder[]>([])
+  watch(() => launchModal.box.value, (shown) => {
+    if (shown && admin.hasToken.value) api.launchFolders().then((r) => (usedFolders.value = r.folders), () => {})
+  })
+  /** The folder a start would use, by its path as the server names it, as far as it is known. */
+  const folderChosen = computed(() => folderNow.value?.real || folderNow.value?.path || folderUsed.value || defaultFolder.value)
+  const readShown = () => void (launchModal.box.value && readFolder())
+  if (typeof window !== 'undefined') window.addEventListener('focus', readShown)
+  onScopeDispose(() => {
+    clearTimeout(folderTimer)
+    if (typeof window !== 'undefined') window.removeEventListener('focus', readShown)
+  })
+  /** What was read of the folder as it stands now; null while it is not known. */
+  const folderNow = computed(() => (folderRead.value?.asked === folderUsed.value ? folderRead.value : null))
   const cwdRefused = ref<(LaunchRefusal & { cwd: string }) | null>(null)
   /** The folder's refusal while the field still holds the folder refused. */
   const folderRefusal = computed(() => (cwdRefused.value && cwdRefused.value.cwd === state.cwd ? cwdRefused.value : null))
@@ -426,6 +533,7 @@ function makeNewWork() {
   const moreLine = computed(() =>
     optionsSummary({
       model: takesAccount.value ? model.value : '',
+      effort: effort.value,
       args: argsShown.value ? state.args : '',
     }),
   )
@@ -439,11 +547,174 @@ function makeNewWork() {
 
   /** Whether a press of Launch (or Clone), or its keys, sends now. */
   const launchable = computed(() => {
-    if (submitting.value || !state.agentId) return false
+    if (submitting.value || starting.value || !state.agentId) return false
     if (argsShown.value && argsProblem.value) return false
     if (cloning.value) return !cloneNamed.value.problem
     return state.runsOn === 'server' && !messageError.value
   })
+
+  // Keep in Dispatch (#1465): the words become a ticket of the folder's project, and nothing starts. Where a folder has no project the
+  // letters its keys will carry are offered, to be changed before its first ticket, beside the projects that name no folder.
+  const dispatch = useDispatchApi()
+  // The switch at the top of the box: where it was used last on this server, read at the page's first opening, then as it was put.
+  const place = ref<Place>('start')
+  let placed = false
+  function moveTo(to: Place) {
+    if (submitting.value) return
+    placed = true
+    if (place.value === to) return
+    place.value = to
+    error.value = ''
+    errorCode.value = ''
+  }
+  const keepAt = ref<KeepAt | null>(null)
+  const keepLetters = ref('')
+  /** The project with no folder picked to take this one; '' for a new one. */
+  const keepFree = ref('')
+  const keeping = ref(false)
+  let keepAsks = 0
+  let offeredFor = ''
+  /** The folder with no project whose offer the letters and the project now in the fields stand for; '' for none. */
+  let chosenIn = ''
+  function offerKeep(r: KeepAt) {
+    keepAt.value = r
+    if (!r.free?.some((p) => p.key === keepFree.value)) keepFree.value = ''
+    const offer = `${r.letters ?? ''} ${r.folder}`
+    if (offer === offeredFor) return
+    offeredFor = offer
+    chosenIn = r.project ? '' : r.folder
+    keepLetters.value = r.letters ?? ''
+    keepFree.value = ''
+  }
+  function readKeep() {
+    const n = ++keepAsks
+    const now = folderNow.value
+    if (!launchModal.box.value || place.value !== 'keep' || now?.state !== 'allowed') return void (keepAt.value = null)
+    dispatch.keepAt(now.asked).then(
+      (r) => n === keepAsks && offerKeep(r),
+      () => n === keepAsks && (keepAt.value = null),
+    )
+  }
+  watch([() => launchModal.box.value, place, folderNow], readKeep)
+  const lettersWrong = computed(() => (keepAt.value && !keepAt.value.project && !keepFree.value ? lettersProblem(keepLetters.value) : ''))
+  /** Whether a press of Keep in Dispatch keeps now. */
+  const keepable = computed(() => !submitting.value && !starting.value && !!message.value.trim() && !lettersWrong.value)
+  /** A keep that was sent and never answered: the same words for the same folder go under its id again, so that they make one ticket. */
+  let unanswered: { opId: string; words: string; folder: string } | null = null
+
+  async function keep(page: NewWorkPage) {
+    if (!keepable.value) return
+    held.use()
+    const era = firstLines.era
+    const sentFrom = openings
+    const current = () => open.value && openings === sentFrom
+    // Made at the press: what is said belongs to who holds the window then (useLine).
+    const said = useLine()
+    const words = message.value
+    const folder = folderUsed.value
+    /** The folder whose letters or project stood in the box at the press, sound. */
+    const shownIn = keepFree.value || !lettersProblem(keepLetters.value) ? chosenIn : ''
+    const chosen = keepFree.value ? { project: keepFree.value } : { letters: keepLetters.value }
+    const back = page.holdFocus()
+    submitting.value = true
+    keeping.value = true
+    let sent = false
+    let posted = false
+    try {
+      const ready = await page.folderReady()
+      if (!current() || firstLines.era !== era) return
+      if (!ready) {
+        submitting.value = false
+        return page.focusFolder()
+      }
+      starting.value = sent = true
+      error.value = ''
+      errorCode.value = ''
+      // Where it goes is read at the press: what was chosen for this folder goes with it, however far the box's own read has come.
+      const at = await dispatch.keepAt(folder)
+      if (firstLines.era !== era) return
+      if (!at.project && at.folder !== shownIn) {
+        // Letters not shown yet, or wrong ones, are shown first; the next press keeps.
+        if (!current()) return
+        offerKeep(at)
+        submitting.value = false
+        return back()
+      }
+      if (unanswered?.words !== words || unanswered.folder !== folder) unanswered = { opId: mintCommandId(), words, folder }
+      posted = true
+      const { ticket } = await dispatch.keep({ opId: unanswered.opId, folder, words, ...(at.project ? {} : chosen) })
+      unanswered = null
+      said.add({ title: `Kept as ${ticket.key}`, icon: 'i-lucide-ticket', color: 'neutral', actions: [{ label: 'Open', to: ticketPath(ticket.key) }] })
+      if (message.value === words) {
+        message.value = ''
+        ownTask.set('')
+      }
+      if (openings !== sentFrom) return
+      open.value = false
+      state.name = ''
+      state.args = ''
+    } catch (e) {
+      const status = e instanceof ApiError ? e.status : 0
+      if (posted && status >= 400 && status < 500) unanswered = null
+      if (!current()) return
+      submitting.value = false
+      error.value = (e as Error).message
+      errorCode.value = e instanceof ApiError ? e.code : ''
+      readKeep()
+      back()
+    } finally {
+      // One that was never sent holds nothing: a start made since keeps its own hold.
+      if (sent) starting.value = false
+      keeping.value = false
+      if (openings === sentFrom) submitting.value = false
+    }
+  }
+
+  /** The line under Who, '' for an agent with nothing of the four to choose. */
+  const whoSays = computed(() => {
+    const of = accounts.doc.value?.accounts.find((a) => a.id === account.value)
+    if (!takesAccount.value && !efforts.value.length && !usageFace.value.length && !argsShown.value) return ''
+    return whoLine({
+      model: takesAccount.value ? model.value : undefined,
+      effort: effort.value,
+      account: !takesAccount.value || !decided.value.offered || !account.value ? '' : (of?.label ?? 'its default login'),
+      usage: usageFace.value.map((p) => p.text),
+      args: extraArgs.value.length > 0,
+    })
+  })
+
+  const folderBlocked = computed(() => !!folderRefusal.value || (!!folderNow.value?.state && folderNow.value.state !== 'allowed'))
+  /** What the line says of asking. An agent whose own command holds flags is never said to ask first: one of them may choose it. */
+  const asksHow = computed(() => {
+    const a = selected.value
+    if (!a || !hasYoloRecipe(a) || argsHoldYolo(a.command, a.yolo?.args)) return 'none'
+    return yolo.value ? 'on' : a.command.some((w) => w.startsWith('-')) ? 'none' : 'off'
+  })
+  /** The line beside Enter, on a phone or not (utils/newWork.ts, enterLine). */
+  const enterSays = (phone: boolean) =>
+    place.value === 'keep' ? keepLine({
+      keeping: keeping.value,
+      blocked: folderBlocked.value,
+      words: !!message.value.trim(),
+      lettersWrong: !!lettersWrong.value,
+      folder: folderNow.value?.path || folderUsed.value || defaultFolder.value,
+      phone,
+    }) : enterLine({
+      starting: submitting.value || starting.value,
+      blocked: folderBlocked.value,
+      tooLong: !!messageError.value,
+      argWants: argsShown.value && !!argsProblem.value,
+      words: !!message.value.trim(),
+      takesWords: takesMessage.value,
+      shell: state.agentId === SHELL_ID,
+      agent: selected.value?.name ?? '',
+      folder: folderNow.value?.path || folderUsed.value || defaultFolder.value,
+      branch: folderNow.value?.branch,
+      way: showsRunAs.value ? runAs.value : undefined,
+      yolo: asksHow.value,
+      args: extraArgs.value.length > 0,
+      phone,
+    })
 
   /** The arguments a clone launches with: the source's as recorded while their line is as it was, else the line split. */
   function cloneArgs(): string[] {
@@ -474,6 +745,7 @@ function makeNewWork() {
   async function submit(page: NewWorkPage) {
     const { emit, holdFocus, folderReady, focusFolder, folderLine, keepCursorAway } = page
     if (!launchable.value) return
+    held.use()
     // The window's credentials at the press, before anything is read or awaited: they changing on the way (the folder's check, the
     // launch's answer) sends nothing, and an answer after a change keeps nothing for the session it made.
     const era = firstLines.era
@@ -498,18 +770,24 @@ function makeNewWork() {
       // The account the person picked, else none: the route resolves it (its refusal of a pick is shown in its words).
       account: decided.value.sent,
       model: takesAccount.value && model.value.trim() ? model.value.trim() : undefined,
+      effort: effort.value || undefined,
       message: task.message,
       // Only a launch as a chat says its way: one as a terminal sends none, as before, so an older server takes it.
       way: way === 'protocol' ? 'protocol' : undefined,
     }
     // Remembered only once the server took the launch: never the arguments, the task, the name, the account or Yolo.
-    const remembered = { agent: state.agentId, folder: state.cwd, model: takesAccount.value ? model.value : '', moreOpen: moreOpen.value }
+    const remembered = { agent: state.agentId, folder: state.cwd, model: takesAccount.value ? model.value : '', effort: effort.value, moreOpen: moreOpen.value }
+    const words = message.value
+    const named = state.name
     const ownFirst = !!task.firstLine && ownTask.is('', message.value)
     const back = holdFocus()
     if (onServer) {
       // The folder checked first (R30): one agents cannot use is not sent. Held as sending meanwhile, so a second press waits.
       submitting.value = true
-      const ready = await folderReady()
+      // The box named a branch, or none: another one by now, or one that cannot be read, starts
+      // nothing, and the line shows what is known; the next press starts (decided 2026-12-30).
+      const told = launchModal.box.value && folderNow.value?.state === 'allowed' ? folderNow.value : null
+      const [ready, now] = await Promise.all([folderReady(), told && readFolder()])
       if (!current()) return
       if (firstLines.era !== era) {
         submitting.value = false
@@ -518,12 +796,14 @@ function makeNewWork() {
       // The fields take input again before the cursor goes to one (focusFolder waits for them to be drawn so).
       submitting.value = false
       if (!ready) return focusFolder()
+      if (told && (now?.state !== 'allowed' || now.branch !== told.branch)) return back()
     }
     if (source && cloneBody) return submitClone(source, cloneBody, sentFrom, back, emit)
     if (!body.agentId || !onServer) return
     // The folder the server refused, still the one pressed for: nothing is sent, and the cursor goes where it is to be changed.
     if (cwdRefused.value && cwdRefused.value.cwd === remembered.folder) return focusFolder()
     submitting.value = true
+    starting.value = true
     error.value = ''
     errorCode.value = ''
     try {
@@ -546,13 +826,19 @@ function makeNewWork() {
       // The launch takes the person to the session's page (the layout's `launched`): the page says it started, so no toast says it
       // again over the page (it covered the box's Send).
       emit('launched', session)
+      // The words go once they were sent, and only the words that were: an agent that takes none leaves them, and so does a later
+      // opening in which others were written meanwhile.
+      if ((task.message || task.firstLine) && message.value === words) {
+        message.value = ''
+        ownTask.set('')
+        if (state.name === named) state.name = ''
+      }
       if (openings !== sentFrom) return
       open.value = false
       state.name = ''
       state.args = ''
       model.value = ''
-      message.value = ''
-      ownTask.set('')
+      effortHeld.value = ''
       perAgent.delete(body.agentId)
     } catch (e) {
       if (!current()) return
@@ -570,18 +856,19 @@ function makeNewWork() {
         back()
       }
     } finally {
+      starting.value = false
       if (openings === sentFrom) submitting.value = false
     }
   }
 
   return {
-    state, message, onTaskInput, messageError, submitting, error, errorCode, submit,
+    state, message, onTaskInput, messageError, hasWords, submitting, starting, launchable, allChoices, error, errorCode, submit,
     cloning, cloneNamed, nameField, sharedTree, missingAgent,
     selected, offered, offersMessage, takesMessage, listNote, runsOnChoice, runAs, showsRunAs,
     yoloShown, yoloOff, accounts, adapter, account, decided, takesAccount, accountsUnread,
-    model, modelError, modelNames, modelTwice, argsShown, argsProblem, recipeArgs, runsView,
+    model, efforts, effort, whoSays, modelError, modelNames, modelTwice, argsShown, argsProblem, recipeArgs, runsView,
     capacityQuery, usageOpen, usageFace, note, plainServer, command, localReady, arrived,
-    folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused,
-    moreOpen, hasMore, moreLine,
+    folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, enterSays, usedFolders, folderNow, folderChosen, readFolder,
+    moreOpen, hasMore, moreLine, place, moveTo, keep, keeping, keepable, keepAt, keepLetters, keepFree, lettersWrong,
   }
 }

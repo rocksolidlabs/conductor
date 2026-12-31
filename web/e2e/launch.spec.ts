@@ -1,4 +1,4 @@
-import { expect, test, type Session } from './fixtures'
+import { expect, openLaunchDialog, test, type Session } from './fixtures'
 
 const sessions: string[] = []
 
@@ -13,8 +13,7 @@ test.afterEach(async ({ api }) => {
 // question is absent and Launch starts the agent on the server at once.
 test('on a workbench at this computer the launch dialog has one answer and launches', async ({ page, api }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   await expect(dialog.getByRole('button', { name: 'Launch' })).toBeVisible()
   await expect(dialog.locator('[data-runs-on]')).toHaveCount(0)
   await expect(dialog.getByText('My machine')).toHaveCount(0)
@@ -38,8 +37,7 @@ test('on a workbench at this computer the launch dialog has one answer and launc
 // five seconds: a toast drawn for one frame fails.
 test('a launch opens the session\'s page and no toast says it started, at any moment of its first five seconds', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   await expect(dialog.getByRole('button', { name: 'Launch' })).toBeVisible()
   await page.evaluate(() => {
     const w = window as unknown as { __toastLooks: Array<{ toast: boolean; path: string; at: number }>; __toastDone?: boolean; __toastFrom?: number }
@@ -83,8 +81,7 @@ test('the launch dialog says it is checking on its first open, and lists at once
     await route.continue()
   })
   await page.goto('/')
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   const radios = dialog.getByRole('radiogroup', { name: 'Agent' }).getByRole('radio')
   await expect(dialog.locator('[data-agents-checking]')).toBeVisible({ timeout: 1000 })
   await expect(dialog.locator('[data-none-available]')).toHaveCount(0)
@@ -94,7 +91,7 @@ test('the launch dialog says it is checking on its first open, and lists at once
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   // Again: the list at once, though the refresh behind it takes three seconds.
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
+  await openLaunchDialog(page)
   await expect(radios).toHaveCount(listed, { timeout: 500 })
   await expect(dialog.locator('[data-agents-checking]')).toHaveCount(0)
 })

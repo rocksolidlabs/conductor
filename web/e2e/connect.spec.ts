@@ -189,11 +189,11 @@ test('with no token, an address that opens Alerts opens nothing over the page to
   await expect(page).toHaveURL(/\/crews$/)
 })
 
-test('a refusal while Alerts or the Launch dialog is open closes it: the page to connect is all there is, its field has the focus, and Escape is harmless', async ({ browser, state }) => {
+test('a refusal while Alerts or the New work box is open closes it: the page to connect is all there is, its field has the focus, and Escape is harmless', async ({ browser, state }) => {
   budget(2 * 12 * STEP_MS)
   const opens: Array<[string, (page: Page) => Promise<void>]> = [
     ['Alerts', async (page) => void (await page.goto('/crews?alerts'))],
-    ['Launch agent', (page) => page.keyboard.press('n')],
+    ["What's next?", (page) => page.keyboard.press('n')],
   ]
   for (const [name, open] of opens) {
     const page = await dayPage(browser, { ...DESK, path: '/crews', server: state })

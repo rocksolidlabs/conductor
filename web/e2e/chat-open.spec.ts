@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
-import { atRest, budget, dayPage, expect, holdWelcome, test, tokenAsk, type Session } from './fixtures'
+import { atRest, budget, dayPage, expect, holdWelcome, openLaunchDialog, test, tokenAsk, type Session } from './fixtures'
 import { LONG_MS, STEP_MS } from './chat-fixtures'
 import { ownServer, type OwnServer } from './own-server'
 
@@ -103,8 +103,7 @@ function chatLines(conv: string): string[] {
 /** The Launch dialog, an agent picked, Run as Chat, the task typed (or none), launched: the session the server made. */
 async function launchAsChat(page: Page, agent: string, task = '', before?: () => Promise<void>): Promise<{ s: Session; conv: string }> {
   budget(8 * STEP_MS)
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   await expect(dialog.getByRole('button', { name: 'Launch', exact: true })).toBeVisible()
   const radio = dialog.getByRole('radio', { name: new RegExp(`${agent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) })
   await radio.click()
@@ -1690,8 +1689,7 @@ test("a change of who the window is while the folder's check is under way sends 
       }
       await r.continue()
     })
-    await page.getByRole('button', { name: 'Launch agent' }).first().click()
-    const dialog = page.getByRole('dialog')
+    const dialog = await openLaunchDialog(page)
     const launch = dialog.getByRole('button', { name: 'Launch', exact: true })
     await expect(launch).toBeVisible()
     await dialog.getByRole('radio', { name: /Claude Code \(open\)$/ }).click()

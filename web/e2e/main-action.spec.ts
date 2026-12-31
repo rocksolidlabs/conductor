@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import { filledPrimaries } from './contrast'
-import { atRest, budget, dayPage, expect, showView, test } from './fixtures'
+import { atRest, budget, dayPage, expect, openLaunchDialog, showView, test } from './fixtures'
 import { MEASURE_WAIT_MS, probeColour } from './layout'
 
 // One colour for the main action, the code font for evidence, amber only where someone must act (the UX review's P16, PR-26), read
@@ -155,8 +155,7 @@ for (const size of SIZES) {
 
       // The Launch agent dialog's Yolo, on: one press beside Launch, never amber, its words the same on and off. Cancelled after.
       await page.goto('/sessions')
-      await page.getByRole('button', { name: 'Launch agent' }).first().click()
-      const dialog = page.getByRole('dialog')
+      const dialog = await openLaunchDialog(page)
       // The dialog opens on the agent launched last, the day's Plain, which has no recipe: its switch is rightly off and disabled.
       // Claude Code's stub has one; picked, its switch is the one a person turns on.
       const claude = dialog.getByRole('radiogroup', { name: 'Agent' }).getByRole('radio', { name: /Claude Code \(e2e stub\)$/ })

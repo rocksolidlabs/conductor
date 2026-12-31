@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { FOUND_ADD, FOUND_BY_ONE, FOUND_BY_TWO, proposedLabel } from '../app/utils/foundLogins'
 import { FOUND_ENTRIES, FOUND_FOLDER, STUB_REV, serveAccounts } from './accounts-stub'
 import { firstDraw } from './decisions-helpers'
-import { dayPage, expect, test } from './fixtures'
+import { dayPage, expect, openLaunchDialog, test } from './fixtures'
 import { ownServer, type OwnServer } from './own-server'
 import { serverBinary } from './server'
 
@@ -81,8 +81,7 @@ test("against a server of its own, Accounts shows the folder an entry sets from 
     expect(after.accounts.map((a) => [a.adapter, a.label, a.folder])).toEqual([['claude', 'Claude work', login]])
     expect(after.adapters.find((a) => a.adapter === 'claude')?.found).toBeUndefined()
     // Launch: the plain Claude Code entry's Account choice offers the login just added.
-    await page.getByRole('button', { name: 'Launch agent' }).first().click()
-    const dialog = page.getByRole('dialog')
+    const dialog = await openLaunchDialog(page)
     const agent = dialog.getByRole('radiogroup', { name: 'Agent' }).getByRole('radio', { name: 'Claude Code (e2e stub)' })
     await agent.click()
     await expect(agent).toHaveAttribute('aria-checked', 'true')

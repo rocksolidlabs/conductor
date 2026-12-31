@@ -7,6 +7,7 @@
  * (whoami `folders: app`), and only for a folder the check says is under no folder agents may use and not refused. Every other case
  * says the fact and the way on, with no button. A state or a reason this page does not know is never taken as allowed.
  */
+import { folderName } from '~/utils/newWork'
 
 /** GET /api/roots/check's answer. */
 export interface RootCheck {
@@ -16,6 +17,10 @@ export interface RootCheck {
   link?: boolean
   refused?: string
   wide?: string
+  /** The branch checked out where an allowed folder leads. */
+  branch?: string
+  /** An allowed folder leads into a repository, with a branch checked out or none. */
+  git?: boolean
 }
 
 /** The press's answer, as the desktop app's bridge gives it (desktop/src/allow.ts AllowAnswer). */
@@ -113,15 +118,20 @@ export function refusedWords(reason: string | undefined): string {
   }
 }
 
+/** The press's words, naming the folder it allows; a wide folder's second press says that it is all of it. */
+export function allowWords(target: string, wide = false): string {
+  return `Let agents work in ${wide ? 'all of ' : ''}${folderName(target)}`
+}
+
 /** The wide folder's question, in the app's words for its kind, naming the folder, before the second press confirms it. */
 export function wideQuestion(kind: WideKind, real: string): Pick<FolderLine, 'words' | 'after' | 'folder'> {
   switch (kind) {
     case 'home':
-      return { words: 'Allow your whole home folder,', folder: real, after: '? Agents could read and change everything in it.' }
+      return { words: 'Let agents work in all of your home folder,', folder: real, after: '? They could read and change everything in it.' }
     case 'above_home':
-      return { words: 'Allow all of', folder: real, after: '? Your home folder is inside it, and agents could read and change everything there.' }
+      return { words: 'Let agents work in all of', folder: real, after: '? Your home folder is inside it, and they could read and change everything there.' }
     case 'holds_data':
-      return { words: 'Allow all of', folder: real, after: "? Conductor's data or an account's login is inside it, and agents could read it." }
+      return { words: 'Let agents work in all of', folder: real, after: "? Conductor's data or an account's login is inside it, and they could read it." }
   }
 }
 
@@ -198,11 +208,11 @@ export function answerLine(a: AllowAnswer, c: RootCheck, typed = c.path): Folder
       return blocked('unreadable', "Conductor can't open this folder. Pick another.")
     case 'busy':
       // A Settings save or a restart under way: the dialog keeps what was typed, and the press can be made again.
-      return again('Conductor is busy. Press Allow this folder again in a moment.')
+      return again(`Conductor is busy. Press ${allowWords(target)} again in a moment.`)
     case 'no_answer':
-      return again('Conductor did not answer. Press Allow this folder again in a moment.')
+      return again(`Conductor did not answer. Press ${allowWords(target)} again in a moment.`)
     case 'folder_changed':
-      return again('The folder changed as it was allowed. Press Allow this folder again.')
+      return again(`The folder changed as it was allowed. Press ${allowWords(target)} again.`)
     case 'rate_limited':
       return blocked('outside', 'Conductor is refusing requests for now. Try again later.')
     case 'too_many_roots':
@@ -216,4 +226,14 @@ export function answerLine(a: AllowAnswer, c: RootCheck, typed = c.path): Folder
       // A refusal this page does not know offers nothing that could not help.
       return blocked('outside', 'Conductor did not allow this folder. Add it in', { settings: true, after: ', or pick another.' })
   }
+}
+
+/**
+ * How long a folder's check is waited for: FOLDER_CHECK_WAIT_MS, or what the page was given as `conductorFolderCheckMs` (a positive
+ * number on the window, an e2e spec's that holds the check, so that only a hang bounds it).
+ */
+export const FOLDER_CHECK_WAIT_MS = 5000
+export function folderCheckWaitMs(scope: { conductorFolderCheckMs?: unknown } = globalThis as { conductorFolderCheckMs?: unknown }): number {
+  const ms = scope.conductorFolderCheckMs
+  return typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? ms : FOLDER_CHECK_WAIT_MS
 }

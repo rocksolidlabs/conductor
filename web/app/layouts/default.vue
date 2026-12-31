@@ -430,6 +430,7 @@ defineShortcuts({
     <CommandPalette @token="showToken = true" />
     <NeedsYouPill />
     <LaunchSessionModal v-model:open="launch.open.value" @launched="(s) => navigateTo(`/sessions/${s.id}`)" />
+    <NewWorkBox v-model:open="launch.box.value" @launched="(s) => navigateTo(`/sessions/${s.id}`)" />
     <RenameSessionModal />
     <CloneSessionModal />
     <DecisionModal />

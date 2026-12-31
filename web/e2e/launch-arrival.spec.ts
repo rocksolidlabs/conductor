@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, openSync } from 'node:fs'
 import { join } from 'node:path'
-import { endHosted, expect, hostedName, hostedSession, openMore, test } from './fixtures'
+import { endHosted, expect, hostedName, hostedSession, openLaunchDialog, openMore, test } from './fixtures'
 import { serverBinary } from './server'
 
 // The launch dialog's On this computer waits for the session the person starts in their own terminal: once a hosted session of the
@@ -21,11 +21,28 @@ test.afterEach(async ({ api }) => {
   hostName = ''
 })
 
+test("New work's box: On this computer, behind the last button of Where, is the dialog on that choice with what was written", async ({ page, state }) => {
+  await page.goto(`http://conductor.test:${state.port}/`)
+  await page.getByRole('button', { name: 'New work' }).first().click()
+  const box = page.getByRole('dialog', { name: "What's next?" })
+  await box.locator('textarea[data-new-work-words]').fill('kept words')
+  await box.locator('input[data-new-work-name]').fill('kept name')
+  await box.getByRole('button', { name: 'Another folder or machine' }).click()
+  await box.getByRole('button', { name: 'On this computer' }).click()
+  await expect(box).toHaveCount(0)
+  const dialog = page.getByRole('dialog', { name: 'Launch agent' })
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('kept name')
+  await expect(dialog).toContainText('conductor host')
+  // Opened again, the box starts work on this server, its words as they were.
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'New work' }).first().click()
+  await expect(box.locator('textarea[data-new-work-words]')).toHaveValue('kept words')
+})
+
 test('On this computer: the session started there arrives, the dialog closes and the page is its own', async ({ page, api, state }) => {
   hostName = hostedName('arrival')
   await page.goto(`http://conductor.test:${state.port}/`)
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   await openMore(dialog)
   await dialog.getByRole('button', { name: 'On this computer' }).click()
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(hostName)

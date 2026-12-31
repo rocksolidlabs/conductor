@@ -1,4 +1,4 @@
-import { expect, openMore, test } from './fixtures'
+import { expect, openLaunchDialog, openMore, test } from './fixtures'
 
 // A workbench opened over plain http from another machine. Chromium is told
 // that `conductor.test` is this computer (a host resolver rule), so the page
@@ -13,8 +13,7 @@ test.use({ launchOptions: { args: ['--no-sandbox', '--host-resolver-rules=MAP co
 test('on a plain workbench from another machine the host command carries --insecure and the dialog says why', async ({ page, state }) => {
   const origin = `http://conductor.test:${state.port}`
   await page.goto(`${origin}/`)
-  await page.getByRole('button', { name: 'Launch agent' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = await openLaunchDialog(page)
   // Where it runs is the first item of More options.
   await openMore(dialog)
   await expect(dialog.locator('[data-runs-on]')).toBeVisible()

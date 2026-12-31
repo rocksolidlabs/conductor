@@ -194,8 +194,8 @@ export function launchRefusal(code: string, message: string, way: AllowWay = 'se
  * (#1227), so the line never names it. The caller passes only what the picked agent takes (no arguments for an agent that takes none,
  * no model where Model is not shown).
  */
-export function optionsSummary(o: { model?: string; args?: string }): string {
-  return moreLine([o.model, o.args])
+export function optionsSummary(o: { model?: string; effort?: string; args?: string }): string {
+  return moreLine([o.model, o.effort ? `${o.effort} effort` : '', o.args])
 }
 
 /**
@@ -232,6 +232,11 @@ export function launchKey(e: LaunchKey, inTask: boolean): boolean {
 /** Whether a launch's arguments name a model themselves: `--model`, `--model=<name>` or `-m`, as the agents' own flags spell it. */
 export function argsNameModel(args: readonly string[]): boolean {
   return args.some((a) => a === '--model' || a.startsWith('--model=') || a === '-m')
+}
+
+/** Whether a launch's arguments choose an effort themselves, as Claude Code's flag or Codex's setting spells it. */
+export function argsNameEffort(args: readonly string[]): boolean {
+  return args.some((a) => a === '--effort' || a.startsWith('--effort=') || /(^|[\s=c])model_reasoning_effort\s*=/.test(a))
 }
 
 /** Whether a launch's arguments hold one of the agent's yolo recipe arguments: the Yolo switch is the place for those. */

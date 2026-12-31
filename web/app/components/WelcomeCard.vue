@@ -192,7 +192,7 @@ async function loadExamples() {
             <span class="min-w-0">{{ welcomeWords.failed(catalogError) }}</span>
           </p>
           <div class="flex flex-wrap gap-2">
-            <TipButton :tip="welcomeTips.launch" label="Launch agent" icon="i-lucide-play" class="pointer-coarse:min-h-11" data-welcome-launch @click="launch.show()" />
+            <TipButton :tip="welcomeTips.launch" label="New work" icon="i-lucide-play" class="pointer-coarse:min-h-11" data-welcome-launch @click="launch.show()" />
             <UButton label="Read again" icon="i-lucide-refresh-cw" color="neutral" variant="outline" class="pointer-coarse:min-h-11" data-welcome-read-again @click="readAgents()" />
           </div>
         </template>

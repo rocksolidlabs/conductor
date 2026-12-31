@@ -37,8 +37,15 @@ func TestGitBranchDetachedAndMissing(t *testing.T) {
 	if got := GitBranch(repo); got != "" {
 		t.Fatalf("detached: got %q", got)
 	}
-	if got := GitBranch(t.TempDir()); got != "" {
+	if !InRepository(repo) {
+		t.Fatal("detached: not in a repository")
+	}
+	none := t.TempDir()
+	if got := GitBranch(none); got != "" {
 		t.Fatalf("no repo: got %q", got)
+	}
+	if InRepository(none) || InRepository("") {
+		t.Fatal("no repo: in a repository")
 	}
 	if got := GitBranch(""); got != "" {
 		t.Fatalf("empty dir: got %q", got)

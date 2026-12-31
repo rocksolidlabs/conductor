@@ -434,7 +434,7 @@ usePalette().registerPage(() => ({
         words="Nothing is running. The first agent you launch shows here."
         thing="sessions"
         :error="attention.error.value"
-        :actions="[{ label: 'Launch agent', icon: 'i-lucide-play', kbd: 'N', onClick: () => useLaunchModal().show() }]"
+        :actions="[{ label: 'New work', icon: 'i-lucide-play', kbd: 'N', onClick: () => useLaunchModal().show() }]"
         @again="attention.refresh()"
       />
 

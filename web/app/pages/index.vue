@@ -82,7 +82,7 @@ onMounted(() => {
         thing="sessions"
         :error="attention.error.value"
         :actions="[
-          { label: 'Launch agent', icon: 'i-lucide-play', kbd: 'N', onClick: () => launch.show() },
+          { label: 'New work', icon: 'i-lucide-play', kbd: 'N', onClick: () => launch.show() },
           { label: 'Set token', icon: 'i-lucide-key-round', failed: true, onClick: tokenDialog.show },
         ]"
         @again="attention.refresh()"

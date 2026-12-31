@@ -590,7 +590,7 @@ export function usePaletteRows(ctx: PaletteContext) {
   /** `>` alone: every action (the page's group goes first, outside this). */
   function actionItems(): PaletteItem[] {
     const out: PaletteItem[] = []
-    out.push({ key: 'action:launch', label: 'Launch an agent', icon: 'i-lucide-play', kbds: ['N'], run: () => ctx.launch() })
+    out.push({ key: 'action:launch', label: 'New work', words: ['Launch an agent'], icon: 'i-lucide-play', kbds: ['N'], run: () => ctx.launch() })
     out.push(...launchItems())
     // New ticket in each project not archived (docs/plans/dispatch.md: `>` gains them), the dialog opened by the palette.
     for (const p of palette.projects.value) {
