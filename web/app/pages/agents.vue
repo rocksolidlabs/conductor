@@ -230,7 +230,7 @@ usePalette().registerPage(() => ({
   label: 'Agents',
   rows: [
     { key: 'page:add', label: 'Add agent', icon: 'i-lucide-plus', run: addAgent },
-    { key: 'page:launch', label: 'New work', icon: 'i-lucide-play', kbds: ['N'], run: () => launch.show() },
+    { key: 'page:launch', label: 'New work', words: ['Launch an agent'], icon: 'i-lucide-play', kbds: ['N'], run: () => launch.show() },
     { key: 'page:refresh', label: 'Refresh', icon: 'i-lucide-refresh-cw', run: refresh },
     ...(integrations.value ?? []).filter((i) => i.installable && !i.installed).map((i) => ({ key: `page:install:${i.id}`, label: `Install hooks for ${i.name}`, detail: i.where, icon: 'i-lucide-plug', run: () => installHooks(i) })),
     ...agents.value.map((a) => ({ key: `page:edit:${a.id}`, label: `Edit ${a.name}`, detail: a.description || a.command.join(' '), agentId: a.id, run: () => editAgent(a) })),
