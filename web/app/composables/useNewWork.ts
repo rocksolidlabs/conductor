@@ -7,11 +7,11 @@ import { splitArgs } from '~/utils/argv'
 import { cloneArgsShown, cloneCwd, cloneLaunchArgs, cloneLaunchCwd, cloneName, cloneNameError, cloneRefusal, inRunWorktree, missingSourceAgent, yoloStored } from '~/utils/clone'
 import { hostAdapter, hostCommand } from '~/utils/hostCommand'
 import { accountChoices, accountOfLaunch, capacityKey, faceWords, modelProblem, type CapacityQuery } from '~/utils/capacity'
-import { argsHoldYolo, argsNameModel, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, namePreview, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage, type LaunchRefusal } from '~/utils/launch'
+import { argsHoldYolo, argsNameEffort, argsNameModel, launchNote, launchRefusal, messageProblem, moreHolds, namePlaceholderFor, namePreview, optionsSummary, plainOffMachine, showsRunsOn, takesFirstMessage, type LaunchRefusal } from '~/utils/launch'
 import { effectiveYolo, hasYoloRecipe, yoloSummary, yoloUnavailable } from '~/utils/yolo'
 import { heldPress } from '~/utils/heldPress'
 import { launchTask, offersRunAs, readRunAs, writeRunAs } from '~/utils/launchWay'
-import { enterLine, type FolderRead } from '~/utils/newWork'
+import { enterLine, whoLine, type FolderRead } from '~/utils/newWork'
 import { markInput } from '~/utils/boxLine'
 import { OwnLines } from '~/utils/rowDrafts'
 import { afterLaunch, launchStorage, readLast, recordWays, recordWithin, withRecord, writeLast, type LastLaunch } from '~/utils/lastLaunch'
@@ -227,6 +227,7 @@ function makeNewWork() {
     launchAccount.forAgent = ''
     launchAccount.picked = ''
     model.value = ''
+    effortHeld.value = ''
     void accounts.store.load()
     knownHosted.value = new Set(live.sessions.value.filter((s) => s.kind === 'hosted').map((s) => s.id))
     state.yolo = undefined
@@ -283,8 +284,9 @@ function makeNewWork() {
         if (p?.cwd === undefined && memory.folder !== undefined && !state.cwd) state.cwd = memory.folder
       }
       moreOpen.value = memory.moreOpen ?? false
-      for (const [id, m] of Object.entries(memory.models)) perAgent.set(id, { model: m.model, args: '' })
+      for (const [id, m] of Object.entries(memory.models)) perAgent.set(id, { model: m.model, effort: m.effort ?? '', args: '' })
       model.value = memory.models[fieldsOf]?.model ?? ''
+      effortHeld.value = memory.models[fieldsOf]?.effort ?? ''
     }
     const wanted = () => {
       if (opening !== openings) return
@@ -337,6 +339,10 @@ function makeNewWork() {
   const capacity = useCapacity()
   const launchAccount = reactive<{ forAgent: string; picked: string }>({ forAgent: '', picked: '' })
   const model = ref('')
+  // The effort goes as the model does: the picked agent's, kept for its next start, one of its own levels or '' for its own choice.
+  const effortHeld = ref('')
+  const efforts = computed(() => (!cloning.value && state.runsOn === 'server' && selected.value?.efforts) || [])
+  const effort = computed({ get: () => (efforts.value.includes(effortHeld.value) ? effortHeld.value : ''), set: (v: string) => (effortHeld.value = v) })
   const adapter = computed(() => selected.value?.adapter || undefined)
   const choices = computed(() => accountChoices(accounts.doc.value, adapter.value))
   const takesAccount = computed(() => !cloning.value && state.runsOn === 'server' && choices.value.length > 0)
@@ -414,7 +420,7 @@ function makeNewWork() {
 
   // Model and arguments belong to the agent picked: picking another keeps them for the first and shows the other's, as last typed in
   // this opening (never stored: arguments can hold a key). A clone keeps its own fields across a pick, by its rules.
-  const perAgent = new Map<string, { model: string; args: string }>()
+  const perAgent = new Map<string, { model: string; effort: string; args: string }>()
   /** The memory of the last launch, as this opening read it; whether the page's first opening has taken its agent and folder. */
   const lastMemory = ref<LastLaunch>({ models: {} })
   let memoryTaken = false
@@ -426,9 +432,10 @@ function makeNewWork() {
     () => state.agentId,
     (id) => {
       if (cloning.value || id === fieldsOf) return
-      if (fieldsOf) perAgent.set(fieldsOf, { model: model.value, args: state.args })
+      if (fieldsOf) perAgent.set(fieldsOf, { model: model.value, effort: effortHeld.value, args: state.args })
       const kept = perAgent.get(id)
       model.value = kept?.model ?? ''
+      effortHeld.value = kept?.effort ?? ''
       state.args = kept?.args ?? ''
       fieldsOf = id
     },
@@ -443,7 +450,7 @@ function makeNewWork() {
   // A last flag in Extra arguments that wants a value and has none (AgentArgsField's `problem`): Launch waits for it.
   const argsProblem = ref('')
 
-  const modelTwice = computed(() => (takesAccount.value && !!model.value.trim() && argsNameModel(extraArgs.value) ? 'The model is set here and in Model. Keep one of them.' : ''))
+  const modelTwice = computed(() => (takesAccount.value && !!model.value.trim() && argsNameModel(extraArgs.value) ? 'The model is set here and in Model. Keep one of them.' : effort.value && argsNameEffort(extraArgs.value) ? 'The effort is set here and in Effort. Keep one of them.' : ''))
 
   // Folder: its placeholder is the folder a launch that names none runs in (the agent's own, else the server's default, which GET
   // /api/paths names for an empty prefix); a refusal of the folder is said under it, and Launch sends nothing until it changes.
@@ -512,6 +519,7 @@ function makeNewWork() {
   const moreLine = computed(() =>
     optionsSummary({
       model: takesAccount.value ? model.value : '',
+      effort: effort.value,
       args: argsShown.value ? state.args : '',
     }),
   )
@@ -529,6 +537,19 @@ function makeNewWork() {
     if (argsShown.value && argsProblem.value) return false
     if (cloning.value) return !cloneNamed.value.problem
     return state.runsOn === 'server' && !messageError.value
+  })
+
+  /** The line under Who, '' for an agent with nothing of the four to choose. */
+  const whoSays = computed(() => {
+    const of = accounts.doc.value?.accounts.find((a) => a.id === account.value)
+    if (!takesAccount.value && !efforts.value.length && !usageFace.value.length && !argsShown.value) return ''
+    return whoLine({
+      model: takesAccount.value ? model.value : undefined,
+      effort: effort.value,
+      account: !takesAccount.value || !decided.value.offered || !account.value ? '' : (of?.label ?? 'its default login'),
+      usage: usageFace.value.map((p) => p.text),
+      args: extraArgs.value.length > 0,
+    })
   })
 
   /** The line beside Enter, on a phone or not (utils/newWork.ts, enterLine). */
@@ -604,12 +625,13 @@ function makeNewWork() {
       // The account the person picked, else none: the route resolves it (its refusal of a pick is shown in its words).
       account: decided.value.sent,
       model: takesAccount.value && model.value.trim() ? model.value.trim() : undefined,
+      effort: effort.value || undefined,
       message: task.message,
       // Only a launch as a chat says its way: one as a terminal sends none, as before, so an older server takes it.
       way: way === 'protocol' ? 'protocol' : undefined,
     }
     // Remembered only once the server took the launch: never the arguments, the task, the name, the account or Yolo.
-    const remembered = { agent: state.agentId, folder: state.cwd, model: takesAccount.value ? model.value : '', moreOpen: moreOpen.value }
+    const remembered = { agent: state.agentId, folder: state.cwd, model: takesAccount.value ? model.value : '', effort: effort.value, moreOpen: moreOpen.value }
     const words = message.value
     const named = state.name
     const ownFirst = !!task.firstLine && ownTask.is('', message.value)
@@ -670,6 +692,7 @@ function makeNewWork() {
       state.name = ''
       state.args = ''
       model.value = ''
+      effortHeld.value = ''
       perAgent.delete(body.agentId)
     } catch (e) {
       if (!current()) return
@@ -697,7 +720,7 @@ function makeNewWork() {
     cloning, cloneNamed, nameField, sharedTree, missingAgent,
     selected, offered, offersMessage, takesMessage, listNote, runsOnChoice, runAs, showsRunAs,
     yoloShown, yoloOff, accounts, adapter, account, decided, takesAccount, accountsUnread,
-    model, modelError, modelNames, modelTwice, argsShown, argsProblem, recipeArgs, runsView,
+    model, efforts, effort, whoSays, modelError, modelNames, modelTwice, argsShown, argsProblem, recipeArgs, runsView,
     capacityQuery, usageOpen, usageFace, note, plainServer, command, localReady, arrived,
     folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, enterSays, usedFolders, folderNow, folderChosen, readFolder,
     moreOpen, hasMore, moreLine,

@@ -15,6 +15,22 @@ export function folderName(path: string): string {
   return path.replace(/\/+$/, '').split('/').pop() || path
 }
 
+/**
+ * The line under Who: what this start will use of the agent's model, its effort, the account with what is left of it and the
+ * arguments typed. Each is absent where the agent has none to choose; the model and the effort are '' for the agent's own.
+ */
+export function whoLine(o: { model?: string; effort?: string; account?: string; usage: string[]; args: boolean }): string {
+  const parts = [
+    o.model?.trim() || (o.model !== undefined ? 'Its own model' : ''),
+    o.effort ? `${o.effort} effort` : '',
+    o.account ? `on ${o.account}` : '',
+    ...o.usage,
+    o.args ? 'with your arguments' : '',
+  ].filter(Boolean)
+  const line = parts.join(', ') || 'As it comes'
+  return line === parts[0] && !o.model?.trim() ? line[0]!.toUpperCase() + line.slice(1) : line
+}
+
 /** What the server read of the folder a start would use (GET /api/roots/check), for the folder `asked` ('' for the server's default). */
 export interface FolderRead {
   asked: string

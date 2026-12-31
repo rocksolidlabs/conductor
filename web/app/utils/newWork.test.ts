@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { enterLine, folderChips, folderName, readLine, restsPageKeys, type EnterState } from './newWork'
+import { enterLine, folderChips, folderName, readLine, restsPageKeys, whoLine, type EnterState } from './newWork'
 
 const key = (key: string, over = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, ...over })
 
@@ -101,5 +101,20 @@ describe('the chips under Where', () => {
     expect(readLine(read)).toBe('not in git')
     expect(readLine({ ...read, state: 'missing' })).toBe('')
     expect(readLine(null)).toBe('')
+  })
+})
+
+describe('the line under Who', () => {
+  const work = { model: '', effort: '', account: 'Work', usage: ['5-hour 12%'], args: false }
+  it('says the model, the effort, the account with what is left of it, and that arguments are typed', () => {
+    expect(whoLine(work)).toBe('Its own model, on Work, 5-hour 12%')
+    expect(whoLine({ ...work, model: 'opus', effort: 'high', args: true })).toBe('opus, high effort, on Work, 5-hour 12%, with your arguments')
+    expect(whoLine({ ...work, effort: 'low', account: '', usage: [] })).toBe('Its own model, low effort')
+  })
+  it('says nothing of what the agent has none of, and "As it comes" where nothing is set', () => {
+    expect(whoLine({ usage: [], args: false })).toBe('As it comes')
+    expect(whoLine({ usage: [], args: true })).toBe('With your arguments')
+    expect(whoLine({ usage: [], effort: 'high', args: false })).toBe('High effort')
+    expect(whoLine({ usage: ['Reading…'], args: false })).toBe('Reading…')
   })
 })

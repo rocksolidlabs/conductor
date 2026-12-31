@@ -422,6 +422,48 @@ describe('the folder the line beside Enter names', () => {
   })
 })
 
+describe('the effort goes as the model does', () => {
+  const list = () => {
+    const c = catalogOf('claude', 'codex', 'plain')
+    for (const a of c.agents.slice(0, 2)) Object.assign(a, { efforts: ['low', 'high'], allowArgs: true })
+    return c
+  }
+  it('is the picked agent\'s own, one of its levels, and sent with the launch', async () => {
+    const work = await opened(undefined, list())
+    work.effort.value = 'high'
+    expect(work.whoSays.value).toContain('igh effort')
+    work.state.agentId = 'codex'
+    await settle()
+    expect(work.effort.value).toBe('')
+    work.state.agentId = 'claude'
+    await settle()
+    expect(work.effort.value).toBe('high')
+    const { page } = pageOf()
+    page.folderReady = async () => true
+    const sent = work.submit(page)
+    await settle()
+    expect(create.calls[0]!.args[0]).toMatchObject({ agentId: 'claude', effort: 'high' })
+    create.calls[0]!.answer({ id: 's1' } as SessionInfo)
+    await sent
+    // Kept for that agent's next start, and for no other.
+    const next = await opened(undefined, list())
+    next.state.agentId = 'claude'
+    await settle()
+    expect(next.effort.value).toBe('high')
+    next.state.agentId = 'codex'
+    await settle()
+    expect(next.effort.value).toBe('')
+  })
+  it('a level the agent does not have now is none; typed as well, it is said', async () => {
+    const work = await opened(undefined, list())
+    work.effort.value = 'enormous'
+    expect(work.effort.value).toBe('')
+    work.effort.value = 'low'
+    work.state.args = '--effort high'
+    expect(work.modelTwice.value).toBe('The effort is set here and in Effort. Keep one of them.')
+  })
+})
+
 describe('one start at a time, and its words', () => {
   /** A press sent, its folder checked: the start is on its way. */
   async function sent(work: Work) {

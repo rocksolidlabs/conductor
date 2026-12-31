@@ -849,6 +849,9 @@ test('after a launch the dialog remembers the agent, the folder, its model and t
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('remembered launch')
   const more = await openMore(dialog)
   await more.locator('[data-launch-model-input]').fill('claude-e2e-model')
+  // Effort stands beside Model.
+  await more.locator('[data-launch-effort-select]').click()
+  await page.getByRole('option', { name: 'high', exact: true }).click()
   await more.locator('[data-launch-args]').fill('--add-dir ../secret-key')
   await dialog.locator('[data-launch-message-input]').fill('say hello')
   const answered = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/sessions')
@@ -872,9 +875,10 @@ test('after a launch the dialog remembers the agent, the folder, its model and t
   await expect(dialog.locator('[data-more-options]')).toHaveAttribute('aria-expanded', 'true')
   await expect(dialog.locator('[data-launch-model-input]')).toHaveValue('claude-e2e-model')
   await expect(dialog.locator('[data-launch-model-names] option')).toHaveAttribute('value', 'claude-e2e-model')
+  await expect(dialog.locator('[data-launch-effort-select]')).toHaveText('high')
   await expect(dialog.locator('[data-launch-args]')).toHaveValue('')
   await dialog.locator('[data-more-options]').click()
-  await expect(dialog.locator('[data-more-line]')).toHaveText('claude-e2e-model')
+  await expect(dialog.locator('[data-more-line]')).toHaveText('claude-e2e-model · high effort')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toHaveCount(0)
 
@@ -898,7 +902,7 @@ test('after a launch the dialog remembers the agent, the folder, its model and t
 test('after a restart of the server the dialog still starts from the last launch, which the server kept', async ({ browser }) => {
   // The last test's launch, as the server recorded it.
   const rec = await own.api.ok<{ agent?: string; folder?: string; models: Record<string, { model: string; names: string[] }> }>('GET', '/api/launch/last')
-  expect(rec).toMatchObject({ agent: 'prompted', folder: join(own.root, 'remembered'), models: { prompted: { model: 'claude-e2e-model', names: ['claude-e2e-model'] } } })
+  expect(rec).toMatchObject({ agent: 'prompted', folder: join(own.root, 'remembered'), models: { prompted: { model: 'claude-e2e-model', names: ['claude-e2e-model'], effort: 'high' } } })
   // Its session ended first, then the server restarted on the same data directory: a fresh port, so the page keeps nothing of before.
   for (const id of made.splice(0)) {
     await own.api.stopSession(id)

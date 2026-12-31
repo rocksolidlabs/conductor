@@ -515,6 +515,39 @@ test('a shell with no words opens on Enter; with words Enter does nothing', asyn
   await expect(page).toHaveURL(new RegExp(`/sessions/${s.id}$`))
 })
 
+test('the line under Who opens the four in place; an effort chosen is said, sent as the agent takes it, and kept for that agent alone', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started })
+  let box = await openBox(page)
+  const who = () => box.locator('[data-new-work-with]')
+  const fields = () => box.locator('[data-new-work-who-fields]')
+  await expect(fields()).toBeHidden()
+  await who().click()
+  await expect(who()).toHaveAttribute('aria-expanded', 'true')
+  await expect(fields()).toContainText('Claude Code, this time')
+  for (const label of ['Model', 'Effort', 'Account', 'More arguments']) await expect(fields().getByText(label, { exact: true })).toBeVisible()
+  await fields().locator('[data-launch-effort-select]').click()
+  await page.getByRole('option', { name: 'high', exact: true }).click()
+  await expect(who()).toContainText('high effort')
+  await wordsIn(box).fill('say hello')
+  const seen = starts(page)
+  await wordsIn(box).press('Enter')
+  const s = await started(seen)
+  expect(seen.bodies[0]).toMatchObject({ effort: 'high' })
+  expect((await own.api.session(s.id)).command).toContain('--effort=high')
+  await expect(box).toHaveCount(0)
+  box = await openBox(page)
+  await expect(who()).toContainText('high effort')
+  await chip(box, 'asks').click()
+  await expect(who()).not.toContainText('effort')
+})
+
+test('the shell stands last under Who, is no agent, and says so', async ({ browser }) => {
+  const page = await dayPage(browser, { server: own.started })
+  const box = await openBox(page, 'shell')
+  await expect(box.locator('[data-launch-agent]').last()).toHaveText(/A shell$/)
+  await expect(box.locator('[data-new-work-shell]')).toHaveText('A program of its own, not an agent')
+})
+
 const folderChip = (box: Locator, path: string) => box.locator(`[data-folder-chip="${path}"]`)
 
 test('Where shows the folders used last by name, the last used lit; another one pressed is where the start goes, and no chip moves', async ({ browser }) => {

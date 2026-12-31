@@ -16,8 +16,8 @@ const emit = defineEmits<{ launched: [session: SessionInfo] }>()
 const work = useNewWork()
 const {
   state, message, onTaskInput, messageError, hasWords, submitting, starting, launchable, error, errorCode,
-  offered, listNote, yoloShown, yoloOff, note, nameField, argsProblem, argsShown,
-  folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, usedFolders, folderNow, folderChosen, readFolder, runsOnChoice, enterSays, runAs, moreLine,
+  offered, listNote, yoloShown, yoloOff, note, nameField, argsProblem, argsShown, whoSays, modelError, modelTwice, selected,
+  folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused, usedFolders, folderNow, folderChosen, readFolder, runsOnChoice, enterSays, runAs,
 } = work
 const whoId = useId()
 const root = useTemplateRef<HTMLElement>('root')
@@ -83,7 +83,16 @@ function onThisComputer() {
 }
 
 // The agents as chips: one Tab stop, the arrows within it; a press of the pointer hands the cursor back to the words.
-const chipIds = computed(() => offered.value.map((a) => a.id))
+// The shell, which is no agent, stands last.
+const chips = computed(() => [...offered.value.filter((a) => a.id !== SHELL_ID), ...offered.value.filter((a) => a.id === SHELL_ID)])
+const chipIds = computed(() => chips.value.map((a) => a.id))
+// The line under Who opens what it says in place; a problem inside opens it, so that none is said out of sight.
+const whoOpen = ref(false)
+const whoFields = useId()
+watch([open, () => !!modelError.value || !!modelTwice.value || !!argsProblem.value], ([shown, bad], [was]) => {
+  if (shown && (bad || !was)) whoOpen.value = bad
+})
+
 const chipTab = (id: string) => ((chipIds.value.includes(state.agentId) ? state.agentId : chipIds.value[0]) === id ? 0 : -1)
 function onChipKey(e: KeyboardEvent) {
   const next = chipStep(chipIds.value, state.agentId, e.key)
@@ -166,7 +175,7 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
         <div class="flex flex-col gap-1.5">
           <span :id="whoId" class="text-sm font-medium">Who</span>
           <div class="flex flex-wrap gap-1.5" role="radiogroup" :aria-labelledby="whoId" data-new-work-who @keydown="onChipKey">
-            <UTooltip v-for="a in offered" :key="a.id" :text="a.description" :disabled="!a.description">
+            <UTooltip v-for="a in chips" :key="a.id" :text="a.description" :disabled="!a.description">
               <button
                 type="button"
                 role="radio"
@@ -178,7 +187,7 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
                 @click="pickChip(a.id, $event)"
               >
                 <SessionAvatar :agent-id="a.id" size="sm" :solid="state.agentId === a.id" />
-                <span class="min-w-0 [overflow-wrap:anywhere]">{{ a.name }}</span>
+                <span class="min-w-0 [overflow-wrap:anywhere]">{{ a.id === SHELL_ID ? 'A shell' : a.name }}</span>
               </button>
             </UTooltip>
             <p v-if="listNote === 'checking'" class="flex items-center gap-2 text-sm text-muted" data-agents-checking>
@@ -189,8 +198,25 @@ const content = { onOpenAutoFocus: onOpenFocus, onCloseAutoFocus: onCloseFocus, 
               <template v-else>No agents in the catalog.</template>
             </p>
           </div>
-          <!-- What is set in All choices and not shown here is named, and is a press away. -->
-          <button v-if="moreLine" type="button" class="self-start text-left text-sm text-muted underline-offset-2 hover:underline [overflow-wrap:anywhere] max-sm:min-h-11" data-new-work-with @click="allChoices">With <code class="font-mono">{{ moreLine }}</code></button>
+          <p v-if="state.agentId === SHELL_ID" class="text-sm text-muted" data-new-work-shell>A program of its own, not an agent</p>
+          <button
+            v-if="whoSays"
+            type="button"
+            class="flex min-w-0 items-center gap-1 self-start text-left text-sm text-muted hover:text-default max-sm:min-h-11"
+            :aria-expanded="whoOpen"
+            :aria-controls="whoFields"
+            data-new-work-with
+            @click="whoOpen = !whoOpen"
+          >
+            <span class="min-w-0 [overflow-wrap:anywhere]">{{ whoSays }}</span>
+            <UIcon :name="whoOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" class="size-4 flex-none" />
+          </button>
+          <div v-if="whoSays" v-show="whoOpen" :id="whoFields" class="flex flex-col gap-3 rounded-md border border-default p-3" data-new-work-who-fields>
+            <p class="text-sm font-medium">{{ selected?.id === SHELL_ID ? 'A shell' : selected?.name }}, this time</p>
+            <LaunchModel />
+            <LaunchAccount no-note />
+            <LaunchArgs label="More arguments" />
+          </div>
           <p v-if="note" role="status" class="flex items-start gap-1.5 text-sm [overflow-wrap:anywhere]" :class="note.tone === 'error' ? 'text-error' : 'text-warning'" data-launch-note :data-launch-note-tone="note.tone">
             <UIcon name="i-lucide-triangle-alert" class="mt-0.5 size-4 flex-none" />{{ note.words }}
           </p>

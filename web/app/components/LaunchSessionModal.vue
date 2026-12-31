@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { SessionInfo } from '~/composables/useSessions'
 import type { NewWorkPage } from '~/composables/useNewWork'
-import { joinArgv } from '~/utils/argv'
 import { ATTEMPT_WARNING, SHARED_TREE_WARNING } from '~/utils/clone'
 import { chipStep, launchKey, noTaskLine } from '~/utils/launch'
 import type { AllowWay } from '~/utils/folderAllow'
@@ -17,17 +16,13 @@ const {
   state, message, onTaskInput, messageError, submitting, starting, error, errorCode,
   cloning, cloneNamed, nameField, sharedTree, missingAgent,
   selected, offered, offersMessage, takesMessage, listNote, runsOnChoice, runAs, showsRunAs,
-  yoloShown, yoloOff, accounts, adapter, account, decided, takesAccount, accountsUnread,
-  model, modelError, modelNames, modelTwice, argsShown, argsProblem, recipeArgs, runsView,
-  capacityQuery, usageOpen, usageFace, note, plainServer, command, localReady, arrived,
+  yoloShown, yoloOff, argsShown, argsProblem, plainServer, command, localReady, arrived,
   folderPlaceholder, folderSent, folderUnchecked, folderRefusal, cwdRefused,
   moreOpen, hasMore, moreLine,
 } = work
 const form = ref<HTMLFormElement>()
 
 const YOLO_TIP = 'The agent runs commands and changes files without asking you.'
-const usageId = useId()
-const modelListId = useId()
 
 // A session started on this computer has arrived: the dialog goes to it.
 watch(arrived, (s) => {
@@ -203,38 +198,7 @@ const submit = () => work.submit(page)
                 <span data-launch-folder-refused>{{ folderRefusal.words }}<template v-if="folderRefusal.settings"> <NuxtLink to="/settings?section=folders" class="underline" data-launch-folder-settings @click="open = false">Settings</NuxtLink>{{ folderRefusal.after }}</template></span>
               </template>
             </UFormField>
-            <p v-if="accountsUnread" class="text-xs text-muted" data-launch-accounts-unread>No Account or Model to choose: the accounts could not be read ({{ accountsUnread }}). The server picks the account as for a launch that names none.</p>
-            <!-- The account and its usage beside it: on the face, never folded. -->
-            <div v-if="capacityQuery" class="flex flex-col gap-2">
-              <div v-if="(takesAccount && decided.offered) || usageFace.length" class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                <UFormField v-if="takesAccount && decided.offered" label="Account" name="account" orientation="horizontal" :ui="{ root: 'items-center justify-start gap-3', container: 'w-64 max-w-full' }" data-launch-account>
-                  <AccountSelect v-model="account" :doc="accounts.doc.value" :adapter="adapter" />
-                </UFormField>
-                <span v-else class="text-sm font-medium">Account</span>
-                <UButton
-                  v-if="usageFace.length"
-                  color="neutral"
-                  variant="ghost"
-                  size="xs"
-                  :trailing-icon="usageOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
-                  class="min-w-0 max-sm:min-h-11"
-                  :aria-expanded="usageOpen"
-                  :aria-controls="usageId"
-                  data-launch-usage
-                  @click="usageOpen = !usageOpen"
-                >
-                  <span class="min-w-0 text-left [overflow-wrap:anywhere]">
-                    <template v-for="(part, i) in usageFace" :key="i"><template v-if="i"> · </template><span :class="part.tone === 'error' ? 'text-error' : part.tone === 'warning' ? 'text-warning' : 'text-muted'">{{ part.text }}</span></template>
-                  </span>
-                </UButton>
-              </div>
-              <p v-if="note" role="status" class="flex items-start gap-1.5 text-sm [overflow-wrap:anywhere]" :class="note.tone === 'error' ? 'text-error' : 'text-warning'" data-launch-note :data-launch-note-tone="note.tone">
-                <UIcon name="i-lucide-triangle-alert" class="mt-0.5 size-4 flex-none" />{{ note.words }}
-              </p>
-              <div v-show="usageOpen" :id="usageId" data-launch-usage-panel>
-                <CapacityPanel :query="capacityQuery" :model="takesAccount ? model : undefined" read-on-open />
-              </div>
-            </div>
+            <LaunchAccount />
             <UFormField v-if="takesMessage" label="What should it do?" name="message" hint="optional" :error="messageError || undefined" data-launch-message>
               <UTextarea v-model="message" autoresize :rows="2" :maxrows="6" placeholder="Typed to the agent once it starts." class="w-full" enterkeyhint="go" data-launch-message-input @input="onTaskInput" />
             </UFormField>
@@ -269,30 +233,8 @@ const submit = () => work.submit(page)
               </div>
             </UFormField>
             <template v-if="state.runsOn === 'server'">
-              <!-- Model alone (Name is on the face, #1227): half the row from sm up, as wide as it was, for a model's short name. -->
-              <div v-if="takesAccount" class="grid gap-4 sm:grid-cols-2">
-                <UFormField label="Model" name="model" :error="modelError || undefined" data-launch-model>
-                  <ModelField v-model="model" :agent="selected ? { id: selected.id, name: selected.name, version: selected.identity?.version } : null" :recent="modelNames" placeholder="The agent's choice" autocapitalize="off" autocorrect="off" spellcheck="false" :list="modelNames.length ? modelListId : undefined" data-launch-model-input />
-                  <datalist v-if="modelNames.length" :id="modelListId" data-launch-model-names>
-                    <option v-for="n in modelNames" :key="n" :value="n" />
-                  </datalist>
-                </UFormField>
-              </div>
-              <div v-if="argsShown" class="flex flex-col gap-1.5">
-                <UFormField
-                  label="Extra arguments"
-                  name="args"
-                  :hint="selected?.allowArgs ? undefined : 'this agent takes no extra arguments now'"
-                  :help="selected?.allowArgs ? undefined : 'Recorded at its launch: the server refuses a clone with them; clear them to clone without'"
-                  :error="modelTwice || undefined"
-                  data-launch-args-field
-                >
-                  <AgentArgsField v-model="state.args" :agent="selected?.allowArgs ? { id: selected.id, name: selected.name, version: selected.identity?.version } : null" :model-field="takesAccount" :yolo-args="recipeArgs" :cwd="state.cwd" above @problem="argsProblem = $event" autocapitalize="off" autocorrect="off" spellcheck="false" data-launch-args />
-                </UFormField>
-                <p v-if="selected?.allowArgs && runsView.argv.length" class="text-xs text-muted [overflow-wrap:anywhere]" data-launch-runs>
-                  Runs: <code class="font-mono" data-mono="command">{{ joinArgv(runsView.argv) }}</code><template v-if="takesAccount && model.trim()"> · model {{ model.trim() }}</template>
-                </p>
-              </div>
+              <LaunchModel />
+              <LaunchArgs />
             </template>
           </MoreOptions>
           <div v-else-if="showsRunAs" class="flex min-w-0 justify-end">

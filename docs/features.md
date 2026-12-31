@@ -861,6 +861,14 @@ The design system's rules (`docs/design/system.md`) say what holds, and
   the focus. A branch that changed since the line named it holds the start
   back once: the line shows the new one, and the next press starts. On a
   phone the line names no key.
+- **Who** is the agents this server can start, as chips, then "A shell", a
+  program of its own. The line under them says what this start will use ("Its
+  own model, on Work, 5-hour 12%", "opus, high effort, on Work, 5-hour 12%,
+  with your arguments"); a press opens Model, Effort, Account and More
+  arguments under it, the dialog's own fields. **Effort** is Claude Code's and
+  Codex's: their own levels, sent as their own argument, kept with the model
+  for that agent's next start, and refused in words beside one typed in the
+  arguments. The dialog has it beside Model.
 - **Where** is the folders used last as chips, five of them, three on a phone,
   in the order of their names, the last one used lit (`GET
   /api/launch/folders`); one chosen that is not among them stands at the end.

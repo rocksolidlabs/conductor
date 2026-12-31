@@ -156,7 +156,7 @@ describe('launchTask: what a launch does with the task (the opening in Chat)', (
     // Kept only while the window's credentials are the ones the launch was sent with (an answer after a change keeps nothing).
     expect(work).toMatch(/const session = await api\.create\(body\)\n(?: {6}\/\/[^\n]*\n)* {6}const same = firstLines\.era === era\n {6}if \(task\.opens && same\) firstLines\.open\(session\.id\)\n {6}if \(task\.firstLine\) \{\n {8}if \(same\) firstLines\.put\(session\.id, task\.firstLine, ownFirst\)/)
     expect(work).toContain('if (task.opens && same) firstLines.open(session.id)')
-    expect(work.indexOf('firstLines.put(')).toBeLessThan(work.indexOf("emit('launched', session)\n      if (openings !== sentFrom)"))
+    expect(work.indexOf('firstLines.put(')).toBeLessThan(work.lastIndexOf("emit('launched', session)"))
     expect(modal).toContain('data-launch-message-input @input="onTaskInput"')
     // No task: the empty chat's box takes the cursor, and the closing dialog does not hand it back to the Launch button.
     expect(work).toMatch(/else if \(task\.opens\) \{\n\s+if \(same\) firstLines\.wantCursor\(session\.id\)\n\s+keepCursorAway\(\)/)
