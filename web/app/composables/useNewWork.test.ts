@@ -560,6 +560,29 @@ describe('Keep in Dispatch', () => {
     work.moveTo('keep')
     expect(work.place.value).toBe('start')
   })
+  it('one closed while its folder was read lets go of no start made since', async () => {
+    const { work, page } = await box()
+    const slow = pageOf()
+    const first = work.keep(slow.page)
+    useLaunchModal().box.value = false
+    await settle()
+    useLaunchModal().box.value = true
+    await settle()
+    work.moveTo('start')
+    void work.submit(page)
+    await settle()
+    expect(create.calls).toHaveLength(1)
+    slow.check.calls[0]!.answer(true)
+    await first
+    expect(work.starting.value).toBe(true)
+    useLaunchModal().box.value = false
+    await settle()
+    useLaunchModal().box.value = true
+    await settle()
+    void work.submit(page)
+    await settle()
+    expect(create.calls).toHaveLength(1)
+  })
   it('without words nothing is kept', async () => {
     const { work, page } = await box(' ')
     void work.keep(page)

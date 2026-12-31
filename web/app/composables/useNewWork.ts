@@ -603,6 +603,7 @@ function makeNewWork() {
     const back = page.holdFocus()
     submitting.value = true
     keeping.value = true
+    let sent = false
     try {
       const ready = await page.folderReady()
       if (!current() || firstLines.era !== era) return
@@ -610,7 +611,7 @@ function makeNewWork() {
         submitting.value = false
         return page.focusFolder()
       }
-      starting.value = true
+      starting.value = sent = true
       error.value = ''
       errorCode.value = ''
       if (unanswered?.words !== words || unanswered.folder !== folder) unanswered = { opId: mintCommandId(), words, folder }
@@ -634,7 +635,8 @@ function makeNewWork() {
       readKeep()
       back()
     } finally {
-      starting.value = false
+      // One that was never sent holds nothing: a start made since keeps its own hold.
+      if (sent) starting.value = false
       keeping.value = false
       if (openings === sentFrom) submitting.value = false
     }
