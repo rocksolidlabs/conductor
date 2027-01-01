@@ -437,6 +437,50 @@ test('with no plan, Start has Brakeman write one: changed and approved, it is th
   }
 })
 
+test('a very big ticket: Start proposes how to split it; split, each piece is a ticket under it and the first is started; kept whole, its own plan shows', async ({ page }) => {
+  budget(240_000)
+  const srv = await brakemanServer({ name: 'start-split' })
+  try {
+    writeFileSync(join(srv.repo, 'AGENTS.md'), 'Be brief.\n')
+    await makeProject(srv.api, 'BIG')
+    const ticket = await makeTicket(srv.api, 'BIG', '1', { title: 'A new billing page' })
+    const brief = planBrief(ticket, join(srv.root, 'check-ran'))
+    const piece = (title: string, blocks: number[] = []) => ({ kind: 'draft_ticket/1', project: 'BIG', title, description: `${title}, by itself.`, acceptance: `- ${title} works.`, blocks })
+    srv.setBrief({ ...brief, items: [...brief.items, piece('The invoices', [2]), piece('The payments')] })
+    srv.openGate()
+    await srv.open(page, '/dispatch/BIG/1')
+    const start = page.locator('[data-start]')
+    await start.locator('[data-start-press]').click()
+
+    const split = start.locator('[data-start-split]')
+    await expect(split).toContainText('It could be 2 smaller ones', { timeout: 90_000 })
+    await expect(split.locator('[data-start-part]')).toHaveText([/The invoices\s*The invoices, by itself\./, /The payments\s*The payments, by itself\./])
+    const children = page.locator('[data-ticket-children]')
+    await expect(children).toHaveAttribute('data-count', '0')
+
+    // Kept whole, the plan is the ticket's own, with the way back.
+    await split.locator('[data-start-whole]').click()
+    await expect(start.getByRole('textbox', { name: 'Done lines' })).toHaveValue('- The drafted line holds.')
+    await expect(start.locator('[data-start-approve]')).toBeEnabled()
+    await start.locator('[data-start-split-instead]').click()
+
+    await split.getByRole('button', { name: 'Split it into 2 tickets' }).click()
+    await expect(split.locator('[data-start-part]')).toHaveText([/BIG-2\s*The invoices/, /BIG-3\s*The payments/], { timeout: 30_000 })
+    await expect(children.locator('[data-child]')).toHaveText([/BIG-2\s*The invoices/, /BIG-3\s*The payments/], { timeout: 30_000 })
+    const { ticket: second } = await srv.api.ok<Ticket>('GET', '/api/dispatch/tickets/BIG-3')
+    expect(second.acceptance).toBe('- The payments works.')
+
+    // The next piece is started from here: its own plan is asked for as its page opens.
+    srv.setBrief(planBrief('BIG-2', join(srv.root, 'check-ran')))
+    await split.getByRole('button', { name: 'Start BIG-2' }).click()
+    await expect(page).toHaveURL(/\/dispatch\/BIG\/2$/)
+    await expect(start.getByRole('textbox', { name: 'Done lines' })).toHaveValue('- The invoices works.\n- The drafted line holds.', { timeout: 90_000 })
+    expect(await plansAsked(srv.api, 'BIG-2')).toHaveLength(1)
+  } finally {
+    await srv.stop()
+  }
+})
+
 test("where Brakeman is off the builder's agent writes the plan; cancelled, Start is as it was", async ({ page }) => {
   budget(180_000)
   const srv = await brakemanServer({ name: 'start-stand-in', enabled: false })

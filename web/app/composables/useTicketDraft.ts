@@ -1,6 +1,8 @@
-import type { BrakemanRequest } from '../utils/brakeman'
+import type { BrakemanRequest, BriefItem } from '../utils/brakeman'
 import { closed, parseRef } from '../utils/brakeman'
-import { personCancelled, planEdits, planPhase, type PlanDraft, type PlanEdits } from '../utils/ticketPlan'
+import { makeAgain } from '../utils/brakemanCards'
+import { personCancelled, planEdits, planPhase, splitParts, type PlanDraft, type PlanEdits } from '../utils/ticketPlan'
+import { ApiError } from './useApi'
 
 // The plan being drafted for a ticket (#1333): its plan requests as the server keeps them, so a reload, another browser or a link finds
 // the plan where it stands, and the newest draft with what the person changed in it. The requests are read as the ticket is shown, and
@@ -11,10 +13,11 @@ import { personCancelled, planEdits, planPhase, type PlanDraft, type PlanEdits }
  */
 const kept = new Map<string, { edits: PlanEdits; first: string; own: string }>()
 
-/** A draft with the edits on it: `own` is the ticket's acceptance the edits were made against, `first` what they began as. */
+/** A draft with the edits on it: `own` is the ticket's acceptance the edits were made against, `first` what they began as; `items` its whole brief. */
 export interface TicketDraft {
   id: string
   item: PlanDraft
+  items: BriefItem[]
   edits: PlanEdits
   first: string
   own: string
@@ -37,7 +40,8 @@ export function useTicketDraft(key: () => string, acceptance: () => string) {
     if (draft.value?.id === id) return
     const { brief } = await bk.brief(id)
     if (at !== gen) return
-    const item = brief?.items.find((i): i is PlanDraft => i.kind === 'draft_plan/1')
+    const items = brief?.items ?? []
+    const item = items.find((i): i is PlanDraft => i.kind === 'draft_plan/1')
     if (!item) throw new Error('the plan was not kept')
     const on = `${bk.generation.value} ${key()} ${id}`
     let k = kept.get(on)
@@ -50,7 +54,7 @@ export function useTicketDraft(key: () => string, acceptance: () => string) {
       k = reactive({ edits: planEdits(item, theirs), first, own })
       kept.set(on, k)
     }
-    draft.value = Object.assign(k, { id, item }) as TicketDraft
+    draft.value = Object.assign(k, { id, item, items }) as TicketDraft
     follow()
   }
 
@@ -129,11 +133,30 @@ export function useTicketDraft(key: () => string, acceptance: () => string) {
     const r = await bk.ask({ kind: 'plan', subjects: [`ticket:${key()}`], ...(planner ? { planner } : {}), ...(by ? { by } : {}) })
     if (at === gen && !asked.value.some((x) => x.id === r.id)) asked.value = [r, ...asked.value]
   }
+  /** The request the draft is of, as the page has it now: its `made` says which pieces are tickets. */
+  const drafted = () => bk.requests.value.find((r) => r.id === draft.value?.id)
+  const parts = computed(() => splitParts(draft.value?.items ?? [], drafted()?.made))
+  /** Makes each piece that is none yet a ticket under this one, in their order. One that fails stops it; asked again, it goes on from there. */
+  async function split(by: string) {
+    for (const { index, key } of parts.value) {
+      const r = drafted()
+      if (key || !r) continue
+      const again = makeAgain(r.made?.find((m) => m.item === index), bk.keptMake(r, index))
+      if (again.kind === 'drop') bk.forgetMake(r, index)
+      try {
+        await (again.kind === 'finish' ? bk.finishMake(r, index) : bk.make(r, index, by ? { by } : {}))
+      } catch (e) {
+        // Made meanwhile from another browser: the request read again shows what it became.
+        if (!(e instanceof ApiError) || e.code !== 'already_made') throw e
+        await bk.readRequest(r.id)
+      }
+    }
+  }
   async function cancel() {
     const r = request.value
     if (!r || closed(r.state)) return
     await bk.cancel(r.id)
     void read()
   }
-  return { loaded, request, phase, draft, problem, ask, cancel, read }
+  return { loaded, request, phase, draft, parts, problem, ask, split, cancel, read }
 }

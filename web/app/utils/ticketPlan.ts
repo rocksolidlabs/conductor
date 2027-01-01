@@ -2,7 +2,8 @@ import type { NewPlan, NewTicket, PlanCheck } from '~/composables/useDispatch'
 import { argsText, hasOpenQuote, readsBack, splitArgs } from './argv'
 import type { BrakemanRequest, BriefItem } from './brakeman'
 import { closed } from './brakeman'
-import { utf8Bytes } from './brakemanCards'
+import { madeKey, utf8Bytes } from './brakemanCards'
+import { closedStatus } from './dispatch'
 import { PLAN_BOUNDS } from './dispatchPlans'
 import type { StartPair } from './ticketStart'
 
@@ -133,6 +134,23 @@ export function planProblem(e: PlanEdits, d: PlanDraft): string {
     if (open) return `A quote is not closed in “${open}”.`
   }
   return ''
+}
+
+/** A piece of a very big ticket, as the draft would split it: its place in the brief, and the ticket it became once a person did. */
+export interface SplitPart {
+  index: number
+  item: Extract<BriefItem, { kind: 'draft_ticket/1' }>
+  key?: string
+}
+
+/** How the draft would split the ticket, in the order to build the pieces: none for a ticket that is one piece of work. */
+export function splitParts(items: readonly BriefItem[], made: BrakemanRequest['made']): SplitPart[] {
+  return items.flatMap((item, index) => (item.kind === 'draft_ticket/1' ? [{ index, item, key: madeKey(index, made) }] : []))
+}
+
+/** The piece to start next: the first that is neither done nor cancelled, by the ticket's children as they are now; '' for none. */
+export function nextPart(parts: readonly SplitPart[], children: ReadonlyArray<{ key: string; status: string }>): string {
+  return parts.find((p) => children.some((c) => c.key === p.key && !closedStatus(c.status)))?.key ?? ''
 }
 
 type PlanAsk = Pick<BrakemanRequest, 'state'> & Partial<Pick<BrakemanRequest, 'planner' | 'why'>>

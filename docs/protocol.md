@@ -8504,7 +8504,11 @@ for a project whose folder cannot be read; `404 not_found` for no such
 ticket.
 
 Its brief holds exactly one `draft_plan/1`, for that ticket, beside
-`fact/1`, `interpretation/1` and `evidence/1` alone. The draft names no
+`fact/1`, `interpretation/1`, `evidence/1` and, for a very big ticket, how to
+split it (#1495): two or more `draft_ticket/1` of the ticket's own project, in
+the order to build them, each with an `acceptance` of its own. A person makes
+them by the make route, each then a ticket under the one the plan is for
+(`parent`), or starts the ticket whole by its plan. The draft names no
 `crew` and takes `acceptance?` (the done lines to add to the ticket's own,
 Markdown, 8 KiB), `leftOut?` (1 KiB), `approach` (3 KiB), `questions?` (at
 most 5 of 300 bytes), `setup?` and `checks?` (at most 8 each, `{id, argv}`,
