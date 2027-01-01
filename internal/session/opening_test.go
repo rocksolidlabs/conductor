@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
@@ -911,6 +912,49 @@ func TestAWriteAndAFreshPressNeverCross(t *testing.T) {
 			t.Fatalf("way %s, written %v", s.Way(), s.Written())
 		}
 	})
+}
+
+// A press holds the session's lock while it waits for the writes inside the
+// gate, so none of them takes that lock there: not keys typed, and neither the
+// text nor the Enter of a line, which begins the agent's turn.
+func TestAWriteInsideTheGateTakesNoLock(t *testing.T) {
+	s, p := openingSession(t, false, false)
+	draw(t, s, p, claudePromptRow(""))
+	typist, _ := openController(t, s)
+	at, inside := make(chan chan struct{}), make(chan struct{}, 4)
+	wait := func() { goOn := make(chan struct{}); at <- goOn; <-goOn }
+	in := func() { inside <- struct{}{} }
+	s.beforeWriteGate.Store(&wait)
+	s.inWriteGate.Store(&in)
+	for _, c := range []struct {
+		name   string
+		writes int
+		write  func() error
+	}{
+		{"keys typed", 1, func() error { return s.Input(typist, []byte("\r")) }},
+		{"a line", 2, func() error { _, err := s.Submit(t.Context(), Submission{Text: "go on"}); return err }},
+	} {
+		done := make(chan error, 1)
+		go func() { done <- c.write() }()
+		for i := range c.writes {
+			goOn := <-at
+			s.mu.Lock()
+			close(goOn)
+			var stuck bool
+			select {
+			case <-inside:
+			case <-time.After(5 * time.Second):
+				stuck = true
+			}
+			s.mu.Unlock()
+			if stuck {
+				t.Fatalf("%s, write %d: inside the gate it waits for the session's lock", c.name, i+1)
+			}
+		}
+		if err := returnsWithin(t, 5*time.Second, c.name, func() error { return <-done }); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+	}
 }
 
 // The end of an opening and its note are one step: the note a launch as

@@ -84,7 +84,8 @@ type writeWait struct {
 	// BeforeEnter, is not the agent's prompt).
 	last func() error
 	// made, when set, runs as the write is made, nothing left that refuses it
-	// (a submission's Enter: nextTurn).
+	// (a submission's Enter: nextTurn), outside the write gate: a press holds
+	// the session's lock while it waits for the writes inside.
 	made func()
 	// toDialog, when set, is asked as the write is made, after before: true
 	// says its keys go to a dialog the session shows (a reply's keys,
@@ -377,15 +378,15 @@ func (s *Local) newWrite(ctx context.Context, data []byte, deadline time.Time, o
 		if !accounted {
 			s.account(w.data, o)
 		}
-		if o.made != nil {
-			o.made()
-		}
 		if gated {
 			if hook := s.inWriteGate.Load(); hook != nil {
 				(*hook)()
 			}
 			gated = false
 			s.writeGate.leave()
+		}
+		if o.made != nil {
+			o.made()
 		}
 		return s.boxWrote(w.data, o)
 	}
