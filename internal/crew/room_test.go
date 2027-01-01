@@ -435,15 +435,29 @@ func TestARunBeginsWithItsAttemptsWorktree(t *testing.T) {
 			t.Errorf("the ledger has the attempt %q and counts %d", row.State, task.Attempts)
 		}
 	})
-	t.Run("stopped", func(t *testing.T) {
-		e, fl, _ := managedEngine(t)
+	stoppedAs := func(t *testing.T, writes bool) {
+		e, fl, l := managedEngine(t)
 		stopped := make(chan error, 1)
-		m := during(e, func(r *run) {
+		stop := func(r *run) {
 			go func() { stopped <- e.Stop(context.Background(), r.id) }()
 			<-r.ctx.Done()
-		})
+		}
+		m := onMachine(e)
+		if writes {
+			l.blockOn, l.blocked, l.release = "attempt.reserved", make(chan struct{}, 1), make(chan struct{})
+		} else {
+			m = during(e, stop)
+		}
 		dir := newRepo(t)
 		run := launchManaged(t, e, repoCrew(dir, work("build", "lead")))
+		if writes {
+			<-l.blocked
+			e.mu.Lock()
+			r := e.runs[run.ID]
+			e.mu.Unlock()
+			stop(r)
+			close(l.release)
+		}
 		if err := <-stopped; err != nil {
 			t.Fatal(err)
 		}
@@ -459,7 +473,9 @@ func TestARunBeginsWithItsAttemptsWorktree(t *testing.T) {
 		if n := fl.launches(); n != 0 {
 			t.Errorf("%d sessions started", n)
 		}
-	})
+	}
+	t.Run("stopped as it looks", func(t *testing.T) { stoppedAs(t, false) })
+	t.Run("stopped as it is written", func(t *testing.T) { stoppedAs(t, true) })
 	// A beginning is one once it is written: a second task looks for itself while
 	// the first one's is under way, and waits when that is refused.
 	t.Run("not written yet", func(t *testing.T) {

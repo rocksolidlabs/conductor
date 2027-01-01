@@ -2344,8 +2344,8 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 	worktree := filepath.Join(r.cwd, worktreesDir, r.id, fmt.Sprintf("%s.%d", t.def.ID, a.n))
 	branch := fmt.Sprintf("crew/%s/%s.%d", r.id, t.def.ID, a.n)
 	why, waited, made := "", false, false
-	// Not in the attempt's context: giving the attempt back ends it.
-	if err := e.transact(context.Background(), r, func() tx {
+	// In the run's context, which a stop ends: giving the attempt back ends its own.
+	if err := e.transact(r.ctx, r, func() tx {
 		if !a.closedAt.IsZero() {
 			return tx{}
 		}

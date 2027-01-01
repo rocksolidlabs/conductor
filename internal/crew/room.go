@@ -99,13 +99,11 @@ func (e *Engine) lowFor(r *run) string {
 	return e.machine(r.cwd).Low()
 }
 
-// heldBack says why nothing of r may start now, as a task's reason, "" when it
-// may: it was stopped, or has not begun and the machine is low (low) or somebody
-// paused it. The caller holds e.mu.
+// heldBack says why r does not begin now, as a task's reason, "" when it may or
+// has begun: the machine is low (low), or somebody paused it. The caller holds
+// e.mu.
 func (r *run) heldBack(low string) (why string) {
 	switch {
-	case r.ctx.Err() != nil:
-		return "stopped before it started"
 	case r.begun: // another of its tasks may have begun it meanwhile
 		low = ""
 	case low != "":
