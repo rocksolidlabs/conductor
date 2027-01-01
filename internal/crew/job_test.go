@@ -223,6 +223,54 @@ func TestALineHeldBackMeanwhileIsNotTyped(t *testing.T) {
 	stopRun(t, e, run.ID)
 }
 
+// A line that waits for its turn in the session, behind a person's, is not typed
+// any more once its agent read what it says. One that stands in the prompt by then
+// gets its Enter.
+func TestALineThatWaitsIsNotTypedOnceItIsKnown(t *testing.T) {
+	dir := newRepo(t)
+	e, fl, _ := managedEngine(t)
+	run := launchManaged(t, e, yolo(repoCrew(dir, work("build", "lead"))))
+	a, l, p := attemptOn(t, e, fl, run.ID, "build")
+	v, _ := e.bySession.Load(a.Attempt.SessionID)
+	m := v.(sessionMember).m
+	began, goOn, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		_, err := l.Submit(context.Background(), session.Submission{Text: "a person's line", ByName: "Ada", BeforeEnter: func() { close(began); <-goOn }})
+		done <- err
+	}()
+	<-began
+	leaveJob(t, e, a, shell("echo first"))
+	waitFake(t, "its line with the session", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return m.delivering.Load() && len(m.handoffs) == 0
+	})
+	if j := askJob(t, e, a, JobAsk{}); *j.Exit != 0 {
+		t.Fatalf("the job: %+v", j)
+	}
+	close(goOn)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	waitFake(t, "nothing left to type", func() bool { return !m.delivering.Load() })
+	if got := strings.Join(typed(p), ""); !strings.Contains(got, "a person's line") || strings.Contains(got, "Conductor") {
+		t.Errorf("typed: %q", got)
+	}
+	if n := logCount(t, e, run.ID, "handoff"); n != 0 {
+		t.Errorf("the run's log says %d things of it", n)
+	}
+
+	leaveJob(t, e, a, shell("echo second"))
+	if got := readWrite(t, p); !strings.Contains(got, "echo second") {
+		t.Fatalf("typed: %q", got)
+	}
+	askJob(t, e, a, JobAsk{})
+	if got := readWrite(t, p); got != "\r" {
+		t.Errorf("after its text: %q", got)
+	}
+	stopRun(t, e, run.ID)
+}
+
 // A job that ends while its attempt's result is looked at is told of once that is
 // refused.
 func TestARefusedResultLeavesItsJobToTell(t *testing.T) {
@@ -281,22 +329,26 @@ func TestTheCallsThatWaitForAJobAreBounded(t *testing.T) {
 	t.Cleanup(func() { open(t, gate) })
 	leaveJob(t, e, a, shell(gated(gate)))
 	v, _ := e.bySession.Load(a.Attempt.SessionID)
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	var calls sync.WaitGroup
 	for range maxJobCalls {
-		calls.Go(func() { _, _ = e.AskJob(ctx, a.Attempt.SessionID, JobAsk{}) })
+		calls.Go(func() {
+			if j, err := e.AskJob(ctx, a.Attempt.SessionID, JobAsk{}); err != nil || j.State != JobEnded {
+				t.Errorf("a call that waited: %+v %v", j, err)
+			}
+		})
 	}
 	waitFake(t, "all of them waiting", func() bool {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		return v.(sessionMember).a.job.waits == maxJobCalls
 	})
-	hung, stop := context.WithTimeout(ctx, 30*time.Second)
-	defer stop()
-	if _, err := e.AskJob(hung, a.Attempt.SessionID, JobAsk{}); !errors.Is(err, ErrInvalid) {
-		t.Errorf("one more: %v", err)
+	for _, ask := range []JobAsk{{}, {Stop: true}} { // it stops all the same
+		if _, err := e.AskJob(ctx, a.Attempt.SessionID, ask); !errors.Is(err, ErrInvalid) {
+			t.Errorf("one more, %+v: %v", ask, err)
+		}
 	}
-	cancel()
 	calls.Wait()
 	stopRun(t, e, run.ID)
 }
@@ -460,6 +512,60 @@ func TestAResultsChecksHaveOneTurn(t *testing.T) {
 		t.Errorf("the job began at %s, the last check at %s", next.ProcessStartedAt, last.ProcessStartedAt)
 	}
 	waitTask(t, e, run.ID, "docs", ledger.TaskSucceeded, 1)
+	stopRun(t, e, run.ID)
+}
+
+// What waits is measured by the folder it runs in, which is there: a result that is
+// checked again has no worktree of its own.
+func TestACheckWaitsInTheFolderItRunsIn(t *testing.T) {
+	dir := newRepo(t)
+	e, _, _ := managedEngine(t)
+	mark := filepath.Join(t.TempDir(), "mark")
+	docs := work("docs", "writer")
+	docs.Checks = []Check{markedCheck("unit", mark)}
+	run := launchManaged(t, e, yolo(repoCrew(dir, work("build", "lead"), docs)))
+	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	failed := spend(t, e, run.ID, "docs", "docs.txt")
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Cleanup(func() { open(t, gate) })
+	leaveJob(t, e, a, shell(gated(gate)))
+	waitTaskWhere(t, e, run.ID, "build", "its job at work", func(ts TaskState) bool { return ts.Attempt.Turn != nil && !ts.Attempt.Turn.Waits })
+	writeFile(t, mark, "")
+	if _, err := recheck(e, run.ID, "again", "docs", failed.Attempt.N, failed.Attempt.Result); err != nil {
+		t.Fatal(err)
+	}
+	waitTaskWhere(t, e, run.ID, "docs", "its check in the line", func(ts TaskState) bool { return ts.Attempt.Turn != nil && ts.Attempt.Turn.Waits })
+	if fi, err := os.Stat(e.line.nextFolder()); err != nil || !fi.IsDir() {
+		t.Errorf("it waits for the disk of %q: %v", e.line.nextFolder(), err)
+	}
+	open(t, gate)
+	waitTask(t, e, run.ID, "docs", ledger.TaskSucceeded, failed.Attempt.N+1)
+	stopRun(t, e, run.ID)
+}
+
+// The look at what a check left in its checkout takes no longer than the check may:
+// the turn is held meanwhile.
+func TestAStuckComparisonEndsWithItsChecksTime(t *testing.T) {
+	dir := newRepo(t)
+	e, _, l := managedEngine(t)
+	docs := work("docs", "writer")
+	docs.Checks = []Check{{ID: "unit", Argv: []string{"true"}, TimeoutSeconds: 1}}
+	run := launchManaged(t, e, repoCrew(dir, docs))
+	a := waitAttempt(t, e, run.ID, "docs", ledger.AttemptRunning)
+	bin := t.TempDir()
+	writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\nexec sleep 600\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.beforeCompare = func(context.Context, string) {
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	commitResult(t, e, a, "docs.txt", "yes\n", "written")
+	row := l.rowWhen(t, run.ID, "docs", 1, "unit", 1, func(c ledger.CheckRow) bool { return c.State == ledger.CheckFinished })
+	if row.Exit != 0 || row.Stable || row.Error == "" {
+		t.Errorf("the check's receipt: %+v", row)
+	}
+	waitFake(t, "the line empty", func() bool { return len(e.line.list()) == 0 })
 	stopRun(t, e, run.ID)
 }
 

@@ -313,7 +313,10 @@ func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, tur
 	if e.beforeCompare != nil {
 		e.beforeCompare(ctx, ch.ID)
 	}
-	moved, changed, untracked, cerr := checkoutIntact(ctx, dir, a.result)
+	// For as long as the check may take: the turn is held meanwhile.
+	compareCtx, compared := context.WithTimeout(ctx, checkTimeout(ch))
+	moved, changed, untracked, cerr := checkoutIntact(compareCtx, dir, a.result)
+	compared()
 	if ctx.Err() != nil {
 		// Closed while the checkout was compared: its git commands were
 		// cut, so the comparison says nothing of the check, and the

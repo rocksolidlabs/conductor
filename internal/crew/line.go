@@ -50,10 +50,10 @@ type line struct {
 type lineTurn struct {
 	Turn
 	in     *line
-	folder string        // its worktree
+	folder string        // where it runs
 	starts chan struct{} // closed as its turn comes
 	pid    int           // its program, once one runs
-	looks  int           // those since a program of it was seen
+	looks  int           // those that program was seen at
 	most   uint64        // the most memory it held
 }
 
@@ -76,7 +76,7 @@ func (e *Engine) SetMostAtWork(n int) { e.line.most = n }
 // newTurn is the turn of a piece of work of attempt a. It is in the line from its
 // first command until leaveTurn.
 func (e *Engine) newTurn(r *run, a *attempt) *lineTurn {
-	return &lineTurn{Turn: Turn{Run: r.id, Task: a.t.def.ID, Attempt: a.n, Waits: true}, in: &e.line, folder: a.worktree, starts: make(chan struct{})}
+	return &lineTurn{Turn: Turn{Run: r.id, Task: a.t.def.ID, Attempt: a.n, Waits: true}, in: &e.line, starts: make(chan struct{})}
 }
 
 // runInTurn is runCommand for a command of attempt a, in the crew's directory of
@@ -87,7 +87,7 @@ func (e *Engine) runInTurn(ctx context.Context, r *run, a *attempt, t *lineTurn,
 	if r.rt.Where() != ext.WhereNative {
 		return e.runCommand(ctx, r, ref, dir, argv, timeout, env, log, started)
 	}
-	e.line.join(t, argv)
+	e.line.join(t, root, argv)
 	e.showTurn(r, a, nil, t)
 	select {
 	case <-t.starts:
@@ -121,11 +121,12 @@ func (e *Engine) showTurn(r *run, a *attempt, from, to *lineTurn) {
 	}
 }
 
-// join puts t at the line's end with its first command, and says which it has now.
-func (l *line) join(t *lineTurn, argv []string) {
+// join puts t at the line's end with its first command, and says which it has now
+// and where.
+func (l *line) join(t *lineTurn, folder string, argv []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	t.What, t.Since = commandWords(argv), time.Now().UTC()
+	t.folder, t.What, t.Since = folder, commandWords(argv), time.Now().UTC()
 	if !slices.Contains(l.turns, t) {
 		l.turns = append(l.turns, t)
 		l.fill()
@@ -136,7 +137,7 @@ func (l *line) join(t *lineTurn, argv []string) {
 func (l *line) runs(t *lineTurn, pid int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	t.pid = pid
+	t.pid, t.looks = pid, 0
 }
 
 // leave takes t out of the line.
@@ -198,8 +199,8 @@ func (l *line) atWork() (n int) {
 
 // look takes what a look at the machine saw, and what the machine has left, its
 // disk's for the one that holds folder, and starts the first that waits if that is
-// its folder and there is room for it beside those at work. Each of those was at
-// work from one look to the next first, so that what it leaves idle is known.
+// its folder and there is room for it beside those at work. Each of those ran the
+// same program from one look to the next first, so that what it uses is known.
 func (l *line) look(seen sysres.Seen, folder string, left sysres.Numbers) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -209,11 +210,11 @@ func (l *line) look(seen sysres.Seen, folder string, left sysres.Numbers) {
 			continue
 		}
 		use, runs := seen.Uses[t.pid]
-		if runs || t.looks > 0 {
+		if runs {
 			t.looks++
 		}
 		t.most = max(t.most, use.Memory)
-		known = known && t.looks > 1
+		known = known && runs && t.looks > 1
 		busiest, most = max(busiest, use.Processors), max(most, t.most)
 	}
 	if t := l.first(); t != nil && t.folder == folder && known && *seen.Idle >= busiest && left.Takes(most) {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
@@ -82,13 +83,14 @@ type Job struct {
 // line is set once a line says how it ended, and known once its agent read that, or
 // has no use for it: no line says it from then on.
 type job struct {
-	ch          Check
-	stop        context.CancelCauseFunc
-	over        chan struct{}
-	row         ledger.CheckRow
-	log         string
-	waits       int
-	line, known bool
+	ch    Check
+	stop  context.CancelCauseFunc
+	over  chan struct{}
+	row   ledger.CheckRow
+	log   string
+	waits int
+	line  bool
+	known atomic.Bool // read without e.mu as the line is typed
 }
 
 // AskJob does what the agent of a session asks of its attempt's job, and waits
@@ -115,7 +117,8 @@ func (e *Engine) AskJob(ctx context.Context, sessionID string, ask JobAsk) (Job,
 		return Job{}, ErrNoJob
 	case ask.Stop:
 		j.stop(errJobStopped)
-	case j.waits >= maxJobCalls:
+	}
+	if j.waits >= maxJobCalls {
 		return Job{}, invalidf("%d calls wait for your job already", maxJobCalls)
 	}
 	j.waits++
@@ -138,13 +141,33 @@ func (e *Engine) AskJob(ctx context.Context, sessionID string, ask JobAsk) (Job,
 // job. The caller holds e.mu.
 func (a *attempt) jobKnown(j *job) {
 	if j != nil {
-		j.known = true
+		j.known.Store(true)
 		a.m.handoffs = slices.DeleteFunc(a.m.handoffs, handoff.moot)
 	}
 }
 
 // moot reports whether h is a line nobody needs, none of it in its agent's prompt.
-func (h handoff) moot() bool { return h.job != nil && h.job.known && !h.typed }
+func (h handoff) moot() bool { return h.job != nil && h.job.known.Load() && !h.typed }
+
+// errMoot is why such a line is not typed.
+var errMoot = errors.New("its agent knows already")
+
+// unlessMoot refuses the write of h's text once it is moot, asked as it is made
+// (session.Submission.Hold): the line may have waited long for its turn. Never its
+// Enter's, whose text is there by then.
+func (h handoff) unlessMoot() func() (session.Held, error) {
+	if h.job == nil {
+		return nil
+	}
+	typed := false
+	return func() (session.Held, error) {
+		if !typed && h.moot() {
+			return nil, errMoot
+		}
+		typed = true
+		return nil, nil
+	}
+}
 
 // jobChecks are the checks a's agent hands over by their id: its own task's, then
 // the manifest's verify steps, which t has, and those of the tasks its own needs,
@@ -258,7 +281,7 @@ func writeJobLog(l *session.Local, t *tree, log []byte) error {
 // that: refused, the result asks again. The caller holds e.mu.
 func (e *Engine) tellOfJob(r *run, a *attempt) {
 	j := a.job
-	if j == nil || !isClosed(j.over) || j.line || j.known || j.waits > 0 || a.state != ledger.AttemptRunning || r.stopping {
+	if j == nil || !isClosed(j.over) || j.line || j.known.Load() || j.waits > 0 || a.state != ledger.AttemptRunning || r.stopping {
 		return
 	}
 	l, ok := e.lookup(a.sessionID)

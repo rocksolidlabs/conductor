@@ -5543,23 +5543,23 @@ session only after its end is counted then. It is absent before anything was
 counted, for a run on another machine and for runs of before this field, and
 is kept with the run.
 
-**Heavy work in line.** What a crew runs that can fill the machine takes a
-turn: a result's checks and `verify` steps, one turn for all of them, and each
-job its agents hand over, those of every crew of the server in one line, first
-come, first served. With none at work the next starts at once. Beside others one
-more starts at a look at the machine (every ten seconds) when each of those at
-work was at work since the look before, as many processors were idle since then
+**Heavy work in line.** What a crew runs that can fill the machine takes a turn:
+a result's checks and `verify` steps, one turn for all of them, and each job its
+agents hand over, those of every crew of the server in one line, first come,
+first served. With none at work the next starts at once. Beside others one more
+starts at a look at the machine (every ten seconds) when each of those at work
+ran its command since the look before, as many processors were idle since then
 as the busiest of them uses (one at least), the memory available, above what a
-crew waits for, is as much as any of them has held, and the disk of its own
-worktree is not low. What cannot be read is no room: then they run one at a
-time. `checks.maxConcurrent` bounds how many are at work at once, and with
+crew waits for, is as much as any of them has held, and the disk it will run on
+is not low. What cannot be read is no room: then they run one at a time.
+`checks.maxConcurrent` bounds how many are at work at once, and with
 `crews.waitForRoom` off it is the only bound. What makes a tree ready
 (prerequisites, setup steps, services, probes) and its cleanup take no turn, so
 an agent's start and a person's preview wait for nobody, and neither does a run
-on another machine. An attempt with work in the line has
-`turn`, `{run, task, attempt, what, since, waits?}`: `what` the command in at
-most 80 bytes, `waits` while it waits, `since` since when it waits or runs. A
-check's or a job's row is `started` while it waits.
+on another machine. An attempt with work in the line has `turn`,
+`{run, task, attempt, what, since, waits?}`: `what` the command in at most 80
+bytes, `waits` while it waits, `since` since when it waits or runs. A check's or
+a job's row is `started` while it waits.
 
 An attempt's agent hands over a test suite or a build (`POST
 /api/sessions/{id}/task/job`, `task_job`, `conductor task job`), one at a time,

@@ -10,8 +10,8 @@ import (
 
 // inLine puts a piece of work of task in the line.
 func inLine(l *line, task string) *lineTurn {
-	t := &lineTurn{Turn: Turn{Run: "run-1", Task: task, Attempt: 1, Waits: true}, in: l, folder: "/w", starts: make(chan struct{})}
-	l.join(t, []string{"npm", "test"})
+	t := &lineTurn{Turn: Turn{Run: "run-1", Task: task, Attempt: 1, Waits: true}, in: l, starts: make(chan struct{})}
+	l.join(t, "/w", []string{"npm", "test"})
 	return t
 }
 
@@ -103,21 +103,29 @@ func TestTheLineStartsWhatTheMachineHasRoomFor(t *testing.T) {
 			t.Errorf("at work: %v", got)
 		}
 	})
-	t.Run("between two of its commands", func(t *testing.T) {
+	t.Run("its next command", func(t *testing.T) {
 		l := &line{}
 		a := inLine(l, "a")
 		l.runs(a, 1)
 		inLine(l, "b")
 		l.look(seen(60, busy), "/w", numbers(50*gb))
-		l.join(a, []string{"npm", "run", "e2e"})
+		l.join(a, "/w", []string{"npm", "run", "e2e"})
 		if got := l.list(); len(got) != 2 || got[0].What != "npm run e2e" || got[0].Waits {
 			t.Fatalf("its second command: %+v", got)
 		}
-		l.look(seen(60), "/w", numbers(5*gb-1))
+		l.look(seen(60), "/w", numbers(50*gb))
+		l.runs(a, 2)
+		light := seen(60)
+		light.Uses[2] = sysres.Use{Memory: gb}
+		l.look(light, "/w", numbers(50*gb))
 		if got := working(l); len(got) != 1 {
-			t.Fatalf("with no room for the most it held: %v", got)
+			t.Fatalf("before it was seen for a whole look: %v", got)
 		}
-		l.look(seen(60), "/w", numbers(5*gb))
+		l.look(light, "/w", numbers(5*gb-1))
+		if got := working(l); len(got) != 1 {
+			t.Fatalf("with no room for the most the first one held: %v", got)
+		}
+		l.look(light, "/w", numbers(5*gb))
 		if got := working(l); len(got) != 2 {
 			t.Errorf("with room: %v", got)
 		}
@@ -172,7 +180,7 @@ func TestTheLineMovesOn(t *testing.T) {
 	l := &line{}
 	a, b := inLine(l, "a"), inLine(l, "b")
 	c := &lineTurn{Turn: Turn{Run: "run-2", Task: "c", Attempt: 2, Waits: true}, in: l, starts: make(chan struct{})}
-	l.join(c, []string{"make", "the\x1b tests"})
+	l.join(c, "/w", []string{"make", "the\x1b tests"})
 	d := inLine(l, "d")
 	l.leave(b)
 	got := l.list()

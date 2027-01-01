@@ -276,7 +276,7 @@ func (e *Engine) deliver(r *run, m *member, l *session.Local) {
 			text = h.line
 		}
 		typed := h // what the callback reads, while h goes on changing here
-		res, err := l.Submit(r.ctx, session.Submission{Text: text, Row: row, Pressed: h.pressed, ByName: typedBy, UnlessWaiting: true, RunDelivered: r.delivers(), Finished: func(res session.SubmitResult, err error) {
+		res, err := l.Submit(r.ctx, session.Submission{Text: text, Row: row, Pressed: h.pressed, ByName: typedBy, UnlessWaiting: true, RunDelivered: r.delivers(), Hold: h.unlessMoot(), Finished: func(res session.SubmitResult, err error) {
 			// A handoff accepted while the program took it slowly
 			// (session.ErrSubmitPending) is told here how it ended, as
 			// one that ends at once is below.
@@ -302,6 +302,10 @@ func (e *Engine) deliver(r *run, m *member, l *session.Local) {
 			r.note(session.ActivityStatus, "handoff from %s to %s sent to %s's chat: it is delivered once its agent takes it", h.from, m.def.Name, m.def.Name)
 		case errors.Is(err, session.ErrSubmitPending):
 			r.note(session.ActivityStatus, "handoff from %s to %s waits for %s to take its input: it is entered once it has", h.from, m.def.Name, m.def.Name)
+		case h.moot():
+			// Its agent read meanwhile what it says (job.go).
+			e.mu.Unlock()
+			continue
 		case err != nil && !res.Typed && !again:
 			r.note(session.ActivityError, "handoff dropped from %s to %s: %v", h.from, m.def.Name, err)
 			if h.seq > 0 {
@@ -318,10 +322,6 @@ func (e *Engine) deliver(r *run, m *member, l *session.Local) {
 			// A question came up during the pause: the text waits in the
 			// agent's input, and is never typed again.
 			r.note(session.ActivityError, "handoff from %s to %s typed without its Enter: %s waits on a question; answer it, then press Enter in its terminal", h.from, m.def.Name, m.def.Name)
-		case h.moot():
-			// Its agent read meanwhile what it says (job.go).
-			e.mu.Unlock()
-			continue
 		default:
 			// Waiting for input, or held back at a screen that is not its
 			// agent's prompt: back to the head, the oldest again, typed at
