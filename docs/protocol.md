@@ -8509,9 +8509,9 @@ named `<ticket> plan · <br-n>`; Brakeman's switch neither holds nor
 cancels it, and the background role hears nothing of it. `409 no_planner`
 for an agent that has no read-only mode, or none at all; `409 no_folder`
 for a project whose folder cannot be read; `404 not_found` for no such
-ticket. `builder` and `checker` are the agents picked to build and to check
-what it plans: kept with the request as they are, so that whoever comes back
-to approve the plan, on another device too, finds them picked.
+ticket. `builder` and `checker` are the agents picked to build and to check,
+kept with the request as they are. Whoever comes back to the ticket, on
+another device too, finds those of its newest request: the ones picked last.
 
 Its brief holds exactly one `draft_plan/1`, for that ticket, beside
 `fact/1`, `interpretation/1`, `evidence/1` and, for a very big ticket, how to

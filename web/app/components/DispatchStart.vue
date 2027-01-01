@@ -81,7 +81,7 @@ const draft = useTicketDraft(
   () => props.ticket.key,
   () => props.ticket.acceptance,
 )
-/** Who builds and who checks as the plan has them, else as picked when its draft was asked for, else as the server would; null for a plan of another shape. */
+/** Who builds and who checks as the plan has them, else as last picked when a draft was asked for, else as the server would; null for a plan of another shape. */
 const given = computed<StartPair | null>(() => {
   if (body.value) return startPair(body.value.crew)
   if (current.value || !picked.value?.builder) return null
