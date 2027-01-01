@@ -194,14 +194,14 @@ function mark(key: MarkKey, word = markLook(key).word, legend = markLook(key).le
 }
 
 /** What taskStatus reads of a task: its state, and where it has them, its holds, the engine's commands and its attempt. */
-export type TaskInput = Pick<RunTask, 'state'> & Partial<Pick<RunTask, 'holds' | 'commands' | 'blockedForGood' | 'kind' | 'result'>>
+export type TaskInput = Pick<RunTask, 'state'> & Partial<Pick<RunTask, 'holds' | 'commands' | 'blockedForGood' | 'kind' | 'result' | 'waits'>>
 
 /**
  * A task's state, by these rules in order: a decision still open that holds it (taskAnswer) is needs, and so is a failed task on which
  * the engine names a command (`commands`: the inbox's own rule, internal/api/inbox.go taskItem; a record carries none); a hold answered
  * and not yet applied is Yardmaster's to apply, not a person's. A running task is its attempt's session's state (working, finished,
  * needs or running), running while no live session is known; verifying is the working mark with "checking"; a task that will never run
- * (neverRuns) is the cancelled mark with "will not run"; blocked is waiting and
+ * (neverRuns) is the cancelled mark with "will not run"; blocked is waiting, and so is ready that says what it waits for (`waits`), else
  * ready is the waiting mark with "ready"; succeeded is done, failed with no command failed, cancelled cancelled.
  */
 export function taskStatus(t: TaskInput, run: (Pick<RunInfo, 'record'> & Partial<Pick<RunInfo, 'outcome'>>) | undefined, attemptSession: StatusInput | undefined, now = Date.now()): MarkView {
@@ -222,7 +222,7 @@ export function taskStatus(t: TaskInput, run: (Pick<RunInfo, 'record'> & Partial
     case 'blocked':
       return mark('waiting')
     case 'ready':
-      return mark('waiting', 'ready', READY_LEGEND)
+      return t.waits ? mark('waiting', 'waiting', `waiting: it ${t.waits}`) : mark('waiting', 'ready', READY_LEGEND)
     case 'succeeded':
       return mark('done')
     case 'failed':

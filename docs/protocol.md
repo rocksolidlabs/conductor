@@ -5891,7 +5891,11 @@ for now among them; the run page then says it will not run, and offers
 what `commands` names on it as on any task, a cancel among them, which the
 engine takes), `attempts`, latest
 `attempt`, `result`, in a continuation `importedFrom`, in a crew with
-people its `owner` and `ownerFrom`, and `commands`, the task commands its
+people its `owner` and `ownerFrom`, `waits` (what it waits for when its state
+does not say so: of a ready task a free session place, its member at work on
+another task, the end of one of the 4 tasks at work, or the project's
+prerequisites; of a running one that its agent ended its turn without a result;
+made at each read, never stored), and `commands`, the task commands its
 state allows now, `retry`, `accept` and `cancel` in that order, as the
 decision inbox's `crew.TaskCommands` judges them, absent for none and in a
 record: the run page offers these and no others), `paused` and, once every task is terminal, `outcome`

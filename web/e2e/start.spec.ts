@@ -544,6 +544,13 @@ test('a check that fails again after the fix asks one question: once more, take 
       const again = await asksAt(3)
       expect(taskOf(again, 'build').attempts, 'once more: one more fix, and one more check of it').toBe(3)
 
+      // The ticket and its row say that the crew needs a person, never that it is at work.
+      await srv.open(page, '/dispatch/ASK')
+      await expect(page.locator(`[data-ticket-row="${ticket}"] [data-row-at-work]`)).toHaveText('Crew needs you', { timeout: 30_000 })
+      await srv.open(page, '/dispatch/ASK/1')
+      await expect(page.locator('[data-ticket-at-work]')).toContainText('A crew needs you', { timeout: 30_000 })
+      await expect(page.locator('[data-start][data-start-state="running"]')).toContainText('needs you')
+
       // The run's page asks the same, and the change is taken as it is.
       await srv.open(page, `/runs/${encodeURIComponent(run)}`)
       await page.getByRole('tab', { name: 'Tasks' }).click({ timeout: 30_000 })

@@ -183,7 +183,7 @@ export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean } = {
     case 'ready': {
       // Held by a decision (a gate's, Program item DR1): it starts once the operator's answer is applied, never before.
       if (openHolds(t).length) return { text: run.state === 'interrupted' ? `${holdsWords(t)}; taken up when the run is continued` : holdsWords(t), tone: 'warning' }
-      const why = t.reason ? `${t.reason}; ` : ''
+      const why = t.reason && t.reason !== t.waits ? `${t.reason}; ` : ''
       if (run.waits && !run.stoppedAt && !run.paused) return { text: roomWaitWords(run.waits), tone: 'default' }
       if (run.state === 'interrupted') return { text: `${why}taken up when the run is continued`, tone: 'warning' }
       if (run.stoppedAt) return { text: `${why}ready, the run is stopped`, tone: 'muted' }
@@ -193,12 +193,13 @@ export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean } = {
       // paused the run) is not presented as its cause: it reads as before, the pause after it.
       if (run.paused && run.pausedWhy && t.reason && t.reason === run.pausedWhy) return { text: `ready, the dispatch is paused: ${t.reason}`, tone: 'warning' }
       if (run.paused) return { text: `${why}ready, scheduling is paused`, tone: 'warning' }
-      return { text: `${why}ready to start`, tone: 'default' }
+      return { text: `${why}${t.waits || 'ready to start'}`, tone: 'default' }
     }
     case 'running':
       // Its attempt asked a durable decision and waits for it (Program item DR1): what it waits for, which Answer opens.
       if (openHolds(t).length) return { text: live(holdsWords(t)), tone: 'warning' }
       if (t.blocker) return { text: live(`blocked by ${t.blocker.by}: ${t.blocker.reason}`), tone: 'warning' }
+      if (t.waits) return { text: live(t.waits, ': '), tone: 'warning' }
       return { text: live(turnWords(t) || 'running'), tone: 'default' }
     case 'verifying':
       return { text: live(['checking the result', turnWords(t)].filter((w) => w).join(', '), ': '), tone: 'default' }

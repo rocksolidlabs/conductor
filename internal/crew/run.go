@@ -2429,6 +2429,10 @@ func (e *Engine) OnActivity(sessionID string, entry session.ActivityEntry, state
 		// not given up until its next done (decisions_wait.go: park).
 		e.mu.Lock()
 		sm.a.turnEnded = false
+		if sm.a.rests {
+			sm.a.rests = false
+			r.touch()
+		}
 		e.mu.Unlock()
 	}
 	if sm.a != nil && (entry.Type == session.ActivityAttention || entry.Type == session.ActivityInput) {
@@ -3306,6 +3310,11 @@ func (e *Engine) refresh(out *Run) {
 		// now counts, should it have come as the prompt was being given).
 		reports := info.Attention.State == session.AttentionWorking || info.Attention.State == session.AttentionDone
 		m.NeedsInput = info.Attention.State == session.AttentionNeedsInput && info.Attention.Answered == "" || m.Unconfirmed != "" && m.Unconfirmed == m.SessionID && !reports
+		for i, t := range out.Tasks {
+			if m.NeedsInput && t.Attempt != nil && t.Attempt.SessionID == m.SessionID {
+				out.Tasks[i].Waits = "" // for the answer, as its question says
+			}
+		}
 	}
 	out.State, out.NeedsInput = runState(*out)
 }

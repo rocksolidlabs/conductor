@@ -736,6 +736,9 @@ type attempt struct {
 	// member and its slot (decisions_wait.go: park). parking says a park
 	// of it is on its way.
 	turnEnded, parking bool
+	// rests says its agent ended its turn without a result, and nothing of
+	// Conductor's is on its way to it (managedActivity): it waits for a person.
+	rests bool
 	// where is where the attempt runs: its run's Runtime's Where, set as
 	// the attempt is made and never changed; its row and every receipt of
 	// it say it (ledger.AttemptRow.Where, CheckRow.Where).
@@ -774,6 +777,8 @@ type TaskState struct {
 	ImportedFrom string `json:"importedFrom,omitempty"`
 	// Blocker is what the attempt in flight says stops it (checkpoints.go).
 	Blocker *Blocker `json:"blocker,omitempty"`
+	// Waits says what the task waits for while nothing of it moves (waits.go).
+	Waits string `json:"waits,omitempty"`
 	// Commands are the task commands its state allows now (retry, accept,
 	// cancel, in that order), as TaskCommands judges them, in the engine's
 	// reads of a live run (Get, GetWithDiffs, List, TaskOf); absent for none and in a
@@ -890,6 +895,7 @@ func (r *run) taskStates() []TaskState {
 	for _, t := range r.tasks {
 		st := TaskState{ID: t.def.ID, Member: t.def.Member, Kind: t.def.Kind, Needs: slices.Clone(t.def.Needs), State: t.state, Reason: t.reason, Attempts: len(t.attempts) + t.prior, ImportedFrom: t.imported}
 		st.BlockedForGood = t.state == ledger.TaskBlocked && doomed[t]
+		st.Waits = r.waitsFor(t)
 		st.setOwner(Crew{People: r.people}, t.def)
 		if b := t.blocker; b != nil {
 			st.Blocker = &Blocker{Reason: b.reason, Message: b.message, By: b.by, At: b.at}
@@ -2364,7 +2370,7 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 			if !a.closedAt.IsZero() {
 				return tx{}
 			}
-			r.unreserve(a, "waiting for a place among the server's sessions: "+session.CleanMessage(err.Error()))
+			r.unreserve(a, noPlaceWords(err))
 			r.noPlace = true // tried again once there is one (retryPlaces)
 			r.note(session.ActivityStatus, "task %s: no place for attempt %d yet: %v", t.def.ID, a.n, err)
 			return ev("attempt.unreserved", map[string]any{"task": t.def.ID, "attempt": a.n, "why": session.CleanMessage(err.Error())})
@@ -2778,6 +2784,7 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 	if a.reminded || kind == session.KindInterrupted {
 		// Reminded once already, or a turn a person stopped (a chat's
 		// interrupt), which is no done of the agent's.
+		r.rest(a)
 		return
 	}
 	l, ok := e.lookup(a.sessionID)
@@ -2825,6 +2832,7 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 			return
 		}
 		a.reminded = false
+		r.rest(a)
 		r.note(session.ActivityStatus, "task %s: %s reports done without a result; the reminder waits for its next done", a.t.def.ID, member)
 	}()
 }

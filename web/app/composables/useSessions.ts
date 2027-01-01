@@ -721,6 +721,12 @@ export interface RunTask {
   /** What the attempt in flight says stops it (#334, row 10), until it works on or ends. */
   blocker?: { reason: string; message?: string; by: string; at: string }
   /**
+   * What it waits for while nothing of it moves, in the engine's words: a ready task, what keeps it from starting ("waits for a free
+   * session place: all 32 are in use"); a running one, its agent, which ended its turn without a result. Absent for nothing, and for
+   * what the run, a decision, a blocker or its turn in the line says.
+   */
+  waits?: string
+  /**
    * The task commands its state allows now, as the engine judges them (`crew.TaskCommands`, the decision inbox's too): retry, accept,
    * cancel, in that order; absent for none and in a record. The run page offers these and no others (taskActions).
    */

@@ -234,6 +234,7 @@ describe('taskStatus', () => {
     expect(of(task('a', { state: 'verifying', attempts: 1 }))).toEqual(['working', 'checking'])
     expect(of(task('a', { state: 'blocked', needs: ['b'] }))).toEqual(['waiting', 'waiting'])
     expect(of(task('a', { state: 'ready' }))).toEqual(['waiting', 'ready'])
+    expect(taskStatus(task('a', { state: 'ready', waits: 'waits for lead, at work on b' }), run, undefined, NOW)).toMatchObject({ key: 'waiting', word: 'waiting', legend: 'waiting: it waits for lead, at work on b' })
     expect(of(task('a', { state: 'succeeded' }))).toEqual(['done', 'done'])
     expect(of(task('a', { state: 'cancelled' }))).toEqual(['cancelled', 'cancelled'])
     expect(of(task('a', { state: 'failed' }))).toEqual(['failed', 'failed'])

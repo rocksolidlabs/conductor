@@ -13,11 +13,12 @@ import { TICKET_PLAN_ROWS } from '~/composables/useTicketPlans'
 import { alsoLinkedWords } from '~/utils/ticketAlsoLinked'
 import { approvable, launchBlockers, revisionTag } from '~/utils/dispatchPlans'
 import { heldRuns } from '~/composables/useTicketCandidates'
+import { crewWait } from '~/utils/crewWords'
 import { REVIEW_ENTRY, openFindingsOf, openFindingsOfTask, useReview, type ReviewSummary } from '~/composables/useReview'
 import { firstReviewCandidate, latestReviewable } from '~/utils/review'
 import { entryRunId } from '~/utils/dispatchEvidence'
 import { ticketSections, ticketWaits } from '~/utils/ticketSections'
-import { summaryStatusLine } from '~/utils/status'
+import { runItems, summaryStatusLine } from '~/utils/status'
 import { GITHUB_OWNED_WORDS, parseGitHubRef, snapshotOf, trackerRefusalWords } from '~/utils/tracker'
 import type { RefreshReply } from '~/composables/useDispatch'
 import { publicationsStripWords } from '~/utils/publication'
@@ -353,6 +354,8 @@ const atWork = computed(() => {
   const r = newestRun.value
   return r && (r.state === 'running' || r.state === 'needs_input') && !r.stoppedAt && !r.outcome ? { id: r.id, label: r.label } : null
 })
+/** What that run waits for; null while it is at work. */
+const crewWaits = computed(() => atWork.value && crewWait(attention.runOf(atWork.value.id), attention.sessions.value, runItems(needs.items.value, atWork.value.id)))
 /** The newest run once it ended, in the words its row says it with. */
 const endedRun = computed(() => {
   const s = newestRun.value
@@ -1140,7 +1143,7 @@ const brakemanChips = computed(() => askChips({ ticket: props.ticketKey }))
           </p>
           <p class="text-xs text-muted">
             <span :class="{ 'text-warning': words?.tone === 'warning', 'text-success': words?.tone === 'success' }" data-ticket-words>{{ words?.text }}</span>
-            <span v-if="atWork" class="text-success" data-ticket-at-work> · A crew is at work</span>
+            <span v-if="atWork" :class="!crewWaits ? 'text-success' : crewWaits.needs && 'text-warning'" data-ticket-at-work> · A crew {{ !crewWaits ? 'is at work' : crewWaits.needs ? 'needs you' : 'waits' }}</span>
             <span class="mx-1">·</span>
             made by {{ ticket.createdBy || 'admin' }} {{ relativeTime(ticket.createdAt, now, { suffix: true }) }}
             <span class="mx-1">·</span>

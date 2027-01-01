@@ -3,6 +3,8 @@ import type { DispatchLabel, DispatchMilestone, TicketSummary } from '~/composab
 import type { AgentInfo } from '~/composables/useSessions'
 import { TICKET_ROW_TRACKS, assigneeOf, labelDot, listFocusStep, listRefocus, priorityWord, statusWord, ticketPath, ticketWords, ticketsAtWork } from '~/utils/dispatch'
 import { avatarTone } from '~/utils/avatar'
+import { crewWait } from '~/utils/crewWords'
+import { runItems } from '~/utils/status'
 import { initials, relativeTime } from '~/utils/sessions'
 
 /**
@@ -10,7 +12,7 @@ import { initials, relativeTime } from '~/utils/sessions'
  * status, its title, its labels, its milestone, its priority, its owner, its assignees as avatar chips (a person's initials, an agent as
  * the sidebar shows it) and when it was last updated. From a 48rem container every row is one grid (TICKET_ROW_TRACKS), each cell drawn
  * on every row, empty (data-empty) when the ticket has none, so that a column reads straight down. Below it a row is two lines: its key
- * and title, then a grid of the rest under an indent. A ticket a crew is at work on says so beside its title (#1358). A row is a link to the ticket's page. The keyboard moves a roving focus over the
+ * and title, then a grid of the rest under an indent. A ticket a crew is at work on says so beside its title (#1358), and one whose crew waits that it does. A row is a link to the ticket's page. The keyboard moves a roving focus over the
  * rows (utils/dispatch.ts: J and K, or the arrows, wrapping at the ends; a row gone hands the focus on; Enter opens the row, as a link
  * does). The tickets selected (X, the page's) are marked, and while any is, every row shows a box that selects it by a click, its track
  * widened for every row at once.
@@ -29,6 +31,12 @@ const emit = defineEmits<{ toggle: [key: string] }>()
 /** The tickets a crew is at work on now, from the runs the app holds live. */
 const live = useAttention()
 const working = computed(() => ticketsAtWork(live.runs.value))
+const needsYou = useNeedsYou()
+/** The badge of each: a crew that waits is not called at work (crewWait). */
+const crews = computed(() => new Map([...working.value].map(([key, id]) => {
+  const wait = crewWait(live.runOf(id), live.sessions.value, runItems(needsYou.items.value, id))
+  return [key, !wait ? { label: 'Crew at work', color: 'success' as const } : wait.needs ? { label: 'Crew needs you', color: 'warning' as const } : { label: 'Crew waits', color: 'neutral' as const }]
+})))
 
 /** The key of the row the roving focus is on, or none. */
 const focus = ref<string | null>(null)
@@ -133,7 +141,7 @@ defineExpose({ step, leave, focus, focusKey })
         <span class="flex min-w-0 flex-1 items-center gap-2" data-row-title-cell>
           <span class="min-w-0 break-words text-sm text-highlighted @min-[48rem]:truncate" :title="t.title" data-row-title>{{ t.title }}</span>
           <UBadge v-if="t.blocked && t.status !== 'done' && t.status !== 'cancelled'" label="blocked" color="warning" variant="subtle" size="sm" class="flex-none" data-row-blocked />
-          <UBadge v-if="working.has(t.key)" label="Crew at work" icon="i-lucide-users" color="success" variant="subtle" size="sm" class="flex-none" :data-row-at-work="working.get(t.key)" />
+          <UBadge v-if="working.has(t.key)" v-bind="crews.get(t.key)" icon="i-lucide-users" variant="subtle" size="sm" class="flex-none" :data-row-at-work="working.get(t.key)" />
           <span v-if="t.labels.length" class="hidden flex-none items-center gap-1.5 text-xs text-muted @min-[48rem]:flex" :title="labelNames(t).join(', ')" data-row-labels>
             <span v-for="id in t.labels.slice(0, 2)" :key="id" class="flex max-w-28 items-center gap-1 rounded-full px-1.5 py-0.5 ring ring-default" data-row-label>
               <span class="size-1.5 flex-none rounded-full" :class="labelDot(labels.get(id)?.color ?? 'gray')" />
