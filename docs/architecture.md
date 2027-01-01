@@ -522,7 +522,7 @@ server starts, and counts every program started for a run (`ext.ProcessRef`)
 while it runs, by what it and its descendants hold at each look, and as it
 ends, by the processor time the kernel gives with its exit. An agent's record
 is read once as its session ends, one record at a time, for what was used since
-the run began. The folders are measured by the same look that removes them,
+that session began. The folders are measured by the same look that removes them,
 every five minutes while a run is at work and once as it ends. All of it is in
 memory but the run's own record, which keeps `took`: the next server adds the
 folders of a run that ended just before the last one did.

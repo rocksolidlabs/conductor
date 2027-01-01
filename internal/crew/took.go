@@ -41,9 +41,9 @@ type tally struct {
 	programs     map[int]bool // those running now, by pid
 	last         time.Time    // when one last ended
 	cpu          time.Duration
-	memory, most uint64 // held at the last look, and the most at one
-	disk         uint64
-	tokens       map[string][2]int64 // in and out, by the agent's own session
+	memory, most uint64              // held at the last look, and the most at one
+	disk         map[string]uint64   // by the folder that holds the run's
+	tokens       map[string][2]int64 // in and out, by session
 	uncounted    map[string]bool     // sessions
 	read         map[string]string   // the agent's own session each one's count was read for, by session
 }
@@ -62,7 +62,7 @@ type meter struct {
 func (m *meter) add(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.runs[id] = &tally{programs: map[int]bool{}, tokens: map[string][2]int64{}, uncounted: map[string]bool{}, read: map[string]string{}}
+	m.runs[id] = &tally{programs: map[int]bool{}, disk: map[string]uint64{}, tokens: map[string][2]int64{}, uncounted: map[string]bool{}, read: map[string]string{}}
 }
 
 func (m *meter) drop(id string) {
@@ -101,14 +101,17 @@ func (m *meter) only(there map[string]bool) {
 	maps.DeleteFunc(m.folders, func(root string, _ folder) bool { return !there[root] })
 }
 
-// took is what the run took so far, nil for nothing measured.
+// took is what the run took so far, nil while nothing of it was measured.
 func (m *meter) took(id string) (out *Took) {
 	m.of(id, func(t *tally) {
-		took := Took{CPUSeconds: int64(t.cpu / time.Second), MemoryBytes: t.most, DiskBytes: t.disk, Uncounted: len(t.uncounted)}
+		took := Took{CPUSeconds: int64(t.cpu / time.Second), MemoryBytes: t.most, Uncounted: len(t.uncounted)}
+		for _, n := range t.disk {
+			took.DiskBytes += n
+		}
 		for _, n := range t.tokens {
 			took.TokensIn, took.TokensOut = took.TokensIn+n[0], took.TokensOut+n[1]
 		}
-		if took != (Took{}) {
+		if took != (Took{}) || t.cpu > 0 {
 			out = &took
 		}
 	})
@@ -215,11 +218,10 @@ func (r meteredPipes) StartPipes(ctx context.Context, s ext.PipeSpec) (ext.Pipes
 	return p, err
 }
 
-// countTokens counts what the agent of a member's session that ended used in the
-// run, as the agent's own record of it says: once, and once more should the agent
-// tell its own session's id later. Until that is read the session is uncounted. A
-// conversation that went on in another session of the run counts once; what it
-// used in another run is that run's.
+// countTokens counts what the agent of a member's session that ended used since
+// it began, as the agent's own record says: once, and once more should the agent
+// tell its own session's id later. Until that is read the session is uncounted.
+// What its conversation used before, in another session, is that one's.
 func (e *Engine) countTokens(r *run, info session.Info) {
 	id := ""
 	if info.AgentSession != nil {
@@ -242,12 +244,12 @@ func (e *Engine) countTokens(r *run, info session.Info) {
 }
 
 func (e *Engine) readTokens(r *run, l *session.Local, sessionID string) {
-	e.meter.reading.Lock() // until its number is kept: a later reading has more
-	id, in, out, ok := l.ModelTokens(r.startedAt)
+	e.meter.reading.Lock()
+	in, out, ok := l.ModelTokens()
 	if ok {
 		e.meter.of(r.id, func(t *tally) {
 			delete(t.uncounted, sessionID)
-			t.tokens[id] = [2]int64{in, out}
+			t.tokens[sessionID] = [2]int64{in, out}
 		})
 	}
 	e.meter.reading.Unlock()

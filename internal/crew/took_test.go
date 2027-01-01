@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -96,9 +95,9 @@ func TestARunsProgramsAreCounted(t *testing.T) {
 }
 
 // A run's tokens are what its agents' own records say once each session ended:
-// one conversation that went on in another session counts once, and a session
-// without a record says that it is not counted. The run's own record keeps
-// them: each count is a change that the server saves (Journal).
+// what its conversation used before is another session's. A session without a
+// record says that it is not counted. The run's own record keeps them: each
+// count is a change that the server saves (Journal).
 func TestARunsTokens(t *testing.T) {
 	e, fl, _ := managedEngine(t)
 	rs, _ := newRecords(t)
@@ -115,18 +114,16 @@ func TestARunsTokens(t *testing.T) {
 		want               Took
 	}{
 		{"build", "first", 1000, 50, true, Took{TokensIn: 1000, TokensOut: 50}},
-		{"side", "first", 1500, 60, true, Took{TokensIn: 1500, TokensOut: 60}}, // the same conversation, longer
-		{"more", "second", 200, 5, true, Took{TokensIn: 1700, TokensOut: 65}},
-		{"last", "third", 0, 0, false, Took{TokensIn: 1700, TokensOut: 65, Uncounted: 1}},
+		{"side", "second", 500, 10, true, Took{TokensIn: 1500, TokensOut: 60}},
+		{"more", "third", 200, 5, true, Took{TokensIn: 1700, TokensOut: 65}},
+		{"last", "fourth", 0, 0, false, Took{TokensIn: 1700, TokensOut: 65, Uncounted: 1}},
 	} {
 		l, p := fl.attemptSession(t, waitAttempt(t, e, run.ID, c.task, ledger.AttemptRunning))
 		last = l
-		fl.mu.Lock()
-		fl.counts[c.conversation] = [2]int64{c.in, c.out}
-		if !c.known {
-			delete(fl.counts, c.conversation)
+		if c.known {
+			fl.uses(c.conversation, l.Info().CreatedAt.Add(-time.Hour), 9000, 900)
+			fl.uses(c.conversation, time.Now(), c.in, c.out)
 		}
-		fl.mu.Unlock()
 		l.SetAgentSession(session.AgentSession{ID: c.conversation, Resumable: true, Source: session.AgentSessionHook})
 		p.End(0)
 		waitFake(t, c.task+" counted", func() bool {
@@ -137,21 +134,12 @@ func TestARunsTokens(t *testing.T) {
 		})
 	}
 	// A report that comes after the session ended counts it after all.
-	fl.mu.Lock()
-	fl.counts["late"] = [2]int64{300, 7}
-	fl.mu.Unlock()
+	fl.uses("late", last.Info().CreatedAt, 300, 7)
 	last.SetAgentSession(session.AgentSession{ID: "late", Resumable: true, Source: session.AgentSessionHook})
 	waitFake(t, "the one reported late counted", func() bool {
 		sum = *theRun(t, e, run.ID).Took
 		return sum == Took{TokensIn: 2000, TokensOut: 72}
 	})
-	// Each record was read since the run began: what a conversation used
-	// before, in another run, is that one's.
-	fl.mu.Lock()
-	if slices.ContainsFunc(fl.counted, func(since time.Time) bool { return !since.Equal(run.StartedAt) }) {
-		t.Errorf("read since %v, and the run began at %v", fl.counted, run.StartedAt)
-	}
-	fl.mu.Unlock()
 	before := changes.Load()
 	e.measure(t.Context(), run.ID, filepath.Join(run.Cwd, worktreesDir, run.ID), true, time.Now())
 	if changes.Load() == before {
@@ -184,9 +172,7 @@ func TestAnAgentsRecordIsReadOnce(t *testing.T) {
 	for i, task := range tasks {
 		l, p := fl.attemptSession(t, waitAttempt(t, e, run.ID, task.ID, ledger.AttemptRunning))
 		id := "talk-" + strconv.Itoa(i)
-		fl.mu.Lock()
-		fl.counts[id] = [2]int64{100, 1}
-		fl.mu.Unlock()
+		fl.uses(id, time.Now(), 100, 1)
 		l.SetAgentSession(session.AgentSession{ID: id, Resumable: true, Source: session.AgentSessionHook})
 		ended, ends = append(ended, l), append(ends, func() { p.End(0) })
 	}
@@ -207,11 +193,84 @@ func TestAnAgentsRecordIsReadOnce(t *testing.T) {
 	waitFake(t, "the one reported late read", func() bool {
 		fl.mu.Lock()
 		defer fl.mu.Unlock()
-		return len(fl.counted) >= 5 && fl.counting == 0
+		return fl.counted >= 5 && fl.counting == 0
 	})
 	fl.mu.Lock()
 	defer fl.mu.Unlock()
-	if len(fl.counted) != 5 || fl.together != 1 {
-		t.Errorf("the records were read %d times for four sessions and one report, %d at once", len(fl.counted), fl.together)
+	if fl.counted != 5 || fl.together != 1 {
+		t.Errorf("the records were read %d times for four sessions and one report, %d at once", fl.counted, fl.together)
+	}
+}
+
+// A conversation that goes on in a second run, and then in the first again, is
+// counted once: each run has what was used while it was in it.
+func TestAConversationOfTwoRunsIsCountedOnce(t *testing.T) {
+	e, fl := readyEngine(t)
+	talk := func(run string, in, out int64) {
+		t.Helper()
+		waitStatus(t, e, run, "lead", MemberRunning, 10*time.Second)
+		l, p := fl.member("lead")
+		l.SetAgentSession(session.AgentSession{ID: "talk", Resumable: true, Source: session.AgentSessionHook})
+		fl.uses("talk", time.Now(), in, out)
+		p.End(0)
+		waitStatus(t, e, run, "lead", MemberEnded, 5*time.Second)
+	}
+	took := func(run string, in, out int64) {
+		t.Helper()
+		waitFake(t, run+" counted", func() bool {
+			r, _ := e.Get(run)
+			return r.Took != nil && *r.Took == Took{TokensIn: in, TokensOut: out}
+		})
+	}
+	first, err := e.Launch(t.Context(), testCrew(immediate("lead", "lead it")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	talk(first.ID, 100, 10)
+	took(first.ID, 100, 10)
+	second, err := e.ResumeRun(t.Context(), first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	talk(second.ID, 50, 5)
+	took(second.ID, 50, 5)
+	if _, err := e.ResumeMember(t.Context(), first.ID, "lead", "talk"); err != nil {
+		t.Fatal(err)
+	}
+	talk(first.ID, 20, 2)
+	took(first.ID, 120, 12)
+	took(second.ID, 50, 5)
+}
+
+// A run that ends while its agent's record is still to be read says so in its
+// own, so that a server that ends then leaves nothing out in silence.
+func TestAnEndedRunsRecordNamesWhatIsNotReadYet(t *testing.T) {
+	e, fl := readyEngine(t)
+	rs, _ := newRecords(t)
+	e.RecordEnds(rs, func(runID string, err error) { t.Errorf("%s: %v", runID, err) }, nil)
+	fl.reading = make(chan struct{})
+	run, err := e.Launch(t.Context(), testCrew(immediate("lead", "lead it")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, e, run.ID, "lead", MemberRunning, 10*time.Second)
+	l, p := fl.member("lead")
+	l.SetAgentSession(session.AgentSession{ID: "talk", Resumable: true, Source: session.AgentSessionHook})
+	fl.uses("talk", time.Now(), 100, 10)
+	p.End(0)
+	var kept Run
+	record := func(want Took) bool {
+		kept, _, _ = rs.Get(run.ID)
+		return kept.Took != nil && *kept.Took == want
+	}
+	waitFake(t, "the run's end recorded", func() bool { kept, _, _ = rs.Get(run.ID); return kept.State == RunFinished })
+	if !record(Took{Uncounted: 1}) {
+		t.Errorf("the record of a run whose tokens are not read yet: %+v", kept.Took)
+	}
+	close(fl.reading)
+	waitFake(t, "the tokens counted", func() bool { r, _ := e.Get(run.ID); return r.Took != nil && r.Took.TokensIn == 100 })
+	e.Journal(run.ID)
+	if !e.WaitRecorded(t.Context()) || !record(Took{TokensIn: 100, TokensOut: 10}) {
+		t.Errorf("the record once they are: %+v", kept.Took)
 	}
 }

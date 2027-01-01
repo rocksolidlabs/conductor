@@ -2323,18 +2323,6 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 			}
 		}
 	}
-	if e.roomFor(r) != "" {
-		// The crew has not begun, and the machine is low: nothing was made,
-		// and the attempt is not spent. It may have begun since.
-		e.afterTransact(r, e.transact(context.Background(), r, func() tx {
-			if !a.closedAt.IsZero() {
-				return tx{}
-			}
-			r.unreserve(a, waitsWords)
-			return ev("attempt.unreserved", map[string]any{"task": t.def.ID, "attempt": a.n, "why": waitsWords})
-		}, nil))
-		return
-	}
 	res, err := e.launcher.Reserve(ctx)
 	if err != nil {
 		// Refused: nothing was made, and the attempt is not spent. The
@@ -2352,7 +2340,18 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 	}
 	// The place goes to the launch; let go on every other way out.
 	defer res.Release()
-	e.begins(r)
+	if why := e.begin(r); why != "" {
+		// Nothing was made, and the attempt is not spent. The run may have
+		// begun since.
+		e.afterTransact(r, e.transact(context.Background(), r, func() tx {
+			if !a.closedAt.IsZero() {
+				return tx{}
+			}
+			r.unreserve(a, why)
+			return ev("attempt.unreserved", map[string]any{"task": t.def.ID, "attempt": a.n, "why": why})
+		}, nil))
+		return
+	}
 	worktree := filepath.Join(r.cwd, worktreesDir, r.id, fmt.Sprintf("%s.%d", t.def.ID, a.n))
 	branch := fmt.Sprintf("crew/%s/%s.%d", r.id, t.def.ID, a.n)
 	if err := e.transact(ctx, r, func() tx {

@@ -3649,16 +3649,15 @@ func (s *Local) Info() Info {
 	return info
 }
 
-// ModelTokens is what the agent's own session id used since a moment, what its
-// model was sent and what it wrote, as the agent's record says; ok is false when
-// there is none that Conductor can read. It reads a file, and holds no lock.
-func (s *Local) ModelTokens(since time.Time) (id string, in, out int64, ok bool) {
-	as := s.Info().AgentSession
-	if as == nil || s.opts.ModelTokens == nil {
-		return "", 0, 0, false
+// ModelTokens is what the agent's own session used since this one began, what
+// its model was sent and what it wrote, as the agent's record says; ok is false
+// when there is none that Conductor can read. It reads a file, and holds no lock.
+func (s *Local) ModelTokens() (in, out int64, ok bool) {
+	info := s.Info()
+	if info.AgentSession == nil || s.opts.ModelTokens == nil {
+		return 0, 0, false
 	}
-	in, out, ok = s.opts.ModelTokens(as.ID, since)
-	return as.ID, in, out, ok
+	return s.opts.ModelTokens(info.AgentSession.ID, info.CreatedAt)
 }
 
 // LastOutputAt is when the process last wrote output, zero until it has. A

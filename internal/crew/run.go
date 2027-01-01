@@ -1500,9 +1500,8 @@ func (e *Engine) startImmediate(ctx context.Context, r *run) (*Run, error) {
 	defer cancel()
 	defer context.AfterFunc(r.ctx, cancel)()
 
-	// A crew with tasks looks for room as its first attempt starts (dispatch).
-	if !r.managed && e.roomFor(r) == "" {
-		e.begins(r)
+	if !r.managed { // a crew with tasks begins with its first attempt (dispatch)
+		e.begin(r)
 	}
 	e.mu.Lock()
 	if r.stopping {
@@ -1781,12 +1780,11 @@ func (r *run) member(name string) *member {
 	return nil
 }
 
-// reserve marks m starting when it is pending and r takes starts, which it does
-// not while it waits to begin, and counts the start in r.starts, which the
-// caller ends with r.starts.Done. The caller holds e.mu, so no start is counted
-// once a stop waits for them.
+// reserve marks m starting when it is pending and r has begun and takes starts,
+// and counts the start in r.starts, which the caller ends with r.starts.Done.
+// The caller holds e.mu, so no start is counted once a stop waits for them.
 func (r *run) reserve(m *member) bool {
-	if r.holdsStarts() || r.waiting() != "" || m.state.Status != MemberPending {
+	if r.holdsStarts() || !r.begun || m.state.Status != MemberPending {
 		return false
 	}
 	m.state.Status = MemberStarting
@@ -2497,8 +2495,8 @@ func (r *run) startAfterPrompted(done *member) []*member {
 
 // StartMember starts a pending member of a run by hand, whatever its start
 // condition, and returns once its session exists or could not be started;
-// its prompt is typed once the session is ready. None starts while the run
-// waits to begin (ErrNoRoom).
+// its prompt is typed once the session is ready. None starts before the run
+// has begun (ErrNoRoom).
 func (e *Engine) StartMember(ctx context.Context, runID, name string) error {
 	e.mu.Lock()
 	r, ok := e.runs[runID]
@@ -2517,8 +2515,8 @@ func (e *Engine) StartMember(ctx context.Context, runID, name string) error {
 		err = ErrMemberNotFound
 	case r.stopping:
 		err = ErrRunStopped
-	case r.waiting() != "":
-		err = fmt.Errorf("%w: %s", ErrNoRoom, r.waiting())
+	case !r.begun:
+		err = fmt.Errorf("%w: %s", ErrNoRoom, cmp.Or(r.waits, "it is looked at now"))
 	case !r.reserve(m):
 		err = ErrMemberStarted
 	}
@@ -2535,8 +2533,8 @@ func (e *Engine) StartMember(ctx context.Context, runID, name string) error {
 // (ErrInvalid). A member that starts immediately starts, and
 // AddMember returns once its session exists or could not be started (the
 // member stays in the run, ended, its name taken); one that starts after
-// another waits for that one's next done, and one added while the run waits
-// to begin starts with it.
+// another waits for that one's next done, and one added before the run has
+// begun starts with it.
 func (e *Engine) AddMember(ctx context.Context, runID string, m Member) error {
 	if err := m.Validate(); err != nil {
 		return err

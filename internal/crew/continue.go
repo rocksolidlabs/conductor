@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -661,7 +662,8 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 	var imported, again, uncertain, held int
 	err := e.transactContinued(ctx, r, func() tx {
 		r.base, r.paused, r.pausedWhy, r.resumedFrom = from.Run.Base, from.Run.Paused, from.Run.PausedWhy, from.Run.ID
-		r.begun = len(last)+len(h.unusable) > 0 // one that only waited waits again (room.go)
+		// An attempt without a worktree was cancelled as the run waited (room.go).
+		r.begun = len(h.unusable) > 0 || slices.ContainsFunc(slices.Collect(maps.Values(last)), func(a ledger.AttemptRow) bool { return a.Worktree != "" })
 		r.cmp.settled = h.settled
 		r.markRun()
 		// The prerequisites run again in the continuation, at its base,

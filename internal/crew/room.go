@@ -21,9 +21,9 @@ import (
 // machine, begins the crew that has waited longest if it can, and tells what
 // is left and what the crews take.
 //
-// A crew with tasks has begun once an attempt of it, or of the run it continues,
-// had its place among the sessions; one without once it was let in, or goes on
-// with a conversation (run.begun).
+// A crew begins in one step (begin): one with tasks as its first attempt has its
+// place among the sessions, one without as it starts. One that continues what
+// had begun, or goes on with a conversation, has begun (run.begun).
 
 // roomEvery is how often the machine is looked at, roomWait the most one look
 // at it may take (a disk may not answer; its number is not known then, and
@@ -85,38 +85,35 @@ func (e *Engine) machine(folder string) sysres.Numbers {
 	}
 }
 
-// roomFor says what is low when r has not begun and has to wait, "" when it may
-// begin. A Brakeman turn is no crew, and a run on another machine takes its
-// room there. The caller does not hold e.mu.
-func (e *Engine) roomFor(r *run) string {
+// begin has r begin, unless it has, while the machine has room and nobody
+// paused it. It says why it does not, as a task's reason; r.waits is what is
+// low. A Brakeman turn is no crew, and a run on another machine takes its room
+// there. The caller does not hold e.mu.
+func (e *Engine) begin(r *run) (why string) {
 	e.mu.Lock()
-	free := !e.holdCrews || r.begun || r.class != "" || r.rt.Where() != ext.WhereNative
+	free, low := !e.holdCrews || r.begun || r.class != "" || r.rt.Where() != ext.WhereNative, ""
 	e.mu.Unlock()
-	if free {
-		return ""
+	if !free {
+		low = e.machine(r.cwd).Low()
 	}
-	low := e.machine(r.cwd).Low()
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if low == "" || r.begun { // another of its tasks may have begun it meanwhile
-		return ""
-	}
-	if r.waits == "" {
-		r.note(session.ActivityStatus, "%s: %s", waitsWords, low)
-	}
-	r.waits = low
-	return low
-}
-
-// begins says that r has begun: it waits no more. The caller does not hold e.mu.
-func (e *Engine) begins(r *run) {
 	e.mu.Lock()
 	waited := r.waits != ""
-	r.waits, r.begun = "", true
+	switch {
+	case free || r.begun: // another of its tasks may have begun it meanwhile
+		low = ""
+	case low != "":
+		if why = waitsWords; !waited {
+			r.note(session.ActivityStatus, "%s: %s", waitsWords, low)
+		}
+	case r.paused:
+		why = "the run is paused"
+	}
+	r.waits, r.begun = low, why == ""
 	e.mu.Unlock()
-	if waited { // another of its tasks found the machine low a moment ago
+	if waited && why == "" { // another of its tasks found the machine low a moment ago
 		e.pumpLocked(r)
 	}
+	return why
 }
 
 // waiting says what the machine is low on while r waits to begin, "" once it
@@ -281,7 +278,7 @@ func (e *Engine) measure(ctx context.Context, run, root string, ended bool, now 
 	e.meter.folders[root] = folder{run, bytes, ended, now}
 	t := e.meter.runs[run]
 	if t != nil && ended {
-		t.disk = max(t.disk, bytes)
+		t.disk[root] = max(t.disk[root], bytes)
 	}
 	e.meter.mu.Unlock()
 	switch {

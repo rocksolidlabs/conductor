@@ -122,13 +122,13 @@ type fakeLauncher struct {
 	// terminalErr fails every terminal a move starts.
 	beforeMove  func(name string)
 	terminalErr error
-	// counts is what each agent's own session used, in and out, by its id
-	// (Options.ModelTokens), under mu; counted is since when each was asked
-	// for, in order, counting how many are asked for now, and together the
-	// most at once.
-	counts             map[string][2]int64
-	counted            []time.Time
-	counting, together int
+	// used is what each agent's own session used, and when, by its id
+	// (Options.ModelTokens), under mu; counted is how often a record was read,
+	// counting how many are read now, and together the most at once. reading,
+	// when set, holds every read until it is closed.
+	used                        map[string][]use
+	counted, counting, together int
+	reading                     chan struct{}
 	// built has every session be a session of the built-in agent its member
 	// names, given its prompt by that agent's recipe (brief_test.go).
 	built bool
@@ -163,7 +163,7 @@ type fakeLauncher struct {
 func newFakeLauncher(t *testing.T) *fakeLauncher {
 	return &fakeLauncher{t: t, fail: map[string]error{}, procs: map[string]*sessiontest.FakeProc{},
 		locals: map[string]*session.Local{}, byID: map[string]*session.Local{}, ports: newFakePorts(), probes: newFakeProbes(),
-		counts: map[string][2]int64{}, protos: map[string]*sessiontest.FakeProtocol{}, unqualified: map[string]error{}, moveRefused: map[string]error{}}
+		used: map[string][]use{}, protos: map[string]*sessiontest.FakeProtocol{}, unqualified: map[string]error{}, moveRefused: map[string]error{}}
 }
 
 // newEngine returns an engine over a new fakeLauncher, its trees' ports
@@ -415,16 +415,38 @@ func (f *fakeLauncher) member(name string) (*session.Local, *sessiontest.FakePro
 
 func (f *fakeLauncher) count(id string, since time.Time) (in, out int64, ok bool) {
 	f.mu.Lock()
-	f.counted = append(f.counted, since)
+	f.counted++
 	f.counting++
 	f.together = max(f.together, f.counting)
+	reading := f.reading
 	f.mu.Unlock()
+	if reading != nil {
+		<-reading
+	}
 	time.Sleep(2 * time.Millisecond) // it reads a file
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.counting--
-	n, ok := f.counts[id]
-	return n[0], n[1], ok
+	uses, ok := f.used[id]
+	for _, u := range uses {
+		if !u.at.Before(since) {
+			in, out = in+u.in, out+u.out
+		}
+	}
+	return in, out, ok
+}
+
+// use is what an agent's own session used at a time.
+type use struct {
+	at      time.Time
+	in, out int64
+}
+
+// uses puts a use on the record of the agent's own session id.
+func (f *fakeLauncher) uses(id string, at time.Time, in, out int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.used[id] = append(f.used[id], use{at, in, out})
 }
 
 // launched returns the names of the members launched, in order.

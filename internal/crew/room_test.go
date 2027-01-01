@@ -254,6 +254,113 @@ func TestNoMemberOfACrewThatWaitsStartsByHand(t *testing.T) {
 	}
 }
 
+// Nothing of a crew starts while the machine is looked at for the first time,
+// not by hand and not because it joined: what the look finds decides.
+func TestNothingStartsDuringTheFirstLook(t *testing.T) {
+	e, fl := readyEngine(t)
+	for _, free := range []uint64{1 << 30, 50 << 30} {
+		before := fl.launches()
+		var once sync.Once
+		e.readMachine = func(string) sysres.Numbers {
+			once.Do(func() {
+				e.mu.Lock()
+				id := e.order[len(e.order)-1].id
+				e.mu.Unlock()
+				if err := e.StartMember(t.Context(), id, "later"); !errors.Is(err, ErrNoRoom) {
+					t.Errorf("started by hand during the first look: %v", err)
+				}
+				if err := e.AddMember(t.Context(), id, immediate("third", "join")); err != nil {
+					t.Error(err)
+				}
+				if n := fl.launches() - before; n != 0 {
+					t.Errorf("%d sessions started during the first look", n)
+				}
+			})
+			return sysres.Numbers{DiskFreeBytes: &free}
+		}
+		r, err := e.Launch(t.Context(), testCrew(immediate("lead", "lead it"), manual("later", "help")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[bool]int{true: 2}[free > 10<<30]
+		if waits := r.Waits != ""; waits != (want == 0) || fl.launches()-before != want {
+			t.Errorf("with %d GB free: waits %q, %d sessions started, want %d", free>>30, r.Waits, fl.launches()-before, want)
+		}
+	}
+}
+
+// A crew with tasks that somebody pauses as its first attempt looks at the
+// machine does not begin: it looks again once it goes on.
+func TestACrewPausedAsItLooksDoesNotBegin(t *testing.T) {
+	e, fl, _ := managedEngine(t)
+	m := onMachine(e)
+	var once sync.Once
+	e.readMachine = func(folder string) sysres.Numbers {
+		once.Do(func() {
+			e.mu.Lock()
+			id := e.order[0].id
+			e.mu.Unlock()
+			if err := e.PauseRun(t.Context(), id, true); err != nil {
+				t.Error(err)
+			}
+		})
+		return m.read(folder)
+	}
+	dir := newRepo(t)
+	run := launchManaged(t, e, repoCrew(dir, work("build", "lead")))
+	waitTaskWhere(t, e, run.ID, "build", "given back", func(ts TaskState) bool { return ts.State == ledger.TaskReady && ts.Attempts == 0 && ts.Reason != "" })
+	if r := theRun(t, e, run.ID); !r.Paused || r.Waits != "" || fl.launches() != 0 {
+		t.Fatalf("paused %v, waits %q, %d sessions started", r.Paused, r.Waits, fl.launches())
+	}
+	m.set(dir, 9)
+	if err := e.PauseRun(t.Context(), run.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	waitWaits(t, e, run.ID, "9 GB of disk free, less than 10 GB")
+	m.set(dir, 50)
+	e.beginNext()
+	waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+}
+
+// An attempt that was cancelled while its run looked at the machine never had a
+// place: the run had not begun, and its continuation waits as it did.
+func TestACancelledLookIsNoBeginning(t *testing.T) {
+	e, fl, _ := managedEngine(t)
+	low := uint64(9 << 30)
+	both := make(chan struct{})
+	var looks atomic.Int64
+	e.readMachine = func(string) sysres.Numbers {
+		switch looks.Add(1) {
+		case 1:
+			<-both
+		case 2:
+			e.mu.Lock()
+			id := e.order[0].id
+			e.mu.Unlock()
+			if err := e.CancelTask(t.Context(), id, "side"); err != nil {
+				t.Error(err)
+			}
+			close(both)
+		}
+		return sysres.Numbers{DiskFreeBytes: &low}
+	}
+	run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead"), work("side", "other")))
+	given := func(ts TaskState) bool { return ts.State == ledger.TaskReady && ts.Attempts == 0 && ts.Reason != "" }
+	waitTaskWhere(t, e, run.ID, "build", "given back", given)
+	if ts := taskOf(t, e, run.ID, "side"); ts.State != ledger.TaskCancelled || ts.Attempts != 1 {
+		t.Fatalf("the task that was cancelled during the look: %+v", ts)
+	}
+	stopRun(t, e, run.ID)
+	next, err := e.ContinueRun(t.Context(), run.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTaskWhere(t, e, next.ID, "build", "given back in the continuation", given)
+	if r := theRun(t, e, next.ID); r.Waits == "" || fl.launches() != 0 {
+		t.Errorf("the continuation waits %q, %d sessions started", r.Waits, fl.launches())
+	}
+}
+
 // A crew that stopped before it began, and is continued, waits as it did; one
 // that had begun goes on.
 func TestAContinuedCrewWaitsUnlessItHadBegun(t *testing.T) {
@@ -478,12 +585,18 @@ func TestWhatTheCrewsTake(t *testing.T) {
 // The folders of a crew that ended just before the server did are measured by
 // the next one, for the run's record.
 func TestAnEndedRunsFoldersAreMeasuredAfterARestart(t *testing.T) {
+	for _, cpu := range []time.Duration{time.Minute, 300 * time.Millisecond} {
+		t.Run(cpu.String(), func(t *testing.T) { testMeasuredAfterARestart(t, cpu) })
+	}
+}
+
+func testMeasuredAfterARestart(t *testing.T, cpu time.Duration) {
 	rs, _ := newRecords(t)
 	failed := func(runID string, err error) { t.Errorf("%s: %v", runID, err) }
 	e, fl, ld := decisionEngineAt(t, t.TempDir())
 	e.RecordEnds(rs, failed, nil)
 	runID, a, _ := mergedRun(t, e, fl, ld, newRepo(t), Manifest{})
-	e.meter.of(runID, func(tl *tally) { tl.cpu = time.Minute })
+	e.meter.of(runID, func(tl *tally) { tl.cpu = cpu; clear(tl.uncounted) })
 	e.Journal(runID)
 	if !e.WaitRecorded(t.Context()) {
 		t.Fatal("the record was not written")
@@ -509,7 +622,7 @@ func TestAnEndedRunsFoldersAreMeasuredAfterARestart(t *testing.T) {
 		}
 	}
 	look()
-	if after := took(); after.DiskBytes == 0 || after.CPUSeconds != 60 {
+	if after := took(); after.DiskBytes == 0 || after.CPUSeconds != int64(cpu.Seconds()) {
 		t.Errorf("the record after a look by the next server: %+v", after)
 	}
 	// It is what the run left when it ended: no later look changes it.
@@ -562,5 +675,15 @@ func TestACrewWithoutTasksTakesDisk(t *testing.T) {
 	}
 	if on := look(); len(on.Crews) != 1 || on.Crews[0] != (CrewRoom{Run: next.ID, DiskBytes: got.DiskBytes}) || on.DiskBytes != got.DiskBytes {
 		t.Errorf("the run that goes on in its folders: %+v", on)
+	}
+	// One that joins it has a folder of its own, in another place.
+	if err := e.AddMember(t.Context(), next.ID, immediate("second", "help")); err != nil {
+		t.Fatal(err)
+	}
+	waitFake(t, "the second runs", func() bool { return theRun(t, e, next.ID).Members[1].Status == MemberRunning })
+	writeFile(t, filepath.Join(theRun(t, e, next.ID).Members[1].Worktree, "big.txt"), strings.Repeat("x", 128<<10))
+	stopRun(t, e, next.ID)
+	if left, took := look(), theRun(t, e, next.ID).Took; took == nil || took.DiskBytes != left.LeftBytes || left.LeftBytes < got.DiskBytes+128<<10 {
+		t.Errorf("the run with folders in two places took %+v, and they hold %d", took, left.LeftBytes)
 	}
 }
