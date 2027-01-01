@@ -455,6 +455,8 @@ test('a very big ticket: Start proposes how to split it; split, each piece is a 
     const split = start.locator('[data-start-split]')
     await expect(split).toContainText('It could be 2 smaller ones', { timeout: 90_000 })
     await expect(split.locator('[data-start-part]')).toHaveText([/The invoices\s*The invoices, by itself\./, /The payments\s*The payments, by itself\./])
+    const piece1 = await split.locator('[data-start-part]').first().boundingBox()
+    expect(piece1!.height, 'a piece takes no more than its two lines, so that a phone shows the press below them').toBeLessThan(60)
     const children = page.locator('[data-ticket-children]')
     await expect(children).toHaveAttribute('data-count', '0')
 

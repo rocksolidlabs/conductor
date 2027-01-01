@@ -19,7 +19,7 @@ const left = computed(() => props.parts.filter((p) => !p.key).length)
       <li v-for="p in parts" :key="p.index" class="[overflow-wrap:anywhere]" :data-start-part="p.key ?? ''">
         <NuxtLink v-if="p.key" :to="ticketPath(p.key)" class="hover:underline"><span class="font-mono text-xs text-muted" data-mono="id">{{ p.key }}</span> {{ p.item.title }}</NuxtLink>
         <span v-else class="font-medium">{{ p.item.title }}</span>
-        <MarkdownPreview v-if="p.item.description" :text="p.item.description" dir="" :relative-links="false" class="text-sm" />
+        <MarkdownPreview v-if="p.item.description" :text="p.item.description" dir="" :relative-links="false" class="px-0! py-0! text-sm *:my-0.5!" />
       </li>
     </ol>
     <div class="flex flex-wrap items-center gap-2">
