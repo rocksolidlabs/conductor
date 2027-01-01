@@ -51,15 +51,9 @@ func (e *Engine) letGo(r *run) {
 	}
 }
 
-// turnOver waits for l's agent to be done with its turn: it says so, or, in a
-// terminal, its screen has been still a while (readyAt).
+// turnOver waits for l's agent to be done with its turn.
 func turnOver(ctx context.Context, l *session.Local) {
-	for start := time.Now(); ; {
-		att := l.AgentAttention()
-		ready, _, _ := readyAt(readiness{state: att.State, source: att.Source, lastOutput: l.LastOutputAt()}, start, time.Now())
-		if ready && !(inChat(l) && att.State == session.AttentionWorking) {
-			return
-		}
+	for start := time.Now(); !isOver(l.AgentAttention(), l.LastOutputAt(), start, time.Now()); {
 		select {
 		case <-l.Ended():
 			return
@@ -68,6 +62,14 @@ func turnOver(ctx context.Context, l *session.Local) {
 		case <-time.After(productReady.poll):
 		}
 	}
+}
+
+// isOver says whether an agent is done with its turn at now, in a wait that
+// began at start: it says so, or it says nothing and its screen has been still
+// a while (readyAt). One that says it works is not, however still its screen.
+func isOver(says session.Attention, lastOutput, start, now time.Time) bool {
+	ready, _, _ := readyAt(readiness{state: says.State, source: says.Source, lastOutput: lastOutput}, start, now)
+	return ready && says.State != session.AttentionWorking
 }
 
 // TidyFolders removes the folders of the ended runs in l whose work is merged,

@@ -126,6 +126,61 @@ func TestAChainsFoldersGoOnceItsLastResultIsMerged(t *testing.T) {
 	}
 }
 
+// A terminal's screen may stand still while its agent writes its last words: an
+// agent that says it works is not done with its turn. One that says nothing is
+// done once its screen has been still a while.
+func TestAnAgentThatSaysItWorksIsNotDoneWithItsTurn(t *testing.T) {
+	begun := time.Now()
+	for _, tc := range []struct {
+		says  session.AttentionState
+		still time.Duration // its screen
+		over  bool
+	}{
+		{session.AttentionNone, readyQuiet / 2, false},
+		{session.AttentionNone, time.Minute, true},
+		{session.AttentionWorking, readyQuiet / 2, false},
+		{session.AttentionWorking, time.Minute, false},
+		{session.AttentionDone, 0, true},
+	} {
+		now := begun.Add(time.Hour)
+		if got := isOver(session.Attention{State: tc.says}, now.Add(-tc.still), begun, now); got != tc.over {
+			t.Errorf("an agent that says %q, its screen still for %v: over %v", tc.says, tc.still, got)
+		}
+	}
+}
+
+// The agent of a finished crew that still says it works stays until it says it
+// is done, in its terminal as in Chat: what it has said of itself (its own
+// conversation's id, from which its tokens are counted) comes with that.
+func TestAFinishedCrewsAgentSaysItsLastWords(t *testing.T) {
+	e, fl, _ := managedEngine(t)
+	run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
+	build := runningAttempt(t, e, fl, false, run.ID, "lead", "build", 1)
+	lead := sessionByID(t, fl, build.Attempt.SessionID)
+	lead.SetAttentionFull(session.AttentionWorking, "", session.SourceAPI, "", nil)
+	if err := fl.procOf(attemptName("lead", "build", 1)).Print("its work\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	waitFake(t, "its screen drawn", func() bool { return !lead.LastOutputAt().IsZero() })
+	commitResult(t, e, build, "built.txt", "yes\n", "built")
+	waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		turnOver(t.Context(), lead)
+	}()
+	select {
+	case <-over:
+		t.Fatal("the agent's turn was over while it said it works")
+	case <-time.After(readyMin + 2*readyPoll): // two looks after a still screen alone would do
+	}
+	if lead.Info().Status.Ended() {
+		t.Fatal("the agent was stopped in its last words")
+	}
+	lead.SetAttentionFull(session.AttentionDone, "", session.SourceAPI, "", nil)
+	waitFake(t, "the agent stopped once it was done", func() bool { return lead.Info().Status.Ended() })
+}
+
 // A run that failed waits for somebody to decide, who may ask its agent what
 // went wrong: the agent stays until the ledger has the decision, whatever its
 // turn does meanwhile, and stops then. Two looks later than it would have
