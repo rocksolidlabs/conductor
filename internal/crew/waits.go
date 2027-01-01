@@ -55,17 +55,38 @@ func (r *run) waitsFor(t *task) string {
 
 // rest marks that a's agent rests without a result and nothing of Conductor's
 // is on its way to it. The caller holds e.mu.
-func (r *run) rest(a *attempt) {
-	if !a.rests {
+func (e *Engine) rest(r *run, a *attempt) {
+	if !a.rests && !e.wentOn(a, session.AttentionDone) {
 		a.rests = true
 		r.touch()
 	}
 }
 
-// wake marks that a's agent rests no more: it works again. The caller holds e.mu.
-func (r *run) wake(a *attempt) {
-	if a.rests {
+// wake marks that a's agent rests no more, once it works again, as far as the
+// state told says. The caller holds e.mu.
+func (e *Engine) wake(r *run, a *attempt, told session.AttentionState) {
+	if a.rests && e.wentOn(a, told) {
 		a.rests = false
 		r.touch()
+	}
+}
+
+// wentOn reports whether a's agent is at work since its last done: it says so,
+// or, of one that never does, an Enter took the done away. Asked of the session
+// as it stands, for its changes are not told in their order; the state told
+// decides only under a question or a hold, which shows over both. The caller
+// holds e.mu.
+func (e *Engine) wentOn(a *attempt, told session.AttentionState) bool {
+	l, ok := e.lookup(a.sessionID)
+	if !ok {
+		return false
+	}
+	switch at := l.Info().Attention; at.State {
+	case session.AttentionNone:
+		return !a.saysWork && at.Source == session.SourceInput
+	case session.AttentionNeedsInput:
+		return told == session.AttentionWorking
+	default:
+		return at.State == session.AttentionWorking
 	}
 }

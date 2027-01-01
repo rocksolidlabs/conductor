@@ -60,59 +60,106 @@ func TestATaskSaysWhatItWaitsFor(t *testing.T) {
 // An agent that ends its turn without a result is reminded once; when it ends it
 // again, nobody but a person goes on, and the task says so until it works again.
 func TestAnAgentThatRestsWithoutAResultIsNamed(t *testing.T) {
-	e, _, _ := managedEngine(t)
+	e, fl, _ := managedEngine(t)
 	run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
-	sid := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning).Attempt.SessionID
-	reportDone(e, sid)
+	l, _ := fl.attemptSession(t, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning))
+	l.SetAttention(session.AttentionDone, "built", session.SourceAPI)
 	waitLogged(t, e, run.ID, "reminded once", 1, 10*time.Second)
 	waitsOf(t, e, run.ID, "build", "") // the reminder is on its way to it
-	reportWorking(e, sid)
-	reportDone(e, sid)
+	l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
+	l.SetAttention(session.AttentionDone, "built, as I said", session.SourceAPI)
 	waitsOf(t, e, run.ID, "build", "lead ended its turn without a result")
-	reportWorking(e, sid)
+	l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
 	waitsOf(t, e, run.ID, "build", "")
 }
 
 // A person's Enter puts an agent that rests to work, as far as anybody can tell,
 // when the agent never says that it works; one that does rests until it says so.
+// What a session tells comes late at times: then it says what is, not what was.
 func TestAnEnterWakesAnAgentThatNeverSaysItWorks(t *testing.T) {
 	for _, says := range []bool{false, true} {
 		e, fl, _ := managedEngine(t)
 		run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
 		l, _ := fl.attemptSession(t, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning))
+		rests := "lead ended its turn without a result"
+		holds := func(after, want string) {
+			t.Helper()
+			if got := taskOf(t, e, run.ID, "build").Waits; got != want {
+				t.Fatalf("an agent that says it works %v, %s: waits %q, want %q", says, after, got, want)
+			}
+		}
 		if says {
 			l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
 		}
 		l.SetAttention(session.AttentionDone, "built", session.SourceAPI)
 		waitLogged(t, e, run.ID, "reminded once", 1, 10*time.Second)
 		l.SetAttention(session.AttentionDone, "built, as I said", session.SourceAPI)
-		rests := "lead ended its turn without a result"
 		waitsOf(t, e, run.ID, "build", rests)
-		sub, err := l.Attach("", session.RoleControl, "", 80, 24, nopSink{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := l.Input(sub, []byte("go on\r")); err != nil {
+
+		if err := l.Input(control(t, l), []byte("go on\r")); err != nil {
 			t.Fatal(err)
 		}
 		waitTrue(t, "the Enter taken", func() bool { return l.Info().Attention.State == session.AttentionNone })
-		entered := l.Info()
-		e.OnChange(entered) // as the session tells it, off the writer's way
-		want := ""
+		entered, want := l.Info(), ""
 		if says {
 			want = rests
 		}
-		if got := taskOf(t, e, run.ID, "build").Waits; got != want {
-			t.Fatalf("an agent that says it works %v, after a person's Enter: waits %q, want %q", says, got, want)
-		}
+		e.OnChange(entered) // as the session tells it, off the writer's way
+		holds("after a person's Enter", want)
+		reportDone(e, entered.ID)
+		holds("its done told after the Enter", want)
 
-		// Told only once the turn it began has ended too, it says nothing any more.
 		l.SetAttention(session.AttentionDone, "built, once more", session.SourceAPI)
-		waitsOf(t, e, run.ID, "build", rests)
+		holds("its next turn ended", rests)
 		e.OnChange(entered)
-		if got := taskOf(t, e, run.ID, "build").Waits; got != rests {
-			t.Fatalf("an agent that says it works %v, its turn ended before the Enter was told: waits %q, want %q", says, got, rests)
+		holds("the Enter told after the next done", rests)
+		if says {
+			reportWorking(e, entered.ID)
+			holds("its work told after the done that ended it", rests)
 		}
+	}
+}
+
+// The answer to its question puts such an agent to work too, whether the done
+// that came with the question is told before the answer or after it. One whose
+// work was told under what shows over it, a question here, is at work still.
+func TestAnAnsweredAgentIsAtWork(t *testing.T) {
+	for _, c := range []string{"its done told first", "its done told after the answer", "at work already"} {
+		e, fl, _ := managedEngine(t)
+		held, tell := make(chan struct{}), make(chan struct{})
+		late := c == "its done told after the answer"
+		fl.beforeActivity = func(_ string, entry session.ActivityEntry) {
+			if late && entry.Message == "asked" {
+				close(held)
+				<-tell
+			}
+		}
+		run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
+		l, _ := fl.attemptSession(t, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning))
+		l.SetAttention(session.AttentionDone, "built", session.SourceAPI)
+		waitLogged(t, e, run.ID, "reminded once", 1, 10*time.Second)
+		if err := l.TryAsk("Which database?", session.SourceAPI, "", nil); err != nil {
+			t.Fatal(err)
+		}
+		told := make(chan struct{})
+		go func() {
+			defer close(told)
+			l.SetAttention(session.AttentionDone, "asked", session.SourceAPI)
+		}()
+		if late {
+			<-held
+		} else {
+			<-told
+		}
+		if c == "at work already" {
+			reportWorking(e, l.Info().ID)
+		}
+		if err := l.AnswerInput(t.Context(), control(t, l), l.Info().Attention.ID, []byte("the small one\r")); err != nil {
+			t.Fatal(err)
+		}
+		close(tell)
+		<-told
+		waitTrue(t, "an agent at work on its answer: "+c, func() bool { return taskOf(t, e, run.ID, "build").Waits == "" })
 	}
 }
 

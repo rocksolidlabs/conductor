@@ -95,14 +95,9 @@ func (e *Engine) OnChange(info session.Info) {
 			e.mu.Unlock()
 		}
 	}
-	if sm.a != nil && info.Attention.State == session.AttentionNone && info.Attention.Source == session.SourceInput {
-		// An Enter took its done away, and only an agent that never says it
-		// works is at work again by that alone. The session is asked again
-		// under e.mu: told late, the turn the Enter began may have ended too.
+	if sm.a != nil && info.Attention.State == session.AttentionNone {
 		e.mu.Lock()
-		if l, ok := e.lookup(info.ID); ok && !sm.a.saysWork && l.Info().Attention.State == session.AttentionNone {
-			sm.r.wake(sm.a)
-		}
+		e.wake(sm.r, sm.a, session.AttentionNone)
 		e.mu.Unlock()
 	}
 	sm.m.poke()

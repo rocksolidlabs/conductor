@@ -2785,7 +2785,7 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 	if a.reminded || kind == session.KindInterrupted {
 		// Reminded once already, or a turn a person stopped (a chat's
 		// interrupt), which is no done of the agent's.
-		r.rest(a)
+		e.rest(r, a)
 		return
 	}
 	l, ok := e.lookup(a.sessionID)
@@ -2833,7 +2833,7 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 			return
 		}
 		a.reminded = false
-		r.rest(a)
+		e.rest(r, a)
 		r.note(session.ActivityStatus, "task %s: %s reports done without a result; the reminder waits for its next done", a.t.def.ID, member)
 	}()
 }

@@ -2429,7 +2429,7 @@ func (e *Engine) OnActivity(sessionID string, entry session.ActivityEntry, state
 		// not given up until its next done (decisions_wait.go: park).
 		e.mu.Lock()
 		sm.a.turnEnded, sm.a.saysWork = false, true
-		r.wake(sm.a)
+		e.wake(r, sm.a, state)
 		e.mu.Unlock()
 	}
 	if sm.a != nil && (entry.Type == session.ActivityAttention || entry.Type == session.ActivityInput) {
