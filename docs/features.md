@@ -300,8 +300,7 @@ yarn's packages.
 
 ## Room on the machine (#1490; 2026-12-31)
 
-Three of the lines of the same plan's second step; the line for heavy tests
-and builds, and an agent that sleeps while its job runs, are the other two.
+Three of the lines of the same plan's second step; the other two are below.
 
 - **Disk or RAM runs low; the next crew waits, says why, and goes on by itself
   when there is room.** Low is less than 10 GB of free disk or 2 GB of
@@ -341,6 +340,35 @@ until then, as "at least", and the run that continues it counts its own; the
 folders of a crew without tasks count while the server holds its run. On
 macOS, where worktrees have clones of the packages they share, the folders
 count them in every tree, as the Finder does.
+
+## One line for heavy tests and builds (#1493; 2027-01-01)
+
+The other two lines of the same plan's second step.
+
+- **Several agents start heavy tests or builds at the same time; as many run as
+  the machine has room for, and the others wait in a line that you can see.**
+  The line is first come, first served, over all crews: their setup steps,
+  their checks and what their agents hand over. The first starts at once; one
+  more starts when as many processors are idle as the busiest of those at work
+  uses, as much memory is free as any of them has held, and the disk is not low.
+  There is no number per kind of test. Somebody who wants a bound on all of it
+  sets `checks.maxConcurrent`. The bar at the foot says how much waits ("In
+  line: 2"), a press on it shows each with its crew and its time, and the task
+  says it too: "waits in line: npm test".
+- **An agent sleeps while its job waits and runs, and is woken once, with the
+  result.** It hands a whole test suite or a build to Conductor with one call
+  (`task_job`, `conductor task job -- npm test`), and its task file tells it to.
+  The call answers when the job has ended: how, the last lines and the log's
+  file. Until then the agent reads nothing and asks nothing, so it spends no
+  tokens. **Interrupting the agent does not stop the job**: one line in its
+  session says later how it ended. So it is for a job that takes longer than a
+  call may, about ten minutes.
+
+An agent of a crew in Yolo hands over any command; another only the checks of
+its task, of the project and of the tasks its own needs, by their id. It can
+stop its own job. Not here: a quick test that an agent runs by itself takes no
+turn, and neither does a session outside a crew, nor a crew without tasks; a
+person's preview never waits in the line; a crew on another machine has no line.
 
 ## Start on a ticket (#1333; 2026-12-22)
 
@@ -6379,7 +6407,7 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   every attempt with what it submitted. The API's launch gate is lifted:
   a crew with tasks launches when `crews.managed` is on and the ledger is
   the server's (`409 managed_off`, `503 ledger_unavailable`);
-  `checks.maxConcurrent` (`CONDUCTOR_CHECKS_MAX_CONCURRENT`, 1) bounds the
+  `checks.maxConcurrent` (`CONDUCTOR_CHECKS_MAX_CONCURRENT`) bounds the
   checks running at once. The e2e stub is a worker (`STUB_WORKER=mcp|cli`,
   catalog ids `worker` and `worker-cli`): it reads the task through
   `conductor mcp` on stdio or the CLI, commits `stub-<member>.txt` (and

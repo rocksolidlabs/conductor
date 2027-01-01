@@ -244,7 +244,8 @@ a server publishes its sessions to the public switchyard by default, and a
 test's must stay on the machine. Every harness that launches crews has them wait
 for no room: `CONDUCTOR_CREWS_WAIT_FOR_ROOM=0` (`web/e2e/server.ts`,
 `scripts/update_check.py`), `crew.NoRoomReadForTest` in a Go package's
-`TestMain`. Else a crew never begins on a machine whose disk is nearly full.
+`TestMain`. Else a crew never begins on a machine whose disk is nearly full,
+and its checks wait for other work.
 A check that cannot run (no Docker, no network, no browser) is a
 reported limitation, not a pass.
 

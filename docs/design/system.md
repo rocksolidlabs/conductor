@@ -428,7 +428,9 @@ Its parts, from left to right. The order never changes:
    11 GB disk, 42 GB RAM" and "Crews: 24 GB disk, 1.5 GB RAM" (decided
    2026-12-31, #1490; until then the bar had no memory figure). A press
    opens which crew takes what. It is quiet, and amber with a mark while
-   the machine is low and the next crew waits.
+   the machine is low and the next crew waits. While tests and builds wait
+   for their turn it has how many, as in "In line: 2", and the panel has
+   the line: each command with its crew, and since when it runs or waits.
 6. Commands `Ctrl K` and Shortcuts `?`, at the right end.
 
 - When nothing is wrong the third spot is empty: no "connected".
