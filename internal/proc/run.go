@@ -133,9 +133,11 @@ type Result struct {
 	Total      int64
 	Truncated  bool
 	// Started and Duration are when the process started and how long the
-	// run took from there, the wait for its pipe included.
+	// run took from there, the wait for its pipe included; CPU is the
+	// processor time it took, with that of every child it waited for.
 	Started  time.Time
 	Duration time.Duration
+	CPU      time.Duration
 	// TimedOut says Timeout passed; Canceled, that the caller's context
 	// ended first (cancelled, or its own deadline); Killed, that something
 	// the process left behind still held its output pipe when the process
@@ -146,6 +148,9 @@ type Result struct {
 	// or why the log was cut.
 	Err, LogErr string
 }
+
+// cpuTime is the processor time an ended process took, its children's with it.
+func cpuTime(state *os.ProcessState) time.Duration { return state.UserTime() + state.SystemTime() }
 
 // errTimeout is the cause of the run's own deadline, told apart from the
 // caller's context ending (Canceled).
@@ -335,6 +340,7 @@ func launch(ctx context.Context, s Spec, head, tail int, logLimit int64) (l *lau
 		res.Duration = time.Since(started)
 		if cmd.ProcessState != nil {
 			res.Exit, res.Signal = exitStatus(cmd.ProcessState)
+			res.CPU = cpuTime(cmd.ProcessState)
 		}
 		res.Err = "proc: the exit could not be watched, so the command was ended: " + werr.Error()
 		classify(ctx, &res)
@@ -427,6 +433,7 @@ func (l *launched) end(ctx context.Context) Result {
 	err := l.wait()
 	if l.cmd.ProcessState != nil {
 		res.Exit, res.Signal = exitStatus(l.cmd.ProcessState)
+		res.CPU = cpuTime(l.cmd.ProcessState)
 	}
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {

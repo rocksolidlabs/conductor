@@ -35,13 +35,15 @@ var rawStarts = map[string][]string{
 // services), internal/gitcli (git, and gitclitest), internal/nvim (the
 // editor), internal/agents (the identity probe), internal/reach (the
 // gateway lookup on darwin), internal/loginshell (the account's shell
-// from the system's record: getent, dscl, bounded) and internal/cli/up.go
-// (opening the browser).
+// from the system's record: getent, dscl, bounded), internal/cli/up.go
+// (opening the browser) and internal/sysres on darwin (what each program
+// holds of the memory: ps, bounded).
 // A directory allows its packages; a .go path its one file. A new site is
 // a reviewed edit of this list.
 var rawAllowed = []string{
 	"internal/pty", "internal/proc", "internal/gitcli", "internal/nvim",
 	"internal/agents", "internal/reach", "internal/loginshell", "internal/cli/up.go",
+	"internal/sysres/sysres_darwin.go",
 }
 
 // runners are the runners the Runtime wraps, by package: a session's

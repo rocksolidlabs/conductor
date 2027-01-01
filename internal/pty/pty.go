@@ -33,11 +33,13 @@ type Spec struct {
 	Rows    uint16
 }
 
-// ExitStatus describes how the process ended.
+// ExitStatus describes how the process ended. CPU is the processor time it
+// took, with that of every child it waited for.
 type ExitStatus struct {
 	Code   int
 	Signal string
 	Err    error
+	CPU    time.Duration
 }
 
 // Process is a running command with its controlling PTY.
@@ -261,6 +263,9 @@ func (p *Process) wait() {
 	}
 	if p.unwatched && st.Err == nil {
 		st.Err = errUnwatched
+	}
+	if state := p.cmd.ProcessState; state != nil {
+		st.CPU = state.UserTime() + state.SystemTime()
 	}
 	p.mu.Lock()
 	p.exit = st
