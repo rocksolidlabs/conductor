@@ -17,7 +17,8 @@ import (
 
 // With isolation "worktree" every member of a run works in a git worktree of
 // the crew's working directory, on a branch of its own. git runs with argv,
-// never through a shell. Conductor never removes a worktree or a branch.
+// never through a shell. Conductor removes no branch, and no worktree but a
+// finished managed run's whose work is merged (tidy.go).
 
 // ErrNotRepo says that worktrees cannot be made of a directory: it is not in
 // a git working tree, or its HEAD is no commit to branch from.

@@ -3947,7 +3947,7 @@ its run, and on no other.
 | `POST /api/runs/{run}/broadcast` | admin | type a line into members of the run: body `{text, members?, byName?}`, `members` empty or missing for every member; reply `{sent, skipped, unconfirmed?}`, `sent` the names typed into (a chat's member only once its agent took the line), `skipped` entries `{member, reason}` with `reason` `needs_input` (a prompt showing, or the session's turn held for a person: answered at once), `in_turn` (a chat in a turn, or with lines waiting before it, no question showing), `not_running`, `busy` (a member that runs whose session's turn another line held until the broadcast's 15 s bound ran out, or refused for any other reason while it runs: 64 lines waiting for it already, moving between its terminal and its chat, its program's input stalled; nothing typed), `unknown` or `no_enter` (typed, its carriage return left out because a question came up; see Crew runs), and `unconfirmed`, present only when not empty, the names whose line was queued or written and not yet taken by the broadcast's 15 s bound (it may still arrive; never typed again); `400 invalid_request` for a text with nothing left, or over 4096 bytes, once made one line; `404` when unknown |
 | `GET /api/runs/{run}/links` | admin | `{links, published?, republish?}`: the run's share links, each with `runId` and `active`, the viewers attached through it to its members' sessions; with a switchyard configured, `published` says a member is published there now, and `republish: true` that a running member's publication the switchyard ended has not been made again, which the next run link does; `409 run_record` for a run the server keeps only as its record (one that ended before the server last started, or that it let go with the oldest runs), whose page opens from that record: it has no links, and the error's message says why; `404` when unknown |
 | `GET /api/runs/{run}/commands/{command}` | admin | a command's receipt from the managed runs' ledger (#334): `{command: {id, intent, status, receipt?, createdAt}}`, `status` one of `accepted`, `done`, `failed`, `uncertain`; `404 not_found` for a run or command unknown, or one that is not the admin's; `400 invalid_request` for a command id that is not 1 to 32 of letters, digits, `.`, `_`, `~` and `-`. A read: it never acts, so a client that lost a reply looks here before it sends again |
-| `GET /api/runs/{run}/tasks/{task}` | admin | a managed run's task with every attempt (#334, row 6): `{task, attempts}`, `task` as the run reports it (Managed runs) and `attempts` each `{n, sessionId?, worktree?, branch?, start?, result?, state, stage?, error?, startedAt?, endedAt?, submitted?, checkpoint?, steps?, preview?, where?, context?}`, `submitted` what the attempt submitted (`{summary, commit, issues, verdict, findings}`), `steps` its receipts as the steps route below answers them, `preview` its worktree's preview while the tree answers behind it (Project manifests, under Managed runs), `previewing` a preview checkout of its result while one is open (A candidate's preview) and `where` where it ran (Where an attempt ran, under Managed runs), absent only from a run record saved before the ledger kept it; `context` the context the attempt was given, as the ledger records it, each `{seq, phase, source, title, ref?, pack?, sha256, bytes, at}` (`phase` `task` for a block given at its start, `lookup` for a lookup's pack; never the text, which the route below gives), absent for an attempt given none, for a run the server holds and one read from the ledger alike; for a run the server no longer holds (evicted, or run by a server before this one) the task and its attempts as the ledger has them, with no `preview` and with the `previewing` the server holds, a result a continuation imported read from the run that made it; `404 not_found` for a run or task neither the server nor the ledger has; `503 ledger_unavailable` for a run not held when there is no ledger to read; `400 invalid_request` for an id that is not shaped as one |
+| `GET /api/runs/{run}/tasks/{task}` | admin | a managed run's task with every attempt (#334, row 6): `{task, attempts}`, `task` as the run reports it (Managed runs) and `attempts` each `{n, sessionId?, worktree?, branch?, start?, result?, state, stage?, error?, startedAt?, endedAt?, submitted?, checkpoint?, steps?, preview?, app?, where?, context?}`, `submitted` what the attempt submitted (`{summary, commit, issues, verdict, findings}`), `steps` its receipts as the steps route below answers them, `preview` its worktree's preview until its close, `app` whether the app behind it is `running`, `starting` or `stopped` (Project manifests, under Managed runs), `previewing` a preview checkout of its result while one is open (A candidate's preview) and `where` where it ran (Where an attempt ran, under Managed runs), absent only from a run record saved before the ledger kept it; `context` the context the attempt was given, as the ledger records it, each `{seq, phase, source, title, ref?, pack?, sha256, bytes, at}` (`phase` `task` for a block given at its start, `lookup` for a lookup's pack; never the text, which the route below gives), absent for an attempt given none, for a run the server holds and one read from the ledger alike; for a run the server no longer holds (evicted, or run by a server before this one) the task and its attempts as the ledger has them, with no `preview` and with the `previewing` the server holds, a result a continuation imported read from the run that made it; `404 not_found` for a run or task neither the server nor the ledger has; `503 ledger_unavailable` for a run not held when there is no ledger to read; `400 invalid_request` for an id that is not shaped as one |
 | `GET /api/runs/{run}/tasks/{task}/attempts/{n}/steps` | admin | an attempt's receipts from the ledger (Project manifests below): `{steps}`, by when each started, each `{phase, id, k, state, argv?, url?, dir?, subject?, manifest?, exit?, timedOut?, duration?, error?, ports?, tries, startedAt, finishedAt?, logBytes, logDropped?, logSha256?, where}`, the row whole but for its log, `where` where its command ran (its attempt's; Where an attempt ran, under Managed runs) (`duration` in milliseconds; `exit` once it finished); a run the server let go answers the same; `404 not_found` for a run or attempt the ledger has not; `503 ledger_unavailable`; `400 invalid_request` for an id or number that is not shaped as one |
 | `GET /api/runs/{run}/tasks/{task}/attempts/{n}/steps/{id}/{k}/log` | admin | one receipt's log: `200 text/plain`, the bytes the ledger keeps (at most 1 MiB: the output's head, a line saying how many bytes were dropped, and its last bytes), their SHA-256 in `X-Conductor-Log-SHA256` (exposed to a dev origin's script; a log kept empty answers `200`, empty, with its hash); `404 not_found` for a row the ledger has not, one still running, or one that ended with no log (a check its attempt closed under, a step or prerequisite the recovery concluded); `410 log_dropped` for a log not kept past the run's 64 MiB of logs (its hash and tail stay on the row); fetched with the bearer header, never as a link the browser follows |
 | `GET /api/runs/{run}/tasks/{task}/attempts/{n}/steps/{id}/{k}/repair` | admin | the prepared failed-check request of one receipt (Program item RV1, docs/plans/review-repair.md): `{finding, criteria, plan?, ticket?, recheck}`; `finding` a draft note `{kind: "check", intent: "change", message, check}`, `message` a first draft of its words (at most 1,000 characters), `check` the receipt as the ledger keeps it `{source: "ledger", receipt, run, task, attempt, phase, id, k, subject, argv, exit?, signal?, timedOut, killed, stable, state, error?, where, logSha256?, logBytes, tail, class, chosen, quote, previous?}`, `receipt` its identity `<run>/<task>/<n>/<phase>/<id>/<k>`, `argv` whole, `error` cut to 500 bytes, `tail` the log's last 2 KiB, `class` the server's (`code`, `infrastructure`, `flaky`, `unavailable`, `cancelled`, worked out from the receipt's row, its attempt and the same check's receipts on the same commit in the run's chain), `chosen` and `quote` the person's to change (set to the class and the tail), `previous` the attempt before `{attempt, state, stage?, commit?}`; `criteria` `{source: "ticket", acceptance}` from the package of a run a ticket launched, else `{source: "checks", checks}` the task's checks as the crew names them; `plan` `{id, n}` and `ticket` `{id, key}` the launch's; `recheck` `{allowed, run, revision, attempt, commit, why?}`: whether Check again would be taken now, by the engine's own rule, on the newest run of the receipt's chain (`run`, at `revision`), `attempt` and `commit` the candidate as the receipt names it, `why` the words when not ("continue run X first", "attempt 4 failed since, …"); `404 not_found` for a run, attempt or receipt the ledger has not; `409 task_state` for a receipt that did not fail (running, passed) or a cleanup step's; `503 run_changing` while a continuation of the chain is made; whole, under 512 KiB (`MaxRepairReply`) |
@@ -4038,6 +4038,8 @@ its run, and on no other.
 | `GET /api/runs/{run}/messages` | admin | a managed run's messages in sequence: `{messages}` |
 | `POST /api/sessions/{id}/task/blocked` | the session's agent token, or admin | report what blocks the session's attempt (#334, row 10): body `{reason, message?}` (a reason of one to 500 characters, a message of at most 4,000); reply `{task}` with its `blocker` (`{reason, message?, by, at}`); the session then asks the message (else the reason) as its own question; a `working` report of the attempt, its result, or a person's answer to that question clears the blocker, never its `done` alone: an agent ends its turn to wait for the person; `409 not_running` for an attempt not running; `404 not_an_attempt` |
 | `POST /api/sessions/{id}/task/checkpoint` | the session's agent token, or admin | save where the session's attempt got to, tied to the commit its worktree is at: body `{done, remaining, notes?}` (each at most 4,000 characters, `done` and `remaining` given); reply `{attempt}` with its `checkpoint` (`{done, remaining, notes?, commit, at}`), kept in the ledger; the task's next attempt reads it in its task file, and one after an attempt that ended without a result, or a continuation's first, starts at that commit; `409 no_commit` for a worktree with none; `409 not_running` |
+| `POST /api/sessions/{id}/task/app` | the session's agent token only | start the app of the session's attempt, the services of its worktree's project manifest (The app of an attempt, under Managed runs): an optional body `{again}` (at most 1 KiB, unknown fields refused), `again` true for one that runs to be started anew on the worktree's code as it is; reply `200 {app}` once it answers or has not started, and after 45 s at most, `app` `{state, why?, ports?, preview?}`: `state` `running`, `starting` (ask again to wait for it) or `stopped` with `why` in words (the tree's secret taken out), `ports` by name, `preview` naming `${CONDUCTOR_TREE_SECRET}`; `409 no_app` for an attempt whose manifest names no service; `409 not_running` for one that is not running; `403 agent_only` for the workbench token (a person starts it by the attempt's own route); `404 not_an_attempt` |
+| `POST /api/runs/{run}/tasks/{task}/attempts/{n}/app` | admin (a switchyard's `403 switchyard`) | the same for a person, by the attempt: body and reply as above, answered at once with the app as it is (`starting` as a rule); its state is then read from the preview's label; `404 not_found` for a run the server does not hold and for a task it has not; `409 no_app`; `409 not_running` |
 | `POST /api/sessions/{id}/task/result` | the session's agent token only | submit the attempt's result: body `{summary?, commit?, issues?, verdict?, findings?, doneLines?, addressed?}` (a work task: the commit, HEAD when not given, with a summary of at most 4,000 characters and at most 20 issues, and, for a repair a person asked for, `addressed`: at most 50 `{id, note?}`, each a change of the request by its id, once, with a note of at most 1,000 characters, which the attempt's row keeps with its result as its claim, never the change's resolution; a review: the verdict, `approved` or `needs_changes`, with at most 50 findings `{severity, path?, line?, message, blocks?}`, `blocks` `break` (a person would hit it) or `security` (a security hole), and no `addressed`; in a run whose ticket has done lines also `doneLines`, `{n, met, how}` for each of them once, `how` it was tried in 1 to 500 characters: A review's done lines, under Managed runs); reply `201 {task}` once recorded (the task `verifying`, or `succeeded` when it has no checks), `200 {task}` for the same commit submitted again while the first is verified; `409` with why otherwise, the attempt running on: `dirty_worktree` (the paths in the message), `off_branch`, `commit_mismatch` (the worktree is not at the commit named), `not_from_input`, `review_changed`, `reserved_path`, `submodules`, `stale_attempt` (not the task's active attempt, or another commit while one is verified), `not_running`, `decision_open` (a decision of the attempt's is open, or answered and not applied: see Decisions); `400 bad_result` for a result that does not fit the task's kind or its bounds, or whose `addressed` names a change the attempt's repair does not have (`addressed names a change the request does not have`); `403 agent_only` for the workbench token, as a result is always the agent's own; `404 not_an_attempt` |
 | `GET /api/sessions/{id}/ticket` | the session's agent token, or admin | the Dispatch ticket the session's run was launched from or is linked to (see Dispatch, An attempt's ticket), for `conductor task ticket` and the MCP tool `ticket_read`: `{ticket, labels, milestone}`, `ticket` as `GET /api/dispatch/tickets/{key}` reads it (its last 50 comments among it) as an agent reads it, whichever token asks (What an agent reads of a ticket, below: a title or a description a read of a linked item wrote quoted, a related ticket's such title withheld, the snapshot without what was written on the item but its steps to reproduce, quoted), `labels` the rows of its live labels, by name, and `milestone` its live milestone's row or `null`, which the project's routes give the admin alone; for a run launched from a ticket that ticket, by the run's package, whatever links say (a continuation's sessions find it too), the reply gaining `launch` `{id, rev, plan: {id, n}, digest, changed}` (`rev` the ticket's revision it was launched at, `changed` `{fields, comments, rev}`, what changed of the ticket since, `null` when this store has no such launch); else the live ticket whose live `run` link names the session's run, one at most, a deleted ticket's link holding none; `404 no_ticket` for a session that is no member of a run, for a run no live ticket holds, and for a run whose launching ticket is deleted (saying the run follows its package); `400 invalid_request` for any parameter; under 3.5 MiB, as the ticket's own read; a session of a comparison's lane, whichever token asks, reads the ticket by its run's launch: `{ticket, launch}`, `ticket` `{id, key, number, title, description, acceptance, links, attachments, comments}` holding the statement as launched (the title, description and acceptance criteria the launch's package carries, the title and the description quoted when a read of a linked item wrote them, What an agent reads of a ticket); the links and attachments that were on the ticket before the launch, each as its add recorded it (a link `{id, kind, ref, url, note, createdAt, createdBy}`, nothing set on it later), none removed now; the comments made before the launch that nothing changed since (none of whose rows, its create, an edit or a delete, came after the launch), none deleted now; and a person's comments (a comment whose author is the admin, `admin`, or a user, `user:…`) as they are now, whenever written or edited; a launch whose own change row the store does not hold reads none of the links, attachments and agents' comments from before it, and a person's comments and the statement as launched as for any launch; a comment as `{id, author, by, body, createdAt, editedAt?}`; and `launch` `{id, rev, plan, digest}`; nothing else: no read of a linked item, nothing worked out over the ticket now (no status, close state, counts of what changed, revision or time of its last change); each list is chosen by that rule and then cut, the newest kept: at most 50 comments, 50 links and 50 attachments, under the same 3.5 MiB; two launches of one ticket each read by their own; `404 no_ticket` for a deleted ticket, as above; `409 lane` when that cannot be told (a run no ticket launched, a launch this store does not hold, or a run the engine no longer holds) (A comparison's crew below); a switchyard's `403 switchyard` |
 | `POST /api/sessions/{id}/ticket/comments` | the session's agent token, or admin | comment on that ticket (`comment.add`, Dispatch operations), for `conductor task ticket comment` and the MCP tool `ticket_comment`: body `{opId, body}`, `body` Markdown of 1 to 16 KiB; the comment is the session's member's, `agent:<member>` its author and the actor its operation is kept under, whichever token sent it, with no display name; reply `201 {receipt, comment}`, `200` for the same `opId` sent again, as the admin's comment route; `404 no_ticket` as above; `400 invalid_request` for a body that is not `{opId, body}`, `413 bound` past 64 KiB, and the store's refusals as the admin's route answers them; an agent reads its ticket and comments on it, nothing more; `409 lane` for a session of a comparison's lane, whichever token asks ("a candidate of a trial does not comment on its ticket before the selection: say it in your result's summary"), before the body is read, nothing written, until the comparison's selection is applied: then the selected candidate's own sessions (attempts at its candidate task, the run held by the engine) comment as any run's member does and the guide names `ticket_comment` to them, while its reviewer, the other lanes and a lane that cannot be told stay refused; a switchyard's `403 switchyard` |
@@ -4221,8 +4223,8 @@ A session of a comparison's lane (a candidate's attempt or its review's)
 is one from its creation: the engine gives it its lane as it launches
 it. It calls with its agent token only these routes: its own session's
 (`POST …/events` and `…/attention`, `GET …/guide` and `POST …/open`),
-its attempt's (`GET …/task`, `POST …/task/result`, `…/task/blocked` and
-`…/task/checkpoint`), and its run's, each kept to its lane: the messages
+its attempt's (`GET …/task`, `POST …/task/result`, `…/task/blocked`,
+`…/task/checkpoint` and `…/task/app`), and its run's, each kept to its lane: the messages
 (`POST …/messages`, `GET …/inbox`, `POST …/inbox/ack`; `409 lane` to
 another lane), `GET …/run` (its lane's view), `GET …/ticket` (the
 statement as launched; the links and attachments from before the
@@ -5315,7 +5317,28 @@ as in the attempt (`setup deps changed tracked files: …`). A step's timeout is
 prerequisite and a cleanup step and 600 s for a setup or verify step when it
 gives none.
 
-After the setup steps a tree's services start, in order, each in the tree's
+A setup step that is an npm install (`npm ci`, `npm --prefix web install`
+and the like, naming no package) shares its packages between the trees of
+the crew's folder. The first tree installs as the step says, and its
+`node_modules` is kept as a set in `.conductor/packages`; a later tree
+whose command, npm and Node.js versions and package lists are the same is
+given the set, its files taking no room twice (each a clone on macOS, one
+more name of the same file elsewhere), then npm confirms it and runs the
+project's own scripts (`npm --prefix web install --no-save --prefer-offline
+…`, which is that step's receipt). One tree installs a set at a time, the
+others wait for it. npm puts another file in a file's place, so what an agent
+adds or removes changes no other tree. On Linux, what a program writes into a
+package's file in place shows in the trees that share the file then, and in
+no later one: a set is handed on only byte for byte as npm left it. A tree
+that cannot share installs as the step says. A set nobody asked for in a day
+goes, but the command's last.
+
+An attempt's worktree is ready after its setup steps: its services, the
+app, run once somebody asks for them (The app of an attempt, below). In a
+result's checkout they start before its checks, which nobody asks for, and
+in a candidate's preview as it opens; and then as follows.
+
+A tree's services start in order, each in the tree's
 working directory with the tree's names, a process group of its own beside
 the tree for as long as the tree lives (a service has no timeout): its
 receipt (phase `service`) is put `started` before its process and `running`
@@ -5323,7 +5346,7 @@ with its pid, group and start time before the next service starts, and a
 `running` row the ledger refuses stops it and fails the tree at it. A
 service is a foreground process: one that exits before the tree is ready
 fails the tree at it (stage `service <id>`, "web exited 1 before the tree
-was ready: …"), a probe's try under way cut and a probe it kept from its
+was ready: …"; of a worktree's app "… before the app was ready: …"), a probe's try under way cut and a probe it kept from its
 first try left with `tries` 0 and no exit; one that exits 0, then or once
 the tree is in use (with no `ready` probe a daemonizer's exit comes after
 `tree.ready`), is told "a service must stay in the foreground", for what a
@@ -5346,14 +5369,27 @@ service of the tree (web), changed tracked files: …"), counted as a failing
 check. Then `tree.ready`, the tree's row `ready`, before its session starts
 or its first check runs. The attempt's `preview` (in the run's and the
 task's reads) is its worktree's preview URL from that `tree.ready` until
-the first of the attempt's close and a service of the worktree exiting on
-its own (`service.ended`, and a line in the run log: "task build: attempt 2:
-service web exited 1 while the tree was in use; the preview is withdrawn",
-or for an exit 0 "… exited 0 while the tree was in use: a service must stay
-in the foreground; …"; the attempt goes on), and none while the run stops:
-it is never offered before the probes passed, behind a service stopped or
-gone, or once its port may be another tree's. It is on the server's
-loopback and is not proxied.
+the attempt's close, and none while the run stops: it is never offered once
+its port may be another tree's. It is on the server's loopback and is not
+proxied. Something answers there while the attempt's `app` is `running`.
+
+The app of an attempt. The attempt's `app` (absent when its manifest names
+no service) is `stopped`, `starting` or `running`. It is started by its
+agent (`POST /api/sessions/{id}/task/app`, `task_app`, `conductor task
+app`) or by a person (`POST /api/runs/{run}/tasks/{task}/attempts/{n}/app`,
+which the preview page asks as it opens); two that ask at once share one
+start. A start runs the services in order and waits for the probes, on the
+worktree's code as it is then. A start that fails, and a service that exits
+on its own while the app is in use (`service.ended`, and a line in the run
+log: "task build: attempt 2: service web exited 1 while the app was in use;
+the app is stopped until it is asked for again", or for an exit 0 "…
+exited 0 while the app was in use: a service must stay in the foreground;
+…"), stops the other services and leaves the app `stopped` with why; the
+attempt goes on, and the next to ask starts it anew. So a service that
+cannot start is told to who asked for it, or fails the result whose
+checkout it is started in, and never keeps an attempt from starting. The run
+log names what failed ("task build: attempt 2: the app did not start: service
+web"), and what the service printed is for who asked.
 
 In a checkout, once the tree is ready, the task's checks run and after them
 the manifest's `verify` steps, in order, each a check of the crew's: one at
@@ -5389,8 +5425,26 @@ run's teardown, which no stop cuts: a stop whose time ran out returns with
 (below) kills a cleanup step under way with its group (its receipt
 `interrupted`: "slow was interrupted: the server's shutdown cut it"),
 starts none after it (the run log names those not run), and `tree.ended`
-says `interrupted`, the tree's row too. Nothing is removed: the worktree,
-the checkout and the state directory stay.
+says `interrupted`, the tree's row too. The end of a tree removes nothing:
+the worktree, the checkout and the state directory stay until the run's work
+is merged.
+
+The folders of a finished run go once its work is merged. Every minute the
+server looks at the folders of each run that has an outcome and was not
+stopped (one continued: once its continuation is finished). When every
+result the run took is in the branch the crew's folder has checked out, the
+branch that one follows or the one `origin` calls its own, as this
+repository knows them (nothing is fetched), by a merge or as other commits (a
+squash, a rebase: found with git 2.38 or newer, no merge driver run; a squash
+also once later commits have changed the same lines), or in a result that is,
+each of its worktrees, checkouts and preview checkouts is removed, with what
+git ignores there. One stays when a commit in it is not merged, a file is
+changed (one git is told to pass over too) or not known to git, a repository
+or a submodule is in it (where git ignores it too: another crew's folder is
+one), git's own lock is on it, a session works in it, or a preview of the run
+is open. A run whose folders and branches are as they were at the last look is
+looked at again the next hour. Every branch stays, and the ledger's records
+with it.
 
 A step, a service or a probe that fails in an attempt's worktree, or a
 manifest that cannot be resolved there (stage `setup <id>`, `service <id>`,
@@ -5436,8 +5490,7 @@ tree is quiet (its step or check returned, a session being stopped ended),
 its services are stopped (`SIGTERM` to each one's group, `SIGKILL` after 5
 s, each one's `service.ended`) and its cleanup steps have run, each tree once, also when the task succeeded and its
 session stays idle, its ports let go once that transaction is committed
-(one the ledger refused, once the run's next commit carries it; nothing is
-removed: the state directory stays). A run's stop ends the services of its
+(one the ledger refused, once the run's next commit carries it). A run's stop ends the services of its
 live trees itself, beside its sessions and before it records the stop, so a
 stop the ledger refuses leaves no service running; its trees end once the
 stop is recorded, and a stop whose time ran out returns with `cleaning`
@@ -5740,14 +5793,17 @@ state allows now, `retry`, `accept` and `cancel` in that order, as the
 decision inbox's `crew.TaskCommands` judges them, absent for none and in a
 record: the run page offers these and no others), `paused` and, once every task is terminal, `outcome`
 (`succeeded` when all succeeded, `cancelled` when one was cancelled and none
-failed, `failed` otherwise): the run is `finished` then, its idle sessions
-kept for a look until a stop; a managed run is not finished by its sessions
-ending. With its outcome comes `finishedAt` (RFC 3339, UTC, one timestamp):
-the moment the outcome was set, its end, which nothing logged or ended after
-it moves (its members' sessions stopped later among them), the ledger's row
-keeping it as its `closed_at` so a record after a restart says the same; it
-is absent while the run has no outcome, and gone when a command reopens
-the run. Each member carries the `task` and `attempt` its latest session is.
+failed, `failed` otherwise): the run is `finished` then, and its sessions
+end, each once its agent's turn is over and at most a minute later (none of a
+`failed` run, which stay until its result is accepted, it is continued or it is
+stopped, and none when the run is opened again first; an ended one is read as any other, and,
+as no member of a managed run is, never resumed by hand); a managed run is
+not finished by its sessions ending. With its outcome comes `finishedAt`
+(RFC 3339, UTC, one timestamp): the moment the outcome was set, its end,
+which nothing logged or ended after it moves (its members' sessions stopped
+later among them), the ledger's row keeping it as its `closed_at` so a
+record after a restart says the same; it is absent while the run has no
+outcome, and gone when a command reopens the run. Each member carries the `task` and `attempt` its latest session is.
 
 Where an attempt ran (C10, docs/plans/runtime.md). Every process of a
 managed run starts through one Runtime, chosen once when the run is made or
@@ -6616,7 +6672,10 @@ Brakeman turn answer `401`) and a switchyard's `403 switchyard`.
 answers the attempt's worktree preview while it is
 offered: `{url, tree: "worktree", commit, content, changed,
 changedPaths, changedCut, mutable: true, state: "ready", where, readAt,
-unread?}`; `404 no_preview` when it is not open. With `?seq=N` it
+app?, appWhy?, unread?}`, `app` the state of the app behind it (The app of
+an attempt; absent for a manifest with no service) and `appWhy` why it
+stopped or did not start, scrubbed as the changed paths are; `404
+no_preview` when it is not open. With `?seq=N` it
 answers the candidate's preview checkout `N` (A candidate's preview)
 while it is ready: `{url, tree: "preview", seq, candidate, commit,
 content, changed, changedPaths, changedCut, mutable, state: "ready",

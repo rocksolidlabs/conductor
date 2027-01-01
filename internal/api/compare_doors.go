@@ -52,11 +52,12 @@ var compareDoors = map[string]doorRule{
 	// A view link to the session: a lane's member mints none.
 	"POST /api/sessions/{id}/links/agent": doorRefused,
 	// Its attempt: its task file, its result, its blocker, its
-	// checkpoint.
+	// checkpoint, its worktree's app.
 	"GET /api/sessions/{id}/task":             doorOwn,
 	"POST /api/sessions/{id}/task/result":     doorOwn,
 	"POST /api/sessions/{id}/task/blocked":    doorOwn,
 	"POST /api/sessions/{id}/task/checkpoint": doorOwn,
+	"POST /api/sessions/{id}/task/app":        doorOwn,
 	// A lookup of a context provider: a lane asks no context, as it is
 	// handed none (docs/plans/context-seams.md, CT-2).
 	"POST /api/sessions/{id}/context/lookup": doorRefused,

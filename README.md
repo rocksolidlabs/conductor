@@ -1366,9 +1366,12 @@ run's id is the crew's id and eight hex digits. A crew whose `cwd` is
 below the top of the repository starts in the same subdirectory of its
 worktree. The first worktree adds a `.conductor/` line to the repository's
 `.git/info/exclude`, so the worktrees stay out of `git status` without touching
-a tracked file. Conductor never deletes a worktree or a branch, not when the
-run stops and not when the crew is deleted: remove them yourself with `git
-worktree remove` and `git branch -d` once you have merged what you want. With
+a tracked file. A crew that works through tasks cleans up after itself: once
+its run is finished and its work is merged, its worktrees are removed, but for
+one that holds anything that is not merged. Conductor deletes no other
+worktree, not when a run stops and not when the crew is deleted, and never a
+branch: remove those yourself with `git worktree remove` and `git branch -d`
+once you have merged what you want. With
 *Shared working directory* every member works in the same directory.
 
 **Two nouns.** A *crew* is a saved plan: members, agents, first prompts, who
@@ -1620,9 +1623,9 @@ a view link, that link on a third line, `view <url>`.
 registers `conductor mcp`, a stdio server with the skill's commands as tools:
 `report`, `set_state`, `ask` (with choices), `form_crew`, `add_member`,
 `run_status`, `link`, for a member of a managed run `task_context`,
-`task_result`, `message_send`, `inbox_read`, `inbox_ack`, `task_blocked` and
-`task_checkpoint` (`conductor task context|result|send|inbox|ack|blocked|
-checkpoint` on the command line), and for a member of a run linked to a
+`task_result`, `message_send`, `inbox_read`, `inbox_ack`, `task_blocked`,
+`task_checkpoint` and `task_app` (`conductor task context|result|send|inbox|
+ack|blocked|checkpoint|app` on the command line), and for a member of a run linked to a
 Dispatch ticket `ticket_read` and `ticket_comment` (`conductor task ticket`,
 see [Dispatch](#dispatch)); outside a session the tools say so and do
 nothing.
@@ -2942,8 +2945,9 @@ The repository's own `conductor.manifest.json` serves Conductor in a tree of
 a managed run whose crew reads its manifest from the file: a server of the
 tree's own on the loopback (`go run ./cmd/conductor serve --dev --token-env
 CONDUCTOR_TREE_SECRET`, its data under the tree's state directory,
-publishing nothing) and the web app's dev server proxying to it, so Open in
-Conductor previews the app as the agent changes it, and a capture of it
+publishing nothing) and the web app's dev server proxying to it, which run
+once the agent asks for them or Open in Conductor does, so that it previews
+the app as the agent changes it, and a capture of it
 names the Vue component's file.
 
 The wire protocol is documented in [docs/protocol.md](docs/protocol.md), the

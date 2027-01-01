@@ -296,6 +296,8 @@ type TaskManifest struct {
 	Ports    map[string]int `json:"ports,omitempty"`
 	Preview  string         `json:"preview,omitempty"`
 	Services []string       `json:"services,omitempty"`
+	// onAsk says the services start when the agent asks (app.go).
+	onAsk bool
 }
 
 // taskFile renders a's task files: task.md for the agent, task.json for
@@ -796,9 +798,11 @@ func taskMarkdown(f TaskFile) string {
 			}
 			fmt.Fprintf(&b, " Its ports are this tree's alone while the attempt runs: %s; `CONDUCTOR_PORT_<NAME>` names each in the environment.", strings.Join(ports, ", "))
 		}
-		switch len(m.Services) {
-		case 0:
-		case 1:
+		switch n := len(m.Services); {
+		case n == 0:
+		case m.onAsk:
+			fmt.Fprintf(&b, " Its app (%s) is not running: when you need it, call the `task_app` tool, or run `conductor task app`. It starts the app, waits until it answers, and says where it is or why it did not start. To have it start again on your code as it is then, ask with `again`.", strings.Join(m.Services, ", "))
+		case n == 1:
 			fmt.Fprintf(&b, " Its service %s runs beside your session, started and answering before it began, for as long as the attempt runs.", m.Services[0])
 		default:
 			fmt.Fprintf(&b, " Its services %s run beside your session, started and answering before it began, for as long as the attempt runs.", strings.Join(m.Services, ", "))

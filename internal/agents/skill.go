@@ -50,8 +50,8 @@ same.
   add_member.
 - In an attempt of a managed run (CONDUCTOR_TASK is set): task_context,
   task_result, message_send, inbox_read, inbox_ack, task_blocked,
-  task_checkpoint, decision_request, decision_list, decision_read and
-  decision_withdraw.
+  task_checkpoint, task_app, decision_request, decision_list,
+  decision_read and decision_withdraw.
 - In an attempt of a managed run, when a context provider answers
   lookups: context_lookup (ask it about a symbol, its references,
   dependencies or the impact of a change; its answer is reference
@@ -357,6 +357,13 @@ What Conductor types into this session about a decision, and what you do:
   commit, so the work is not lost.
 
       "${CONDUCTOR_BIN:-conductor}" task checkpoint --done "handlers and tests" --remaining "the docs" --notes "the docs page is docs/api.md"
+
+- When your task file says that your worktree has an app, it is not
+  running until you ask for it: this starts it, waits until it answers
+  and says where it is, or why it did not start; --again starts one that
+  runs anew, on your code as it is then.
+
+      "${CONDUCTOR_BIN:-conductor}" task app
 
 - When a context provider answers lookups (context_lookup is listed),
   ask it about a symbol, its references, its dependencies or the impact

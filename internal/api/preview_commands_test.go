@@ -301,8 +301,8 @@ func TestTheLabelTakesSeqAlone(t *testing.T) {
 	}
 }
 
-// The two command routes and the checkout's label are the admin's: a share
-// link, a session's token, a host token, no token, a Brakeman turn and a
+// The two command routes, the checkout's label and the start of an attempt's
+// app are the admin's: a share link, a session's token, a host token, no token, a Brakeman turn and a
 // provider's principal with a grant are 401; a switchyard 403.
 func TestPreviewCommandRoutesAreAdminOnly(t *testing.T) {
 	fake := exttest.NewFakeIdentity("cloud")
@@ -322,7 +322,7 @@ func TestPreviewCommandRoutesAreAdminOnly(t *testing.T) {
 	b.enable(t, "bk", nil)
 	bsid, btok, _ := b.turnSession(t, b.briefing(t))
 	base := "/api/runs/previewed-0123abcd/tasks/build/attempts/1/preview"
-	routes := [][2]string{{"POST", base}, {"POST", base + "/1/close"}, {"GET", base + "?seq=1"}}
+	routes := [][2]string{{"POST", base}, {"POST", base + "/1/close"}, {"GET", base + "?seq=1"}, {"POST", strings.TrimSuffix(base, "preview") + "app"}}
 	for _, r := range routes {
 		var body any
 		if r[0] == "POST" {

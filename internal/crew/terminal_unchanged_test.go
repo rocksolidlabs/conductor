@@ -144,6 +144,11 @@ func terminalRun(t *testing.T) (string, []*fakeLauncher) {
 	b.WriteString("log:\n")
 	r, _ := e.Get(run.ID)
 	for _, en := range r.Log {
+		// The finished run's agent stops by itself since (letGo), before
+		// the log is read or after.
+		if en.Message == "task build: attempt 1's session ended (succeeded)" {
+			continue
+		}
 		fmt.Fprintf(&b, "%s %s\n", en.Type, clean(en.Message))
 	}
 	b.WriteString("events:\n")

@@ -64,7 +64,7 @@ func TestShutdownEndsAServiceThatIgnoresSIGTERM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runningAttempt(t, e, run.ID, "build", 1)
+	startedApp(t, e, runningAttempt(t, e, run.ID, "build", 1)["sessionId"].(string))
 	pid := servicePid(t, pidFile)
 	if err := syscall.Kill(pid, 0); err != nil {
 		t.Fatalf("the service %d is not running: %v", pid, err)

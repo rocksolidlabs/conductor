@@ -10,9 +10,12 @@ import { expect, standingRoute, stopStrays, task, test, type Api, type Run } fro
 // python3 http.server service on the tree's own port with a URL probe and a
 // preview, and a cleanup step; the run page's receipts under the attempt,
 // each with its log and the SHA-256 the server sent; Open preview on the
-// task's row and in the palette's → actions while the attempt runs, opening
-// a new tab, and gone from both once the task succeeded, its tree ended
-// after with its service's process gone; a prerequisite that fails pauses
+// task's row, which goes to the preview page while the app does not run,
+// that page starting it, and opens a new tab once it does, as in the
+// palette's → actions, and gone from both once the task succeeded, its tree
+// ended after with its service's process gone; an app that does not start,
+// or stops, said on the preview page with why, and started again there; a
+// prerequisite that fails pauses
 // the run with the step named and Resume runs it again; a manifest env name
 // the server does not pass pauses it before any command, the manifest's
 // section saying why; a task cancelled mid-step gets its tree's cleanup
@@ -172,7 +175,7 @@ async function taskRowActions(page: Page, taskId: string) {
   return row
 }
 
-test('the receipts and their logs, Open preview while the attempt runs and gone once it succeeded, and the tree ended after', async ({ page, api, context }) => {
+test('the receipts and their logs, Open preview starting the app while the attempt runs and gone once it succeeded, and the tree ended after', async ({ page, api, context }) => {
   const dir = scratchDir('manifest-preview')
   const gate = join(dir, 'gate')
   const crewId = await manifestCrew(
@@ -191,27 +194,31 @@ test('the receipts and their logs, Open preview while the attempt runs and gone 
     [{ id: 'gate', argv: ['sh', '-c', 'until [ -e "$1" ]; do sleep 0.2; done; echo gate open', 'sh', gate], timeoutSeconds: 600 }],
   )
   const runId = await launch(api, crewId)
-  // The attempt's check runs: its worktree is ready and answers behind its preview.
+  // The attempt's check runs: its worktree is ready, and its preview offered.
   await stepIn(api, runId, 1, 'check:gate:1', 'running')
   let run = await api.run(runId)
   const attempt = task(run, 'build').attempt!
   const preview = attempt.preview ?? ''
   expect(preview).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/)
   const worktree = attempt.worktree!
-  // The test reads the preview itself: the worktree's service answers.
-  const answer = await fetch(preview)
-  expect(answer.status).toBe(200)
-  expect(await answer.text()).toContain('Directory listing')
-  const servicePid = await pidIn(join(worktree, '.conductor', 'state', 'web.pid'))
+  // Nobody has asked for the app: nothing answers behind the preview. The checkout's runs, for its checks.
+  await expect(fetch(preview)).rejects.toThrow()
   const checkoutPid = await pidIn(join(`${worktree}.check`, '.conductor', 'state', 'web.pid'))
-  expect(alive(servicePid) && alive(checkoutPid)).toBe(true)
+  expect(alive(checkoutPid)).toBe(true)
   expect(readFileSync(join(worktree, '.conductor', 'state', 'setup.txt'), 'utf8')).toBe('made by setup\n')
 
-  // The Tasks view: Open preview on the row, a link to a new tab at the preview.
+  // The Tasks view: Open preview on the row goes to the preview page, which starts the app and shows it.
   await page.goto(`/runs/${encodeURIComponent(runId)}?view=tasks`)
   const row = page.locator('[data-task-row="build"]')
   const open = row.locator('[data-task-preview="build"]')
-  await expect(open).toBeVisible()
+  await expect(open).toHaveAttribute('href', `/preview?run=${encodeURIComponent(runId)}&task=build&attempt=1`)
+  await open.click()
+  await expect(page.frameLocator('[data-preview-frame]').locator('body')).toContainText('Directory listing', { timeout: 60_000 })
+  const servicePid = await pidIn(join(worktree, '.conductor', 'state', 'web.pid'))
+  expect(alive(servicePid)).toBe(true)
+
+  // The app runs: Open preview is a link to a new tab at the preview.
+  await page.goBack()
   await expect(open).toHaveAttribute('href', preview)
   await expect(open).toHaveAttribute('target', '_blank')
   const [tab] = await Promise.all([context.waitForEvent('page'), open.click()])
@@ -235,15 +242,16 @@ test('the receipts and their logs, Open preview while the attempt runs and gone 
   await expect(receipts.locator('[data-step-row="setup:state:1"]')).toContainText('exited 0 in')
   await expect(receipts.locator('[data-step-row="setup:state:1"] [data-step-where]')).toHaveText('in worktree')
   await expect(receipts.locator('[data-step-row="setup:state:1"] [data-step-manifest]')).toHaveText(`crew:1`)
-  await expect(receipts.locator('[data-step-row="service:web:1"]')).toHaveAttribute('data-step-state', 'running')
-  await expect(receipts.locator('[data-step-row="service:web:1"] [data-step-ports]')).toContainText('ports web ')
-  await expect(receipts.locator('[data-step-row="ready:up:1"] [data-step-words]')).toContainText(/^ready after \d+ tr(y|ies)$/)
-  await expect(receipts.locator('[data-step-row="ready:up:1"] [data-step-command]')).toHaveText(`GET ${preview}`)
-  // The checkout's steps follow, k counting the attempt's runs of each id.
+  // The checkout's steps follow, k counting the attempt's runs of each id; then the worktree's app, as it was asked for.
   await expect(receipts.locator('[data-step-row="setup:state:2"] [data-step-where]')).toHaveText('in checkout')
+  await expect(receipts.locator('[data-step-row="service:web:1"] [data-step-where]')).toHaveText('in checkout')
   await expect(receipts.locator('[data-step-row="check:gate:1"] [data-step-words]')).toContainText('running since')
+  await expect(receipts.locator('[data-step-row="service:web:2"]')).toHaveAttribute('data-step-state', 'running')
+  await expect(receipts.locator('[data-step-row="service:web:2"] [data-step-ports]')).toContainText('ports web ')
+  await expect(receipts.locator('[data-step-row="ready:up:2"] [data-step-words]')).toContainText(/^ready after \d+ tr(y|ies)$/)
+  await expect(receipts.locator('[data-step-row="ready:up:2"] [data-step-command]')).toHaveText(`GET ${preview}`)
   const order = await receipts.locator('[data-step-row]').evaluateAll((els) => els.map((e) => e.getAttribute('data-step-row')))
-  expect(order.slice(0, 3)).toEqual(['setup:state:1', 'service:web:1', 'ready:up:1'])
+  expect(order).toEqual(['setup:state:1', 'setup:state:2', 'service:web:1', 'ready:up:1', 'check:gate:1', 'service:web:2', 'ready:up:2'])
 
   // Log: the step's text and the hash the route's header carried, which the spec reads itself and checks against the body.
   await receipts.locator('[data-step-log="setup:state:1"]').click()
@@ -290,7 +298,7 @@ test('the receipts and their logs, Open preview while the attempt runs and gone 
   expect(alive(checkoutPid), "the checkout's service is gone").toBe(false)
   const after = await steps(api, runId, 1)
   const byKey = new Map(after.map((s) => [`${s.phase}:${s.id}:${s.k}`, s]))
-  expect(byKey.get('service:web:1')?.state).toBe('finished')
+  expect([byKey.get('service:web:1')?.state, byKey.get('service:web:2')?.state]).toEqual(['finished', 'finished'])
   // Each tree's cleanup step ran once, after its services ended.
   const cleanups = after.filter((s) => s.phase === 'cleanup' && s.id === 'note')
   expect(cleanups.map((s) => [s.state, s.exit])).toEqual([
@@ -300,6 +308,50 @@ test('the receipts and their logs, Open preview while the attempt runs and gone 
   expect(readFileSync(join(worktree, '.conductor', 'state', 'cleaned.txt'), 'utf8')).toBe('cleaned\n')
   // And the page says so under the attempt, its receipts read again with the run.
   await expect(receipts.locator(`[data-step-row="${cleanups[0]!.phase}:${cleanups[0]!.id}:${cleanups[0]!.k}"] [data-step-words]`)).toContainText('exited 0 in')
+})
+
+test('an app that does not start says why on the preview page, and so does one that stops; Start it again starts it there', async ({ page, api }) => {
+  const dir = scratchDir('manifest-app')
+  const gate = join(dir, 'gate')
+  const database = join(dir, 'database')
+  writeFileSync(database, 'here\n')
+  const crewId = await manifestCrew(
+    api,
+    'e2e manifest app',
+    {
+      ports: ['web'],
+      services: [{ id: 'web', argv: ['sh', '-c', 'cat "$1" >/dev/null || exit 3; echo $$ > "$CONDUCTOR_STATE_DIR/web.pid"; exec python3 -m http.server "$CONDUCTOR_PORT_WEB" --bind 127.0.0.1', 'sh', database] }],
+      ready: [{ id: 'up', url: 'http://127.0.0.1:${CONDUCTOR_PORT_WEB}/', intervalSeconds: 1, timeoutSeconds: 60 }],
+      preview: 'http://127.0.0.1:${CONDUCTOR_PORT_WEB}/',
+    },
+    [{ id: 'gate', argv: ['sh', '-c', 'until [ -e "$1" ]; do sleep 0.2; done; echo gate open', 'sh', gate], timeoutSeconds: 600 }],
+  )
+  const runId = await launch(api, crewId)
+  await stepIn(api, runId, 1, 'check:gate:1', 'running')
+  const worktree = task(await api.run(runId), 'build').attempt!.worktree!
+
+  // The app cannot start: the page says why in the service's own words, with nothing framed, and keeps to it.
+  rmSync(database)
+  await page.goto(`/preview?run=${encodeURIComponent(runId)}&task=build&attempt=1`)
+  const stopped = page.locator('[data-preview-app="stopped"]')
+  const why = stopped.locator('[data-preview-app-why]')
+  await expect(why).toContainText('web exited 3', { timeout: 60_000 })
+  await expect(why).toContainText('No such file')
+  await expect(page.locator('[data-preview-frame]')).toHaveCount(0)
+  await expect(page.locator('[data-preview-refresh]')).toBeDisabled()
+
+  // What it lacked is there: started again, it shows.
+  writeFileSync(database, 'here\n')
+  await stopped.locator('[data-preview-app-start]').click()
+  await expect(page.frameLocator('[data-preview-frame]').locator('body')).toContainText('Directory listing', { timeout: 60_000 })
+
+  // It dies while it is looked at: said in its place, and started by nobody but the person.
+  process.kill(await pidIn(join(worktree, '.conductor', 'state', 'web.pid')))
+  await expect(why).toContainText('web', { timeout: 30_000 })
+  await expect(page.locator('[data-preview-frame]')).toHaveCount(0)
+  const started = (await steps(api, runId, 1)).filter((s) => s.phase === 'service').length
+  expect(started, "the checkout's, the one that failed and the one that died").toBe(3)
+  writeFileSync(gate, 'open\n')
 })
 
 test('a prerequisite that fails pauses the run with the step named, and Resume runs it again and goes on', async ({ page, api }) => {

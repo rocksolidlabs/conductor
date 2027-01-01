@@ -17,9 +17,11 @@ import (
 // maxPreviewCommandBody bounds a preview command's body: {commandId}.
 const maxPreviewCommandBody = 1 << 10
 
-// routePreviewCommands adds the two command routes, each the admin's and
-// a switchyard's 403.
+// routePreviewCommands adds the two command routes, and the one that starts
+// the app behind an attempt's own preview (app.go), each the admin's and a
+// switchyard's 403.
 func (s *Server) routePreviewCommands(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/runs/{run}/tasks/{task}/attempts/{n}/app", s.requireAdmin(s.launchingAny(s.handleStartApp)))
 	mux.HandleFunc("POST /api/runs/{run}/tasks/{task}/attempts/{n}/preview", s.requireAdmin(s.launchingAny(s.handlePreviewOpen)))
 	mux.HandleFunc("POST /api/runs/{run}/tasks/{task}/attempts/{n}/preview/{seq}/close", s.requireAdmin(s.launchingAny(s.handlePreviewClose)))
 }

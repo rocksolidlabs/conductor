@@ -9,8 +9,8 @@ import (
 
 // A run finished by its outcome keeps it through the run's Stop and the
 // server's stop and next start: the Stop's reply, the run's read and the
-// list all say finished with its outcome and no stoppedAt, and the Stop
-// has ended the sessions the members kept for a look.
+// list all say finished with its outcome and no stoppedAt, and no session
+// of it is up after the Stop, those whose turn was not over yet included.
 func TestAFinishedRunsStopKeepsItsOutcomeThroughARestart(t *testing.T) {
 	e := readyEnv(t, nil)
 	e.gitRepo(t)
@@ -59,11 +59,6 @@ func TestAFinishedRunsStopKeepsItsOutcomeThroughARestart(t *testing.T) {
 		return r.Outcome == "succeeded" && r.Cleaning == 0
 	}) {
 		t.Fatal("the run did not finish with its trees ended")
-	}
-	for _, sid := range sessions {
-		if l, ok := e.srv.registry.Get(sid); !ok || l.Info().Status.Ended() {
-			t.Fatalf("session %s ended with the run: its member keeps it for a look", sid)
-		}
 	}
 	_, out := e.do("GET", "/api/runs/"+run.ID, adminToken, nil)
 	finished(e, out["run"].(map[string]any), "/api/runs", "its outcome")

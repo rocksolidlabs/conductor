@@ -1286,12 +1286,13 @@ func TestAnActResendsALaunchStillBeingStarted(t *testing.T) {
 	}
 }
 
-// The four decision tools are listed in an attempt's session of a managed
+// The four decision tools, and the one that starts the worktree's app, are
+// listed in an attempt's session of a managed
 // run alone (CONDUCTOR_TASK set), each the table's; a session that is no
 // attempt, or a Brakeman turn's, lists none of them, and the rest of its
 // list is unchanged.
 func TestMCPListsDecisionToolsOnlyInATask(t *testing.T) {
-	decisions := []string{"decision_request", "decision_list", "decision_read", "decision_withdraw"}
+	decisions := []string{"task_app", "decision_request", "decision_list", "decision_read", "decision_withdraw"}
 	env := func(task string) func(string) string {
 		return func(k string) string {
 			if k == "CONDUCTOR_TASK" {

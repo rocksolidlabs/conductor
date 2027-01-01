@@ -274,6 +274,8 @@ export function useTicketCandidates(o: { gate: DispatchOrder; key: () => string;
 
   /** The runs shown with their tasks, in the order given, for the form's choices and the Decisions: not a run read only for a delivery. */
   const runs = computed(() => o.runs().flatMap((r) => (r.linked ? [] : [{ run: r.id, label: r.label, ...(r.startedAt ? { startedAt: r.startedAt } : {}), tasks: byRun.get(r.id) ?? [] }])))
+  /** Whether the candidates of every run shown have been read, or could not be. */
+  const read = computed(() => o.runs().every((r) => r.linked || byRun.has(r.id) || errors.has(r.id)))
   /** The first run shown whose read failed, and why, in words: '' when none. */
   const error = computed(() => {
     for (const r of o.runs()) {
@@ -283,5 +285,5 @@ export function useTicketCandidates(o: { gate: DispatchOrder; key: () => string;
     return ''
   })
 
-  return { byRun, bases, runs, loading, error, reset }
+  return { byRun, bases, runs, read, loading, error, reset }
 }

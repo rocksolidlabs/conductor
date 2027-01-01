@@ -15,6 +15,7 @@ import (
 	"os/user"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1421,6 +1422,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/inbox/ack", s.handleSessionInboxAck)
 	mux.HandleFunc("POST /api/sessions/{id}/task/blocked", s.handleSessionTaskBlocked)
 	mux.HandleFunc("POST /api/sessions/{id}/task/checkpoint", s.handleSessionTaskCheckpoint)
+	// The app of an attempt, asked for by its agent (app.go).
+	mux.HandleFunc("POST /api/sessions/{id}/task/app", s.handleSessionTaskApp)
 	// Durable decisions: an attempt's, the operator's (decisions.go).
 	s.routeDecisions(mux)
 	mux.HandleFunc("GET /api/runs/{run}/messages", s.readable("GET /api/runs/{run}/messages", s.handleRunMessages))
@@ -1719,8 +1722,12 @@ func newInstance() string {
 	return hex.EncodeToString(b[:])
 }
 
-// RunMaintenance garbage-collects ended sessions until ctx is cancelled.
+// RunMaintenance garbage-collects ended sessions, and has the engine remove the
+// folders of finished runs whose work is merged, until ctx is cancelled.
 func (s *Server) RunMaintenance(ctx context.Context) {
+	if s.ledger != nil {
+		go s.runs.TidyFolders(ctx, s.ledger, s.worksIn, s.log)
+	}
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -1740,6 +1747,19 @@ func (s *Server) RunMaintenance(ctx context.Context) {
 			s.sweepLinks(now)
 		}
 	}
+}
+
+// worksIn reports whether a session that has not ended works in dir or below,
+// or one whose process runs on after a stop that failed.
+func (s *Server) worksIn(dir string) bool {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real // as a session's folder is named
+	}
+	in := func(info session.Info) bool {
+		return info.Cwd == dir || strings.HasPrefix(info.Cwd, dir+string(filepath.Separator))
+	}
+	return slices.ContainsFunc(s.registry.List(), func(info session.Info) bool { return !info.Status.Ended() && in(info) }) ||
+		slices.ContainsFunc(s.registry.Holders(), func(d session.Driver) bool { return in(d.Info()) })
 }
 
 // recordsGrace is how long Shutdown waits, past its own context, for the

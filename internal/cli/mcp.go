@@ -84,7 +84,7 @@ type mcpTool struct {
 var mcpHandled = map[string]bool{
 	"report": true, "set_state": true, "ask": true,
 	"form_crew": true, "add_member": true, "run_status": true, "link": true, "open_url": true,
-	"task_context": true, "task_result": true, "message_send": true, "inbox_read": true, "inbox_ack": true, "task_blocked": true, "task_checkpoint": true,
+	"task_context": true, "task_result": true, "message_send": true, "inbox_read": true, "inbox_ack": true, "task_blocked": true, "task_checkpoint": true, "task_app": true,
 	"ticket_read": true, "ticket_comment": true,
 	"decision_request": true, "decision_list": true, "decision_read": true, "decision_withdraw": true,
 	"guide": true, "brakeman_request": true, "observe": true, "brief_submit": true, "act": true,
@@ -105,8 +105,8 @@ var (
 
 // taskOnly is the tools only an attempt's session of a managed run lists
 // (CONDUCTOR_TASK set): the decisions, which an attempt asks and waits
-// for (docs/plans/decisions.md, internal/cli).
-var taskOnly = map[string]bool{"decision_request": true, "decision_list": true, "decision_read": true, "decision_withdraw": true}
+// for (docs/plans/decisions.md, internal/cli), and its worktree's app.
+var taskOnly = map[string]bool{"decision_request": true, "decision_list": true, "decision_read": true, "decision_withdraw": true, "task_app": true}
 
 // lookupOnly is the tools an attempt's session lists only when its guide
 // lists them: context_lookup, when a context provider answers lookups
@@ -611,7 +611,7 @@ func (s *mcpServer) call(ctx context.Context, name string, raw json.RawMessage) 
 		cctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
 		return c.tool(cctx, name, raw)
-	case "form_crew", "add_member", "run_status", "link", "open_url", "task_context", "task_result", "message_send", "inbox_read", "inbox_ack", "task_blocked", "task_checkpoint",
+	case "form_crew", "add_member", "run_status", "link", "open_url", "task_context", "task_result", "message_send", "inbox_read", "inbox_ack", "task_blocked", "task_checkpoint", "task_app",
 		"ticket_read", "ticket_comment", "guide", "decision_request", "decision_list", "decision_read", "decision_withdraw", "context_lookup":
 		c, err := crewClientFromEnv(s.getenv)
 		if err != nil {
@@ -725,6 +725,9 @@ func (s *mcpServer) call(ctx context.Context, name string, raw json.RawMessage) 
 			a, _ := out["attempt"].(map[string]any)
 			cp, _ := a["checkpoint"].(map[string]any)
 			return fmt.Sprintf("checkpoint saved at %v", cp["commit"]), nil
+		case "task_app":
+			again, _ := body["again"].(bool)
+			return startOwnApp(cctx, c, again)
 		case "ticket_read":
 			_, st, err := readSessionTicket(cctx, c)
 			if err != nil {

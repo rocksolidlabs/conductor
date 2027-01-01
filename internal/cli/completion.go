@@ -123,11 +123,11 @@ func completionSpec() []commandSpec {
 		// The session's commands' flags, and recheck's, the admin's.
 		{name: "crew", flags: api(flagSpec{name: "--self", kind: flagValue}, flagSpec{name: "--open"}, flagSpec{name: "--ttl", kind: flagValue}, flagSpec{name: "--label", kind: flagValue}, flagSpec{name: "--quiet"}), words: []string{"create", "add", "status", "link", "recheck"}},
 		{name: "task", flags: []flagSpec{{name: "--page", kind: flagValue}, {name: "--json"}, {name: "--summary", kind: flagValue}, {name: "--commit", kind: flagValue}, {name: "--issue", kind: flagValue}, {name: "--verdict", kind: flagEnum, values: []string{"approved", "needs_changes"}}, {name: "--finding", kind: flagValue}, {name: "--line", kind: flagValue}, {name: "--addressed", kind: flagValue}, {name: "--file", kind: flagFile},
-			{name: "--to", kind: flagValue}, {name: "--after", kind: flagValue}, {name: "--reason", kind: flagValue}, {name: "--message", kind: flagValue}, {name: "--done", kind: flagValue}, {name: "--remaining", kind: flagValue}, {name: "--notes", kind: flagValue},
+			{name: "--to", kind: flagValue}, {name: "--after", kind: flagValue}, {name: "--reason", kind: flagValue}, {name: "--message", kind: flagValue}, {name: "--done", kind: flagValue}, {name: "--remaining", kind: flagValue}, {name: "--notes", kind: flagValue}, {name: "--again"},
 			{name: "--type", kind: flagEnum, values: []string{"clarification", "approval", "assignment"}}, {name: "--question", kind: flagValue}, {name: "--context", kind: flagValue}, {name: "--option", kind: flagValue}, {name: "--recommend", kind: flagValue},
 			{name: "--uncertainty", kind: flagValue}, {name: "--authorizes", kind: flagValue}, {name: "--evidence", kind: flagValue}, {name: "--subject", kind: flagValue}, {name: "--supersedes", kind: flagValue}, {name: "--for", kind: flagValue},
 			{name: "--op", kind: flagEnum, values: []string{"symbol", "references", "dependencies", "impact", "pack"}}, {name: "--symbol", kind: flagValue}, {name: "--path", kind: flagValue}, {name: "--query", kind: flagValue}, {name: "--limit", kind: flagValue}, {name: "--source", kind: flagValue}},
-			words: []string{"context", "result", "send", "inbox", "ack", "blocked", "checkpoint", "ticket", "decide", "decision", "withdraw", "lookup"},
+			words: []string{"context", "result", "send", "inbox", "ack", "blocked", "checkpoint", "app", "ticket", "decide", "decision", "withdraw", "lookup"},
 			after: map[string][]string{"ticket": {"comment"}}},
 		{name: "guide", flags: api(flagSpec{name: "--section", kind: flagEnum, values: []string{"operations", "limits", "host", "receipts", "providers", "briefs"}}, flagSpec{name: "--json"})},
 		// Every flag of every brakeman command (each takes its own), with

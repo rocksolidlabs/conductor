@@ -152,13 +152,15 @@ func daemonizing(id string, redirect bool) Check {
 	return Check{ID: id, Argv: []string{"sh", "-c", line, os.Args[0]}}
 }
 
-// A tree's services run beside it from its services phase, and its ready
+// A tree's services run beside it from its services phase, a worktree's once
+// its app is asked for (app.go), and its ready
 // probes wait for them (EN1 PR-4): a service is a row of phase service put
 // started before its process and running with its pid, beside the tree as
 // long as it lives; a probe by file passes once the service wrote its pid
 // in the state directory, a probe over HTTP (the harness answers it from a
-// map) once its URL answers under 300, each one row with its tries; then
-// tree.ready, with the preview, before the launch. The attempt's preview
+// map) once its URL answers under 300, each one row with its tries. The
+// worktree's tree.ready, with the preview, came before the launch, and before
+// any of them. The attempt's preview
 // is its worktree's URL; the task files name the preview and the
 // services; the session is given CONDUCTOR_PREVIEW_URL. The checkout of
 // the result is a tree of its own, its service on its own port, which the
@@ -177,7 +179,7 @@ func TestATreesServicesRunBesideItAndItsProbesWaitForThem(t *testing.T) {
 	fl.probes.answer(url, http.StatusOK)
 	fl.probes.answer(ckURL, http.StatusNoContent)
 	run := launchManaged(t, e, repoManifestCrew(dir, m, build))
-	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	a := waitApp(t, e, run.ID, "build")
 	wt := a.Attempt.Worktree
 	pid := pidIn(t, stateFile(wt, "web.pid"))
 	if !alive(pid) {
@@ -201,7 +203,7 @@ func TestATreesServicesRunBesideItAndItsProbesWaitForThem(t *testing.T) {
 		t.Fatalf("the probe over HTTP: %+v (asked %d times)", page, fl.probes.tries(url))
 	}
 	kinds := l.kinds(run.ID)
-	for _, o := range [][2]string{{"attempt.workspace", "step.started"}, {"step.running", "step.finished"}, {"step.finished", "tree.ready"}, {"tree.ready", "attempt.launched"}} {
+	for _, o := range [][2]string{{"attempt.workspace", "tree.ready"}, {"tree.ready", "attempt.launched"}, {"attempt.launched", "step.started"}, {"step.running", "step.finished"}} {
 		if !before(kinds, o[0], o[1]) {
 			t.Fatalf("%s before %s: %v", o[0], o[1], kinds)
 		}
@@ -217,7 +219,7 @@ func TestATreesServicesRunBesideItAndItsProbesWaitForThem(t *testing.T) {
 	}
 	md, f := taskFileOf(t, a)
 	if f.Manifest == nil || f.Manifest.Preview != url || !slices.Equal(f.Manifest.Services, []string{"web"}) ||
-		!strings.Contains(md, "Its service web runs beside your session") || !strings.Contains(md, "The preview, what a person opens to look at the work, is "+url+" (`CONDUCTOR_PREVIEW_URL`).") {
+		!strings.Contains(md, "Its app (web) is not running") || !strings.Contains(md, "The preview, what a person opens to look at the work, is "+url+" (`CONDUCTOR_PREVIEW_URL`).") {
 		t.Fatalf("the task file's manifest: %+v\n%s", f.Manifest, md)
 	}
 	fl.mu.Lock()
@@ -264,7 +266,7 @@ func TestATreesServicesRunBesideItAndItsProbesWaitForThem(t *testing.T) {
 // port on the loopback (here an httptest server's, the port scripted): it
 // passes when the URL answers, and one that answers a redirect never
 // passes, the server the redirect names asked nothing: the probe fails at
-// its timeout, each try's answer in its log, in a worktree uncounted.
+// its timeout, each try's answer in its log, and the app has not started.
 func TestAnEngineProbeAsksTheLoopbackAndFollowsNoRedirect(t *testing.T) {
 	t.Run("an answer", func(t *testing.T) {
 		var asked atomic.Int32
@@ -282,7 +284,7 @@ func TestAnEngineProbeAsksTheLoopbackAndFollowsNoRedirect(t *testing.T) {
 		m := Manifest{Ports: []string{"web"}, Services: []Check{serviceLoop("web", "web.pid", false)},
 			Ready: []Probe{{ID: "page", URL: "http://127.0.0.1:${CONDUCTOR_PORT_WEB}/health", IntervalSeconds: 1}}, Preview: "http://127.0.0.1:${CONDUCTOR_PORT_WEB}/"}
 		run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
-		a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+		a := waitApp(t, e, run.ID, "build")
 		want := fmt.Sprintf("http://127.0.0.1:%d/health", port)
 		if page, ok := rowOf(l.stepRows(run.ID, "build", 1), "page", 1); !ok || page.URL != want || page.Error != "" || asked.Load() < 1 {
 			t.Fatalf("the probe: %+v, asked %d", page, asked.Load())
@@ -308,10 +310,8 @@ func TestAnEngineProbeAsksTheLoopbackAndFollowsNoRedirect(t *testing.T) {
 		m := Manifest{Ports: []string{"web"}, Services: []Check{serviceLoop("web", "web.pid", false)},
 			Ready: []Probe{{ID: "page", URL: "http://127.0.0.1:${CONDUCTOR_PORT_WEB}/", IntervalSeconds: 1, TimeoutSeconds: 3}}}
 		run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
-		attemptFailed(t, e, run.ID, "build", 1)
-		row := l.attemptWhen(t, run.ID, "build", 1, failedRow)
-		if row.Stage != "ready page" || !strings.Contains(row.Error, "page did not pass within 3s") {
-			t.Fatalf("attempt 1: %+v", row)
+		if app := askApp(t, e, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning), false); app.State != AppStopped || !strings.Contains(app.Why, "page did not pass within 3s") {
+			t.Fatalf("the app: %+v", app)
 		}
 		// Every try is in the probe's log: the redirect was each one's answer.
 		if page, ok := rowOf(l.stepRows(run.ID, "build", 1), "page", 1); !ok || page.Tries < 1 || !strings.Contains(string(page.Log), "answered 302 Found") || page.URL != fmt.Sprintf("http://127.0.0.1:%d/", port) {
@@ -320,7 +320,6 @@ func TestAnEngineProbeAsksTheLoopbackAndFollowsNoRedirect(t *testing.T) {
 		if n := elsewhere.Load(); n != 0 {
 			t.Fatalf("the redirect was followed: %d requests elsewhere", n)
 		}
-		waitTrue(t, "the run paused", func() bool { r, _ := e.Get(run.ID); return r.Paused })
 		stopRun(t, e, run.ID)
 	})
 }
@@ -328,9 +327,8 @@ func TestAnEngineProbeAsksTheLoopbackAndFollowsNoRedirect(t *testing.T) {
 // A service's row is put started, and committed, before its process
 // exists (the executor finds it in the ledger when it is asked to start
 // the service); a running row the ledger refuses stops the service and
-// reaps it, and fails the tree at the service with the ledger's words, in a
-// worktree uncounted, the run paused. The service's end is recorded with
-// the tree's.
+// reaps it, and the app has not started, with the ledger's words. The
+// service's end is recorded, and the attempt works on.
 func TestAServicesRowComesFirstAndARefusedRunningRowStopsIt(t *testing.T) {
 	dir := newRepo(t)
 	e, _, l := managedEngine(t)
@@ -350,16 +348,13 @@ func TestAServicesRowComesFirstAndARefusedRunningRowStopsIt(t *testing.T) {
 	l.failOn, l.failOnce = "step.running[phase=service]", true
 	l.mu.Unlock()
 	run := launchManaged(t, e, repoManifestCrew(dir, Manifest{Services: []Check{serviceLoop("web", "web.pid", false)}}, work("build", "lead")))
-	attemptFailed(t, e, run.ID, "build", 1)
+	app := askApp(t, e, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning), false)
 	if !startedFirst.Load() {
 		t.Fatal("the service was started before its row was committed")
 	}
-	words := "the ledger could not record the service web: ledger: disk full (injected)"
-	if row := l.attemptWhen(t, run.ID, "build", 1, failedRow); row.Stage != "service web" || row.Error != words {
-		t.Fatalf("attempt 1: %+v", row)
+	if app.State != AppStopped || app.Why != "the ledger could not record the service web: ledger: disk full (injected)" {
+		t.Fatalf("the app: %+v", app)
 	}
-	l.waitTreeRowsEnded(t, run.ID, "build", 1, ledger.TreeWorktree)
-	waitTreesEnded(t, e, run.ID)
 	web, ok := rowOf(l.stepRows(run.ID, "build", 1), "web", 1)
 	if !ok || web.State != ledger.CheckFinished || web.PID == 0 {
 		t.Fatalf("the service's row: %+v", web)
@@ -370,7 +365,9 @@ func TestAServicesRowComesFirstAndARefusedRunningRowStopsIt(t *testing.T) {
 	if p := l.payloads(run.ID, "service.ended"); len(p) != 1 || p[0]["why"] != "the ledger could not record its start" {
 		t.Fatalf("service.ended: %v", p)
 	}
-	waitTrue(t, "the run paused", func() bool { r, _ := e.Get(run.ID); return r.Paused && strings.Contains(r.PausedWhy, words) })
+	if ts := taskOf(t, e, run.ID, "build"); ts.Attempt.State != ledger.AttemptRunning {
+		t.Fatalf("the attempt: %+v", ts.Attempt)
+	}
 	stopRun(t, e, run.ID)
 }
 
@@ -485,7 +482,7 @@ func TestAnEndedTreeLetsGoOfItsServices(t *testing.T) {
 			web := shStep("web", `echo serving; echo $$ > "$CONDUCTOR_STATE_DIR/web.pid"; while :; do sleep 0.05; done`)
 			m := Manifest{Services: []Check{web}, Ready: []Probe{byFile("up", "web.pid")}}
 			run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
-			a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+			a := waitApp(t, e, run.ID, "build")
 			logOf, svcOf := weakService(e, run.ID, "build", 1)
 			if refused {
 				l.mu.Lock()
@@ -528,10 +525,11 @@ func TestAnEndedTreeLetsGoOfItsServices(t *testing.T) {
 	}
 }
 
-// A service is a foreground process: one that exits before its tree is
+// A service is a foreground process: one that exits before its tree, here a
+// result's checkout, is
 // ready fails the tree at it (the phase waiting on a probe that would
 // never pass is told at once), its end recorded with the words, the tree
-// ended after; in a worktree uncounted, the run paused. A service that
+// ended after. A service that
 // dies says how, and one that has exited before the executor hands it
 // over has its end recorded after its running row, never written over by
 // it, the probe after it run no try (tries 0, no exit: the independent
@@ -590,18 +588,18 @@ func TestAServiceThatExitsBeforeTheTreeIsReadyFailsIt(t *testing.T) {
 				ready = nil
 			}
 			run := launchManaged(t, e, repoManifestCrew(dir, Manifest{Services: []Check{tc.service}, Ready: ready}, work("build", "lead")))
-			attemptFailed(t, e, run.ID, "build", 1)
+			commitResult(t, e, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning), "built.txt", "yes\n", "built")
 			row := l.attemptWhen(t, run.ID, "build", 1, failedRow)
 			if row.Stage != "service web" || row.Error != tc.words {
 				t.Fatalf("attempt 1: %+v", row)
 			}
 			if tc.hold {
-				if kinds := l.kinds(run.ID); slices.Contains(kinds, "tree.ready") || slices.Contains(kinds, "service.ended") {
-					t.Fatalf("the tree recorded ready, or the end recorded, while the watcher was held: %v", kinds)
+				if l.eventAt(run.ID, "tree.ready", ofTree(ledger.TreeCheckout)) >= 0 || l.count(run.ID, "service.ended") != 0 {
+					t.Fatalf("the tree recorded ready, or the end recorded, while the watcher was held: %v", l.kinds(run.ID))
 				}
 				release()
 			}
-			l.waitTreeRowsEnded(t, run.ID, "build", 1, ledger.TreeWorktree)
+			l.waitTreeRowsEnded(t, run.ID, "build", 1, ledger.TreeCheckout)
 			waitTreesEnded(t, e, run.ID)
 			rows := l.stepRows(run.ID, "build", 1)
 			web, ok := rowOf(rows, "web", 1)
@@ -630,12 +628,11 @@ func TestAServiceThatExitsBeforeTheTreeIsReadyFailsIt(t *testing.T) {
 			if p := l.payloads(run.ID, "service.ended"); len(p) != 1 || p[0]["why"] != "it exited before the tree was ready" {
 				t.Fatalf("service.ended: %v", p)
 			}
-			if kinds := l.kinds(run.ID); slices.Contains(kinds, "tree.ready") || slices.Contains(kinds, "attempt.launched") || !before(kinds, "step.running", "service.ended") {
+			if kinds := l.kinds(run.ID); l.eventAt(run.ID, "tree.ready", ofTree(ledger.TreeCheckout)) >= 0 || !before(kinds, "step.running", "service.ended") {
 				t.Fatalf("the tree was ready, or the service's end came before its running row: %v", kinds)
 			}
-			waitTrue(t, "the run paused", func() bool { r, _ := e.Get(run.ID); return r.Paused })
 			if tc.daemon {
-				child := pidIn(t, stateFile(row.Worktree, "daemon.pid"))
+				child := pidIn(t, stateFile(row.Worktree+".check", "daemon.pid"))
 				if !alive(child) {
 					t.Fatalf("the daemon %d, not the tree's, was ended with it", child)
 				}
@@ -646,10 +643,10 @@ func TestAServiceThatExitsBeforeTheTreeIsReadyFailsIt(t *testing.T) {
 	}
 }
 
-// A service that exits while a probe's try is under way fails the tree at
+// A service that exits while a probe's try is under way ends the start at
 // the service at once (Codex's review of #441, round 1): the try is cut, a
 // command's group killed or a fetch's context ended, never left to run on
-// to the probe's timeout, an hour here; the stage is the service's, and
+// to the probe's timeout, an hour here; why is the service's, and
 // the probe's row says so with its one try.
 func TestAServiceThatExitsCutsAProbesTryUnderWay(t *testing.T) {
 	url := fmt.Sprintf("http://127.0.0.1:%d/", fakePortsFirst)
@@ -667,6 +664,7 @@ func TestAServiceThatExitsCutsAProbesTryUnderWay(t *testing.T) {
 			}
 			web := shStep("web", `while [ ! -e "`+gates+`/die" ]; do sleep 0.05; done; echo leaving; exit 1`)
 			run := launchManaged(t, e, repoManifestCrew(dir, Manifest{Ports: []string{"web"}, Services: []Check{web}, Ready: []Probe{probe}}, work("build", "lead")))
+			beginApp(t, e, run.ID, "build")
 			probePid := 0
 			if byURL {
 				waitFake(t, "the probe asked", func() bool { return fl.probes.tries(url) > 0 })
@@ -681,13 +679,10 @@ func TestAServiceThatExitsCutsAProbesTryUnderWay(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(gates, "die"), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			attemptFailed(t, e, run.ID, "build", 1)
-			words := "web exited 1 before the tree was ready: leaving"
-			if row := l.attemptWhen(t, run.ID, "build", 1, failedRow); row.Stage != "service web" || row.Error != words {
-				t.Fatalf("attempt 1: %+v", row)
+			words := "web exited 1 before the app was ready: leaving"
+			if why := appStopped(t, e, run.ID, "build"); why != words {
+				t.Fatalf("why the app stopped: %q", why)
 			}
-			l.waitTreeRowsEnded(t, run.ID, "build", 1, ledger.TreeWorktree)
-			waitTreesEnded(t, e, run.ID)
 			rows := l.stepRows(run.ID, "build", 1)
 			held, ok := rowOf(rows, "held", 1)
 			if !ok || held.State != ledger.CheckFinished || held.Tries != 1 || held.Error != words {
@@ -699,7 +694,7 @@ func TestAServiceThatExitsCutsAProbesTryUnderWay(t *testing.T) {
 			if probePid != 0 && alive(probePid) {
 				t.Fatalf("the probe's try %d outlived its cut", probePid)
 			}
-			if p := l.payloads(run.ID, "service.ended"); len(p) != 1 || p[0]["why"] != "it exited before the tree was ready" {
+			if p := l.payloads(run.ID, "service.ended"); len(p) != 1 || p[0]["why"] != "it exited before the app was ready" {
 				t.Fatalf("service.ended: %v", p)
 			}
 			stopRun(t, e, run.ID)
@@ -709,10 +704,10 @@ func TestAServiceThatExitsCutsAProbesTryUnderWay(t *testing.T) {
 
 // A service that exits 0 once its tree is in use is told the foreground
 // rule all the same (the independent review of #441, finding 2): with no
-// ready probe the tree is ready once its services run, and a daemonizer's
+// ready probe the app runs once its services do, and a daemonizer's
 // exit comes after it (held here until the attempt runs). Its row, its
 // service.ended and the run log's line say a service must stay in the
-// foreground, the preview is withdrawn and the attempt goes on. The daemon
+// foreground, the app is stopped and the attempt goes on. The daemon
 // it started, outside its group, is not the tree's: the test ends it.
 func TestAServiceThatExits0OnceTheTreeIsInUseIsToldTheRule(t *testing.T) {
 	dir, gates := newRepo(t), t.TempDir()
@@ -721,10 +716,7 @@ func TestAServiceThatExits0OnceTheTreeIsInUseIsToldTheRule(t *testing.T) {
 		`while [ ! -e "$CONDUCTOR_STATE_DIR/daemon.ready" ] || [ ! -e "` + gates + `/exit" ]; do sleep 0.05; done; exit 0`
 	m := Manifest{Ports: []string{"web"}, Services: []Check{{ID: "web", Argv: []string{"sh", "-c", line, os.Args[0]}}}, Preview: "http://127.0.0.1:${CONDUCTOR_PORT_WEB}/"}
 	run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
-	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
-	if url := fmt.Sprintf("http://127.0.0.1:%d/", fakePortsFirst); a.Attempt.Preview != url {
-		t.Fatalf("the preview after tree.ready: %q", a.Attempt.Preview)
-	}
+	a := waitApp(t, e, run.ID, "build")
 	daemon := pidIn(t, stateFile(a.Attempt.Worktree, "daemon.pid"))
 	t.Cleanup(func() { syscall.Kill(daemon, syscall.SIGKILL) })
 	if err := os.WriteFile(filepath.Join(gates, "exit"), nil, 0o600); err != nil {
@@ -732,18 +724,18 @@ func TestAServiceThatExits0OnceTheTreeIsInUseIsToldTheRule(t *testing.T) {
 	}
 	waitFake(t, "web's end recorded", func() bool { return len(l.payloads(run.ID, "service.ended")) == 1 })
 	const rule = "a service must stay in the foreground"
-	if p := l.payloads(run.ID, "service.ended")[0]; p["id"] != "web" || p["exit"] != 0 || p["why"] != "it exited 0 while the tree was in use: "+rule {
+	if p := l.payloads(run.ID, "service.ended")[0]; p["id"] != "web" || p["exit"] != 0 || p["why"] != "it exited 0 while the app was in use: "+rule {
 		t.Fatalf("service.ended: %v", p)
 	}
-	if row, _ := rowOf(l.stepRows(run.ID, "build", 1), "web", 1); row.State != ledger.CheckFinished || row.Exit != 0 || row.Error != "web exited 0 while the tree was in use: "+rule {
+	if row, _ := rowOf(l.stepRows(run.ID, "build", 1), "web", 1); row.State != ledger.CheckFinished || row.Exit != 0 || row.Error != "web exited 0 while the app was in use: "+rule {
 		t.Fatalf("web's row: %+v", row)
 	}
 	r, _ := e.Get(run.ID)
-	want := "task build: attempt 1: service web exited 0 while the tree was in use: " + rule + "; the preview is withdrawn"
+	want := "task build: attempt 1: service web exited 0 while the app was in use: " + rule + "; the app is stopped until it is asked for again"
 	if !slices.ContainsFunc(r.Log, func(en session.ActivityEntry) bool { return en.Message == want }) {
 		t.Fatalf("the run log has no %q", want)
 	}
-	if ts := taskOf(t, e, run.ID, "build"); ts.Attempt.Preview != "" || ts.Attempt.State != ledger.AttemptRunning {
+	if ts := taskOf(t, e, run.ID, "build"); ts.Attempt.App != AppStopped || ts.Attempt.State != ledger.AttemptRunning {
 		t.Fatalf("the attempt after its service's exit: %+v", ts.Attempt)
 	}
 	if !alive(daemon) {
@@ -926,16 +918,16 @@ func TestACheckoutRefusedAtAService(t *testing.T) {
 	stopRun(t, e, run.ID)
 }
 
-// The attempt's preview is offered while its worktree answers behind it,
-// and never else (EN1 PR-4): none before tree.ready (a probe held at a
-// gate), the URL after it; none once the attempt's close is committed,
+// The attempt's preview is offered from its worktree's tree.ready, its app
+// beside it stopped, starting (a probe held at a gate) or running, until the
+// attempt closes, and never else (EN1 PR-4): none once the close is committed,
 // read while the tree's services are still being stopped (their stops held
 // at a gate), and none after; still none when the next tree draws the
 // number its tree let go. A service of the worktree that exits on its own
-// after tree.ready withdraws it too: service.ended with its exit, the
-// preview gone in that transaction, a line in the run log, the attempt
-// still running and its other service stopped only when it closes.
-func TestTheAttemptsPreviewIsOfferedWhileItsTreeAnswers(t *testing.T) {
+// while the app runs stops the app: service.ended with its exit, a line in the
+// run log, its other service stopped, the attempt still running and its
+// preview still offered.
+func TestTheAttemptsPreviewIsOfferedWhileItsTreeIsThere(t *testing.T) {
 	m := Manifest{Ports: []string{"web"}, Services: []Check{serviceLoop("web", "web.pid", false), serviceLoop("db", "db.pid", false)},
 		Ready: []Probe{{ID: "page", URL: "http://127.0.0.1:${CONDUCTOR_PORT_WEB}/", IntervalSeconds: 1}}, Preview: "http://127.0.0.1:${CONDUCTOR_PORT_WEB}/"}
 	url := fmt.Sprintf("http://127.0.0.1:%d/", fakePortsFirst)
@@ -953,15 +945,16 @@ func TestTheAttemptsPreviewIsOfferedWhileItsTreeAnswers(t *testing.T) {
 		})
 		stopping, openStops := gateStops(t, e)
 		run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
+		if a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning).Attempt; a.Preview != url || a.App != AppStopped {
+			t.Fatalf("the preview after tree.ready: %q, the app %q", a.Preview, a.App)
+		}
+		beginApp(t, e, run.ID, "build")
 		waitFake(t, "the probe asked", func() bool { return fl.probes.tries(url) > 0 })
-		if p := previewOf(t, e, run.ID, "build"); p != "" {
-			t.Fatalf("a preview before tree.ready: %q", p)
+		if a := taskOf(t, e, run.ID, "build").Attempt; a.Preview != url || a.App != AppStarting {
+			t.Fatalf("the preview while a probe is held: %q, the app %q", a.Preview, a.App)
 		}
 		close(gate)
-		a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
-		if a.Attempt.Preview != url {
-			t.Fatalf("the preview after tree.ready: %q", a.Attempt.Preview)
-		}
+		a := waitApp(t, e, run.ID, "build")
 		wt := a.Attempt.Worktree
 		pids := []int{pidIn(t, stateFile(wt, "web.pid")), pidIn(t, stateFile(wt, "db.pid"))}
 		if err := e.CancelTask(t.Context(), run.ID, "build"); err != nil {
@@ -1007,41 +1000,36 @@ func TestTheAttemptsPreviewIsOfferedWhileItsTreeAnswers(t *testing.T) {
 		e, fl, l := managedEngine(t)
 		fl.probes.answer(url, http.StatusOK)
 		run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
-		a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
-		if a.Attempt.Preview != url {
-			t.Fatalf("the preview after tree.ready: %q", a.Attempt.Preview)
-		}
+		a := waitApp(t, e, run.ID, "build")
 		wt := a.Attempt.Worktree
 		web, db := pidIn(t, stateFile(wt, "web.pid")), pidIn(t, stateFile(wt, "db.pid"))
 		syscall.Kill(web, syscall.SIGKILL)
-		waitFake(t, "web's end recorded", func() bool { return len(l.payloads(run.ID, "service.ended")) == 1 })
-		if p := l.payloads(run.ID, "service.ended")[0]; p["id"] != "web" || p["signal"] != "killed" || p["why"] != "it exited while the tree was in use" {
+		waitFake(t, "both ends recorded", func() bool { return len(l.payloads(run.ID, "service.ended")) == 2 })
+		if p := l.payloads(run.ID, "service.ended"); p[0]["id"] != "web" || p[0]["signal"] != "killed" || p[0]["why"] != "it exited while the app was in use" ||
+			p[1]["id"] != "db" || p[1]["signal"] != "terminated" || p[1]["why"] != "another service of the app had exited" {
 			t.Fatalf("service.ended: %v", p)
 		}
 		ts := taskOf(t, e, run.ID, "build")
-		if ts.Attempt.Preview != "" || ts.Attempt.State != ledger.AttemptRunning {
+		if ts.Attempt.Preview != url || ts.Attempt.App != AppStopped || ts.Attempt.State != ledger.AttemptRunning {
 			t.Fatalf("the attempt after its service's own exit: %+v", ts.Attempt)
 		}
 		r, _ := e.Get(run.ID)
-		line := "task build: attempt 1: service web was ended by a signal (killed) while the tree was in use; the preview is withdrawn"
+		line := "task build: attempt 1: service web was ended by a signal (killed) while the app was in use; the app is stopped until it is asked for again"
 		if !slices.ContainsFunc(r.Log, func(en session.ActivityEntry) bool { return en.Message == line }) {
 			t.Fatalf("the run log has no %q", line)
 		}
-		if row, _ := rowOf(l.stepRows(run.ID, "build", 1), "web", 1); row.State != ledger.CheckFinished || row.Signal != "killed" || !strings.HasPrefix(row.Error, "web was ended by a signal (killed) while the tree was in use") {
+		if row, _ := rowOf(l.stepRows(run.ID, "build", 1), "web", 1); row.State != ledger.CheckFinished || row.Signal != "killed" || !strings.HasPrefix(row.Error, "web was ended by a signal (killed) while the app was in use") {
 			t.Fatalf("web's row: %+v", row)
 		}
-		if !alive(db) {
-			t.Fatal("db was stopped with web, before the attempt closed")
+		if alive(db) {
+			t.Fatalf("db %d outlived its app", db)
 		}
 		if err := e.CancelTask(t.Context(), run.ID, "build"); err != nil {
 			t.Fatal(err)
 		}
 		l.waitTreeRowsEnded(t, run.ID, "build", 1, ledger.TreeWorktree)
 		waitTreesEnded(t, e, run.ID)
-		if alive(db) {
-			t.Fatalf("db %d outlived its tree", db)
-		}
-		if p := l.payloads(run.ID, "service.ended"); len(p) != 2 || p[1]["id"] != "db" || !strings.HasPrefix(p[1]["why"].(string), "attempt 1 cancelled") {
+		if p := l.payloads(run.ID, "service.ended"); len(p) != 2 {
 			t.Fatalf("service.ended: %v", p)
 		}
 		stopRun(t, e, run.ID)
@@ -1061,7 +1049,7 @@ func TestAStopEndsTheServicesBeforeItReturns(t *testing.T) {
 		dir := newRepo(t)
 		e, _, l := managedEngine(t)
 		run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
-		a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+		a := waitApp(t, e, run.ID, "build")
 		pid := pidIn(t, stateFile(a.Attempt.Worktree, "web.pid"))
 		stopRun(t, e, run.ID)
 		if alive(pid) {
@@ -1093,7 +1081,7 @@ func TestAStopEndsTheServicesBeforeItReturns(t *testing.T) {
 			}
 		})
 		run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
-		a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+		a := waitApp(t, e, run.ID, "build")
 		pid := pidIn(t, stateFile(a.Attempt.Worktree, "web.pid"))
 		short, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -1160,6 +1148,7 @@ func TestAStopOwnsAServiceBeingStarted(t *testing.T) {
 		awaiting := make(chan string, 1)
 		e.awaitingStart = func(id string) { awaiting <- id }
 		run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
+		beginApp(t, e, run.ID, "build")
 		var pid int
 		select {
 		case pid = <-made:
@@ -1220,6 +1209,7 @@ func TestAStopOwnsAServiceBeingStarted(t *testing.T) {
 			<-hold
 		}
 		run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
+		beginApp(t, e, run.ID, "build")
 		select {
 		case <-reached:
 		case <-time.After(20 * time.Second):
@@ -1259,7 +1249,7 @@ func TestAStopTheLedgerRefusesLeavesNoServiceRunning(t *testing.T) {
 	m := Manifest{Ports: []string{"web"}, Services: []Check{serviceLoop("web", "web.pid", false)}, Ready: []Probe{{ID: "page", URL: "http://127.0.0.1:${CONDUCTOR_PORT_WEB}/", IntervalSeconds: 1}},
 		Preview: "http://127.0.0.1:${CONDUCTOR_PORT_WEB}/"}
 	run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
-	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	a := waitApp(t, e, run.ID, "build")
 	if a.Attempt.Preview != url {
 		t.Fatalf("the preview: %q", a.Attempt.Preview)
 	}
@@ -1305,7 +1295,7 @@ func TestARunWhoseTreeIsEndingIsNotEvicted(t *testing.T) {
 	t.Cleanup(func() { maxRuns = old })
 	stopping, openStops := gateStops(t, e)
 	run := launchManaged(t, e, repoManifestCrew(dir, Manifest{Services: []Check{serviceLoop("web", "web.pid", false)}}, work("build", "lead")))
-	waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	waitApp(t, e, run.ID, "build")
 	if err := e.CancelTask(t.Context(), run.ID, "build"); err != nil {
 		t.Fatal(err)
 	}
@@ -1351,7 +1341,7 @@ func TestTheShutdownsCutOffKillsTheServices(t *testing.T) {
 	m := Manifest{Ports: []string{"web"}, Services: []Check{serviceLoop("web", "web.pid", true)}, Ready: []Probe{{ID: "page", URL: "http://127.0.0.1:${CONDUCTOR_PORT_WEB}/", IntervalSeconds: 1}},
 		Preview: "http://127.0.0.1:${CONDUCTOR_PORT_WEB}/"}
 	run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
-	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	a := waitApp(t, e, run.ID, "build")
 	pid := pidIn(t, stateFile(a.Attempt.Worktree, "web.pid"))
 	// A deadline the reserve takes all of: the cut-off is now.
 	ctx, cancel := context.WithTimeout(context.Background(), teardownReserve)
@@ -1383,7 +1373,7 @@ func TestAServiceLeftRunningAcrossARestartIsReportedNotSignalled(t *testing.T) {
 	}
 	e.UseLedger(SQLLedger(ld))
 	run := launchManaged(t, e, repoManifestCrew(dir, Manifest{Services: []Check{serviceLoop("web", "web.pid", false)}}, work("build", "lead")))
-	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	a := waitApp(t, e, run.ID, "build")
 	pid := pidIn(t, stateFile(a.Attempt.Worktree, "web.pid"))
 	// The owner ends here: its ledger closed with the service running.
 	if err := ld.Close(); err != nil {
@@ -1438,7 +1428,7 @@ func TestATreeLeftEndingAfterItsServicesIsEndedByTheRecovery(t *testing.T) {
 		}
 	})
 	run := launchManaged(t, e, repoManifestCrew(dir, Manifest{Services: []Check{serviceLoop("web", "web.pid", false)}, Ready: []Probe{byFile("up", "web.pid")}}, work("build", "lead")))
-	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	a := waitApp(t, e, run.ID, "build")
 	commitResult(t, e, a, "built.txt", "yes\n", "built")
 	waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
 	kinds := []string{<-held, <-held}

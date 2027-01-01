@@ -197,7 +197,7 @@ describe('taskActions', () => {
     expect(taskActions(task({ state: 'failed', attempt: { n: 2, state: 'failed', result: 'abc' }, commands: ['retry'] }), live).accept).toBe(false)
   })
   it('offers retry and accept on a failed task the engine names them on, cancel on a live one, open and copy with an attempt', () => {
-    expect(taskActions(task({ state: 'failed', attempt: { n: 3, state: 'failed', result: 'abc', sessionId: 's', branch: 'crew/r/build.3' }, commands: ['retry', 'accept'] }), served)).toEqual({ retry: true, accept: true, cancel: false, open: true, copyBranch: true, showResult: false, preview: '', inConductor: false, candidate: true, previewing: null, askWhy: true })
+    expect(taskActions(task({ state: 'failed', attempt: { n: 3, state: 'failed', result: 'abc', sessionId: 's', branch: 'crew/r/build.3' }, commands: ['retry', 'accept'] }), served)).toEqual({ retry: true, accept: true, cancel: false, open: true, copyBranch: true, showResult: false, preview: '', previewStarts: false, inConductor: false, candidate: true, previewing: null, askWhy: true })
     expect(taskActions(task({ state: 'failed', attempt: { n: 3, state: 'failed' } }), live).accept).toBe(false)
     expect(taskActions(task({ state: 'cancelled', commands: ['retry'] }), live)).toMatchObject({ retry: true, accept: false, cancel: false })
     expect(taskActions(task({ state: 'running', attempt: { n: 1, state: 'running', sessionId: 's' }, commands: ['cancel'] }), live)).toMatchObject({ retry: false, cancel: true, open: true })
@@ -238,6 +238,13 @@ describe('taskActions', () => {
     expect(taskActions(task({ state: 'ready' }), live).preview).toBe('')
     // Nor is it second-guessed: the run's other fields do not take it away or add it.
     expect(taskActions(task({ state: 'running', attempt: { n: 1, state: 'running', preview: url } }), { stoppedAt: 'x', record: true, resumedBy: 'n' }).preview).toBe(url)
+  })
+  it('sends Open preview to the preview page until its app runs: that page starts it, and nothing answers before', () => {
+    const preview = 'http://127.0.0.1:41234/'
+    const starts = (a: Partial<RunAttempt>) => taskActions(task({ state: 'running', attempt: { n: 1, state: 'running', ...a } }), live).previewStarts
+    expect([starts({ preview, app: 'stopped' }), starts({ preview, app: 'starting' }), starts({ preview, app: 'running' })]).toEqual([true, true, false])
+    // No services to start, or no preview: as it was.
+    expect([starts({ preview }), starts({ app: 'stopped' })]).toEqual([false, false])
   })
 })
 

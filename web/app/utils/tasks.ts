@@ -242,8 +242,10 @@ export interface TaskActionSet {
   open: boolean
   copyBranch: boolean
   showResult: boolean
-  /** The attempt's preview URL while its worktree answers behind it (EN1), else ''. */
+  /** The attempt's preview URL while its worktree is there (EN1), else ''. */
   preview: string
+  /** Nothing answers at `preview` yet: Open preview goes to the preview page, which starts the app and shows it once it runs. */
+  previewStarts: boolean
   /** Open in Conductor: the preview page frames the attempt's preview while it is offered (docs/plans/browser-evidence.md). */
   inConductor: boolean
   /**
@@ -264,8 +266,8 @@ export interface TaskActionSet {
  * server still holds and no continuation owns (`409 run_continued`); Ask Brakeman why on one that failed, was cancelled or is
  * blocked. The engine judges what the page cannot see: an Accept anyway takes any attempt kept since a withdrawal that submitted a
  * commit, of any kind, and a stopped run still takes its commands. Open preview follows the attempt's `preview` alone: the server
- * sets it at its worktree's `tree.ready` and clears it at the attempt's close, at a service's own exit and while the run stops, so
- * nothing here second-guesses it. A run a provider launched whose time limit has passed at `now` (its `origin`'s deadline) takes
+ * sets it at its worktree's `tree.ready` and clears it at the attempt's close and while the run stops, so nothing here second-guesses
+ * it; whether its app runs is the attempt's `app`. A run a provider launched whose time limit has passed at `now` (its `origin`'s deadline) takes
  * no Retry and no Accept anyway: each would start an attempt, which the server refuses (`time_limit_passed`). A task that will never run
  * (neverRuns) is offered what the server names on it as any other: Cancel, which the engine takes. Preview this candidate
  * is offered only on a run whose read carries its project manifest (`manifest`): the server refuses a candidate's preview of a run
@@ -283,6 +285,7 @@ export function taskActions(t: RunTask, run: Pick<RunInfo, 'record' | 'resumedBy
     copyBranch: !!t.attempt?.branch,
     showResult: !!t.result,
     preview: t.attempt?.preview ?? '',
+    previewStarts: !!t.attempt?.preview && !!t.attempt.app && t.attempt.app !== 'running',
     inConductor: !!t.attempt?.preview,
     candidate: !!t.attempt?.result && !t.attempt.previewing && !run.resumedBy && !!run.manifest,
     previewing: t.attempt?.previewing && t.attempt.previewing.state !== 'ending' ? { seq: t.attempt.previewing.seq, state: t.attempt.previewing.state } : null,

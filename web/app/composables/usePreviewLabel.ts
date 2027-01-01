@@ -1,4 +1,4 @@
-import { getCurrentInstance, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, getCurrentInstance, onBeforeUnmount, ref, watch } from 'vue'
 import { TREE_SECRET_NAME, type LabelRead, type PreviewLabel } from '~/utils/capture'
 
 /** What a label is read for: an attempt's preview, its candidate's checkout by `seq`. */
@@ -18,17 +18,36 @@ export function labelPath(t: LabelTarget): string {
   return t.seq ? `${base}?seq=${t.seq}` : base
 }
 
+/** The route that starts the app behind target's preview. */
+export function appPath(t: LabelTarget): string {
+  return labelPath({ ...t, seq: undefined }).replace(/preview$/, 'app')
+}
+
 /**
  * The revision label of an attempt's preview (docs/protocol.md, The preview label), read every 5 s and at every move of the run's
  * revision (`revision`, which its run events bring), never while the page is hidden, and at once when it shows again; `read()` asks
  * now, for a selection's moment. `missing` once the route says the preview is not open (`404 no_preview`). Reads overlapping each
  * other are answered in any order: only the last one started is kept.
+ *
+ * The label says whether the app behind the preview runs. It runs only once somebody asks for it, and opening its preview asks: once
+ * for each target, at its first label. `app` is its state for the page, starting from the ask on, and `why` why it is stopped;
+ * `startApp` asks again.
  */
 export function usePreviewLabel(target: () => LabelTarget | null, revision: () => unknown = () => 0) {
   const { request } = useApi()
   const label = ref<PreviewLabel | null>(null)
   const error = ref('')
   const missing = ref(false)
+  /** The apps asked for whose answer is still out, by their routes, and what each last refusal said: another target may be chosen meanwhile. */
+  const asking = ref<string[]>([])
+  const refused = ref<Record<string, string>>({})
+  const here = () => {
+    const t = target()
+    return t && !t.seq ? appPath(t) : ''
+  }
+  const app = computed(() => (asking.value.includes(here()) ? 'starting' : label.value?.app))
+  const why = computed(() => label.value?.appWhy || refused.value[here()] || '')
+  let opened = ''
   let started = 0
   let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -58,6 +77,27 @@ export function usePreviewLabel(target: () => LabelTarget | null, revision: () =
       return null
     }
   }
+
+  async function startApp() {
+    const path = here()
+    if (!path || asking.value.includes(path)) return
+    asking.value = [...asking.value, path]
+    refused.value = { ...refused.value, [path]: '' }
+    try {
+      await request(path, { method: 'POST' })
+      await read()
+    } catch (e) {
+      refused.value = { ...refused.value, [path]: (e as Error).message }
+    } finally {
+      asking.value = asking.value.filter((p) => p !== path)
+    }
+  }
+  watch(label, (l) => {
+    const path = l?.app ? here() : ''
+    if (!path || path === opened) return
+    opened = path
+    if (l!.app === 'stopped') void startApp()
+  })
 
   function schedule() {
     if (timer) clearTimeout(timer)
@@ -102,7 +142,7 @@ export function usePreviewLabel(target: () => LabelTarget | null, revision: () =
   }
   if (getCurrentInstance()) onBeforeUnmount(stop)
 
-  return { label, error, missing, read, moment, stop }
+  return { label, error, missing, app, why, startApp, read, moment, stop }
 }
 
 /** How long a label that could not be read is not asked for again by a read ahead (a list that primes at every redraw would ask at each). */

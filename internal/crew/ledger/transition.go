@@ -654,6 +654,32 @@ func (l *Ledger) Runs(ctx context.Context) ([]RunRow, error) {
 	return l.runs(ctx, "ORDER BY created_at, id")
 }
 
+// RunFolder is where a run's attempts worked: one of their worktrees, whose
+// parent is the run's folder.
+type RunFolder struct{ ID, State, ContinuedBy, Worktree string }
+
+// RunFolders reads the runs that made a worktree, oldest first.
+func (l *Ledger) RunFolders(ctx context.Context) ([]RunFolder, error) {
+	db, err := l.conn()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT r.id, r.state, r.continued_by, MIN(a.worktree) FROM runs r JOIN attempts a ON a.run_id = r.id AND a.worktree != '' GROUP BY r.id ORDER BY r.created_at, r.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RunFolder
+	for rows.Next() {
+		var r RunFolder
+		if err := rows.Scan(&r.ID, &r.State, &r.ContinuedBy, &r.Worktree); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // runCols are the runs columns a RunRow is read from, in its scan order.
 const runCols = `id, crew_id, crew, base, state, outcome, paused, revision, continued_from, continued_by, created_at, closed_at, paused_why, manifest, ticket, package`
 

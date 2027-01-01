@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -142,6 +143,47 @@ func task(t *testing.T, stdin string, args ...string) (int, string, error) {
 	var out strings.Builder
 	code, err := runTask(context.Background(), args, strings.NewReader(stdin), &out, io.Discard)
 	return code, out.String(), err
+}
+
+// task app and the tool task_app start the worktree's app and say where it is,
+// that it is still starting, or, as an error, why it did not start; --again
+// asks for one that runs to be started anew.
+func TestTaskAppSaysWhereItIsOrWhyNot(t *testing.T) {
+	var (
+		answer string
+		asked  []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		asked = append(asked, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization")+" "+strings.TrimSpace(string(body)))
+		_, _ = io.WriteString(w, `{"app":`+answer+`}`)
+	}))
+	t.Cleanup(srv.Close)
+	inSession(t, srv)
+	for _, tc := range []struct{ answer, text, failed string }{
+		{`{"state":"running","ports":{"web":4401,"api":4400},"preview":"http://127.0.0.1:4401/"}`, "the app runs: api at 127.0.0.1:4400, web at 127.0.0.1:4401; its preview is http://127.0.0.1:4401/ ($CONDUCTOR_PREVIEW_URL)", ""},
+		{`{"state":"running"}`, "the app runs", ""},
+		{`{"state":"starting"}`, "the app is still starting: ask again to wait for it", ""},
+		{`{"state":"stopped","why":"service web: exited with 3"}`, "", "the app did not start: service web: exited with 3"},
+	} {
+		answer, asked = tc.answer, nil
+		code, out, err := task(t, "", "app", "--again")
+		reply := mcpRun(t, os.Getenv, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_app","arguments":{}}}`)[0]
+		text, isErr := toolText(t, reply)
+		if tc.failed != "" {
+			if code != 1 || err == nil || err.Error() != tc.failed || out != "" || !isErr || !strings.Contains(text, tc.failed) {
+				t.Errorf("%s: %d %v %q, the tool %v %q", tc.answer, code, err, out, isErr, text)
+			}
+		} else if code != 0 || err != nil || out != tc.text+"\n" || isErr || text != tc.text {
+			t.Errorf("%s: %d %v %q, the tool %v %q", tc.answer, code, err, out, isErr, text)
+		}
+		if want := []string{`POST /api/sessions/s1/task/app Bearer agent-tok {"again":true}`, `POST /api/sessions/s1/task/app Bearer agent-tok {"again":false}`}; !slices.Equal(asked, want) {
+			t.Errorf("asked %q, want %q", asked, want)
+		}
+	}
+	if code, _, _ := task(t, "", "app", "web"); code != 2 {
+		t.Errorf("an argument: exit %d, want 2", code)
+	}
 }
 
 // task context prints every page of the task in order, one page when

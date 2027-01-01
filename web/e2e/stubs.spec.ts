@@ -120,11 +120,13 @@ test("runInfo's run, its tasks in each state the day holds, its members and serv
       same(`GET a ${t.state} task (${r.name}'s ${t.id})`, await stub(`/api/runs/${run.id}/tasks/${mine!.id}`), readOf, ['task', 'decisions'])
     }
     for (const m of whole.members) {
-      const mine = [...run.members, ...pending.members].find((x) => x.status === m.status)
-      expect(mine, `the stub has a ${m.status} member`).toBeTruthy()
+      // One that has ended, as a finished run's have: the running one's keys, and when it did.
+      const status = m.status === 'ended' ? 'running' : m.status
+      const mine = [...run.members, ...pending.members].find((x) => x.status === status)
+      expect(mine, `the stub has a ${status} member`).toBeTruthy()
       seen.add(`member ${m.status}`)
       // A member waiting on a question: the run's own.
-      same(`a ${m.status} member (${r.name}'s ${m.name})`, mine as unknown as Record<string, unknown>, m as unknown as Record<string, unknown>, ['needsInput'])
+      same(`a ${m.status} member (${r.name}'s ${m.name})`, mine as unknown as Record<string, unknown>, m as unknown as Record<string, unknown>, ['needsInput', 'endedAt'])
     }
     // The candidates: a page, one task's, and a task's candidate (one that succeeded, as the stub's are).
     const cands = '[].candidates.*'
@@ -151,7 +153,7 @@ test("runInfo's run, its tasks in each state the day holds, its members and serv
     }
   }
   // The day holds these, so each was compared.
-  for (const s of ['run', 'task succeeded', 'task running', 'task failed', 'task ready', 'task blocked', 'member running', 'member pending', 'candidate', 'no ticket']) expect([...seen], s).toContain(s)
+  for (const s of ['run', 'task succeeded', 'task running', 'task failed', 'task ready', 'task blocked', 'member running', 'member pending', 'member ended', 'candidate', 'no ticket']) expect([...seen], s).toContain(s)
   // A paging read the server refuses, refused as it refuses it.
   const ledger = names['Ledger migration']!
   const refused = await api.call<{ error: { code: string } }>('GET', `/api/runs/${ledger}/candidates?after=nope`)

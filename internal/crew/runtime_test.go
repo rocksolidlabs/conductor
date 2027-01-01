@@ -71,7 +71,7 @@ func TestEveryProcessOfARunGoesThroughTheRuntime(t *testing.T) {
 	if run.ID != id {
 		t.Fatalf("the run is %s", run.ID)
 	}
-	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	a := waitApp(t, e, run.ID, "build")
 	commitResult(t, e, a, "built.txt", "yes\n", "built")
 	waitTask(t, e, run.ID, "build", ledger.TaskSucceeded, 1)
 	waitTreesEnded(t, e, run.ID)

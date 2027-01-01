@@ -57,6 +57,10 @@ export interface PreviewLabel {
   readAt: string
   /** Why the tree's changes were not read now (the read failed or ran out of its time). */
   unread?: string
+  /** The app behind a worktree's preview, which runs only once somebody asks for it; absent where the services run with the tree. */
+  app?: 'stopped' | 'starting' | 'running'
+  /** Why the app stopped or did not start. */
+  appWhy?: string
 }
 
 /** What the pane read of the label at a selection: the moment's revision (dispatch.TreeRead as the create takes it). */
@@ -518,7 +522,7 @@ export function draftSources(hints: ReadonlyArray<{ how: string; file: string; l
   return [...out.filter((s) => !s.vendor), ...out.filter((s) => s.vendor)]
 }
 
-/** The preview page of an attempt, `&seq=` for its candidate's checkout (Open in Conductor). */
+/** The preview page of an attempt, `&seq=` for its candidate's checkout (Open in Conductor). Opening it starts the attempt's app. */
 export function previewPath(t: { run: string; task: string; attempt: number; seq?: number }): string {
   const q = new URLSearchParams({ run: t.run, task: t.task, attempt: String(t.attempt) })
   if (t.seq) q.set('seq', String(t.seq))

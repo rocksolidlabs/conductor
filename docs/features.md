@@ -241,6 +241,63 @@ that order.
   link grants. Content appears only after the guest joins.
 - **No Runs nav item** until there is something behind it.
 
+## Light folders for a crew's agents (#1488; 2026-12-31)
+
+The owner's five lines, from the plan of 2026-12-31 to make crews work
+anywhere, and what came of each. No setting was added.
+
+- **A second worktree gets its packages in seconds and takes almost no
+  extra disk.** An npm install among a manifest's setup steps is run once per
+  package list: the first worktree installs as the manifest says, the next
+  is given the same files (clones on macOS, hard links elsewhere) and npm
+  confirms it. A Mac volume that makes no clones installs in every worktree,
+  as before. Measured on this repository's own web packages (40,199 files):
+  a clean install takes 46 to 78 seconds and 747 MB, a shared one 17 seconds
+  and 20 MB. pnpm, Bun, uv and Go share by themselves.
+- **An agent adds or removes a package; no other worktree changes.** npm puts
+  another file in a file's place and never writes into one, so what it does
+  is its own worktree's. The exception, on Linux, is a program that rewrites
+  a package's file in place, such as a project's own patch script: that shows
+  in the worktrees that share the file now, as with pnpm's store. It is never
+  handed on: packages are shared only byte for byte as npm left them, so the
+  next worktree, and with it the checkout a result is checked in, installs
+  anew.
+- **The project's package list changes; Conductor installs once, and later
+  worktrees share the new set.** Two worktrees that ask at once install once.
+  A set that no worktree asked for in a day goes, but the last one.
+- **The app's servers start only when an agent or a person uses them.** The
+  agent asks with one call (`task_app`, `conductor task app`; `--again` starts
+  it on the code as it is then) and is told where it answers or why it did
+  not start; a person's opening of the preview is the ask, and the preview
+  page says that it is starting, or why it stopped, with Start it again.
+  Two that ask at once share one start, and a service that dies takes the
+  others with it, so that an app runs whole or not at all. A finished piece
+  of work still has its app started once, in the checkout its checks run in:
+  that it starts is part of what is checked. A server listening on the
+  app's port in its place, to start it at the first request, was tried on
+  paper and dropped: an agent that frees a port by ending who listens
+  there would end Conductor.
+- **A crew finishes, and its agents stop; once its work is merged, its
+  folders go away by themselves; folders with unmerged work stay.** Each
+  session ends with its agent's turn, a minute later at most; it stays to be
+  read, and is not started again. A crew that failed has not finished: its
+  agents stay, to be asked what went wrong, until somebody retries it, accepts
+  its result, continues it or stops it. Merged is what git finds in the project's
+  own branches, whoever hosts them: a merge, a squash and a rebase alike.
+  (Later work often changes a squash's lines again: of 232 merges of this
+  repository replayed as squashes, 230 are still seen with all the later ones
+  on top, where a look at the last commit alone saw about half after five.) A
+  folder stays while it holds a commit, a change or a file that is not
+  merged, while another repository or another crew's folder is in it, or
+  while somebody works in it, and no branch is ever removed.
+  What git ignores goes with its folder. Finished crews of before the update
+  are looked at the same way.
+
+Not here: a folder whose work was merged only on the host, until the person
+has pulled or fetched; one rebased there commit by commit whose lines later
+work changed before that; packages of a crew that runs on another machine;
+yarn's packages.
+
 ## Start on a ticket (#1333; 2026-12-22)
 
 - **Start is the ticket page's main action** (`DispatchStart.vue`). With an
@@ -6237,8 +6294,9 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   `tasks`, `paused` and `outcome` and is finished by the outcome, not by its
   sessions ending; PauseRun, CancelTask and RetryTask drive it; Stop ends the
   attempts and waits for the checks. A run finished by its outcome (succeeded,
-  failed or cancelled) leaves its members' sessions running, in their terminals
-  or as chats, for a look; stopping them, one by one or with the run's Stop
+  failed or cancelled) left its members' sessions running for a look; since
+  #1488 each ends with its agent's turn, but a failed run's, which stay for
+  whoever decides what becomes of it; stopping them sooner, one by one or with the run's Stop
   (which ends an open preview of it too), records no stop: the run stays
   finished with its outcome, in the ledger and on every page, through the
   server's stop and its next start too (#1193). The engine's launch gate is lifted with a
@@ -8672,7 +8730,8 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   the crew's own, counted by the server at each change (`crew:<revision>` on
   every receipt), or `conductor.manifest.json`, read at each tree's commit
   (`file:<blob>`); a crew saved with `setup` runs it as the manifest's setup
-  phase, unchanged on disk. Before the first attempt the prerequisites run
+  phase, unchanged on disk. (Since #1488 a worktree's services start once
+  they are asked for, and its preview is offered whether they run or not.) Before the first attempt the prerequisites run
   once in the crew's directory, and a missing tool or host variable pauses
   the dispatch with the step named, nothing spent; each tree (an attempt's
   worktree, a result's checkout) gets its ports (`CONDUCTOR_PORT_<NAME>`), its

@@ -936,3 +936,116 @@ func TestRunBoundedEndsWithItsContext(t *testing.T) {
 		t.Fatalf("an ended context: %v", err)
 	}
 }
+
+// AllIn finds a branch's changes in what it was merged into, also when they
+// came as one other commit and more was made beside them; not a branch with
+// one change more, nor one that conflicts. It changes nothing of the
+// repository and runs no merge driver the configuration names: a file that
+// needs one has not been merged, as far as it can say.
+func TestAllIn(t *testing.T) {
+	dir := repo(t)
+	ctx := context.Background()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := Run(ctx, dir, args...)
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(out)
+	}
+	put := func(name, body string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "-A")
+		git("commit", "-q", "-m", name)
+		return git("rev-parse", "HEAD")
+	}
+	main := git("symbolic-ref", "--short", "HEAD")
+	git("checkout", "-q", "-b", "work")
+	first := put("a.txt", "a\n")
+	work := put("README.md", "# repo\n\nONE\ntwo\n")
+	git("checkout", "-q", main)
+	put("other.txt", "beside\n")
+	in := func(commit string) bool {
+		t.Helper()
+		before := git("status", "--porcelain") + git("for-each-ref")
+		ok, err := AllIn(ctx, dir, commit, "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after := git("status", "--porcelain") + git("for-each-ref"); after != before {
+			t.Fatalf("the repository changed from %q to %q", before, after)
+		}
+		return ok
+	}
+	if in(work) {
+		t.Fatal("work nobody merged is in")
+	}
+	put("a.txt", "a\n")
+	if !in(first) || in(work) {
+		t.Fatal("a branch's first change is merged, its second is not")
+	}
+	put("README.md", "# repo\n\nONE\ntwo\n")
+	put("README.md", "# repo, more\n\nONE\ntwo\n")
+	if !in(work) {
+		t.Fatal("work merged as other commits, with more beside it, is not in")
+	}
+	put("README.md", "# repo\n\nthree\ntwo\n")
+	if in(work) {
+		t.Fatal("work that conflicts is in")
+	}
+	// Squashed into one commit, work is in whatever becomes of its lines later;
+	// it is not where another commit changed the same files.
+	for _, squashed := range []bool{true, false} {
+		git("checkout", "-q", "--detach", first+"^")
+		if squashed {
+			git("merge", "-q", "--squash", work)
+		} else if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("other\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		put("beside.txt", "beside\n")
+		if !squashed {
+			put("README.md", "# repo\n\nother\ntwo\n")
+			git("reset", "-q", "--soft", "HEAD~2")
+			git("commit", "-q", "-m", "other")
+		}
+		put("a.txt", "b\n")
+		put("README.md", "# repo\n\nthree\ntwo\n")
+		if in(work) != squashed {
+			t.Fatalf("work squashed %v, its lines changed later: in %v", squashed, !squashed)
+		}
+	}
+	// Work that takes back what its branch had changed is not in where that
+	// change is, though all was as the work has it before the branch came; and
+	// work that changes nothing is in nowhere but where its commit is.
+	git("checkout", "-q", "-b", "trunk", first+"^")
+	put("set.txt", "flag: off\n1\n2\n3\n4\n5\nend\n")
+	git("checkout", "-q", "-b", "side")
+	put("set.txt", "flag: on\n1\n2\n3\n4\n5\nend\n")
+	taken := put("set.txt", "flag: off\n1\n2\n3\n4\n5\nend\n")
+	git("checkout", "-q", "trunk")
+	put("set.txt", "flag: off\n1\n2\n3\n4\n5\nthe end\n")
+	if in(taken) {
+		t.Fatal("work that changes nothing is in")
+	}
+	git("merge", "-q", "--no-ff", "-m", "side", taken+"^")
+	if in(taken) {
+		t.Fatal("work that takes back a change is in where the change is")
+	}
+	git("checkout", "-q", main)
+	// A driver that would take the branch's side and say so.
+	ran := filepath.Join(t.TempDir(), "ran")
+	git("config", "merge.theirs.driver", "touch '"+ran+"' && cp %B %A")
+	put(".gitattributes", "README.md merge=theirs\n")
+	if in(work) {
+		t.Fatal("work a merge driver would have to merge is in")
+	}
+	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the merge driver ran: %v", err)
+	}
+	if ok, _ := AllIn(ctx, dir, "no-such-commit", "HEAD"); ok {
+		t.Fatal("a commit that is not there is in")
+	}
+}

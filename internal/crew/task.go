@@ -806,11 +806,15 @@ type AttemptState struct {
 	// in a task's own read from the ledger; the run's read leaves them out.
 	Steps []StepState `json:"steps,omitempty"`
 	// Preview is the URL a person opens to look at the attempt's work: its
-	// worktree's preview, from the worktree's tree.ready until the first
-	// of the attempt's close and a service of the worktree exiting on its
-	// own; "" otherwise, for a run that is stopping, and for a run the
-	// engine has let go (steps.go).
+	// worktree's preview, from the worktree's tree.ready until the
+	// attempt's close; "" otherwise, for a run that is stopping, and for a
+	// run the engine has let go (steps.go). It answers while App is
+	// running, or absent.
 	Preview string `json:"preview,omitempty"`
+	// App is the state of the attempt's app (AppStopped, AppStarting or
+	// AppRunning; app.go): absent, as Preview is, and for an attempt with
+	// none.
+	App string `json:"app,omitempty"`
 	// Where is where the attempt ran, its run's Runtime's Where (native for
 	// the native one): its row's. A run record saved before the ledger
 	// kept it has none.
@@ -902,6 +906,9 @@ func (r *run) attemptState(a *attempt) AttemptState {
 	as := attemptStateOf(a)
 	if !r.stopping {
 		as.Preview = a.preview
+		if t := a.appTree(); t != nil {
+			as.App = t.appNow().State
+		}
 		as.Previewing = a.previewing.previewing()
 	}
 	return as
@@ -1419,6 +1426,9 @@ func (e *Engine) commitHeld(ctx context.Context, r *run, first firstTx, judge fu
 	if r.endPending {
 		r.endPending = false
 		e.noteEndLater(r)
+		if r.stoppedAt == nil && r.outcome != ledger.OutcomeFailed {
+			e.letGo(r)
+		}
 	}
 	// The attempts whose cancel this commit made durable: their contexts
 	// end (a check or a setup under way with them) and their sessions go.

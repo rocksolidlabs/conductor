@@ -1156,10 +1156,10 @@ No wire protocol is touched; no replication, so no conflict rules.
 
 ## Out of scope
 
-- Removing a worktree, a checkout or a state directory: Conductor removes
-  nothing it made (`worktree.go`'s rule stands); cleanup is the manifest's own
-  commands, the services ended and the ports released. A `conductor crew
-  clean` is a later item.
+- Removing a worktree, a checkout or a state directory: cleanup is the
+  manifest's own commands, the services ended and the ports released.
+  (Since #1488 a finished run's folders are removed once its work is
+  merged: R7 below.)
 - A preview reachable from another machine (the phone on the LAN, a shared
   link) and the in-app capture of it: item PV1 builds on `preview`.
 - A preview that is not an HTTP server on the loopback (a static build
@@ -1169,8 +1169,8 @@ No wire protocol is touched; no replication, so no conflict rules.
 - Any sandbox for steps and services: they run as the user, like checks;
   the Boxcar seam (item C10, F) is where that would come.
 - Sharing caches between trees: the user's own caches (`HOME` is passed to
-  every step and session) are shared as today; nothing inside a tree is
-  shared, and no symlinking of `node_modules` or the like is offered.
+  every step and session) are shared as today. (Since #1488 the packages of
+  an npm install are shared between trees: R10 below.)
 - Manifests for crews that start by rules (legacy crews): a manifest needs
   tasks, as `setup` does.
 - Manifest templates, a manifest catalog, a CLI that runs a manifest by hand.
@@ -1721,7 +1721,10 @@ overturned is rewritten here before the PRs are cut.
 - **R4, a tree's services live as long as the tree.** The attempt's end
   ends its services and runs its cleanup, also when the task succeeded and
   the session stays idle for inspection. Reason: one predictable rule;
-  looking at a result afterwards is PV1's business.
+  looking at a result afterwards is PV1's business. *Changed 2026-12-31,
+  the owner's (#1488): a worktree's services start once somebody asks for
+  them, and end with the tree as before; a checkout's start before its
+  checks as before.*
 - **R5, the host manages the values.** A manifest names its `env`; a name
   reaches a step or a session only when the server's `envPassthrough`
   allows it, and a value is never stored. Reason: a checked-in file must
@@ -1741,7 +1744,10 @@ overturned is rewritten here before the PRs are cut.
   services ended and the ports released; worktrees, checkouts and state
   directories stay for inspection; a process that outlived the owner is
   reported at the next start and never signalled. Reason: `worktree.go`'s
-  rule today, and a pid after a restart is nobody's.
+  rule today, and a pid after a restart is nobody's. *Ended for folders
+  2026-12-31, the owner's (#1488): once a finished run's work is merged its
+  folders are removed; one that holds anything unmerged stays, and every
+  branch does. The rule on processes stands.*
 - **R8, Conductor's own names are `CONDUCTOR_*`.** The ports, the state
   directory and the preview reach steps and sessions as
   `CONDUCTOR_PORT_<NAME>`, `CONDUCTOR_STATE_DIR` and
@@ -1755,7 +1761,10 @@ overturned is rewritten here before the PRs are cut.
 - **R10, no cache sharing.** Nothing inside a tree is shared; the user's
   caches under `HOME` are reached as today. Reason: every sharing scheme
   (symlinks, copies) breaks the isolation a worktree gives; a project that
-  needs one names its cache directory in its own tool's environment.
+  needs one names its cache directory in its own tool's environment. *Ended
+  for npm's packages 2026-12-31, the owner's (#1488): a second tree shares
+  the first one's files, and what npm changes in one tree is that tree's
+  alone.*
 - **R11, the migration's number** is the one after main's when the PR is
   cut; the Program gives C10 version 5, and the second of the two to land
   takes 6.

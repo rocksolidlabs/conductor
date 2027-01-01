@@ -142,10 +142,10 @@ func TestAClosedAttemptsCandidatePreviewOpens(t *testing.T) {
 	if label, ok := e.ReadPreview(run.ID, "build", 1, 1); !ok || label.Preview != url || label.Secret == "" || label.Root != dir {
 		t.Fatalf("the label: %+v %v", label, ok)
 	}
-	// Its receipts: the attempt's, after the worktree's (k 1) and the
-	// checkout's (k 2), in the preview's checkout.
-	for _, id := range []string{"deps", "web", "up"} {
-		r, ok := rowOf(l.stepRows(run.ID, "build", 1), id, 3)
+	// Its receipts: the attempt's, after the worktree's (its setup's alone:
+	// nobody asked for its app) and the checkout's, in the preview's checkout.
+	for id, k := range map[string]int{"deps": 3, "web": 2, "up": 2} {
+		r, ok := rowOf(l.stepRows(run.ID, "build", 1), id, k)
 		if !ok || r.Dir != checkout || r.Subject != ts.Attempt.Result {
 			t.Fatalf("the preview's %s receipt: %+v %v\n%s", id, r, ok, rowWords(l.stepRows(run.ID, "build", 1)))
 		}
@@ -314,7 +314,7 @@ func TestALateStepOfAnEndedPreviewWritesNothing(t *testing.T) {
 	l.previewWhen(t, run.ID, "build", 1, 1, "ending", func(r ledger.PreviewRow) bool { return r.Why == whyPreviewClosed })
 	close(gate)
 	l.previewWhen(t, run.ID, "build", 1, 1, "ended", previewEndedRow)
-	if r, ok := rowOf(l.stepRows(run.ID, "build", 1), "page", 3); !ok || r.State != ledger.CheckFinished {
+	if r, ok := rowOf(l.stepRows(run.ID, "build", 1), "page", 2); !ok || r.State != ledger.CheckFinished {
 		t.Fatalf("the late probe's receipt: %+v %v", r, ok)
 	}
 	if w := l.writers(run.ID, "build", 1, 1); !slices.Equal(w, []string{"OpenPreview", "PreviewEnding", "EndPreview"}) {

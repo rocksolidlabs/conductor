@@ -80,6 +80,7 @@ export const BUSY: Record<string, 'working' | 'finished'> = {
   'proto-size-limits': 'working',
   'docs-checks-day': 'finished',
   'rail-squares-light': 'working',
+  'wrap-the-changelog': 'finished',
 }
 
 /**
@@ -628,12 +629,15 @@ const PARTS: Record<PartName, Part> = {
       await d.listedRef('runs', `decision:${n.approval}`)
       await d.sessionsOf(n['Ledger migration'], 'migrator', (s) => s.attention?.state === 'working', "migrate's session is working")
       await d.sessionsOf(n['Ledger migration'], 'approver', (s) => s.attention?.state === 'needs_input' && s.attention?.decision === n.approval, "verify's session mirrors its approval")
-      // Release notes, succeeded.
+      // Release notes, succeeded: its member's session ends with it.
       n['Release notes'] = await d.launchCrew(crew('Release notes', [{ name: 'writer', agentId: 'worker-cli' }], [{ id: 'notes', member: 'writer', kind: 'work', instructions: 'Write the release notes.' }]))
       await d.runUntil(n['Release notes'], 'Release notes succeeds', (r) => r.outcome === 'succeeded', DAY_RUN_MS)
       // Each member's one session left: the attempts before a member's last have ended.
       await d.oneSessionPerMember(n['Ledger migration'])
-      await d.oneSessionPerMember(n['Release notes'])
+      budget(DAY_STEP_MS)
+      await expect
+        .poll(async () => (await d.listSessions()).filter((s) => s.crew?.runId === n['Release notes'] && s.status === 'running').length, { timeout: DAY_STEP_MS, message: "the finished run's agent has stopped" })
+        .toBe(0)
       return n
     },
   },
