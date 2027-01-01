@@ -362,8 +362,8 @@ func TestACancelledLookIsNoBeginning(t *testing.T) {
 }
 
 // A run begins with the attempt that gets a worktree, and with nothing before it:
-// not with one cancelled while the machine was looked at, and not with one the
-// ledger refused. The run looks again at its next attempt.
+// not with one cancelled or stopped while the machine was looked at, and not with
+// one the ledger refused. The run looks again at its next attempt.
 func TestARunBeginsWithItsAttemptsWorktree(t *testing.T) {
 	ask := func(t *testing.T, e *Engine, m *fakeMachine, dir, id string, again func() error) {
 		t.Helper()
@@ -376,21 +376,28 @@ func TestARunBeginsWithItsAttemptsWorktree(t *testing.T) {
 			t.Errorf("the run waits %q", r.Waits)
 		}
 	}
-	t.Run("cancelled", func(t *testing.T) {
-		e, fl, _ := managedEngine(t)
+	// during has act done while the run first looks at the machine, which has room.
+	during := func(e *Engine, act func(r *run)) *fakeMachine {
 		m := onMachine(e)
 		var once sync.Once
 		e.readMachine = func(folder string) sysres.Numbers {
 			once.Do(func() {
 				e.mu.Lock()
-				id := e.order[0].id
+				r := e.order[0]
 				e.mu.Unlock()
-				if err := e.CancelTask(t.Context(), id, "build"); err != nil {
-					t.Error(err)
-				}
+				act(r)
 			})
 			return m.read(folder)
 		}
+		return m
+	}
+	t.Run("cancelled", func(t *testing.T) {
+		e, fl, _ := managedEngine(t)
+		m := during(e, func(r *run) {
+			if err := e.CancelTask(t.Context(), r.id, "build"); err != nil {
+				t.Error(err)
+			}
+		})
 		dir := newRepo(t)
 		run := launchManaged(t, e, repoCrew(dir, work("build", "lead"), work("side", "other", "build")))
 		waitTaskWhere(t, e, run.ID, "build", "cancelled", func(ts TaskState) bool { return ts.State == ledger.TaskCancelled })
@@ -399,6 +406,88 @@ func TestARunBeginsWithItsAttemptsWorktree(t *testing.T) {
 		e.mu.Unlock()
 		r.starts.Wait() // its dispatch is over
 		ask(t, e, m, dir, run.ID, func() error { return e.RetryTask(t.Context(), run.ID, "build") })
+		if n := fl.launches(); n != 0 {
+			t.Errorf("%d sessions started", n)
+		}
+	})
+	// A cancel the ledger could not take yet is still one: the attempt is written
+	// as cancelled, and counted, by the next change it takes.
+	t.Run("cancelled, and the ledger refused", func(t *testing.T) {
+		e, _, l := managedEngine(t)
+		during(e, func(r *run) {
+			l.mu.Lock()
+			l.failOn, l.failTimes = "task.cancelled", 3 // the cancel, its pause and the attempt's own change
+			l.mu.Unlock()
+			if err := e.CancelTask(t.Context(), r.id, "build"); err == nil {
+				t.Error("the ledger took the cancel")
+			}
+		})
+		run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
+		var row ledger.AttemptRow
+		var task ledger.TaskRow
+		waitFake(t, "the cancel in the ledger", func() bool {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			row, task = l.attempts[run.ID+"/build/1"], l.tasks[run.ID+"/build"]
+			return task.State == ledger.TaskCancelled
+		})
+		if row.State != ledger.AttemptCancelled || task.Attempts != 1 {
+			t.Errorf("the ledger has the attempt %q and counts %d", row.State, task.Attempts)
+		}
+	})
+	t.Run("stopped", func(t *testing.T) {
+		e, fl, _ := managedEngine(t)
+		stopped := make(chan error, 1)
+		m := during(e, func(r *run) {
+			go func() { stopped <- e.Stop(context.Background(), r.id) }()
+			<-r.ctx.Done()
+		})
+		dir := newRepo(t)
+		run := launchManaged(t, e, repoCrew(dir, work("build", "lead")))
+		if err := <-stopped; err != nil {
+			t.Fatal(err)
+		}
+		if ts := taskOf(t, e, run.ID, "build"); ts.State != ledger.TaskReady || ts.Attempts != 0 {
+			t.Errorf("the stop spent an attempt: %+v", ts)
+		}
+		m.set(dir, 9)
+		next, err := e.ContinueRun(t.Context(), run.ID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitWaits(t, e, next.ID, "9 GB of disk free, less than 10 GB")
+		if n := fl.launches(); n != 0 {
+			t.Errorf("%d sessions started", n)
+		}
+	})
+	// A beginning is one once it is written: a second task looks for itself while
+	// the first one's is under way, and waits when that is refused.
+	t.Run("not written yet", func(t *testing.T) {
+		e, fl, l := managedEngine(t)
+		m := onMachine(e)
+		var looks atomic.Int64
+		e.readMachine = func(folder string) sysres.Numbers {
+			defer looks.Add(1)
+			return m.read(folder)
+		}
+		place := make(chan struct{})
+		fl.reserveHold = place
+		l.blockOn, l.failOn, l.failOnce = "attempt.reserved", "attempt.reserved", true
+		l.blocked, l.release = make(chan struct{}, 1), make(chan struct{})
+		dir := newRepo(t)
+		run := launchManaged(t, e, repoCrew(dir, work("build", "lead"), work("side", "other")))
+		place <- struct{}{}
+		<-l.blocked
+		m.set(dir, 9)
+		place <- struct{}{}
+		waitFake(t, "a second look at the machine", func() bool { return looks.Load() == 2 })
+		close(l.release)
+		close(place)
+		waitFake(t, "the run paused", func() bool { r, _ := e.Get(run.ID); return r.Paused })
+		if err := e.PauseRun(t.Context(), run.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		waitWaits(t, e, run.ID, "9 GB of disk free, less than 10 GB")
 		if n := fl.launches(); n != 0 {
 			t.Errorf("%d sessions started", n)
 		}

@@ -2343,22 +2343,28 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 	low := e.lowFor(r)
 	worktree := filepath.Join(r.cwd, worktreesDir, r.id, fmt.Sprintf("%s.%d", t.def.ID, a.n))
 	branch := fmt.Sprintf("crew/%s/%s.%d", r.id, t.def.ID, a.n)
-	why, waited, begun := "", false, false
+	why, waited, made := "", false, false
 	// Not in the attempt's context: giving the attempt back ends it.
 	if err := e.transact(context.Background(), r, func() tx {
 		if !a.closedAt.IsZero() {
 			return tx{}
 		}
-		waited, begun = r.waits != "", r.begun
-		if why = r.begin(low); why != "" {
+		waited = r.waits != ""
+		if why = r.heldBack(low); why != "" {
 			r.unreserve(a, why) // nothing was made, and the attempt is not spent
 			return ev("attempt.unreserved", map[string]any{"task": t.def.ID, "attempt": a.n, "why": why})
 		}
-		a.worktree, a.branch, a.provisional = worktree, branch, false
+		made, a.worktree, a.branch, a.provisional = true, worktree, branch, false
 		r.markAttempt(a)
 		r.markTask(t)
-		return ev("attempt.reserved", map[string]any{"task": t.def.ID, "attempt": a.n, "member": m.def.Name, "start": a.start, "inputs": len(a.inputs)})
-	}, func() { a.worktree, a.branch, a.provisional, r.begun = "", "", true, begun }); err != nil {
+		out := ev("attempt.reserved", map[string]any{"task": t.def.ID, "attempt": a.n, "member": m.def.Name, "start": a.start, "inputs": len(a.inputs)})
+		out.done = func() { r.begun = true }
+		return out
+	}, func() {
+		if made {
+			a.worktree, a.branch, a.provisional = "", "", true
+		}
+	}); err != nil {
 		// The ledger refused the intent: nothing is made, and the run's
 		// dispatch pauses until a person looks.
 		_ = e.transact(context.Background(), r, func() tx {

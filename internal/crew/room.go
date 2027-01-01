@@ -21,9 +21,10 @@ import (
 // machine, begins the crew that has waited longest if it can, and tells what
 // is left and what the crews take.
 //
-// A crew begins in one step (begin): one with tasks in the change that gives an
-// attempt its worktree, one without as it starts. One that continues what had
-// begun, or goes on with a conversation, has begun (run.begun).
+// A crew with tasks begins with the change that gives an attempt its worktree,
+// once that is written, one without as it starts (heldBack decides for both). One
+// that continues what had begun, or goes on with a conversation, has begun
+// (run.begun).
 
 // roomEvery is how often the machine is looked at, roomWait the most one look
 // at it may take (a disk may not answer; its number is not known then, and
@@ -98,11 +99,13 @@ func (e *Engine) lowFor(r *run) string {
 	return e.machine(r.cwd).Low()
 }
 
-// begin has r begin, unless it has, while the machine is low on nothing (low)
-// and nobody paused it. It says why it does not, as a task's reason. The caller
-// holds e.mu.
-func (r *run) begin(low string) (why string) {
+// heldBack says why nothing of r may start now, as a task's reason, "" when it
+// may: it was stopped, or has not begun and the machine is low (low) or somebody
+// paused it. The caller holds e.mu.
+func (r *run) heldBack(low string) (why string) {
 	switch {
+	case r.ctx.Err() != nil:
+		return "stopped before it started"
 	case r.begun: // another of its tasks may have begun it meanwhile
 		low = ""
 	case low != "":
@@ -112,7 +115,7 @@ func (r *run) begin(low string) (why string) {
 	case r.paused:
 		why = "the run is paused"
 	}
-	r.waits, r.begun = low, why == ""
+	r.waits = low
 	return why
 }
 

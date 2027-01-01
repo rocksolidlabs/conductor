@@ -1519,7 +1519,7 @@ func (e *Engine) startImmediate(ctx context.Context, r *run) (*Run, error) {
 		return nil, ErrRunStopped
 	}
 	if !r.managed {
-		r.begin(low)
+		r.begun = r.heldBack(low) == ""
 	}
 	var starts []*member
 	for _, m := range r.members {
