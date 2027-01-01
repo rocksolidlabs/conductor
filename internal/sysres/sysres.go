@@ -1,7 +1,7 @@
 // Package sysres reads what this machine has left, the free space of the disk
 // that holds a folder, the memory available and the processors idle, and what its
 // programs take of them. A number is read when asked for and kept nowhere. One that
-// cannot be read is nil: shown as not known, and it holds nothing back.
+// cannot be read is nil: shown as not known, and no crew waits for it.
 package sysres
 
 import (

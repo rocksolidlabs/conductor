@@ -349,13 +349,12 @@ The other two lines of the same plan's second step.
   the machine has room for, and the others wait in a line that you can see.**
   The line is first come, first served, over all crews: the checks of their
   results, which have one turn together, and what their agents hand over. The
-  first starts at once; one
-  more starts when as many processors are idle as the busiest of those at work
-  uses, as much memory is free as any of them has held, and the disk is not low.
-  There is no number per kind of test. Somebody who wants a bound on all of it
-  sets `checks.maxConcurrent`. The bar at the foot says how much waits ("In
-  line: 2"), a press on it shows each with its crew and its time, and the task
-  says it too: "waits in line: npm test".
+  first starts at once; one more starts when as many processors are idle as the
+  busiest of those at work uses, as much memory is free as any of them has held,
+  and the disk is not low. There is no number per kind of test. Somebody who
+  wants a bound on all of it sets `checks.maxConcurrent`. The bar at the foot
+  says how much waits ("In line: 2"), a press on it shows each with its crew and
+  its time, and the task says it too: "waits in line: npm test".
 - **An agent sleeps while its job waits and runs, and is woken once, with the
   result.** It hands a whole test suite or a build to Conductor with one call
   (`task_job`, `conductor task job -- npm test`), and its task file tells it to.

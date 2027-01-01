@@ -291,8 +291,9 @@ func TestTheCallsThatWaitForAJobAreBounded(t *testing.T) {
 		defer e.mu.Unlock()
 		return v.(sessionMember).a.job.waits == maxJobCalls
 	})
-	e.jobWait = time.Millisecond
-	if _, err := e.AskJob(ctx, a.Attempt.SessionID, JobAsk{}); !errors.Is(err, ErrInvalid) {
+	hung, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
+	if _, err := e.AskJob(hung, a.Attempt.SessionID, JobAsk{}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("one more: %v", err)
 	}
 	cancel()
