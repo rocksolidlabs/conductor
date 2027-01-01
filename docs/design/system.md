@@ -748,13 +748,14 @@ five:
 
 | State | Key | Mark | Word | Means |
 |---|---|---|---|---|
-| Waiting | `waiting` | hollow grey square | waiting, or ready | It waits for the tasks it needs (blocked), or can start when a member is free (ready). |
+| Waiting | `waiting` | hollow grey square | waiting, or ready | It waits for the tasks it needs (blocked) or for what its words name (a place, its member, the prerequisites), or it can start (ready). |
 | Done | `done` | check in neutral ink | done | It succeeded and its result stands. The forest fill is for the main action alone. |
 | Failed | `failed` | red cross | failed | It ended without a result, and nothing is left to do on it. |
 | Cancelled | `cancelled` | grey dash | cancelled | A person, or a decision, called it off. |
 
 - A task held by a decision still open, and a failed task on which the
-  engine names a command (Retry, Accept anyway: the inbox's own rule),
+  engine names a command (Retry, Accept anyway; on a check that fails again
+  after the fix, Once more and Take it as it is: the inbox's own rule),
   is `needs`. A decision answered and not yet applied is Yardmaster's to
   apply, not a person's.
 - A running task is its attempt's session's state: working, finished,
@@ -764,6 +765,9 @@ five:
   running mark with "starting", one not started the waiting mark with
   "waiting to start", one that ended `exited`, and one that ended with
   an error of its own the failed mark.
+- A member whose agent ended its turn while its task still waits for a
+  result is not finished: it takes the running mark with "No result yet",
+  and the legend says to open it and tell it how to go on.
 - A run says one sentence: "2 of 6 done · 1 working · 1 checking · 2
   need you" for a run with tasks, "1 working · 2 finished · 1 needs you"
   for a run of members, and an ended run its outcome: "Succeeded",

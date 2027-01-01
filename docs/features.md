@@ -371,6 +371,41 @@ folder ready, such as an `npm ci`, takes no turn, and neither does a quick test
 that it runs by itself, a session outside a crew, a crew without tasks, or a crew
 on another machine.
 
+## One fix, then a clear end (#1495; 2027-01-01)
+
+- **After a fix, the checker tries only what failed and what the fix
+  changed** (`internal/crew/secondcheck.go`). Its task names what the check
+  before it found, and on which commit; a done line met then keeps its
+  answer, which says where it was tried.
+- **When that check fails too, you are asked, once: once more, take it as it
+  is, or stop?** In Needs you, where the card says what is still wrong, on the
+  run's page and on Brakeman's card. Nothing goes on before the answer, and a
+  restart leaves the question standing. Once more is one more fix and one more
+  check, which asks again when it fails. Taken as it is, the crew has
+  succeeded, and the pull request's text says that the checker asked for more
+  and a person took it. Changes you ask for yourself begin the count anew. A
+  comparison of several builders asks nobody.
+- **A very big ticket gets a proposed split.** Start's draft of its plan shows
+  how it could be two or more smaller tickets (`DispatchStartSplit.vue`). One
+  press makes them, each under the big one, and the next to build is started
+  from there. Kept whole, the ticket's own plan is shown to approve, as ever.
+  Nothing is made before the press.
+- **A crew that waits says for what** (`internal/crew/waits.go`, #1411): a
+  free session place ("all 32 are in use"), its agent at work on another task,
+  one of the tasks at work to end, or the project's prerequisites. An agent
+  that ended its turn without a result is named so, never shown as finished.
+  The ticket and its row say that the crew needs you, or waits, and no longer
+  that it is at work.
+- **An agent's question stays through a turn its agent begins by itself**
+  (#1456). Claude Code goes on by itself when a command it left in the
+  background ends, and its question, still unanswered, was gone. It goes now
+  only when it is answered or the agent works on something it was told. So it
+  is for a crew's agent that says it is blocked.
+
+Not here: a ticket whose plan is approved already, and a crew an agent forms,
+get no proposed split; nothing says before the press that every session place
+is taken.
+
 ## Start on a ticket (#1333; 2026-12-22)
 
 - **Start is the ticket page's main action** (`DispatchStart.vue`). With an
@@ -419,9 +454,9 @@ on another machine.
   it between them when there is one; who answers, each action's fine
   print, the receipts and the evidence are under Details.
 - **One press opens the pull request** (`DispatchPullRequest.vue`) once the
-  crew finished with an approved change: the title and text, made of the done
-  lines and the checks, are shown and changed there, with how many commits
-  from before the crew it publishes too. The text of a ticket imported from a
+  crew finished with a change approved, or taken as it is: the title and
+  text, made of the done lines and the checks, are shown and changed there,
+  with how many commits from before the crew it publishes too. The text of a ticket imported from a
   GitHub issue begins with `Fixes #12`, so the merge closes the issue. The press pushes the
   change to a branch of its own with the person's own git and `gh`, links the
   ticket to the pull request and moves it to In review. With no `gh` signed
