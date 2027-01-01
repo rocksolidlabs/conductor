@@ -1,7 +1,7 @@
 import type { RootCheck } from '~/utils/folderAllow'
 import { type AttemptContextRow, CONTEXT_SHA_HEADER, contextBodyPath } from '~/utils/attemptContext'
 import { itemOf, type InboxItem, type InboxPage, type InboxTrack } from '~/utils/inbox'
-import type { ChatMessage, ActivityEntry, AgentBrowser, Attention, AttentionKind, AttentionOption, CrewCompare, CrewLaunchBody, OpenEvent, Role, RunTook, SideShellAnswer } from '~/utils/protocol'
+import type { ChatMessage, ActivityEntry, AgentBrowser, Attention, AttentionKind, AttentionOption, CrewCompare, CrewLaunchBody, OpenEvent, Role, RoomTurn, RunTook, SideShellAnswer } from '~/utils/protocol'
 import type { Receipt } from '~/utils/tasks'
 import type { DecisionSummary, TaskHold } from '~/utils/decisions'
 import { toCrewInput, toCrewMember } from '~/utils/crews'
@@ -773,6 +773,8 @@ export interface RunAttempt {
    * for it. Absent for a manifest without services.
    */
   app?: 'stopped' | 'starting' | 'running'
+  /** The heavy work it has in the machine's line: its setup, a check, or a job its agent handed over. Absent for none. */
+  turn?: RoomTurn
   /**
    * Where the attempt ran (C10): its run's Runtime's name for where it runs, `native` for this machine's processes; a run record saved
    * before the server kept it has none. Not a crew's `where` (`server` or `host`).
@@ -791,7 +793,7 @@ export interface RunAttempt {
  * prerequisites, as the ledger keeps it but for its log, whose size and SHA-256 it says (`stepLog`, `prerequisiteLog`).
  */
 export interface RunStep {
-  phase: 'check' | 'setup' | 'service' | 'ready' | 'verify' | 'cleanup' | 'prerequisite'
+  phase: 'check' | 'setup' | 'service' | 'ready' | 'verify' | 'cleanup' | 'prerequisite' | 'job'
   id: string
   /** The k-th run of this id on the attempt (or, for a prerequisite, in the run), whatever its phase. */
   k: number

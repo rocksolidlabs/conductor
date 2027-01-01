@@ -137,18 +137,18 @@ export const NARROW_ROW_PX = 640
 /**
  * From this width up the bar's presses (Earlier, Commands, Shortcuts) show their words; under it Earlier is its mark alone and the
  * others their key. It follows the room: the three with their words, what the machine has left and what the crews take (LineRoom, up
- * to 400 px), and a message with two buttons beside them, whose text keeps about 260 px. It grows when more comes to stand on the row. By
+ * to 470 px), and a message with two buttons beside them, whose text keeps about 260 px. It grows when more comes to stand on the row. By
  * the row's width alone, never by what stands, so that nothing moves when something is said.
  */
-export const BAR_WORDS_PX = 1300
+export const BAR_WORDS_PX = 1370
 
 /**
- * What the machine has left (up to 200 px) stands in a bar from this width, and what the crews take (200 px more) from the next: so
+ * What the machine has left (up to 200 px) stands in a bar from this width, and what the crews take and have in line (270 px more) from the next: so
  * wide that a message with two buttons and a passing word keep their least widths beside them. A fact beside them (what is wrong with
  * the app now, an update) needs ROOM_FACT_PX more.
  */
 export const ROOM_PX = 840
-export const ROOM_CREWS_PX = 1080
+export const ROOM_CREWS_PX = 1150
 export const ROOM_FACT_PX = 200
 
 /**

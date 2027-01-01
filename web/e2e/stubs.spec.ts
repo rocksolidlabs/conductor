@@ -114,8 +114,8 @@ test("runInfo's run, its tasks in each state the day holds, its members and serv
       const mine = run.tasks.find((x) => x.state === t.state)
       expect(mine, `the stub has a ${t.state} task`).toBeTruthy()
       seen.add(`task ${t.state}`)
-      // Held by a decision, needing another task: the crew's and the run's own.
-      same(`a ${t.state} task (${r.name}'s ${t.id})`, mine as unknown as Record<string, unknown>, t as unknown as Record<string, unknown>, ['holds', 'needs'])
+      // Held by a decision, needing another task, with heavy work in the line: the crew's and the run's own.
+      same(`a ${t.state} task (${r.name}'s ${t.id})`, mine as unknown as Record<string, unknown>, t as unknown as Record<string, unknown>, ['holds', 'needs', 'attempt.turn'])
       const readOf = await api.ok<Record<string, unknown>>('GET', `/api/runs/${r.id}/tasks/${t.id}`)
       same(`GET a ${t.state} task (${r.name}'s ${t.id})`, await stub(`/api/runs/${run.id}/tasks/${mine!.id}`), readOf, ['task', 'decisions'])
     }

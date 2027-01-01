@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { RunStep, RunTask } from '~/composables/useSessions'
+import type { RoomTurn } from './protocol'
 import { holdsWords, openDecisions, taskAnswer, neverRuns } from './tasks'
 import {
   CommandRefused,
@@ -96,6 +97,7 @@ describe('a task that will never run', () => {
 
 describe('taskWords', () => {
   const run = {}
+  const turn = (o: Partial<RoomTurn> = {}): RoomTurn => ({ run: 'r-1', task: 'build', attempt: 1, what: 'npm test', since: '', ...o })
   it('says that a task of a run that has not begun waits for room', () => {
     const t = task({ state: 'ready', reason: 'waits for room on this machine' })
     expect(taskWords(t, { waits: '1 GB of memory free, less than 2 GB' }).text).toBe('waits for room on this machine: 1 GB of memory free, less than 2 GB')
@@ -108,7 +110,10 @@ describe('taskWords', () => {
     [task({ state: 'ready', reason: 'attempt 1 failed at check go: exited 1' }), 'attempt 1 failed at check go: exited 1; ready to start', 'default'],
     [task({ state: 'running', attempts: 2, attempt: { n: 2, state: 'running' } }), 'attempt 2 running', 'default'],
     [task({ state: 'running', attempts: 1, attempt: { n: 1, state: 'running' }, blocker: { reason: 'no token', by: 'lead', at: '' } }), 'attempt 1 blocked by lead: no token', 'warning'],
+    [task({ state: 'running', attempts: 1, attempt: { n: 1, state: 'running', turn: turn({ waits: true }) } }), 'attempt 1 waits in line: npm test', 'default'],
+    [task({ state: 'running', attempts: 1, attempt: { n: 1, state: 'running', turn: turn() } }), 'attempt 1 runs npm test', 'default'],
     [task({ state: 'verifying', attempts: 1, attempt: { n: 1, state: 'verifying' } }), 'attempt 1: checking the result', 'default'],
+    [task({ state: 'verifying', attempts: 1, attempt: { n: 1, state: 'verifying', turn: turn({ waits: true }) } }), 'attempt 1: checking the result, waits in line: npm test', 'default'],
     [task({ state: 'succeeded', result: { attempt: 2, commit: 'abc', summary: 'built it', at: '' } }), 'succeeded by attempt 2: built it', 'success'],
     [task({ state: 'succeeded', kind: 'review', result: { attempt: 1, verdict: 'approved', at: '' } }), 'approved', 'success'],
     [task({ state: 'succeeded', kind: 'review', result: { attempt: 1, verdict: 'approved', doneLines: [{ n: 1, met: true, how: 'a' }, { n: 2, met: false, how: 'b' }], at: '' } }), 'approved, 1 of 2 done lines met', 'success'],
@@ -282,7 +287,7 @@ describe('stepWords and the receipt helpers (EN1)', () => {
     [step({ phase: 'setup', id: 'deps', exit: 0, duration: 4200, error: 'setup deps changed tracked files: package-lock.json' }), 'failed in 4.2 s (exited 0)', 'error'],
     [step({ state: 'running' }), 'running since 2m ago', 'default'],
     [step({ phase: 'service', id: 'web', state: 'running' }), 'running since 2m ago', 'default'],
-    [step({ state: 'started' }), 'starting', 'muted'],
+    [step({ state: 'started' }), 'waiting to start', 'muted'],
     [step({ phase: 'cleanup', id: 'db', state: 'interrupted' }), 'interrupted', 'warning'],
   ] as const)('%o → %s', (s, text, tone) => {
     expect(stepWords(s, now)).toEqual({ text, tone })
