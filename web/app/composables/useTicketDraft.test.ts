@@ -12,6 +12,7 @@ let requests: vue.Ref<Array<{ id: string; made: Array<{ item: number; state: str
 let make: (item: number, of: string) => Promise<unknown>
 let events: vue.Ref<{ seq: number; id: string; state: string }>
 let newest: string
+let reread: string[]
 let generation: vue.Ref<number>
 let scope: vue.EffectScope
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -22,6 +23,7 @@ beforeEach(() => {
   requests = vue.ref([])
   events = vue.ref({ seq: 0, id: '', state: '' })
   newest = 'br-1'
+  reread = []
   scope = vue.effectScope()
   for (const k of ['ref', 'shallowRef', 'computed', 'reactive', 'watch'] as const) vi.stubGlobal(k, vue[k])
   let about = ''
@@ -32,7 +34,7 @@ beforeEach(() => {
     keptMake: () => undefined,
     forgetMake: () => {},
     make: (r: { id: string }, item: number) => make(item, r.id),
-    readRequest: () => Promise.resolve(),
+    readRequest: (id: string) => Promise.resolve(void reread.push(id)),
     // Each ticket's newest request is a br-1: another server's, or one read back after a restore, is named as this one's.
     list: (q: { about: string }) => {
       about = q.about
@@ -120,7 +122,7 @@ describe("a very big ticket's split", () => {
     expect(asked).toEqual(['br-1 1', 'br-1 2'])
   })
 
-  it('ends with the token it was pressed under: the next server has a br-1 of its own', async () => {
+  it('ends with the token it was pressed under, and says so: the next server has a br-1 of its own', async () => {
     pieces = [piece('The redirect'), piece('The session')]
     const d = await drafted()
     const asked: string[] = []
@@ -130,8 +132,9 @@ describe("a very big ticket's split", () => {
       requests.value = [{ id: 'br-1', made: [] }]
       return Promise.reject(new ApiError(409, 'already_made', 'made already'))
     }
-    await d.split('Ann')
+    await expect(d.split('Ann')).rejects.toThrow('the token changed meanwhile')
     expect(asked).toEqual(['br-1 1'])
+    expect(reread).toEqual([])
   })
 
   it('is none for a ticket that is one piece of work', async () => {

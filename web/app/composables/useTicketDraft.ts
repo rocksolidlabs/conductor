@@ -142,8 +142,10 @@ export function useTicketDraft(key: () => string, acceptance: () => string) {
     const of = draft.value?.id
     const on = bk.generation.value
     for (const { index, key } of parts.value) {
+      if (key) continue
+      if (on !== bk.generation.value) throw new Error('the token changed meanwhile')
       const r = now(of)
-      if (key || !r || on !== bk.generation.value) continue
+      if (!r) continue
       const again = makeAgain(r.made?.find((m) => m.item === index), bk.keptMake(r, index))
       if (again.kind === 'drop') bk.forgetMake(r, index)
       try {
@@ -151,7 +153,7 @@ export function useTicketDraft(key: () => string, acceptance: () => string) {
       } catch (e) {
         // Made meanwhile from another browser: the request read again shows what it became.
         if (!(e instanceof ApiError) || e.code !== 'already_made') throw e
-        await bk.readRequest(r.id)
+        if (on === bk.generation.value) await bk.readRequest(r.id)
       }
     }
   }
