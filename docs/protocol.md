@@ -2235,7 +2235,9 @@ without the daemon, `3` cancels and Codex exits; Cancel is highlighted) and
 "Update available" (Update now highlighted, which runs `npm install -g`;
 Escape skips, `3` alone skips until the next version), both held the same
 way; the update question is found by its highlighted "Update now (runs" and
-its words are its heading, "Update available 0.161.0 → 0.162.1". Claude
+its words are its heading, "Update available 0.161.0 → 0.162.1". A Codex that
+Conductor starts for a crew or a plan is told not to ask it
+(`check_for_update_on_startup=false`): nobody sits at its terminal. Claude
 Code's built-in entry has its sign-in screen (2.1.319 signed out: "Browser
 didn't open? Use the url below to sign in", the URL, "Paste code here if
 prompted >"), a startup question with no answers: no key of Conductor's

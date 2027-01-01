@@ -438,6 +438,9 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		})...)
 	}
 	argv = append(argv, extra...)
+	if ad, ok := agents.Get(agent.Adapter); ok && crewRef != nil && ad.CrewArgs != nil {
+		argv = append(argv, ad.CrewArgs()...)
+	}
 	// Conductor's MCP server, for the agents that take one at launch.
 	var mcpArgs []string
 	if s.cfg.MCP() {

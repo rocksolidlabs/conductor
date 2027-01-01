@@ -400,6 +400,10 @@ on another machine.
   again** (part of #1376). Claude Code 2.1.358 changed its words, so a crew in a
   project its agent had not worked in stood at that question, and Conductor said
   that it ran.
+- **Codex asks a crew nothing about its own update.** Once a newer version is
+  out, Codex asks at every start whether to update, and Start with Codex as the
+  builder stood there before its plan was begun. A crew's Codex and a planner's
+  are told not to ask; one that a person starts asks as ever.
 - **An agent's question stays through a turn its agent begins by itself**
   (#1456). Claude Code goes on by itself when a command it left in the
   background ends, and its question, still unanswered, was gone. It goes now
