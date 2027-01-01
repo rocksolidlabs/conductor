@@ -354,6 +354,9 @@ func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
 	if s.dropForChat(w, d, source, !req.Ask && (req.Kind == session.KindPermission || req.Turn)) {
 		return
 	}
+	if local, ok := d.(*session.Local); ok && req.Turn && state == session.AttentionWorking {
+		local.PromptTaken()
+	}
 	if !reportAttention(w, d, source, state, req.Message, req.Kind, req.Options, req.Ask, req.Plan, req.TurnID) {
 		return
 	}

@@ -1521,12 +1521,14 @@ question, shown or set aside:
   `done`, reaches the Events page, the webhooks and a crew's start-after rule;
   the question shown again records its own `needs_input` entry.
 - After its turn's `done`, it shows until a person's keys or reply answer it
-  (as any question), the agent clears it (`clear`) or asks another, another
-  state takes its place (the agent at work in a new turn: a `working` report
-  after the `done`, or after the first Enter written since), or the session
-  ends; a `done` changes nothing shown and is recorded, and Codex's working
-  title read after the `done` changes nothing until the next Enter, as for a
-  `done`.
+  (as any question), the agent clears it (`clear`) or asks another, the agent
+  works on a prompt it took (the first Enter written since, a chat's message
+  sent, a `working` report with `turn`), or the session ends; a `done` changes
+  nothing shown and is recorded, and Codex's working title read after the
+  `done` changes nothing until the next Enter, as for a `done`. A turn the
+  agent begins by itself (a background command of its own ended, #1456) is no
+  prompt taken: its work sets the question aside, as in the question's own
+  turn, and its `done` shows it again.
 - The bell, an OSC notification and the screen pattern never take its place,
   shown or set aside. A question a reply has claimed, or that a person's keys
   reached, is removed, never set aside; one set aside is removed by a
@@ -1537,18 +1539,20 @@ question, shown or set aside:
   and begins the next turn, in which the agent's work removes the question;
   a person's reply or keys begun while it was set aside and written once the
   `done` has shown it again answer it. The hold of the turn (`submit`) holds
-  it over, through its turn's `done` and its work in that turn, as it holds
-  over any question the agent reported, and an OSC notification leaves it
-  held over. Handoffs and broadcasts wait while it shows, as for any
-  `needs_input`, and a reply naming it while it is set aside is refused, as
-  one to a question no longer shown.
+  it over, before its turn's `done` and after it, and through the work in that
+  turn, as it holds over any question the agent reported, and an OSC
+  notification leaves it held over. Handoffs and broadcasts wait while it
+  shows, as for any `needs_input`, and a reply naming it while it is set
+  aside is refused, as one to a question no longer shown.
 
 A hosted session's host is sent the mark with the report (`attention` with
 `ask`) and applies the same rules; it tells its attention back with the mark,
 and the server's copy keeps a marked question it shows through a forwarded
 `done` (the host told the `done`), while a question the host has set aside
 shows the forwarded `done` there until the host tells its attention again. An
-older host ignores the field, and the question shows there as before.
+older host ignores the field, and the question shows there as before. The host
+learns that a prompt was taken from its own socket and its own keyboard: of an
+agent that reports to the server, only an Enter says so.
 
 An agent with no hook and no bell can be given a screen pattern instead: a
 catalog signal `{"kind": "pattern", "pattern": "<RE2>"}` for server sessions,
@@ -1741,7 +1745,9 @@ spends no token, and a change of state a session applies always records its
 
 `agentSession` is the agent's own session id as its hook payload names it, at
 most 128 bytes (`400 invalid_request` past that), and `turn` says the payload
-reports a turn: a prompt taken or a turn finished. They change no attention:
+reports a turn: a prompt taken or a turn finished. They change no attention,
+but that `turn` with the state `working` says that the agent took a prompt,
+after which its own question is no longer kept (Attention, above):
 for a server session whose agent's `session` recipe takes ids from its hooks
 (`idFrom: "hook"`, see HTTP API), an id that begins with a letter or a digit,
 holds only letters, digits and `._:-`, and matches the recipe's `idPattern`
@@ -1754,7 +1760,8 @@ an error. A hosted session keeps the id in its record alone, never in its
 the report came to this route or to its host's socket (`agent_session`,
 The host's socket). `conductor notify` fills
 them from Claude Code's `session_id` (with `turn` on `Stop` and
-`UserPromptSubmit`), Codex's notify `thread-id` (every
+`UserPromptSubmit`, but for a prompt Claude Code wrote itself as a background
+command of its own ended), Codex's notify `thread-id` (every
 `agent-turn-complete`; the turn of the hidden thread that names a Codex
 conversation, whose first input begins `Generate a concise, single-line task
 title`, is not reported at all), Copilot's `sessionId`, Cursor's
@@ -4036,7 +4043,7 @@ its run, and on no other.
 | `GET /api/sessions/{id}/inbox` | the session's agent token, or admin | the session's member's messages after `?after=` (a sequence number, 0 unless given), at most 50, in order, delivered or not: `{messages}` |
 | `POST /api/sessions/{id}/inbox/ack` | the session's agent token, or admin | acknowledge the session's member's messages up to a sequence number: body `{upTo}`; reply `{acked}`, how many now; acknowledged messages count no more against the member's inbox |
 | `GET /api/runs/{run}/messages` | admin | a managed run's messages in sequence: `{messages}` |
-| `POST /api/sessions/{id}/task/blocked` | the session's agent token, or admin | report what blocks the session's attempt (#334, row 10): body `{reason, message?}` (a reason of one to 500 characters, a message of at most 4,000); reply `{task}` with its `blocker` (`{reason, message?, by, at}`); the session then asks the message (else the reason) as its own question; a `working` report of the attempt, its result, or a person's answer to that question clears the blocker, never its `done` alone: an agent ends its turn to wait for the person; `409 not_running` for an attempt not running; `404 not_an_attempt` |
+| `POST /api/sessions/{id}/task/blocked` | the session's agent token, or admin | report what blocks the session's attempt (#334, row 10): body `{reason, message?}` (a reason of one to 500 characters, a message of at most 4,000); reply `{task}` with its `blocker` (`{reason, message?, by, at}`); the session then asks the message (else the reason) as its own question; a `working` report of the attempt, its result, or a person's answer to that question clears the blocker, never its `done` alone: an agent ends its turn to wait for the person (nor, after that, the work of a turn it begins by itself: Attention, above); `409 not_running` for an attempt not running; `404 not_an_attempt` |
 | `POST /api/sessions/{id}/task/checkpoint` | the session's agent token, or admin | save where the session's attempt got to, tied to the commit its worktree is at: body `{done, remaining, notes?}` (each at most 4,000 characters, `done` and `remaining` given); reply `{attempt}` with its `checkpoint` (`{done, remaining, notes?, commit, at}`), kept in the ledger; the task's next attempt reads it in its task file, and one after an attempt that ended without a result, or a continuation's first, starts at that commit; `409 no_commit` for a worktree with none; `409 not_running` |
 | `POST /api/sessions/{id}/task/app` | the session's agent token only | start the app of the session's attempt, the services of its worktree's project manifest (The app of an attempt, under Managed runs): an optional body `{again}` (at most 1 KiB, unknown fields refused), `again` true for one that runs to be started anew on the worktree's code as it is; reply `200 {app}` once it answers or has not started, and after 45 s at most, `app` `{state, why?, ports?, preview?}`: `state` `running`, `starting` (ask again to wait for it) or `stopped` with `why` in words (the tree's secret taken out), `ports` by name, `preview` naming `${CONDUCTOR_TREE_SECRET}`; `409 no_app` for an attempt whose manifest names no service; `409 not_running` for one that is not running; `403 agent_only` for the workbench token (a person starts it by the attempt's own route); `404 not_an_attempt` |
 | `POST /api/sessions/{id}/task/job` | the session's agent token only | hand over heavy work of the session's attempt, or ask how the last of it goes (Heavy work in line, under Managed runs): an optional body `{argv?, check?, timeoutSeconds?, stop?}` (at most 64 KiB, unknown fields refused): `argv` a command for the attempt's worktree, in a crew in Yolo alone; `check` a check by its id, the attempt's own task's, a `verify` step of the project manifest or one of a task its own needs, in this order; `timeoutSeconds` how long the command may run, 1 to 3,600 (600 when absent), for a check never, which keeps its own; `stop` true to stop it; none of them to wait for the last one; reply `200 {job}` once it has ended, and after 9 min 30 s at most, `job` `{what, state, ended?, exit?, tail?, log?}`: `what` the command in at most 80 bytes, `state` `waits` (for its turn), `runs` or `ended`, `ended` how, in words, `exit` when it ran to its end, `tail` its output's last 2 KiB (a tree's secret taken out), `log` the file in the worktree with the log, new each time, the secret taken out of it too; a call that is broken off leaves the job as it is; `403 checks_only` for a command outside Yolo; `409 job_open` for another while the last one has not ended; `404 no_job` with none to wait for; `400 invalid_request` for any other check, and for a ninth call that waits at once; `409 not_running` for an attempt that is not running; `403 agent_only` for the workbench token; `404 not_an_attempt` |
@@ -5835,7 +5842,9 @@ member it names. An attempt reports a blocker (`POST …/task/blocked`,
 agent's own question, and a `working` report of the attempt, or a person's
 answer to that question, clears it (`task.unblocked`, `how` saying which), as
 its result does. Its `done` alone does not: an agent ends its turn to wait for
-the person, and is not told to submit while its task is blocked. A question
+the person, and is not told to submit while its task is blocked. Nor, after
+that `done`, does the work of a turn the agent begins by itself, which only
+sets the question aside (Attention, above, #1456). A question
 whose mark a person clears unanswered leaves the task blocked until the
 session's next entry. An attempt saves a checkpoint (`POST …/task/checkpoint`, `task_checkpoint`, `conductor task
 checkpoint`): what is done, what remains and notes, tied to the commit its

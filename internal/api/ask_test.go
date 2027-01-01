@@ -62,6 +62,23 @@ func TestTheAgentsOwnQuestionOutlastsItsTurnsDone(t *testing.T) {
 		t.Fatalf("after a done by the events route: %v", att)
 	}
 
+	// At work again after that done: with no prompt taken the agent began the turn
+	// by itself, and the question shows again at its end; on a prompt it took
+	// (turn) the question goes.
+	for _, c := range []struct {
+		turn bool
+		want string
+	}{{false, "needs_input"}, {true, "done"}} {
+		for _, body := range []map[string]any{{"state": "working", "turn": c.turn}, {"state": "done", "turn": true}} {
+			if resp, out := e.do("POST", "/api/sessions/"+id+"/attention", tok, body); resp.StatusCode != http.StatusOK {
+				t.Fatalf("%v: %d %v", body, resp.StatusCode, out)
+			}
+		}
+		if att := e.attentionOf(id); att["state"] != c.want {
+			t.Fatalf("after a turn with a prompt taken %v: %v, want %s", c.turn, att, c.want)
+		}
+	}
+
 	// Without the mark, as before: a done replaces a needs_input.
 	other := e.createSession("cat")
 	otherTok := e.agentToken(other)

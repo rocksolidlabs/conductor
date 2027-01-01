@@ -402,6 +402,9 @@ func (l *reportListener) serveAttention(w http.ResponseWriter, r *http.Request) 
 	if local == nil {
 		return
 	}
+	if req.Turn && state == session.AttentionWorking {
+		local.PromptTaken()
+	}
 	if !applyAttention(w, local, state, req.Message, req.Kind, req.Options, req.Ask, req.Plan, req.TurnID) {
 		return
 	}

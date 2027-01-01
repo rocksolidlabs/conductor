@@ -4537,7 +4537,8 @@ request each from main.
   working title) and another wait set it aside, and that turn's done shows
   it again, the same question (its id and since, so a reply under way keeps
   its Enter); after the done it goes with a person's keys or reply, the
-  agent's clear or next question, or the agent at work in a new turn. A
+  agent's clear or next question, or the agent at work on a prompt it took
+  (#1456: a turn it begins by itself only sets the question aside). A
   question a reply or a person's keys reached is never set aside. A plain
   `--state needs_input` (OpenCode's, DeepSeek Harness's and aider's waits)
   gives way to done as before. A handoff typed while the question is set

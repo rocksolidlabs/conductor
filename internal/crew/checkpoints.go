@@ -42,6 +42,8 @@ type blocker struct {
 	// (session's Attention.ID) and session the session's id, so that the
 	// question is withdrawn when the blocker clears (#353).
 	asked, session string
+	// waits is set once its agent ended its turn to wait for a person (#1456).
+	waits bool
 }
 
 // Blocker is a blocker as the run reports it.
@@ -208,9 +210,11 @@ func (e *Engine) withdrawBlocker(a *attempt, b *blocker) {
 
 // blockerOver is the attempt's task's blocker when it is over, as its session
 // records an entry, and why: the attempt works on (working), or the question
-// the blocker asked waits no longer, answered by a person or put away. nil
-// for none, or one that still waits. The caller holds neither e.mu nor the
-// session's lock.
+// the blocker asked waits no longer, answered by a person or put away. Once
+// its agent ended its turn to wait, work that only set the question aside is
+// a turn the agent began by itself, whose done shows it again (#1456): the
+// blocker stands. nil for none, or one that still waits. The caller holds
+// neither e.mu nor the session's lock.
 func (e *Engine) blockerOver(a *attempt, working bool) (*blocker, string) {
 	e.mu.Lock()
 	b := a.t.blocker
@@ -218,13 +222,18 @@ func (e *Engine) blockerOver(a *attempt, working bool) (*blocker, string) {
 		e.mu.Unlock()
 		return nil, ""
 	}
-	asked, sid := b.asked, b.session
+	asked, sid, waits := b.asked, b.session, b.waits
 	e.mu.Unlock()
+	if l, ok := e.lookup(sid); ok && asked != "" {
+		switch stands := l.QuestionStands(asked); {
+		case stands && waits:
+			return nil, ""
+		case !stands && !working:
+			return b, "its question waits no longer"
+		}
+	}
 	if working {
 		return b, "it works on"
-	}
-	if l, ok := e.lookup(sid); ok && asked != "" && !l.QuestionStands(asked) {
-		return b, "its question waits no longer"
 	}
 	return nil, ""
 }

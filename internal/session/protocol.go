@@ -742,6 +742,8 @@ func (s *Local) sendNext(p *protocolWay) bool {
 		}
 		s.resolve(q.sub.Question, q.claim, by, q.byName, q.sub.ReqID, nil)
 	}
+	// Before the turn it begins can: one that no message began is the agent's own.
+	s.PromptTaken()
 
 	sent := letGoOnceSent(held)
 	msg := q.msg

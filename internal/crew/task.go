@@ -2744,6 +2744,7 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 	if a.t.blocker != nil {
 		// It said it is blocked and ended its turn to wait for a person: its
 		// question stands, and it is not told to submit meanwhile (#1340).
+		a.t.blocker.waits = true
 		return
 	}
 	if a.jobPending() {

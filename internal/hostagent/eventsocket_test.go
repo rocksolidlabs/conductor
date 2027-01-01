@@ -3,6 +3,7 @@ package hostagent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,6 +52,18 @@ func TestTheSocketTakesAnEventAsTheRouteDoes(t *testing.T) {
 	}
 	if a := h.local.Info().Attention; a.State != session.AttentionNeedsInput || !a.Asked() || a.Message != "Ship it?" {
 		t.Fatalf("the session shows %+v", a)
+	}
+	// Its question stands through a turn it began by itself, and goes with a
+	// prompt it took (turn), as on the server's route.
+	for turn, want := range []session.AttentionState{session.AttentionNeedsInput, session.AttentionDone} {
+		for _, body := range []string{`{"state":"done"}`, fmt.Sprintf(`{"state":"working","turn":%t}`, turn == 1), `{"state":"done"}`} {
+			if code, reply := postSocket(t, h.l.path, notify.HostReportPath, tok, body); code != http.StatusOK {
+				t.Fatalf("%s: %d %s", body, code, reply)
+			}
+		}
+		if a := h.local.Info().Attention; a.State != want {
+			t.Fatalf("a prompt taken %v: the session shows %+v, want %s", turn == 1, a, want)
+		}
 	}
 	if n := h.route.n.Load(); n != 0 {
 		t.Fatalf("the server's routes were asked %d times", n)

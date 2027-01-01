@@ -256,9 +256,8 @@ func TestAQuestionSetAsideByWorkShowsAgainAtTheDone(t *testing.T) {
 
 // P4, P5: after the done, the question is answered as any: a reply naming
 // it clears it, with the last answer and the chat's answered line, and
-// the next done shows done. Or the agent works again, in a new turn: its
-// working report takes the question's place for good, and the next done
-// shows done.
+// the next done shows done. Or the agent takes a prompt: its work on it takes
+// the question's place for good, and the next done shows done.
 func TestAnAnsweredOrWorkedQuestionGoesForGood(t *testing.T) {
 	t.Run("answered", func(t *testing.T) {
 		s, p, _ := asking(t, Options{})
@@ -284,14 +283,46 @@ func TestAnAnsweredOrWorkedQuestionGoesForGood(t *testing.T) {
 		s, _, _ := asking(t, Options{})
 		askOwn(t, s, "Which database?")
 		reportState(t, s, AttentionDone, "asked")
+		s.PromptTaken()
+		showsOwn(t, s, s.Info().Attention, "the prompt taken")
 		reportState(t, s, AttentionWorking, "")
-		shows(t, s, AttentionWorking, "at work in a new turn")
+		shows(t, s, AttentionWorking, "at work on the prompt")
 		if kept, _ := keeps(s); kept {
-			t.Fatal("the question is kept after the agent worked in a new turn")
+			t.Fatal("the question is kept after the agent worked on a prompt")
 		}
 		reportState(t, s, AttentionDone, "went on")
 		shows(t, s, AttentionDone, "the next done")
 	})
+}
+
+// An agent that begins a turn by itself after it asked (a command it left
+// running ended, and it reads what came of it) was not answered: its question is
+// set aside while it works and shows again at that turn's done, each time.
+func TestAQuestionOutlastsTheTurnsItsAgentBeginsItself(t *testing.T) {
+	s, p, log := asking(t, Options{})
+	owner := ownerOf(t, s)
+	q := askOwn(t, s, "Which database?", dbChoices...)
+	reportState(t, s, AttentionDone, "asked")
+	for range 2 {
+		n := log.len()
+		reportState(t, s, AttentionWorking, "")
+		shows(t, s, AttentionWorking, "at work by itself")
+		if _, aside := keeps(s); !aside {
+			t.Fatal("the question is not set aside")
+		}
+		reportState(t, s, AttentionDone, "read the build's result")
+		showsOwn(t, s, q, "at the end of its own turn")
+		if got, want := log.since(n), []string{"working working", "done read the build's result", "needs_input Which database?"}; !slices.Equal(got, want) {
+			t.Fatalf("entries %q, want %q", got, want)
+		}
+	}
+	if err := s.AnswerInput(context.Background(), owner, q.ID, []byte("Postgres\r")); err != nil {
+		t.Fatal(err)
+	}
+	written(t, p)
+	reportState(t, s, AttentionWorking, "")
+	reportState(t, s, AttentionDone, "chose Postgres")
+	shows(t, s, AttentionDone, "answered, the next turn's done")
 }
 
 // P6, P26: Codex's working title read after the turn's done (drawn before
@@ -480,8 +511,8 @@ func TestAPersonsKeysWhileTheQuestionIsAsideRemoveIt(t *testing.T) {
 // P13, P29: Conductor's own submission (a crew's handoff) typed and
 // entered while the question is set aside is no person's answer: the
 // question stays aside and the done shows it. An agent that takes the
-// handoff after its turn (Claude Code's queued message: working after the
-// done) removes it; one that takes it into the same turn (Codex steering)
+// handoff after its turn (Claude Code's queued message, which its hook says it
+// took) removes it; one that takes it into the same turn (Codex steering)
 // shows it at its done until a person answers.
 func TestAHandoffEnteredWhileTheQuestionIsAsideLeavesIt(t *testing.T) {
 	for _, after := range []bool{true, false} {
@@ -501,6 +532,7 @@ func TestAHandoffEnteredWhileTheQuestionIsAsideLeavesIt(t *testing.T) {
 			reportState(t, s, AttentionDone, "asked")
 			showsOwn(t, s, q, "the done after the handoff")
 			if after {
+				s.PromptTaken()
 				reportState(t, s, AttentionWorking, "")
 				reportState(t, s, AttentionDone, "took the handoff")
 				shows(t, s, AttentionDone, "the handoff's turn's done")
@@ -562,11 +594,13 @@ func TestAHeldTurnHoldsTheQuestionOver(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		aside bool
+		ended bool // its turn's done came before the hold
 		keys  string
 	}{
-		{"shown, the text killed", false, "\x15"},
-		{"shown, the text entered", false, "\r"},
-		{"set aside, the text killed", true, "\x15"},
+		{"shown, the text killed", false, false, "\x15"},
+		{"shown, the text entered", false, false, "\r"},
+		{"shown, its turn ended, the text killed", false, true, "\x15"},
+		{"set aside, the text killed", true, false, "\x15"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, p, log := asking(t, Options{SubmitPause: 300 * time.Millisecond})
@@ -576,6 +610,9 @@ func TestAHeldTurnHoldsTheQuestionOver(t *testing.T) {
 			q := askOwn(t, s, "Which name?")
 			if c.aside {
 				reportState(t, s, AttentionWorking, "")
+			}
+			if c.ended {
+				reportState(t, s, AttentionDone, "asked")
 			}
 			sub := Submission{Text: "guest line", By: guest}
 			if !c.aside {
@@ -803,15 +840,15 @@ func TestRacesWithTheDoneEndAsTheSequentialRulesSay(t *testing.T) {
 			}()
 			close(start2)
 			wg.Wait()
-			// Working then done: the question; done then working: working,
-			// the question gone.
+			// Working then done: the question; done then working (a turn the
+			// agent began itself): working, the question set aside.
 			a := s2.Info().Attention
-			kept, _ := keeps(s2)
+			kept, aside := keeps(s2)
 			switch {
 			case a.State == AttentionNeedsInput && a.ID == q2.ID && a.Since == q2.Since && kept:
-			case a.State == AttentionWorking && !kept:
+			case a.State == AttentionWorking && aside:
 			default:
-				t.Fatalf("working against the done: %+v (kept %v)", a, kept)
+				t.Fatalf("working against the done: %+v (kept %v, aside %v)", a, kept, aside)
 			}
 		})
 	}
