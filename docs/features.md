@@ -404,6 +404,10 @@ on another machine.
   out, Codex asks at every start whether to update, and Start with Codex as the
   builder stood there before its plan was begun. A crew's Codex and a planner's
   are told not to ask; one that a person starts asks as ever.
+- **Who builds and who checks stay as you picked them** while the plan is
+  written: after you left the page, after a reload and on another device. And
+  what a crew asks names its ticket, where it said "Builder and checker" of
+  every crew.
 - **An agent's question stays through a turn its agent begins by itself**
   (#1456). Claude Code goes on by itself when a command it left in the
   background ends, and its question, still unanswered, was gone. It goes now
