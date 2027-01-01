@@ -49,7 +49,8 @@ func hostRecipes(t *testing.T) []byte {
 // (#1252), its only change; a host that does not know the mark ignores it
 // (proto's TestARecipeQuestionAnsweredInItsTerminal); and written again
 // with that question's two active forms (#1252), which a host that does not
-// know the field ignores as well (proto's TestARecipeQuestionsActiveForms):
+// know the field ignores as well (proto's TestARecipeQuestionsActiveForms);
+// and with Claude Code's trust questions of today (#1376):
 //
 //	CONDUCTOR_HOST_RECIPES=$PWD/internal/api/testdata/host-recipes.json go test ./internal/api -run '^TestTheRecipeAHostIsSentIsMains$'
 func TestTheRecipeAHostIsSentIsMains(t *testing.T) {

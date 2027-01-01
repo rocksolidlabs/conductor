@@ -396,6 +396,10 @@ on another machine.
   that ended its turn without a result is named so, never shown as finished.
   The ticket and its row say that the crew needs you, or waits, and no longer
   that it is at work.
+- **Claude Code's question whether to trust a repository is asked in Needs you
+  again** (part of #1376). Claude Code 2.1.358 changed its words, so a crew in a
+  project its agent had not worked in stood at that question, and Conductor said
+  that it ran.
 - **An agent's question stays through a turn its agent begins by itself**
   (#1456). Claude Code goes on by itself when a command it left in the
   background ends, and its question, still unanswered, was gone. It goes now

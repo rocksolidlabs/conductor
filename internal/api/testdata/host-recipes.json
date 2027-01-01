@@ -2,7 +2,7 @@
 	{
 		"agent": "claude",
 		"recipe": {
-			"trustPrompt": "Is\\s*this\\s*a\\s*project\\s*you\\s*created\\s*or\\s*one\\s*you\\s*trust\\?",
+			"trustPrompt": "Trust\\s*this\\s*folder\\?|Is\\s*this\\s*a\\s*project\\s*you\\s*created\\s*or\\s*one\\s*you\\s*trust\\?",
 			"trustAnswers": [
 				{
 					"label": "Yes, I trust this folder",
@@ -25,6 +25,19 @@
 					"prompt": "(?m)^[ \\t]*Ready to submit your answers\\?\\n(?:[ \\t]*\\n){0,2}[ \\t]*❯?[ \\t]*1\\.[ \\t][^\\n]*\\n[ \\t]*❯?[ \\t]*2\\.[ \\t][^\\n]*\\s*\\z",
 					"anytime": true,
 					"answersFromScreen": true
+				},
+				{
+					"prompt": "Trust\\s*this\\s*repository(?:\\s*and\\s*your\\s*home\\s*folder)?\\?",
+					"answers": [
+						{
+							"label": "Yes, I trust it",
+							"input": "\u001b[B\r"
+						},
+						{
+							"label": "No, exit",
+							"input": "\r"
+						}
+					]
 				},
 				{
 					"prompt": "(?i)paste\\s*code\\s*here\\s*if\\s*prompted",

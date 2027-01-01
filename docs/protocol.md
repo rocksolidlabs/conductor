@@ -1709,8 +1709,10 @@ submission (below). Once keys typed in the terminal reach the question (an
 Enter, its choice), or a reply resolves it, only the
 question drawn again raises it again (consumed when it is the one just
 answered, before the program moved on). The built-ins carry the questions of
-Claude Code 2.1.287 (`Is this a project you created or one you trust?`) and
-Codex 0.159.0 (`Trust this folder?`). It exists for crew runs: a member's
+Claude Code (`Trust this folder?` in 2.1.358, `Is this a project you created
+or one you trust?` in the versions before; in a worktree or a subfolder of a
+repository it asks for the whole repository, one of its `questions` below)
+and Codex 0.159.0 (`Trust this folder?`). It exists for crew runs: a member's
 prompt is never typed while it shows (see Crew runs).
 
 Explicit updates: `POST /api/sessions/{id}/attention` with
@@ -2201,9 +2203,12 @@ answered in its terminal by the program's own keys: it is raised with no
 `options`, nothing of Conductor's answers it, and a Brakeman turn that meets
 it is not ended as at a screen no answer passes: its line waits there, as at
 any startup question, until the turn's start bound. Claude Code's built-in
-entry has its question about a folder's tool servers (`New MCP server found
-in this project` for one server, `<count> new MCP servers found in this
-project` for several; its words are that heading) so marked. A question's
+entry has its question whether to trust a whole repository (`Trust this
+repository?`, `Trust this repository and your home folder?`), with the trust
+question's two answers, and its question about a folder's tool servers (`New
+MCP server found in this project` for one server, `<count> new MCP servers
+found in this project` for several; its words are that heading) so marked. A
+question's
 `activeForms` (optional, at most 2, only on a startup question with no
 answers, not asked at any time: an entry or a recipe that sets it otherwise
 is refused) are the forms in which it waits: `[{foot, keys?}]`, `foot` a
