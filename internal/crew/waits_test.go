@@ -1,7 +1,6 @@
 package crew
 
 import (
-	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -86,13 +85,9 @@ func TestAnEnterWakesAnAgentThatNeverSaysItWorks(t *testing.T) {
 		}
 		l.SetAttention(session.AttentionDone, "built", session.SourceAPI)
 		waitLogged(t, e, run.ID, "reminded once", 1, 10*time.Second)
-		rests, told := "lead ended its turn without a result", 0
-		waitTrue(t, "it rests", func() bool {
-			// Told again until it holds: the reminder's own Enter may be heard late.
-			told++
-			l.SetAttention(session.AttentionDone, fmt.Sprintf("built, as I said %d times", told), session.SourceAPI)
-			return taskOf(t, e, run.ID, "build").Waits == rests
-		})
+		l.SetAttention(session.AttentionDone, "built, as I said", session.SourceAPI)
+		rests := "lead ended its turn without a result"
+		waitsOf(t, e, run.ID, "build", rests)
 		sub, err := l.Attach("", session.RoleControl, "", 80, 24, nopSink{})
 		if err != nil {
 			t.Fatal(err)
@@ -101,13 +96,22 @@ func TestAnEnterWakesAnAgentThatNeverSaysItWorks(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitTrue(t, "the Enter taken", func() bool { return l.Info().Attention.State == session.AttentionNone })
-		e.OnChange(l.Info()) // as the session tells it, off the writer's way
+		entered := l.Info()
+		e.OnChange(entered) // as the session tells it, off the writer's way
 		want := ""
 		if says {
 			want = rests
 		}
 		if got := taskOf(t, e, run.ID, "build").Waits; got != want {
 			t.Fatalf("an agent that says it works %v, after a person's Enter: waits %q, want %q", says, got, want)
+		}
+
+		// Told only once the turn it began has ended too, it says nothing any more.
+		l.SetAttention(session.AttentionDone, "built, once more", session.SourceAPI)
+		waitsOf(t, e, run.ID, "build", rests)
+		e.OnChange(entered)
+		if got := taskOf(t, e, run.ID, "build").Waits; got != rests {
+			t.Fatalf("an agent that says it works %v, its turn ended before the Enter was told: waits %q, want %q", says, got, rests)
 		}
 	}
 }
