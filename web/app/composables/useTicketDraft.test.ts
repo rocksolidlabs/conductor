@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as vue from 'vue'
+import { ApiError } from './useApi'
 import { useTicketDraft } from './useTicketDraft'
 
 // The plan being drafted for a ticket (#1333, useTicketDraft): what a person changed in it stays with the ticket and the request it was
@@ -31,6 +32,7 @@ beforeEach(() => {
     keptMake: () => undefined,
     forgetMake: () => {},
     make: (r: { id: string }, item: number) => make(item, r.id),
+    readRequest: () => Promise.resolve(),
     // Each ticket's newest request is a br-1: another server's, or one read back after a restore, is named as this one's.
     list: (q: { about: string }) => {
       about = q.about
@@ -116,6 +118,20 @@ describe("a very big ticket's split", () => {
     await d.split('Ann')
     expect(d.draft.value!.id).toBe('br-2')
     expect(asked).toEqual(['br-1 1', 'br-1 2'])
+  })
+
+  it('ends with the token it was pressed under: the next server has a br-1 of its own', async () => {
+    pieces = [piece('The redirect'), piece('The session')]
+    const d = await drafted()
+    const asked: string[] = []
+    make = (item, of) => {
+      asked.push(`${of} ${item}`)
+      generation.value++
+      requests.value = [{ id: 'br-1', made: [] }]
+      return Promise.reject(new ApiError(409, 'already_made', 'made already'))
+    }
+    await d.split('Ann')
+    expect(asked).toEqual(['br-1 1'])
   })
 
   it('is none for a ticket that is one piece of work', async () => {

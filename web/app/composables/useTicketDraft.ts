@@ -137,12 +137,13 @@ export function useTicketDraft(key: () => string, acceptance: () => string) {
   const now = (id = '') => bk.requests.value.find((r) => r.id === id)
   const parts = computed(() => splitParts(draft.value?.items ?? [], now(draft.value?.id)?.made))
   /** Makes each piece that is none yet a ticket under this one, in their order. One that fails stops it; asked again, it goes on from there.
-   *  All are of the plan shown at the press: one drafted meanwhile (in another browser) is another split. */
+   *  All are of the plan shown at the press: one drafted meanwhile (in another browser) is another split, and so is another token's. */
   async function split(by: string) {
     const of = draft.value?.id
+    const on = bk.generation.value
     for (const { index, key } of parts.value) {
       const r = now(of)
-      if (key || !r) continue
+      if (key || !r || on !== bk.generation.value) continue
       const again = makeAgain(r.made?.find((m) => m.item === index), bk.keptMake(r, index))
       if (again.kind === 'drop') bk.forgetMake(r, index)
       try {
