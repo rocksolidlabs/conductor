@@ -12,6 +12,7 @@ import type { RelatedTicket } from '~/composables/useDispatch'
 import { ticketPath } from '~/utils/dispatch'
 import { revisionTag } from '~/utils/dispatchPlans'
 import { ACCOUNT_UNREAD, accountUnreadable, addMemberProblem, boundWords, readNamedAccounts } from '~/utils/crewLaunch'
+import { usedWords } from '~/utils/room'
 import { runOffer } from '~/utils/runs'
 import { comparisonLink, runCompare } from '~/utils/compare'
 import { stopSelectionWords } from '~/utils/compareSelect'
@@ -435,7 +436,7 @@ defineExpose({ openAdd, share: () => (shareOpen.value = true), stopNow: stopAll,
         <UIcon name="i-lucide-timer-off" class="size-3.5 flex-none" />
         <span class="min-w-0">{{ TIME_LIMIT_PASSED }}</span>
       </span>
-      <span class="ml-auto flex-none text-muted" data-run-uptime>{{ uptime }}</span>
+      <span class="ml-auto flex-none text-muted" :title="usedWords([run], now)" data-run-uptime>{{ uptime }}</span>
     </div>
   </div>
 

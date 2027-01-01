@@ -48,7 +48,7 @@ const props = withDefaults(
     runId?: string
     stopped?: boolean
     /** The run, as what a member offers by hand (memberOffer) and its tasks' words (a continued run's, taskWords) read it. */
-    run?: (OfferRun & Pick<RunInfo, 'resumedBy'>) | null
+    run?: (OfferRun & Pick<RunInfo, 'resumedBy' | 'waits'>) | null
     selected?: string
     now?: number
     /** Fill the height the parent gives (a page body); else the canvas is a fixed 24 rem tall (a form). */
@@ -130,7 +130,7 @@ const mode = computed({
   set: (v: string) => (prefs.value.members = v === 'members'),
 })
 const taskRows = computed(() => taskListRows(props.tasks))
-const taskRun = computed<TaskRun>(() => ({ state: props.runState, stoppedAt: props.stopped ? 'stopped' : undefined, paused: props.paused, pausedWhy: props.pausedWhy, resumedBy: props.run?.resumedBy }))
+const taskRun = computed<TaskRun>(() => ({ state: props.runState, stoppedAt: props.stopped ? 'stopped' : undefined, paused: props.paused, pausedWhy: props.pausedWhy, waits: props.run?.waits, resumedBy: props.run?.resumedBy }))
 function taskWordsOf(t: RunTask) {
   return taskWords(t, taskRun.value)
 }

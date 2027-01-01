@@ -341,6 +341,41 @@ export interface ActivityEntry {
 /** Data of an `activity` event on GET /api/events: an activity entry and the session it belongs to. */
 export type SessionActivity = ActivityEntry & { sessionId: string }
 
+/**
+ * What this machine has left, and what the crews take of it, as the server tells every page (`event: room` of `GET /api/events`, docs/protocol.md): at
+ * every look it takes at the machine, and the last one as the page's stream opens. A size that could not be read is null.
+ */
+export interface Room {
+  diskFreeBytes: number | null
+  diskTotalBytes: number | null
+  memoryAvailableBytes: number | null
+  memoryTotalBytes: number | null
+  /** What the next crew waits for, "9.9 GB of disk free, less than 10 GB"; absent while nothing is low, and where crews do not wait. */
+  low?: string
+  /** The crews at work or waiting, those with the most memory first, at most 20. */
+  crews: Array<{ run: string; memoryBytes: number; diskBytes: number }>
+  /** What all of them hold; what every crew's folders take; those of the crews that ended among them; the packages they share. */
+  memoryBytes: number
+  diskBytes: number
+  leftBytes: number
+  packagesBytes: number
+}
+
+/** What a run took so far (crew.Took); a number that was not read is absent. */
+export interface RunTook {
+  /** Processor time, over all its processors. */
+  cpuSeconds: number
+  /** The most its programs held at once. */
+  memoryBytes?: number
+  /** What its folders held as it ended, without the packages they share. */
+  diskBytes?: number
+  /** What its agents' models were sent, and what they wrote. */
+  tokensIn?: number
+  tokensOut?: number
+  /** How many of its agents' sessions ended without a count of theirs. */
+  uncounted?: number
+}
+
 /** A browser an agent's links open in (#436): the catalog's `browser` (internal/catalog/browser.go). */
 export interface AgentBrowser {
   /** chrome, edge, firefox, brave or safari; absent is the computer's default browser. */

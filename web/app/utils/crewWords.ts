@@ -9,6 +9,7 @@ import { rowStatus } from './historyRows'
 import { runLive, runState } from './runs'
 import { agentName } from './sessions'
 import { memberStatusOf, runStatusLine, type MarkKey, type MarkView } from './status'
+import { roomWaitWords } from './tasks'
 
 /**
  * The words of the Crews pages. Two nouns, said every time: a crew is a saved
@@ -249,6 +250,8 @@ export function runLook(run: RunInfo, sessions: readonly SessionInfo[], items: r
   const phase = runPhase(run, sessions, Math.max(needs, line.tasks.needs ?? 0))
   const st = runState(run, sessions).state
   const view = runPhaseView(phase, st === 'interrupted')
+  // One that has not begun for want of room is not at work yet.
+  if (run.waits && !run.paused && phase === 'running') return { phase, view: { key: 'waiting', word: 'Waiting', legend: `The run ${roomWaitWords(run.waits)}` }, detail: `no room on this machine: ${run.waits}`, needs }
   // An ended run keeps what a person can still act on in it (a failed task's Retry, Accept anyway).
   if (line.outcome) return { phase, view, detail: [line.done, line.needs ? needWords(line.needs) : '', interruptedWords(run)].filter(Boolean).join(' · '), needs }
   const parts = line.parts.map((p) => (p.key === 'running' && p.n > 0 ? `${p.n} idle` : p.key === 'needs' ? needWords(p.n) : p.text))
@@ -287,11 +290,13 @@ export interface MemberLook {
 const theMember = (name: string) => (/^[a-z]+$/.test(name) ? `the ${name}` : name)
 
 /**
- * What a member that has not started is waiting for, in a run with tasks (#1358): its own task under way, whose folder and agent are
- * being made ready ("Starting the builder"), or the member whose task its own needs first ("Checker waits for the builder"). Null in a
- * run without tasks and for a member with none that will start: "Waiting to start" says it.
+ * What a member that has not started is waiting for: room on the machine, in a run that waits for it; in a run with tasks (#1358) its
+ * own task under way, whose folder and agent are being made ready ("Starting the builder"), or the member whose task its own needs
+ * first ("Checker waits for the builder"). Null in a run without tasks and for a member with none that will start: "Waiting to start"
+ * says it.
  */
-export function memberWaits(run: Pick<RunInfo, 'tasks'>, m: Pick<RunMember, 'name'>): { word: string; legend: string } | null {
+export function memberWaits(run: Pick<RunInfo, 'tasks' | 'waits'>, m: Pick<RunMember, 'name'>): { word: string; legend: string } | null {
+  if (run.waits) return { word: 'Waits for room', legend: `The run ${roomWaitWords(run.waits)}` }
   const tasks = run.tasks ?? []
   const mine = tasks.filter((t) => t.member === m.name)
   const going = mine.find((t) => t.state === 'ready' || t.state === 'running')

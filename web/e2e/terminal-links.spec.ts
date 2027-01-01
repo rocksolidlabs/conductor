@@ -319,9 +319,9 @@ test("the offer of a link keeps its address and both its buttons beside the bar'
 
 // The bar's whole table (#1385): each message that stands with two buttons, beside each passing word, by the row's width, below the
 // wide layout (the row is the window) and beside the sidebar (280 px). The word comes first, as a word takes an offer's place.
-const MOUSE_ROWS = [...[640, 700, 959, 960, 1000].map((row) => ({ row, sidebar: 0 })), ...[959, 960, 1000, 1160, 1300].map((row) => ({ row, sidebar: 280 }))]
+const MOUSE_ROWS = [...[640, 700, 839, 840, 1000].map((row) => ({ row, sidebar: 0 })), ...[760, 1079, 1080, 1160, 1299, 1300].map((row) => ({ row, sidebar: 280 }))]
 // A touch screen has the bar beside the sidebar alone (a narrower window has its 44 px line, line.spec.ts).
-const TOUCH_ROWS = [744, 760, 800, 900, 959, 960, 1000, 1160, 1300].map((row) => ({ row, sidebar: 280 }))
+const TOUCH_ROWS = [744, 760, 839, 840, 960, 1079, 1080, 1160, 1299, 1300].map((row) => ({ row, sidebar: 280 }))
 for (const touch of [false, true]) {
   test.describe(touch ? 'on a touch screen' : 'with a mouse', () => {
     test.use({ hasTouch: touch, isMobile: touch })

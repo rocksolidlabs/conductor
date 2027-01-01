@@ -2,7 +2,7 @@
 import type { LineAction, LineEntry } from '~/utils/line'
 import { barFact, factSentence } from '~/utils/barFact'
 import { updateReadyWords } from '~/utils/desktop'
-import { BAR_WORDS_PX, FACT_ALONE_PX, FACT_ONE_BUTTON_PX, lineRowHeight, NARROW_ROW_PX, oneLine } from '~/utils/line'
+import { BAR_WORDS_PX, FACT_ALONE_PX, FACT_ONE_BUTTON_PX, lineRowHeight, NARROW_ROW_PX, oneLine, ROOM_CREWS_PX, ROOM_FACT_PX, ROOM_PX } from '~/utils/line'
 
 /**
  * One line at the foot of the page (docs/design/system.md, Saying what happened, #1270): a row of its own whose height is kept all
@@ -12,8 +12,8 @@ import { BAR_WORDS_PX, FACT_ALONE_PX, FACT_ONE_BUTTON_PX, lineRowHeight, NARROW_
  *
  * As a page's bar (`bar`, #1385, The bar at the foot) it holds, from left to right and always in this order: Earlier, there from the
  * first moment; what stands and the passing word; room; what is wrong with the app now, else an update that is ready (#1413, #1414);
- * Commands and Shortcuts, each with its key. On a phone's line, and in a bar with no room for both (FACT_ALONE_PX), a lost connection
- * stands in place of what was said, which waits behind Earlier.
+ * what the machine has left and the crews take (LineRoom); Commands and Shortcuts, each with its key. On a phone's line, and in a bar
+ * with no room for both (FACT_ALONE_PX), a lost connection stands in place of what was said, which waits behind Earlier.
  */
 const props = defineProps<{
   /** Whose row: 'page', or a dialog's by its host's id. */
@@ -95,6 +95,12 @@ watch(
 const left = computed(() => (alone.value ? undefined : store.left))
 const failure = computed(() => left.value?.kind === 'failure')
 const word = computed(() => (alone.value ? null : store.word))
+/** What the machine has left: where there is room for it, and in a narrower bar only while it is low and nothing else stands. */
+const roomWidth = computed(() => width.value - (fact.value ? ROOM_FACT_PX : 0))
+const room = computed(() => {
+  const r = props.bar ? attention.room.value : null
+  return r && (roomWidth.value >= ROOM_PX || (r.low && !left.value && !word.value && !fact.value)) ? r : null
+})
 /** Under a framed pane the row draws no hairline: the pane's frame is the edge; a failure's amber edge is drawn all the same. */
 const underPane = computed(() => !props.dialog && row.panes.value.size > 0)
 const edge = computed(() => (store.failures.length ? 'border-warning' : underPane.value ? 'border-transparent' : 'border-default'))
@@ -294,6 +300,8 @@ function hover(on: boolean) {
       </UButton>
       <UButton v-else :label="fact.button" color="neutral" variant="outline" size="xs" class="min-w-[4.25rem] flex-none justify-center bg-transparent py-0.5 text-default" :class="fact.tone === 'warning' && 'ring-warning/60!'" data-line-fact-press @keydown="ownKeys" @click="pressFact" />
     </div>
+
+    <span v-if="room" class="my-auto flex-none" :class="words ? 'me-2' : 'me-1'" @keydown="ownKeys"><LineRoom :room="room" :crews="roomWidth >= ROOM_CREWS_PX" :coarse="coarse" /></span>
 
     <!-- The bar's two presses at the right end. On a touch screen there is no keyboard: Commands
          is its word, and the list of keys is not offered. -->

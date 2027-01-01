@@ -127,7 +127,10 @@ export type Tone = 'warning' | 'error' | 'muted' | 'default' | 'success'
  * What of its run a task's words read: stopped, paused and why, the run's state (interrupted: what its continuation takes up), and the
  * run that continued it.
  */
-export type TaskRun = Pick<RunInfo, 'stoppedAt' | 'paused' | 'resumedBy'> & { state?: string; pausedWhy?: string; outcome?: RunInfo['outcome'] }
+export type TaskRun = Pick<RunInfo, 'stoppedAt' | 'paused' | 'resumedBy' | 'waits'> & { state?: string; pausedWhy?: string; outcome?: RunInfo['outcome'] }
+
+/** Why a run that has not begun waits (RunInfo.waits): "waits for room on this machine: 9.9 GB of disk free, less than 10 GB". */
+export const roomWaitWords = (low: string) => `waits for room on this machine: ${low}`
 
 /** The status word of a task that will never run (neverRuns), where the Tasks view, the palette and the sidebar say a task's state. */
 export const NEVER_RUNS_WORDS = 'will not run'
@@ -160,6 +163,7 @@ export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean } = {
       // Held by a decision (a gate's, Program item DR1): it starts once the operator's answer is applied, never before.
       if (openHolds(t).length) return { text: run.state === 'interrupted' ? `${holdsWords(t)}; taken up when the run is continued` : holdsWords(t), tone: 'warning' }
       const why = t.reason ? `${t.reason}; ` : ''
+      if (run.waits && !run.stoppedAt && !run.paused) return { text: roomWaitWords(run.waits), tone: 'default' }
       if (run.state === 'interrupted') return { text: `${why}taken up when the run is continued`, tone: 'warning' }
       if (run.stoppedAt) return { text: `${why}ready, the run is stopped`, tone: 'muted' }
       // The run paused itself over this task's own reason (a project manifest's step that failed in a tree the agent had not

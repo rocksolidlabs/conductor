@@ -292,6 +292,8 @@ async function startOn(o: Parameters<typeof startServer>[0], port: number): Prom
       CONDUCTOR_REACH: 'off',
       // The suite's sessions stay here: never published to the public switchyard.
       CONDUCTOR_RENDEZVOUS: '0',
+      // A crew begins whatever the machine the suite runs on has left.
+      CONDUCTOR_CREWS_WAIT_FOR_ROOM: '0',
       // As the desktop app sets it: the Settings picker browses outside the roots.
       CONDUCTOR_PATHS_BROWSE: 'any',
       ...(o.hostToken ? { CONDUCTOR_HOST_TOKENS: o.hostToken } : {}),

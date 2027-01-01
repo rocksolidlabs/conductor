@@ -6,7 +6,7 @@ import type { Attention } from '~/utils/protocol'
 import { isEnded, liveAttention } from './attention'
 import { memberSession, memberStatus, ownError, type MemberStatus } from './crews'
 import { runState } from './runs'
-import { NEVER_RUNS_WORDS, neverRuns, taskAnswer } from './tasks'
+import { NEVER_RUNS_WORDS, neverRuns, roomWaitWords, taskAnswer } from './tasks'
 
 /**
  * One status language (the UX review's P1; docs/design/system.md, Status): a session is in one of five states, each with one mark
@@ -349,6 +349,8 @@ export function runStatusLine(run: RunInfo, sessions: readonly SessionInfo[], ne
   const ended = st === 'stopped' ? 'Stopped' : st === 'interrupted' ? 'Interrupted' : st === 'finished' ? (run.managed ? MANAGED_OUTCOME[run.outcome ?? 'succeeded'] : run.members.some((m) => ownError(m)) ? 'Failed' : 'Ended') : ''
   const keys = new Map<RunLinePart['key'], number>()
   const add = (k: RunLinePart['key']) => keys.set(k, (keys.get(k) ?? 0) + 1)
+  // One that has not begun says what it waits for, and nothing of tasks or members that cannot start yet.
+  if (run.waits && !run.paused && !ended) return line([part('running', 0, roomWaitWords(run.waits))], n, '', run.managed ? `0 of ${run.tasks?.length ?? 0} done` : '')
   if (run.managed) {
     const tasks = run.tasks ?? []
     const done = tasks.filter((t) => t.state === 'succeeded').length

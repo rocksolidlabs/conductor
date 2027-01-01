@@ -424,14 +424,20 @@ Its parts, from left to right. The order never changes:
    and has the time it starts again. An old reading has its age, and an
    account without one says "not read yet". A press opens all limits. A
    guest does not see the accounts.
-5. Commands `Ctrl K` and Shortcuts `?`, at the right end.
+5. What this machine has left, and what the crews take of it, as in "Free:
+   11 GB disk, 42 GB RAM" and "Crews: 24 GB disk, 1.5 GB RAM" (decided
+   2026-12-31, #1490; until then the bar had no memory figure). A press
+   opens which crew takes what. It is quiet, and amber with a mark while
+   the machine is low and the next crew waits.
+6. Commands `Ctrl K` and Shortcuts `?`, at the right end.
 
-- When nothing is wrong the third spot is empty: no memory figure and no
-  "connected".
+- When nothing is wrong the third spot is empty: no "connected".
 - The bar keeps its height, lies over nothing, and has no motion, no
-  running count and no blinking.
-- When the window is narrow the meters are dropped first and the labels of
-  the two menus next. The message and the percentages stay.
+  running count and no blinking. The machine's numbers change every ten
+  seconds at most, in their place.
+- When the window is narrow the meters are dropped first, what the crews
+  take and the labels of the two menus next, and then what the machine has
+  left, but while it is low. The message and the percentages stay.
 - A phone has one line of 44 px above its tabs. It shows one thing, the
   first of these that there is: a lost connection, the latest message,
   another problem, the account nearest its limit. A press opens the others.
@@ -448,9 +454,12 @@ Shortcuts, which those pages do not have. On a touch screen below the wide
 layout (a phone, a tablet) the line is as it was before the bar; a narrow
 window with a mouse has the bar, above the tabs.
 
-Today, in a bar under 960 px Earlier shows its mark alone and Commands and
+Today, in a bar under 1300 px Earlier shows its mark alone and Commands and
 Shortcuts their key alone, so that a message with two buttons keeps room
-for its text.
+for its text. What the crews take shows from 1080 px and what the machine
+has left from 840 px, each 200 px later beside a problem of the app or an
+update; in a narrower bar what is left shows only while it is low and
+nothing else stands. On a phone's line it does not show yet.
 
 A lost connection (#1413), in the third spot of every page's bar:
 
@@ -498,12 +507,14 @@ a lost connection before it; the version whole at 640, 600 and 390 px);
 `web/e2e/line.spec.ts` (the order, the height, the keys and the presses;
 Earlier before anything was said; a Mac's key; a touch screen; a narrow
 row; a narrow window with a mouse; a touch screen below the wide layout; a
-page with no sidebar; the words of the presses at 960 px and none under
+page with no sidebar; the words of the presses at 1300 px and none under
 it; a dialog's line
 without the two menus; Enter and Space on its buttons where the page has
 them as keys of its own);
 `web/e2e/terminal-links.spec.ts` (a message with two buttons keeps its
-text and both buttons beside the presses, and beside a passing word); `web/e2e/contrast.spec.ts`
+text and both buttons beside the presses, and beside a passing word);
+`web/e2e/room.spec.ts` (the machine's numbers, the panel, low, the widths);
+`web/e2e/contrast.spec.ts`
 (every text of the bar over its floor). Those
 of Saying what happened hold for its first two parts.
 
