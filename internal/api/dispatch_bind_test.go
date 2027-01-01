@@ -760,9 +760,10 @@ func TestAResendWaitsForItsFirstSend(t *testing.T) {
 		e.srv.external.beforeImport = nil
 		// The first's image went to no ticket: its import named the ticket
 		// pinned, which its key no longer names (ticket_changed), and the
-		// pass stopped.
-		if a, b := attachedOf(t, e, x), attachedOf(t, e, y); len(a) != 0 || len(b) != 0 {
-			t.Fatalf("attached after the first send: %v, %v", a, b)
+		// pass stopped. What the other ticket has is looked at once the
+		// resend, which goes on by now, has attached its own.
+		if a := attachedOf(t, e, x); len(a) != 0 {
+			t.Fatalf("attached after the first send: %v", a)
 		}
 		// It ended with no receipt: the resend resolves the key afresh, as
 		// main does (#1327), and refreshes the ticket AAA-1 names now with
