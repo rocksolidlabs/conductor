@@ -152,8 +152,14 @@ test('Review the selected candidate opens RV1’s view on it; a Request changes 
     await expect(page.getByRole('option', { name: new RegExp(`^approach-b · attempt ${b.n + 1} `) })).toHaveCount(1, { timeout: SETTLE_MS })
     await page.keyboard.press('Escape')
     await expect(page.getByRole('listbox')).toHaveCount(0)
-    // Opened with no candidate named, the view now settles on the selected candidate's latest attempt: the repair.
+    // Opened with no candidate named, the view now settles on the selected candidate's latest attempt: the repair, also when the
+    // comparison, which names the selection, answers before the run's candidates do.
     budget(VIEW_MS + 5 * LOAD_MS)
+    const named = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/runs/${c.run}/comparison`)
+    await page.route((u) => u.pathname === `/api/runs/${c.run}/candidates` && !u.search, async (route) => {
+      await (await named).finished()
+      await route.continue()
+    })
     await page.goto(`${c.path}?view=review`)
     await expect(page.locator('[data-review-view]')).toHaveAttribute('data-review-candidate', new RegExp(`/approach-b/${b.n + 1}@[0-9a-f]{40}$`), { timeout: VIEW_MS })
     await expect(page.locator('[data-review-hold]')).toHaveCount(0)

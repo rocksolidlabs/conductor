@@ -17,18 +17,19 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/session"
 )
 
-// What a finished run leaves. Its agents stop once their last turn is over.
-// Once its work is merged, the folders it was made in go: the attempts'
-// worktrees, and the checkouts of their results and previews. Every branch
-// stays, and with it every commit; a folder that holds a commit or a change
-// that is not merged stays, and so does one somebody works in.
+// What a finished run leaves. Its agents stop once their last turn is over,
+// unless it failed. Once its work is merged, the folders it was made in go:
+// the attempts' worktrees, and the checkouts of their results and previews.
+// Every branch stays, and with it every commit; a folder that holds a commit
+// or a change that is not merged stays, and so does one somebody works in.
 
 // tidyEvery is how often the ended runs' folders are looked at.
 const tidyEvery = time.Minute
 
 // letGo stops the agents of r, finished by its outcome, each once its turn is
 // over (the last result is submitted within one) and at most readyCap later.
-// A run opened again meanwhile keeps them: its next attempts let them go. The
+// A run opened again meanwhile keeps them: its next attempts let them go. One
+// that failed keeps them too, for whoever decides what becomes of it. The
 // caller holds e.mu.
 func (e *Engine) letGo(r *run) {
 	for _, id := range r.sessionIDs() {
@@ -41,9 +42,9 @@ func (e *Engine) letGo(r *run) {
 			defer cancel()
 			turnOver(ctx, l)
 			e.mu.Lock()
-			finished := r.outcome != ""
+			done := r.outcome != "" && r.outcome != ledger.OutcomeFailed
 			e.mu.Unlock()
-			if finished {
+			if done {
 				stopLocal(l)
 			}
 		}()

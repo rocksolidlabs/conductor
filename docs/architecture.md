@@ -484,7 +484,8 @@ taken, a check failed, a cancel, a withdrawal, a stop, the server's
 shutdown), `endTree` waits for it to be quiet, stops its services, runs its
 cleanup steps, releases its ports and records `tree.ended`; the folder
 stays. Once a run is finished its members' sessions end with their agents'
-turns, and once every result it took is merged its folders are removed
+turns (a failed run's stay, for whoever decides what becomes of it), and once
+every result it took is merged its folders are removed
 (`tidy.go`, looked at every minute from `RunMaintenance`): merged is what the
 crew folder's own branch, the one it follows or the one `origin` calls its
 own holds, as this repository knows them, by ancestry or by content

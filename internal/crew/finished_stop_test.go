@@ -16,12 +16,12 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/session"
 )
 
-// A managed run finished by its outcome has ended, and its members' sessions
-// stop by themselves (letGo): that, the run's Stop, the server's stop and its
-// next start leave its state and
-// its outcome as they were, in the engine and in the ledger, for members
-// in their terminals and as chats. A run stopped while it runs is still
-// recorded stopped.
+// A managed run finished by its outcome has ended: what becomes of its
+// members' sessions afterwards (their end by themselves (letGo), a person
+// stopping one from its page, the run's Stop, the server's stop and its next
+// start) leaves its state and its outcome as they were, in the engine and in
+// the ledger, for members in their terminals and as chats. A run stopped
+// while it runs is still recorded stopped.
 
 // memberWays are the two ways a member runs.
 var memberWays = []struct {
@@ -157,7 +157,8 @@ func TestAFinishedRunKeepsItsOutcomeWhateverBecomesOfItsMembersSessions(t *testi
 				lines := len(heldFinished(t, e, run.ID, outcome, ended, "its outcome").Log)
 				lead := sessionByID(t, fl, build.Attempt.SessionID)
 				// The run is done: its agents stop, the lead among them, once
-				// its turn is over, which a chat's agent says.
+				// its turn is over, which a chat's agent says. A failed run's
+				// stay, and a person stops the lead's from its page.
 				if way.chat {
 					if lead.Info().Status.Ended() {
 						t.Fatal("the lead's chat ended in its last turn")
@@ -165,7 +166,12 @@ func TestAFinishedRunKeepsItsOutcomeWhateverBecomesOfItsMembersSessions(t *testi
 					fp, _ := chatOf(t, fl, attemptName("lead", "build", 1))
 					turnEnds(t, fp, "done")
 				}
-				waitFake(t, "the lead's session ended by itself", func() bool { return lead.Info().Status.Ended() })
+				if outcome == ledger.OutcomeFailed {
+					if err := lead.Stop(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				waitFake(t, "the lead's session ended", func() bool { return lead.Info().Status.Ended() })
 				waitFake(t, "the lead marked ended", func() bool {
 					r, _ := e.Get(run.ID)
 					return slices.ContainsFunc(r.Members, func(m MemberState) bool { return m.Name == "lead" && m.Status == MemberEnded })

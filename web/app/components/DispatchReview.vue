@@ -142,11 +142,15 @@ const runInfo = (id: string) => attention.runOf(id) ?? readRuns.value.get(id)
 const compareOf = computed(() => compareRunOf(ticketRuns.value, parseCandidate(props.candidate)?.run, runInfo))
 const compareRun = computed(() => compareOf.value.run)
 const comparing = useComparison({ run: () => compareRun.value })
-/** The comparison's applied selection: undefined while it is read, null when none applies (none applied, a read that failed or found none). */
+/**
+ * The comparison's applied selection: undefined while it is read, null when none applies (none applied, a read that failed or found none).
+ * Undefined too while the runs' candidates are read, among which its latest attempt is: settled before them, the view would stay on
+ * the attempt selected.
+ */
 const selected = computed(() => {
   if (!compareRun.value) return null
   if (comparing.error.value || comparing.missing.value) return null
-  return comparing.loaded.value ? appliedSelection(comparing.comparison.value?.selection) : undefined
+  return comparing.loaded.value && props.candidates.read.value ? appliedSelection(comparing.comparison.value?.selection) : undefined
 })
 const selectionOf = (task: string, attempt: number, commit: string | undefined) => candidateSelection(comparing.comparison.value, { task, attempt, commit })
 const chosen = computed(() => props.candidate || reviewDefault(props.candidates.runs.value, compareRun.value ? true : compareOf.value.known ? false : undefined, selected.value, props.continues))

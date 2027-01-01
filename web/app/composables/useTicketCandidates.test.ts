@@ -95,6 +95,20 @@ describe("a ticket's runs' candidates", () => {
     expect(sent).toHaveLength(3)
   })
 
+  it('say once every run shown has been read or could not be: what the Review view waits for before it settles', async () => {
+    const { c, shown } = await candidates([held1('team-0000aaaa'), held1('team-0000bbbb'), { ...held1('team-0000cccc'), linked: true }])
+    expect(c.read.value).toBe(false)
+    sent[0]!.ok(page('team-0000aaaa', 'build'))
+    await tick()
+    expect(c.read.value).toBe(false)
+    sent[1]!.fail(new Error('Failed to fetch'))
+    await tick()
+    expect(c.read.value).toBe(true)
+    shown.value = [...shown.value, held1('team-0000dddd')]
+    await tick()
+    expect(c.read.value).toBe(false)
+  })
+
   it('ask a run_changing reply again after its second, with nothing said as a failure', async () => {
     const { c } = await candidates()
     sent[0]!.fail(new ApiError(503, 'run_changing', 'the run moved through every read'))

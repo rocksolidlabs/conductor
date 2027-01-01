@@ -124,6 +124,35 @@ func TestAChainsFoldersGoOnceItsLastResultIsMerged(t *testing.T) {
 	}
 }
 
+// A run that failed waits for somebody to decide, who may ask its agent what
+// went wrong: it stays, until its result is accepted anyway.
+func TestAFailedRunsAgentStaysUntilItsResultIsAccepted(t *testing.T) {
+	e, fl, _ := managedEngine(t)
+	build := work("build", "lead")
+	build.Checks = []Check{{ID: "never", Argv: []string{"sh", "-c", "exit 1"}}}
+	run := launchManaged(t, e, repoCrew(newRepo(t), build))
+	for n := 1; n <= maxAttemptsPerTask; n++ {
+		a := waitTaskWhere(t, e, run.ID, "build", "running", func(ts TaskState) bool {
+			return ts.Attempts == n && ts.Attempt != nil && ts.Attempt.State == ledger.AttemptRunning
+		})
+		commitResult(t, e, a, "built.txt", strings.Repeat("try\n", n), "try")
+	}
+	failed := waitTask(t, e, run.ID, "build", ledger.TaskFailed, maxAttemptsPerTask)
+	waitOutcome(t, e, run.ID, ledger.OutcomeFailed)
+	lead := sessionByID(t, fl, failed.Attempt.SessionID)
+	// Two looks later than its agent would have stopped.
+	turnOver(t.Context(), lead)
+	time.Sleep(2 * readyPoll)
+	if lead.Info().Status.Ended() {
+		t.Fatal("the failed run's agent was stopped")
+	}
+	if _, err := e.Accept(t.Context(), run.ID, "admin", Command{ID: "a1"}, "build"); err != nil {
+		t.Fatal(err)
+	}
+	waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+	waitFake(t, "the accepted run's agent stopped", func() bool { return lead.Info().Status.Ended() })
+}
+
 // Work is merged into the branch the main checkout is on, the one that
 // follows, and the origin's own, once this repository knows of it. The main
 // checkout on a crew's own branch, or on none, looks at a result and has

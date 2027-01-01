@@ -280,7 +280,9 @@ anywhere, and what came of each. No setting was added.
 - **A crew finishes, and its agents stop; once its work is merged, its
   folders go away by themselves; folders with unmerged work stay.** Each
   session ends with its agent's turn, a minute later at most; it stays to be
-  read, and is not started again. Merged is what git finds in the project's
+  read, and is not started again. A crew that failed has not finished: its
+  agents stay, to be asked what went wrong, until somebody retries it, accepts
+  its result or stops it. Merged is what git finds in the project's
   own branches, whoever hosts them: a merge, a squash and a rebase alike.
   (Later work often changes a squash's lines again: of 232 merges of this
   repository replayed as squashes, 230 are still seen with all the later ones
@@ -6292,8 +6294,9 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   `tasks`, `paused` and `outcome` and is finished by the outcome, not by its
   sessions ending; PauseRun, CancelTask and RetryTask drive it; Stop ends the
   attempts and waits for the checks. A run finished by its outcome (succeeded,
-  failed or cancelled) left its members' sessions running for a look until
-  #1488, which ends each with its agent's turn; stopping them sooner, one by one or with the run's Stop
+  failed or cancelled) left its members' sessions running for a look; since
+  #1488 each ends with its agent's turn, but a failed run's, which stay for
+  whoever decides what becomes of it; stopping them sooner, one by one or with the run's Stop
   (which ends an open preview of it too), records no stop: the run stays
   finished with its outcome, in the ledger and on every page, through the
   server's stop and its next start too (#1193). The engine's launch gate is lifted with a
