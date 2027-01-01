@@ -28,12 +28,12 @@ func noPlaceWords(err error) string {
 
 // waitsFor says what t waits for while nothing of it moves, "" for nothing: a
 // ready task, what keeps the pump from its start; a running one, its agent,
-// which rests without a result. The caller holds e.mu.
+// which rests without a result and not for its job. The caller holds e.mu.
 func (r *run) waitsFor(t *task) string {
-	if len(t.holds) > 0 || t.blocker != nil {
+	if len(t.holds) > 0 {
 		return ""
 	}
-	if a := t.active(); t.state == ledger.TaskRunning && a != nil && a.rests {
+	if a := t.active(); a != nil && a.state == ledger.AttemptRunning && a.rests && !a.jobPending() {
 		return a.m.def.Name + " ended its turn without a result"
 	}
 	if t.state != ledger.TaskReady || r.paused || r.holdsStarts() || r.stoppedAt != nil || r.ctx.Err() != nil || r.waiting() != "" {
@@ -53,40 +53,14 @@ func (r *run) waitsFor(t *task) string {
 	return ""
 }
 
-// rest marks that a's agent rests without a result and nothing of Conductor's
-// is on its way to it. The caller holds e.mu.
-func (e *Engine) rest(r *run, a *attempt) {
-	if !a.rests && !e.wentOn(a, session.AttentionDone) {
-		a.rests = true
+// noteRest notes whether a's agent rests, its turn ended, and tells the pages
+// when that changes. Its session is asked at each of its changes, for they may
+// be told late.
+func (e *Engine) noteRest(r *run, a *attempt) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if l, ok := e.lookup(a.sessionID); ok && l.Rests() != a.rests {
+		a.rests = !a.rests
 		r.touch()
-	}
-}
-
-// wake marks that a's agent rests no more, once it works again, as far as the
-// state told says. The caller holds e.mu.
-func (e *Engine) wake(r *run, a *attempt, told session.AttentionState) {
-	if a.rests && e.wentOn(a, told) {
-		a.rests = false
-		r.touch()
-	}
-}
-
-// wentOn reports whether a's agent is at work since its last done: it says so,
-// or, of one that never does, an Enter took the done away. Asked of the session
-// as it stands, for its changes are not told in their order; the state told
-// decides only under a question or a hold, which shows over both. The caller
-// holds e.mu.
-func (e *Engine) wentOn(a *attempt, told session.AttentionState) bool {
-	l, ok := e.lookup(a.sessionID)
-	if !ok {
-		return false
-	}
-	switch at := l.Info().Attention; at.State {
-	case session.AttentionNone:
-		return !a.saysWork && at.Source == session.SourceInput
-	case session.AttentionNeedsInput:
-		return told == session.AttentionWorking
-	default:
-		return at.State == session.AttentionWorking
 	}
 }

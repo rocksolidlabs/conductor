@@ -1,7 +1,9 @@
 package crew
 
 import (
+	"fmt"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,11 +38,24 @@ func TestATaskSaysWhatItWaitsFor(t *testing.T) {
 	t.Run("its own agent, at work on another task", func(t *testing.T) {
 		e, _, _ := managedEngine(t)
 		run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead"), work("docs", "lead")))
+		waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
 		waitsOf(t, e, run.ID, "docs", "waits for lead, at work on build")
 		if err := e.PauseRun(t.Context(), run.ID, true); err != nil {
 			t.Fatal(err)
 		}
-		waitsOf(t, e, run.ID, "docs", "") // the pause is what holds it
+		if docs := taskOf(t, e, run.ID, "docs"); docs.Waits != "" { // the pause is what holds it
+			t.Fatalf("a task in a pause: %+v", docs)
+		}
+	})
+	t.Run("a decision, which its reason names", func(t *testing.T) {
+		dir := newRepo(t)
+		e, _, ld := decisionEngine(t)
+		run := launchGated(t, e, dir, "api-sweep-000000e1", repoCrew(dir, work("build", "lead"), work("docs", "lead")), shipGate("docs"))
+		g := gateOf(t, e, ld, run.ID)
+		waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+		if docs := taskOf(t, e, run.ID, "docs"); docs.Waits != "" || docs.Reason != "waits for decision "+g.ID {
+			t.Fatalf("a task held by %s: %+v", g.ID, docs)
+		}
 	})
 	t.Run("the crew's limit", func(t *testing.T) {
 		e, _, _ := managedEngine(t)
@@ -61,16 +76,65 @@ func TestATaskSaysWhatItWaitsFor(t *testing.T) {
 // again, nobody but a person goes on, and the task says so until it works again.
 func TestAnAgentThatRestsWithoutAResultIsNamed(t *testing.T) {
 	e, fl, _ := managedEngine(t)
+	var told atomic.Int64 // the times the pages were told to read the run again
+	e.OnRunChange = func(string) { told.Add(1) }
 	run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
 	l, _ := fl.attemptSession(t, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning))
 	l.SetAttention(session.AttentionDone, "built", session.SourceAPI)
 	waitLogged(t, e, run.ID, "reminded once", 1, 10*time.Second)
 	waitsOf(t, e, run.ID, "build", "") // the reminder is on its way to it
 	l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
+	before := told.Load()
 	l.SetAttention(session.AttentionDone, "built, as I said", session.SourceAPI)
 	waitsOf(t, e, run.ID, "build", "lead ended its turn without a result")
 	l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
 	waitsOf(t, e, run.ID, "build", "")
+	if n := told.Load() - before; n != 2 {
+		t.Fatalf("the pages were told %d times, want at its rest and at its work", n)
+	}
+}
+
+// One that ends its turn to wait for its job, for a decision it asked or for the
+// checks of its result is not said to have left it there.
+func TestAnAgentThatWaitsForItsOwnIsNotSaidToRest(t *testing.T) {
+	ends := func(t *testing.T, e *Engine, l *session.Local, runID string) {
+		t.Helper()
+		l.SetAttention(session.AttentionDone, "I wait", session.SourceAPI)
+		r := runOf(t, e, runID)
+		e.mu.Lock()
+		rests := r.task("build").active().rests
+		e.mu.Unlock()
+		if ts := taskOf(t, e, runID, "build"); !rests || ts.Waits != "" {
+			t.Fatalf("an agent that waits for its own (its turn over: %v): %+v", rests, ts)
+		}
+	}
+	t.Run("its job", func(t *testing.T) {
+		e, fl, _ := managedEngine(t)
+		run := launchManaged(t, e, yolo(repoCrew(newRepo(t), work("build", "lead"))))
+		a, l, _ := attemptOn(t, e, fl, run.ID, "build")
+		gate := filepath.Join(t.TempDir(), "gate")
+		t.Cleanup(func() { open(t, gate) })
+		leaveJob(t, e, a, shell(gated(gate)))
+		ends(t, e, l, run.ID)
+	})
+	t.Run("a decision", func(t *testing.T) {
+		e, fl, _ := decisionEngine(t)
+		run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
+		a, l, _ := attemptOn(t, e, fl, run.ID, "build")
+		ask(t, e, a.Attempt.SessionID, DecisionRequest{RequestID: "q1", Type: ledger.DecisionClarification, Question: "Which index?"})
+		ends(t, e, l, run.ID)
+	})
+	t.Run("the checks of its result", func(t *testing.T) {
+		e, fl, _ := managedEngine(t)
+		gate := filepath.Join(t.TempDir(), "gate")
+		t.Cleanup(func() { open(t, gate) })
+		build := work("build", "lead")
+		build.Checks = []Check{shStep("test", gated(gate))}
+		run := launchManaged(t, e, repoCrew(newRepo(t), build))
+		a, l, _ := attemptOn(t, e, fl, run.ID, "build")
+		commitResult(t, e, a, "built.txt", "1\n", "build 1")
+		ends(t, e, l, run.ID)
+	})
 }
 
 // A person's Enter puts an agent that rests to work, as far as anybody can tell,
@@ -121,19 +185,11 @@ func TestAnEnterWakesAnAgentThatNeverSaysItWorks(t *testing.T) {
 }
 
 // The answer to its question puts such an agent to work too, whether the done
-// that came with the question is told before the answer or after it. One whose
-// work was told under what shows over it, a question here, is at work still.
+// that came with the question is told before the answer or after it.
 func TestAnAnsweredAgentIsAtWork(t *testing.T) {
-	for _, c := range []string{"its done told first", "its done told after the answer", "at work already"} {
+	for _, late := range []bool{false, true} {
 		e, fl, _ := managedEngine(t)
-		held, tell := make(chan struct{}), make(chan struct{})
-		late := c == "its done told after the answer"
-		fl.beforeActivity = func(_ string, entry session.ActivityEntry) {
-			if late && entry.Message == "asked" {
-				close(held)
-				<-tell
-			}
-		}
+		release := fl.holdEntry("asked", late)
 		run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
 		l, _ := fl.attemptSession(t, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning))
 		l.SetAttention(session.AttentionDone, "built", session.SourceAPI)
@@ -141,26 +197,72 @@ func TestAnAnsweredAgentIsAtWork(t *testing.T) {
 		if err := l.TryAsk("Which database?", session.SourceAPI, "", nil); err != nil {
 			t.Fatal(err)
 		}
-		told := make(chan struct{})
-		go func() {
-			defer close(told)
-			l.SetAttention(session.AttentionDone, "asked", session.SourceAPI)
-		}()
-		if late {
-			<-held
-		} else {
-			<-told
-		}
-		if c == "at work already" {
-			reportWorking(e, l.Info().ID)
-		}
+		release.start(func() { l.SetAttention(session.AttentionDone, "asked", session.SourceAPI) })
 		if err := l.AnswerInput(t.Context(), control(t, l), l.Info().Attention.ID, []byte("the small one\r")); err != nil {
 			t.Fatal(err)
 		}
-		close(tell)
-		<-told
-		waitTrue(t, "an agent at work on its answer: "+c, func() bool { return taskOf(t, e, run.ID, "build").Waits == "" })
+		release.tell()
+		waitTrue(t, fmt.Sprintf("an agent at work on its answer (late: %v)", late), func() bool { return taskOf(t, e, run.ID, "build").Waits == "" })
 	}
+}
+
+// Its work told only once its turn has ended, with its question, ends no rest:
+// it rests on when somebody takes the question away.
+func TestWorkToldLateEndsNoRest(t *testing.T) {
+	e, fl, _ := managedEngine(t)
+	release := fl.holdEntry("on it", true)
+	run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
+	l, _ := fl.attemptSession(t, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning))
+	l.SetAttention(session.AttentionDone, "built", session.SourceAPI)
+	waitLogged(t, e, run.ID, "reminded once", 1, 10*time.Second)
+	if err := l.TryAsk("Which database?", session.SourceAPI, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	release.start(func() { l.SetAttention(session.AttentionWorking, "on it", session.SourceAPI) })
+	l.SetAttention(session.AttentionDone, "asked", session.SourceAPI)
+	release.tell()
+	l.SetAttention(session.AttentionNone, "", session.SourceAdmin)
+	waitsOf(t, e, run.ID, "build", "lead ended its turn without a result")
+}
+
+// heldEntry is an entry of a session's that reaches the engine late.
+type heldEntry struct {
+	held       bool
+	came, goOn chan struct{}
+	told       chan struct{}
+}
+
+// holdEntry keeps the entry of these words from the engine until tell, when
+// held; set before a session starts.
+func (f *fakeLauncher) holdEntry(words string, held bool) *heldEntry {
+	h := &heldEntry{held: held, came: make(chan struct{}), goOn: make(chan struct{}), told: make(chan struct{})}
+	f.beforeActivity = func(_ string, entry session.ActivityEntry) {
+		if held && entry.Message == words {
+			close(h.came)
+			<-h.goOn
+		}
+	}
+	return h
+}
+
+// start makes the change whose entry is held, and returns once the session has
+// taken it: with the entry at the engine's door, or through it.
+func (h *heldEntry) start(change func()) {
+	go func() {
+		defer close(h.told)
+		change()
+	}()
+	if h.held {
+		<-h.came
+	} else {
+		<-h.told
+	}
+}
+
+// tell lets the entry go on, and returns once the engine has it.
+func (h *heldEntry) tell() {
+	close(h.goOn)
+	<-h.told
 }
 
 // An agent that asks and ends its turn waits for the answer, which its question
@@ -172,10 +274,8 @@ func TestAnAgentThatAsksWaitsForTheAnswer(t *testing.T) {
 	if err := l.TryAsk("Which database?", session.SourceAPI, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	reportDone(e, l.Info().ID)
+	l.SetAttention(session.AttentionDone, "asked", session.SourceAPI) // the question stands through a done
 	waitLogged(t, e, run.ID, "the reminder waits for its next done", 1, 10*time.Second)
-	waitsOf(t, e, run.ID, "build", "")
-	l.SetAttention(session.AttentionDone, "", session.SourceAdmin) // the question stands through a done
 	waitsOf(t, e, run.ID, "build", "")
 	l.SetAttention(session.AttentionNone, "", session.SourceAdmin)
 	waitsOf(t, e, run.ID, "build", "lead ended its turn without a result")

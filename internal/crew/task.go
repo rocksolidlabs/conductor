@@ -736,10 +736,8 @@ type attempt struct {
 	// member and its slot (decisions_wait.go: park). parking says a park
 	// of it is on its way.
 	turnEnded, parking bool
-	// rests says its agent ended its turn without a result, and nothing of
-	// Conductor's is on its way to it (managedActivity): it waits for a person.
-	// saysWork says its agent reports when it works, which ends that.
-	rests, saysWork bool
+	// rests says its agent ended its turn and has not gone on since (noteRest).
+	rests bool
 	// where is where the attempt runs: its run's Runtime's Where, set as
 	// the attempt is made and never changed; its row and every receipt of
 	// it say it (ledger.AttemptRow.Where, CheckRow.Where).
@@ -2785,7 +2783,6 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 	if a.reminded || kind == session.KindInterrupted {
 		// Reminded once already, or a turn a person stopped (a chat's
 		// interrupt), which is no done of the agent's.
-		e.rest(r, a)
 		return
 	}
 	l, ok := e.lookup(a.sessionID)
@@ -2833,7 +2830,6 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 			return
 		}
 		a.reminded = false
-		e.rest(r, a)
 		r.note(session.ActivityStatus, "task %s: %s reports done without a result; the reminder waits for its next done", a.t.def.ID, member)
 	}()
 }

@@ -95,10 +95,8 @@ func (e *Engine) OnChange(info session.Info) {
 			e.mu.Unlock()
 		}
 	}
-	if sm.a != nil && info.Attention.State == session.AttentionNone {
-		e.mu.Lock()
-		e.wake(sm.r, sm.a, session.AttentionNone)
-		e.mu.Unlock()
+	if sm.a != nil {
+		e.noteRest(sm.r, sm.a)
 	}
 	sm.m.poke()
 	// The last member's session ending finishes the run, whose record then

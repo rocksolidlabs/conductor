@@ -602,6 +602,9 @@ type Local struct {
 	// ended is still the last one, and a bell or OSC notification now is
 	// that turn's own (unlessTurnEnded). Guarded by mu.
 	turnEnded bool
+	// rests says a done was reported and the agent has not gone on since
+	// (Rests), saysWork that it has said before that it works. Guarded by mu.
+	rests, saysWork bool
 	// lastDone is the last done reported while the done shown stands (the
 	// one shown, then each one of its turn after it): a done the same as it
 	// records nothing (setAttentionLooked). Guarded by mu.
@@ -3115,6 +3118,9 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		}
 		return nil
 	}
+	if state == AttentionDone || state == AttentionWorking {
+		s.rests, s.saysWork = state == AttentionDone, s.saysWork || state == AttentionWorking
+	}
 	if rules&promptTaken != 0 {
 		s.beginTurn()
 	}
@@ -4985,8 +4991,10 @@ func (s *Local) nextTurn() {
 	if gave {
 		s.withdrawShownLocked(SourceInput)
 	}
+	went := s.rests && !s.saysWork
+	s.rests = s.rests && !went
 	s.mu.Unlock()
-	if gave {
+	if gave || went {
 		go s.notifyChange()
 	}
 }
@@ -5012,6 +5020,15 @@ func (s *Local) beginTurn() {
 	s.turn.Add(1)
 	s.titleWorking = false
 	s.disarmSettleLocked()
+}
+
+// Rests reports whether the agent ended its turn and has not gone on since: by
+// its word that it works, or, of one that never says so, by an Enter. Whoever
+// hears of the session's changes asks it here: they may be told late.
+func (s *Local) Rests() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rests && s.info.Attention.State != AttentionWorking
 }
 
 // PromptTaken says that the agent took a prompt, whoever wrote it: as an Enter

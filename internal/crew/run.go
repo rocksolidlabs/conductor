@@ -2428,8 +2428,7 @@ func (e *Engine) OnActivity(sessionID string, entry session.ActivityEntry, state
 		// Its agent works again: an attempt that waits on a decision is
 		// not given up until its next done (decisions_wait.go: park).
 		e.mu.Lock()
-		sm.a.turnEnded, sm.a.saysWork = false, true
-		e.wake(r, sm.a, state)
+		sm.a.turnEnded = false
 		e.mu.Unlock()
 	}
 	if sm.a != nil && (entry.Type == session.ActivityAttention || entry.Type == session.ActivityInput) {
