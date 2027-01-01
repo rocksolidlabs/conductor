@@ -1007,7 +1007,7 @@ func (e *Engine) Retry(ctx context.Context, runID, actor string, cmd Command, ta
 		if _, err := taskCommandCheck(r, TaskRetry, t); err != nil {
 			return t, nil, err
 		}
-		if err := r.retryNeedsRoom(r.retried(t), "retry"); err != nil {
+		if err := r.retryNeedsRoom(t, "retry"); err != nil {
 			return t, nil, err
 		}
 		return t, e.retryTask(r, t), nil

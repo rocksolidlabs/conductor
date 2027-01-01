@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -56,8 +57,8 @@ func TestTheCheckAfterTheFixAsksAPerson(t *testing.T) {
 	sendBack(t, e, run.ID, 1) // fixed by itself
 	sendBack(t, e, run.ID, 2)
 	waitAsks(t, e, run.ID, 2)
-	if row := l.attemptRow(t, run.ID, "check", 2); row.State != ledger.AttemptSucceeded {
-		t.Fatalf("the second check's attempt: %+v", row)
+	if row := l.attemptRow(t, run.ID, "check", 2); row.State != ledger.AttemptSucceeded || l.count(run.ID, "task.asks") != 1 {
+		t.Fatalf("the second check's attempt: %+v, and the run's events %v", row, l.kinds(run.ID))
 	}
 	// What needs the check waits for the answer: nothing has failed yet.
 	if d := taskOf(t, e, run.ID, "docs"); d.BlockedForGood || d.Reason != "needs check" {
@@ -95,6 +96,38 @@ func TestTheCheckAfterTheFixAsksAPerson(t *testing.T) {
 	}
 	commitResult(t, e, docs, "docs.txt", "documented\n", "documented")
 	waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+}
+
+// Other work that ends while a check asks ends no run: the question is open.
+func TestARunThatAsksStaysOpen(t *testing.T) {
+	e, _, _ := managedEngine(t)
+	run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead"), review("check", "critic", "build"), work("docs", "writer")))
+	sendBack(t, e, run.ID, 1)
+	sendBack(t, e, run.ID, 2)
+	waitAsks(t, e, run.ID, 2)
+	commitResult(t, e, attemptRunning(t, e, run.ID, "docs", 1), "docs.txt", "documented\n", "documented")
+	waitTask(t, e, run.ID, "docs", ledger.TaskSucceeded, 1)
+	waitAsks(t, e, run.ID, 2)
+	if _, err := e.Accept(t.Context(), run.ID, "Nate", Command{ID: "take-1"}, "check"); err != nil {
+		t.Fatal(err)
+	}
+	waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+}
+
+// The checks of a comparison ask nobody: its work is mended while it has
+// attempts left, and the person compares what there is.
+func TestAComparisonsCheckAsksNobody(t *testing.T) {
+	dir := newRepo(t)
+	e, _, _ := compareEngine(t)
+	run := launchManaged(t, e, compareCrew(t, dir, 2, true))
+	for n := 1; n <= 2; n++ {
+		submitEdits(t, e, attemptRunning(t, e, run.ID, "approach-a", n), "a", put("a.txt", fmt.Sprintf("%d\n", n)))
+		submit(t, e, attemptRunning(t, e, run.ID, "review-a", n).Attempt.SessionID, Result{Verdict: VerdictNeedsChanges, Findings: []Finding{{Severity: "major", Message: "why"}}})
+	}
+	attemptRunning(t, e, run.ID, "approach-a", 3)
+	if c := taskOf(t, e, run.ID, "review-a"); c.Asks() || c.State != ledger.TaskBlocked {
+		t.Fatalf("the check in a comparison: %+v", c)
+	}
 }
 
 // The question and the count outlast a stop: a run continued asks as it did,
@@ -139,7 +172,15 @@ func TestARefusedOnceMoreAsksOn(t *testing.T) {
 	run := launchManaged(t, e, repoCrew(dir, work("build", "lead"), review("check", "critic", "build")))
 	sendBack(t, e, run.ID, 1)
 	sendBack(t, e, run.ID, 2)
-	before := waitAsks(t, e, run.ID, 2)
+	waitAsks(t, e, run.ID, 2)
+	// All that a command changes of a task (cmdMark), shown to a person or not.
+	tasks := func() (out []taskMark) {
+		r := runOf(t, e, run.ID)
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return r.markOf().tasks
+	}
+	before := tasks()
 	refuse := func(on string) {
 		l.mu.Lock()
 		l.failOn = on
@@ -150,8 +191,9 @@ func TestARefusedOnceMoreAsksOn(t *testing.T) {
 		t.Fatal("an answer the ledger refused was taken")
 	}
 	refuse("")
-	if after := waitAsks(t, e, run.ID, 2); !slices.Equal(after.Result.Findings, before.Result.Findings) {
-		t.Fatalf("the question after the refused answer: %+v, before %+v", after, before)
+	waitAsks(t, e, run.ID, 2)
+	if after := tasks(); !reflect.DeepEqual(after, before) {
+		t.Fatalf("the tasks after the refused answer: %+v, before %+v", after, before)
 	}
 	// The ledger's refusal pauses the run, as any does, and a person lets it go on.
 	if err := e.PauseRun(t.Context(), run.ID, false); err != nil {

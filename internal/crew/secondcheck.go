@@ -74,14 +74,6 @@ func (r *run) reviewed(t *task) *task {
 	return r.task(t.def.Needs[0])
 }
 
-// retried is the task a Retry of t starts again: the work, for a check that asks.
-func (r *run) retried(t *task) *task {
-	if sub := r.reviewed(t); sub != nil && t.asks() {
-		return sub
-	}
-	return t
-}
-
 // askWords is why t, whose result is in, asks a person, "" when it does not: a
 // check that asks for changes to what was made as the fix of a check before.
 func (r *run) askWords(t *task) string {

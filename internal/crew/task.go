@@ -3459,7 +3459,7 @@ func (e *Engine) RetryTask(ctx context.Context, runID, taskID string) error {
 		if refused = r.endingRefusal(TaskRetry); refused != nil {
 			return tx{} // a Stop ends what runs of it: nothing starts
 		}
-		if refused = r.retryNeedsRoom(r.retried(t), "retry"); refused != nil {
+		if refused = r.retryNeedsRoom(t, "retry"); refused != nil {
 			return tx{}
 		}
 		return tx{events: e.retryTask(r, t)}
