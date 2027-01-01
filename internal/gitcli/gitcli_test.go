@@ -1017,6 +1017,23 @@ func TestAllIn(t *testing.T) {
 			t.Fatalf("work squashed %v, its lines changed later: in %v", squashed, !squashed)
 		}
 	}
+	// Work that takes back what its branch had changed is not in where that
+	// change is, though all was as the work has it before the branch came; and
+	// work that changes nothing is in nowhere but where its commit is.
+	git("checkout", "-q", "-b", "trunk", first+"^")
+	put("set.txt", "flag: off\n1\n2\n3\n4\n5\nend\n")
+	git("checkout", "-q", "-b", "side")
+	put("set.txt", "flag: on\n1\n2\n3\n4\n5\nend\n")
+	taken := put("set.txt", "flag: off\n1\n2\n3\n4\n5\nend\n")
+	git("checkout", "-q", "trunk")
+	put("set.txt", "flag: off\n1\n2\n3\n4\n5\nthe end\n")
+	if in(taken) {
+		t.Fatal("work that changes nothing is in")
+	}
+	git("merge", "-q", "--no-ff", "-m", "side", taken+"^")
+	if in(taken) {
+		t.Fatal("work that takes back a change is in where the change is")
+	}
 	git("checkout", "-q", main)
 	// A driver that would take the branch's side and say so.
 	ran := filepath.Join(t.TempDir(), "ran")

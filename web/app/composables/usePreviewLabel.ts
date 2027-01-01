@@ -38,15 +38,15 @@ export function usePreviewLabel(target: () => LabelTarget | null, revision: () =
   const label = ref<PreviewLabel | null>(null)
   const error = ref('')
   const missing = ref(false)
-  /** The apps asked for whose answer is still out, by their routes, and what the last refusal said: another target may be chosen meanwhile. */
+  /** The apps asked for whose answer is still out, by their routes, and what each last refusal said: another target may be chosen meanwhile. */
   const asking = ref<string[]>([])
-  const refused = ref({ path: '', said: '' })
+  const refused = ref<Record<string, string>>({})
   const here = () => {
     const t = target()
     return t && !t.seq ? appPath(t) : ''
   }
   const app = computed(() => (asking.value.includes(here()) ? 'starting' : label.value?.app))
-  const why = computed(() => label.value?.appWhy || (refused.value.path === here() ? refused.value.said : ''))
+  const why = computed(() => label.value?.appWhy || refused.value[here()] || '')
   let opened = ''
   let started = 0
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -82,12 +82,12 @@ export function usePreviewLabel(target: () => LabelTarget | null, revision: () =
     const path = here()
     if (!path || asking.value.includes(path)) return
     asking.value = [...asking.value, path]
-    refused.value = { path, said: '' }
+    refused.value = { ...refused.value, [path]: '' }
     try {
       await request(path, { method: 'POST' })
       await read()
     } catch (e) {
-      refused.value = { path, said: (e as Error).message }
+      refused.value = { ...refused.value, [path]: (e as Error).message }
     } finally {
       asking.value = asking.value.filter((p) => p !== path)
     }

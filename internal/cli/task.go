@@ -502,15 +502,15 @@ func startOwnApp(ctx context.Context, c *crewClient, again bool) (string, error)
 	app := out.App
 	switch app.State {
 	case crew.AppRunning:
-		var b strings.Builder
-		b.WriteString("the app runs")
-		for i, name := range slices.Sorted(maps.Keys(app.Ports)) {
-			fmt.Fprintf(&b, "%s%s at 127.0.0.1:%d", map[bool]string{true: ": ", false: ", "}[i == 0], name, app.Ports[name])
+		text, sep := "the app runs", ": "
+		for _, name := range slices.Sorted(maps.Keys(app.Ports)) {
+			text += fmt.Sprintf("%s%s at 127.0.0.1:%d", sep, name, app.Ports[name])
+			sep = ", "
 		}
 		if app.Preview != "" {
-			fmt.Fprintf(&b, "; its preview is %s ($CONDUCTOR_PREVIEW_URL)", app.Preview)
+			text += "; its preview is " + app.Preview + " ($CONDUCTOR_PREVIEW_URL)"
 		}
-		return b.String(), nil
+		return text, nil
 	case crew.AppStarting:
 		return "the app is still starting: ask again to wait for it", nil
 	}

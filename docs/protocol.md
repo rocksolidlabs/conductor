@@ -5440,10 +5440,11 @@ also once later commits have changed the same lines), or in a result that is,
 each of its worktrees, checkouts and preview checkouts is removed, with what
 git ignores there. One stays when a commit in it is not merged, a file is
 changed (one git is told to pass over too) or not known to git, a repository
-or a submodule is in it, git's own lock is on it, a session works in it, or a
-preview of the run is open. A run whose folders and branches are as they were
-at the last look is looked at again an hour later. Every branch stays, and
-the ledger's records with it.
+or a submodule is in it (where git ignores it too: another crew's folder is
+one), git's own lock is on it, a session works in it, or a preview of the run
+is open. A run whose folders and branches are as they were at the last look is
+looked at again the next hour. Every branch stays, and the ledger's records
+with it.
 
 A step, a service or a probe that fails in an attempt's worktree, or a
 manifest that cannot be resolved there (stage `setup <id>`, `service <id>`,

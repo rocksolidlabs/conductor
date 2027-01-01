@@ -250,10 +250,10 @@ anywhere, and what came of each. No setting was added.
   extra disk.** An npm install among a manifest's setup steps is run once per
   package list: the first worktree installs as the manifest says, the next
   is given the same files (clones on macOS, hard links elsewhere) and npm
-  confirms it. Measured on this
-  repository's own web packages (40,199 files, 704 MB): a clean install
-  takes 46 to 78 seconds, a shared one 17. pnpm, Bun, uv and Go share by
-  themselves.
+  confirms it. A Mac volume that makes no clones installs in every worktree,
+  as before. Measured on this repository's own web packages (40,199 files):
+  a clean install takes 46 to 78 seconds and 747 MB, a shared one 17 seconds
+  and 20 MB. pnpm, Bun, uv and Go share by themselves.
 - **An agent adds or removes a package; no other worktree changes.** npm puts
   another file in a file's place and never writes into one, so what it does
   is its own worktree's. The exception, on Linux, is a program that rewrites
@@ -286,7 +286,8 @@ anywhere, and what came of each. No setting was added.
   repository replayed as squashes, 230 are still seen with all the later ones
   on top, where a look at the last commit alone saw about half after five.) A
   folder stays while it holds a commit, a change or a file that is not
-  merged, or while somebody works in it, and no branch is ever removed.
+  merged, while another repository or another crew's folder is in it, or
+  while somebody works in it, and no branch is ever removed.
   What git ignores goes with its folder. Finished crews of before the update
   are looked at the same way.
 

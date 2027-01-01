@@ -17,9 +17,8 @@ func nobody(string) bool { return false }
 
 // mergedRun is a run in dir whose one task is done, its result (built.txt and
 // a line of README) committed in its worktree and checked, and its agent
-// stopped; look is one look at the ended runs' folders, and seen what the
-// looks before it saw.
-func mergedRun(t *testing.T, e *Engine, fl *fakeLauncher, ld *ledger.Ledger, dir string, m Manifest) (runID string, a AttemptState, seen map[string]looked, look func(inUse func(string) bool)) {
+// stopped; look is one look at the ended runs' folders, some hours from now.
+func mergedRun(t *testing.T, e *Engine, fl *fakeLauncher, ld *ledger.Ledger, dir string, m Manifest) (runID string, a AttemptState, look func(inUse func(string) bool, hours int)) {
 	t.Helper()
 	run := launchManaged(t, e, repoManifestCrew(dir, m, work("build", "lead")))
 	ts := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
@@ -30,10 +29,10 @@ func mergedRun(t *testing.T, e *Engine, fl *fakeLauncher, ld *ledger.Ledger, dir
 	ledgerRun(t, ld, run.ID, "finished", finishedAs(ledger.OutcomeSucceeded))
 	waitFake(t, "the agent stopped", func() bool { return sessionByID(t, fl, ts.Attempt.SessionID).Info().Status.Ended() })
 	waitFake(t, "the run at rest", func() bool { return !e.busyRun(run.ID) })
-	seen = map[string]looked{}
-	return run.ID, *taskOf(t, e, run.ID, "build").Attempt, seen, func(inUse func(string) bool) {
+	seen := map[string]string{}
+	return run.ID, *taskOf(t, e, run.ID, "build").Attempt, func(inUse func(string) bool, hours int) {
 		t.Helper()
-		if err := e.tidy(t.Context(), ld, inUse, slog.New(slog.DiscardHandler), seen); err != nil {
+		if err := e.tidy(t.Context(), ld, inUse, slog.New(slog.DiscardHandler), seen, time.Now().Add(time.Duration(hours)*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -62,16 +61,16 @@ func merge(t *testing.T, dir, commit string) {
 func TestAMergedRunsFoldersGo(t *testing.T) {
 	dir := newRepo(t)
 	e, fl, ld := decisionEngineAt(t, t.TempDir())
-	_, a, _, look := mergedRun(t, e, fl, ld, dir, Manifest{Setup: []Check{shStep("deps", "true")}})
+	_, a, look := mergedRun(t, e, fl, ld, dir, Manifest{Setup: []Check{shStep("deps", "true")}})
 	writeFile(t, filepath.Join(dir, "README"), "one\ntwo\nTHREE\n")
 	commitAll(t, dir, "main moves on")
-	look(nobody)
+	look(nobody, 0)
 	if !isThere(a.Worktree) || !isThere(a.Worktree+".check") {
 		t.Fatal("a folder went before the work was merged")
 	}
 	runGit(t, dir, "merge", "-q", "--squash", a.Result)
 	commitAll(t, dir, "squashed")
-	look(nobody)
+	look(nobody, 0)
 	if isThere(filepath.Dir(a.Worktree)) {
 		t.Fatal("the run's folder is still there")
 	}
@@ -85,7 +84,8 @@ func TestAMergedRunsFoldersGo(t *testing.T) {
 
 // A task that goes on with another's work may write the same line again: both
 // are merged once the last is, squashed. A result that is not merged keeps
-// every folder of its run.
+// every folder of its run, and so does an attempt's own commit its folder:
+// also when a merged result had the same change on its way, and took it back.
 func TestAChainsFoldersGoOnceItsLastResultIsMerged(t *testing.T) {
 	dir := newRepo(t)
 	e, _, _ := decisionEngineAt(t, t.TempDir())
@@ -94,25 +94,33 @@ func TestAChainsFoldersGoOnceItsLastResultIsMerged(t *testing.T) {
 		t.Helper()
 		runGit(t, dir, "worktree", "add", "-q", "--detach", wt, from)
 		writeFile(t, filepath.Join(wt, file), content)
-		commitAll(t, wt, content)
+		commitAll(t, wt, filepath.Base(wt)) // each its own commit
 		return ledger.TaskRow{ResultCommit: strings.TrimSpace(runGit(t, wt, "rev-parse", "HEAD"))}
 	}
 	first := result(filepath.Join(root, "build.1"), "HEAD", "README", "ONE\ntwo\nthree\n")
 	last := result(filepath.Join(root, "more.1"), first.ResultCommit, "README", "ONE AGAIN\ntwo\nthree\n")
 	other := result(aside, "HEAD", "other.txt", "yes\n")
-	runGit(t, dir, "merge", "-q", "--squash", last.ResultCommit)
-	commitAll(t, dir, "squashed")
+	result(filepath.Join(root, "tried.1"), "HEAD", "other.txt", "yes\n")
+	onWay := result(aside+"2", "HEAD", "other.txt", "yes\n")
+	runGit(t, aside+"2", "rm", "-q", "other.txt")
+	writeFile(t, filepath.Join(aside+"2", "more.txt"), "yes\n")
+	commitAll(t, aside+"2", "taken back")
+	onWay.ResultCommit = strings.TrimSpace(runGit(t, aside+"2", "rev-parse", "HEAD"))
+	for _, commit := range []string{last.ResultCommit, onWay.ResultCommit} {
+		runGit(t, dir, "merge", "-q", "--squash", commit)
+		commitAll(t, dir, "squashed")
+	}
 	tidy := func(rows ...ledger.TaskRow) {
 		t.Helper()
 		e.tidyRun(t.Context(), "run", dir, root, rows, mergeTargets(t.Context(), dir), nobody, slog.New(slog.DiscardHandler))
 	}
-	tidy(first, other, last)
+	tidy(first, other, last, onWay)
 	if !isThere(filepath.Join(root, "build.1")) || !isThere(filepath.Join(root, "more.1")) {
 		t.Fatal("a folder went while a result is not merged")
 	}
-	tidy(first, last)
-	if isThere(root) {
-		t.Fatal("the run's folders are still there")
+	tidy(first, last, onWay)
+	if left, _ := os.ReadDir(root); len(left) != 1 || left[0].Name() != "tried.1" {
+		t.Fatalf("beside the attempt whose commit is not merged: %v", left)
 	}
 }
 
@@ -175,7 +183,13 @@ func TestAFolderWithSomethingOfItsOwnStays(t *testing.T) {
 			writeFile(t, filepath.Join(wt, "more.txt"), "mine\n")
 			commitAll(t, wt, "more")
 		},
-		"a repository in it":    func(t *testing.T, wt string) { runGit(t, wt, "init", "-q", "other") },
+		"a repository in it": func(t *testing.T, wt string) { runGit(t, wt, "init", "-q", "other") },
+		"another crew's folder in it, which git ignores": func(t *testing.T, wt string) {
+			if err := excludeWorktrees(t.Context(), wt); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, wt, "worktree", "add", "-q", "--detach", filepath.Join(wt, worktreesDir, "inner", "build.1"))
+		},
 		"a submodule":           func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, ".gitmodules"), "") },
 		"git's lock":            func(t *testing.T, wt string) { runGit(t, wt, "worktree", "lock", wt) },
 		"its git link is gone":  func(t *testing.T, wt string) { os.Remove(filepath.Join(wt, ".git")) },
@@ -194,7 +208,9 @@ func TestAFolderWithSomethingOfItsOwnStays(t *testing.T) {
 			}
 			back(t, filepath.Dir(wt), 1)
 			before, _ := os.Stat(filepath.Dir(wt))
-			err := e.dropFolder(t.Context(), "run", dir, wt, mergeTargets(t.Context(), dir), func(string) bool { return own == nil })
+			into := mergeTargets(t.Context(), dir)
+			isMerged := func(commit string) bool { return mergedIn(t.Context(), dir, commit, into) }
+			err := e.dropFolder(t.Context(), "run", dir, wt, isMerged, func(string) bool { return own == nil })
 			if name == nothing {
 				if err != nil || isThere(wt) {
 					t.Fatalf("the folder stays: %v", err)
@@ -214,13 +230,13 @@ func TestAFolderWithSomethingOfItsOwnStays(t *testing.T) {
 func TestAFolderSomebodyWorksInGoesOnceTheyLeave(t *testing.T) {
 	dir := newRepo(t)
 	e, fl, ld := decisionEngineAt(t, t.TempDir())
-	_, a, _, look := mergedRun(t, e, fl, ld, dir, Manifest{})
+	_, a, look := mergedRun(t, e, fl, ld, dir, Manifest{})
 	merge(t, dir, a.Result)
-	look(func(dir string) bool { return dir == a.Worktree })
+	look(func(dir string) bool { return dir == a.Worktree }, 0)
 	if !isThere(a.Worktree) || isThere(a.Worktree+".check") {
 		t.Fatalf("somebody's folder is there: %v; the checkout beside it: %v", isThere(a.Worktree), isThere(a.Worktree+".check"))
 	}
-	look(nobody)
+	look(nobody, 0)
 	if isThere(filepath.Dir(a.Worktree)) {
 		t.Fatal("the folder is still there once nobody works in it")
 	}
@@ -232,10 +248,10 @@ func TestAFolderSomebodyWorksInGoesOnceTheyLeave(t *testing.T) {
 func TestOnlyAFinishedRunsFoldersGo(t *testing.T) {
 	dir := newRepo(t)
 	e, _, ld := decisionEngineAt(t, t.TempDir())
-	seen := map[string]looked{}
+	seen := map[string]string{}
 	look := func(what, wt string, stays bool) {
 		t.Helper()
-		if err := e.tidy(t.Context(), ld, nobody, slog.New(slog.DiscardHandler), seen); err != nil {
+		if err := e.tidy(t.Context(), ld, nobody, slog.New(slog.DiscardHandler), seen, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		if isThere(wt) != stays {
@@ -283,7 +299,7 @@ func TestOnlyAFinishedRunsFoldersGo(t *testing.T) {
 func TestAnOpenPreviewKeepsTheRunsFolders(t *testing.T) {
 	dir := newRepo(t)
 	e, fl, ld := decisionEngineAt(t, t.TempDir())
-	runID, a, seen, look := mergedRun(t, e, fl, ld, dir, previewManifest())
+	runID, a, look := mergedRun(t, e, fl, ld, dir, previewManifest())
 	merge(t, dir, a.Result)
 	open := func() {
 		openPreview(t, e, runID)
@@ -301,7 +317,7 @@ func TestAnOpenPreviewKeepsTheRunsFolders(t *testing.T) {
 	notes := filepath.Join(a.Worktree, "notes.txt")
 	writeFile(t, notes, "mine\n")
 	open()
-	look(nobody)
+	look(nobody, 0)
 	for _, d := range []string{a.Worktree, a.Worktree + ".check", a.Worktree + ".preview"} {
 		if !isThere(d) {
 			t.Fatalf("%s went while the preview is open", d)
@@ -311,20 +327,19 @@ func TestAnOpenPreviewKeepsTheRunsFolders(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(filepath.Dir(a.Worktree), goneFolder+"build.0", "part"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	look(nobody)
+	look(nobody, 0)
 	if left, _ := os.ReadDir(filepath.Dir(a.Worktree)); len(left) != 1 || !isThere(notes) {
 		t.Fatalf("beside the folder with a file of its own: %v", left)
 	}
 	os.Remove(notes)
-	seen[runID] = looked{seen[runID].at, time.Now().Add(-lookAgain)}
-	look(nobody)
+	look(nobody, 1)
 	if isThere(filepath.Dir(a.Worktree)) {
 		t.Fatal("the run's folder is still there")
 	}
 	open()
-	look(nobody)
+	look(nobody, 0)
 	closed(2)
-	look(nobody)
+	look(nobody, 0)
 	if isThere(filepath.Dir(a.Worktree)) {
 		t.Fatal("the folder of the preview opened later is still there")
 	}

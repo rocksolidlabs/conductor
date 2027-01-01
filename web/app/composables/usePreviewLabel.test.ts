@@ -167,6 +167,19 @@ describe("usePreviewLabel's app", () => {
     l.stop()
   })
 
+  it('that could not be asked for keeps its own reason, whatever another ask says later', async () => {
+    const refuse: ((e: Error) => void)[] = []
+    const { l, target, settle } = await server({ app: 'stopped' }, () => new Promise((_, no) => refuse.push(no)))
+    target.value = { run: 'r-12345678', task: 'build', attempt: 2 }
+    await settle()
+    refuse[1]!(new Error('the second has ended'))
+    await settle()
+    refuse[0]!(new Error('the first has ended'))
+    await settle()
+    expect([l.app.value, l.why.value]).toEqual(['stopped', 'the second has ended'])
+    l.stop()
+  })
+
   it('that could not be asked for says so', async () => {
     const { l } = await server({ app: 'stopped' }, () => {
       throw new Error('the attempt has ended')

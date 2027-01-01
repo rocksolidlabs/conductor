@@ -43,17 +43,11 @@ type App struct {
 	Preview string         `json:"preview,omitempty"`
 }
 
-// appStart is one start of an app: done is closed once it answers, or has
-// not started.
-type appStart struct{ done chan struct{} }
-
-func (s *appStart) over() bool {
-	select {
-	case <-s.done:
-		return true
-	default:
-		return false
-	}
+// appStart is one start of an app: over, and done closed, once it answers or
+// has not started. over is under e.mu.
+type appStart struct {
+	done chan struct{}
+	over bool
 }
 
 // onAsk reports whether t starts its services when asked: a worktree's.
@@ -73,7 +67,7 @@ func (t *tree) name() string {
 // is no failure to start. The caller holds e.mu.
 func (t *tree) inUse() bool {
 	if t.onAsk() {
-		return t.app == nil || t.app.over()
+		return t.app == nil || t.app.over
 	}
 	return t.ready
 }
@@ -84,7 +78,7 @@ func (t *tree) appNow() App {
 	switch {
 	case t.app == nil:
 		out.State, out.Why = AppStopped, t.appWhy
-	case !t.app.over():
+	case !t.app.over:
 		out.State = AppStarting
 	}
 	return out
@@ -147,7 +141,7 @@ func (e *Engine) startApp(ctx context.Context, r *run, a *attempt, again bool) (
 		return App{}, ErrNotRunning
 	}
 	s := t.app
-	if s == nil || (again && s.over()) {
+	if s == nil || (again && s.over) {
 		s = &appStart{done: make(chan struct{})}
 		t.app, t.appWhy = s, ""
 		t.busy.Add(1)
@@ -195,6 +189,7 @@ func (e *Engine) runApp(r *run, a *attempt, t *tree, s *appStart) {
 			r.note(session.ActivityError, "task %s: attempt %d: the app did not start: %s", a.t.def.ID, a.n, stage)
 		}
 	}
+	s.over = true
 	close(s.done)
 	r.touch()
 }

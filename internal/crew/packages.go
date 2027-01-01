@@ -225,12 +225,12 @@ func dropPackages(dir string) {
 	}
 }
 
-// sharePackages makes to the packages at from, and sums up their names, modes
-// and bytes: its folders and links are made again, and each package's file is
-// shared (shareFile). What a tool or npm keeps beside the packages and writes
-// in place, npm's own list last, is copied, and a tool's cache is left out. It
-// fails for a package's file newer than the list: npm wrote the list once it
-// had installed, so something else wrote the file.
+// sharePackages makes to the packages at from, and sums up the names, modes and
+// bytes that to then has: its folders and links are made again, and each
+// package's file is shared (shareFile). What a tool or npm keeps beside the
+// packages and writes in place, npm's own list last, is copied, and a tool's
+// cache is left out. It fails for a package's file newer than the list: npm
+// wrote the list once it had installed, so something else wrote the file.
 func sharePackages(from, to string) (sum string, err error) {
 	list, err := os.Stat(filepath.Join(from, npmList))
 	if err != nil {
@@ -269,25 +269,29 @@ func sharePackages(from, to string) (sum string, err error) {
 			return nil
 		}
 		info, err := d.Info()
+		switch {
+		case err != nil:
+		case strings.HasPrefix(top, "."):
+			err = copyFile(p, dst)
+		case info.ModTime().After(list.ModTime()):
+			err = fmt.Errorf("%s was written after npm installed it", rel)
+		default:
+			err = shareFile(p, dst)
+		}
 		if err != nil {
 			return err
 		}
-		f, err := os.Open(p)
+		f, err := os.Open(dst)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		fmt.Fprintf(all, "%s\x00%v\x00%d\x00", rel, info.Mode(), info.Size())
-		if _, err := io.Copy(all, f); err != nil {
+		if info, err = f.Stat(); err != nil {
 			return err
 		}
-		if strings.HasPrefix(top, ".") {
-			return copyFile(p, dst)
-		}
-		if info.ModTime().After(list.ModTime()) {
-			return fmt.Errorf("%s was written after npm installed it", rel)
-		}
-		return shareFile(p, dst)
+		fmt.Fprintf(all, "%s\x00%v\x00%d\x00", rel, info.Mode(), info.Size())
+		_, err = io.Copy(all, f)
+		return err
 	}); err != nil {
 		return "", err
 	}

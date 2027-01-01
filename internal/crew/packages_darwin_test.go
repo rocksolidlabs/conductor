@@ -19,4 +19,7 @@ func TestASharedPackageFileIsEachTreesOwn(t *testing.T) {
 	if got, _ := os.ReadFile(set); string(got) != "one" {
 		t.Fatalf("the set has %q", got)
 	}
+	if err := shareFile(set, tree); err == nil {
+		t.Fatal("a file that cannot be cloned is said to be shared")
+	}
 }
