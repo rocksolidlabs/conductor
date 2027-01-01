@@ -887,7 +887,7 @@ func measureRequest(r Request) error {
 // is queued. One made with in.Pin keeps its op id past the trim to MaxOps
 // until Release, at most MaxPinnedOps of them (ErrPinsFull past it).
 func (s *Store) Create(in Request) (r Request, created bool, err error) {
-	ask := Request{OpID: in.OpID, Kind: in.Kind, Subjects: in.Subjects, Note: in.Note, Since: in.Since, By: in.By, Batch: in.Batch, Planner: in.Planner}
+	ask := Request{OpID: in.OpID, Kind: in.Kind, Subjects: in.Subjects, Note: in.Note, Since: in.Since, By: in.By, Batch: in.Batch, Planner: in.Planner, Builder: in.Builder, Checker: in.Checker}
 	if err := ask.checkAsked(); err != nil {
 		return Request{}, false, err
 	}

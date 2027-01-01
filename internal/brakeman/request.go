@@ -53,7 +53,11 @@ type Request struct {
 	// Planner is a plan request's stand-in: the catalog agent its turn runs
 	// in Brakeman's place, under the same read-only rules (#1333), where
 	// Brakeman is off or may not see the ticket; "" is Brakeman's own agent.
-	Planner  string    `json:"planner,omitempty"`
+	Planner string `json:"planner,omitempty"`
+	// Builder and Checker are the agents picked to build and to check what a
+	// plan request plans, kept for whoever comes back to approve the plan.
+	Builder  string    `json:"builder,omitempty"`
+	Checker  string    `json:"checker,omitempty"`
 	Coverage *Coverage `json:"coverage,omitempty"` // the server's watermarks of what the turn read
 	ClosedAt time.Time `json:"closedAt,omitzero"`
 	// Capacity is the view of the agent and account its turn would run on
@@ -427,10 +431,13 @@ func (r *Request) checkAsked() error {
 		return invalidRequest("batch", "a wake request names its batch (wb-<n>)")
 	case r.Kind != KindWake && r.Batch != "":
 		return invalidRequest("batch", "only a wake request names a batch")
-	case r.Planner != "" && r.Kind != KindPlan:
-		return invalidRequest("planner", "only a plan request names the agent that drafts it")
-	case r.Planner != "" && !agentIDPattern.MatchString(r.Planner):
-		return invalidRequest("planner", "must match %s", agentIDPattern)
+	}
+	for _, a := range []struct{ field, id string }{{"planner", r.Planner}, {"builder", r.Builder}, {"checker", r.Checker}} {
+		if a.id != "" && r.Kind != KindPlan {
+			return invalidRequest(a.field, "only a plan request names it")
+		} else if a.id != "" && !agentIDPattern.MatchString(a.id) {
+			return invalidRequest(a.field, "must match %s", agentIDPattern)
+		}
 	}
 	for i, s := range r.Subjects {
 		if sk.kinds != nil && !slices.Contains(sk.kinds, s.Kind) {

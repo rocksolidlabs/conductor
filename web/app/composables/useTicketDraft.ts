@@ -2,6 +2,7 @@ import type { BrakemanRequest, BriefItem } from '../utils/brakeman'
 import { closed, parseRef } from '../utils/brakeman'
 import { makeAgain } from '../utils/brakemanCards'
 import { personCancelled, planEdits, planPhase, splitParts, type PlanDraft, type PlanEdits } from '../utils/ticketPlan'
+import type { StartPair } from '../utils/ticketStart'
 import { ApiError } from './useApi'
 
 // The plan being drafted for a ticket (#1333): its plan requests as the server keeps them, so a reload, another browser or a link finds
@@ -127,10 +128,10 @@ export function useTicketDraft(key: () => string, acceptance: () => string) {
     return p === 'drafted' && draft.value?.id !== request.value?.id ? 'planning' : p
   })
 
-  /** Asks for the ticket's plan, `planner` the agent that drafts it where Brakeman may not. */
-  async function ask(planner: string, by: string) {
+  /** Asks for the ticket's plan, kept with who builds and who checks; the builder drafts it where Brakeman may not. */
+  async function ask(pair: StartPair | null, by: string) {
     const at = gen
-    const r = await bk.ask({ kind: 'plan', subjects: [`ticket:${key()}`], ...(planner ? { planner } : {}), ...(by ? { by } : {}) })
+    const r = await bk.ask({ kind: 'plan', subjects: [`ticket:${key()}`], ...(pair && { planner: pair.builder, builder: pair.builder, checker: pair.checker }), ...(by ? { by } : {}) })
     if (at === gen && !asked.value.some((x) => x.id === r.id)) asked.value = [r, ...asked.value]
   }
   /** The request named `id` as the page has it now: its `made` says which pieces are tickets. */

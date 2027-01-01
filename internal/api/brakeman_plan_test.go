@@ -46,9 +46,9 @@ func newPlanDesk(t *testing.T) *planDesk {
 // plan asks for CND-1's plan and answers the request.
 func (p *planDesk) plan(t *testing.T, planner string) map[string]any {
 	t.Helper()
-	status, req := p.ask(t, "plan", map[string]any{"subjects": []string{"ticket:CND-1"}, "planner": planner})
-	if status != http.StatusCreated {
-		t.Fatalf("ask: %d %v", status, req)
+	status, req := p.ask(t, "plan", map[string]any{"subjects": []string{"ticket:CND-1"}, "planner": planner, "builder": "bk", "checker": "cat"})
+	if status != http.StatusCreated || req["builder"] != "bk" || req["checker"] != "cat" {
+		t.Fatalf("ask: %d %v", status, req) // who builds and who checks, kept for whoever approves the plan
 	}
 	return req
 }

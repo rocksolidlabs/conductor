@@ -492,14 +492,21 @@ test("where Brakeman is off the builder's agent writes the plan; cancelled, Star
     await srv.open(page, '/dispatch/STN/1')
     const start = page.locator('[data-start]')
     const press = async () => {
-      await start.getByRole('combobox', { name: 'Who builds' }).click()
-      await page.getByRole('option', { name: /Brakeman/ }).click()
+      for (const who of ['Who builds', 'Who checks']) {
+        await start.getByRole('combobox', { name: who }).click()
+        await page.getByRole('option', { name: /Brakeman/ }).click()
+      }
       await expect(start.locator('[data-start-builder]')).toHaveAttribute('data-start-builder', 'brakeman-stub')
       await start.locator('[data-start-press]').click()
     }
     await press()
     await expect(start.locator('[data-start-planning]')).toBeVisible({ timeout: 30_000 })
     expect((await plansAsked(srv.api, ticket)).map((r) => r.planner)).toEqual(['brakeman-stub'])
+    // Who builds and who checks stay as picked for whoever comes back to the plan, here or on another device.
+    await page.reload()
+    await expect(start.locator('[data-start-planning]')).toBeVisible({ timeout: 30_000 })
+    await expect(start.locator('[data-start-builder]')).toHaveAttribute('data-start-builder', 'brakeman-stub')
+    await expect(start.locator('[data-start-checker]')).toHaveAttribute('data-start-checker', 'brakeman-stub')
     await start.locator('[data-start-cancel]').click()
     await expect(start.locator('[data-start-press]')).toBeEnabled({ timeout: 30_000 })
     await expect(start.locator('[data-start-planning]')).toHaveCount(0)

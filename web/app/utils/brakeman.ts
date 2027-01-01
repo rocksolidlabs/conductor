@@ -162,6 +162,9 @@ export interface BrakemanRequest {
   strayRun?: string
   /** A plan request's stand-in: the agent that drafts it where Brakeman may not (#1333). */
   planner?: string
+  /** Who builds and who checks, as picked when a plan was asked for: whoever comes back to approve it finds them so. */
+  builder?: string
+  checker?: string
   /** A wake request's batch (BK3): the wakes its turn is about. */
   batch?: string
   closedAt?: string

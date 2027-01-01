@@ -76,8 +76,18 @@ async function readPick() {
 }
 watch(() => props.ticket.key, readPick, { immediate: true })
 
-/** Who builds and who checks as the plan has them, else as the server would; null for a plan of another shape. */
-const given = computed<StartPair | null>(() => (body.value ? startPair(body.value.crew) : current.value || !picked.value?.builder ? null : picked.value))
+// The plan step's draft, with the request that asked for it.
+const draft = useTicketDraft(
+  () => props.ticket.key,
+  () => props.ticket.acceptance,
+)
+/** Who builds and who checks as the plan has them, else as picked when its draft was asked for, else as the server would; null for a plan of another shape. */
+const given = computed<StartPair | null>(() => {
+  if (body.value) return startPair(body.value.crew)
+  if (current.value || !picked.value?.builder) return null
+  const { builder, checker } = draft.request.value ?? {}
+  return builder && checker ? { builder, checker } : picked.value
+})
 const chosen = reactive<{ builder?: string; checker?: string }>({})
 watch(
   () => props.ticket.key,
@@ -180,10 +190,6 @@ watch(
 const bkIdentity = useIdentity()
 const sessions = useAttention()
 const needsYou = useNeedsYou()
-const draft = useTicketDraft(
-  () => props.ticket.key,
-  () => props.ticket.acceptance,
-)
 /** Whether the person keeps a very big ticket whole, so its own plan is shown and not the split. */
 const whole = ref(false)
 /** What the section shows in place of the plain press: the offer of rules, the plan being written, a big ticket's split, or the plan to approve. */
@@ -204,7 +210,7 @@ async function askPlan() {
   error.value = ''
   offering.value = false
   try {
-    await draft.ask(pair.value?.builder ?? '', displayBy(bkIdentity.name.value))
+    await draft.ask(pair.value, displayBy(bkIdentity.name.value))
   } catch (e) {
     error.value = `The plan was not asked for: ${(e as Error).message}`
   } finally {

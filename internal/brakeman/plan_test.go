@@ -32,6 +32,9 @@ func TestAPlanRequestMayNameItsStandIn(t *testing.T) {
 		{Request{OpID: "op-1", Kind: KindPlan, Subjects: []Ref{ticket}, Planner: "codex"}, ""},
 		{Request{OpID: "op-1", Kind: KindExplain, Subjects: []Ref{ticket}, Planner: "codex"}, "planner"},
 		{Request{OpID: "op-1", Kind: KindPlan, Subjects: []Ref{ticket}, Planner: "no agent"}, "planner"},
+		{Request{OpID: "op-1", Kind: KindPlan, Subjects: []Ref{ticket}, Builder: "codex", Checker: "claude"}, ""},
+		{Request{OpID: "op-1", Kind: KindExplain, Subjects: []Ref{ticket}, Builder: "codex"}, "builder"},
+		{Request{OpID: "op-1", Kind: KindPlan, Subjects: []Ref{ticket}, Checker: "no agent"}, "checker"},
 	} {
 		err := c.r.checkAsked()
 		if c.field == "" && err != nil {
