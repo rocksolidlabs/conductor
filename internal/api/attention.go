@@ -248,8 +248,9 @@ func eventType(t string) bool {
 // changes. The attention route and the attention types of the events route
 // share it, so they cannot drift apart. It writes the response and returns
 // false when the report is refused. ask, with needs_input, reports the
-// agent's own question (session.Local.Ask).
-func reportAttention(w http.ResponseWriter, d session.Driver, source string, state session.AttentionState, message, kind string, options []session.Option, ask bool, plan, turn string) bool {
+// agent's own question (session.Local.Ask); prompt, with working, that it
+// took a prompt, which a session of this server begins its next turn on.
+func reportAttention(w http.ResponseWriter, d session.Driver, source string, state session.AttentionState, message, kind string, options []session.Option, ask bool, plan, turn string, prompt bool) bool {
 	if len(message) > 4096 {
 		writeError(w, http.StatusBadRequest, "invalid_request", "message too long")
 		return false
@@ -283,6 +284,8 @@ func reportAttention(w http.ResponseWriter, d session.Driver, source string, sta
 		switch {
 		case ask:
 			err = drv.TryAsk(message, source, kind, options)
+		case prompt && state == session.AttentionWorking:
+			err = drv.TryPromptTaken(message, source, kind, options, turn)
 		case turn != "":
 			err = drv.TrySetAttentionTurn(state, message, source, kind, options, plan, turn)
 		case plan != "":
@@ -354,10 +357,7 @@ func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
 	if s.dropForChat(w, d, source, !req.Ask && (req.Kind == session.KindPermission || req.Turn)) {
 		return
 	}
-	if local, ok := d.(*session.Local); ok && req.Turn && state == session.AttentionWorking {
-		local.PromptTaken()
-	}
-	if !reportAttention(w, d, source, state, req.Message, req.Kind, req.Options, req.Ask, req.Plan, req.TurnID) {
+	if !reportAttention(w, d, source, state, req.Message, req.Kind, req.Options, req.Ask, req.Plan, req.TurnID, req.Turn) {
 		return
 	}
 	if local, ok := d.(*session.Local); ok && req.AgentSession != "" {
@@ -407,7 +407,7 @@ func (s *Server) handleEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if state, isAttention := attentionState(req.Type); isAttention {
-		if !reportAttention(w, d, source, state, req.Message, req.Kind, req.Options, req.Ask, "", "") {
+		if !reportAttention(w, d, source, state, req.Message, req.Kind, req.Options, req.Ask, "", "", false) {
 			return
 		}
 	} else if eventType(req.Type) {

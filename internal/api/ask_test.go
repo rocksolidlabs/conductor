@@ -62,6 +62,10 @@ func TestTheAgentsOwnQuestionOutlastsItsTurnsDone(t *testing.T) {
 		t.Fatalf("after a done by the events route: %v", att)
 	}
 
+	// A report refused says nothing, of a prompt it took neither.
+	if resp, out := e.do("POST", "/api/sessions/"+id+"/attention", tok, map[string]any{"state": "working", "turn": true, "kind": "none of them"}); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a report of no kind: %d %v", resp.StatusCode, out)
+	}
 	// At work again after that done: with no prompt taken the agent began the turn
 	// by itself, and the question shows again at its end; on a prompt it took
 	// (turn) the question goes.

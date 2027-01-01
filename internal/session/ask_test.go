@@ -757,6 +757,22 @@ func TestARefusedReportLeavesTheQuestionWhereItWas(t *testing.T) {
 	s.mu.Unlock()
 	reportState(t, s, AttentionDone, "asked")
 	showsOwn(t, s, q, "the done once the bucket refilled")
+	// A prompt it took, refused, neither: the turn it begins next is its own.
+	drainBucket(s)
+	if err := s.TryPromptTaken("", SourceAPI, "", nil, ""); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("a prompt taken on an empty bucket: %v", err)
+	}
+	s.mu.Lock()
+	s.events = EventBucket{}
+	s.mu.Unlock()
+	reportState(t, s, AttentionWorking, "")
+	reportState(t, s, AttentionDone, "read what came of it")
+	showsOwn(t, s, q, "a turn of its own after a refused prompt")
+	if err := s.TryPromptTaken("", SourceAPI, "", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	reportState(t, s, AttentionDone, "went on")
+	shows(t, s, AttentionDone, "the done of a prompt taken")
 }
 
 // P19, P27: a needs_input report without the mark (a hook's permission

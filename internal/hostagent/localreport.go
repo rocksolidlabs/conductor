@@ -402,10 +402,7 @@ func (l *reportListener) serveAttention(w http.ResponseWriter, r *http.Request) 
 	if local == nil {
 		return
 	}
-	if req.Turn && state == session.AttentionWorking {
-		local.PromptTaken()
-	}
-	if !applyAttention(w, local, state, req.Message, req.Kind, req.Options, req.Ask, req.Plan, req.TurnID) {
+	if !applyAttention(w, local, state, req.Message, req.Kind, req.Options, req.Ask, req.Plan, req.TurnID, req.Turn) {
 		return
 	}
 	// As the server's route keeps the id once the report is applied.
@@ -472,7 +469,7 @@ func (l *reportListener) serveEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isAttention {
-		if !applyAttention(w, local, state, req.Message, req.Kind, req.Options, req.Ask, "", "") {
+		if !applyAttention(w, local, state, req.Message, req.Kind, req.Options, req.Ask, "", "", false) {
 			return
 		}
 	} else if !local.Record(entry) {
@@ -540,10 +537,11 @@ func (l *reportListener) sessionOrRefuse(w http.ResponseWriter, r *http.Request)
 
 // applyAttention applies an attention report to local as the server's
 // route applies one to a session of its own, spending the session's
-// bucket: the agent's own question with ask (needs_input alone), the turn
-// it names, the plan its question is about (needs_input, not ask), or the
-// state alone. It answers 429 with no token left, and false then.
-func applyAttention(w http.ResponseWriter, local *session.Local, state session.AttentionState, message, kind string, options []session.Option, ask bool, plan, turn string) bool {
+// bucket: the agent's own question with ask (needs_input alone), a prompt
+// it took with prompt (working alone), the turn it names, the plan its
+// question is about (needs_input, not ask), or the state alone. It answers
+// 429 with no token left, and false then.
+func applyAttention(w http.ResponseWriter, local *session.Local, state session.AttentionState, message, kind string, options []session.Option, ask bool, plan, turn string, prompt bool) bool {
 	ask = ask && state == session.AttentionNeedsInput
 	if state != session.AttentionNeedsInput || ask {
 		plan = ""
@@ -555,6 +553,8 @@ func applyAttention(w http.ResponseWriter, local *session.Local, state session.A
 	switch {
 	case ask:
 		err = local.TryAsk(message, session.SourceAPI, kind, options)
+	case prompt && state == session.AttentionWorking:
+		err = local.TryPromptTaken(message, session.SourceAPI, kind, options, turn)
 	case turn != "":
 		err = local.TrySetAttentionTurn(state, message, session.SourceAPI, kind, options, plan, turn)
 	case plan != "":

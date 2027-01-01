@@ -2629,6 +2629,13 @@ func (s *Local) TrySetAttentionTurn(state AttentionState, message, source, kind 
 	return s.setAttentionLooked(state, message, source, kind, options, spendToken|fromReport, anyTurn, 0, plan, turnOpt(turn)...)
 }
 
+// TryPromptTaken is TrySetAttentionTurn for the agent's report that it took a
+// prompt and works on it (PromptTaken, with the change itself: one refused
+// says nothing).
+func (s *Local) TryPromptTaken(message, source, kind string, options []Option, turn string) error {
+	return s.setAttentionLooked(AttentionWorking, message, source, kind, options, spendToken|fromReport|promptTaken, anyTurn, 0, "", turnOpt(turn)...)
+}
+
 // turnOpt is the option of a change that names its turn, none for "".
 func turnOpt(turn string) []attentionOpt {
 	if turn == "" {
@@ -2838,6 +2845,9 @@ const (
 	// question asked during the work (keepAsked), whether or not it spends
 	// a token here (a forwarded report paid on the server).
 	fromReport
+	// promptTaken marks the agent's report that it took a prompt
+	// (TryPromptTaken): the turn a done ended is behind, as PromptTaken has it.
+	promptTaken
 )
 
 // setAttention is SetAttentionFull, applied as rules say. The token, the look
@@ -3104,6 +3114,9 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 			s.notifyChange()
 		}
 		return nil
+	}
+	if rules&promptTaken != 0 {
+		s.beginTurn()
 	}
 	// Whether the change comes in the turn the agent's own question was
 	// asked in (no done since), and whether a reply or a person's keys
