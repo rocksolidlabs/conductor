@@ -68,7 +68,7 @@ export interface StatusInput {
   attention?: Attention
   turns?: boolean
   exitCode?: number
-  /** Its running task says that its agent rests (RunTask.waits): an Enter alone is no work of it. */
+  /** Its crew's run says that its agent rests (besideRun): an Enter alone is no work of it. */
   rests?: boolean
 }
 
@@ -109,6 +109,11 @@ export function sessionStatus(s: StatusInput, now = Date.now()): StatusView {
   if (a?.state === '' && a.source === 'input' && s.turns) return view(s.rests ? 'finished' : 'working')
   if (s.status === 'starting') return view('running', 'starting', undefined, STARTING_LEGEND)
   return view('running')
+}
+
+/** A session as every page reads it beside its crew's run: its running task says whether its agent rests (RunTask.waits). */
+export function besideRun(s: SessionInfo, run: RunInfo | undefined): SessionInfo {
+  return run?.tasks?.some((t) => t.state === 'running' && t.waits && t.attempt?.sessionId === s.id) ? { ...s, rests: true } : s
 }
 
 /** The order a block of sessions is drawn by (blockStatus): needs, working, running, finished, exited. */
@@ -215,7 +220,7 @@ export function taskStatus(t: TaskInput, run: (Pick<RunInfo, 'record'> & Partial
   switch (t.state) {
     case 'running': {
       if (!attemptSession) return mark('running')
-      const s = sessionStatus({ ...attemptSession, rests: !!t.waits }, now)
+      const s = sessionStatus(attemptSession, now)
       // An attempt's session that ended while the engine still says running: the engine's word stands until it moves.
       return s.key === 'exited' ? mark('running') : s
     }
@@ -265,8 +270,7 @@ export function memberStatusOf(run: RunInfo, member: RunMember, sessions: readon
     case 'needs_input':
       return { status, mark: s ? sessionStatus(s, now) : mark('needs') }
   }
-  const rests = run.tasks?.some((t) => t.member === member.name && t.state === 'running' && t.waits)
-  return { status, mark: s ? sessionStatus({ ...s, rests }, now) : mark('running') }
+  return { status, mark: s ? sessionStatus(s, now) : mark('running') }
 }
 
 const PAUSED_LEGEND = 'paused: a person paused the run; nothing new starts until it is resumed on its run page'

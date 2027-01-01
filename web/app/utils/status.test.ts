@@ -7,7 +7,9 @@ import type { Decision } from './decisions'
 import type { InboxSummary } from './inbox'
 import { needsYou } from './needsYou'
 import type { Attention } from './protocol'
+import { sessionRow } from './sidebar'
 import {
+  besideRun,
   blockStatus,
   finishedWord,
   joinedStatus,
@@ -28,6 +30,7 @@ import {
   type StatusInput,
   type StatusKey,
 } from './status'
+import { yardCounts } from './wall'
 
 const NOW = Date.parse('2026-11-16T12:00:00Z')
 const ago = (ms: number) => new Date(NOW - ms).toISOString()
@@ -348,14 +351,15 @@ describe('runStatusLine', () => {
       const t = task('a', { state: 'running', attempts: 1, attempt: attemptIn(s), waits })
       const m = member('lead', { sessionId: s.id })
       const r = managed([t, task('b', { member: 'other', state: 'blocked' })], { members: [m] })
-      return [taskStatus(t, r, s, NOW).key, memberStatusOf(r, m, [s], NOW).mark.key, runStatusLine(r, [s], [], NOW).text]
+      const read = besideRun(s, r) // as the store gives it to every page
+      return [taskStatus(t, r, read, NOW).key, memberStatusOf(r, m, [read], NOW).mark.key, sessionRow(read).state, runStatusLine(r, [read], [], NOW).text, yardCounts([read], NOW).working]
     }
     const rests = 'lead ended its turn without a result'
-    expect(all(entered)).toEqual(['working', 'working', '0 of 2 done · 1 working'])
-    expect(all(entered, rests)).toEqual(['finished', 'finished', '0 of 2 done · 1 finished'])
+    expect(all(entered)).toEqual(['working', 'working', 'working', '0 of 2 done · 1 working', 1])
+    expect(all(entered, rests)).toEqual(['finished', 'finished', 'finished', '0 of 2 done · 1 finished', 0])
     // Its agent's own word, newer than the run the page has read, and its question come first.
-    expect(all(WORKING, rests)).toEqual(['working', 'working', '0 of 2 done · 1 working'])
-    expect(all(ASKING, rests).slice(0, 2)).toEqual(['needs', 'needs'])
+    expect(all(WORKING, rests)).toEqual(['working', 'working', 'working', '0 of 2 done · 1 working', 1])
+    expect(all(ASKING, rests).slice(0, 3)).toEqual(['needs', 'needs', 'needs'])
   })
   it('counts items, never tasks: one gate that holds two tasks is one, two decisions that hold one task are two', () => {
     const two = managed([task('a', { holds: [hold('dr-1')] }), task('b', { holds: [hold('dr-1')] })])

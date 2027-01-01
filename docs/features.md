@@ -393,9 +393,9 @@ on another machine.
 - **A crew that waits says for what** (`internal/crew/waits.go`, #1411): a
   free session place ("all 32 are in use"), its agent at work on another task,
   one of the tasks at work to end, or the project's prerequisites. An agent
-  that ended its turn without a result is named so, never shown as finished.
-  The ticket and its row say that the crew needs you, or waits, and no longer
-  that it is at work.
+  that ended its turn without a result is named so: on the run's page it says
+  "No result yet", not "Finished". The ticket and its row say that the crew
+  needs you, or waits, and no longer that it is at work.
 - **Claude Code's question whether to trust a repository is asked in Needs you
   again** (part of #1376). Claude Code 2.1.358 changed its words, so a crew in a
   project its agent had not worked in stood at that question, and Conductor said

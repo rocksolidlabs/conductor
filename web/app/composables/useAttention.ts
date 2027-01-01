@@ -10,6 +10,7 @@ import type { ActivityEntry, ChatMessage, Room, SessionActivity } from '~/utils/
 import { EventsLink, type EventsTry } from '~/utils/eventsLink'
 import { asRoom } from '~/utils/room'
 import { RunStore } from '~/utils/runs'
+import { besideRun } from '~/utils/status'
 import { decisionsLive } from './useDecisions'
 import { asDispatchEvent, asDispatchRead, dispatchLive } from './useDispatchLive'
 import { asBrakemanEvent, brakemanLive, brakemanStream } from './useBrakeman'
@@ -170,7 +171,7 @@ export function useAttention() {
 
   const sessions = computed(() => {
     void version.value
-    return Array.from(store.value.sessions.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    return Array.from(store.value.sessions.values(), (s) => (s.crew ? besideRun(s, runOf(s.crew.runId)) : s)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   })
 
   // The runs, beside the sessions: read on every snapshot (a stream that

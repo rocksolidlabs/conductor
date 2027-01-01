@@ -59,6 +59,8 @@ export interface SessionInfo {
    * status), never cleared. Missing when it has not, and from an older server.
    */
   turns?: boolean
+  /** Its crew's run says that its agent rests, its turn ended without a result: the store's (besideRun), never the server's. */
+  rests?: boolean
   /**
    * The agent's first reply in this session has ended: its terminal reported a turn's end of its own. A move to Chat is refused
    * before, and the session page offers it by this alone. Never cleared; missing until then, on a resume until its own first turn
