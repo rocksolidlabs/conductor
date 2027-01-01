@@ -68,7 +68,7 @@ export interface StatusInput {
   attention?: Attention
   turns?: boolean
   exitCode?: number
-  /** Its crew's run says that its agent rests (besideRun): an Enter alone is no work of it. */
+  /** Its crew's run says that its agent rests (restsIn): an Enter alone is no work of it. */
   rests?: boolean
 }
 
@@ -111,9 +111,9 @@ export function sessionStatus(s: StatusInput, now = Date.now()): StatusView {
   return view('running')
 }
 
-/** A session as every page reads it beside its crew's run: its running task says whether its agent rests (RunTask.waits). */
-export function besideRun(s: SessionInfo, run: RunInfo | undefined): SessionInfo {
-  return run?.tasks?.some((t) => t.state === 'running' && t.waits && t.attempt?.sessionId === s.id) ? { ...s, rests: true } : s
+/** Whether a session's run says that its agent rests, its turn ended without a result (RunTask.waits): what the store gives every page. */
+export function restsIn(run: RunInfo | undefined, id: string): boolean {
+  return !!run?.tasks?.some((t) => t.state === 'running' && t.waits && t.attempt?.sessionId === id)
 }
 
 /** The order a block of sessions is drawn by (blockStatus): needs, working, running, finished, exited. */

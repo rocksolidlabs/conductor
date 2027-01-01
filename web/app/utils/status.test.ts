@@ -9,13 +9,13 @@ import { needsYou } from './needsYou'
 import type { Attention } from './protocol'
 import { sessionRow } from './sidebar'
 import {
-  besideRun,
   blockStatus,
   finishedWord,
   joinedStatus,
   markLook,
   markSection,
   memberStatusOf,
+  restsIn,
   runBarParts,
   runItems,
   runStatusLine,
@@ -351,7 +351,7 @@ describe('runStatusLine', () => {
       const t = task('a', { state: 'running', attempts: 1, attempt: attemptIn(s), waits })
       const m = member('lead', { sessionId: s.id })
       const r = managed([t, task('b', { member: 'other', state: 'blocked' })], { members: [m] })
-      const read = besideRun(s, r) // as the store gives it to every page
+      const read = { ...s, rests: restsIn(r, s.id) } // as the store gives it to every page
       return [taskStatus(t, r, read, NOW).key, memberStatusOf(r, m, [read], NOW).mark.key, sessionRow(read).state, runStatusLine(r, [read], [], NOW).text, yardCounts([read], NOW).working]
     }
     const rests = 'lead ended its turn without a result'

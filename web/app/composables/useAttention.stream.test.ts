@@ -103,6 +103,9 @@ describe("the app's one events stream", () => {
       const resting = () => live.sessions.value.filter((s) => s.rests).map((s) => s.id)
       const run = (waits?: string) => ({ id: 'r1', startedAt: '2027-01-01T12:00:00Z', members: [], log: [], tasks: [{ id: 'build', member: 's1', state: 'running', attempts: 1, attempt: { n: 1, state: 'running', sessionId: 's1' }, waits }] }) as unknown as RunInfo
       expect(resting()).toEqual([])
+      const list = live.sessions.value
+      live.applyRun(run())
+      expect(live.sessions.value, 'a run that says nothing of it makes no list anew: what waits on the list keeps its time').toBe(list)
       live.applyRun(run('s1 ended its turn without a result'))
       expect(resting()).toEqual(['s1'])
       live.applyRun(run())
