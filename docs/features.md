@@ -310,10 +310,12 @@ and builds, and an agent that sleeps while its job runs, are the other two.
   and its ticket say what for: "no room on this machine: 9.9 GB of disk free,
   less than 10 GB". The machine is looked at every ten seconds, and one crew
   begins at a look, the one that has waited longest, so that the next look
-  sees what it takes. Only a crew that has not begun waits: one at work goes
-  on, since its end is what frees memory and its merge its folders. A number
-  that cannot be read holds nothing back. A server whose machine is always
-  that full can turn the waiting off (`crews.waitForRoom`).
+  sees what it takes. Until it begins no member of it starts by hand. Only a
+  crew that has not begun waits, also when it is continued: one at work goes
+  on, since its end is what frees memory and its merge its folders. One that
+  then finds no place among the server's sessions goes on by itself once there
+  is one. A number that cannot be read holds nothing back. A server whose
+  machine is always that full can turn the waiting off (`crews.waitForRoom`).
 - **The bar shows free disk and RAM, and what the crews take.** At the right of
   the bar at the foot, beside Commands; amber while it is low. A press opens
   the table: what is free, each crew with its memory and its folders, the
@@ -323,20 +325,22 @@ and builds, and an agent that sleeps while its job runs, are the other two.
   tokens.** On the run's card on its ticket: "took 12 min, 32 min of
   processor, 1.2 GB RAM, 3.1 GB disk, 45.3M tokens in, 120.4K out"; a ticket
   with several runs says what they took together. What is counted is every
-  program Conductor started for the run (its agents, its checks, its setup, its
-  app) with all that those started; memory is the most held at once, disk what
-  the run's own folders held at its end. Tokens are read from the agent's own
-  record at its session's end: Claude Code's and Codex's. Another agent's
-  sessions are said to be not counted, never left out in silence, and so is a
-  Codex session stopped before its first turn ended, which never said which
-  record is its own.
+  program Conductor started for the run (its agents, its checks, its setup,
+  its app) with all that those started; memory is the most held at once, disk
+  what the run's own folders held at its end. While older runs of the ticket
+  are not shown, the words are about "the latest" ones. Tokens are read from
+  the agent's own record at its session's end: Claude Code's and Codex's.
+  Another agent's sessions are said to be not counted, never left out in
+  silence, and so is a Codex session stopped before its first turn ended,
+  which never said which record is its own.
 
 Not here: a crew on another machine waits for and counts nothing there; a
 phone's line has no numbers; programs that outlive the one that started them
-are no longer counted; a server that restarts keeps what a run took until then
-in that run, and the run that continues it counts its own. On macOS, where
-worktrees have clones of the packages they share, the folders count them in
-every tree, as the Finder does.
+are no longer counted; a run cut off by the server's end says what was counted
+until then, as "at least", and the run that continues it counts its own; the
+folders of a crew without tasks count while the server holds its run. On
+macOS, where worktrees have clones of the packages they share, the folders
+count them in every tree, as the Finder does.
 
 ## Start on a ticket (#1333; 2026-12-22)
 

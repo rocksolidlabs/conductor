@@ -505,7 +505,7 @@ export function runResumable(r: RunInfo, live: boolean): boolean {
 }
 
 /** What a member's tile reads, and in which tone: red only for an error of its own; what a stop cut off is grey. */
-export function memberWords(run: Pick<RunInfo, 'stoppedAt'>, m: Pick<RunMember, 'start' | 'error'>, status: MemberStatus): { text: string; tone: 'warning' | 'error' | 'muted' | 'default' } {
+export function memberWords(run: Pick<RunInfo, 'stoppedAt' | 'waits'>, m: Pick<RunMember, 'start' | 'error'>, status: MemberStatus): { text: string; tone: 'warning' | 'error' | 'muted' | 'default' } {
   switch (status) {
     case 'needs_input':
       return { text: 'needs input', tone: 'warning' }
@@ -522,7 +522,7 @@ export function memberWords(run: Pick<RunInfo, 'stoppedAt'>, m: Pick<RunMember, 
   }
   if (run.stoppedAt) return { text: 'not started', tone: 'muted' }
   if (m.start.when === 'after') return { text: `starts after ${m.start.member} is done`, tone: 'muted' }
-  if (m.start.when === 'manual') return { text: 'waits for Start now', tone: 'muted' }
+  if (m.start.when === 'manual' && !run.waits) return { text: 'waits for Start now', tone: 'muted' }
   return { text: 'waiting to start', tone: 'muted' }
 }
 
@@ -550,7 +550,7 @@ export function runNote(run: RunInfo, sessions: readonly SessionInfo[]): { text:
     if (cut) return { text: `${cut} never started`, tone: 'muted' }
   } else {
     const waits = tiles.filter((t) => t.status === 'pending' && t.m.start.when === 'manual').map((t) => t.m.name)
-    if (waits.length) return { text: `${list(waits)} wait${waits.length === 1 ? 's' : ''} for Start now`, tone: 'muted' }
+    if (waits.length && !run.waits) return { text: `${list(waits)} wait${waits.length === 1 ? 's' : ''} for Start now`, tone: 'muted' }
   }
   const diffs = run.members.filter((m) => m.diff)
   if (diffs.length) {

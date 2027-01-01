@@ -1215,7 +1215,7 @@ export function useSessions() {
      */
     addRunMember: (runId: string, member: CrewMember) =>
       request<{ run: RunInfo }>(`/api/runs/${encodeURIComponent(runId)}/members`, { method: 'POST', body: toCrewMember(member) }).then((r) => r.run),
-    /** Starts a pending member by hand, whatever its start condition; resolves once its session exists. 409 `member_started` or `run_stopped`. */
+    /** Starts a pending member by hand, whatever its start condition; resolves once its session exists. 409 `member_started`, `run_stopped` or `no_room`. */
     startRunMember: (runId: string, name: string) =>
       request<{ run: RunInfo }>(`/api/runs/${encodeURIComponent(runId)}/members/${encodeURIComponent(name)}/start`, { method: 'POST' }).then((r) => r.run),
     /** Stops every member's session; the worktrees stay. */

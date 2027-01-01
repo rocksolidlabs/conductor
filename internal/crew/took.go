@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rocksolidlabs/conductor/ext"
+	"github.com/rocksolidlabs/conductor/internal/session"
 	"github.com/rocksolidlabs/conductor/internal/sysres"
 )
 
@@ -23,8 +24,9 @@ type Took struct {
 	// MemoryBytes is the most its programs held at once, as seen every
 	// roomEvery; 0 before they were seen.
 	MemoryBytes uint64 `json:"memoryBytes,omitempty"`
-	// DiskBytes is what its folders held when it ended, without the packages
-	// they share (folderSize); 0 before that.
+	// DiskBytes is what its folders held when it ended, or at the most after
+	// what ran in them since, without the packages they share (folderSize); 0
+	// before that.
 	DiskBytes uint64 `json:"diskBytes,omitempty"`
 	// TokensIn is what its agents' models were sent, what they had read
 	// before included, and TokensOut what they wrote. Uncounted is how many of
@@ -43,11 +45,14 @@ type tally struct {
 	disk         uint64
 	tokens       map[string][2]int64 // in and out, by the agent's own session
 	uncounted    map[string]bool     // sessions
+	read         map[string]string   // the agent's own session each one's count was read for, by session
 }
 
 // meter holds the tallies of the engine's runs, by id, and what the folders of
-// every run held when they were measured, by their place (room.go).
+// every run held when they were measured, by their place (room.go). reading is
+// held while an agent's record is read, one at a time: it may be large.
 type meter struct {
+	reading sync.Mutex
 	mu      sync.Mutex
 	runs    map[string]*tally
 	folders map[string]folder
@@ -57,7 +62,7 @@ type meter struct {
 func (m *meter) add(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.runs[id] = &tally{programs: map[int]bool{}, tokens: map[string][2]int64{}, uncounted: map[string]bool{}}
+	m.runs[id] = &tally{programs: map[int]bool{}, tokens: map[string][2]int64{}, uncounted: map[string]bool{}, read: map[string]string{}}
 }
 
 func (m *meter) drop(id string) {
@@ -210,23 +215,42 @@ func (r meteredPipes) StartPipes(ctx context.Context, s ext.PipeSpec) (ext.Pipes
 	return p, err
 }
 
-// countTokens counts what the agent of a member's session that ended used, as
-// the agent's own record of it says. One that went on from another session of
-// the run counts once, with its whole conversation.
-func (e *Engine) countTokens(r *run, sessionID string) {
-	l, ok := e.lookup(sessionID)
-	if !ok {
+// countTokens counts what the agent of a member's session that ended used in the
+// run, as the agent's own record of it says: once, and once more should the agent
+// tell its own session's id later. Until that is read the session is uncounted. A
+// conversation that went on in another session of the run counts once; what it
+// used in another run is that run's.
+func (e *Engine) countTokens(r *run, info session.Info) {
+	id := ""
+	if info.AgentSession != nil {
+		id = info.AgentSession.ID
+	}
+	again := false
+	e.meter.of(r.id, func(t *tally) {
+		was, seen := t.read[info.ID]
+		again = !seen || was != id
+		t.read[info.ID] = id
+		if !seen {
+			t.uncounted[info.ID] = true
+		}
+	})
+	l, ok := e.lookup(info.ID)
+	if !again || !ok {
 		return
 	}
-	id, in, out, ok := l.ModelTokens()
-	e.meter.of(r.id, func(t *tally) {
-		if !ok {
-			t.uncounted[sessionID] = true
-			return
-		}
-		delete(t.uncounted, sessionID) // its id came after its end
-		t.tokens[id] = [2]int64{in, out}
-	})
+	go e.readTokens(r, l, info.ID)
+}
+
+func (e *Engine) readTokens(r *run, l *session.Local, sessionID string) {
+	e.meter.reading.Lock() // until its number is kept: a later reading has more
+	id, in, out, ok := l.ModelTokens(r.startedAt)
+	if ok {
+		e.meter.of(r.id, func(t *tally) {
+			delete(t.uncounted, sessionID)
+			t.tokens[id] = [2]int64{in, out}
+		})
+	}
+	e.meter.reading.Unlock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	r.touch()

@@ -292,10 +292,10 @@ type Options struct {
 	// opened as a second folder for the plans the agent reports (plans.go);
 	// "" for an agent without one.
 	Plans string
-	// ModelTokens counts what the agent's own session id used, in and out,
-	// from the agent's record of it (agents.ReadTokens); nil when nothing
-	// tells.
-	ModelTokens func(id string) (in, out int64, ok bool)
+	// ModelTokens counts what the agent's own session id used since a moment,
+	// in and out, from the agent's record of it (agents.ReadTokens); nil when
+	// nothing tells.
+	ModelTokens func(id string, since time.Time) (in, out int64, ok bool)
 }
 
 // patternQuiet is how long the output must stay silent before the last line is
@@ -3649,15 +3649,15 @@ func (s *Local) Info() Info {
 	return info
 }
 
-// ModelTokens is what the agent's own session id used so far, what its model was
-// sent and what it wrote, as the agent's record says; ok is false when there is
-// none that Conductor can read. It reads a file, and holds no lock.
-func (s *Local) ModelTokens() (id string, in, out int64, ok bool) {
+// ModelTokens is what the agent's own session id used since a moment, what its
+// model was sent and what it wrote, as the agent's record says; ok is false when
+// there is none that Conductor can read. It reads a file, and holds no lock.
+func (s *Local) ModelTokens(since time.Time) (id string, in, out int64, ok bool) {
 	as := s.Info().AgentSession
 	if as == nil || s.opts.ModelTokens == nil {
 		return "", 0, 0, false
 	}
-	in, out, ok = s.opts.ModelTokens(as.ID)
+	in, out, ok = s.opts.ModelTokens(as.ID, since)
 	return as.ID, in, out, ok
 }
 

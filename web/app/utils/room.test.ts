@@ -37,6 +37,13 @@ describe('usedWords', () => {
     expect(usedWords([run({ took: { cpuSeconds: 5, uncounted: 1 } })])).toBe('took 12 min, under a minute of processor, the tokens of 1 session not known')
     expect(usedWords([run({ took: { cpuSeconds: 60, tokensIn: 1500, tokensOut: 20, uncounted: 2 } })])).toBe('took 12 min, 1 min of processor, 1.5K tokens in, 20 out, without 2 sessions')
   })
+  it('says of one the server\'s end cut off what was counted until then, at whatever time it is read', () => {
+    const cut = run({ took, outcome: undefined, finishedAt: undefined, state: 'interrupted' })
+    for (const later of [at(30), '2027-06-01T00:00:00Z'].map(Date.parse)) {
+      expect(usedWords([cut], later)).toBe('took at least 32 min of processor, 1.2 GB RAM, 3.1 GB disk, 45.3M tokens in, 120.4K out')
+      expect(usedWords([cut, run({ took: { cpuSeconds: 60 } })], later)).toBe('took at least 12 min, 33 min of processor, 1.2 GB RAM, 3.1 GB disk, 45.3M tokens in, 120.4K out')
+    }
+  })
   it('adds the runs of a ticket up, and takes the most memory of any one', () => {
     const next = run({ startedAt: at(20), finishedAt: at(50), took: { ...took, memoryBytes: 2 * GB } })
     expect(usedWords([run({ took }), run({}), next])).toBe('took 42 min, 1 h 4 min of processor, 2 GB RAM, 6.2 GB disk, 90.6M tokens in, 240.8K out')

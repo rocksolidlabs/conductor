@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -143,6 +145,13 @@ func TestARunsTokens(t *testing.T) {
 		sum = *theRun(t, e, run.ID).Took
 		return sum == Took{TokensIn: 2000, TokensOut: 72}
 	})
+	// Each record was read since the run began: what a conversation used
+	// before, in another run, is that one's.
+	fl.mu.Lock()
+	if slices.ContainsFunc(fl.counted, func(since time.Time) bool { return !since.Equal(run.StartedAt) }) {
+		t.Errorf("read since %v, and the run began at %v", fl.counted, run.StartedAt)
+	}
+	fl.mu.Unlock()
 	before := changes.Load()
 	e.measure(t.Context(), run.ID, filepath.Join(run.Cwd, worktreesDir, run.ID), true, time.Now())
 	if changes.Load() == before {
@@ -158,5 +167,51 @@ func TestARunsTokens(t *testing.T) {
 	}
 	if kept.Took.DiskBytes = 0; *kept.Took != sum {
 		t.Errorf("the record keeps %+v, want %+v", *kept.Took, sum)
+	}
+}
+
+// An agent's record may be large: it is read once for each session that ended,
+// whatever else of the session changes, and one record at a time.
+func TestAnAgentsRecordIsReadOnce(t *testing.T) {
+	e, fl, _ := managedEngine(t)
+	var tasks []Task
+	for _, name := range []string{"a", "b", "c", "d"} {
+		tasks = append(tasks, work(name, "lead-"+name))
+	}
+	run := launchManaged(t, e, repoCrew(newRepo(t), tasks...))
+	var ended []*session.Local
+	var ends []func()
+	for i, task := range tasks {
+		l, p := fl.attemptSession(t, waitAttempt(t, e, run.ID, task.ID, ledger.AttemptRunning))
+		id := "talk-" + strconv.Itoa(i)
+		fl.mu.Lock()
+		fl.counts[id] = [2]int64{100, 1}
+		fl.mu.Unlock()
+		l.SetAgentSession(session.AgentSession{ID: id, Resumable: true, Source: session.AgentSessionHook})
+		ended, ends = append(ended, l), append(ends, func() { p.End(0) })
+	}
+	for _, end := range ends {
+		end()
+	}
+	waitFake(t, "all four counted", func() bool {
+		took := theRun(t, e, run.ID).Took
+		return took != nil && *took == Took{TokensIn: 400, TokensOut: 4}
+	})
+	for i := range 5 {
+		for _, l := range ended {
+			l.Rename("name " + strconv.Itoa(i))
+		}
+	}
+	// One more, asked for after them all, is counted after them all.
+	ended[0].SetAgentSession(session.AgentSession{ID: "talk-1", Resumable: true, Source: session.AgentSessionHook})
+	waitFake(t, "the one reported late read", func() bool {
+		fl.mu.Lock()
+		defer fl.mu.Unlock()
+		return len(fl.counted) >= 5 && fl.counting == 0
+	})
+	fl.mu.Lock()
+	defer fl.mu.Unlock()
+	if len(fl.counted) != 5 || fl.together != 1 {
+		t.Errorf("the records were read %d times for four sessions and one report, %d at once", len(fl.counted), fl.together)
 	}
 }

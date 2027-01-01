@@ -648,8 +648,8 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		// its adapter and the environment the process was given: the
 		// directory the agent itself writes to.
 		Plans: agents.PlansDir(agent.Adapter, pty.Lookup(procEnv), cwd),
-		ModelTokens: func(id string) (int64, int64, bool) {
-			used, ok := agents.ReadTokens(agent.Adapter, pty.Lookup(procEnv), id)
+		ModelTokens: func(id string, since time.Time) (int64, int64, bool) {
+			used, ok := agents.ReadTokens(agent.Adapter, pty.Lookup(procEnv), id, since)
 			return used.In, used.Out, ok
 		},
 		GivenPrompt: givenPrompt,

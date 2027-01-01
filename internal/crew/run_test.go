@@ -123,8 +123,12 @@ type fakeLauncher struct {
 	beforeMove  func(name string)
 	terminalErr error
 	// counts is what each agent's own session used, in and out, by its id
-	// (Options.ModelTokens), under mu.
-	counts map[string][2]int64
+	// (Options.ModelTokens), under mu; counted is since when each was asked
+	// for, in order, counting how many are asked for now, and together the
+	// most at once.
+	counts             map[string][2]int64
+	counted            []time.Time
+	counting, together int
 	// built has every session be a session of the built-in agent its member
 	// names, given its prompt by that agent's recipe (brief_test.go).
 	built bool
@@ -409,9 +413,16 @@ func (f *fakeLauncher) member(name string) (*session.Local, *sessiontest.FakePro
 	return l, p
 }
 
-func (f *fakeLauncher) count(id string) (in, out int64, ok bool) {
+func (f *fakeLauncher) count(id string, since time.Time) (in, out int64, ok bool) {
+	f.mu.Lock()
+	f.counted = append(f.counted, since)
+	f.counting++
+	f.together = max(f.together, f.counting)
+	f.mu.Unlock()
+	time.Sleep(2 * time.Millisecond) // it reads a file
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.counting--
 	n, ok := f.counts[id]
 	return n[0], n[1], ok
 }

@@ -1880,7 +1880,7 @@ func (e *Engine) pump(r *run) {
 		// A Check again's verification, whatever the pause.
 		e.startRechecks(r)
 	}
-	if !r.managed || r.holdsStarts() || r.paused || r.prereq != prereqPassed || r.ctx.Err() != nil || r.waits != "" {
+	if !r.managed || r.holdsStarts() || r.paused || r.prereq != prereqPassed || r.ctx.Err() != nil || r.waiting() != "" {
 		// Nothing is dispatched until the prerequisites passed, whatever
 		// pumps the run meanwhile (steps.go), nor while the run waits for
 		// room to begin (room.go).
@@ -2344,6 +2344,7 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 				return tx{}
 			}
 			r.unreserve(a, "waiting for a place among the server's sessions: "+session.CleanMessage(err.Error()))
+			r.noPlace = true // tried again once there is one (retryPlaces)
 			r.note(session.ActivityStatus, "task %s: no place for attempt %d yet: %v", t.def.ID, a.n, err)
 			return ev("attempt.unreserved", map[string]any{"task": t.def.ID, "attempt": a.n, "why": session.CleanMessage(err.Error())})
 		}, nil)
@@ -2351,6 +2352,7 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 	}
 	// The place goes to the launch; let go on every other way out.
 	defer res.Release()
+	e.begins(r)
 	worktree := filepath.Join(r.cwd, worktreesDir, r.id, fmt.Sprintf("%s.%d", t.def.ID, a.n))
 	branch := fmt.Sprintf("crew/%s/%s.%d", r.id, t.def.ID, a.n)
 	if err := e.transact(ctx, r, func() tx {

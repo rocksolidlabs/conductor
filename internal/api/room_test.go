@@ -3,6 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -35,6 +38,17 @@ func TestThePagesAreToldWhatTheMachineHasLeft(t *testing.T) {
 		if _, ok := got[name]; !ok {
 			t.Errorf("the event has no %s: %v", name, got)
 		}
+	}
+}
+
+// A start by hand in a crew that waits is refused with what it waits for.
+func TestAStartInACrewThatWaitsIsRefused(t *testing.T) {
+	e := newTestEnv(t, nil)
+	w := httptest.NewRecorder()
+	e.srv.runError(w, "start", "a-1", fmt.Errorf("%w: 9 GB of disk free, less than 10 GB", crew.ErrNoRoom))
+	want := `{"error":{"code":"no_room","message":"the crew waits for room on this machine: 9 GB of disk free, less than 10 GB"}}`
+	if got := strings.TrimSpace(w.Body.String()); w.Code != http.StatusConflict || got != want {
+		t.Errorf("%d %s", w.Code, got)
 	}
 }
 

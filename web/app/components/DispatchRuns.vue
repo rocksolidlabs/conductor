@@ -60,10 +60,10 @@ const entries = computed<TicketRunEntry[]>(() => {
 /** The runs shown as the live store holds them, else their records (linkedRunRecords). */
 const { runOf } = linkedRunRecords(() => entries.value.map(entryRunId).filter(Boolean), live)
 
-/** What the ticket's runs took together, for more than one that ended: each card says its own. */
+/** What the runs shown took together, for more than one that ended: each card says its own. Older ones count once they are shown. */
 const used = computed(() => {
   const counted = entries.value.map((e) => runOf(entryRunId(e))).filter((r) => usedWords([r]))
-  return counted.length > 1 ? `All ${counted.length} runs ${usedWords(counted, props.now)}` : ''
+  return counted.length > 1 ? `${props.runs.next.value ? 'The latest ' : ''}${counted.length} runs together ${usedWords(counted, props.now)}` : ''
 })
 
 /** A launch's run's state for its changed-since banner: the live store's or its record's, else the runs read's summary. */

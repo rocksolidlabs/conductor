@@ -48,7 +48,7 @@ const props = withDefaults(
     runId?: string
     stopped?: boolean
     /** The run, as what a member offers by hand (memberOffer) and its tasks' words (a continued run's, taskWords) read it. */
-    run?: (OfferRun & Pick<RunInfo, 'resumedBy' | 'waits'>) | null
+    run?: (OfferRun & Pick<RunInfo, 'resumedBy'>) | null
     selected?: string
     now?: number
     /** Fill the height the parent gives (a page body); else the canvas is a fixed 24 rem tall (a form). */

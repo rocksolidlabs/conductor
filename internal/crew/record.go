@@ -233,6 +233,23 @@ func (rs *Records) Mark(runID, by string) (bool, error) {
 	return true, rs.write(have)
 }
 
+// Measured puts what the folders of a run that ended hold on its record, when
+// that has what the run took without them: the server ended before they were
+// measured.
+func (rs *Records) Measured(runID string, bytes uint64) error {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.closed {
+		return nil
+	}
+	have, ok, err := rs.current(runID)
+	if err != nil || !ok || have.Took == nil || have.Took.DiskBytes > 0 {
+		return err
+	}
+	have.Took.DiskBytes = bytes
+	return rs.write(have)
+}
+
 // current is the record of the run with the given ID as it is on disk;
 // one that cannot be read is an error, as its revision is unknown. The
 // caller holds rs.mu.
@@ -660,6 +677,11 @@ func (e *Engine) RecordEnds(rs *Records, warn func(runID string, err error), run
 	}
 	e.OnEnd = enqueue
 	e.journal = enqueue
+	e.measured = func(runID string, bytes uint64) {
+		if err := rs.Measured(runID, bytes); err != nil && warn != nil {
+			warn(runID, err)
+		}
+	}
 }
 
 // Journal saves the run with the given ID as it is now, through the records

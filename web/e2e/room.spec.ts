@@ -4,7 +4,7 @@ import type { Room } from '../app/utils/protocol'
 import { budget, dayPage, expect, test } from './fixtures'
 import { noSideways, tapTarget } from './layout'
 import { lineRow } from './line'
-import { runInfo, serveRun, serveTicketRuns, type StubRun } from './run-fixtures'
+import { runInfo, runSummary, serveRun, serveTicketRuns, type StubRun } from './run-fixtures'
 
 // What this machine has left and what the crews take of it, in the bar at the foot (docs/design/system.md, The bar at the foot): first
 // the server's own numbers, as it reads them, then numbers of the spec's own, put in the place of the server's on the page's stream. A
@@ -167,4 +167,28 @@ test('a run that ended says on its ticket what it took', async ({ day, browser }
   await page.setViewportSize({ width: 390, height: 844 })
   await card.locator('[data-run-used]').scrollIntoViewIfNeeded()
   await noSideways(page, { root: card })
+})
+
+test('a ticket says what its runs took together, and that they are the latest while older ones are not shown', async ({ day, browser }) => {
+  await day.part('dispatch')
+  const page = await dayPage(browser, { path: '/agents' })
+  const runs = [1, 2, 3].map((n) => {
+    const run = runInfo({ tasks: 6, states: ['succeeded'] })
+    return { ...run, state: 'finished', outcome: 'succeeded', finishedAt: new Date(Date.parse(run.startedAt) + n * 60_000).toISOString(), took: { cpuSeconds: 60 } } as unknown as StubRun
+  })
+  await serveRun(page, runs)
+  await page.route(
+    (u) => u.pathname === '/api/dispatch/tickets/CND-4/runs',
+    (route) => {
+      const older = new URL(route.request().url()).searchParams.get('before')
+      const entries = (older ? runs.slice(2) : runs.slice(0, 2)).map((run) => ({ kind: 'run', run: runSummary(run) }))
+      return route.fulfill({ json: older ? { entries } : { entries, next: 'older' } })
+    },
+  )
+  budget(LOAD_MS)
+  await page.goto('/dispatch/CND/4')
+  const together = page.locator('[data-ticket-runs-used]')
+  await expect(together).toHaveText('The latest 2 runs together took 3 min, 2 min of processor')
+  await page.locator('[data-runs-older]').click()
+  await expect(together).toHaveText('3 runs together took 6 min, 3 min of processor')
 })

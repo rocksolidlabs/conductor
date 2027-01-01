@@ -661,6 +661,7 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 	var imported, again, uncertain, held int
 	err := e.transactContinued(ctx, r, func() tx {
 		r.base, r.paused, r.pausedWhy, r.resumedFrom = from.Run.Base, from.Run.Paused, from.Run.PausedWhy, from.Run.ID
+		r.begun = len(last)+len(h.unusable) > 0 // one that only waited waits again (room.go)
 		r.cmp.settled = h.settled
 		r.markRun()
 		// The prerequisites run again in the continuation, at its base,

@@ -5,10 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-// What a session used is read from the agent's own record of it: Claude Code's
-// answers once each, its helpers' with them, and Codex's last total.
+// What a session used since a moment is read from the agent's own record of it:
+// Claude Code's answers once each, its helpers' with them, and what Codex's total
+// grew by, also when it began anew.
 func TestReadTokens(t *testing.T) {
 	dir := t.TempDir()
 	env := func(name string) string {
@@ -24,36 +26,40 @@ func TestReadTokens(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	answer := func(id, usage string) string {
-		return `{"type":"assistant","message":{"id":"` + id + `","content":[],"usage":{` + usage + `}}}`
+	answer := func(minute, id, usage string) string {
+		return `{"type":"assistant","timestamp":"2026-12-31T10:` + minute + `:00.5Z","message":{"id":"` + id + `","content":[],"usage":{` + usage + `}}}`
 	}
 	write("claude/projects/-work/one.jsonl",
 		`{"type":"user","message":{"content":"\"usage\" is only a word here"}}`,
-		answer("a", `"input_tokens":1,"cache_creation_input_tokens":20,"cache_read_input_tokens":300,"output_tokens":5`),
-		answer("a", `"input_tokens":1,"cache_creation_input_tokens":20,"cache_read_input_tokens":300,"output_tokens":5`),
+		answer("00", "a", `"input_tokens":1,"cache_creation_input_tokens":20,"cache_read_input_tokens":300,"output_tokens":5`),
+		answer("00", "a", `"input_tokens":1,"cache_creation_input_tokens":20,"cache_read_input_tokens":300,"output_tokens":5`),
 		"not a line of JSON, \"usage\"",
 		strings.Repeat("x", maxRecordLine+1),
-		answer("b", `"input_tokens":2,"output_tokens":7`))
-	write("claude/projects/-work/one/subagents/agent-1.jsonl", answer("c", `"input_tokens":1000,"output_tokens":10`))
-	write("claude/projects/-work/another.jsonl", answer("d", `"input_tokens":5000,"output_tokens":5000`))
-	total := func(in, out string) string {
-		return `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":` + in + `,"cached_input_tokens":9,"output_tokens":` + out + `}}}}`
+		answer("05", "b", `"input_tokens":2,"output_tokens":7`))
+	write("claude/projects/-work/one/subagents/agent-1.jsonl", answer("00", "c", `"input_tokens":1000,"output_tokens":10`))
+	write("claude/projects/-work/another.jsonl", answer("05", "d", `"input_tokens":5000,"output_tokens":5000`))
+	total := func(minute, in, out string) string {
+		return `{"type":"event_msg","timestamp":"2026-12-31T10:` + minute + `:00.5Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":` + in + `,"cached_input_tokens":9,"output_tokens":` + out + `}}}}`
 	}
 	write("codex/sessions/2026/12/31/rollout-2026-12-31T10-00-00-two.jsonl",
-		total("100", "10"), `{"type":"event_msg","payload":{"type":"token_count","info":null}}`, total("250", "30"))
+		total("00", "100", "10"), `{"type":"event_msg","payload":{"type":"token_count","info":null}}`, total("05", "250", "30"), total("05", "250", "30"), total("06", "40", "4"), total("07", "60", "6"))
+	began, later := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 31, 10, 3, 0, 0, time.UTC)
 	for _, c := range []struct {
 		agent, id string
+		since     time.Time
 		want      Tokens
 		ok        bool
 	}{
-		{"claude", "one", Tokens{In: 1323, Out: 22}, true},
-		{"codex", "two", Tokens{In: 250, Out: 30}, true},
-		{"claude", "none", Tokens{}, false},
-		{"codex", "", Tokens{}, false},
-		{"gemini", "one", Tokens{}, false},
+		{"claude", "one", began, Tokens{In: 1323, Out: 22}, true},
+		{"claude", "one", later, Tokens{In: 2, Out: 7}, true},
+		{"codex", "two", began, Tokens{In: 310, Out: 36}, true},
+		{"codex", "two", later, Tokens{In: 210, Out: 26}, true},
+		{"claude", "none", began, Tokens{}, false},
+		{"codex", "", began, Tokens{}, false},
+		{"gemini", "one", began, Tokens{}, false},
 	} {
-		if got, ok := ReadTokens(c.agent, env, c.id); got != c.want || ok != c.ok {
-			t.Errorf("%s %q: %+v %v, not %+v %v", c.agent, c.id, got, ok, c.want, c.ok)
+		if got, ok := ReadTokens(c.agent, env, c.id, c.since); got != c.want || ok != c.ok {
+			t.Errorf("%s %q since %v: %+v %v, not %+v %v", c.agent, c.id, c.since, got, ok, c.want, c.ok)
 		}
 	}
 }

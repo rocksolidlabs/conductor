@@ -324,6 +324,7 @@ describe('memberWords', () => {
     expect(memberWords(going, member({ start: after('lead') }), 'pending').text).toBe('starts after lead is done')
     expect(memberWords(going, member({ start: { when: 'manual' } }), 'pending').text).toBe('waits for Start now')
     expect(memberWords(going, member({}), 'pending').text).toBe('waiting to start')
+    expect(memberWords(run({ waits: '9 GB of disk free' }), member({ start: { when: 'manual' } }), 'pending').text, 'no Start now while the crew waits for room').toBe('waiting to start')
     expect(memberWords(stopped, member({}), 'pending')).toEqual({ text: 'not started', tone: 'muted' })
     expect(memberWords(stopped, member({ error: STOPPED_ERROR }), 'ended')).toEqual({ text: 'not started', tone: 'muted' })
     expect(memberWords(stopped, member({}), 'ended')).toEqual({ text: 'stopped', tone: 'muted' })
@@ -342,6 +343,7 @@ describe('runNote', () => {
     expect(runNote(cut, [])).toEqual({ text: '3 never started', tone: 'muted' })
     const waits = run({ members: [member({}), member({ name: 'docs', status: 'pending', start: { when: 'manual' } })] })
     expect(runNote(waits, [])).toEqual({ text: 'docs waits for Start now', tone: 'muted' })
+    expect(runNote({ ...waits, waits: '9 GB of disk free' }, [])).toEqual({ text: '', tone: 'muted' })
     const changed = run({
       state: 'finished',
       members: [member({ status: 'ended', branch: 'crew/x/lead', diff: { added: 400, removed: 50 } }), member({ name: 'b', status: 'ended', branch: 'crew/x/b', diff: { added: 12, removed: 8 } })],

@@ -145,6 +145,10 @@ func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir stri
 		there[packages] = true
 		e.measure(ctx, "", packages, false, now)
 	}
+	for root, f := range e.untasked() {
+		there[root] = true
+		e.measure(ctx, f.run, root, f.ended, now)
+	}
 	e.meter.only(there)
 	return ctx.Err()
 }

@@ -151,6 +151,7 @@ var (
 	ErrRunNotFound    = errors.New("no such run")
 	ErrMemberNotFound = errors.New("no such member in the run")
 	ErrMemberStarted  = errors.New("the member has started already")
+	ErrNoRoom         = errors.New("the crew waits for room on this machine")
 	ErrRunStopped     = errors.New("the run is stopped")
 	ErrMemberRunning  = errors.New("the member is still running")
 	ErrRunRunning     = errors.New("the run is still running: stop it first")
@@ -447,6 +448,9 @@ type Engine struct {
 	meter       *meter
 	readMachine func(folder string) sysres.Numbers
 	holdCrews   bool
+	// measured puts what the folders of a run that ended held on its record
+	// (RecordEnds), for one the engine does not hold any more.
+	measured func(runID string, bytes uint64)
 	// checkSem bounds the checks running at once (checkSlots).
 	checkSem chan struct{}
 	// envPassthrough is the server's envPassthrough (SetEnvPassthrough):
@@ -871,10 +875,12 @@ type run struct {
 	// refusal before that commit leaves no row of it, by construction
 	// (#623, review round 2).
 	continuation bool
-	// waits says what the machine is low on while the run, not begun, waits
-	// for room, "" otherwise; begun says it does not wait any more (room.go).
-	waits string
-	begun bool
+	// waits is what the machine was low on at the last look for a run that has
+	// not begun (waiting); begun says it waits no more; and noPlace that a task
+	// found no place among the sessions (room.go).
+	waits   string
+	begun   bool
+	noPlace bool
 	// meter is the engine's: what the run took (took.go).
 	meter *meter
 	// pkg is the launch package of a run launched from a ticket
@@ -1425,7 +1431,7 @@ func (e *Engine) resumeInto(ctx context.Context, c Crew, keeps map[string]kept, 
 	r := e.add(c, p, label)
 	defer e.launched(r)
 	e.mu.Lock()
-	r.resumedFrom = fromID
+	r.resumedFrom, r.begun = fromID, len(keeps) > 0
 	if old != nil {
 		old.resumedBy = r.id
 		old.resuming = false
@@ -1495,7 +1501,9 @@ func (e *Engine) startImmediate(ctx context.Context, r *run) (*Run, error) {
 	defer context.AfterFunc(r.ctx, cancel)()
 
 	// A crew with tasks looks for room as its first attempt starts (dispatch).
-	waits := !r.managed && e.roomFor(r) != ""
+	if !r.managed && e.roomFor(r) == "" {
+		e.begins(r)
+	}
 	e.mu.Lock()
 	if r.stopping {
 		foreign := r.foreign
@@ -1512,7 +1520,7 @@ func (e *Engine) startImmediate(ctx context.Context, r *run) (*Run, error) {
 	}
 	var starts []*member
 	for _, m := range r.members {
-		if !waits && m.def.Start.When == StartImmediately && r.reserve(m) {
+		if m.def.Start.When == StartImmediately && r.reserve(m) {
 			starts = append(starts, m)
 		}
 	}
@@ -1773,11 +1781,12 @@ func (r *run) member(name string) *member {
 	return nil
 }
 
-// reserve marks m starting when it is pending and r takes starts, and counts
-// the start in r.starts, which the caller ends with r.starts.Done. The caller
-// holds e.mu, so no start is counted once a stop waits for them.
+// reserve marks m starting when it is pending and r takes starts, which it does
+// not while it waits to begin, and counts the start in r.starts, which the
+// caller ends with r.starts.Done. The caller holds e.mu, so no start is counted
+// once a stop waits for them.
 func (r *run) reserve(m *member) bool {
-	if r.holdsStarts() || m.state.Status != MemberPending {
+	if r.holdsStarts() || r.waiting() != "" || m.state.Status != MemberPending {
 		return false
 	}
 	m.state.Status = MemberStarting
@@ -2488,7 +2497,8 @@ func (r *run) startAfterPrompted(done *member) []*member {
 
 // StartMember starts a pending member of a run by hand, whatever its start
 // condition, and returns once its session exists or could not be started;
-// its prompt is typed once the session is ready.
+// its prompt is typed once the session is ready. None starts while the run
+// waits to begin (ErrNoRoom).
 func (e *Engine) StartMember(ctx context.Context, runID, name string) error {
 	e.mu.Lock()
 	r, ok := e.runs[runID]
@@ -2507,6 +2517,8 @@ func (e *Engine) StartMember(ctx context.Context, runID, name string) error {
 		err = ErrMemberNotFound
 	case r.stopping:
 		err = ErrRunStopped
+	case r.waiting() != "":
+		err = fmt.Errorf("%w: %s", ErrNoRoom, r.waiting())
 	case !r.reserve(m):
 		err = ErrMemberStarted
 	}
@@ -2523,7 +2535,8 @@ func (e *Engine) StartMember(ctx context.Context, runID, name string) error {
 // (ErrInvalid). A member that starts immediately starts, and
 // AddMember returns once its session exists or could not be started (the
 // member stays in the run, ended, its name taken); one that starts after
-// another waits for that one's next done.
+// another waits for that one's next done, and one added while the run waits
+// to begin starts with it.
 func (e *Engine) AddMember(ctx context.Context, runID string, m Member) error {
 	if err := m.Validate(); err != nil {
 		return err
@@ -2840,7 +2853,7 @@ func (e *Engine) stop(ctx context.Context, r *run) error {
 	e.mu.Lock()
 	if r.stoppedAt == nil {
 		now := time.Now().UTC()
-		r.stoppedAt, r.waits = &now, ""
+		r.stoppedAt = &now
 		r.note(session.ActivityStatus, "%s", cmp.Or(r.stopNote, "stopped"))
 		if r.managed {
 			// Told once recordStop commits it (noteEnd waits for that).
@@ -2982,7 +2995,7 @@ func (e *Engine) idle(r *run) bool {
 		// (preview.go): forgotten, its teardown would end its services.
 		return false
 	}
-	if r.waits != "" {
+	if r.waiting() != "" {
 		return false // it begins once there is room (room.go)
 	}
 	for _, m := range r.members {
@@ -3222,7 +3235,7 @@ func (r *run) snapshot(withDiffs, withChat bool) Run {
 	out := Run{ID: r.id, CrewID: r.crewID, Name: r.name, Label: r.label, Goal: r.goal, Cwd: r.cwd, Isolation: r.isolation, Yolo: r.yolo,
 		Class: r.class, Request: r.request,
 		StartedAt: r.startedAt, StoppedAt: r.stoppedAt, Members: make([]MemberState, 0, len(r.members)),
-		ResumedFrom: r.resumedFrom, ResumedBy: r.resumedBy, Waits: r.waits, Took: r.meter.took(r.id),
+		ResumedFrom: r.resumedFrom, ResumedBy: r.resumedBy, Waits: r.waiting(), Took: r.meter.took(r.id),
 		Log: append([]session.ActivityEntry{}, r.log...), People: Crew{People: r.people}.clone().People}
 	for _, m := range r.members {
 		st := m.state

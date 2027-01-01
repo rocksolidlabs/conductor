@@ -24,6 +24,7 @@ const tokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractio
 /**
  * What runs that ended took together, a ticket's or one alone: "took 1 h 12 min, 32 min of processor, 1.2 GB RAM, 3.1 GB disk, 45.3M
  * tokens in, 120K out"; '' while none of them has ended with a count. The memory is the most of any one of them, the rest their sum.
+ * "took at least" with one the server's end cut off: what ran then was not counted, and nobody knows when it was.
  */
 export function usedWords(runs: ReadonlyArray<RunInfo | null | undefined>, now = Date.now()): string {
   const ended = runs.filter((r): r is RunInfo & { took: RunTook } => !!r?.took && (!!r.stoppedAt || !!r.outcome || r.state === 'finished' || r.state === 'interrupted'))
@@ -32,14 +33,14 @@ export function usedWords(runs: ReadonlyArray<RunInfo | null | undefined>, now =
   const memory = Math.max(...ended.map((r) => r.took.memoryBytes ?? 0))
   const [disk, read, wrote, uncounted] = [sum((t) => t.diskBytes), sum((t) => t.tokensIn), sum((t) => t.tokensOut), sum((t) => t.uncounted)]
   const sessions = `${uncounted} ${uncounted === 1 ? 'session' : 'sessions'}`
-  return [
-    `took ${lengthWords(ended.reduce((ms, r) => ms + runSpan(r, false, now), 0))}`,
+  const whole = ended.filter((r) => r.state !== 'interrupted')
+  const words = [
+    whole.length && lengthWords(whole.reduce((ms, r) => ms + runSpan(r, false, now), 0)),
     `${lengthWords(sum((t) => t.cpuSeconds) * 1000)} of processor`,
     memory && `${sizeWords(memory)} RAM`,
     disk && `${sizeWords(disk)} disk`,
     read + wrote > 0 && `${tokens.format(read)} tokens in, ${tokens.format(wrote)} out`,
     uncounted && (read + wrote > 0 ? `without ${sessions}` : `the tokens of ${sessions} not known`),
   ]
-    .filter((w) => w)
-    .join(', ')
+  return `took ${whole.length < ended.length ? 'at least ' : ''}${words.filter((w) => w).join(', ')}`
 }

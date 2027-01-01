@@ -20,6 +20,10 @@ import (
 // memory, and its merge its folders. Every roomEvery the engine looks at the
 // machine, begins the crew that has waited longest if it can, and tells what
 // is left and what the crews take.
+//
+// A crew with tasks has begun once an attempt of it, or of the run it continues,
+// had its place among the sessions; one without once it was let in, or goes on
+// with a conversation (run.begun).
 
 // roomEvery is how often the machine is looked at, roomWait the most one look
 // at it may take (a disk may not answer; its number is not known then, and
@@ -81,50 +85,70 @@ func (e *Engine) machine(folder string) sysres.Numbers {
 	}
 }
 
-// roomFor says what is low when r has not begun and has to wait, and "" when it
-// may begin, which it then has. A run that goes on from another has begun; a
-// Brakeman turn is no crew; and a run on another machine takes its room there.
-// The caller does not hold e.mu.
-func (e *Engine) roomFor(r *run) (low string) {
+// roomFor says what is low when r has not begun and has to wait, "" when it may
+// begin. A Brakeman turn is no crew, and a run on another machine takes its
+// room there. The caller does not hold e.mu.
+func (e *Engine) roomFor(r *run) string {
 	e.mu.Lock()
-	begun := !e.holdCrews || r.begun || r.continuation || r.resumedFrom != "" || r.class != "" || r.rt.Where() != ext.WhereNative
+	free := !e.holdCrews || r.begun || r.class != "" || r.rt.Where() != ext.WhereNative
 	e.mu.Unlock()
-	if !begun {
-		low = e.machine(r.cwd).Low()
+	if free {
+		return ""
 	}
+	low := e.machine(r.cwd).Low()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if low == "" || r.begun { // another of its tasks may have begun it meanwhile
+		return ""
+	}
+	if r.waits == "" {
+		r.note(session.ActivityStatus, "%s: %s", waitsWords, low)
+	}
+	r.waits = low
+	return low
+}
+
+// begins says that r has begun: it waits no more. The caller does not hold e.mu.
+func (e *Engine) begins(r *run) {
 	e.mu.Lock()
 	waited := r.waits != ""
-	if low != "" && !r.begun {
-		if !waited {
-			r.note(session.ActivityStatus, "%s: %s", waitsWords, low)
-		}
-		r.waits = low
-		e.mu.Unlock()
-		return low
-	}
 	r.waits, r.begun = "", true
 	e.mu.Unlock()
 	if waited { // another of its tasks found the machine low a moment ago
 		e.pumpLocked(r)
 	}
-	return ""
 }
 
-// beginNext begins the crew that has waited longest once the machine has room
-// for it, one at a look, so that the next look sees what it takes.
+// waiting says what the machine is low on while r waits to begin, "" once it
+// has, or ended before it did. The caller holds e.mu.
+func (r *run) waiting() string {
+	if r.begun || r.holdsStarts() || r.stoppedAt != nil || r.outcome != "" || r.ctx.Err() != nil {
+		return ""
+	}
+	return r.waits
+}
+
+// beginNext lets the crew that has waited longest begin once the machine has
+// room for it, one at a look, so that the next look sees what it takes. What a
+// person did to it while the machine was looked at counts.
 func (e *Engine) beginNext() {
 	e.mu.Lock()
-	waiting := slices.Clone(e.order)
+	all := slices.Clone(e.order)
 	e.mu.Unlock()
-	for _, r := range waiting {
+	waits := func(r *run) bool { return r.waiting() != "" && !r.paused }
+	for _, r := range all {
 		e.mu.Lock()
-		waits := r.waits != "" && !r.paused && !r.holdsStarts() && r.ctx.Err() == nil
+		look := waits(r)
 		e.mu.Unlock()
-		if !waits {
+		if !look {
 			continue
 		}
 		low := e.machine(r.cwd).Low()
 		e.mu.Lock()
+		if !waits(r) {
+			e.mu.Unlock()
+			continue
+		}
 		if low != "" {
 			if r.waits != low {
 				r.waits = low
@@ -133,7 +157,7 @@ func (e *Engine) beginNext() {
 			e.mu.Unlock()
 			continue // one on another disk may begin
 		}
-		r.waits, r.begun = "", true
+		r.waits, r.begun = "", !r.managed
 		r.note(session.ActivityStatus, "there is room again: it begins")
 		for _, m := range r.members {
 			if m.def.Start.When == StartImmediately && r.reserve(m) {
@@ -146,6 +170,33 @@ func (e *Engine) beginNext() {
 	}
 }
 
+// retryPlaces has the tasks that found no place among the sessions tried again
+// once there is one.
+func (e *Engine) retryPlaces(ctx context.Context) {
+	e.mu.Lock()
+	var runs []*run
+	for _, r := range e.order {
+		if r.noPlace {
+			runs = append(runs, r)
+		}
+	}
+	e.mu.Unlock()
+	if len(runs) == 0 {
+		return
+	}
+	place, err := e.launcher.Reserve(ctx)
+	if err != nil {
+		return
+	}
+	place.Release()
+	for _, r := range runs {
+		e.mu.Lock()
+		r.noPlace = false
+		e.mu.Unlock()
+		e.pumpLocked(r)
+	}
+}
+
 // WatchRoom looks at the machine, whose disk is the one that holds folder, now
 // and every roomEvery until ctx is over, and tells what it has left.
 func (e *Engine) WatchRoom(ctx context.Context, folder string, tell func(Room)) {
@@ -153,6 +204,7 @@ func (e *Engine) WatchRoom(ctx context.Context, folder string, tell func(Room)) 
 		e.meter.look()
 		tell(e.room(e.machine(folder)))
 		e.beginNext()
+		e.retryPlaces(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -208,15 +260,17 @@ type folder struct {
 	at    time.Time
 }
 
-// measure reads what the folders a run made, those under root, hold: every
-// foldersEvery while it is at work (a program of it runs, or ran since), and
-// once it has ended, which is what the run took (Took.DiskBytes).
+// measure reads what the folders a run made, those under root, hold: at first
+// and as it ends, and every foldersEvery while it is at work (a program of it
+// runs, or ran since). As it has ended, it is what the run took
+// (Took.DiskBytes), which the record of a run that the engine does not hold any
+// more may still lack.
 func (e *Engine) measure(ctx context.Context, run, root string, ended bool, now time.Time) {
 	e.meter.mu.Lock()
 	was, seen := e.meter.folders[root]
-	still := ended || now.Sub(was.at) < foldersEvery || !e.meter.ranSince(run, was.at)
+	rests := now.Sub(was.at) < foldersEvery || !e.meter.ranSince(run, was.at)
 	e.meter.mu.Unlock()
-	if seen && was.ended == ended && still {
+	if seen && was.run == run && was.ended == ended && rests {
 		return
 	}
 	bytes := folderSize(ctx, root, run == "")
@@ -226,18 +280,38 @@ func (e *Engine) measure(ctx context.Context, run, root string, ended bool, now 
 	e.meter.mu.Lock()
 	e.meter.folders[root] = folder{run, bytes, ended, now}
 	t := e.meter.runs[run]
-	over := t != nil && ended && !(seen && was.ended)
-	if over {
-		t.disk = bytes
+	if t != nil && ended {
+		t.disk = max(t.disk, bytes)
 	}
 	e.meter.mu.Unlock()
-	if over {
+	switch {
+	case !ended:
+	case t != nil:
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		if r := e.runs[run]; r != nil {
 			r.touch()
 		}
+	case e.measured != nil:
+		e.measured(run, bytes)
 	}
+}
+
+// untasked gives the folders of the crews without tasks that the engine holds,
+// which the ledger does not name: each one's run, and whether it ended. Those a
+// resumed run goes on in are its.
+func (e *Engine) untasked() map[string]folder {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := map[string]folder{}
+	for _, r := range e.order {
+		for _, m := range r.members {
+			if !r.managed && m.state.Worktree != "" {
+				out[filepath.Dir(m.state.Worktree)] = folder{run: r.id, ended: e.idle(r)}
+			}
+		}
+	}
+	return out
 }
 
 // folderSize is the disk the files under root take; without shared, those that
