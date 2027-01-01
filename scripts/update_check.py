@@ -51,11 +51,14 @@ def conductor(*args):
 print("ready", flush=True)
 sys.stdin.readline()
 if os.environ.get("CONDUCTOR_TASK"):
-    if "Do not commit" in conductor("context").stdout:
+    told = conductor("context").stdout
+    if "Do not commit" in told and "Find a fault" in told:
+        result = ["--verdict", "needs_changes", "--summary", "not yet", "--finding", "major not yet"]
+    elif "Do not commit" in told:
         result = ["--verdict", "approved", "--summary", "it holds"]
     else:
         result = ["--summary", "made it"]
-        with open("made-%s.txt" % os.environ["CONDUCTOR_TASK"], "w") as f:
+        with open("made-%s.txt" % os.environ["CONDUCTOR_TASK"], "a") as f:
             f.write("made\\n")
         subprocess.run(["git", "add", "-A", "--", "."], check=True)
         subprocess.run(["git", "-c", "user.name=Robot", "-c", "user.email=robot@example.com", "commit", "-q", "-m", "Made"], check=True)
@@ -269,6 +272,13 @@ class Sitting:
         left_out = {"source", "replaces", "available", "version", "identity", "path", "opensChat", "protocol"}
         self.do("POST", "/api/catalog", {**{k: v for k, v in got.items() if k not in left_out}, **change})
 
+    def crew(self, name, check):
+        """The run of a new crew: a builder, and a checker told check."""
+        tasks = [{"id": "build", "member": "builder", "kind": "work", "instructions": "Make it."}, {"id": "check", "member": "checker", "kind": "review", "instructions": check, "needs": ["build"]}]
+        members = [{"name": n, "agentId": "robot", "prompt": "", "start": {"when": "task"}} for n in ("builder", "checker")]
+        crew = self.do("POST", "/api/crews", {"name": name, "goal": "make it", "cwd": str(self.root / "home" / "repo"), "where": "server", "isolation": "worktree", "members": members, "tasks": tasks})
+        return self.do("POST", f"/api/crews/{crew.get('crew', crew)['id']}/launch", {})["run"]["id"]
+
     def ends(self, run):
         """The run, once it ended: a failure fails here."""
         try:
@@ -298,18 +308,18 @@ class Sitting:
         width = 0.4 if first else 0.6
         self.do("PUT", "/api/ui/layout", {"v": 1, "editor": {"layout": "side", "split": width}})
         said["/api/ui/layout", "editor.split"] = width
-        tasks = [{"id": "build", "member": "builder", "kind": "work", "instructions": "Make it."}, {"id": "check", "member": "checker", "kind": "review", "instructions": "Read it.", "needs": ["build"]}]
-        crew = [{"name": n, "agentId": "robot", "prompt": "", "start": {"when": "task"}} for n in ("builder", "checker")]
-        crew = self.do("POST", "/api/crews", {"name": "Crew " + tag, "goal": "make it", "cwd": str(self.root / "home" / "repo"), "where": "server", "isolation": "worktree", "members": crew, "tasks": tasks})
-        self.ends(self.do("POST", f"/api/crews/{crew.get('crew', crew)['id']}/launch", {})["run"]["id"])
+        self.ends(self.crew("Crew " + tag, "Read it."))
         session = self.do("POST", "/api/sessions", {"agentId": "shell", "name": "Shell " + tag, "cwd": str(self.root / "home" / "repo")})
         self.do("DELETE", "/api/sessions/" + session.get("session", session)["id"])
-        if not first:  # What the published release has no route or field for yet: the last launch's effort, then its place.
+        if not first:  # What the published release has no route or field for yet: the last launch's effort, its place, and a check that asks a person.
             session = self.do("POST", "/api/sessions", {"agentId": "thinker", "effort": "high", "cwd": str(self.root / "home" / "repo")})
             self.do("DELETE", "/api/sessions/" + session.get("session", session)["id"])
             said["/api/launch/last", "models.thinker.effort"] = "high"
             self.op("/keep", folder=str(self.root / "home" / "repo"), words="Kept " + tag)
             said["/api/launch/last", "place"] = "keep"
+            run = self.crew("Asks " + tag, "Find a fault.")
+            self.wait("ask a person", lambda: self.do("GET", "/api/runs/" + run)["run"]["tasks"][1]["state"] == "failed")
+            said["/api/runs/" + run, "run.tasks.1.reason"] = "1 finding after the fix"
         return said
 
     def said(self):

@@ -7,7 +7,7 @@ import { candidateRef, ticketPath } from '~/utils/dispatch'
 import { taskReviewTarget } from '~/utils/review'
 import { relativeTime } from '~/utils/sessions'
 import { latestReads, ownedBy, type Owned } from '~/utils/latestReads'
-import { neverRuns, prerequisitesRefused, stepManifest, taskActions, taskAnswer, taskRow, taskWords } from '~/utils/tasks'
+import { checkAsks, commandWords, neverRuns, prerequisitesRefused, stepManifest, taskActions, taskAnswer, taskRow, taskWords } from '~/utils/tasks'
 import { attemptSession, taskStatus } from '~/utils/status'
 import type { DecisionSummary } from '~/utils/decisions'
 import { ownerWords } from '~/utils/crews'
@@ -278,7 +278,7 @@ const prereqLog = (s: RunStep) => api.prerequisiteLog(props.run.id, s.id, s.k)
 const saveName = (task: string, n: number) => (s: RunStep) => `${props.run.id}-${task}-${n}-${s.phase}-${s.id}-${s.k}`
 const prereqName = (s: RunStep) => `${props.run.id}-prerequisite-${s.id}-${s.k}`
 
-// Cancel and Accept anyway ask first.
+// Cancel and Accept anyway ask first; a check's answer (checkAsks) is asked once, by the check.
 const asking = ref<{ task: RunTask; command: 'cancel' | 'accept' } | null>(null)
 const askOpen = computed({
   get: () => !!asking.value,
@@ -361,8 +361,8 @@ async function confirm() {
             </span>
             <div class="flex min-w-0 flex-wrap items-center justify-end gap-1 [grid-area:actions]" data-task-col="actions" @click.stop>
               <UButton v-if="taskAnswer(t)" :label="`Answer ${taskAnswer(t)}`" icon="i-lucide-scale" size="xs" color="warning" variant="soft" :data-task-answer="t.id" :data-decision="taskAnswer(t)" @click="decisionModal.open(taskAnswer(t)!)" />
-              <UButton v-if="acts(t).retry" label="Retry" icon="i-lucide-rotate-ccw" size="xs" color="neutral" variant="outline" :loading="commands.busy.value === `${t.id}:retry`" :data-task-retry="t.id" @click="commands.send(t, 'retry')" />
-              <UButton v-if="acts(t).accept" label="Accept anyway…" icon="i-lucide-check" size="xs" color="warning" variant="outline" :data-task-accept="t.id" @click="asking = { task: t, command: 'accept' }" />
+              <UButton v-if="acts(t).retry" :label="commandWords(t).retry" icon="i-lucide-rotate-ccw" size="xs" color="neutral" variant="outline" :loading="commands.busy.value === `${t.id}:retry`" :data-task-retry="t.id" @click="commands.send(t, 'retry')" />
+              <UButton v-if="acts(t).accept" :label="commandWords(t).accept" icon="i-lucide-check" size="xs" color="warning" variant="outline" :loading="commands.busy.value === `${t.id}:accept`" :data-task-accept="t.id" @click="checkAsks(t) ? commands.send(t, 'accept') : (asking = { task: t, command: 'accept' })" />
               <UButton v-if="acts(t).open" label="Open" icon="i-lucide-terminal" size="xs" color="neutral" variant="ghost" :data-task-open="t.id" @click="emit('open', t.attempt!.sessionId!)" />
               <UButton v-if="acts(t).previewStarts" label="Open preview" icon="i-lucide-scan" size="xs" color="neutral" variant="ghost" title="Starts the app and shows it here" :to="inConductor(t)" :data-task-preview="t.id" />
               <UButton v-else-if="acts(t).preview && secretPreview(t)" label="Open preview" icon="i-lucide-external-link" size="xs" color="neutral" variant="ghost" :title="acts(t).preview" :data-task-preview="t.id" @pointerenter="opener.prime({ run: run.id, task: t.id, attempt: t.attempt!.n }, acts(t).preview)" @focus="opener.prime({ run: run.id, task: t.id, attempt: t.attempt!.n }, acts(t).preview)" @click="opener.newTab({ run: run.id, task: t.id, attempt: t.attempt!.n }, acts(t).preview)" />

@@ -4,7 +4,7 @@ import { attentionWords } from '~/utils/attention'
 import { scopeItems } from '~/utils/chat'
 import { broadcastByName, broadcastSelection, crewFeed, messageToast, recipientState, memberStatus, skipWords, takeViewLink } from '~/utils/crews'
 import { stopRunPageQuestion, type Action } from '~/utils/actions'
-import { taskActions, taskWords } from '~/utils/tasks'
+import { checkAsks, commandWords, taskActions, taskWords } from '~/utils/tasks'
 import { attemptSession, markSection, sessionStatus, taskStatus } from '~/utils/status'
 import { rowPrompt } from '~/utils/sidebarActions'
 import { sessionRow } from '~/utils/sidebar'
@@ -514,8 +514,8 @@ palette.registerPage(() => {
           else msg.add({ title: 'Not previewed', description: candidatePreview.refused.value[`${t.id}:${n}`], color: 'warning' })
         },
       })
-    if (a.retry) actions.push({ id: 'retry', kind: 'page', target: t.id, label: 'Retry', icon: 'i-lucide-rotate-ccw', run: () => void taskCommands.send(t, 'retry') })
-    if (a.accept) actions.push({ id: 'accept', kind: 'page', target: t.id, label: 'Accept anyway…', icon: 'i-lucide-check', ask: taskCommands.question(t, 'accept'), run: () => void taskCommands.send(t, 'accept') })
+    if (a.retry) actions.push({ id: 'retry', kind: 'page', target: t.id, label: commandWords(t).retry, icon: 'i-lucide-rotate-ccw', run: () => void taskCommands.send(t, 'retry') })
+    if (a.accept) actions.push({ id: 'accept', kind: 'page', target: t.id, label: commandWords(t).accept, icon: 'i-lucide-check', ...(checkAsks(t) ? {} : { ask: taskCommands.question(t, 'accept') }), run: () => void taskCommands.send(t, 'accept') })
     if (a.cancel) actions.push({ id: 'cancel', kind: 'page', target: t.id, label: 'Cancel…', icon: 'i-lucide-x', color: 'error', ask: taskCommands.question(t, 'cancel'), run: () => void taskCommands.send(t, 'cancel') })
     return {
       key: `page:task:${t.id}`,

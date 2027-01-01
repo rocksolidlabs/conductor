@@ -6,7 +6,7 @@ import type { Attention } from '~/utils/protocol'
 import { isEnded, liveAttention } from './attention'
 import { memberSession, memberStatus, ownError, type MemberStatus } from './crews'
 import { runState } from './runs'
-import { NEVER_RUNS_WORDS, neverRuns, roomWaitWords, taskAnswer } from './tasks'
+import { checkAsks, NEVER_RUNS_WORDS, neverRuns, roomWaitWords, taskAnswer } from './tasks'
 
 /**
  * One status language (the UX review's P1; docs/design/system.md, Status): a session is in one of five states, each with one mark
@@ -185,6 +185,7 @@ const NEVER_RUNS_LEGEND = 'will not run: a task it needs failed or was cancelled
 const CHECKING_LEGEND = "checking: the attempt's result is being checked"
 const HELD_LEGEND = "needs you: it waits for a person's decision; nothing moves until someone answers"
 const OUT_LEGEND = 'needs you: it failed, and a person decides: retry it, or accept its last result anyway'
+const ASKS_LEGEND = 'needs you: the check still finds faults after the fix, and a person decides: once more, take it as it is, or stop'
 const WAITING_TO_START_LEGEND = 'waiting to start: the member has not started yet'
 const MEMBER_FAILED_LEGEND = 'failed: the member ended with an error of its own'
 
@@ -193,7 +194,7 @@ function mark(key: MarkKey, word = markLook(key).word, legend = markLook(key).le
 }
 
 /** What taskStatus reads of a task: its state, and where it has them, its holds, the engine's commands and its attempt. */
-export type TaskInput = Pick<RunTask, 'state'> & Partial<Pick<RunTask, 'holds' | 'commands' | 'blockedForGood'>>
+export type TaskInput = Pick<RunTask, 'state'> & Partial<Pick<RunTask, 'holds' | 'commands' | 'blockedForGood' | 'kind' | 'result'>>
 
 /**
  * A task's state, by these rules in order: a decision still open that holds it (taskAnswer) is needs, and so is a failed task on which
@@ -208,7 +209,7 @@ export function taskStatus(t: TaskInput, run: (Pick<RunInfo, 'record'> & Partial
   // A task that will never run (blocked for good, or never started in a run that ended) is not waiting: the dash, "will not run".
   if (neverRuns(t, run)) return mark('cancelled', NEVER_RUNS_WORDS, NEVER_RUNS_LEGEND)
   if (!terminal && taskAnswer(t)) return mark('needs', 'needs you', HELD_LEGEND)
-  if (t.state === 'failed' && !run?.record && (t.commands?.length ?? 0) > 0) return mark('needs', 'needs you', OUT_LEGEND)
+  if (t.state === 'failed' && !run?.record && (t.commands?.length ?? 0) > 0) return mark('needs', 'needs you', checkAsks(t) ? ASKS_LEGEND : OUT_LEGEND)
   switch (t.state) {
     case 'running': {
       if (!attemptSession) return mark('running')

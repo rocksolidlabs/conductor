@@ -287,8 +287,8 @@ func TestCommandsKeepReceiptsAndAcceptTakesAFailedResult(t *testing.T) {
 	if b := taskOf(t, e, run.ID, "build"); !strings.Contains(b.Reason, "accepted by admin with attempt 3's result") {
 		t.Fatalf("build: %+v", b)
 	}
-	if r, _ := e.Get(run.ID); r.Outcome != "" {
-		t.Fatalf("the run after the accept: %q", r.Outcome)
+	if r, _ := e.Get(run.ID); r.Outcome != "" || !logged(r, "task build: attempt 3's result accepted by admin") {
+		t.Fatalf("the run after the accept: %q, its log %v", r.Outcome, r.Log)
 	}
 	// An unpause of a run not paused: taken, changing nothing.
 	if rc, err := e.Pause(ctx, run.ID, "admin", cmd("p4"), false); err != nil || rc.Paused == nil || *rc.Paused || rc.Status != ledger.CommandDone {

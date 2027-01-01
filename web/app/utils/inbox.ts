@@ -457,13 +457,13 @@ export function inboxSections<T extends Pick<InboxSummary, 'tracking'>>(items: r
   return { open: items.filter((s) => !s.tracking), tracking: items.filter((s) => !!s.tracking) }
 }
 
-/** An item's kind in words, as its card heads it. */
-export function inboxKindWords(kind: string): string {
+/** An item's kind in words, as its card heads it; a task that asks something (a check that failed again after the fix) is a question. */
+export function inboxKindWords(kind: string, question?: string): string {
   switch (kind) {
     case 'question':
       return 'A question for you'
     case 'task':
-      return 'A task out of attempts'
+      return question ? 'A question for you' : 'A task out of attempts'
     case 'plan':
       return 'A plan to approve'
     case 'decision':
@@ -527,7 +527,7 @@ export interface KindLook {
 const KIND_LOOKS: Record<string, KindLook> = {
   question: { icon: 'i-lucide-message-circle-question', word: 'Question', line: 'A question an agent asks' },
   plan: { icon: 'i-lucide-clipboard-check', word: 'Plan', line: 'A plan that waits for your approval' },
-  task: { icon: 'i-lucide-list-x', word: 'Task', line: 'A task that failed and is out of attempts' },
+  task: { icon: 'i-lucide-list-x', word: 'Task', line: 'A task that is out of attempts, or a check that still finds faults after the fix' },
   // The icon a ticket's decisions already use.
   decision: { icon: 'i-lucide-scale', word: 'Decision', line: 'A decision a run needs from you' },
 }

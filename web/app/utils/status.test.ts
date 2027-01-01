@@ -242,6 +242,11 @@ describe('taskStatus', () => {
     const t = task('a', { state: 'failed', attempts: 3, ...(row.commands.length ? { commands: row.commands } : {}) })
     expect(taskStatus(t, run, undefined, NOW).key).toBe(row.commands.length ? 'needs' : 'failed')
   })
+  it('says of a check that asks after the fix what a person decides, not that it is out of attempts', () => {
+    const asks = task('a', { state: 'failed', kind: 'review', attempts: 2, commands: ['retry', 'accept'], result: { attempt: 2, verdict: 'needs_changes', at: '' } })
+    expect(taskStatus(asks, run, undefined, NOW)).toMatchObject({ key: 'needs', legend: expect.stringContaining('once more, take it as it is, or stop') })
+    expect(taskStatus({ ...asks, kind: 'work' }, run, undefined, NOW).legend).toContain('retry it')
+  })
   it('marks a task that will never run "will not run" on the cancelled mark, never waiting: blocked for good, or never started in a run that ended', () => {
     expect(of(task('a', { state: 'blocked', needs: ['b'], reason: 'needs b, which will not succeed', blockedForGood: true }))).toEqual(['cancelled', 'will not run'])
     // Blocked for now (the server says nothing more): waiting, as before.

@@ -152,6 +152,21 @@ function turnWords(t: Partial<Pick<RunTask, 'attempt'>>): string {
 }
 
 /**
+ * Whether the task is a check that waits for a person's answer: it asked for changes again after the fix (crew.TaskState.Asks). Its
+ * commands are answers then, in their own words and asked once: once more (retry), or the work as it is (accept).
+ */
+export function checkAsks(t: Pick<RunTask, 'state'> & Partial<Pick<RunTask, 'kind' | 'result'>>): boolean {
+  return t.kind === 'review' && t.state === 'failed' && !!t.result
+}
+
+/** What a task's Retry and its Accept say on their buttons: a check's answers (checkAsks), and those of a task out of attempts. */
+export const COMMAND_WORDS = { asks: { retry: 'Once more', accept: 'Take it as it is' }, out: { retry: 'Retry', accept: 'Accept anyway…' } } as const
+
+export function commandWords(t: Parameters<typeof checkAsks>[0]): { retry: string; accept: string } {
+  return COMMAND_WORDS[checkAsks(t) ? 'asks' : 'out']
+}
+
+/**
  * A task's state in words: what it waits for, which attempt runs, how it ended; on an interrupted run, what its continuation takes up;
  * on a run continued, a task it did not end is the continuation's. `attempt: false` leaves the attempt out of a live attempt's words
  * ("running", "waits for decision dr-7", "checking the result"): the task table says the attempt in a column of its own (taskRow).
@@ -193,11 +208,13 @@ export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean } = {
       const kept = t.importedFrom ? ' (kept from the run continued)' : ''
       const found = r.findings?.length ?? 0
       const lines = r.doneLines?.length ? `, ${doneLinesWords(countLines(r.doneLines))}` : ''
-      if (t.kind === 'review') return { text: `${r.verdict === 'needs_changes' ? `asked for changes (${found} ${found === 1 ? 'finding' : 'findings'})` : `approved${found ? ` with ${found} ${found === 1 ? 'note' : 'notes'}` : ''}`}${lines}${kept}`, tone: 'success' }
+      // A check a person took as it is keeps its verdict, with who took it before it (`reason`).
+      const taken = t.reason ? `${t.reason}: ` : ''
+      if (t.kind === 'review') return { text: `${taken}${r.verdict === 'needs_changes' ? `asked for changes (${found} ${found === 1 ? 'finding' : 'findings'})` : `approved${found ? ` with ${found} ${found === 1 ? 'note' : 'notes'}` : ''}`}${lines}${kept}`, tone: 'success' }
       return { text: `succeeded by attempt ${r.attempt}${kept}${r.summary ? `: ${r.summary}` : ''}`, tone: 'success' }
     }
     case 'failed':
-      return { text: t.reason || 'failed', tone: 'error' }
+      return { text: t.reason || 'failed', tone: checkAsks(t) ? 'warning' : 'error' }
     case 'cancelled':
       // Why, when the engine says more than the word (a gate's rejection, Program item DR1: "rejected in dr-4 by Nate: …").
       return { text: t.reason && t.reason !== 'cancelled' ? `cancelled: ${t.reason}` : 'cancelled', tone: 'muted' }

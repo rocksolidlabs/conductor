@@ -458,7 +458,8 @@ func TestMcpTicketCommentResendsAfterAStalledReply(t *testing.T) {
 // characters). task_result has gained a repair's addressed since, its
 // schema's property and its description's sentence (RV1 PR-5).
 // It has gained a review's doneLines and a finding's blocks too, and
-// form_crew takes the work in place of members (#1333).
+// form_crew takes the work in place of members (#1333). A later check leaves
+// out of its doneLines those the check before found met (#1495).
 // ticket_read's and ticket_comment's name the ticket a run was launched
 // from as well as the one it is linked to, as the route answers (#887).
 // ask's says the answer comes as the person's next message, true in a chat

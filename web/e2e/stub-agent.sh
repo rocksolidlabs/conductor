@@ -1098,7 +1098,8 @@ holds() { git cat-file -e "$1:stub-$2.txt" 2>/dev/null; }
 # person's request inserts two lines at the top of stub-review.txt and
 # rewrites the first line of stub-<member>.txt, nothing else of either; a
 # review says
-# needs_changes with one finding on its first attempt and approved after.
+# needs_changes with one finding on its first attempt and approved after
+# (STUB_REVIEW_APPROVES_AT=N: on every attempt before the Nth).
 # What it reads and what the server answered go into the transcript.
 # With STUB_DECISION=approval or clarification, a work task's first
 # attempt asks the operator one durable decision before it commits
@@ -1350,12 +1351,12 @@ task_attempt() {
 			"$conductor" task send --to "$STUB_MESSAGE_TO" "stub $member says: $task is submitted, attempt $n" >/dev/null 2>&1 || true
 		fi
 	else
-		# The ticket's done lines, when the task lists them, each answered: attempt 1 finds the last one not met.
-		local lines=() linesJSON='' lsep='' ln=0 last met word
+		# The ticket's done lines, when the task lists them, each answered: an attempt that asks for changes finds the last one not met.
+		local lines=() linesJSON='' lsep='' ln=0 last met word approves=${STUB_REVIEW_APPROVES_AT:-2}
 		last=$(grep -o '"n": [0-9]*' .conductor/task.json 2>/dev/null | tail -n 1 | tr -dc '0-9') || true # none: a run without a ticket
 		while ((ln < ${last:-0})); do
 			ln=$((ln + 1)) met=true word=met
-			if ((n < 2 && ln == last)); then met=false word=not-met; fi
+			if ((n < approves && ln == last)); then met=false word=not-met; fi
 			lines+=(--line "$ln:$word tried in attempt $n")
 			linesJSON+="$lsep{\"n\":$ln,\"met\":$met,\"how\":\"tried in attempt $n\"}"
 			lsep=,
@@ -1376,7 +1377,7 @@ task_attempt() {
 			return
 		fi
 		linesJSON=${linesJSON:+,\"doneLines\":[$linesJSON]}
-		if ((n >= 2)); then
+		if ((n >= approves)); then
 			task_submit "{\"verdict\":\"approved\",\"summary\":\"fine now\"$linesJSON}" --verdict approved --summary "fine now" ${lines[@]+"${lines[@]}"}
 			return
 		fi

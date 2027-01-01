@@ -5,8 +5,10 @@ import type { RunStep, RunTask } from '~/composables/useSessions'
 import type { RoomTurn } from './protocol'
 import { holdsWords, openDecisions, taskAnswer, neverRuns } from './tasks'
 import {
+  checkAsks,
   CommandRefused,
   commandBody,
+  commandWords,
   mintCommandId,
   prerequisitesRefused,
   sendCommand,
@@ -119,6 +121,7 @@ describe('taskWords', () => {
     [task({ state: 'succeeded', kind: 'review', result: { attempt: 1, verdict: 'approved', doneLines: [{ n: 1, met: true, how: 'a' }, { n: 2, met: false, how: 'b' }], at: '' } }), 'approved, 1 of 2 done lines met', 'success'],
     [task({ state: 'succeeded', kind: 'review', result: { attempt: 1, verdict: 'needs_changes', findings: [{ severity: 'major', message: 'x' }], at: '' } }), 'asked for changes (1 finding)', 'success'],
     [task({ state: 'succeeded', kind: 'review', result: { attempt: 1, verdict: 'needs_changes', findings: [{ severity: 'major', message: 'x' }, { severity: 'minor', message: 'y' }], at: '' } }), 'asked for changes (2 findings)', 'success'],
+    [task({ state: 'succeeded', kind: 'review', reason: 'taken as it is by Nate', result: { attempt: 2, verdict: 'needs_changes', findings: [{ severity: 'major', message: 'x' }], at: '' } }), 'taken as it is by Nate: asked for changes (1 finding)', 'success'],
     [task({ state: 'succeeded', kind: 'review', result: { attempt: 1, verdict: 'approved', findings: [{ severity: 'nit', message: 'x' }], at: '' } }), 'approved with 1 note', 'success'],
     [task({ state: 'succeeded', kind: 'review', result: { attempt: 1, verdict: 'approved', findings: [{ severity: 'nit', message: 'x' }, { severity: 'nit', message: 'y' }, { severity: 'minor', message: 'z' }], at: '' } }), 'approved with 3 notes', 'success'],
     [task({ state: 'failed', reason: 'attempt 3 failed at check go: exited 1' }), 'attempt 3 failed at check go: exited 1', 'error'],
@@ -477,6 +480,24 @@ describe("taskWords without the attempt (the task table's words)", () => {
   ] as const)('%#: "%s" becomes "%s", and the default is unchanged', (t, whole, without) => {
     expect(taskWords(t, {}).text).toBe(whole)
     expect(taskWords(t, {}, { attempt: false }).text).toBe(without)
+  })
+})
+
+describe('a check that asks for changes again after the fix', () => {
+  const reason = '1 of 3 done lines not met, 1 finding after the fix'
+  const asks = task({ state: 'failed', kind: 'review', attempts: 2, commands: ['retry', 'accept'], reason, result: { attempt: 2, commit: 'abc', at: '', verdict: 'needs_changes' } })
+
+  it('offers its answers in their own words, and says why it asks as a question, not as a failure', () => {
+    expect(checkAsks(asks)).toBe(true)
+    expect(commandWords(asks)).toEqual({ retry: 'Once more', accept: 'Take it as it is' })
+    expect(taskWords(asks, {})).toEqual({ text: reason, tone: 'warning' })
+    expect(taskRow(asks, {}).shown).toEqual(['retry', 'accept'])
+  })
+  it('is no check that gave no verdict, and no work task: those are out of attempts, with Retry and Accept anyway', () => {
+    for (const t of [task({ ...asks, result: undefined }), task({ ...asks, kind: 'work' }), task({ ...asks, state: 'succeeded' })]) {
+      expect(checkAsks(t)).toBe(false)
+      expect(commandWords(t)).toEqual({ retry: 'Retry', accept: 'Accept anyway…' })
+    }
   })
 })
 

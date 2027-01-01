@@ -106,7 +106,7 @@ function sendComment() {
           <span v-else class="font-mono" data-mono="id" data-inbox-plan-ticket>{{ card.ticket }}</span>
           <span> · {{ card.starting ? 'A plan that is starting' : !item.actions.some((a) => a.name === 'start') ? 'Its plan' : card.approved ? 'A plan to start' : 'A plan to approve and start' }}</span>
         </template>
-        <span v-else>{{ inboxKindWords(item.kind) }}</span>
+        <span v-else>{{ inboxKindWords(item.kind, item.question) }}</span>
         <span v-if="timeWords" data-inbox-time> · {{ timeWords }}</span>
       </p>
     </header>
@@ -141,7 +141,7 @@ function sendComment() {
       <p v-if="item.cardNote" class="text-xs text-warning" data-inbox-card-note>{{ item.cardNote }}</p>
     </section>
     <section v-if="!brakeman && !card && (brief || !durable)" class="flex flex-col gap-1" data-inbox-brief="conductor">
-      <p v-if="brief" class="text-sm text-pretty" data-inbox-brief-text>{{ brief }}</p>
+      <p v-if="brief" class="whitespace-pre-line break-words text-sm text-pretty" data-inbox-brief-text>{{ brief }}</p>
       <p v-if="!durable" class="text-xs text-muted" data-inbox-recommendation>No recommendation</p>
     </section>
 

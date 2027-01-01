@@ -101,7 +101,8 @@ async function send(command: TaskCommand) {
   } else refusal.value = (failed as Error).message
 }
 function press(command: TaskCommand) {
-  if (command === 'retry') void send(command)
+  const c = controls.value
+  if (command === 'retry' || (command === 'accept' && c.kind === 'task' && c.asks)) void send(command)
   else asking.value = command
 }
 </script>
@@ -126,7 +127,7 @@ function press(command: TaskCommand) {
         <UButton
           v-for="c in controls.commands"
           :key="c"
-          :label="commandLabel(c)"
+          :label="commandLabel(c, controls.asks)"
           :icon="c === 'retry' ? 'i-lucide-rotate-ccw' : c === 'accept' ? 'i-lucide-check' : 'i-lucide-x'"
           size="sm"
           :color="c === 'retry' ? 'neutral' : c === 'accept' ? 'warning' : 'error'"

@@ -245,6 +245,18 @@ func TestPullRequestIsOfferedFromTheDoneLinesAndTheChecks(t *testing.T) {
 	}
 }
 
+// A change taken as it is, its check still asking for changes, is offered as
+// what it is: never as approved by the agent that checked it.
+func TestPullRequestOfAChangeTakenAsItIsSaysSo(t *testing.T) {
+	p := newPullTest(t)
+	p.finished(t, "taken-0000abcd", p.change, crew.VerdictNeedsChanges, ledger.OutcomeSucceeded)
+	o := p.offer(t)
+	text, _ := o["text"].(string)
+	if o["refused"] != nil || strings.Contains(text, "approved it") || !strings.HasSuffix(text, "and asked for more changes, and a person took it as it is.\n") {
+		t.Fatalf("the offer: %v\n%s", o, text)
+	}
+}
+
 // The crew began from commits only this folder has: the offer counts them,
 // and not the change's own.
 func TestPullRequestOfferCountsWhatElseItPublishes(t *testing.T) {

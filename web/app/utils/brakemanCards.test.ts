@@ -6,6 +6,7 @@ import {
   blocksWords,
   briefMarkdown,
   cardReason,
+  commandLabel,
   COMMENT_MAX,
   compareAt,
   draftName,
@@ -59,6 +60,17 @@ describe("a decision card's controls from the live record", () => {
   it('offers what the engine names on the task: a failed task without a submitted result Retry alone, a failed review with one Accept anyway too', () => {
     expect(decisionControls(`task:${RUN}/build`, '7', records(run([task({ state: 'failed', attempts: 1, attempt: { n: 1, state: 'failed' }, commands: ['retry'] })])))).toMatchObject({ commands: ['retry'] })
     expect(decisionControls(`task:${RUN}/build`, '7', records(run([task({ state: 'failed', kind: 'review', attempt: { n: 1, state: 'failed', result: 'abc' }, commands: ['retry', 'accept'] })])))).toMatchObject({ commands: ['retry', 'accept'] })
+  })
+
+  it('asks of a check that failed again after the fix what its run asks: once more, or take it as it is', () => {
+    const words = (t: Partial<RunTask>) => {
+      const c = decisionControls(`task:${RUN}/build`, '7', records(run([task({ state: 'failed', attempts: 2, commands: ['retry', 'accept'], ...t })])))
+      return c.kind === 'task' ? c.commands.map((x) => commandLabel(x, c.asks)) : []
+    }
+    const result = { attempt: 2, at: '2027-01-01T08:00:00Z', verdict: 'needs_changes' as const }
+    expect(words({ kind: 'review', result })).toEqual(['Once more', 'Take it as it is'])
+    expect(words({ kind: 'review' }), 'a check that gave no result is out of attempts').toEqual(['Retry', 'Accept anyway…'])
+    expect(words({ result: { attempt: 2, at: '2027-01-01T08:00:00Z', commit: 'abc' } })).toEqual(['Retry', 'Accept anyway…'])
   })
 
   it('offers a blocked task Cancel and no Retry', () => {

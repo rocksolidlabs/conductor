@@ -517,6 +517,52 @@ test("a project with no rules: the first Start offers a ticket that writes them,
   }
 })
 
+// The check after the fix (#1495): a second one that fails asks the person once, in Your turn and on the run, and goes on by the answer. The
+// stub's reviewer approves at its fourth check, so the question comes back after one more.
+test('a check that fails again after the fix asks one question: once more, take it as it is, or stop', async ({ page }) => {
+  budget(300_000)
+  const srv = await brakemanServer({ name: 'start-asks', enabled: false, agents: [{ id: 'strict', from: 'worker-cli', env: { STUB_REVIEW_APPROVES_AT: '4' } }] })
+  try {
+    await makeProject(srv.api, 'ASK')
+    const ticket = await makeTicket(srv.api, 'ASK', '1', { title: 'Ask about me', acceptance: '- It starts.\n- It ends.' })
+    await approvedPlan(srv.api, 'ASK', ticket, { builder: 'worker', checker: 'strict' })
+    await srv.open(page, '/dispatch/ASK/1')
+    await page.locator('[data-start-press]').click()
+    const run = await opened(page)
+    try {
+      const asksAt = (n: number) => runUntil(srv.api, run, (r) => taskOf(r, 'check').state === 'failed' && taskOf(r, 'check').attempts === n, `check ${n} asks`)
+      const asked = await asksAt(2)
+      expect([taskOf(asked, 'build').attempts, asked.outcome ?? '']).toEqual([2, ''])
+
+      // Your turn: what is asked, and the three answers.
+      const ref = `task:${run}/check`
+      await srv.open(page, `/decisions?item=${encodeURIComponent(ref)}`)
+      const item = page.locator(`[data-inbox-item="${ref}"]`)
+      await expect(item.locator('[data-inbox-question]')).toHaveText('Once more, take it as it is, or stop?', { timeout: 30_000 })
+      await expect(item.locator('[data-inbox-action]')).toHaveText(['Once more', 'Take it as it is', 'Stop'])
+      await item.locator('[data-inbox-action="retry"]').click()
+      const again = await asksAt(3)
+      expect(taskOf(again, 'build').attempts, 'once more: one more fix, and one more check of it').toBe(3)
+
+      // The run's page asks the same, and the change is taken as it is.
+      await srv.open(page, `/runs/${encodeURIComponent(run)}`)
+      await page.getByRole('tab', { name: 'Tasks' }).click({ timeout: 30_000 })
+      const row = page.locator('[data-task-row="check"]')
+      await expect(row.locator('[data-task-words]')).toContainText('1 of 2 done lines not met')
+      await expect(row.getByRole('button', { name: 'Once more', exact: true })).toBeVisible()
+      await row.getByRole('button', { name: 'Take it as it is', exact: true }).click()
+      const taken = await runUntil(srv.api, run, (r) => r.outcome === 'succeeded', 'the change is taken as it is')
+      expect([taskOf(taken, 'check').state, taskOf(taken, 'check').result?.verdict]).toEqual(['succeeded', 'needs_changes'])
+      await srv.open(page, '/dispatch/ASK/1')
+      await expect(page.locator('[data-start-ended]')).toContainText('Succeeded · 2 of 2 done', { timeout: 30_000 })
+    } finally {
+      await srv.api.stopRun(run)
+    }
+  } finally {
+    await srv.stop()
+  }
+})
+
 // After the press (#1358, done line 5): the run's page says what is happening, and the ticket and its row say a crew is at work. The
 // builder's attempt waits while the spec holds it (STUB_ATTEMPT_HOLD), so each is a state that holds until the hold is taken away.
 test('after Start the run says who waits for whom, and the ticket and its row say a crew is at work', async ({ page }) => {

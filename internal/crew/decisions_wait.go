@@ -398,7 +398,7 @@ func endedWords(r *run, held []*task, doomed map[*task]bool) string {
 			if n == nil {
 				continue
 			}
-			if n.state == ledger.TaskFailed || n.state == ledger.TaskCancelled {
+			if n.state == ledger.TaskFailed && !n.asks() || n.state == ledger.TaskCancelled {
 				return fmt.Sprintf("%s %s, so %s will not start", n.def.ID, endWord(n.state), strings.Join(ids, ", "))
 			}
 			if doomed[n] {
