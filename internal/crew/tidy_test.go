@@ -148,7 +148,10 @@ func TestWhatWorkIsMergedInto(t *testing.T) {
 		t.Fatal("merged on no branch")
 	}
 	runGit(t, dir, "checkout", "-q", strings.TrimPrefix(main, "refs/heads/"))
-	runGit(t, dir, "push", "-q", origin, work+":"+main)
+	elsewhere := t.TempDir() // merged on the host, or by somebody else
+	runGit(t, elsewhere, "clone", "-q", origin, ".")
+	runGit(t, elsewhere, "fetch", "-q", dir, work)
+	runGit(t, elsewhere, "push", "-q", "origin", work+":"+main)
 	if in() {
 		t.Fatal("merged before anybody fetched")
 	}
