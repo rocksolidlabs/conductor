@@ -23,6 +23,8 @@ const ROOM: Room = {
   diskBytes: 24 * GB,
   leftBytes: 20 * GB,
   packagesBytes: 0.7 * GB,
+  line: [],
+  waiting: 0,
 }
 const LOW = '9.9 GB of disk free, less than 10 GB'
 const room = (page: Page) => lineRow(page).locator('[data-line-room]')
@@ -89,6 +91,48 @@ test('the crews at work, those that ended and the packages they share, each with
   await panel(page).getByRole('link', { name: run.name }).click()
   await expect(page).toHaveURL(new RegExp(`/runs/${run.id}`))
   await expect(panel(page)).toHaveCount(0)
+})
+
+test("the heavy work in line: what is at work, what waits and for how long, and a press opens its task; a task in it says so", async ({ day, browser }) => {
+  await day.part('states')
+  const ago = (min: number) => new Date(Date.now() - min * 60_000 - 5_000).toISOString()
+  const run = runInfo({ tasks: 6 })
+  const [first, second] = run.tasks!.filter((t) => t.state === 'running' || t.state === 'verifying')
+  const turn = (task: string, what: string, min: number, waits?: boolean) => ({ run: run.id, task, attempt: 1, what, since: ago(min), waits })
+  first!.attempt!.turn = turn(first!.id, 'npm test', 12)
+  second!.attempt!.turn = turn(second!.id, 'go test ./...', 3, true)
+  const page = await dayPage(browser, { path: '/agents' })
+  await serveRun(page, run)
+  await saying(page, { ...ROOM, line: [first!.attempt!.turn, second!.attempt!.turn], waiting: 3 })
+  budget(LOAD_MS)
+  await page.reload()
+  await expect(room(page)).toHaveText('Free: 11 GB disk, 42 GB RAMCrews: 24 GB disk, 1.5 GB RAMIn line: 3')
+  await inARow(page, ['line-earlier', 'line-room', 'line-commands', 'line-shortcuts'])
+  await room(page).click()
+  const turns = panel(page).locator('[data-line-room-turn]')
+  await expect(turns).toHaveText([/^npm test\s*Stub run of 6\s*runs 12 min$/, /^go test \.\/\.\.\.\s*Stub run of 6\s*waits 3 min$/])
+  await expect(panel(page)).toContainText('2 more wait.')
+  await noSideways(page, { root: panel(page) })
+  await turns.nth(1).getByRole('link').click()
+  await expect(page).toHaveURL(new RegExp(`/runs/${run.id}\\?view=tasks&task=${second!.id}$`))
+  await expect(panel(page)).toHaveCount(0)
+  await expect(page.locator(`[data-task-row="${first!.id}"]`)).toContainText('runs npm test')
+  await expect(page.locator(`[data-task-row="${second!.id}"]`)).toContainText('waits in line: go test ./...')
+})
+
+test('the line stays in the bar while nobody knows what the machine has left', async ({ day, browser }) => {
+  void day
+  const page = await dayPage(browser, { path: '/agents', width: BAR_WORDS_PX })
+  const turn = (waits: boolean) => ({ run: 'run-1', task: 'build', attempt: 1, what: 'npm test', since: new Date().toISOString(), waits })
+  await saying(page, { ...ROOM, diskFreeBytes: null, memoryAvailableBytes: null, diskBytes: 0, memoryBytes: 0, line: [turn(false), turn(true)], waiting: 1 })
+  budget(LOAD_MS)
+  await page.reload()
+  for (const width of [1440, 900]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(room(page), `at ${width} px`).toHaveText('In line: 1')
+  }
+  await room(page).click()
+  await expect(panel(page).locator('[data-line-room-turn]')).toHaveCount(2)
 })
 
 test("the numbers give way with the row's width, the crews' first; low, they are amber and stay", async ({ day, browser }) => {

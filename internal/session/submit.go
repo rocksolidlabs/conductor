@@ -251,7 +251,8 @@ type Submission struct {
 	// so the write of its text and of its Enter is begun only while the
 	// link stands, checked as the writer takes each and again at each
 	// write's commit boundary, and held until that write has returned (its
-	// link's end waits for it, up to its bound).
+	// link's end waits for it, up to its bound). A nil Held with no error lets
+	// the write begin with nothing to hold.
 	// Hold must not call the session and must not wait.
 	Hold func() (Held, error)
 	// Decision, when set, names the durable decision whose answer the line

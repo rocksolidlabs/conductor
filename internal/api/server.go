@@ -721,6 +721,7 @@ func New(cfg *config.Config, cat catalog.Catalog, log *slog.Logger, web http.Han
 	// run takes, as its checks do.
 	s.native = s.runs.Metered(s.native)
 	s.runs.SetWaitForRoom(cfg.CrewsWaitForRoom())
+	s.runs.SetMostAtWork(cfg.Checks.MaxConcurrent)
 	s.runOf = func(sessionID string) (string, bool) {
 		runID, _, ok := s.runs.MemberOf(sessionID)
 		return runID, ok
@@ -968,7 +969,6 @@ func New(cfg *config.Config, cat catalog.Catalog, log *slog.Logger, web http.Han
 				s.runs.UseContextFiles(cf)
 			}
 		}
-		s.runs.SetCheckConcurrency(cfg.CheckConcurrency())
 		// The host's names a project manifest's env may pass on to its
 		// steps and sessions: the server's envPassthrough, as the server
 		// started with it.
@@ -1428,6 +1428,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/task/checkpoint", s.handleSessionTaskCheckpoint)
 	// The app of an attempt, asked for by its agent (app.go).
 	mux.HandleFunc("POST /api/sessions/{id}/task/app", s.handleSessionTaskApp)
+	// A heavy command its agent hands over (job.go).
+	mux.HandleFunc("POST /api/sessions/{id}/task/job", s.handleSessionTaskJob)
 	// Durable decisions: an attempt's, the operator's (decisions.go).
 	s.routeDecisions(mux)
 	mux.HandleFunc("GET /api/runs/{run}/messages", s.readable("GET /api/runs/{run}/messages", s.handleRunMessages))

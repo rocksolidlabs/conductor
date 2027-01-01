@@ -2,6 +2,7 @@ import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { test as base, expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
+import type { RoomTurn } from '../app/utils/protocol'
 import { startDay, type Day } from './day'
 import { git, START_WAIT_MS } from './server'
 import { readState, type E2EState } from './state'
@@ -66,6 +67,8 @@ export interface RunAttempt {
   error?: string
   /** The attempt's worktree's preview URL, from its tree.ready until the attempt's close (EN1). */
   preview?: string
+  /** The heavy work it has in the machine's line. */
+  turn?: RoomTurn
   /** GET /api/runs/{run}/tasks/{task} only: what the attempt submitted. */
   submitted?: { summary?: string; commit?: string; issues?: string[]; verdict?: string; findings?: Array<{ severity: string; path?: string; line?: number; message: string }> }
   /** GET /api/runs/{run}/tasks/{task} only: the context it was given, block by block, never the text (CT-3). */

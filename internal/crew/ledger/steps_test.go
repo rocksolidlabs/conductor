@@ -385,6 +385,36 @@ func TestAPrerequisitesLogCountsTowardTheRunsBound(t *testing.T) {
 	}
 }
 
+// A job's log is kept while the run's logs leave half of the bound to the
+// rest: an agent that runs its tests again and again takes no check's log.
+func TestAJobsLogLeavesHalfTheRunsBound(t *testing.T) {
+	l := openLedger(t, filepath.Join(t.TempDir(), "runs"))
+	ctx := context.Background()
+	newRun(t, l, "team-00000001")
+	attemptOf(t, l, "team-00000001", "build", 1, AttemptVerifying)
+	const unit = 1 << 10
+	old := maxRunLogs
+	maxRunLogs = 4 * unit
+	t.Cleanup(func() { maxRunLogs = old })
+	rows := []CheckRow{{ID: "job", K: 1, Phase: PhaseJob}, {ID: "job", K: 2, Phase: PhaseJob}, {ID: "job", K: 3, Phase: PhaseJob}, {ID: "unit", K: 1}, {ID: "unit", K: 2}, {ID: "unit", K: 3}}
+	if _, err := l.Transition(ctx, "team-00000001", func(tx *Tx) error {
+		for _, r := range rows {
+			r.Where, r.RunID, r.TaskID, r.N, r.State, r.StartedAt, r.Log, r.LogSHA256, r.Tail = WhereNative, "team-00000001", "build", 1, CheckFinished, tx.Now(), make([]byte, unit), "h", "t"
+			if err := tx.PutCheck(r); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i, dropped := range []bool{false, false, true, false, false, true} {
+		if c, _, _ := l.Check(ctx, "team-00000001", "build", 1, rows[i].ID, rows[i].K); c.LogDropped != dropped || dropped == (len(c.Log) == unit) || c.LogSHA256 != "h" || c.Tail != "t" {
+			t.Errorf("%s %d: dropped %v, %d bytes", rows[i].ID, rows[i].K, c.LogDropped, len(c.Log))
+		}
+	}
+}
+
 // A tree's row runs resolved → ready → ended. One the owner left not
 // ended, under a finished run, is selected by Recover and concluded ended
 // and interrupted with a tree.ended event of its own; one ended is left

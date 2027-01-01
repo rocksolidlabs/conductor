@@ -150,5 +150,5 @@ func (e *Engine) rowLine(r *run, l *session.Local, h handoff) string {
 // rowText is before, name and after as one line, the name cut where the line
 // would pass maxRowLine.
 func rowText(before, name, after string) string {
-	return before + name[:min(len(name), max(1, maxRowLine-len(before)-len(after)))] + after
+	return before + cutBytes(name, max(1, maxRowLine-len(before)-len(after))) + after
 }

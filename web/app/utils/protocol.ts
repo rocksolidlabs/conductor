@@ -359,6 +359,20 @@ export interface Room {
   diskBytes: number
   leftBytes: number
   packagesBytes: number
+  /** The heavy work (the checks of crews' results, and what their agents hand over), what is at work before what waits for its turn, at most 12. */
+  line: RoomTurn[]
+  /** How much waits for its turn, over all of it. */
+  waiting: number
+}
+
+/** A piece of heavy work: whose, its command, and since when that waits for its turn (`waits`), or runs. */
+export interface RoomTurn {
+  run: string
+  task: string
+  attempt: number
+  what: string
+  since: string
+  waits?: boolean
 }
 
 /** What a run took so far (crew.Took); a number that was not read is absent. */

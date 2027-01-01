@@ -441,8 +441,9 @@ func (l *Ledger) Messages(ctx context.Context, runID string) ([]MessageRow, erro
 // but for a readiness probe's, its own count, 0 when it ran no try);
 // its log at most MaxLog, and the run's logs, the prerequisites' with the
 // checks', at most MaxRunLogs in all: a log that would pass that is not
-// kept (LogDropped), its hash and tail are. The row's own log, when it is
-// replaced, counts no more.
+// kept (LogDropped), its hash and tail are, and neither is a job's that
+// would leave less than half of them to the rest. The row's own log, when
+// it is replaced, counts no more.
 func (t *Tx) PutCheck(r CheckRow) error {
 	if len(r.Log) > MaxLog {
 		return fmt.Errorf("%w: the log is %d bytes", ErrTooLarge, len(r.Log))
@@ -478,6 +479,9 @@ func (t *Tx) PutCheck(r CheckRow) error {
 			+ (SELECT COALESCE(SUM(LENGTH(log)), 0) FROM prerequisites WHERE run_id = ?)`,
 			t.runID, r.TaskID, r.N, r.ID, r.K, t.runID).Scan(&kept); err != nil {
 			return err
+		}
+		if phase == PhaseJob {
+			kept += maxRunLogs / 2
 		}
 		if kept+int64(len(r.Log)) > maxRunLogs {
 			r.Log, r.LogDropped = nil, true

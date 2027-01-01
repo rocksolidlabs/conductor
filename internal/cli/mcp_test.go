@@ -1292,7 +1292,7 @@ func TestAnActResendsALaunchStillBeingStarted(t *testing.T) {
 // attempt, or a Brakeman turn's, lists none of them, and the rest of its
 // list is unchanged.
 func TestMCPListsDecisionToolsOnlyInATask(t *testing.T) {
-	decisions := []string{"task_app", "decision_request", "decision_list", "decision_read", "decision_withdraw"}
+	decisions := []string{"task_app", "task_job", "decision_request", "decision_list", "decision_read", "decision_withdraw"}
 	env := func(task string) func(string) string {
 		return func(k string) string {
 			if k == "CONDUCTOR_TASK" {

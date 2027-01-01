@@ -74,7 +74,7 @@ type Failure struct {
 //     failed;
 //   - code: it exited non-zero, by a signal, timed out (the words name the
 //     check's own timeout, from the receipt's words, never the time it
-//     waited for a check slot) or left the checkout changed. A process it
+//     waited for its turn) or left the checkout changed. A process it
 //     left that held its output (killed) is said, and decides no class.
 //
 // It reads only what the ledger keeps of the receipt and the recovery
@@ -176,7 +176,7 @@ func ClassifyFailure(a ledger.AttemptRow, r ledger.CheckRow, same []ledger.Check
 // timeoutWords says a timed-out check's own timeout as its receipt's words
 // name it ("timed out after 10m0s", checkWords): the time the command was
 // allowed, never the receipt's span, which counts its wait for a check
-// slot and the comparison after it. Words that name none say no number.
+// turn and the comparison after it. Words that name none say no number.
 func timeoutWords(why string) string {
 	const lead = "timed out after "
 	rest, ok := strings.CutPrefix(why, lead)

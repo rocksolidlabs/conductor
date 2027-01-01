@@ -932,23 +932,16 @@ func TestARefusedRunningRowThenARefusedFinishedRowStillReachTheNextAttempt(t *te
 	}
 }
 
-// A check whose attempt is cancelled while it waits for the server's check
-// slot is concluded interrupted, not left started: its receipt reads as a
+// A check whose attempt is cancelled while it waits for its turn in the line
+// is concluded interrupted, not left started: its receipt reads as a
 // check that never ran (no process), and the result's checkout ends after
-// it (Codex's review of #498). The test holds the only slot itself.
-func TestACheckCancelledWhileItWaitsForItsSlotIsConcluded(t *testing.T) {
+// it (Codex's review of #498). The test holds the line itself.
+func TestACheckCancelledWhileItWaitsForItsTurnIsConcluded(t *testing.T) {
 	for _, kind := range checkKinds {
 		t.Run(kind.name, func(t *testing.T) {
 			dir := newRepo(t)
 			e, _, l := managedEngine(t)
-			sem := e.checkSlots()
-			sem <- struct{}{}
-			held := true
-			t.Cleanup(func() {
-				if held {
-					<-sem
-				}
-			})
+			other := inLine(&e.line, "another")
 			run := launchManaged(t, e, kind.crew(dir, shStep("e2e", "true")))
 			a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
 			commitResult(t, e, a, "built.txt", "yes\n", "built")
@@ -958,11 +951,10 @@ func TestACheckCancelledWhileItWaitsForItsSlotIsConcluded(t *testing.T) {
 			}
 			e2e := l.rowWhen(t, run.ID, "build", 1, "e2e", 1, func(c ledger.CheckRow) bool { return c.State != ledger.CheckStarted })
 			if e2e.State != ledger.CheckInterrupted || e2e.Error != kind.interrupted || e2e.PID != 0 || len(e2e.Log) != 0 {
-				t.Fatalf("the check cancelled in its slot's queue: %+v", e2e)
+				t.Fatalf("the check cancelled in the line: %+v", e2e)
 			}
 			l.waitTreeRowsEnded(t, run.ID, "build", 1, ledger.TreeWorktree, ledger.TreeCheckout)
-			<-sem
-			held = false
+			e.line.leave(other)
 			if ts := taskOf(t, e, run.ID, "build"); ts.State != ledger.TaskCancelled {
 				t.Fatalf("the task: %+v", ts)
 			}

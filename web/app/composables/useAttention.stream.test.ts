@@ -95,7 +95,7 @@ describe("the app's one events stream", () => {
     live.start()
     expect(live.room.value).toBeNull()
     streams[0]!.answer()
-    const room = { diskFreeBytes: 9 * 2 ** 30, diskTotalBytes: null, memoryAvailableBytes: null, memoryTotalBytes: null, low: '9 GB of disk free, less than 10 GB', crews: [], memoryBytes: 0, diskBytes: 5, leftBytes: 5, packagesBytes: 0 }
+    const room = { diskFreeBytes: 9 * 2 ** 30, diskTotalBytes: null, memoryAvailableBytes: null, memoryTotalBytes: null, low: '9 GB of disk free, less than 10 GB', crews: [], memoryBytes: 0, diskBytes: 5, leftBytes: 5, packagesBytes: 0, line: [], waiting: 0 }
     streams[0]!.say(`event: room\ndata: ${JSON.stringify(room)}\n\n`)
     await vi.waitFor(() => expect(live.room.value).toEqual(room))
     streams[0]!.end()

@@ -827,6 +827,9 @@ func sendHold(sub Submission) (Held, error) {
 	if err != nil {
 		return nil, asRevoked(err)
 	}
+	if held == nil {
+		return nil, nil // let through with nothing to hold, as the writer does
+	}
 	if err := held.Stands(); err != nil {
 		held.Release()
 		return nil, asRevoked(err)

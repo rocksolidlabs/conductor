@@ -694,6 +694,10 @@ type attempt struct {
 	// (submitting or verifying): a submission refused then fails the
 	// attempt instead of leaving it running with no session to watch.
 	sessionEnded bool
+	// turn is its place in the line, nil while nothing of it is there
+	// (line.go), and job the last its agent handed over (job.go).
+	turn *lineTurn
+	job  *job
 	// submitSeq numbers the submissions taken, so a refused one puts back
 	// its own state and never a later one's.
 	submitSeq int
@@ -815,6 +819,9 @@ type AttemptState struct {
 	// AppRunning; app.go): absent, as Preview is, and for an attempt with
 	// none.
 	App string `json:"app,omitempty"`
+	// Turn is the attempt's heavy work that waits in the line, or is at work
+	// (line.go): absent for none.
+	Turn *Turn `json:"turn,omitempty"`
 	// Where is where the attempt ran, its run's Runtime's Where (native for
 	// the native one): its row's. A run record saved before the ledger
 	// kept it has none.
@@ -904,6 +911,7 @@ func (r *run) taskStateOf(t *task) TaskState {
 // is stopping, whose teardown has begun. The caller holds e.mu.
 func (r *run) attemptState(a *attempt) AttemptState {
 	as := attemptStateOf(a)
+	as.Turn = a.turn.shown()
 	if !r.stopping {
 		as.Preview = a.preview
 		if t := a.appTree(); t != nil {
@@ -2738,6 +2746,9 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 		// question stands, and it is not told to submit meanwhile (#1340).
 		return
 	}
+	if a.jobPending() {
+		return // it ended its turn to wait for its job (job.go)
+	}
 	if a.reminded || kind == session.KindInterrupted {
 		// Reminded once already, or a turn a person stopped (a chat's
 		// interrupt), which is no done of the agent's.
@@ -2924,6 +2935,7 @@ func (e *Engine) Submit(ctx context.Context, sessionID string, res Result) (Task
 		if a.state == ledger.AttemptSubmitting && a.submitSeq == mine {
 			a.state = ledger.AttemptRunning
 		}
+		e.tellOfJob(r, a) // one that ended meanwhile
 		ended := a.sessionEnded
 		e.mu.Unlock()
 		if ended {
@@ -3040,6 +3052,10 @@ func (e *Engine) Submit(ctx context.Context, sessionID string, res Result) (Task
 	// Verified on a goroutine the run's stop waits for, registered under
 	// the lock a stop takes first: a stop under way takes the attempt.
 	e.mu.Lock()
+	if a.job != nil {
+		a.job.stop(errJobUnread)
+		a.jobKnown(a.job)
+	}
 	if a.closedAt.IsZero() && !r.stopping {
 		r.checks.Add(1)
 		go e.verify(r, a)

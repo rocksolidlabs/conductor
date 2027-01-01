@@ -145,6 +145,12 @@ export function neverRuns(t: Pick<RunTask, 'state'> & Partial<Pick<RunTask, 'blo
   return !!run?.outcome && (t.state === 'blocked' || t.state === 'ready')
 }
 
+/** What a task has in the line for heavy work (RunAttempt's turn): "waits in line: npm test", "runs npm test"; '' for nothing. */
+function turnWords(t: Partial<Pick<RunTask, 'attempt'>>): string {
+  const turn = t.attempt?.turn
+  return !turn ? '' : turn.waits ? `waits in line: ${turn.what}` : `runs ${turn.what}`
+}
+
 /**
  * A task's state in words: what it waits for, which attempt runs, how it ended; on an interrupted run, what its continuation takes up;
  * on a run continued, a task it did not end is the continuation's. `attempt: false` leaves the attempt out of a live attempt's words
@@ -178,9 +184,9 @@ export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean } = {
       // Its attempt asked a durable decision and waits for it (Program item DR1): what it waits for, which Answer opens.
       if (openHolds(t).length) return { text: live(holdsWords(t)), tone: 'warning' }
       if (t.blocker) return { text: live(`blocked by ${t.blocker.by}: ${t.blocker.reason}`), tone: 'warning' }
-      return { text: live('running'), tone: 'default' }
+      return { text: live(turnWords(t) || 'running'), tone: 'default' }
     case 'verifying':
-      return { text: live('checking the result', ': '), tone: 'default' }
+      return { text: live(['checking the result', turnWords(t)].filter((w) => w).join(', '), ': '), tone: 'default' }
     case 'succeeded': {
       const r = t.result
       if (!r) return { text: 'succeeded', tone: 'success' }
@@ -355,7 +361,7 @@ export function stepDuration(ms: number): string {
 /**
  * A receipt's outcome in words (EN1): `exited 0 in 4.2 s`, `exited 1 in 3.0 s`, `timed out after 60 s`, `ready after 3 tries`,
  * `not ready after 30 tries`, a service's `exited 0 after 12 s` or `ended after 12 s` (a signal: the tree's end stops it), `running
- * since 2m ago`, `starting`, `interrupted`, `failed in 2.0 s (exited 0)` for a step that exited 0 with an error, and `failed after
+ * since 2m ago`, `waiting to start`, `interrupted`, `failed in 2.0 s (exited 0)` for a step that exited 0 with an error, and `failed after
  * 2.0 s` for one with no exit status and an error (a signal ended it, or it never started). The failure's own words are the step's
  * `error`, shown beside these.
  */
@@ -363,7 +369,7 @@ export function stepWords(s: RunStep, now = Date.now()): { text: string; tone: T
   const tries = (n: number) => `${n} ${n === 1 ? 'try' : 'tries'}`
   switch (s.state) {
     case 'started':
-      return { text: 'starting', tone: 'muted' }
+      return { text: 'waiting to start', tone: 'muted' }
     case 'running':
       return { text: `running since ${relativeTime(s.startedAt, now, { suffix: true })}`, tone: 'default' }
     case 'interrupted':

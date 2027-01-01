@@ -166,6 +166,12 @@ func (s *Server) taskError(w http.ResponseWriter, what, id string, err error) {
 		writeError(w, http.StatusConflict, "not_running", err.Error())
 	case errors.Is(err, crew.ErrNoApp):
 		writeError(w, http.StatusConflict, "no_app", err.Error())
+	case errors.Is(err, crew.ErrNoJob):
+		writeError(w, http.StatusNotFound, "no_job", err.Error())
+	case errors.Is(err, crew.ErrJobOpen):
+		writeError(w, http.StatusConflict, "job_open", err.Error())
+	case errors.Is(err, crew.ErrJobCommand):
+		writeError(w, http.StatusForbidden, "checks_only", err.Error())
 	case errors.Is(err, crew.ErrOffBranch):
 		writeError(w, http.StatusConflict, "off_branch", err.Error())
 	case errors.Is(err, crew.ErrCommitMissing):
@@ -197,7 +203,7 @@ func (s *Server) taskError(w http.ResponseWriter, what, id string, err error) {
 		writeError(w, http.StatusTooManyRequests, "inbox_full", err.Error())
 	case errors.Is(err, crew.ErrLane):
 		writeError(w, http.StatusConflict, "lane", err.Error())
-	case errors.Is(err, crew.ErrBadMessage), errors.Is(err, crew.ErrBadBlocker), errors.Is(err, crew.ErrBadCheckpoint), errors.Is(err, crew.ErrReviewNoCheck):
+	case errors.Is(err, crew.ErrBadMessage), errors.Is(err, crew.ErrBadBlocker), errors.Is(err, crew.ErrBadCheckpoint), errors.Is(err, crew.ErrReviewNoCheck), errors.Is(err, crew.ErrInvalid):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, crew.ErrMemberNotFound):
 		writeError(w, http.StatusNotFound, "no_member", err.Error())

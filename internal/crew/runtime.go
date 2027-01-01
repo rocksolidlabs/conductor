@@ -24,7 +24,7 @@ import (
 
 // SetRuntime gives the engine the Runtime it offers its managed runs (the
 // server's, from its extensions; local.Native until it is set), beside
-// SetCheckConcurrency and SetEnvPassthrough and set like them before the
+// SetMostAtWork and SetEnvPassthrough and set like them before the
 // first launch. It refuses nil, a Runtime whose Where is not valid
 // (ext.Where.Valid), and any call once the engine has made a run, a
 // launched, planned or continued one, so every managed run of an engine is

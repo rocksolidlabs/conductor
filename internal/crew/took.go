@@ -52,6 +52,7 @@ type tally struct {
 // every run held when they were measured, by their place (room.go). reading is
 // held while an agent's record is read, one at a time: it may be large.
 type meter struct {
+	looker  sysres.Looker // the watch's own
 	reading sync.Mutex
 	mu      sync.Mutex
 	runs    map[string]*tally
@@ -118,27 +119,29 @@ func (m *meter) took(id string) (out *Took) {
 	return out
 }
 
-// look reads what the programs of each run hold now.
-func (m *meter) look() {
+// look reads what the programs of each run take now, and answers what it saw.
+// Only WatchRoom calls it.
+func (m *meter) look() sysres.Seen {
 	m.mu.Lock()
 	var pids []int
 	for _, t := range m.runs {
 		pids = slices.AppendSeq(pids, maps.Keys(t.programs))
 	}
 	m.mu.Unlock()
-	held, ok := sysres.Held(pids)
+	seen, ok := m.looker.Look(pids)
 	if !ok {
-		return
+		return seen
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, t := range m.runs {
 		t.memory = 0
 		for pid := range t.programs {
-			t.memory += held[pid]
+			t.memory += seen.Uses[pid].Memory
 		}
 		t.most = max(t.most, t.memory)
 	}
+	return seen
 }
 
 // metered is the native Runtime rt, counting what its programs take (Metered).

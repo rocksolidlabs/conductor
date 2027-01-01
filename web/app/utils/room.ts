@@ -5,7 +5,7 @@ import type { RunInfo } from '~/composables/useSessions'
 /** The event's data, null for anything else. */
 export function asRoom(v: unknown): Room | null {
   const r = v as Room | null
-  return r && Array.isArray(r.crews) && [r.memoryBytes, r.diskBytes, r.leftBytes, r.packagesBytes].every(Number.isFinite) ? r : null
+  return r && [r.crews, r.line].every(Array.isArray) && [r.memoryBytes, r.diskBytes, r.leftBytes, r.packagesBytes, r.waiting].every(Number.isFinite) ? r : null
 }
 
 /** A size, rounded down: "42 GB", "9.9 GB", "820 MB" (1024 of one make the next, as `df -h` counts). */

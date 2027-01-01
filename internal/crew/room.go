@@ -39,8 +39,11 @@ const (
 // waitsWords is why a task of a crew that waits is not at work.
 const waitsWords = "waits for room on this machine"
 
-// maxRoomCrews bounds the crews a Room names.
-const maxRoomCrews = 20
+// maxRoomCrews and maxRoomTurns bound the crews and the heavy work a Room names.
+const (
+	maxRoomCrews = 20
+	maxRoomTurns = 12
+)
 
 // Room is what this machine has left, and what the crews take of it.
 type Room struct {
@@ -57,6 +60,10 @@ type Room struct {
 	DiskBytes     uint64 `json:"diskBytes"`
 	LeftBytes     uint64 `json:"leftBytes"`
 	PackagesBytes uint64 `json:"packagesBytes"`
+	// Line is the heavy work (line.go), what is at work before what waits for its
+	// turn, at most maxRoomTurns; Waiting counts all that waits.
+	Line    []Turn `json:"line"`
+	Waiting int    `json:"waiting"`
 }
 
 // CrewRoom is what one crew's run takes.
@@ -69,9 +76,10 @@ type CrewRoom struct {
 // readMachine is sysres.Read but in the tests, before an engine is made.
 var readMachine = sysres.Read
 
-// SetWaitForRoom says whether a crew waits while the machine is low, as it does
-// until this is called. Set it before the first launch.
-func (e *Engine) SetWaitForRoom(on bool) { e.holdCrews = on }
+// SetWaitForRoom says whether a crew waits while the machine is low, and heavy
+// work for its turn (line.go), as they do until this is called. Set it before the
+// first launch.
+func (e *Engine) SetWaitForRoom(on bool) { e.holdCrews, e.line.off = on, !on }
 
 // machine reads what the machine has left, its disk's for the one that holds
 // folder, within roomWait.
@@ -199,7 +207,8 @@ func (e *Engine) retryPlaces(ctx context.Context) {
 // and every roomEvery until ctx is over, and tells what it has left.
 func (e *Engine) WatchRoom(ctx context.Context, folder string, tell func(Room)) {
 	for {
-		e.meter.look()
+		seen, next := e.meter.look(), e.line.nextFolder()
+		e.line.look(seen, next, e.machine(next))
 		tell(e.room(e.machine(folder)))
 		e.beginNext()
 		e.retryPlaces(ctx)
@@ -213,7 +222,13 @@ func (e *Engine) WatchRoom(ctx context.Context, folder string, tell func(Room)) 
 
 // room is n with what the crews take.
 func (e *Engine) room(n sysres.Numbers) Room {
-	out := Room{Numbers: n, Crews: []CrewRoom{}}
+	out := Room{Numbers: n, Crews: []CrewRoom{}, Line: e.line.list()}
+	for _, t := range out.Line {
+		if t.Waits {
+			out.Waiting++
+		}
+	}
+	out.Line = out.Line[:min(len(out.Line), maxRoomTurns)]
 	e.mu.Lock()
 	if e.holdCrews {
 		out.Low = n.Low()

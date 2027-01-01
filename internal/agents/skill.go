@@ -50,7 +50,7 @@ same.
   add_member.
 - In an attempt of a managed run (CONDUCTOR_TASK is set): task_context,
   task_result, message_send, inbox_read, inbox_ack, task_blocked,
-  task_checkpoint, task_app, decision_request, decision_list,
+  task_checkpoint, task_app, task_job, decision_request, decision_list,
   decision_read and decision_withdraw.
 - In an attempt of a managed run, when a context provider answers
   lookups: context_lookup (ask it about a symbol, its references,
@@ -364,6 +364,14 @@ What Conductor types into this session about a decision, and what you do:
   runs anew, on your code as it is then.
 
       "${CONDUCTOR_BIN:-conductor}" task app
+
+- Hand a whole test suite or a build to Conductor instead of running it
+  yourself, with the task_job tool or this command: it runs in your
+  worktree once the machine has room, and you are told once how it ended.
+  The tool waits longer than a shell call may. When either is cut off or
+  says that the job goes on, end your turn: one line tells you.
+
+      "${CONDUCTOR_BIN:-conductor}" task job -- npm test
 
 - When a context provider answers lookups (context_lookup is listed),
   ask it about a symbol, its references, its dependencies or the impact

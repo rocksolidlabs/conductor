@@ -381,9 +381,10 @@ type cmdEnv struct {
 
 // env is what a command run in t is given: its approved env names, and its
 // names with the run, the task and the attempt, which a session has from
-// its crew's names; nothing for no tree (a run without a manifest).
+// its crew's names; nothing for no tree, or a job's of a run without a
+// manifest, which has no names.
 func (t *tree) env(runID string) cmdEnv {
-	if t == nil {
+	if t == nil || t.secret == "" {
 		return cmdEnv{}
 	}
 	inject := t.names()
@@ -1518,10 +1519,12 @@ func (t *tree) row(runID, state string) ledger.TreeRow {
 // group and recorded interrupted, with why. A prerequisite's first row
 // marks the generation running, and its failure pauses the run's dispatch
 // with its words, in the transaction of its finished row, when the
-// generation is still the run's.
-func (e *Engine) runStep(ctx context.Context, r *run, a *attempt, t *tree, phase string, ch Check, gen int) (proc.Result, error) {
+// generation is still the run's. A job (job.go) is the agent's command on its
+// tree as it is, no manifest's and on no commit. The row returned is the last
+// one put, empty for a step that was not run.
+func (e *Engine) runStep(ctx context.Context, r *run, a *attempt, t *tree, phase string, ch Check, gen int) (ledger.CheckRow, error) {
 	if err := ctx.Err(); err != nil {
-		return proc.Result{Exit: -1, Canceled: true}, fmt.Errorf("%s was not run: %w", ch.ID, err)
+		return ledger.CheckRow{}, fmt.Errorf("%s was not run: %w", ch.ID, err)
 	}
 	man, dir, subject := r.baseMan, r.cwd, r.base
 	env := t.env(r.id)
@@ -1549,6 +1552,9 @@ func (e *Engine) runStep(ctx context.Context, r *run, a *attempt, t *tree, phase
 		Where: string(r.rt.Where())}
 	if t != nil {
 		row.Ports = maps.Clone(t.ports)
+	}
+	if phase == ledger.PhaseJob {
+		row.Manifest, row.Subject = "", ""
 	}
 	payload := func(more map[string]any) map[string]any {
 		p := map[string]any{"phase": phase, "id": ch.ID, "k": k}
@@ -1588,9 +1594,9 @@ func (e *Engine) runStep(ctx context.Context, r *run, a *attempt, t *tree, phase
 		return out
 	}, giveUp); err != nil {
 		if ctx.Err() != nil {
-			return proc.Result{Exit: -1, Canceled: true}, fmt.Errorf("%s was not run: %w", ch.ID, ctx.Err())
+			return ledger.CheckRow{}, fmt.Errorf("%s was not run: %w", ch.ID, ctx.Err())
 		}
-		return proc.Result{Exit: -1}, fmt.Errorf("the ledger could not record the step %s: %w", ch.ID, err)
+		return ledger.CheckRow{}, fmt.Errorf("the ledger could not record the step %s: %w", ch.ID, err)
 	}
 	var log bytes.Buffer
 	// The step's own context: a running row the ledger refuses ends the
@@ -1599,7 +1605,7 @@ func (e *Engine) runStep(ctx context.Context, r *run, a *attempt, t *tree, phase
 	stepCtx, endStep := context.WithCancel(ctx)
 	defer endStep()
 	var refused error
-	res := e.runCommand(stepCtx, r, ref, dir, ch.Argv, stepTimeout(phase, ch), env, &log, func(p proc.Process) {
+	started := func(p proc.Process) {
 		running := row
 		running.State, running.PID, running.Group, running.ProcessStartedAt = ledger.CheckRunning, p.PID, p.Group, p.StartedAt
 		if err := e.transact(context.Background(), r, func() tx {
@@ -1611,7 +1617,15 @@ func (e *Engine) runStep(ctx context.Context, r *run, a *attempt, t *tree, phase
 			refused = err
 			endStep()
 		}
-	})
+	}
+	var res proc.Result
+	if phase == ledger.PhaseJob {
+		turn := e.newTurn(r, a)
+		res = e.runInTurn(stepCtx, r, a, turn, ref, a.worktree, ch.Argv, stepTimeout(phase, ch), env, &log, started)
+		e.leaveTurn(r, a, turn)
+	} else {
+		res = e.runCommand(stepCtx, r, ref, dir, ch.Argv, stepTimeout(phase, ch), env, &log, started)
+	}
 	fin := row
 	fin.FinishedAt = time.Now().UTC()
 	fin.PID, fin.Group, fin.ProcessStartedAt = res.Process.PID, res.Process.Group, res.Process.StartedAt
@@ -1643,6 +1657,9 @@ func (e *Engine) runStep(ctx context.Context, r *run, a *attempt, t *tree, phase
 			// ends (Draining).
 			words = ch.ID + " was interrupted: " + shutdownCut
 		}
+		if why := context.Cause(ctx); why == errJobStopped || why == errJobUnread {
+			words = ch.ID + " was stopped: " + why.Error()
+		}
 	}
 	fin.Error = session.CleanMessage(words)
 	err := e.transact(context.Background(), r, func() tx {
@@ -1657,13 +1674,13 @@ func (e *Engine) runStep(ctx context.Context, r *run, a *attempt, t *tree, phase
 	}, nil)
 	switch {
 	case interrupted:
-		return res, stepInterrupted(fin.Error)
+		return fin, stepInterrupted(fin.Error)
 	case words != "":
-		return res, errors.New(fin.Error)
+		return fin, errors.New(fin.Error)
 	case err != nil:
-		return res, fmt.Errorf("the ledger could not record the step %s: %w", ch.ID, err)
+		return fin, fmt.Errorf("the ledger could not record the step %s: %w", ch.ID, err)
 	}
-	return res, nil
+	return fin, nil
 }
 
 // errInterrupted is what errors.Is finds in runStep's error for a step its

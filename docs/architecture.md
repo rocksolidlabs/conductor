@@ -344,7 +344,7 @@ result`): the commit at its HEAD, refused while the tree is dirty or the
 commit does not descend from every input. `verify.go` then runs the task's
 checks against that commit in a detached checkout through `internal/proc`
 (argv, a timeout, the process group ended with the run, the output's head and
-tail), one at a time across the server, and the checkout compared with the
+tail), in one turn of the machine's line (`line.go`), and the checkout compared with the
 commit after each; a failing check fails the attempt and the next one starts
 from that commit with the check's receipt in its task file (`previous.check`:
 the ledger's identity of the row, how it ended, the last 2 KiB of its output)

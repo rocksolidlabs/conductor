@@ -16,10 +16,10 @@ describe('sizes', () => {
 })
 
 describe('asRoom', () => {
-  const room = { diskFreeBytes: 1, diskTotalBytes: 2, memoryAvailableBytes: null, memoryTotalBytes: null, crews: [], memoryBytes: 0, diskBytes: 0, leftBytes: 0, packagesBytes: 0 }
+  const room = { diskFreeBytes: 1, diskTotalBytes: 2, memoryAvailableBytes: null, memoryTotalBytes: null, crews: [], memoryBytes: 0, diskBytes: 0, leftBytes: 0, packagesBytes: 0, line: [], waiting: 0 }
   it('takes the event and nothing else', () => {
     expect(asRoom(room)).toEqual(room)
-    expect([null, {}, { ...room, crews: undefined }, { ...room, diskBytes: '1' }].map(asRoom)).toEqual([null, null, null, null])
+    expect([null, {}, { ...room, crews: undefined }, { ...room, line: {} }, { ...room, diskBytes: '1' }].map(asRoom)).toEqual([null, null, null, null, null])
   })
 })
 

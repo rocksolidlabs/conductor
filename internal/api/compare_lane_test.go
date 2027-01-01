@@ -43,6 +43,7 @@ var laneDoors = []struct {
 	{"POST /api/sessions/{id}/task/checkpoint", map[string]any{"done": "the index", "remaining": "the tests"}},
 	{"POST /api/sessions/{id}/task/blocked", map[string]any{"reason": "the data is missing", "message": "Where is it?"}},
 	{"POST /api/sessions/{id}/task/app", nil},
+	{"POST /api/sessions/{id}/task/job", map[string]any{"check": "ok"}},
 	// A chat's permission request (a session in its terminal answers the
 	// deny of a call it is not making, 200).
 	{"POST /api/sessions/{id}/permission", map[string]any{"call": "c-1", "tool": "Bash", "input": map[string]any{"command": "make"}}},

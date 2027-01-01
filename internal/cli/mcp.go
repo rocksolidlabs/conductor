@@ -84,7 +84,7 @@ type mcpTool struct {
 var mcpHandled = map[string]bool{
 	"report": true, "set_state": true, "ask": true,
 	"form_crew": true, "add_member": true, "run_status": true, "link": true, "open_url": true,
-	"task_context": true, "task_result": true, "message_send": true, "inbox_read": true, "inbox_ack": true, "task_blocked": true, "task_checkpoint": true, "task_app": true,
+	"task_context": true, "task_result": true, "message_send": true, "inbox_read": true, "inbox_ack": true, "task_blocked": true, "task_checkpoint": true, "task_app": true, jobTool: true,
 	"ticket_read": true, "ticket_comment": true,
 	"decision_request": true, "decision_list": true, "decision_read": true, "decision_withdraw": true,
 	"guide": true, "brakeman_request": true, "observe": true, "brief_submit": true, "act": true,
@@ -105,8 +105,8 @@ var (
 
 // taskOnly is the tools only an attempt's session of a managed run lists
 // (CONDUCTOR_TASK set): the decisions, which an attempt asks and waits
-// for (docs/plans/decisions.md, internal/cli), and its worktree's app.
-var taskOnly = map[string]bool{"decision_request": true, "decision_list": true, "decision_read": true, "decision_withdraw": true, "task_app": true}
+// for (docs/plans/decisions.md, internal/cli), its worktree's app and its job.
+var taskOnly = map[string]bool{"decision_request": true, "decision_list": true, "decision_read": true, "decision_withdraw": true, "task_app": true, jobTool: true}
 
 // lookupOnly is the tools an attempt's session lists only when its guide
 // lists them: context_lookup, when a context provider answers lookups
@@ -163,8 +163,8 @@ const maxMCPCalls = session.MaxPendingPermissions + 4
 // callsPastTheBound is what a tool call past maxMCPCalls is answered.
 const callsPastTheBound = "Too many tool calls are running at once; call again once one has answered."
 
-// mcpServer serves one agent. A permission call runs on a goroutine of
-// its own; every other tools/call is handed, in the order read, to one
+// mcpServer serves one agent. A call that is held, the permission tool's and
+// the job tool's, runs on a goroutine of its own; every other tools/call is handed, in the order read, to one
 // worker, so the server meets them in the order the agent sent them, as
 // before; each has a context of its own. Every other message is answered
 // in turn by the loop that reads them, a call held or not.
@@ -192,7 +192,7 @@ type mcpServer struct {
 	// lowered as its last act but the WaitGroup's.
 	running atomic.Int64
 	wg      sync.WaitGroup
-	// queue is the worker's: the calls that are not permission calls, in
+	// queue is the worker's: the calls that are not held, in
 	// the order read. Its room is maxMCPCalls, every call in flight, so a
 	// call past the bound is refused before it is queued and the loop
 	// never waits on it.
@@ -202,8 +202,9 @@ type mcpServer struct {
 // mcpCall is one tools/call in flight.
 type mcpCall struct {
 	cancel context.CancelFunc
-	// permission is a call of the permission tool: the end of stdin ends it.
-	permission bool
+	// held is a call of the permission tool or the job tool: the end of
+	// stdin ends it.
+	held bool
 	// cancelled is set, under mcpServer.mu, when the client withdrew the
 	// call (notifications/cancelled) or its stdin ended: no reply is ever
 	// written for it, one made after included.
@@ -231,9 +232,10 @@ func runMcp(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 }
 
 // serve reads messages until stdin ends. It reads on while calls run: a
-// permission call is held until a person answers, and the agent's pings,
+// permission call is held until a person answers, a job's until the job has
+// ended, and the agent's pings,
 // reports and cancellations meanwhile are read and answered. At the end
-// of stdin every permission call still held is ended with no reply, the
+// of stdin every call still held is ended with no reply, the
 // other calls finish within their own bounds, and serve returns once
 // every call's goroutine has.
 func (s *mcpServer) serve(ctx context.Context, in io.Reader) (int, error) {
@@ -293,10 +295,10 @@ func (s *mcpServer) answer(id json.RawMessage, result any, rpcErr *mcpError) {
 	s.reply(mcpResponse{JSONRPC: "2.0", ID: id, Result: result})
 }
 
-// startCall runs one tools/call, a permission call on a goroutine of its
+// startCall runs one tools/call, one that is held on a goroutine of its
 // own and any other on the worker, after those read before it, or answers
 // it at once: a call with no name, one whose id is a call still in flight,
-// and one past maxMCPCalls. A permission call's context is held's, which
+// and one past maxMCPCalls. A held call's context is held's, which
 // the end of stdin ends; any other's is the server's, as before.
 func (s *mcpServer) startCall(ctx, held context.Context, req mcpRequest) {
 	var p struct {
@@ -307,6 +309,7 @@ func (s *mcpServer) startCall(ctx, held context.Context, req mcpRequest) {
 		return
 	}
 	permission := p.Name == permissionTool
+	waits := permission || p.Name == jobTool
 	key := mcpIDKey(req.ID)
 	s.mu.Lock()
 	if old := s.calls[key]; old != nil {
@@ -333,11 +336,11 @@ func (s *mcpServer) startCall(ctx, held context.Context, req mcpRequest) {
 		return
 	}
 	parent := ctx
-	if permission {
+	if waits {
 		parent = held
 	}
 	cctx, cancel := context.WithCancel(parent)
-	c := &mcpCall{cancel: cancel, permission: permission}
+	c := &mcpCall{cancel: cancel, held: waits}
 	s.calls[key] = c
 	s.wg.Add(1)
 	s.running.Add(1)
@@ -352,7 +355,7 @@ func (s *mcpServer) startCall(ctx, held context.Context, req mcpRequest) {
 		}
 		s.finishCall(key, c, req.ID, result, rpcErr)
 	}
-	if permission {
+	if waits {
 		go run()
 		return
 	}
@@ -395,13 +398,13 @@ func (s *mcpServer) cancelCall(params json.RawMessage) {
 	}
 }
 
-// endHeldCalls ends, with no reply, every permission call in flight: stdin
+// endHeldCalls ends, with no reply, every held call in flight: stdin
 // has ended, and nobody is left to read an answer.
 func (s *mcpServer) endHeldCalls() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, c := range s.calls {
-		if c.permission {
+		if c.held {
 			c.cancelled = true
 			c.cancel()
 		}
@@ -611,7 +614,7 @@ func (s *mcpServer) call(ctx context.Context, name string, raw json.RawMessage) 
 		cctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
 		return c.tool(cctx, name, raw)
-	case "form_crew", "add_member", "run_status", "link", "open_url", "task_context", "task_result", "message_send", "inbox_read", "inbox_ack", "task_blocked", "task_checkpoint", "task_app",
+	case "form_crew", "add_member", "run_status", "link", "open_url", "task_context", "task_result", "message_send", "inbox_read", "inbox_ack", "task_blocked", "task_checkpoint", "task_app", jobTool,
 		"ticket_read", "ticket_comment", "guide", "decision_request", "decision_list", "decision_read", "decision_withdraw", "context_lookup":
 		c, err := crewClientFromEnv(s.getenv)
 		if err != nil {
@@ -633,6 +636,12 @@ func (s *mcpServer) call(ctx context.Context, name string, raw json.RawMessage) 
 			return "", fmt.Errorf("%s: %w", name, err)
 		}
 		switch name {
+		case jobTool:
+			j, err := askJob(ctx, c, body)
+			if err != nil {
+				return "", err
+			}
+			return jobText(j), nil
 		case "form_crew":
 			out, err := c.call(cctx, http.MethodPost, "/crew", body)
 			if err != nil {
