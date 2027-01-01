@@ -5621,16 +5621,16 @@ earlier one's, after "at the check before, on <commit>: ". Left out is refused
 for any other line, as ever.
 
 When that check asks for changes too, nothing is sent back: the check is
-`failed` with its `result`, its `reason` begins "the check still asks for
-changes after the fix", the event `task.asks` is recorded in place of
-`task.succeeded`, the work keeps its result, the run stays open, and what
-needs the check waits. It asks a person, in the decision inbox and on the run's
+`failed` with its `result`, its `reason` counts what is wrong ("1 of 3 done
+lines not met, 2 findings after the fix"), the event `task.asks` is recorded in
+place of `task.succeeded`, the work keeps its result, the run stays open, and
+what needs the check waits. It asks a person, in the decision inbox and on the run's
 page, and after a stop and a continuation as before: once more is its `retry`,
 taking the work as it is its `accept`, and stopping the run's own `stop`. Each
 further check that asks for changes to a fix asks again. A person's own Request
 changes is no fix of a check's, so the check after it may send the work back once
-by itself again. In a comparison no check asks: it goes on until its attempts are
-spent.
+by itself again, whatever attempts the work has left. In a comparison no check
+asks: it goes on until its attempts are spent.
 
 An agent reads its task and submits its result through its session's task
 routes (`GET /api/sessions/{id}/task`, `POST /api/sessions/{id}/task/result`

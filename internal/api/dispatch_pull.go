@@ -455,6 +455,9 @@ func (s *Server) pullChangeOf(ctx context.Context, ds *dispatch.Store, key strin
 		if !holds(ctx, c.Cwd, ch.candidate.Commit, a.candidate.Commit) {
 			return nil, refusedf("The crew ended with more than one approved change, %.7s and %.7s, and none holds the others. Open their pull requests yourself.", ch.candidate.Commit, a.candidate.Commit)
 		}
+		if a.candidate.Commit == ch.candidate.Commit {
+			ch.hear(a)
+		}
 	}
 	v, code, words, err := s.candidateVerified(ctx, ch.candidate)
 	if err != nil {
@@ -464,6 +467,20 @@ func (s *Server) pullChangeOf(ctx context.Context, ds *dispatch.Store, key strin
 	}
 	ch.verified = v
 	return &ch, nil
+}
+
+// hear adds what another check said of the same commit: one that a person
+// overruled, and a line not met, stand beside an approval.
+func (ch *pullChange) hear(a pullChange) {
+	ch.taken = ch.taken || a.taken
+	for _, l := range a.lines {
+		i := slices.IndexFunc(ch.lines, func(c crew.LineAnswer) bool { return c.N == l.N })
+		if i < 0 {
+			ch.lines = append(ch.lines, l)
+		} else if !l.Met && ch.lines[i].Met {
+			ch.lines[i] = l
+		}
+	}
 }
 
 // holds reports whether the commit a is b or came after it, false when the

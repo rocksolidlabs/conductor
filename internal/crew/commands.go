@@ -405,7 +405,8 @@ func (e *Engine) settleWithdrawn(r *run, actor, id, intent string, args []string
 // attempt in flight a cancel closes, the run's outcome and prerequisites,
 // and what waits for the change's commit (the cancels, stops and trees
 // it queued). A blocker's question a cancel's close withdrew from its
-// session is not asked again.
+// session is not asked again, and a decision the change ended (cancelAsked)
+// stays ended.
 type cmdMark struct {
 	tasks                 []taskMark
 	pause                 pauseMark

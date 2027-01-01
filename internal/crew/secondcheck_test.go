@@ -236,6 +236,10 @@ func TestAPersonsRequestStartsTheCountAgain(t *testing.T) {
 	if c := taskOf(t, e, run.ID, "check"); c.Asks() || c.State != ledger.TaskBlocked || c.Result != nil {
 		t.Fatalf("the check while a person's changes are made: %+v", c)
 	}
+	// The count starts again after them too: one fix by itself, though the builder's attempts are spent.
+	sendBack(t, e, run.ID, 4)
+	sendBack(t, e, run.ID, 5)
+	waitAsks(t, e, run.ID, 5)
 }
 
 // threeLines launches build and its check for a ticket with three done lines.
@@ -300,6 +304,36 @@ func TestTheSecondCheckTriesOnlyWhatFailedAndWhatChanged(t *testing.T) {
 	want := []LineAnswer{{N: 1, Met: true, How: then + "logged in", Text: "It logs in."}, {N: 2, Met: true, How: "stayed an hour", Text: "It stays."}, {N: 3, Met: true, How: then + "logged out", Text: "It logs out."}}
 	if !slices.Equal(done.Result.DoneLines, want) {
 		t.Fatalf("the second check's answers: %+v, want %+v", done.Result.DoneLines, want)
+	}
+}
+
+// What the check before found outlasts two stops, one while the fix is made and
+// one while it is checked.
+func TestTheCheckBeforeOutlastsTwoContinuations(t *testing.T) {
+	e, runID := threeLines(t, work("build", "lead"), review("check", "critic", "build"))
+	commitResult(t, e, attemptRunning(t, e, runID, "build", 1), "built.txt", "1\n", "build 1")
+	rv := attemptRunning(t, e, runID, "check", 1)
+	checked := rv.Attempt.Start
+	submit(t, e, rv.Attempt.SessionID, Result{Verdict: VerdictNeedsChanges,
+		DoneLines: []LineAnswer{{N: 1, Met: true, How: "logged in"}, {N: 2, How: "logged out after a minute"}, {N: 3, Met: true, How: "logged out"}}})
+	attemptRunning(t, e, runID, "build", 2)
+	stopRun(t, e, runID)
+	next := continueRun(t, e, runID)
+	commitResult(t, e, attemptRunning(t, e, next.ID, "build", 3), "built.txt", "2\n", "build 2")
+	attemptRunning(t, e, next.ID, "check", 2)
+	stopRun(t, e, next.ID)
+
+	last := continueRun(t, e, next.ID)
+	rv = attemptRunning(t, e, last.ID, "check", 3)
+	md := taskMarkdownOf(t, rv)
+	for _, want := range []string{"git diff " + checked + " HEAD", "- line 2: It stays. (how it was tried: logged out after a minute)", "keep their answer (1, 3)"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("the check after two stops has no %q:\n%s", want, md)
+		}
+	}
+	submit(t, e, rv.Attempt.SessionID, Result{Verdict: VerdictApproved, DoneLines: []LineAnswer{{N: 2, Met: true, How: "stayed an hour"}}})
+	if got := waitTask(t, e, last.ID, "check", ledger.TaskSucceeded, 3).Result.DoneLines; len(got) != 3 || got[0].How != "at the check before, on "+short(checked)+": logged in" {
+		t.Fatalf("the answers after two stops: %+v", got)
 	}
 }
 

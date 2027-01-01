@@ -133,13 +133,15 @@ export function useTicketDraft(key: () => string, acceptance: () => string) {
     const r = await bk.ask({ kind: 'plan', subjects: [`ticket:${key()}`], ...(planner ? { planner } : {}), ...(by ? { by } : {}) })
     if (at === gen && !asked.value.some((x) => x.id === r.id)) asked.value = [r, ...asked.value]
   }
-  /** The request the draft is of, as the page has it now: its `made` says which pieces are tickets. */
-  const drafted = () => bk.requests.value.find((r) => r.id === draft.value?.id)
-  const parts = computed(() => splitParts(draft.value?.items ?? [], drafted()?.made))
-  /** Makes each piece that is none yet a ticket under this one, in their order. One that fails stops it; asked again, it goes on from there. */
+  /** The request named `id` as the page has it now: its `made` says which pieces are tickets. */
+  const now = (id = '') => bk.requests.value.find((r) => r.id === id)
+  const parts = computed(() => splitParts(draft.value?.items ?? [], now(draft.value?.id)?.made))
+  /** Makes each piece that is none yet a ticket under this one, in their order. One that fails stops it; asked again, it goes on from there.
+   *  All are of the plan shown at the press: one drafted meanwhile (in another browser) is another split. */
   async function split(by: string) {
+    const of = draft.value?.id
     for (const { index, key } of parts.value) {
-      const r = drafted()
+      const r = now(of)
       if (key || !r) continue
       const again = makeAgain(r.made?.find((m) => m.item === index), bk.keptMake(r, index))
       if (again.kind === 'drop') bk.forgetMake(r, index)

@@ -8,7 +8,9 @@ import { useTicketDraft } from './useTicketDraft'
 const brief = (ticket: string) => ({ brief: { items: [{ kind: 'draft_plan/1', ticket: `ticket:${ticket}`, acceptance: `- ${ticket} holds.` }, ...pieces] } })
 let pieces: unknown[] = []
 let requests: vue.Ref<Array<{ id: string; made: Array<{ item: number; state: string; key?: string }> }>>
-let make: (item: number) => Promise<unknown>
+let make: (item: number, of: string) => Promise<unknown>
+let events: vue.Ref<{ seq: number; id: string; state: string }>
+let newest: string
 let generation: vue.Ref<number>
 let scope: vue.EffectScope
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -17,20 +19,22 @@ beforeEach(() => {
   generation = vue.ref(1)
   pieces = []
   requests = vue.ref([])
+  events = vue.ref({ seq: 0, id: '', state: '' })
+  newest = 'br-1'
   scope = vue.effectScope()
   for (const k of ['ref', 'shallowRef', 'computed', 'reactive', 'watch'] as const) vi.stubGlobal(k, vue[k])
   let about = ''
   vi.stubGlobal('useBrakeman', () => ({
     generation,
-    events: vue.ref({ seq: 0, id: '', state: '' }),
+    events,
     requests,
     keptMake: () => undefined,
     forgetMake: () => {},
-    make: (_r: unknown, item: number) => make(item),
+    make: (r: { id: string }, item: number) => make(item, r.id),
     // Each ticket's newest request is a br-1: another server's, or one read back after a restore, is named as this one's.
     list: (q: { about: string }) => {
       about = q.about
-      return Promise.resolve({ filtered: true, requests: [{ id: 'br-1', kind: 'plan', state: 'briefed', subjects: [q.about] }] })
+      return Promise.resolve({ filtered: true, requests: [{ id: newest, kind: 'plan', state: 'briefed', subjects: [q.about] }] })
     },
     brief: () => Promise.resolve(brief(about.replace('ticket:', ''))),
   }))
@@ -93,6 +97,25 @@ describe("a very big ticket's split", () => {
     await d.split('Ann')
     expect(asked).toEqual([1, 3, 3, 4])
     expect(d.parts.value.map((p) => p.key)).toEqual(['PL-2', 'PL-4', 'PL-5'])
+  })
+
+  it('is made of the plan it was pressed on, whole, when another browser plans the ticket again meanwhile', async () => {
+    pieces = [piece('The redirect'), piece('The session')]
+    const d = await drafted()
+    const asked: string[] = []
+    make = async (item, of) => {
+      asked.push(`${of} ${item}`)
+      if (item !== 1) return
+      pieces = [piece('Something else'), piece('Another thing')]
+      newest = 'br-2'
+      requests.value = [{ id: 'br-2', made: [] }, { id: 'br-1', made: [{ item, state: 'made', key: 'PL-2' }] }]
+      events.value = { seq: 1, id: 'br-2', state: 'queued' }
+      await vue.nextTick()
+      await settle()
+    }
+    await d.split('Ann')
+    expect(d.draft.value!.id).toBe('br-2')
+    expect(asked).toEqual(['br-1 1', 'br-1 2'])
   })
 
   it('is none for a ticket that is one piece of work', async () => {

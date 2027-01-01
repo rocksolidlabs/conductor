@@ -394,10 +394,10 @@ type Result struct {
 	// requested changes (repair.go), each by its id: a claim, never the
 	// change's resolution.
 	Addressed []Addressed `json:"addressed,omitempty"`
-	// Fix says that the work answers what a check asked for, not a person:
-	// a check that asks again then asks a person (secondcheck.go).
-	// Conductor writes it, whatever was sent.
-	Fix bool `json:"fix,omitempty"`
+	// Fix says on whose word the work was changed, FixCheck or FixPerson, ""
+	// for work nobody sent back: what a check's next no does goes by it
+	// (secondcheck.go). Conductor writes it, whatever was sent.
+	Fix string `json:"fix,omitempty"`
 }
 
 // Finding is one thing a review found.
@@ -659,7 +659,7 @@ type taskResult struct {
 	// there (#351), a continuation's too (imported with the result).
 	reviewed string
 	// fix is the result's own (Result.Fix).
-	fix bool
+	fix string
 }
 
 // attempt is one try at a task: one member session in one worktree.
@@ -2907,7 +2907,7 @@ func (e *Engine) Submit(ctx context.Context, sessionID string, res Result) (Task
 	lines := r.doneLines()
 	e.mu.Lock()
 	res = res.keepMet(t.checkBefore(a.n), lines)
-	res.Fix = t.repair != nil && t.repair.request == nil
+	res.Fix = t.repair.fix()
 	e.mu.Unlock()
 	if err := res.validate(t.def.Kind, lines); err != nil {
 		return TaskState{}, false, err
@@ -3236,13 +3236,16 @@ func (e *Engine) accept(r *run, a *attempt, ok bool, stage, errText string) {
 // is withdrawn: the review goes back to blocked, to run again on the new
 // result, as does whatever else needed the task. A task with no attempt
 // left fails instead, keeping the repair for a retry, unless a person
-// grants one more (once more, for a check that asks). The caller holds
-// e.mu, in a transaction's change.
+// grants one more (once more, for a check that asks) or asked for the
+// work reviewed. The caller holds e.mu, in a transaction's change.
 func (e *Engine) reopen(r *run, review *task, grant bool) (*task, []event) {
 	sub, res := r.reviewed(review), review.result
 	if sub == nil || sub.state != ledger.TaskSucceeded || sub.result == nil {
 		return nil, nil
 	}
+	// What a person asked for gets the one fix by itself too, whatever
+	// attempts are left.
+	grant = grant || sub.result.fix == FixPerson
 	rp := &repair{review: review.def.ID, attempt: res.attempt, commit: sub.result.commit, summary: res.summary, findings: res.asResult().repairFindings()}
 	who := "review " + review.def.ID
 	return sub, e.reopenFor(r, sub, rp, who, who+" asked for changes: "+findingsWords(len(rp.findings)), grant, map[string]any{"review": review.def.ID, "attempt": res.attempt})
@@ -3258,11 +3261,12 @@ func (e *Engine) reopen(r *run, review *task, grant bool) (*task, []event) {
 // so a gate may ask a decision. A person's request checks the room those
 // gates need first (retryNeedsRoom), as Retry does. A task whose
 // attempts are spent fails, keeping the repair for a retry, unless grant
-// (a person's request or their once more, the authority for one more
-// attempt as a Retry is) allows one more. A task a decision holds stays held, its reason the
-// hold's. who names the source in the run's words, ready its reason; ev is
-// the task.reopened event's members beside the task, its findings and its
-// state. The caller holds e.mu, in a transaction's change.
+// (a person's request, the one fix after it or their once more, the
+// authority for one more attempt as a Retry is) allows one more. A task a
+// decision holds stays held, its reason the hold's. who names the source in
+// the run's words, ready its reason; ev is the task.reopened event's members
+// beside the task, its findings and its state. The caller holds e.mu, in a
+// transaction's change.
 func (e *Engine) reopenFor(r *run, sub *task, rp *repair, who, ready string, grant bool, ev map[string]any) []event {
 	sub.repair = rp
 	sub.result, sub.imported = nil, ""

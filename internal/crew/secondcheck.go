@@ -9,13 +9,31 @@ import (
 )
 
 // The second check. A check that asks for changes sends the work back once by
-// itself (reopen). The check of that fix is told what the one before it found
-// and tries only that, and what the fix changed (checkBefore). When it asks for
-// changes too, the work keeps its result and the run asks a person: once more
-// is the check's Retry, taking the work as it is its Accept, and stopping the
-// run's own Stop. A check that asks is a review that failed with a result
-// (asks); the run stays open meanwhile, and what needs the check waits. A
-// comparison's lanes ask nobody: they go on until their attempts are spent.
+// itself (reopen), and once again after what a person asked for. The check of
+// that fix is told what the one before it found and tries only that, and what
+// the fix changed (checkBefore). When it asks for changes too, the work keeps
+// its result and the run asks a person: once more is the check's Retry, taking
+// the work as it is its Accept, and stopping the run's own Stop. A check that
+// asks is a review that failed with a result (asks); the run stays open
+// meanwhile, and what needs the check waits. A comparison's lanes ask nobody:
+// they go on until their attempts are spent.
+
+// On whose word work was changed (Result.Fix).
+const (
+	FixCheck  = "check"
+	FixPerson = "person"
+)
+
+// fix is on whose word the work that answers rp is changed, "" for none.
+func (rp *repair) fix() string {
+	switch {
+	case rp == nil:
+		return ""
+	case rp.request != nil:
+		return FixPerson
+	}
+	return FixCheck
+}
 
 // asks reports whether t is a check that waits for a person's answer.
 func (t *task) asks() bool { return asking(t.def.Kind, t.state, t.result != nil) }
@@ -68,7 +86,7 @@ func (r *run) retried(t *task) *task {
 // check that asks for changes to what was made as the fix of a check before.
 func (r *run) askWords(t *task) string {
 	sub := r.reviewed(t)
-	if r.lanes != nil || sub == nil || sub.result == nil || !sub.result.fix || t.result == nil || t.result.verdict != VerdictNeedsChanges {
+	if r.lanes != nil || sub == nil || sub.result == nil || sub.result.fix != FixCheck || t.result == nil || t.result.verdict != VerdictNeedsChanges {
 		return ""
 	}
 	return t.result.asResult().faultWords() + " after the fix"

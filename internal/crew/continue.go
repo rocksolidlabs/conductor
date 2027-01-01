@@ -537,12 +537,15 @@ func (e *Engine) readHistory(ctx context.Context, from Loaded) (history, error) 
 	// stopped again) takes its last attempt from the run it continued,
 	// and so back: attempt numbers run on across continuations, so the
 	// highest is the latest, and with it its checkpoint, its refusal or
-	// its candidate.
+	// its candidate. So does a review whose checks here gave no verdict:
+	// the last that gave one is the check before its next.
 	seen := map[string]bool{from.Run.ID: true}
 	for prevID := from.Run.ContinuedFrom; prevID != "" && !seen[prevID]; {
 		lacking := false
 		for _, row := range from.Tasks {
-			if _, ok := last[row.ID]; !ok && row.Attempts > row.Withdrawn {
+			_, made := last[row.ID]
+			_, checked := checks[row.ID]
+			if !made && row.Attempts > row.Withdrawn || !checked && row.Kind == TaskReview && row.Attempts > 0 {
 				lacking = true
 				break
 			}
