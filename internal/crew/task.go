@@ -738,7 +738,8 @@ type attempt struct {
 	turnEnded, parking bool
 	// rests says its agent ended its turn without a result, and nothing of
 	// Conductor's is on its way to it (managedActivity): it waits for a person.
-	rests bool
+	// saysWork says its agent reports when it works, which ends that.
+	rests, saysWork bool
 	// where is where the attempt runs: its run's Runtime's Where, set as
 	// the attempt is made and never changed; its row and every receipt of
 	// it say it (ledger.AttemptRow.Where, CheckRow.Where).

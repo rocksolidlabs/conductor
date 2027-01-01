@@ -61,3 +61,11 @@ func (r *run) rest(a *attempt) {
 		r.touch()
 	}
 }
+
+// wake marks that a's agent rests no more: it works again. The caller holds e.mu.
+func (r *run) wake(a *attempt) {
+	if a.rests {
+		a.rests = false
+		r.touch()
+	}
+}

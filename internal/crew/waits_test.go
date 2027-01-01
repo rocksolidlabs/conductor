@@ -1,6 +1,7 @@
 package crew
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -71,6 +72,44 @@ func TestAnAgentThatRestsWithoutAResultIsNamed(t *testing.T) {
 	waitsOf(t, e, run.ID, "build", "lead ended its turn without a result")
 	reportWorking(e, sid)
 	waitsOf(t, e, run.ID, "build", "")
+}
+
+// A person's Enter puts an agent that rests to work, as far as anybody can tell,
+// when the agent never says that it works; one that does rests until it says so.
+func TestAnEnterWakesAnAgentThatNeverSaysItWorks(t *testing.T) {
+	for _, says := range []bool{false, true} {
+		e, fl, _ := managedEngine(t)
+		run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
+		l, _ := fl.attemptSession(t, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning))
+		if says {
+			l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
+		}
+		l.SetAttention(session.AttentionDone, "built", session.SourceAPI)
+		waitLogged(t, e, run.ID, "reminded once", 1, 10*time.Second)
+		rests, told := "lead ended its turn without a result", 0
+		waitTrue(t, "it rests", func() bool {
+			// Told again until it holds: the reminder's own Enter may be heard late.
+			told++
+			l.SetAttention(session.AttentionDone, fmt.Sprintf("built, as I said %d times", told), session.SourceAPI)
+			return taskOf(t, e, run.ID, "build").Waits == rests
+		})
+		sub, err := l.Attach("", session.RoleControl, "", 80, 24, nopSink{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := l.Input(sub, []byte("go on\r")); err != nil {
+			t.Fatal(err)
+		}
+		waitTrue(t, "the Enter taken", func() bool { return l.Info().Attention.State == session.AttentionNone })
+		e.OnChange(l.Info()) // as the session tells it, off the writer's way
+		want := ""
+		if says {
+			want = rests
+		}
+		if got := taskOf(t, e, run.ID, "build").Waits; got != want {
+			t.Fatalf("an agent that says it works %v, after a person's Enter: waits %q, want %q", says, got, want)
+		}
+	}
 }
 
 // An agent that asks and ends its turn waits for the answer, which its question

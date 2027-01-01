@@ -95,6 +95,15 @@ func (e *Engine) OnChange(info session.Info) {
 			e.mu.Unlock()
 		}
 	}
+	if sm.a != nil && info.Attention.State == session.AttentionNone && info.Attention.Source == session.SourceInput {
+		// An Enter took its done away, and only an agent that never says it
+		// works is at work again by that alone.
+		e.mu.Lock()
+		if !sm.a.saysWork {
+			sm.r.wake(sm.a)
+		}
+		e.mu.Unlock()
+	}
 	sm.m.poke()
 	// The last member's session ending finishes the run, whose record then
 	// says what is not counted yet.
