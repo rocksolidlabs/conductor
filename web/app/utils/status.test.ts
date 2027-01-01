@@ -342,6 +342,21 @@ describe('runStatusLine', () => {
     const run = managed([task('a', { state: 'running', attempt: attemptIn(WORKING) }), task('b', { state: 'running', attempt: attemptIn(FINISHED) })])
     expect(runStatusLine(run, [WORKING, FINISHED], [], NOW).text).toBe('0 of 2 done · 1 working · 1 finished')
   })
+  it('calls no agent working for an Enter alone once the run says that it rests: at its task, its member and in the counts', () => {
+    const entered = sess('s-entered', { state: '', source: 'input' })
+    const all = (s: SessionInfo, waits?: string) => {
+      const t = task('a', { state: 'running', attempts: 1, attempt: attemptIn(s), waits })
+      const m = member('lead', { sessionId: s.id })
+      const r = managed([t, task('b', { member: 'other', state: 'blocked' })], { members: [m] })
+      return [taskStatus(t, r, s, NOW).key, memberStatusOf(r, m, [s], NOW).mark.key, runStatusLine(r, [s], [], NOW).text]
+    }
+    const rests = 'lead ended its turn without a result'
+    expect(all(entered)).toEqual(['working', 'working', '0 of 2 done · 1 working'])
+    expect(all(entered, rests)).toEqual(['finished', 'finished', '0 of 2 done · 1 finished'])
+    // Its agent's own word, newer than the run the page has read, and its question come first.
+    expect(all(WORKING, rests)).toEqual(['working', 'working', '0 of 2 done · 1 working'])
+    expect(all(ASKING, rests).slice(0, 2)).toEqual(['needs', 'needs'])
+  })
   it('counts items, never tasks: one gate that holds two tasks is one, two decisions that hold one task are two', () => {
     const two = managed([task('a', { holds: [hold('dr-1')] }), task('b', { holds: [hold('dr-1')] })])
     expect(runStatusLine(two, [], items({ decisions: [decision('dr-1')] }), NOW).text).toBe('0 of 2 done · 1 needs you')

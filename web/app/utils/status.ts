@@ -68,6 +68,8 @@ export interface StatusInput {
   attention?: Attention
   turns?: boolean
   exitCode?: number
+  /** Its running task says that its agent rests (RunTask.waits): an Enter alone is no work of it. */
+  rests?: boolean
 }
 
 const HOST_AWAY_LEGEND = 'host away: the machine that runs it is not connected; it shows again when its host returns'
@@ -94,8 +96,8 @@ export function finishedWord(since: string | undefined, now: number): string {
  * 0; a stopped session, ended by a person, says "exited" whatever its code); a question (liveAttention's needs_input) is needs,
  * "needs you · host away" while its host is away; a host away otherwise takes the exited mark, "host away"; working is working;
  * done is finished, with its age from the attention's since; the empty state with source input on a session whose agent reports
- * its turns is working (after an answer, or after the Enter that began the next turn); anything else is running, "starting" while
- * the process starts.
+ * its turns is working (after an answer, or after the Enter that began the next turn), but finished where its run says that it rests;
+ * anything else is running, "starting" while the process starts.
  */
 export function sessionStatus(s: StatusInput, now = Date.now()): StatusView {
   if (isEnded(s.status)) return view('exited', s.status === 'exited' && s.exitCode !== undefined && s.exitCode !== 0 ? `exit ${s.exitCode}` : 'exited')
@@ -104,7 +106,7 @@ export function sessionStatus(s: StatusInput, now = Date.now()): StatusView {
   if (s.status === 'host_disconnected') return view('exited', 'host away', undefined, HOST_AWAY_LEGEND)
   if (a?.state === 'working') return view('working', undefined, a.since)
   if (a?.state === 'done') return view('finished', finishedWord(a.since, now), a.since)
-  if (a?.state === '' && a.source === 'input' && s.turns) return view('working')
+  if (a?.state === '' && a.source === 'input' && s.turns) return view(s.rests ? 'finished' : 'working')
   if (s.status === 'starting') return view('running', 'starting', undefined, STARTING_LEGEND)
   return view('running')
 }
@@ -213,7 +215,7 @@ export function taskStatus(t: TaskInput, run: (Pick<RunInfo, 'record'> & Partial
   switch (t.state) {
     case 'running': {
       if (!attemptSession) return mark('running')
-      const s = sessionStatus(attemptSession, now)
+      const s = sessionStatus({ ...attemptSession, rests: !!t.waits }, now)
       // An attempt's session that ended while the engine still says running: the engine's word stands until it moves.
       return s.key === 'exited' ? mark('running') : s
     }
@@ -263,7 +265,8 @@ export function memberStatusOf(run: RunInfo, member: RunMember, sessions: readon
     case 'needs_input':
       return { status, mark: s ? sessionStatus(s, now) : mark('needs') }
   }
-  return { status, mark: s ? sessionStatus(s, now) : mark('running') }
+  const rests = run.tasks?.some((t) => t.member === member.name && t.state === 'running' && t.waits)
+  return { status, mark: s ? sessionStatus({ ...s, rests }, now) : mark('running') }
 }
 
 const PAUSED_LEGEND = 'paused: a person paused the run; nothing new starts until it is resumed on its run page'

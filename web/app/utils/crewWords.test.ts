@@ -304,8 +304,8 @@ describe('memberLook', () => {
     expect(look(rested, { name: 'builder', sessionId: 's1' }, over)).toMatchObject({ phase: 'idle', view: { key: 'running', word: 'No result yet', legend: 'Builder ended its turn without a result: open it and tell it how to go on' } })
     expect(look(managed, { name: 'builder', sessionId: 's1' }, over).view.word).toBe('Finished')
     // So too once its question has gone unanswered, or a person's keys have cleared what showed; its question comes first.
-    const of = (attention: SessionInfo['attention']) => look(rested, { name: 'builder', sessionId: 's1' }, [session({ id: 's1', attention })]).view.word
-    expect([of({ state: '' }), of({ state: 'needs_input', message: 'Which one?' }), of({ state: 'working' })]).toEqual(['No result yet', 'Needs you', 'Working'])
+    const of = (attention: SessionInfo['attention']) => look(rested, { name: 'builder', sessionId: 's1' }, [session({ id: 's1', turns: true, attention })]).view.word
+    expect([of({ state: '' }), of({ state: '', source: 'input' }), of({ state: 'needs_input', message: 'Which one?' }), of({ state: 'working' })]).toEqual(['No result yet', 'No result yet', 'Needs you', 'Working'])
     expect(look(managed, { name: 'builder', sessionId: 's1' }, [session({ id: 's1', attention: { state: '' } })]).view.word).toBe('Idle')
     // A run that has not begun for want of room says so at every member, with tasks or without.
     for (const r of [managed, going]) expect(look({ ...r, waits: '1 GB of memory free, less than 2 GB' }, { name: 'builder', status: 'pending' }).view).toMatchObject({ word: 'Waits for room', legend: 'The run waits for room on this machine: 1 GB of memory free, less than 2 GB' })
