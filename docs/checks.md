@@ -241,7 +241,11 @@ with the real recipes. Run the narrowest package tests while iterating, then
 the full set for affected surfaces before finishing. Every harness that launches sessions sets
 `CONDUCTOR_RENDEZVOUS=0` (the cli tests' `clearConductorEnv`, `web/e2e/server.ts`):
 a server publishes its sessions to the public switchyard by default, and a
-test's must stay on the machine. A check that cannot run (no Docker, no network, no browser) is a
+test's must stay on the machine. Every harness that launches crews has them wait
+for no room: `CONDUCTOR_CREWS_WAIT_FOR_ROOM=0` (`web/e2e/server.ts`,
+`scripts/update_check.py`), `crew.NoRoomReadForTest` in a Go package's
+`TestMain`. Else a crew never begins on a machine whose disk is nearly full.
+A check that cannot run (no Docker, no network, no browser) is a
 reported limitation, not a pass.
 
 The seeded day (`web/e2e/day.ts`, the plan `docs/plans/ux-review.md`) is a

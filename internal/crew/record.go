@@ -150,7 +150,7 @@ func (rs *Records) reconcile() error {
 		}
 		if f.run.StoppedAt == nil && (f.run.State == RunRunning || f.run.State == RunNeedsInput) {
 			r := &files[i].run
-			r.State, r.NeedsInput = RunInterrupted, 0
+			r.State, r.NeedsInput, r.Waits = RunInterrupted, 0, ""
 			for j := range r.Members {
 				if m := &r.Members[j]; m.Status == MemberRunning || m.Status == MemberStarting {
 					m.Status, m.NeedsInput = MemberEnded, false

@@ -19,6 +19,7 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/session"
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
+	"github.com/rocksolidlabs/conductor/internal/sysres"
 )
 
 // quietLog keeps the sessions' logs out of the test output.
@@ -121,6 +122,9 @@ type fakeLauncher struct {
 	// terminalErr fails every terminal a move starts.
 	beforeMove  func(name string)
 	terminalErr error
+	// counts is what each agent's own session used, in and out, by its id
+	// (Options.ModelTokens), under mu.
+	counts map[string][2]int64
 	// built has every session be a session of the built-in agent its member
 	// names, given its prompt by that agent's recipe (brief_test.go).
 	built bool
@@ -155,7 +159,7 @@ type fakeLauncher struct {
 func newFakeLauncher(t *testing.T) *fakeLauncher {
 	return &fakeLauncher{t: t, fail: map[string]error{}, procs: map[string]*sessiontest.FakeProc{},
 		locals: map[string]*session.Local{}, byID: map[string]*session.Local{}, ports: newFakePorts(), probes: newFakeProbes(),
-		protos: map[string]*sessiontest.FakeProtocol{}, unqualified: map[string]error{}, moveRefused: map[string]error{}}
+		counts: map[string][2]int64{}, protos: map[string]*sessiontest.FakeProtocol{}, unqualified: map[string]error{}, moveRefused: map[string]error{}}
 }
 
 // newEngine returns an engine over a new fakeLauncher, its trees' ports
@@ -165,6 +169,8 @@ func newFakeLauncher(t *testing.T) *fakeLauncher {
 func newEngine(t *testing.T) (*Engine, *fakeLauncher) {
 	fl := newFakeLauncher(t)
 	e := NewEngine(fl, fl.lookup)
+	// What this machine has left holds no crew of a test back.
+	e.readMachine = func(string) sysres.Numbers { return sysres.Numbers{} }
 	e.exec.port, e.exec.probe = fl.ports.port, fl.probes.probe
 	fl.engine = e
 	// The engine's runs end at the test's end even when no process was
@@ -216,7 +222,7 @@ func (f *fakeLauncher) Launch(ctx context.Context, spec LaunchSpec) (*session.Lo
 	opts := session.Options{Log: quietLog, OnActivity: f.activity, OnChange: f.change,
 		SubmitPause: pause, TrustPattern: f.trust, TrustAnswers: f.trustAnswers, Questions: f.questions, InputWait: f.inputWait, EchoWait: f.echoWait, PromptShape: f.shape,
 		WorkingTitle: f.workingTitle, TitleSettle: f.titleSettle, ConfirmSubmit: f.confirm, ConfirmWait: f.confirmWait, AcceptWait: f.acceptWait,
-		AfterFunc: f.afterFunc}
+		AfterFunc: f.afterFunc, ModelTokens: f.count}
 	if f.built {
 		builtInOptions(f.t, spec, &opts)
 	}
@@ -401,6 +407,13 @@ func (f *fakeLauncher) member(name string) (*session.Local, *sessiontest.FakePro
 		f.t.Fatalf("member %q has no session", name)
 	}
 	return l, p
+}
+
+func (f *fakeLauncher) count(id string) (in, out int64, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, ok := f.counts[id]
+	return n[0], n[1], ok
 }
 
 // launched returns the names of the members launched, in order.

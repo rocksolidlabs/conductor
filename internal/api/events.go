@@ -38,6 +38,8 @@ type eventHub struct {
 	// (the webhooks, then the providers' sinks; notify.go), the crew runs,
 	// then the context providers' touch sink (extcontext.go).
 	sinks []activitySink
+	// lastRoom is the last room event (room.go).
+	lastRoom []byte
 	// told counts the events that may change what a page reads (every
 	// one broadcast or sent as a session's change), each counted before
 	// it is queued: a reply computed under an older count is from before
@@ -486,7 +488,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	snapshot, _ := json.Marshal(s.registry.List())
-	if _, err := fmt.Fprintf(w, "event: snapshot\ndata: %s\n\n", snapshot); err != nil {
+	if _, err := fmt.Fprintf(w, "event: snapshot\ndata: %s\n\n%s", snapshot, s.events.roomNow()); err != nil {
 		return
 	}
 	if err := rc.Flush(); err != nil {

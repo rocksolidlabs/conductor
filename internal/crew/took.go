@@ -1,0 +1,233 @@
+package crew
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/rocksolidlabs/conductor/ext"
+	"github.com/rocksolidlabs/conductor/internal/sysres"
+)
+
+// What a run took is measured from what Conductor started for it on this
+// machine, its agents, its checks and its servers, by the run each was started
+// for (ext.ProcessRef), and from the folders it made.
+
+// Took is what a run took so far.
+type Took struct {
+	// CPUSeconds is the processor time of its programs that have ended, each
+	// with that of what it started and waited for.
+	CPUSeconds int64 `json:"cpuSeconds"`
+	// MemoryBytes is the most its programs held at once, as seen every
+	// roomEvery; 0 before they were seen.
+	MemoryBytes uint64 `json:"memoryBytes,omitempty"`
+	// DiskBytes is what its folders held when it ended, without the packages
+	// they share (folderSize); 0 before that.
+	DiskBytes uint64 `json:"diskBytes,omitempty"`
+	// TokensIn is what its agents' models were sent, what they had read
+	// before included, and TokensOut what they wrote. Uncounted is how many of
+	// its agents' sessions ended without a count.
+	TokensIn  int64 `json:"tokensIn,omitempty"`
+	TokensOut int64 `json:"tokensOut,omitempty"`
+	Uncounted int   `json:"uncounted,omitempty"`
+}
+
+// tally counts one run's.
+type tally struct {
+	programs     map[int]bool // those running now, by pid
+	last         time.Time    // when one last ended
+	cpu          time.Duration
+	memory, most uint64 // held at the last look, and the most at one
+	disk         uint64
+	tokens       map[string][2]int64 // in and out, by the agent's own session
+	uncounted    map[string]bool     // sessions
+}
+
+// meter holds the tallies of the engine's runs, by id, and what the folders of
+// every run held when they were measured, by their place (room.go).
+type meter struct {
+	mu      sync.Mutex
+	runs    map[string]*tally
+	folders map[string]folder
+}
+
+// add begins a run's tally; drop forgets it.
+func (m *meter) add(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.runs[id] = &tally{programs: map[int]bool{}, tokens: map[string][2]int64{}, uncounted: map[string]bool{}}
+}
+
+func (m *meter) drop(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.runs, id)
+}
+
+// of calls f with the run's tally, if there is one.
+func (m *meter) of(id string, f func(t *tally)) {
+	if m == nil {
+		return // a run made by hand, in a test
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t := m.runs[id]; t != nil {
+		f(t)
+	}
+}
+
+// ranSince says whether a program of the run, or of any run for "", ran after
+// at. The caller holds m.mu.
+func (m *meter) ranSince(run string, at time.Time) bool {
+	for id, t := range m.runs {
+		if (run == "" || run == id) && (len(t.programs) > 0 || t.last.After(at)) {
+			return true
+		}
+	}
+	return false
+}
+
+// only forgets every folder but those there.
+func (m *meter) only(there map[string]bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	maps.DeleteFunc(m.folders, func(root string, _ folder) bool { return !there[root] })
+}
+
+// took is what the run took so far, nil for nothing measured.
+func (m *meter) took(id string) (out *Took) {
+	m.of(id, func(t *tally) {
+		took := Took{CPUSeconds: int64(t.cpu / time.Second), MemoryBytes: t.most, DiskBytes: t.disk, Uncounted: len(t.uncounted)}
+		for _, n := range t.tokens {
+			took.TokensIn, took.TokensOut = took.TokensIn+n[0], took.TokensOut+n[1]
+		}
+		if took != (Took{}) {
+			out = &took
+		}
+	})
+	return out
+}
+
+// look reads what the programs of each run hold now.
+func (m *meter) look() {
+	m.mu.Lock()
+	var pids []int
+	for _, t := range m.runs {
+		pids = slices.AppendSeq(pids, maps.Keys(t.programs))
+	}
+	m.mu.Unlock()
+	held, ok := sysres.Held(pids)
+	if !ok {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, t := range m.runs {
+		t.memory = 0
+		for pid := range t.programs {
+			t.memory += held[pid]
+		}
+		t.most = max(t.most, t.memory)
+	}
+}
+
+// metered is the native Runtime rt, counting what its programs take (Metered).
+type metered struct {
+	ext.Runtime
+	m *meter
+}
+
+// Metered is rt, the Runtime of this machine, with what each program of a run
+// takes counted for the run: the one to start the run's sessions in, too.
+func (e *Engine) Metered(rt ext.Runtime) ext.Runtime {
+	r := metered{rt, e.meter}
+	if pipes, ok := rt.(ext.PipeStarter); ok {
+		return meteredPipes{r, pipes}
+	}
+	return r
+}
+
+// began counts the program pid for run until the function it returns is told
+// the processor time it took.
+func (r metered) began(run string, pid int) (ended func(cpu time.Duration)) {
+	r.m.of(run, func(t *tally) { t.programs[pid] = true })
+	return func(cpu time.Duration) {
+		r.m.of(run, func(t *tally) {
+			delete(t.programs, pid)
+			t.last = time.Now()
+			t.cpu += cpu
+		})
+	}
+}
+
+func (r metered) StartTerminal(ctx context.Context, s ext.TerminalSpec) (ext.Terminal, error) {
+	t, err := r.Runtime.StartTerminal(ctx, s)
+	if err == nil && s.Ref.Run != "" {
+		ended := r.began(s.Ref.Run, t.Process().PID)
+		go func() { <-t.Done(); ended(t.Exit().CPU) }()
+	}
+	return t, err
+}
+
+func (r metered) Serve(ctx context.Context, s ext.CommandSpec) (ext.ServiceProcess, error) {
+	svc, err := r.Runtime.Serve(ctx, s)
+	if err == nil && s.Ref.Run != "" {
+		ended := r.began(s.Ref.Run, svc.Result().Process.PID)
+		go func() { <-svc.Done(); ended(svc.Result().CPU) }()
+	}
+	return svc, err
+}
+
+func (r metered) Run(ctx context.Context, s ext.CommandSpec) ext.CommandResult {
+	if s.Ref.Run == "" {
+		return r.Runtime.Run(ctx, s)
+	}
+	ended, started := func(time.Duration) {}, s.Started
+	s.Started = func(p ext.ProcessInfo) {
+		ended = r.began(s.Ref.Run, p.PID)
+		if started != nil {
+			started(p)
+		}
+	}
+	res := r.Runtime.Run(ctx, s)
+	ended(res.CPU)
+	return res
+}
+
+type meteredPipes struct {
+	metered
+	pipes ext.PipeStarter
+}
+
+func (r meteredPipes) StartPipes(ctx context.Context, s ext.PipeSpec) (ext.Pipes, error) {
+	p, err := r.pipes.StartPipes(ctx, s)
+	if err == nil && s.Ref.Run != "" {
+		ended := r.began(s.Ref.Run, p.Process().PID)
+		go func() { <-p.Done(); ended(p.Exit().CPU) }()
+	}
+	return p, err
+}
+
+// countTokens counts what the agent of a member's session that ended used, as
+// the agent's own record of it says. One that went on from another session of
+// the run counts once, with its whole conversation.
+func (e *Engine) countTokens(r *run, sessionID string) {
+	l, ok := e.lookup(sessionID)
+	if !ok {
+		return
+	}
+	id, in, out, ok := l.ModelTokens()
+	e.meter.of(r.id, func(t *tally) {
+		if !ok {
+			t.uncounted[sessionID] = true
+			return
+		}
+		delete(t.uncounted, sessionID) // its id came after its end
+		t.tokens[id] = [2]int64{in, out}
+	})
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r.touch()
+}

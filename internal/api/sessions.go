@@ -647,7 +647,11 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		// Where the agent keeps its plans outside the folder (#289), from
 		// its adapter and the environment the process was given: the
 		// directory the agent itself writes to.
-		Plans:       agents.PlansDir(agent.Adapter, pty.Lookup(procEnv), cwd),
+		Plans: agents.PlansDir(agent.Adapter, pty.Lookup(procEnv), cwd),
+		ModelTokens: func(id string) (int64, int64, bool) {
+			used, ok := agents.ReadTokens(agent.Adapter, pty.Lookup(procEnv), id)
+			return used.In, used.Out, ok
+		},
 		GivenPrompt: givenPrompt,
 		// A crew member launched to run as a chat (design 14).
 		MemberWay:     req.memberWay,

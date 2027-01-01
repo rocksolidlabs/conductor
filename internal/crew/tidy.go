@@ -98,6 +98,7 @@ func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir stri
 		return err
 	}
 	byID, projects, targets := map[string]ledger.RunFolder{}, map[string]bool{}, map[string][]string{}
+	there := map[string]bool{} // what was measured
 	for _, r := range runs {
 		byID[r.ID] = r
 	}
@@ -114,6 +115,10 @@ func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir stri
 			end = next
 		}
 		info, err := os.Lstat(root)
+		if err == nil {
+			there[root] = true
+			e.measure(ctx, r.ID, root, r.State != ledger.RunRunning, now)
+		}
 		if err != nil || end.State != ledger.RunFinished {
 			continue
 		}
@@ -136,7 +141,11 @@ func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir stri
 	}
 	for cwd := range projects {
 		prunePackages(cwd)
+		packages := filepath.Join(cwd, packagesDir)
+		there[packages] = true
+		e.measure(ctx, "", packages, false, now)
 	}
+	e.meter.only(there)
 	return ctx.Err()
 }
 

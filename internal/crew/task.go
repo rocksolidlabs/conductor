@@ -1880,9 +1880,10 @@ func (e *Engine) pump(r *run) {
 		// A Check again's verification, whatever the pause.
 		e.startRechecks(r)
 	}
-	if !r.managed || r.holdsStarts() || r.paused || r.prereq != prereqPassed || r.ctx.Err() != nil {
+	if !r.managed || r.holdsStarts() || r.paused || r.prereq != prereqPassed || r.ctx.Err() != nil || r.waits != "" {
 		// Nothing is dispatched until the prerequisites passed, whatever
-		// pumps the run meanwhile (steps.go).
+		// pumps the run meanwhile (steps.go), nor while the run waits for
+		// room to begin (room.go).
 		return
 	}
 	r.ready()
@@ -2321,6 +2322,18 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 			case <-ctx.Done():
 			}
 		}
+	}
+	if e.roomFor(r) != "" {
+		// The crew has not begun, and the machine is low: nothing was made,
+		// and the attempt is not spent. It may have begun since.
+		e.afterTransact(r, e.transact(context.Background(), r, func() tx {
+			if !a.closedAt.IsZero() {
+				return tx{}
+			}
+			r.unreserve(a, waitsWords)
+			return ev("attempt.unreserved", map[string]any{"task": t.def.ID, "attempt": a.n, "why": waitsWords})
+		}, nil))
+		return
 	}
 	res, err := e.launcher.Reserve(ctx)
 	if err != nil {

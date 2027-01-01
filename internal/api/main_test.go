@@ -23,6 +23,7 @@ import (
 // way to its time limit.
 func TestMain(m *testing.M) {
 	crew.ShortReadyWaitForTest()
+	crew.NoRoomReadForTest()
 	remove := memoryTemp()
 	code := m.Run()
 	remove()

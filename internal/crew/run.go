@@ -19,6 +19,7 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/session"
+	"github.com/rocksolidlabs/conductor/internal/sysres"
 )
 
 // A run is one launch of a crew. Every member becomes a server session of
@@ -344,6 +345,11 @@ type Run struct {
 	Paused    bool   `json:"paused,omitempty"`
 	PausedWhy string `json:"pausedWhy,omitempty"`
 	Outcome   string `json:"outcome,omitempty"`
+	// Waits says what this machine is low on while the run waits to begin
+	// (room.go): it begins by itself once there is room. Took is what the
+	// run took so far; absent before anything was measured.
+	Waits string `json:"waits,omitempty"`
+	Took  *Took  `json:"took,omitempty"`
 	// FinishedAt is when a managed run's outcome was set: its end, which
 	// nothing logged or ended after it moves (its members' sessions
 	// stopped later among them); absent while it has no outcome.
@@ -435,6 +441,12 @@ type Engine struct {
 	exec    treeExec
 	native  ext.Runtime
 	madeRun bool
+	// meter counts what the runs take (took.go). readMachine reads what the
+	// machine has left (room.go), and holdCrews says that a crew waits for it
+	// (SetWaitForRoom).
+	meter       *meter
+	readMachine func(folder string) sysres.Numbers
+	holdCrews   bool
 	// checkSem bounds the checks running at once (checkSlots).
 	checkSem chan struct{}
 	// envPassthrough is the server's envPassthrough (SetEnvPassthrough):
@@ -859,6 +871,12 @@ type run struct {
 	// refusal before that commit leaves no row of it, by construction
 	// (#623, review round 2).
 	continuation bool
+	// waits says what the machine is low on while the run, not begun, waits
+	// for room, "" otherwise; begun says it does not wait any more (room.go).
+	waits string
+	begun bool
+	// meter is the engine's: what the run took (took.go).
+	meter *meter
 	// pkg is the launch package of a run launched from a ticket
 	// (LaunchPlanned) or of a continuation of one; nil for any other run.
 	pkg *runPackage
@@ -1069,9 +1087,12 @@ type member struct {
 func NewEngine(l Launcher, lookup func(sessionID string) (*session.Local, bool)) *Engine {
 	root, cut := context.WithCancel(context.Background())
 	life, endLife := context.WithCancel(context.Background())
-	return &Engine{launcher: l, lookup: lookup, await: AwaitReady, now: time.Now, boxQuiet: boxQuietPeriod, boxNow: time.Now,
-		runs: map[string]*run{}, offered: local.Native(), exec: execFor(local.Native()), native: local.Native(), teardownRoot: root, teardownCut: cut, boot: newBoot(),
-		life: life, endLife: endLife}
+	e := &Engine{launcher: l, lookup: lookup, await: AwaitReady, now: time.Now, boxQuiet: boxQuietPeriod, boxNow: time.Now,
+		runs: map[string]*run{}, teardownRoot: root, teardownCut: cut, boot: newBoot(), life: life, endLife: endLife,
+		meter: &meter{runs: map[string]*tally{}, folders: map[string]folder{}}, readMachine: readMachine, holdCrews: true}
+	e.native = e.Metered(local.Native())
+	e.offered, e.exec = e.native, execFor(e.native)
+	return e
 }
 
 // Launch is LaunchHeld for a caller that needs nothing more of the run once
@@ -1473,6 +1494,8 @@ func (e *Engine) startImmediate(ctx context.Context, r *run) (*Run, error) {
 	defer cancel()
 	defer context.AfterFunc(r.ctx, cancel)()
 
+	// A crew with tasks looks for room as its first attempt starts (dispatch).
+	waits := !r.managed && e.roomFor(r) != ""
 	e.mu.Lock()
 	if r.stopping {
 		foreign := r.foreign
@@ -1489,7 +1512,7 @@ func (e *Engine) startImmediate(ctx context.Context, r *run) (*Run, error) {
 	}
 	var starts []*member
 	for _, m := range r.members {
-		if m.def.Start.When == StartImmediately && r.reserve(m) {
+		if !waits && m.def.Start.When == StartImmediately && r.reserve(m) {
 			starts = append(starts, m)
 		}
 	}
@@ -1549,7 +1572,7 @@ func (e *Engine) addRun(c Crew, p prepared, label, id string, pkg *runPackage) (
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &run{crewID: c.ID, name: c.Name, label: label, goal: c.Goal, cwd: c.Cwd, isolation: c.Isolation, prefix: p.prefix,
 		yolo: c.Yolo != nil && *c.Yolo, way: c.Way, changed: e.OnRunChange, startedAt: time.Now().UTC(), ctx: ctx, cancel: cancel, launching: true, managed: c.Managed(),
-		class: p.opts.Class, request: p.opts.Request, people: c.clone().People, continuation: p.continuation}
+		class: p.opts.Class, request: p.opts.Request, people: c.clone().People, continuation: p.continuation, meter: e.meter}
 	// Its openings take a spare while the router routes policies, which the
 	// engine is told once, before it runs anything.
 	r.dec.spares = e.RoutesPolicies()
@@ -1624,6 +1647,7 @@ func (e *Engine) addRun(c Crew, p prepared, label, id string, pkg *runPackage) (
 	defer e.mu.Unlock()
 	e.evict(r.class)
 	e.runs[r.id] = r
+	e.meter.add(r.id)
 	e.held.Store(r.id, struct{}{})
 	e.order = append(e.order, r)
 	switch {
@@ -2816,7 +2840,7 @@ func (e *Engine) stop(ctx context.Context, r *run) error {
 	e.mu.Lock()
 	if r.stoppedAt == nil {
 		now := time.Now().UTC()
-		r.stoppedAt = &now
+		r.stoppedAt, r.waits = &now, ""
 		r.note(session.ActivityStatus, "%s", cmp.Or(r.stopNote, "stopped"))
 		if r.managed {
 			// Told once recordStop commits it (noteEnd waits for that).
@@ -2958,6 +2982,9 @@ func (e *Engine) idle(r *run) bool {
 		// (preview.go): forgotten, its teardown would end its services.
 		return false
 	}
+	if r.waits != "" {
+		return false // it begins once there is room (room.go)
+	}
 	for _, m := range r.members {
 		if m.state.Status == MemberStarting {
 			return false
@@ -3013,6 +3040,7 @@ func (e *Engine) forget(r *run) {
 		return
 	}
 	delete(e.runs, r.id)
+	e.meter.drop(r.id)
 	e.held.Delete(r.id)
 	e.order = slices.DeleteFunc(e.order, func(o *run) bool { return o == r })
 	for _, m := range r.members {
@@ -3194,7 +3222,7 @@ func (r *run) snapshot(withDiffs, withChat bool) Run {
 	out := Run{ID: r.id, CrewID: r.crewID, Name: r.name, Label: r.label, Goal: r.goal, Cwd: r.cwd, Isolation: r.isolation, Yolo: r.yolo,
 		Class: r.class, Request: r.request,
 		StartedAt: r.startedAt, StoppedAt: r.stoppedAt, Members: make([]MemberState, 0, len(r.members)),
-		ResumedFrom: r.resumedFrom, ResumedBy: r.resumedBy,
+		ResumedFrom: r.resumedFrom, ResumedBy: r.resumedBy, Waits: r.waits, Took: r.meter.took(r.id),
 		Log: append([]session.ActivityEntry{}, r.log...), People: Crew{People: r.people}.clone().People}
 	for _, m := range r.members {
 		st := m.state
@@ -3425,6 +3453,14 @@ func AwaitReady(ctx context.Context, l *session.Local, held func(question string
 // bounds are read without a lock.
 func ShortReadyWaitForTest() {
 	productReady = readyWait{poll: 25 * time.Millisecond, quiet: 250 * time.Millisecond, min: 250 * time.Millisecond}
+}
+
+// NoRoomReadForTest has every engine made from now on find no number of this
+// machine's, which holds no crew back (room.go), for a package whose tests
+// launch crews: what the machine they run on has left is not theirs. It is
+// called before any engine is made (a TestMain).
+func NoRoomReadForTest() {
+	readMachine = func(string) sysres.Numbers { return sysres.Numbers{} }
 }
 
 // SetNotReadyForTest makes the engine's readiness wait answer, once gate

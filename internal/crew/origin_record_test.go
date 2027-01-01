@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,14 +125,14 @@ func TestOlderReaderRefusesAndKeepsTheRecord(t *testing.T) {
 }
 
 // The frozen type is the run type as it was: every member of today's Run
-// but Origin and FinishedAt (a managed run's end, #1193), in the same
-// order with the same tags. A record that carries either is refused by
-// the older build's strict reader and left as it was.
+// but Origin, FinishedAt (a managed run's end, #1193), Waits and Took (#1490),
+// in the same order with the same tags. A record that carries one is refused
+// by the older build's strict reader and left as it was.
 func TestTheOlderRunTypeIsTodaysWithoutOrigin(t *testing.T) {
 	var today, older []string
 	rt := reflect.TypeFor[Run]()
 	for i := range rt.NumField() {
-		if f := rt.Field(i); f.Name != "Origin" && f.Name != "FinishedAt" {
+		if f := rt.Field(i); !slices.Contains([]string{"Origin", "FinishedAt", "Waits", "Took"}, f.Name) {
 			today = append(today, f.Name+" "+string(f.Tag))
 		}
 	}

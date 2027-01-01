@@ -97,6 +97,7 @@ func (e *Engine) OnChange(info session.Info) {
 	// The last member's session ending finishes the run.
 	if info.Status.Ended() {
 		e.noteEnd(sm.r.id)
+		go e.countTokens(sm.r, info.ID)
 	}
 }
 

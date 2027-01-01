@@ -717,6 +717,10 @@ func New(cfg *config.Config, cat catalog.Catalog, log *slog.Logger, web http.Han
 		s.stopExtensions()
 		return nil, err
 	}
+	// A member's session starts in the native Runtime that counts what the
+	// run takes, as its checks do.
+	s.native = s.runs.Metered(s.native)
+	s.runs.SetWaitForRoom(cfg.CrewsWaitForRoom())
 	s.runOf = func(sessionID string) (string, bool) {
 		runID, _, ok := s.runs.MemberOf(sessionID)
 		return runID, ok
@@ -1723,10 +1727,14 @@ func newInstance() string {
 }
 
 // RunMaintenance garbage-collects ended sessions, and has the engine remove the
-// folders of finished runs whose work is merged, until ctx is cancelled.
+// folders of finished runs whose work is merged and watch the room that this
+// machine has left, until ctx is cancelled.
 func (s *Server) RunMaintenance(ctx context.Context) {
 	if s.ledger != nil {
 		go s.runs.TidyFolders(ctx, s.ledger, s.worksIn, s.log)
+	}
+	if !s.cfg.Switchyard.Enabled {
+		go s.runs.WatchRoom(ctx, s.cfg.DefaultCwd, s.events.room)
 	}
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()

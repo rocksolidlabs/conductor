@@ -247,7 +247,7 @@ func TestAnOlderEndNeverOverwritesANewerRecord(t *testing.T) {
 // of a run that ended is left as it is (#153).
 func TestARecordOfARunStillRunningIsInterruptedWhenTheRecordsOpen(t *testing.T) {
 	rs, runsDir := newRecords(t)
-	running := Run{ID: "crew-0123abcd", CrewID: "crew", Name: "Crew", State: RunNeedsInput, NeedsInput: 1, StartedAt: time.Now().UTC(),
+	running := Run{ID: "crew-0123abcd", CrewID: "crew", Name: "Crew", State: RunNeedsInput, NeedsInput: 1, StartedAt: time.Now().UTC(), Waits: "1 GB of memory free, less than 2 GB",
 		Members: []MemberState{{Name: "a", AgentID: "cat", Status: MemberRunning, NeedsInput: true}, {Name: "b", AgentID: "cat", Status: MemberStarting}, {Name: "c", AgentID: "cat", Status: MemberPending}, {Name: "d", AgentID: "cat", Status: MemberEnded}}}
 	if err := rs.Save(running); err != nil {
 		t.Fatal(err)
@@ -272,7 +272,7 @@ func TestARecordOfARunStillRunningIsInterruptedWhenTheRecordsOpen(t *testing.T) 
 	if err != nil || !ok {
 		t.Fatalf("the running run's record: %v %v", ok, err)
 	}
-	if got.State != RunInterrupted || got.NeedsInput != 0 || got.StoppedAt != nil {
+	if got.State != RunInterrupted || got.NeedsInput != 0 || got.StoppedAt != nil || got.Waits != "" {
 		t.Fatalf("not interrupted: %+v", got)
 	}
 	for _, m := range got.Members {

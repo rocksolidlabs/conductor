@@ -1164,7 +1164,7 @@ func Recovered(rec Run, from Loaded) Run {
 		rec.State = RunFinished
 	}
 	rec.Managed = &Managed{Revision: from.Run.Revision}
-	rec.Paused, rec.PausedWhy, rec.Outcome, rec.NeedsInput = from.Run.Paused, from.Run.PausedWhy, from.Run.Outcome, 0
+	rec.Paused, rec.PausedWhy, rec.Outcome, rec.NeedsInput, rec.Waits = from.Run.Paused, from.Run.PausedWhy, from.Run.Outcome, 0, ""
 	// Its end is the ledger's: the moment its outcome was set, as its row
 	// keeps it.
 	rec.FinishedAt = nil

@@ -171,6 +171,7 @@ class Sitting:
         env = {k: os.environ[k] for k in ("PATH", "LANG", "USER") if k in os.environ}
         env.update(HOME=str(where / "home"), SHELL="/bin/sh", CONDUCTOR_DATA_DIR=str(where / "data"), CONDUCTOR_WORKBENCH_TOKEN=TOKEN)
         env.update(CONDUCTOR_REACH="off", CONDUCTOR_RENDEZVOUS="0", CONDUCTOR_ALLOWED_ROOTS=str(where / "home"), CONDUCTOR_DEFAULT_CWD=str(where / "home" / "repo"))
+        env.update(CONDUCTOR_CREWS_WAIT_FOR_ROOM="0")  # the machine's own free room decides nothing here
         self.log = where / "server.log"
         with open(self.log, "wb") as out:
             argv = [str(binary), "serve", "--config", str(where / "conductor.json"), "--listen", self.url.removeprefix("http://")]
