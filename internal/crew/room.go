@@ -21,9 +21,9 @@ import (
 // machine, begins the crew that has waited longest if it can, and tells what
 // is left and what the crews take.
 //
-// A crew begins in one step (begin): one with tasks as its first attempt has its
-// place among the sessions, one without as it starts. One that continues what
-// had begun, or goes on with a conversation, has begun (run.begun).
+// A crew begins in one step (begin): one with tasks in the change that gives an
+// attempt its worktree, one without as it starts. One that continues what had
+// begun, or goes on with a conversation, has begun (run.begun).
 
 // roomEvery is how often the machine is looked at, roomWait the most one look
 // at it may take (a disk may not answer; its number is not known then, and
@@ -85,34 +85,34 @@ func (e *Engine) machine(folder string) sysres.Numbers {
 	}
 }
 
-// begin has r begin, unless it has, while the machine has room and nobody
-// paused it. It says why it does not, as a task's reason; r.waits is what is
-// low. A Brakeman turn is no crew, and a run on another machine takes its room
+// lowFor says what the machine is low on for r, "" when r has begun or need not
+// wait: a Brakeman turn is no crew, and a run on another machine takes its room
 // there. The caller does not hold e.mu.
-func (e *Engine) begin(r *run) (why string) {
+func (e *Engine) lowFor(r *run) string {
 	e.mu.Lock()
-	free, low := !e.holdCrews || r.begun || r.class != "" || r.rt.Where() != ext.WhereNative, ""
+	look := e.holdCrews && !r.begun && r.class == "" && r.rt.Where() == ext.WhereNative
 	e.mu.Unlock()
-	if !free {
-		low = e.machine(r.cwd).Low()
+	if !look {
+		return ""
 	}
-	e.mu.Lock()
-	waited := r.waits != ""
+	return e.machine(r.cwd).Low()
+}
+
+// begin has r begin, unless it has, while the machine is low on nothing (low)
+// and nobody paused it. It says why it does not, as a task's reason. The caller
+// holds e.mu.
+func (r *run) begin(low string) (why string) {
 	switch {
-	case free || r.begun: // another of its tasks may have begun it meanwhile
+	case r.begun: // another of its tasks may have begun it meanwhile
 		low = ""
 	case low != "":
-		if why = waitsWords; !waited {
+		if why = waitsWords; r.waits == "" {
 			r.note(session.ActivityStatus, "%s: %s", waitsWords, low)
 		}
 	case r.paused:
 		why = "the run is paused"
 	}
 	r.waits, r.begun = low, why == ""
-	e.mu.Unlock()
-	if waited && why == "" { // another of its tasks found the machine low a moment ago
-		e.pumpLocked(r)
-	}
 	return why
 }
 

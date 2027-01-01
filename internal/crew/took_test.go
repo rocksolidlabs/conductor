@@ -242,6 +242,35 @@ func TestAConversationOfTwoRunsIsCountedOnce(t *testing.T) {
 	took(second.ID, 50, 5)
 }
 
+// A conversation that goes on in a new session before the record of the last one
+// was read is counted once: each session has what was used while it ran.
+func TestAConversationThatGoesOnBeforeItWasReadIsCountedOnce(t *testing.T) {
+	e, fl := readyEngine(t)
+	fl.reading = make(chan struct{})
+	run, err := e.Launch(t.Context(), testCrew(immediate("lead", "lead it")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, used := range []int64{100, 50} {
+		if i > 0 {
+			if _, err := e.ResumeMember(t.Context(), run.ID, "lead", "talk"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		waitStatus(t, e, run.ID, "lead", MemberRunning, 10*time.Second)
+		l, p := fl.member("lead")
+		l.SetAgentSession(session.AgentSession{ID: "talk", Resumable: true, Source: session.AgentSessionHook})
+		fl.uses("talk", time.Now(), used, used/10)
+		p.End(0)
+		waitStatus(t, e, run.ID, "lead", MemberEnded, 5*time.Second)
+	}
+	close(fl.reading)
+	waitFake(t, "both sessions counted", func() bool { r, _ := e.Get(run.ID); return r.Took != nil && r.Took.Uncounted == 0 })
+	if got := *theRun(t, e, run.ID).Took; got != (Took{TokensIn: 150, TokensOut: 15}) {
+		t.Errorf("the run took %+v", got)
+	}
+}
+
 // A run that ends while its agent's record is still to be read says so in its
 // own, so that a server that ends then leaves nothing out in silence.
 func TestAnEndedRunsRecordNamesWhatIsNotReadYet(t *testing.T) {

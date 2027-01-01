@@ -1500,8 +1500,9 @@ func (e *Engine) startImmediate(ctx context.Context, r *run) (*Run, error) {
 	defer cancel()
 	defer context.AfterFunc(r.ctx, cancel)()
 
+	low := ""
 	if !r.managed { // a crew with tasks begins with its first attempt (dispatch)
-		e.begin(r)
+		low = e.lowFor(r)
 	}
 	e.mu.Lock()
 	if r.stopping {
@@ -1516,6 +1517,9 @@ func (e *Engine) startImmediate(ctx context.Context, r *run) (*Run, error) {
 		}
 		// Stopped before any start was reserved: the run stays, stopped.
 		return nil, ErrRunStopped
+	}
+	if !r.managed {
+		r.begin(low)
 	}
 	var starts []*member
 	for _, m := range r.members {

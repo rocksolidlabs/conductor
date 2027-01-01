@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// What a session used since a moment is read from the agent's own record of it:
+// What a session used in a time is read from the agent's own record of it:
 // Claude Code's answers once each, its helpers' with them, and what Codex's total
 // grew by, also when it began anew.
 func TestReadTokens(t *testing.T) {
@@ -43,23 +43,25 @@ func TestReadTokens(t *testing.T) {
 	}
 	write("codex/sessions/2026/12/31/rollout-2026-12-31T10-00-00-two.jsonl",
 		total("00", "100", "10"), `{"type":"event_msg","payload":{"type":"token_count","info":null}}`, total("05", "250", "30"), total("05", "250", "30"), total("06", "40", "4"), total("07", "60", "6"))
-	began, later := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 31, 10, 3, 0, 0, time.UTC)
+	began, later, over := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 31, 10, 3, 0, 0, time.UTC), time.Date(2026, 12, 31, 11, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
-		agent, id string
-		since     time.Time
-		want      Tokens
-		ok        bool
+		agent, id    string
+		since, until time.Time
+		want         Tokens
+		ok           bool
 	}{
-		{"claude", "one", began, Tokens{In: 1323, Out: 22}, true},
-		{"claude", "one", later, Tokens{In: 2, Out: 7}, true},
-		{"codex", "two", began, Tokens{In: 310, Out: 36}, true},
-		{"codex", "two", later, Tokens{In: 210, Out: 26}, true},
-		{"claude", "none", began, Tokens{}, false},
-		{"codex", "", began, Tokens{}, false},
-		{"gemini", "one", began, Tokens{}, false},
+		{"claude", "one", began, over, Tokens{In: 1323, Out: 22}, true},
+		{"claude", "one", later, over, Tokens{In: 2, Out: 7}, true},
+		{"claude", "one", began, later, Tokens{In: 1321, Out: 15}, true},
+		{"codex", "two", began, over, Tokens{In: 310, Out: 36}, true},
+		{"codex", "two", later, over, Tokens{In: 210, Out: 26}, true},
+		{"codex", "two", began, later, Tokens{In: 100, Out: 10}, true},
+		{"claude", "none", began, over, Tokens{}, false},
+		{"codex", "", began, over, Tokens{}, false},
+		{"gemini", "one", began, over, Tokens{}, false},
 	} {
-		if got, ok := ReadTokens(c.agent, env, c.id, c.since); got != c.want || ok != c.ok {
-			t.Errorf("%s %q since %v: %+v %v, not %+v %v", c.agent, c.id, c.since, got, ok, c.want, c.ok)
+		if got, ok := ReadTokens(c.agent, env, c.id, c.since, c.until); got != c.want || ok != c.ok {
+			t.Errorf("%s %q from %v to %v: %+v %v, not %+v %v", c.agent, c.id, c.since, c.until, got, ok, c.want, c.ok)
 		}
 	}
 }

@@ -361,6 +361,85 @@ func TestACancelledLookIsNoBeginning(t *testing.T) {
 	}
 }
 
+// A run begins with the attempt that gets a worktree, and with nothing before it:
+// not with one cancelled while the machine was looked at, and not with one the
+// ledger refused. The run looks again at its next attempt.
+func TestARunBeginsWithItsAttemptsWorktree(t *testing.T) {
+	ask := func(t *testing.T, e *Engine, m *fakeMachine, dir, id string, again func() error) {
+		t.Helper()
+		m.set(dir, 9)
+		if err := again(); err != nil {
+			t.Fatal(err)
+		}
+		waitTaskWhere(t, e, id, "build", "given back", func(ts TaskState) bool { return ts.State == ledger.TaskReady && ts.Reason == waitsWords })
+		if r := theRun(t, e, id); r.Waits != "9 GB of disk free, less than 10 GB" {
+			t.Errorf("the run waits %q", r.Waits)
+		}
+	}
+	t.Run("cancelled", func(t *testing.T) {
+		e, fl, _ := managedEngine(t)
+		m := onMachine(e)
+		var once sync.Once
+		e.readMachine = func(folder string) sysres.Numbers {
+			once.Do(func() {
+				e.mu.Lock()
+				id := e.order[0].id
+				e.mu.Unlock()
+				if err := e.CancelTask(t.Context(), id, "build"); err != nil {
+					t.Error(err)
+				}
+			})
+			return m.read(folder)
+		}
+		dir := newRepo(t)
+		run := launchManaged(t, e, repoCrew(dir, work("build", "lead"), work("side", "other", "build")))
+		waitTaskWhere(t, e, run.ID, "build", "cancelled", func(ts TaskState) bool { return ts.State == ledger.TaskCancelled })
+		e.mu.Lock()
+		r := e.runs[run.ID]
+		e.mu.Unlock()
+		r.starts.Wait() // its dispatch is over
+		ask(t, e, m, dir, run.ID, func() error { return e.RetryTask(t.Context(), run.ID, "build") })
+		if n := fl.launches(); n != 0 {
+			t.Errorf("%d sessions started", n)
+		}
+	})
+	t.Run("refused", func(t *testing.T) {
+		e, fl, l := managedEngine(t)
+		m := onMachine(e)
+		l.failOn, l.failOnce = "attempt.reserved", true
+		dir := newRepo(t)
+		run := launchManaged(t, e, repoCrew(dir, work("build", "lead")))
+		waitFake(t, "the run paused", func() bool { r, _ := e.Get(run.ID); return r.Paused })
+		ask(t, e, m, dir, run.ID, func() error { return e.PauseRun(t.Context(), run.ID, false) })
+		if n := fl.launches(); n != 0 {
+			t.Errorf("%d sessions started", n)
+		}
+	})
+}
+
+// A pause before a run's first attempt has its place holds it, also in a run that
+// waits for no room.
+func TestAPauseHoldsAFirstAttemptWithoutAWorktree(t *testing.T) {
+	e, fl, _ := managedEngine(t)
+	e.SetWaitForRoom(false)
+	hold := make(chan struct{})
+	fl.reserveHold = hold
+	run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
+	waitAttempt(t, e, run.ID, "build", ledger.AttemptReserved)
+	if err := e.PauseRun(t.Context(), run.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	close(hold)
+	waitTaskWhere(t, e, run.ID, "build", "given back", func(ts TaskState) bool { return ts.State == ledger.TaskReady && ts.Attempts == 0 && ts.Reason != "" })
+	if n := fl.launches(); n != 0 {
+		t.Errorf("%d sessions started in a paused run", n)
+	}
+	if err := e.PauseRun(t.Context(), run.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+}
+
 // A crew that stopped before it began, and is continued, waits as it did; one
 // that had begun goes on.
 func TestAContinuedCrewWaitsUnlessItHadBegun(t *testing.T) {

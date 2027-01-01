@@ -15,17 +15,17 @@ import (
 // what it wrote.
 type Tokens struct{ In, Out int64 }
 
-// ReadTokens reads what the session id of adapter agentID's agent used since a
-// moment, from the record the agent keeps of it under the folder its process's
-// environment names (getenv). Numbers and times alone are taken from it. ok is
-// false for an agent that keeps none Conductor can read, and for a session with
-// no record.
-func ReadTokens(agentID string, getenv func(string) string, id string, since time.Time) (t Tokens, ok bool) {
+// ReadTokens reads what the session id of adapter agentID's agent used from one
+// moment to another, from the record the agent keeps of it under the folder its
+// process's environment names (getenv). Numbers and times alone are taken from
+// it. ok is false for an agent that keeps none Conductor can read, and for a
+// session with no record.
+func ReadTokens(agentID string, getenv func(string) string, id string, since, until time.Time) (t Tokens, ok bool) {
 	a, found := Get(agentID)
 	if !found || a.Tokens == nil || id == "" {
 		return Tokens{}, false
 	}
-	return a.Tokens(getenv, id, since)
+	return a.Tokens(getenv, id, since, until)
 }
 
 // maxRecordLine is the longest line of a record that is read: one that holds a
@@ -76,7 +76,7 @@ func recordLine(r *bufio.Reader) (line []byte, err error) {
 // each answer's line, one for every piece of it, holds the whole answer's use.
 // Seen in 2.1.358: <config>/projects/<folder>/<id>.jsonl, and the helpers' files
 // in <id>/subagents.
-func claudeTokens(getenv func(string) string, id string, since time.Time) (Tokens, bool) {
+func claudeTokens(getenv func(string) string, id string, since, until time.Time) (Tokens, bool) {
 	dir := configDir(getenv, "CLAUDE_CONFIG_DIR", ".claude")
 	if dir == "" {
 		return Tokens{}, false
@@ -99,7 +99,7 @@ func claudeTokens(getenv func(string) string, id string, since time.Time) (Token
 				} `json:"usage"`
 			} `json:"message"`
 		}
-		if json.Unmarshal(line, &l) == nil && l.Type == "assistant" && !l.At.Before(since) {
+		if json.Unmarshal(line, &l) == nil && l.Type == "assistant" && !l.At.Before(since) && !l.At.After(until) {
 			u := l.Message.Usage
 			answers[l.Message.ID] = Tokens{In: u.Input + u.Write + u.Read, Out: u.Output}
 		}
@@ -114,7 +114,7 @@ func claudeTokens(getenv func(string) string, id string, since time.Time) (Token
 // codexTokens adds up what the totals in a Codex session's record grew by: each
 // counts the whole session so far. Seen in 0.179.0:
 // <config>/sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl.
-func codexTokens(getenv func(string) string, id string, since time.Time) (sum Tokens, ok bool) {
+func codexTokens(getenv func(string) string, id string, since, until time.Time) (sum Tokens, ok bool) {
 	dir := configDir(getenv, "CODEX_HOME", ".codex")
 	if dir == "" {
 		return Tokens{}, false
@@ -142,7 +142,7 @@ func codexTokens(getenv func(string) string, id string, since time.Time) (sum To
 		if now.In < last.In || now.Out < last.Out {
 			last = Tokens{} // it began to count anew
 		}
-		if !l.At.Before(since) {
+		if !l.At.Before(since) && !l.At.After(until) {
 			sum.In, sum.Out = sum.In+now.In-last.In, sum.Out+now.Out-last.Out
 		}
 		last = now

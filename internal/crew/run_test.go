@@ -413,7 +413,7 @@ func (f *fakeLauncher) member(name string) (*session.Local, *sessiontest.FakePro
 	return l, p
 }
 
-func (f *fakeLauncher) count(id string, since time.Time) (in, out int64, ok bool) {
+func (f *fakeLauncher) count(id string, since, until time.Time) (in, out int64, ok bool) {
 	f.mu.Lock()
 	f.counted++
 	f.counting++
@@ -429,7 +429,7 @@ func (f *fakeLauncher) count(id string, since time.Time) (in, out int64, ok bool
 	f.counting--
 	uses, ok := f.used[id]
 	for _, u := range uses {
-		if !u.at.Before(since) {
+		if !u.at.Before(since) && !u.at.After(until) {
 			in, out = in+u.in, out+u.out
 		}
 	}
