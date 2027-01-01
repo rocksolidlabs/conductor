@@ -140,7 +140,8 @@ func (a *player) key(k string) {
 
 // draw draws the agent as one frame: Claude Code shows seven rows of a longer
 // box and scrolls its mark away; Codex's footer names a key only while its box
-// is empty.
+// is empty. It ends once the session shows the frame, as a turn of seconds
+// does: a done that is there before its screen has its reminder held back.
 func (a *player) draw() {
 	a.mu.Lock()
 	rule, above, box, asks := claudeRule, claudeRule, a.box, a.asks
@@ -166,7 +167,25 @@ func (a *player) draw() {
 	if asks {
 		screen = []string{rule, " Bash command", "", "   ls", "", " Do you want to proceed?", " " + mark + " 1. Yes", "   2. No", "", " Esc to cancel"}
 	}
-	_ = a.p.Print("\x1b[?2026h\x1b[2J\x1b[H" + strings.Join(screen, "\r\n") + "\x1b[?2026l")
+	frame := strings.Join(screen, "\r\n")
+	_ = a.p.Print("\x1b[?2026h\x1b[2J\x1b[H" + frame + "\x1b[?2026l")
+	boxUntil(10*time.Second, func() bool {
+		select {
+		case <-a.p.Done():
+			return true
+		default:
+			return strings.Contains(trimmed(a.l.ScreenLines(24)), trimmed(strings.Split(frame, "\r\n")))
+		}
+	})
+}
+
+// trimmed is the rows as one text, each without the blanks at its end.
+func trimmed(rows []string) string {
+	var b strings.Builder
+	for _, r := range rows {
+		b.WriteString(strings.TrimRight(r, " ") + "\n")
+	}
+	return b.String()
 }
 
 // ask shows the agent's permission question, an Enter its Yes, or takes it away.
