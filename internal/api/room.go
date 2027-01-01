@@ -7,8 +7,8 @@ import (
 )
 
 // maxRoomEvent bounds a room event's data: its numbers, the words of what is
-// low, and crew's most crews.
-const maxRoomEvent = 4096
+// low, and crew's most crews and pieces of heavy work.
+const maxRoomEvent = 16 << 10
 
 // room tells the pages what this machine has left and what the crews take of it
 // (crew.Engine.WatchRoom), and keeps it for the next page that opens. It is as

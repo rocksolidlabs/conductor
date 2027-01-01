@@ -34,6 +34,8 @@ type handoff struct {
 	// 0 for a legacy handoff: entered, the message is recorded delivered;
 	// dropped, it waits for the recipient's next session.
 	seq int64
+	// job is the job whose end the line tells (job.go), nil for another line.
+	job *job
 }
 
 // oneLine makes one line of what the engine types, a handoff's message or a
@@ -146,14 +148,26 @@ func (e *Engine) handoff(r *run, from *member, entry session.ActivityEntry) {
 	if len(to.handoffs) >= maxHandoffs {
 		r.dropOldest(to)
 	}
-	to.handoffs = append(to.handoffs, handoff{from: from.def.Name, text: handoffText(from.def.Name, entry.Message)})
+	e.hand(r, to, local, handoff{from: from.def.Name, text: handoffText(from.def.Name, entry.Message)})
+}
+
+// hand queues h for the member to, whose session is l, and has it typed. The
+// caller holds e.mu.
+func (e *Engine) hand(r *run, to *member, l *session.Local, h handoff) {
+	to.handoffs = append(to.handoffs, h)
+	e.startDelivery(r, to, l)
+}
+
+// startDelivery has what waits for the member to typed into l, its session. The
+// caller holds e.mu.
+func (e *Engine) startDelivery(r *run, to *member, l *session.Local) {
 	if to.delivering.Load() {
 		to.poke()
 		return
 	}
 	to.delivering.Store(true)
 	r.deliveries.Add(1)
-	go e.deliver(r, to, local)
+	go e.deliver(r, to, l)
 }
 
 // dropOldest drops the oldest handoff waiting for m, to make room. The caller
@@ -261,18 +275,19 @@ func (e *Engine) deliver(r *run, m *member, l *session.Local) {
 		if row {
 			text = h.line
 		}
+		typed := h // what the callback reads, while h goes on changing here
 		res, err := l.Submit(r.ctx, session.Submission{Text: text, Row: row, Pressed: h.pressed, ByName: typedBy, UnlessWaiting: true, RunDelivered: r.delivers(), Finished: func(res session.SubmitResult, err error) {
 			// A handoff accepted while the program took it slowly
 			// (session.ErrSubmitPending) is told here how it ended, as
 			// one that ends at once is below.
 			e.mu.Lock()
 			defer e.mu.Unlock()
-			r.noteHandoffEnd(h, m.def.Name, res, err)
+			r.noteHandoffEnd(typed, m.def.Name, res, err)
 			switch {
-			case h.seq > 0 && res.Entered:
-				go e.delivered(r, h.seq)
-			case h.seq > 0 && !res.Typed && !res.Unconfirmed:
-				go e.untyped(r, h.seq, gone(r, l, err))
+			case typed.seq > 0 && res.Entered:
+				go e.delivered(r, typed.seq)
+			case typed.seq > 0 && !res.Typed && !res.Unconfirmed:
+				go e.untyped(r, typed.seq, gone(r, l, err))
 			}
 		}})
 		if e.tried != nil {

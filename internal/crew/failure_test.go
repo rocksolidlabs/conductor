@@ -593,7 +593,7 @@ func TestClassifyFailure(t *testing.T) {
 			return []classCase{{a: a, r: r, class: FailureCode, words: "exited 3; a process it left behind held its output"}}
 		}},
 		{"code: a timeout queued behind another check's slot", func(t *testing.T) []classCase {
-			a, r := timedOutBehindTheSlot(t)
+			a, r := timedOutBehindAnother(t)
 			return []classCase{{a: a, r: r, class: FailureCode, words: "timed out after 1 s: a hang in the code, or a machine too slow"}}
 		}},
 	}
@@ -697,30 +697,21 @@ func recovered(t *testing.T, k classCase) classCase {
 	return out
 }
 
-// timedOutBehindTheSlot runs a check allowed 1 s that never ends, queued
-// behind another check that holds the server's one check slot (the
-// engine's own, checkSlots) until the queued receipt has waited more than
+// timedOutBehindAnother runs a check allowed 1 s that never ends, in the line
+// behind other work until its receipt has waited more than
 // twice its timeout: the receipt's span counts that wait, and its class's
 // words must not. It returns the attempt and the receipt.
-func timedOutBehindTheSlot(t *testing.T) (ledger.AttemptRow, ledger.CheckRow) {
+func timedOutBehindAnother(t *testing.T) (ledger.AttemptRow, ledger.CheckRow) {
 	t.Helper()
 	dir := newRepo(t)
 	e, _, l := managedEngine(t)
-	slot := e.checkSlots()
-	slot <- struct{}{} // another check runs
-	held := true
-	t.Cleanup(func() {
-		if held {
-			<-slot
-		}
-	})
+	other := inLine(&e.line, "another") // it is at work
 	check := shStep("e2e", "sleep 30")
 	check.TimeoutSeconds = 1
 	run, _ := firstResult(t, e, buildWith(dir, check))
 	queued := l.rowWhen(t, run.ID, "build", 1, "e2e", 1, func(c ledger.CheckRow) bool { return c.State == ledger.CheckStarted })
 	waitFake(t, "the check queued for 3 s", func() bool { return time.Since(queued.StartedAt) > 3*time.Second })
-	<-slot
-	held = false
+	e.line.leave(other)
 	a, r := endedAs(t, l, run.ID, ledger.AttemptFailed, "e2e", 1)
 	stopRun(t, e, run.ID)
 	if !r.TimedOut || r.FinishedAt.Sub(r.StartedAt) < 3*time.Second {

@@ -32,6 +32,12 @@ const taskUsage = `Usage:
                                                say what stops your attempt; the people watching see it and are asked
   conductor task checkpoint --done TEXT --remaining TEXT [--notes TEXT]
                                                save where you got to, tied to your worktree's commit (commit first)
+  conductor task job [--timeout SECONDS] [--] COMMAND ARG...
+  conductor task job --check ID                hand over heavy work, a whole test suite or a build, or a check by its id:
+                                               it runs in your worktree once the machine has room; prints the end of what it
+                                               said, its log is .conductor/job.log; exits as it did; cut off, the job goes on
+                                               and one line here tells you how it ended
+  conductor task job [--stop]                  wait for your last job again, or stop it
   conductor task app [--again]                 start your worktree's app, the services of its project manifest, and wait
                                                for it; --again starts one that runs anew, on your code as it is
   conductor task ticket [--json]               print the Dispatch ticket your run was launched from or is linked to, or its JSON
@@ -146,6 +152,8 @@ func runTask(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
+	case "job":
+		return runTaskJob(ctx, rest, stdout, stderr)
 	case "context", "result", "send", "inbox", "ack", "blocked", "checkpoint", "app", "ticket", "decide", "decision", "withdraw", "lookup":
 	default:
 		fmt.Fprint(stderr, taskUsage)
@@ -245,11 +253,10 @@ func runTask(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 			return 2, fmt.Errorf("task decide: %w", err)
 		}
 	}
-	c, err := crewClientFromEnv(os.Getenv)
+	c, err := taskClient()
 	if err != nil {
-		return 1, fmt.Errorf("task: not in a Conductor session (%s and %s are not set)", notify.EnvURL, notify.EnvToken)
+		return 1, err
 	}
-	c.prefix = "task"
 	switch sub {
 	case "context":
 		return taskContext(ctx, c, *page, *asJSON, stdout)
@@ -487,6 +494,16 @@ func parseFinding(s string) (crew.Finding, error) {
 		return crew.Finding{}, fmt.Errorf("a finding's severity is blocker, major, minor or nit: %q", s)
 	}
 	return fd, nil
+}
+
+// taskClient is the session's client as the task commands take it.
+func taskClient() (*crewClient, error) {
+	c, err := crewClientFromEnv(os.Getenv)
+	if err != nil {
+		return nil, fmt.Errorf("task: not in a Conductor session (%s and %s are not set)", notify.EnvURL, notify.EnvToken)
+	}
+	c.prefix = "task"
+	return c, nil
 }
 
 // startOwnApp asks for the app of the session's worktree (task app, and the

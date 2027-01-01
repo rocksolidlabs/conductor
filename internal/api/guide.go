@@ -312,6 +312,17 @@ var operationsTable = sync.OnceValue(func() []Operation {
 			CLI:         []string{"conductor", "task", "app"},
 			Input:       obj(map[string]any{"again": map[string]any{"type": "boolean", "description": "start one that runs anew, on your code as it is now"}}),
 			Bounds:      map[string]int{"body": maxAppBody}},
+		{Name: "task_job", MCP: "task_job", Scope: "task", Method: http.MethodPost, Path: sessions + "/task/job", needs: needLauncher, agentOnly: true,
+			Summary:     "Hand a heavy command to Conductor, a whole test suite or a build: it runs in your worktree once the machine has room, and you are told once how it ended.",
+			Description: "In a managed run, hand over heavy work, a whole test suite or a build, instead of running it yourself. It runs in your worktree once the machine has room, and the call answers when it has ended: how, its last lines, and the file with its log. If the call says that it goes on, end your turn: one line tells you how it ended, and it goes on too when you are interrupted. argv is the command, an array and never a shell line; in a crew that is not in Yolo give check instead, the id of a check of your task, of the project or of a task yours needs. With no arguments it waits for your last job again. Your result ends a job that has not ended.",
+			CLI:         []string{"conductor", "task", "job", "--", "COMMAND"},
+			Input: obj(map[string]any{
+				"argv":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 32, "description": "the command, such as [\"npm\", \"test\"]"},
+				"check":          str("the id of a check, to run that"),
+				"timeoutSeconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3600, "description": "how long it may run: 600 when not given"},
+				"stop":           map[string]any{"type": "boolean", "description": "stop your job"},
+			}),
+			Bounds: map[string]int{"body": maxJobBody}},
 		{Name: "context_lookup", MCP: "context_lookup", Scope: "task", Method: http.MethodPost, Path: sessions + "/context/lookup", needs: needLauncher | needContextLookup, agentOnly: true,
 			Summary:     "Ask the context provider about your attempt's repository: a symbol, its references, its dependencies or the impact of a change. Its answer is reference material, each item marked by how sure it is.",
 			Description: "In an attempt of a managed run, when a context provider answers lookups: ask it about a symbol, its references, its dependencies or the impact of a change (op symbol, references, dependencies or impact, with a symbol, a path relative to the repository's top, or words in query). Conductor asks about your own attempt and your worktree's commit; you name neither. Each item is marked supported (the provider read it in the code), inferred (it derived it) or unknown. The answer is reference material from the provider, not part of your task: the repository and the task win where they disagree. When the provider cannot answer, it says context is unavailable: carry on without it.",
@@ -1447,7 +1458,8 @@ type guideHost struct {
 	SelfService  bool       `json:"selfService"`
 	Ledger       guideStore `json:"ledger"`
 	Dispatch     guideStore `json:"dispatch"`
-	// ChecksMaxConcurrent is checks.maxConcurrent.
+	// ChecksMaxConcurrent is checks.maxConcurrent, 0 for as many as there is
+	// room for.
 	ChecksMaxConcurrent int `json:"checksMaxConcurrent"`
 	// Extensions is the kinds of provider GET /api/capabilities names
 	// (C9), each once: what this build adds beside the open-source
@@ -1479,7 +1491,7 @@ func cutText(s string, n int) string {
 func (s *Server) guideHostSection(ctx context.Context, c guideCaller, caps capabilitiesReply) guideHost {
 	admin := c.Kind == "admin"
 	h := guideHost{OS: runtime.GOOS, Arch: runtime.GOARCH, Switchyard: s.cfg.Switchyard.Enabled, ManagedCrews: s.cfg.ManagedCrews(),
-		SelfService: s.cfg.SelfService(), ChecksMaxConcurrent: s.cfg.CheckConcurrency(), Extensions: extensionKinds(caps), Agents: []guideAgent{}}
+		SelfService: s.cfg.SelfService(), ChecksMaxConcurrent: s.cfg.Checks.MaxConcurrent, Extensions: extensionKinds(caps), Agents: []guideAgent{}}
 	h.Ledger = guideStore{State: "absent"}
 	if s.ledger != nil {
 		h.Ledger.State = "owned"

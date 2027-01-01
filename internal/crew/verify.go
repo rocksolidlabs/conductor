@@ -49,27 +49,6 @@ func unrecordedOutcome(phase, id string) string {
 	return unrecordedWords + "check's outcome"
 }
 
-// checkSlots is the bound on checks running at once across the server's
-// managed runs: one, until SetCheckConcurrency says otherwise.
-func (e *Engine) checkSlots() chan struct{} {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.checkSem == nil {
-		e.checkSem = make(chan struct{}, 1)
-	}
-	return e.checkSem
-}
-
-// SetCheckConcurrency bounds the checks running at once across the
-// server's managed runs (config checks.maxConcurrent; a go test beside
-// four agents on a laptop wants one). Set it before the first launch.
-func (e *Engine) SetCheckConcurrency(n int) {
-	n = max(n, 1)
-	e.mu.Lock()
-	e.checkSem = make(chan struct{}, n)
-	e.mu.Unlock()
-}
-
 func checkTimeout(ch Check) time.Duration {
 	return stepTimeout(ledger.PhaseCheck, ch)
 }
@@ -163,7 +142,7 @@ func (e *Engine) verify(r *run, a *attempt) {
 
 // checkTree runs the checkout's phases, when it is a tree, then the task's
 // checks in it and, after them, the manifest's verify steps (checks of
-// the crew's: rows of phase verify, each under the server's check slot and
+// the crew's: rows of phase verify, each in its turn (line.go) and
 // the checkout compared after it, a failure at stage "verify <id>" decided
 // as a failing check's is): the stage and words of the first failure, ""
 // for none; decided is false when the attempt closed under them (cancelled
@@ -203,7 +182,7 @@ func (e *Engine) checkTree(ctx context.Context, r *run, a *attempt, tr *tree, di
 // (step.started, step.running, step.finished) with its phase and the
 // manifest that ran it. A running row the ledger refuses ends its process
 // and fails it with the ledger's words, as runStep does; one the attempt's
-// close interrupts, under it, while it waits for its slot or while its
+// close interrupts, under it, while it waits for its turn or while its
 // checkout is compared, is concluded
 // interrupted with what its process left (its identity, its output). ok is
 // true when it passed; else the stage ("check <id>", "verify <id>") and
@@ -260,28 +239,20 @@ func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, dir
 	defer endRun()
 	var refused error
 	var log bytes.Buffer
-	var res proc.Result
-	sem := e.checkSlots()
-	select {
-	case sem <- struct{}{}:
-		res = e.runCommand(runCtx, r, procRef(r, a, ledger.TreeCheckout), cwd, ch.Argv, checkTimeout(ch), tr.env(r.id), &log, func(p proc.Process) {
-			running := row
-			running.State, running.PID, running.Group, running.ProcessStartedAt = ledger.CheckRunning, p.PID, p.Group, p.StartedAt
-			if err := e.transact(context.Background(), r, func() tx {
-				out := event("running", map[string]any{"pid": p.PID, "group": p.Group})
-				out.more = func(ltx LedgerTx) error { return ltx.PutCheck(running) }
-				return out
-			}, nil); err != nil {
-				refused = err
-				endRun()
-			}
-		})
-		<-sem
-	case <-ctx.Done():
-		// Closed while it waited for its slot: never started, its
-		// receipt concluded below as interrupted all the same.
-		res = proc.Result{Exit: -1, Canceled: true}
-	}
+	// Closed while it waited for its turn, it is never started, and its
+	// receipt concluded below as interrupted all the same.
+	res := e.runInTurn(runCtx, r, a, procRef(r, a, ledger.TreeCheckout), cwd, ch.Argv, checkTimeout(ch), tr.env(r.id), &log, func(p proc.Process) {
+		running := row
+		running.State, running.PID, running.Group, running.ProcessStartedAt = ledger.CheckRunning, p.PID, p.Group, p.StartedAt
+		if err := e.transact(context.Background(), r, func() tx {
+			out := event("running", map[string]any{"pid": p.PID, "group": p.Group})
+			out.more = func(ltx LedgerTx) error { return ltx.PutCheck(running) }
+			return out
+		}, nil); err != nil {
+			refused = err
+			endRun()
+		}
+	})
 	// What the process left, whichever way it ended: its identity, its
 	// output and its exit, so a receipt interrupted or refused keeps them.
 	fin := row
@@ -294,7 +265,7 @@ func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, dir
 	fin.LogSHA256 = hex.EncodeToString(sum[:])
 	fin.Tail = string(lastOutput(res, checkTail))
 	// interrupted concludes the receipt as the attempt's close left it:
-	// cancelled or stopped under the check, before it had its slot or
+	// cancelled or stopped under the check, before it had its turn or
 	// while its checkout was compared. The attempt is closed by what
 	// cancelled it, with the check's end recorded.
 	interrupted := func() {

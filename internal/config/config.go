@@ -285,20 +285,11 @@ type Crews struct {
 	WaitForRoom *bool `json:"waitForRoom,omitempty"`
 }
 
-// Checks is the checks section of the config: the checks a managed run
-// runs against a result.
+// Checks is the checks section of the config: the heavy work of crews.
 type Checks struct {
-	// MaxConcurrent bounds the checks running at once across the server's
-	// managed runs: 1 by default (a go test beside four agents on a laptop).
+	// MaxConcurrent is how many checks, setup steps and jobs of crews run at
+	// once at most; unset, as many as the machine has room for (crew/line.go).
 	MaxConcurrent int `json:"maxConcurrent,omitempty"`
-}
-
-// CheckConcurrency is Checks.MaxConcurrent, 1 when unset.
-func (c *Config) CheckConcurrency() int {
-	if c.Checks.MaxConcurrent > 0 {
-		return c.Checks.MaxConcurrent
-	}
-	return 1
 }
 
 type Agents struct {

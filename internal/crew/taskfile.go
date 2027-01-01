@@ -115,6 +115,10 @@ type TaskFile struct {
 	ticketTitle   string
 	ticketQuoted  string
 	packageQuoted bool
+	// yolo says that the agent may hand over any command, jobs which checks it
+	// may by their id (job.go).
+	yolo bool
+	jobs []string
 	// subjectLabel and subjectFrom are the origin's label and where the
 	// provider's words come from, which task.md quotes the subject with.
 	subjectLabel string
@@ -311,7 +315,7 @@ func (e *Engine) taskFile(ctx context.Context, r *run, a *attempt, tr *tree, blo
 	e.mu.Lock()
 	t := a.t
 	f := TaskFile{Run: r.id, Crew: r.crewID, CrewName: r.name, Goal: r.goal, Task: t.def.ID, Attempt: a.n, MaxAttempts: maxAttemptsPerTask + t.extra, Member: a.m.def.Name, Role: a.m.def.Prompt, Kind: t.def.Kind,
-		Instructions: t.def.Instructions, Worktree: a.worktree, Branch: a.branch, Prefix: r.prefix, Start: a.start, Checks: append([]Check(nil), t.def.Checks...), WrittenAt: time.Now().UTC()}
+		Instructions: t.def.Instructions, Worktree: a.worktree, Branch: a.branch, Prefix: r.prefix, Start: a.start, Checks: append([]Check(nil), t.def.Checks...), WrittenAt: time.Now().UTC(), yolo: r.yolo, jobs: checkIDs(a.jobChecks(r, tr))}
 	f.Owner, f.OwnerFrom, f.People = taskPeople(Crew{People: r.people}, t.def)
 	f.Compare = compareFor(r.compare, r.plan, t.def.ID, r.base)
 	f.comparison = r.lanes != nil
@@ -853,6 +857,7 @@ func taskMarkdown(f TaskFile) string {
 		}
 		b.WriteString("\n")
 	}
+	writeJobs(&b, f)
 	if rp := f.Repair; rp != nil && rp.Request != nil {
 		writeChangeRequest(&b, f)
 	} else if rp != nil {
@@ -938,6 +943,19 @@ func taskMarkdown(f TaskFile) string {
 	}
 	b.WriteString("\nA done or a handoff does not finish a task. A question goes through Conductor's ask, and a person answers it.\n")
 	return b.String()
+}
+
+// writeJobs writes task.md's section on what its agent may hand over (job.go):
+// any command in Yolo, else the checks it may, nothing when there are none.
+func writeJobs(b *strings.Builder, f TaskFile) {
+	what := "give the tool `task_job` the command as `argv`, or run `conductor task job -- COMMAND`"
+	if !f.yolo {
+		if len(f.jobs) == 0 {
+			return
+		}
+		what = fmt.Sprintf("give the tool `task_job` the id of one of the checks as `check`, such as %s, or run `conductor task job --check %s`", strings.Join(f.jobs[:min(len(f.jobs), 8)], ", "), f.jobs[0])
+	}
+	fmt.Fprintf(b, "## Whole test suites and builds\n\nRun a quick test of what you change yourself. Hand over what is heavy: %s. It runs in your worktree once the machine has room, and the call answers when it has ended. If it goes on longer than that, end your turn: one line here tells you how it ended.\n\n", what)
 }
 
 // writeContext writes task.md's Context section: what the blocks are, then

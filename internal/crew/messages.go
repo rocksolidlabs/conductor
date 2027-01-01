@@ -248,16 +248,9 @@ func (e *Engine) deliverMessages(r *run, to *member) {
 		to.handoffs = append(to.handoffs, handoff{from: m.from, text: messageText(m), seq: m.seq})
 		queued++
 	}
-	if queued == 0 {
-		return
+	if queued > 0 {
+		e.startDelivery(r, to, local)
 	}
-	if to.delivering.Load() {
-		to.poke()
-		return
-	}
-	to.delivering.Store(true)
-	r.deliveries.Add(1)
-	go e.deliver(r, to, local)
 }
 
 // typing records that the engine sets out to type the message into its

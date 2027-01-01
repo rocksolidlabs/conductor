@@ -53,7 +53,8 @@ const (
 
 // The phases a receipt is of (CheckRow.Phase): a task's check, or a step
 // of a project manifest's phase (EN1); a prerequisite's receipt is a
-// PrerequisiteRow, of the phase PhasePrerequisite. A step's row runs
+// PrerequisiteRow, of the phase PhasePrerequisite. A job is a command an
+// attempt's agent handed over. A step's row runs
 // started → running → finished, or interrupted, as a check's does.
 const (
 	PhaseCheck        = "check"
@@ -63,6 +64,7 @@ const (
 	PhaseVerify       = "verify"
 	PhaseCleanup      = "cleanup"
 	PhasePrerequisite = "prerequisite"
+	PhaseJob          = "job"
 )
 
 // A tree's kinds and states (TreeRow): an attempt's worktree or the
