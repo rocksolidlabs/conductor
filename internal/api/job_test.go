@@ -32,7 +32,7 @@ func jobEnv(t *testing.T, yolo bool) (p *previewed, sid, path string) {
 func TestAJobOverHTTP(t *testing.T) {
 	p, sid, path := jobEnv(t, true)
 	p.e.expectAs(t, p.e.agentToken(sid), "POST", path, nil, http.StatusNotFound, "no_job")
-	for _, ask := range []map[string]any{{"argv": []string{"sh", "-c", `echo "token $CONDUCTOR_TREE_SECRET"; exit 3`}}, {"check": "unit", "timeoutSeconds": 60}, nil} {
+	for _, ask := range []map[string]any{{"argv": []string{"sh", "-c", `echo "token $CONDUCTOR_TREE_SECRET"; exit 3`}, "timeoutSeconds": 60}, {"check": "unit"}, nil} {
 		status, data, out := p.e.callAs(t, p.e.agentToken(sid), "POST", path, ask)
 		job, _ := out["job"].(map[string]any)
 		ended, _ := job["ended"].(string)
@@ -63,7 +63,7 @@ func TestAJobIsItsAttemptsOwn(t *testing.T) {
 		{"a command outside Yolo", own, path, command, http.StatusForbidden, "checks_only"},
 		{"a check nobody named", own, path, map[string]any{"check": "none"}, http.StatusBadRequest, "invalid_request"},
 		{"a check and a command", own, path, map[string]any{"check": "unit", "argv": []string{"true"}}, http.StatusBadRequest, "invalid_request"},
-		{"an hour and a second", own, path, map[string]any{"check": "unit", "timeoutSeconds": 3601}, http.StatusBadRequest, "invalid_request"},
+		{"a check and a time for it", own, path, map[string]any{"check": "unit", "timeoutSeconds": 60}, http.StatusBadRequest, "invalid_request"},
 		{"a field of its own", own, path, map[string]any{"cwd": "/"}, http.StatusBadRequest, "invalid_request"},
 		{"more than a job's bytes", own, path, map[string]any{"argv": []string{strings.Repeat("a", maxJobBody)}}, http.StatusBadRequest, "invalid_request"},
 	} {

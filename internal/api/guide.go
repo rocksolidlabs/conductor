@@ -319,7 +319,7 @@ var operationsTable = sync.OnceValue(func() []Operation {
 			Input: obj(map[string]any{
 				"argv":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 32, "description": "the command, such as [\"npm\", \"test\"]"},
 				"check":          str("the id of a check, to run that"),
-				"timeoutSeconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3600, "description": "how long it may run: 600 when not given"},
+				"timeoutSeconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3600, "description": "how long argv may run: 600 when not given. A check has its own time"},
 				"stop":           map[string]any{"type": "boolean", "description": "stop your job"},
 			}),
 			Bounds: map[string]int{"body": maxJobBody}},

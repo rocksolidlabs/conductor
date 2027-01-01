@@ -24,12 +24,12 @@ const maxHandoffs = 10
 // handoff is a handoff waiting to be typed into a member: from names the
 // member that reported it, text is the line typed, less its carriage return,
 // and line the short one typed in its place where the member's agent takes
-// one (rowLine), once it is made: every look for it is for that line. pressed
-// is set once its Enter was written: it is never typed again from then on.
-// queued is set once the run log says it waits.
+// one (rowLine), once it is made: every look for it is for that line. typed is
+// set once its text was written, and pressed once its Enter was: it is never typed
+// again from then on. queued is set once the run log says it waits.
 type handoff struct {
-	from, text, line string
-	pressed, queued  bool
+	from, text, line       string
+	typed, pressed, queued bool
 	// seq is the message the handoff carries in a managed run (messages.go),
 	// 0 for a legacy handoff: entered, the message is recorded delivered;
 	// dropped, it waits for the recipient's next session.
@@ -295,7 +295,7 @@ func (e *Engine) deliver(r *run, m *member, l *session.Local) {
 		}
 		// A short line not entered yet, typed or not, is looked at again.
 		again := row && !res.Entered && (err == nil || errors.Is(err, session.ErrBoxHoldsText))
-		h.pressed = h.pressed || row && res.Unconfirmed
+		h.typed, h.pressed = h.typed || res.Typed, h.pressed || row && res.Unconfirmed
 		e.mu.Lock()
 		switch {
 		case errors.Is(err, session.ErrSubmitPending) && inChat(l):
@@ -318,6 +318,10 @@ func (e *Engine) deliver(r *run, m *member, l *session.Local) {
 			// A question came up during the pause: the text waits in the
 			// agent's input, and is never typed again.
 			r.note(session.ActivityError, "handoff from %s to %s typed without its Enter: %s waits on a question; answer it, then press Enter in its terminal", h.from, m.def.Name, m.def.Name)
+		case h.moot():
+			// Its agent read meanwhile what it says (job.go).
+			e.mu.Unlock()
+			continue
 		default:
 			// Waiting for input, or held back at a screen that is not its
 			// agent's prompt: back to the head, the oldest again, typed at

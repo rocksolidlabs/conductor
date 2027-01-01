@@ -68,8 +68,9 @@ func checkTimeout(ch Check) time.Duration {
 // stage "ready"), its ports, its state directory and the manifest's
 // approved env names given to its steps and checks as to the worker's
 // session; its services run beside the checks, and a change found after a
-// check names them as its other possible author. Then the checks, and after them the manifest's verify
-// steps (runCheck), one at a time across the server (checkSlots), each recorded before it starts, with its
+// check names them as its other possible author. Then the checks, and after
+// them the manifest's verify steps (runCheck), in one turn of the machine's
+// line (line.go), each recorded before it starts, with its
 // process once started, and with its outcome when it ends. After each one
 // the checkout is compared with the commit as git would store it
 // (checkoutIntact): a check that cannot run, exits non-zero, times out,
@@ -142,8 +143,8 @@ func (e *Engine) verify(r *run, a *attempt) {
 
 // checkTree runs the checkout's phases, when it is a tree, then the task's
 // checks in it and, after them, the manifest's verify steps (checks of
-// the crew's: rows of phase verify, each in its turn (line.go) and
-// the checkout compared after it, a failure at stage "verify <id>" decided
+// the crew's: rows of phase verify, all in one turn (line.go), and
+// the checkout compared after each, a failure at stage "verify <id>" decided
 // as a failing check's is): the stage and words of the first failure, ""
 // for none; decided is false when the attempt closed under them (cancelled
 // or stopped), which takes no decision. The caller holds the tree.
@@ -157,14 +158,16 @@ func (e *Engine) checkTree(ctx context.Context, r *run, a *attempt, tr *tree, di
 			return stage, session.CleanMessage(err.Error()), true
 		}
 	}
+	turn := e.newTurn(r, a)
+	defer e.leaveTurn(r, a, turn)
 	for _, ch := range a.t.def.Checks {
-		if stage, words, decided, ok := e.runCheck(ctx, r, a, tr, dir, cwd, ledger.PhaseCheck, ch); !ok {
+		if stage, words, decided, ok := e.runCheck(ctx, r, a, tr, turn, dir, cwd, ledger.PhaseCheck, ch); !ok {
 			return stage, words, decided
 		}
 	}
 	if tr != nil {
 		for _, ch := range tr.man.m.Verify {
-			if stage, words, decided, ok := e.runCheck(ctx, r, a, tr, dir, cwd, ledger.PhaseVerify, ch); !ok {
+			if stage, words, decided, ok := e.runCheck(ctx, r, a, tr, turn, dir, cwd, ledger.PhaseVerify, ch); !ok {
 				return stage, words, decided
 			}
 		}
@@ -187,7 +190,7 @@ func (e *Engine) checkTree(ctx context.Context, r *run, a *attempt, tr *tree, di
 // interrupted with what its process left (its identity, its output). ok is
 // true when it passed; else the stage ("check <id>", "verify <id>") and
 // words of its failure, decided false when the attempt closed under it.
-func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, dir, cwd, phase string, ch Check) (stage, words string, decided, ok bool) {
+func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, turn *lineTurn, dir, cwd, phase string, ch Check) (stage, words string, decided, ok bool) {
 	t := a.t
 	stage = phase + " " + ch.ID
 	if ctx.Err() != nil {
@@ -241,7 +244,7 @@ func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, dir
 	var log bytes.Buffer
 	// Closed while it waited for its turn, it is never started, and its
 	// receipt concluded below as interrupted all the same.
-	res := e.runInTurn(runCtx, r, a, procRef(r, a, ledger.TreeCheckout), cwd, ch.Argv, checkTimeout(ch), tr.env(r.id), &log, func(p proc.Process) {
+	res := e.runInTurn(runCtx, r, a, turn, procRef(r, a, ledger.TreeCheckout), dir, ch.Argv, checkTimeout(ch), tr.env(r.id), &log, func(p proc.Process) {
 		running := row
 		running.State, running.PID, running.Group, running.ProcessStartedAt = ledger.CheckRunning, p.PID, p.Group, p.StartedAt
 		if err := e.transact(context.Background(), r, func() tx {

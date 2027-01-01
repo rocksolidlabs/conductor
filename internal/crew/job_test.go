@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -123,6 +125,7 @@ func TestAnAgentIsWokenOnceByItsJob(t *testing.T) {
 			if !strings.Contains(got, " exited 0 after ") || !strings.HasSuffix(got, ". Log: .conductor/job.log\r") {
 				t.Fatalf("typed: %q", got)
 			}
+			leaveJob(t, e, a, JobAsk{}) // asks again, and is interrupted again
 			if got, ok := readSubmission(p, 300*time.Millisecond); ok {
 				t.Fatalf("typed more: %q", got)
 			}
@@ -172,6 +175,129 @@ func TestALineNobodyNeedsIsNotTyped(t *testing.T) {
 			stopRun(t, e, run.ID)
 		})
 	}
+}
+
+// A line held back by a question as its agent asks for the job is not queued
+// again, and one of an earlier job is not typed once there is another.
+func TestALineHeldBackMeanwhileIsNotTyped(t *testing.T) {
+	dir := newRepo(t)
+	e, fl, _ := managedEngine(t)
+	held, goOn := make(chan struct{}, 1), make(chan struct{})
+	e.tried = func(_ string, typed bool) {
+		select {
+		case held <- struct{}{}:
+			<-goOn
+		default:
+		}
+	}
+	run := launchManaged(t, e, yolo(repoCrew(dir, work("build", "lead"))))
+	a, l, p := attemptOn(t, e, fl, run.ID, "build")
+	v, _ := e.bySession.Load(a.Attempt.SessionID)
+	m := v.(sessionMember).m
+	l.SetAttention(session.AttentionNeedsInput, "Which one?", session.SourceAPI)
+	leaveJob(t, e, a, shell("echo first"))
+	select {
+	case <-held:
+	case <-time.After(10 * time.Second):
+		t.Fatal("its line was not tried")
+	}
+	if j := askJob(t, e, a, JobAsk{}); *j.Exit != 0 {
+		t.Fatalf("the job: %+v", j)
+	}
+	close(goOn)
+	waitFake(t, "nothing left to type", func() bool { return !m.delivering.Load() })
+
+	leaveJob(t, e, a, shell("echo second"))
+	waitFake(t, "the second one's line queued", m.delivering.Load)
+	leaveJob(t, e, a, shell("echo third"))
+	waitFake(t, "the third one's line alone", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return len(m.handoffs) == 1 && strings.Contains(m.handoffs[0].text, "echo third")
+	})
+	l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
+	lineWith(t, p, "echo third")
+	if got, ok := readSubmission(p, 300*time.Millisecond); ok {
+		t.Fatalf("typed more: %q", got)
+	}
+	stopRun(t, e, run.ID)
+}
+
+// A job that ends while its attempt's result is looked at is told of once that is
+// refused.
+func TestARefusedResultLeavesItsJobToTell(t *testing.T) {
+	dir := newRepo(t)
+	e, fl, _ := managedEngine(t)
+	run := launchManaged(t, e, yolo(repoCrew(dir, work("build", "lead"))))
+	a, _, p := attemptOn(t, e, fl, run.ID, "build")
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A submission looks at its branch first: that git waits.
+	bin, marks := t.TempDir(), t.TempDir()
+	looks, goOn, end := filepath.Join(marks, "looks"), filepath.Join(marks, "go-on"), filepath.Join(marks, "end")
+	t.Cleanup(func() { open(t, goOn); open(t, end) })
+	writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *symbolic-ref*) : > '"+looks+"'; "+gated(goOn)+";; esac\nexec '"+git+"' \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	writeFile(t, filepath.Join(a.Attempt.Worktree, "left.txt"), "not committed\n")
+	leaveJob(t, e, a, shell(gated(end)))
+	refused := make(chan error, 1)
+	go func() {
+		_, err := e.SubmitResult(context.Background(), a.Attempt.SessionID, Result{Summary: "built"})
+		refused <- err
+	}()
+	waitFake(t, "the result looked at", func() bool { _, err := os.Stat(looks); return err == nil })
+	open(t, end)
+	v, _ := e.bySession.Load(a.Attempt.SessionID)
+	j := func() *job {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return v.(sessionMember).a.job
+	}()
+	waitFake(t, "its job over", func() bool { return isClosed(j.over) })
+	if got, ok := readSubmission(p, 200*time.Millisecond); ok {
+		t.Fatalf("typed while the result was looked at: %q", got)
+	}
+	open(t, goOn)
+	var dirty *DirtyWorktreeError
+	if err := <-refused; !errors.As(err, &dirty) {
+		t.Fatalf("the result: %v", err)
+	}
+	lineWith(t, p, "Conductor: sh -c ")
+	stopRun(t, e, run.ID)
+}
+
+// Only so many calls wait for a job at once.
+func TestTheCallsThatWaitForAJobAreBounded(t *testing.T) {
+	dir := newRepo(t)
+	e, _, _ := managedEngine(t)
+	run := launchManaged(t, e, yolo(repoCrew(dir, work("build", "lead"))))
+	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Cleanup(func() { open(t, gate) })
+	leaveJob(t, e, a, shell(gated(gate)))
+	v, _ := e.bySession.Load(a.Attempt.SessionID)
+	ctx, cancel := context.WithCancel(t.Context())
+	var calls sync.WaitGroup
+	for range maxJobCalls {
+		calls.Go(func() { _, _ = e.AskJob(ctx, a.Attempt.SessionID, JobAsk{}) })
+	}
+	waitFake(t, "all of them waiting", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return v.(sessionMember).a.job.waits == maxJobCalls
+	})
+	e.jobWait = time.Millisecond
+	if _, err := e.AskJob(ctx, a.Attempt.SessionID, JobAsk{}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("one more: %v", err)
+	}
+	cancel()
+	calls.Wait()
+	stopRun(t, e, run.ID)
 }
 
 // A job ends as its agent says so, as its attempt's result is handed in, and as
@@ -246,11 +372,16 @@ func TestWhatAnAgentMayHandOver(t *testing.T) {
 					t.Fatalf("%s: %+v", id, j)
 				}
 			}
+			for _, seconds := range []int{-1, maxCheckTimeout + 1} {
+				if _, err := e.AskJob(t.Context(), a.Attempt.SessionID, JobAsk{Argv: []string{"true"}, TimeoutSeconds: seconds}); err == nil || (on && !errors.Is(err, ErrInvalid)) {
+					t.Errorf("for %d seconds: %v", seconds, err)
+				}
+			}
 			_, err = e.AskJob(t.Context(), a.Attempt.SessionID, shell("true"))
 			if on != (err == nil) || (!on && (!errors.Is(err, ErrJobCommand) || !strings.Contains(err.Error(), "unit, smoke, e2e"))) {
 				t.Errorf("a command: %v", err)
 			}
-			for _, ask := range []JobAsk{{Check: "nope"}, {Check: "far"}, {Check: "unit", Argv: []string{"true"}}, {Check: "unit", TimeoutSeconds: maxCheckTimeout + 1}, {Check: "unit", TimeoutSeconds: -1}, {Check: "unit", Stop: true}} {
+			for _, ask := range []JobAsk{{Check: "nope"}, {Check: "far"}, {Check: "unit", Argv: []string{"true"}}, {Check: "unit", TimeoutSeconds: 60}, {Check: "unit", Stop: true}} {
 				if _, err := e.AskJob(t.Context(), a.Attempt.SessionID, ask); !errors.Is(err, ErrInvalid) {
 					t.Errorf("%+v: %v", ask, err)
 				}
@@ -289,6 +420,48 @@ func TestJobsWaitInTheLine(t *testing.T) {
 	stopRun(t, e, run.ID)
 }
 
+// What makes a folder ready waits for nobody: a result's checkout and the next
+// attempt's worktree are set up while another agent's job has the machine.
+func TestSetupWaitsForNobody(t *testing.T) {
+	dir := newRepo(t)
+	e, _, _ := managedEngine(t)
+	run := launchManaged(t, e, yolo(repoManifestCrew(dir, Manifest{Setup: []Check{shStep("prepare", "true")}},
+		work("build", "lead"), work("docs", "writer"), work("index", "writer", "docs"))))
+	a, b := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning), waitAttempt(t, e, run.ID, "docs", ledger.AttemptRunning)
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Cleanup(func() { open(t, gate) })
+	leaveJob(t, e, a, shell(gated(gate)))
+	waitTaskWhere(t, e, run.ID, "build", "its job at work", func(ts TaskState) bool { return ts.Attempt.Turn != nil && !ts.Attempt.Turn.Waits })
+	commitResult(t, e, b, "docs.txt", "yes\n", "written")
+	waitAttempt(t, e, run.ID, "index", ledger.AttemptRunning)
+	stopRun(t, e, run.ID)
+}
+
+// The checks of a result have one turn together: what waits by then waits for the
+// last of them.
+func TestAResultsChecksHaveOneTurn(t *testing.T) {
+	dir := newRepo(t)
+	e, _, l := managedEngine(t)
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Cleanup(func() { open(t, gate) })
+	docs := work("docs", "writer")
+	docs.Checks = []Check{shStep("unit", gated(gate)), shStep("e2e", "true")}
+	run := launchManaged(t, e, yolo(repoManifestCrew(dir, Manifest{Verify: []Check{shStep("smoke", "true")}}, work("build", "lead"), docs)))
+	a, b := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning), waitAttempt(t, e, run.ID, "docs", ledger.AttemptRunning)
+	commitResult(t, e, b, "docs.txt", "yes\n", "written")
+	waitTaskWhere(t, e, run.ID, "docs", "its first check at work", func(ts TaskState) bool { return ts.Attempt.Turn != nil && !ts.Attempt.Turn.Waits })
+	leaveJob(t, e, a, shell("true"))
+	waitTaskWhere(t, e, run.ID, "build", "its job in the line", func(ts TaskState) bool { return ts.Attempt.Turn != nil && ts.Attempt.Turn.Waits })
+	open(t, gate)
+	over := func(c ledger.CheckRow) bool { return c.State == ledger.CheckFinished }
+	last, next := l.rowWhen(t, run.ID, "docs", 1, "smoke", 1, over), l.rowWhen(t, run.ID, "build", 1, "job", 1, over)
+	if next.ProcessStartedAt.Before(last.ProcessStartedAt) {
+		t.Errorf("the job began at %s, the last check at %s", next.ProcessStartedAt, last.ProcessStartedAt)
+	}
+	waitTask(t, e, run.ID, "docs", ledger.TaskSucceeded, 1)
+	stopRun(t, e, run.ID)
+}
+
 // A result's check waits behind another agent's job, and its task says so, not
 // the job that its own agent left behind.
 func TestACheckWaitsInTheLine(t *testing.T) {
@@ -315,20 +488,65 @@ func TestACheckWaitsInTheLine(t *testing.T) {
 	stopRun(t, e, run.ID)
 }
 
-// The log is written within the agent's folder alone, wherever its .conductor
-// leads by then.
+// The log is a new file within the agent's folder alone, whatever lies there and
+// wherever its .conductor leads by then, and the tree's secret is not in it.
 func TestAJobsLogStaysInTheFolder(t *testing.T) {
 	dir := newRepo(t)
 	e, _, _ := managedEngine(t)
-	run := launchManaged(t, e, yolo(repoCrew(dir, work("build", "lead"))))
+	run := launchManaged(t, e, yolo(repoManifestCrew(dir, webAndDB, work("build", "lead"))))
 	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
 	out := t.TempDir()
-	j := askJob(t, e, a, shell(`rm -r .conductor && ln -s "`+out+`" .conductor && echo ok`))
-	if j.Log != "" || *j.Exit != 0 || j.Tail != "ok\n" {
-		t.Errorf("the job: %+v", j)
+	writeFile(t, filepath.Join(out, "kept"), "kept\n")
+	for _, c := range []struct{ name, script, log string }{
+		{"the secret", `echo "$CONDUCTOR_TREE_SECRET"`, "${CONDUCTOR_TREE_SECRET}\n"},
+		{"a pipe", "rm .conductor/job.log && mkfifo .conductor/job.log && echo ok", "ok\n"},
+		{"a link", `rm .conductor/job.log && ln -s "` + out + `/kept" .conductor/job.log && echo ok`, "ok\n"},
+		{"a name of another file", `rm .conductor/job.log && echo mine > mine && ln mine .conductor/job.log && echo ok`, "ok\n"},
+		{"its .conductor elsewhere", `rm -r .conductor && ln -s "` + out + `" .conductor && echo ok`, ""},
+		{"a pipe for its .conductor", "rm .conductor && mkfifo .conductor && echo ok", ""},
+	} {
+		j := askJob(t, e, a, shell(c.script))
+		if *j.Exit != 0 || (j.Log != "") != (c.log != "") {
+			t.Fatalf("%s: %+v", c.name, j)
+		}
+		if b, _ := os.ReadFile(filepath.Join(a.Attempt.Worktree, jobLog)); string(b) != c.log {
+			t.Errorf("%s: the log is %q", c.name, b)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(a.Attempt.Worktree, "mine")); string(b) != "mine\n" {
+		t.Errorf("the other file is %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(out, "kept")); string(b) != "kept\n" {
+		t.Errorf("outside the folder: %q", b)
+	}
+	if left, err := os.ReadDir(out); err != nil || len(left) != 1 {
+		t.Errorf("written outside the folder: %v %v", left, err)
+	}
+	stopRun(t, e, run.ID)
+}
+
+// A crew that works below its repository's top: its jobs run there, or nowhere.
+func TestAJobStaysInTheWorktree(t *testing.T) {
+	dir := newRepo(t)
+	if err := os.Mkdir(filepath.Join(dir, "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "web", "app.txt"), "app\n")
+	commitAll(t, dir, "web")
+	e, _, _ := managedEngine(t)
+	c := yolo(repoCrew(dir, work("build", "lead")))
+	c.Cwd = filepath.Join(dir, "web")
+	run := launchManaged(t, e, c)
+	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	out := t.TempDir()
+	if j := askJob(t, e, a, shell(`pwd && cd .. && mv web gone && ln -s "`+out+`" web`)); *j.Exit != 0 || j.Tail != filepath.Join(a.Attempt.Worktree, "web")+"\n" {
+		t.Fatalf("the first: %+v", j)
+	}
+	if j := askJob(t, e, a, shell("touch here")); j.Exit != nil || !strings.Contains(j.Ended, "is a symbolic link") {
+		t.Errorf("the second: %+v", j)
 	}
 	if left, err := os.ReadDir(out); err != nil || len(left) != 0 {
-		t.Errorf("written outside the folder: %v %v", left, err)
+		t.Errorf("run outside the worktree: %v %v", left, err)
 	}
 	stopRun(t, e, run.ID)
 }

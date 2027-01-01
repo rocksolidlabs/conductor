@@ -773,7 +773,7 @@ export interface RunAttempt {
    * for it. Absent for a manifest without services.
    */
   app?: 'stopped' | 'starting' | 'running'
-  /** The heavy work it has in the machine's line: its setup, a check, or a job its agent handed over. Absent for none. */
+  /** The heavy work it has in the machine's line: a check of its result, or a job its agent handed over. Absent for none. */
   turn?: RoomTurn
   /**
    * Where the attempt ran (C10): its run's Runtime's name for where it runs, `native` for this machine's processes; a run record saved

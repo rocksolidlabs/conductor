@@ -4039,7 +4039,7 @@ its run, and on no other.
 | `POST /api/sessions/{id}/task/blocked` | the session's agent token, or admin | report what blocks the session's attempt (#334, row 10): body `{reason, message?}` (a reason of one to 500 characters, a message of at most 4,000); reply `{task}` with its `blocker` (`{reason, message?, by, at}`); the session then asks the message (else the reason) as its own question; a `working` report of the attempt, its result, or a person's answer to that question clears the blocker, never its `done` alone: an agent ends its turn to wait for the person; `409 not_running` for an attempt not running; `404 not_an_attempt` |
 | `POST /api/sessions/{id}/task/checkpoint` | the session's agent token, or admin | save where the session's attempt got to, tied to the commit its worktree is at: body `{done, remaining, notes?}` (each at most 4,000 characters, `done` and `remaining` given); reply `{attempt}` with its `checkpoint` (`{done, remaining, notes?, commit, at}`), kept in the ledger; the task's next attempt reads it in its task file, and one after an attempt that ended without a result, or a continuation's first, starts at that commit; `409 no_commit` for a worktree with none; `409 not_running` |
 | `POST /api/sessions/{id}/task/app` | the session's agent token only | start the app of the session's attempt, the services of its worktree's project manifest (The app of an attempt, under Managed runs): an optional body `{again}` (at most 1 KiB, unknown fields refused), `again` true for one that runs to be started anew on the worktree's code as it is; reply `200 {app}` once it answers or has not started, and after 45 s at most, `app` `{state, why?, ports?, preview?}`: `state` `running`, `starting` (ask again to wait for it) or `stopped` with `why` in words (the tree's secret taken out), `ports` by name, `preview` naming `${CONDUCTOR_TREE_SECRET}`; `409 no_app` for an attempt whose manifest names no service; `409 not_running` for one that is not running; `403 agent_only` for the workbench token (a person starts it by the attempt's own route); `404 not_an_attempt` |
-| `POST /api/sessions/{id}/task/job` | the session's agent token only | hand over heavy work of the session's attempt, or ask how the last of it goes (Heavy work in line, under Managed runs): an optional body `{argv?, check?, timeoutSeconds?, stop?}` (at most 64 KiB, unknown fields refused): `argv` a command for the attempt's worktree, in a crew in Yolo alone; `check` a check by its id, the attempt's own task's, a `verify` step of the project manifest or one of a task its own needs, in this order; `timeoutSeconds` 1 to 3,600 (the check's own, or 600, when absent); `stop` true to stop it; none of them to wait for the last one; reply `200 {job}` once it has ended, and after 9 min 30 s at most, `job` `{what, state, ended?, exit?, tail?, log?}`: `what` the command in at most 80 bytes, `state` `waits` (for its turn), `runs` or `ended`, `ended` how, in words, `exit` when it ran to its end, `tail` its output's last 2 KiB (a tree's secret taken out), `log` the file in the worktree with the log; a call that is broken off leaves the job as it is; `403 checks_only` for a command outside Yolo; `409 job_open` for another while the last one has not ended; `404 no_job` with none to wait for; `400 invalid_request` for any other check; `409 not_running` for an attempt that is not running; `403 agent_only` for the workbench token; `404 not_an_attempt` |
+| `POST /api/sessions/{id}/task/job` | the session's agent token only | hand over heavy work of the session's attempt, or ask how the last of it goes (Heavy work in line, under Managed runs): an optional body `{argv?, check?, timeoutSeconds?, stop?}` (at most 64 KiB, unknown fields refused): `argv` a command for the attempt's worktree, in a crew in Yolo alone; `check` a check by its id, the attempt's own task's, a `verify` step of the project manifest or one of a task its own needs, in this order; `timeoutSeconds` how long the command may run, 1 to 3,600 (600 when absent), for a check never, which keeps its own; `stop` true to stop it; none of them to wait for the last one; reply `200 {job}` once it has ended, and after 9 min 30 s at most, `job` `{what, state, ended?, exit?, tail?, log?}`: `what` the command in at most 80 bytes, `state` `waits` (for its turn), `runs` or `ended`, `ended` how, in words, `exit` when it ran to its end, `tail` its output's last 2 KiB (a tree's secret taken out), `log` the file in the worktree with the log, new each time, the secret taken out of it too; a call that is broken off leaves the job as it is; `403 checks_only` for a command outside Yolo; `409 job_open` for another while the last one has not ended; `404 no_job` with none to wait for; `400 invalid_request` for any other check, and for a ninth call that waits at once; `409 not_running` for an attempt that is not running; `403 agent_only` for the workbench token; `404 not_an_attempt` |
 | `POST /api/runs/{run}/tasks/{task}/attempts/{n}/app` | admin (a switchyard's `403 switchyard`) | the same for a person, by the attempt: body and reply as above, answered at once with the app as it is (`starting` as a rule); its state is then read from the preview's label; `404 not_found` for a run the server does not hold and for a task it has not; `409 no_app`; `409 not_running` |
 | `POST /api/sessions/{id}/task/result` | the session's agent token only | submit the attempt's result: body `{summary?, commit?, issues?, verdict?, findings?, doneLines?, addressed?}` (a work task: the commit, HEAD when not given, with a summary of at most 4,000 characters and at most 20 issues, and, for a repair a person asked for, `addressed`: at most 50 `{id, note?}`, each a change of the request by its id, once, with a note of at most 1,000 characters, which the attempt's row keeps with its result as its claim, never the change's resolution; a review: the verdict, `approved` or `needs_changes`, with at most 50 findings `{severity, path?, line?, message, blocks?}`, `blocks` `break` (a person would hit it) or `security` (a security hole), and no `addressed`; in a run whose ticket has done lines also `doneLines`, `{n, met, how}` for each of them once, `how` it was tried in 1 to 500 characters: A review's done lines, under Managed runs); reply `201 {task}` once recorded (the task `verifying`, or `succeeded` when it has no checks), `200 {task}` for the same commit submitted again while the first is verified; `409` with why otherwise, the attempt running on: `dirty_worktree` (the paths in the message), `off_branch`, `commit_mismatch` (the worktree is not at the commit named), `not_from_input`, `review_changed`, `reserved_path`, `submodules`, `stale_attempt` (not the task's active attempt, or another commit while one is verified), `not_running`, `decision_open` (a decision of the attempt's is open, or answered and not applied: see Decisions); `400 bad_result` for a result that does not fit the task's kind or its bounds, or whose `addressed` names a change the attempt's repair does not have (`addressed names a change the request does not have`); `403 agent_only` for the workbench token, as a result is always the agent's own; `404 not_an_attempt` |
 | `GET /api/sessions/{id}/ticket` | the session's agent token, or admin | the Dispatch ticket the session's run was launched from or is linked to (see Dispatch, An attempt's ticket), for `conductor task ticket` and the MCP tool `ticket_read`: `{ticket, labels, milestone}`, `ticket` as `GET /api/dispatch/tickets/{key}` reads it (its last 50 comments among it) as an agent reads it, whichever token asks (What an agent reads of a ticket, below: a title or a description a read of a linked item wrote quoted, a related ticket's such title withheld, the snapshot without what was written on the item but its steps to reproduce, quoted), `labels` the rows of its live labels, by name, and `milestone` its live milestone's row or `null`, which the project's routes give the admin alone; for a run launched from a ticket that ticket, by the run's package, whatever links say (a continuation's sessions find it too), the reply gaining `launch` `{id, rev, plan: {id, n}, digest, changed}` (`rev` the ticket's revision it was launched at, `changed` `{fields, comments, rev}`, what changed of the ticket since, `null` when this store has no such launch); else the live ticket whose live `run` link names the session's run, one at most, a deleted ticket's link holding none; `404 no_ticket` for a session that is no member of a run, for a run no live ticket holds, and for a run whose launching ticket is deleted (saying the run follows its package); `400 invalid_request` for any parameter; under 3.5 MiB, as the ticket's own read; a session of a comparison's lane, whichever token asks, reads the ticket by its run's launch: `{ticket, launch}`, `ticket` `{id, key, number, title, description, acceptance, links, attachments, comments}` holding the statement as launched (the title, description and acceptance criteria the launch's package carries, the title and the description quoted when a read of a linked item wrote them, What an agent reads of a ticket); the links and attachments that were on the ticket before the launch, each as its add recorded it (a link `{id, kind, ref, url, note, createdAt, createdBy}`, nothing set on it later), none removed now; the comments made before the launch that nothing changed since (none of whose rows, its create, an edit or a delete, came after the launch), none deleted now; and a person's comments (a comment whose author is the admin, `admin`, or a user, `user:…`) as they are now, whenever written or edited; a launch whose own change row the store does not hold reads none of the links, attachments and agents' comments from before it, and a person's comments and the statement as launched as for any launch; a comment as `{id, author, by, body, createdAt, editedAt?}`; and `launch` `{id, rev, plan, digest}`; nothing else: no read of a linked item, nothing worked out over the ticket now (no status, close state, counts of what changed, revision or time of its last change); each list is chosen by that rule and then cut, the newest kept: at most 50 comments, 50 links and 50 attachments, under the same 3.5 MiB; two launches of one ticket each read by their own; `404 no_ticket` for a deleted ticket, as above; `409 lane` when that cannot be told (a run no ticket launched, a launch this store does not hold, or a run the engine no longer holds) (A comparison's crew below); a switchyard's `403 switchyard` |
@@ -5224,8 +5224,8 @@ task's checks then run in a detached checkout of the result commit
 (`<worktree>.check`), after the crew's setup steps there (what the worker had,
 the checks have; a setup step that changes tracked content fails the attempt
 at that step, the checkout compared after each),
-one after another, each in its turn in the machine's line (Heavy work in
-line, below), each recorded
+one after another, in one turn of the machine's line (Heavy work in line,
+below), each recorded
 before it starts and after it ends with its exit, timing, log (at most 1 MiB,
 its SHA-256 and a tail) and whether it left the checkout as it found it:
 after each check the checkout is compared with the commit as git would store
@@ -5396,8 +5396,8 @@ log names what failed ("task build: attempt 2: the app did not start: service
 web"), and what the service printed is for who asked.
 
 In a checkout, once the tree is ready, the task's checks run and after them
-the manifest's `verify` steps, in order, each a check of the crew's: each in
-its turn in the machine's line as the checks are, in the
+the manifest's `verify` steps, in order, each a check of the crew's: in the
+same turn of the machine's line as the checks, in the
 checkout's working directory with the tree's names, the checkout compared
 with the result after it, its receipt of phase `verify` naming the manifest
 that ran it. One that cannot run, exits non-zero, times out or changes
@@ -5544,20 +5544,22 @@ counted, for a run on another machine and for runs of before this field, and
 is kept with the run.
 
 **Heavy work in line.** What a crew runs that can fill the machine takes a
-turn: its setup steps, a result's checks and `verify` steps, and the jobs its
-agents hand over, those of every crew of the server in one line, first come,
-first served. With none at work the next starts at once. Beside others one more
-starts at a look at the machine (every ten seconds) when each of those at work
-was seen at two looks, as many processors were idle since the last look as the
-busiest of them uses (one at least), the memory available, above what a crew
-waits for, is as much as any of them has held, and the disk is not low. On a
-machine that cannot be read they run one at a time. `checks.maxConcurrent` bounds how many are at
-work at once, and with `crews.waitForRoom` off it is the only bound. A
-person's preview, services, probes, prerequisites and cleanup take no turn, and
-neither does a run on another machine. An attempt with work in the line has
+turn: a result's checks and `verify` steps, one turn for all of them, and each
+job its agents hand over, those of every crew of the server in one line, first
+come, first served. With none at work the next starts at once. Beside others one
+more starts at a look at the machine (every ten seconds) when each of those at
+work was at work since the look before, as many processors were idle since then
+as the busiest of them uses (one at least), the memory available, above what a
+crew waits for, is as much as any of them has held, and the disk of its own
+worktree is not low. What cannot be read is no room: then they run one at a
+time. `checks.maxConcurrent` bounds how many are at work at once, and with
+`crews.waitForRoom` off it is the only bound. What makes a tree ready
+(prerequisites, setup steps, services, probes) and its cleanup take no turn, so
+an agent's start and a person's preview wait for nobody, and neither does a run
+on another machine. An attempt with work in the line has
 `turn`, `{run, task, attempt, what, since, waits?}`: `what` the command in at
-most 80 bytes, `waits` while it waits, `since` since when it waits or runs. The
-step's row is `started` while it waits.
+most 80 bytes, `waits` while it waits, `since` since when it waits or runs. A
+check's or a job's row is `started` while it waits.
 
 An attempt's agent hands over a test suite or a build (`POST
 /api/sessions/{id}/task/job`, `task_job`, `conductor task job`), one at a time,
@@ -5565,13 +5567,17 @@ and sleeps: the call answers once the job has ended. The job belongs to no
 call. It goes on when its agent is interrupted, and when the call has lasted as
 long as one may; its agent is then told once, by one line in its session
 ("Conductor: npm test exited 1 after 4m10s. Log: .conductor/job.log"), and by
-none when a call waits as it ends. While it goes on the agent is not reminded
+none when a call waits as it ends, or the agent asked before the line was typed.
+An answer counts as read once it is sent; asked with nothing, a call gives the
+end of the last job again. While it goes on the agent is not reminded
 to submit. It ends with the attempt, when its agent stops it, and as the
-attempt's result is handed in. Its receipt is a step of phase `job`, its `id`
+attempt's result is handed in; one that ends while a result is looked at is told
+of once that is refused. Its receipt is a step of phase `job`, its `id`
 `job` or the check's, with no `subject` and no `manifest`: it says nothing of a
 result. An agent of a crew in Yolo hands over any command, as it runs any;
 another only the checks of its task, of the project and of the tasks its own
-needs, by their id.
+needs, by their id. The agent's own program asks about the tool as about any that
+runs something; to it `conductor task job` is a shell command like another.
 
 **A review's done lines.** A run launched from a ticket reads the
 acceptance criteria its package carries as lines: the items of their lists,

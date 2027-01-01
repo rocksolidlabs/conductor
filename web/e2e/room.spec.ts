@@ -120,6 +120,21 @@ test("the heavy work in line: what is at work, what waits and for how long, and 
   await expect(page.locator(`[data-task-row="${second!.id}"]`)).toContainText('waits in line: go test ./...')
 })
 
+test('the line stays in the bar while nobody knows what the machine has left', async ({ day, browser }) => {
+  void day
+  const page = await dayPage(browser, { path: '/agents', width: BAR_WORDS_PX })
+  const turn = (waits: boolean) => ({ run: 'run-1', task: 'build', attempt: 1, what: 'npm test', since: new Date().toISOString(), waits })
+  await saying(page, { ...ROOM, diskFreeBytes: null, memoryAvailableBytes: null, diskBytes: 0, memoryBytes: 0, line: [turn(false), turn(true)], waiting: 1 })
+  budget(LOAD_MS)
+  await page.reload()
+  for (const width of [1440, 900]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(room(page), `at ${width} px`).toHaveText('In line: 1')
+  }
+  await room(page).click()
+  await expect(panel(page).locator('[data-line-room-turn]')).toHaveCount(2)
+})
+
 test("the numbers give way with the row's width, the crews' first; low, they are amber and stay", async ({ day, browser }) => {
   void day
   const page = await dayPage(browser, { path: '/agents', width: BAR_WORDS_PX })

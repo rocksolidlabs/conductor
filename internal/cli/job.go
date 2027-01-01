@@ -57,7 +57,7 @@ func runTaskJob(ctx context.Context, args []string, stdout, stderr io.Writer) (i
 	fs.SetOutput(stderr)
 	var ask crew.JobAsk
 	fs.StringVar(&ask.Check, "check", "", "run a check of your task, of the project or of a task yours needs, by its id")
-	fs.IntVar(&ask.TimeoutSeconds, "timeout", 0, "how long it may run, in seconds (600 when not given)")
+	fs.IntVar(&ask.TimeoutSeconds, "timeout", 0, "how long the command may run, in seconds (600 when not given)")
 	fs.BoolVar(&ask.Stop, "stop", false, "stop your job")
 	fs.Usage = func() { fmt.Fprint(stderr, taskUsage) }
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {

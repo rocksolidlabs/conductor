@@ -34,9 +34,12 @@ func TestLow(t *testing.T) {
 		}
 	}
 	free, all := uint64(5*gb), uint64(64*gb)
-	n := Numbers{MemoryAvailableBytes: &free, MemoryTotalBytes: &all}
-	if !n.Takes(3*gb) || n.Takes(3*gb+1) || n.Takes(9*gb) || free != 5*gb || !(Numbers{}).Takes(gb) {
-		t.Error("5 GB free take a program of 3 GB and none larger, and what is not known holds nothing back")
+	n := Numbers{DiskFreeBytes: &all, MemoryAvailableBytes: &free, MemoryTotalBytes: &all}
+	if !n.Takes(3*gb) || n.Takes(3*gb+1) || n.Takes(9*gb) || free != 5*gb {
+		t.Error("5 GB free take a program of 3 GB and none larger")
+	}
+	if (Numbers{DiskFreeBytes: &all}).Takes(0) || (Numbers{MemoryAvailableBytes: &all}).Takes(0) {
+		t.Error("what is not known is taken for room")
 	}
 	if got := GB(200*gb + 1); got != "200 GB" {
 		t.Errorf("a large number reads %q", got)

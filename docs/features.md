@@ -347,8 +347,9 @@ The other two lines of the same plan's second step.
 
 - **Several agents start heavy tests or builds at the same time; as many run as
   the machine has room for, and the others wait in a line that you can see.**
-  The line is first come, first served, over all crews: their setup steps,
-  their checks and what their agents hand over. The first starts at once; one
+  The line is first come, first served, over all crews: the checks of their
+  results, which have one turn together, and what their agents hand over. The
+  first starts at once; one
   more starts when as many processors are idle as the busiest of those at work
   uses, as much memory is free as any of them has held, and the disk is not low.
   There is no number per kind of test. Somebody who wants a bound on all of it
@@ -366,9 +367,10 @@ The other two lines of the same plan's second step.
 
 An agent of a crew in Yolo hands over any command; another only the checks of
 its task, of the project and of the tasks its own needs, by their id. It can
-stop its own job. Not here: a quick test that an agent runs by itself takes no
-turn, and neither does a session outside a crew, nor a crew without tasks; a
-person's preview never waits in the line; a crew on another machine has no line.
+stop its own job. Not here: an agent never waits to start, so what makes its
+folder ready, such as an `npm ci`, takes no turn, and neither does a quick test
+that it runs by itself, a session outside a crew, a crew without tasks, or a crew
+on another machine.
 
 ## Start on a ticket (#1333; 2026-12-22)
 
@@ -6338,7 +6340,7 @@ sidebar S1–S7 and chat C1–C5, each matched to its screen ids.
   clean apart from `.conductor/`, HEAD descending from every input (a
   review's HEAD the candidate's), no `.conductor` directory and no submodule
   in the tree; a work task's checks run in a detached checkout of the result
-  commit after the crew's setup there, one at a time across the server, each
+  commit after the crew's setup there, one after another, each
   recorded before it starts, with its process and with its outcome, and the
   checkout compared with the commit after each (content, mode, link target,
   through an index of its own; HEAD still the commit); a check that exits

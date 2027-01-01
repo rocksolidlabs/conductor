@@ -207,9 +207,9 @@ func (e *Engine) retryPlaces(ctx context.Context) {
 // and every roomEvery until ctx is over, and tells what it has left.
 func (e *Engine) WatchRoom(ctx context.Context, folder string, tell func(Room)) {
 	for {
-		seen, left := e.meter.look(), e.machine(folder)
-		e.line.look(seen, left)
-		tell(e.room(left))
+		seen, next := e.meter.look(), e.line.nextFolder()
+		e.line.look(seen, next, e.machine(next))
+		tell(e.room(e.machine(folder)))
 		e.beginNext()
 		e.retryPlaces(ctx)
 		select {

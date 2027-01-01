@@ -287,8 +287,9 @@ type Crews struct {
 
 // Checks is the checks section of the config: the heavy work of crews.
 type Checks struct {
-	// MaxConcurrent is how many checks, setup steps and jobs of crews run at
-	// once at most; unset, as many as the machine has room for (crew/line.go).
+	// MaxConcurrent is how many jobs of crews' agents, and results being
+	// checked, are at work at once at most; unset, as many as the machine has
+	// room for (crew/line.go).
 	MaxConcurrent int `json:"maxConcurrent,omitempty"`
 }
 

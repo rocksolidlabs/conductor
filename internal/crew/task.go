@@ -2935,6 +2935,7 @@ func (e *Engine) Submit(ctx context.Context, sessionID string, res Result) (Task
 		if a.state == ledger.AttemptSubmitting && a.submitSeq == mine {
 			a.state = ledger.AttemptRunning
 		}
+		e.tellOfJob(r, a) // one that ended meanwhile
 		ended := a.sessionEnded
 		e.mu.Unlock()
 		if ended {
@@ -3053,7 +3054,7 @@ func (e *Engine) Submit(ctx context.Context, sessionID string, res Result) (Task
 	e.mu.Lock()
 	if a.job != nil {
 		a.job.stop(errJobUnread)
-		a.m.untold(a.job)
+		a.jobKnown(a.job)
 	}
 	if a.closedAt.IsZero() && !r.stopping {
 		r.checks.Add(1)

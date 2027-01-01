@@ -32,11 +32,11 @@ const open = ref(false)
 </script>
 
 <template>
-  <UPopover v-if="free" v-model:open="open" :content="{ side: 'top', align: 'end', sideOffset: 8, collisionPadding: 16 }" :ui="{ content: 'w-96 max-w-[calc(100vw-2rem)] rounded-lg p-3 data-[state=open]:animate-none data-[state=closed]:animate-none' }">
+  <UPopover v-if="free || room.waiting" v-model:open="open" :content="{ side: 'top', align: 'end', sideOffset: 8, collisionPadding: 16 }" :ui="{ content: 'w-96 max-w-[calc(100vw-2rem)] rounded-lg p-3 data-[state=open]:animate-none data-[state=closed]:animate-none' }">
     <UButton color="neutral" variant="ghost" size="xs" class="flex-none gap-3 font-normal tabular-nums" :class="[coarse ? 'min-h-11' : 'h-7', room.low ? 'bg-warning/10 text-default' : 'text-muted']" data-line-room :data-line-room-low="room.low ? '' : undefined">
-      <span class="flex items-center gap-1.5"><UIcon v-if="room.low" name="i-lucide-triangle-alert" class="size-3.5 text-warning" aria-hidden="true" />Free: {{ free }}</span>
+      <span v-if="free" class="flex items-center gap-1.5"><UIcon v-if="room.low" name="i-lucide-triangle-alert" class="size-3.5 text-warning" aria-hidden="true" />Free: {{ free }}</span>
       <span v-if="crews && taken">Crews: {{ taken }}</span>
-      <span v-if="crews && room.waiting">In line: {{ room.waiting }}</span>
+      <span v-if="room.waiting && (crews || !free)">In line: {{ room.waiting }}</span>
     </UButton>
     <template #content>
       <div class="flex max-h-[min(480px,60vh)] flex-col gap-2 overflow-y-auto text-xs" data-line-room-panel>
@@ -78,7 +78,7 @@ const open = ref(false)
             </tr>
           </thead>
           <tbody>
-            <tr v-for="t in room.line" :key="`${t.run}/${t.task}/${t.attempt}`" class="border-t border-default" :class="t.waits && 'text-muted'" :data-line-room-turn="t.waits ? 'waits' : 'runs'">
+            <tr v-for="(t, i) in room.line" :key="i" class="border-t border-default" :class="t.waits && 'text-muted'" :data-line-room-turn="t.waits ? 'waits' : 'runs'">
               <td class="max-w-0 py-1">
                 <NuxtLink :to="`/runs/${encodeURIComponent(t.run)}?view=tasks&task=${encodeURIComponent(t.task)}`" class="block truncate hover:underline" :class="!t.waits && 'text-highlighted'" :title="t.what" @click="open = false">{{ t.what }}</NuxtLink>
                 <span class="block truncate text-muted">{{ nameOf(t.run) }}</span>

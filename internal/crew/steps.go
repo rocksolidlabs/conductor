@@ -1618,11 +1618,11 @@ func (e *Engine) runStep(ctx context.Context, r *run, a *attempt, t *tree, phase
 			endStep()
 		}
 	}
-	// What is heavy takes its turn, but for a person's preview, who waits at
-	// the screen.
 	var res proc.Result
-	if (phase == ledger.PhaseSetup || phase == ledger.PhaseJob) && t.kind != ledger.TreePreview {
-		res = e.runInTurn(stepCtx, r, a, ref, dir, ch.Argv, stepTimeout(phase, ch), env, &log, started)
+	if phase == ledger.PhaseJob {
+		turn := e.newTurn(r, a)
+		res = e.runInTurn(stepCtx, r, a, turn, ref, a.worktree, ch.Argv, stepTimeout(phase, ch), env, &log, started)
+		e.leaveTurn(r, a, turn)
 	} else {
 		res = e.runCommand(stepCtx, r, ref, dir, ch.Argv, stepTimeout(phase, ch), env, &log, started)
 	}

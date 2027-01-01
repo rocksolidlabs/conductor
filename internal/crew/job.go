@@ -1,6 +1,7 @@
 package crew
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
+	"github.com/rocksolidlabs/conductor/internal/session"
 )
 
 // A job is a heavy command that an attempt's agent hands over: tests, a build.
@@ -23,7 +25,7 @@ import (
 //
 // The agents of a crew in Yolo run anything, so they hand over any command. In
 // another crew they hand over only checks that its plan or its project manifest
-// names, which run on a result anyway.
+// names, as those name them, which run on a result anyway.
 
 // The states of a job.
 const (
@@ -35,6 +37,9 @@ const (
 // JobWait bounds how long a call waits for a job: under the ten minutes that
 // agents give one.
 const JobWait = 9*time.Minute + 30*time.Second
+
+// maxJobCalls bounds the calls that wait for a job at once.
+const maxJobCalls = 8
 
 // jobLog is the log of an attempt's last job, beside its task files.
 const jobLog = taskDir + "/job.log"
@@ -73,14 +78,17 @@ type Job struct {
 }
 
 // job is a job as the engine holds it, under e.mu: waits counts the calls that
-// wait for it. over is closed once row, its receipt, is its last.
+// wait for it. over is closed once row, its receipt less its log, is its last.
+// line is set once a line says how it ended, and known once its agent read that, or
+// has no use for it: no line says it from then on.
 type job struct {
-	ch    Check
-	stop  context.CancelCauseFunc
-	over  chan struct{}
-	row   ledger.CheckRow
-	log   string
-	waits int
+	ch          Check
+	stop        context.CancelCauseFunc
+	over        chan struct{}
+	row         ledger.CheckRow
+	log         string
+	waits       int
+	line, known bool
 }
 
 // AskJob does what the agent of a session asks of its attempt's job, and waits
@@ -107,6 +115,8 @@ func (e *Engine) AskJob(ctx context.Context, sessionID string, ask JobAsk) (Job,
 		return Job{}, ErrNoJob
 	case ask.Stop:
 		j.stop(errJobStopped)
+	case j.waits >= maxJobCalls:
+		return Job{}, invalidf("%d calls wait for your job already", maxJobCalls)
 	}
 	j.waits++
 	e.mu.Unlock()
@@ -117,21 +127,24 @@ func (e *Engine) AskJob(ctx context.Context, sessionID string, ask JobAsk) (Job,
 	}
 	e.mu.Lock()
 	j.waits--
-	if isClosed(j.over) {
-		if ctx.Err() == nil {
-			a.m.untold(j)
-		} else {
-			e.tellOfJob(r, a, j)
-		}
+	if isClosed(j.over) && ctx.Err() == nil {
+		a.jobKnown(j)
 	}
+	e.tellOfJob(r, a)
 	return a.jobNow(j), nil
 }
 
-// untold takes the line that says how j ended out of m's queue: its agent knows,
-// or has no use for it. The caller holds e.mu.
-func (m *member) untold(j *job) {
-	m.handoffs = slices.DeleteFunc(m.handoffs, func(h handoff) bool { return h.job == j })
+// jobKnown says that a's agent needs no line to tell it how j ended, nil for no
+// job. The caller holds e.mu.
+func (a *attempt) jobKnown(j *job) {
+	if j != nil {
+		j.known = true
+		a.m.handoffs = slices.DeleteFunc(a.m.handoffs, handoff.moot)
+	}
 }
+
+// moot reports whether h is a line nobody needs, none of it in its agent's prompt.
+func (h handoff) moot() bool { return h.job != nil && h.job.known && !h.typed }
 
 // jobChecks are the checks a's agent hands over by their id: its own task's, then
 // the manifest's verify steps, which t has, and those of the tasks its own needs,
@@ -170,22 +183,20 @@ func (e *Engine) startJob(r *run, a *attempt, ask JobAsk) (*job, error) {
 	if len(checks) > 0 {
 		ids = strings.Join(checkIDs(checks), ", ")
 	}
-	ch := Check{ID: "job", Argv: slices.Clone(ask.Argv)}
+	ch := Check{ID: "job", Argv: slices.Clone(ask.Argv), TimeoutSeconds: ask.TimeoutSeconds}
 	if ask.Check != "" {
 		i := slices.IndexFunc(checks, func(ch Check) bool { return ch.ID == ask.Check })
-		if i < 0 || len(ask.Argv) > 0 {
-			return nil, invalidf("a job is a command, or one of these checks by its id: %s", ids)
+		if i < 0 || len(ask.Argv) > 0 || ask.TimeoutSeconds != 0 {
+			return nil, invalidf("a job is a command, or one of these checks by its id alone: %s", ids)
 		}
 		ch = checks[i]
 	} else if !r.yolo {
 		return nil, fmt.Errorf("%w: %s. Run another command yourself", ErrJobCommand, ids)
 	}
-	if ask.TimeoutSeconds != 0 {
-		ch.TimeoutSeconds = ask.TimeoutSeconds
-	}
 	if err := ch.validate("the job"); err != nil {
 		return nil, err
 	}
+	a.jobKnown(a.job)
 	ctx, stop := context.WithCancelCause(a.ctx)
 	a.job = &job{ch: ch, stop: stop, over: make(chan struct{})}
 	r.checks.Add(1)
@@ -204,30 +215,57 @@ func (e *Engine) runJob(ctx context.Context, r *run, a *attempt, t *tree, j *job
 	if err != nil {
 		row.Error = err.Error()
 	}
-	var log string
-	if root, err := os.OpenRoot(t.cwd); err == nil {
-		if root.WriteFile(jobLog, row.Log, 0o644) == nil {
-			log = jobLog
-		}
-		root.Close()
+	log := ""
+	if l, ok := e.lookup(a.sessionID); ok && writeJobLog(l, t, row.Log) == nil {
+		log = jobLog
 	}
+	row.Log = nil
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	j.row, j.log = row, log
 	close(j.over)
-	e.tellOfJob(r, a, j)
+	e.tellOfJob(r, a)
 }
 
-// tellOfJob has the agent of a told that j ended, by one line, unless a call
-// waits for it. The caller holds e.mu.
-func (e *Engine) tellOfJob(r *run, a *attempt, j *job) {
-	if j.waits > 0 || a.state != ledger.AttemptRunning || r.stopping {
+// writeJobLog writes log, without the secret of t, its tree, as the log of a job in
+// the folder that l, its agent's session, holds open. What lies there by then is
+// taken away, never opened.
+func writeJobLog(l *session.Local, t *tree, log []byte) error {
+	folder, err := l.FolderCopy()
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	root, err := folder.Root()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	_ = root.Remove(jobLog)
+	f, err := root.OpenFile(jobLog, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if t.secret != "" {
+		log = bytes.ReplaceAll(log, []byte(t.secret), []byte("${CONDUCTOR_TREE_SECRET}"))
+	}
+	_, err = f.Write(log)
+	return errors.Join(err, f.Close())
+}
+
+// tellOfJob has a's agent told by one line how its job ended, once, unless it
+// knows or a call waits for it. One that ends while a result is taken waits for
+// that: refused, the result asks again. The caller holds e.mu.
+func (e *Engine) tellOfJob(r *run, a *attempt) {
+	j := a.job
+	if j == nil || !isClosed(j.over) || j.line || j.known || j.waits > 0 || a.state != ledger.AttemptRunning || r.stopping {
 		return
 	}
 	l, ok := e.lookup(a.sessionID)
 	if !ok || l.Info().Status.Ended() {
 		return
 	}
+	j.line = true
 	what, how := commandWords(j.ch.Argv), " "+j.ended()+"."
 	if j.log != "" {
 		how += " Log: " + j.log

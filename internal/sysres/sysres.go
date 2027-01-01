@@ -52,12 +52,14 @@ func (n Numbers) Low() string {
 	return ""
 }
 
-// Takes reports whether nothing of n is low once one more program holds memory.
+// Takes reports whether n is known to have room for one more program that holds
+// memory: nothing of it is low then.
 func (n Numbers) Takes(memory uint64) bool {
-	if free := n.MemoryAvailableBytes; free != nil {
-		left := *free - min(*free, memory)
-		n.MemoryAvailableBytes = &left
+	if n.DiskFreeBytes == nil || n.MemoryAvailableBytes == nil {
+		return false
 	}
+	left := *n.MemoryAvailableBytes - min(*n.MemoryAvailableBytes, memory)
+	n.MemoryAvailableBytes = &left
 	return n.Low() == ""
 }
 
