@@ -775,6 +775,33 @@ func TestYoloFromTheFileAndTheEnvironment(t *testing.T) {
 	}
 }
 
+// A crew runs its tasks and waits for room on the machine, unless the file or
+// the environment says otherwise; the environment wins.
+func TestCrewsFromTheFileAndTheEnvironment(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(path, []byte(`{"crews": {"managed": false, "waitForRoom": false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		file, env string
+		want      bool
+	}{
+		{"", "", true},
+		{path, "", false},
+		{"", "0", false},
+		{"", "false", false},
+		{path, "1", true},
+		{path, "true", true},
+		{path, "yes", false},
+	} {
+		t.Setenv("CONDUCTOR_CREWS_MANAGED", tc.env)
+		t.Setenv("CONDUCTOR_CREWS_WAIT_FOR_ROOM", tc.env)
+		if cfg, err := Load(tc.file); err != nil || cfg.ManagedCrews() != tc.want || cfg.CrewsWaitForRoom() != tc.want {
+			t.Errorf("file %q, %q: managed %v, wait %v: %v", tc.file, tc.env, cfg.ManagedCrews(), cfg.CrewsWaitForRoom(), err)
+		}
+	}
+}
+
 // publicUrl names this machine alone by default and in the example config:
 // a share link built on it would reach no one else, so it reads as local.
 func TestPublicURLIsLocal(t *testing.T) {

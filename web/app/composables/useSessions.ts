@@ -1,7 +1,7 @@
 import type { RootCheck } from '~/utils/folderAllow'
 import { type AttemptContextRow, CONTEXT_SHA_HEADER, contextBodyPath } from '~/utils/attemptContext'
 import { itemOf, type InboxItem, type InboxPage, type InboxTrack } from '~/utils/inbox'
-import type { ChatMessage, ActivityEntry, AgentBrowser, Attention, AttentionKind, AttentionOption, CrewCompare, CrewLaunchBody, OpenEvent, Role, SideShellAnswer } from '~/utils/protocol'
+import type { ChatMessage, ActivityEntry, AgentBrowser, Attention, AttentionKind, AttentionOption, CrewCompare, CrewLaunchBody, OpenEvent, Role, RunTook, SideShellAnswer } from '~/utils/protocol'
 import type { Receipt } from '~/utils/tasks'
 import type { DecisionSummary, TaskHold } from '~/utils/decisions'
 import { toCrewInput, toCrewMember } from '~/utils/crews'
@@ -956,6 +956,10 @@ export interface RunInfo {
   paused?: boolean
   /** Why the run paused itself (a project manifest's step that failed, the ledger), absent for a person's pause. */
   pausedWhy?: string
+  /** What its machine is low on, while the run has not begun and waits for room: "9.9 GB of disk free, less than 10 GB". */
+  waits?: string
+  /** What the run took so far on this server's machine; absent for nothing counted. */
+  took?: RunTook
   /** A managed run's project manifest and how its prerequisites go; absent without one. */
   manifest?: RunManifest
   /** The run's trees being ended: an outcome means every attempt is closed, not that every tree has ended. */
@@ -1211,7 +1215,7 @@ export function useSessions() {
      */
     addRunMember: (runId: string, member: CrewMember) =>
       request<{ run: RunInfo }>(`/api/runs/${encodeURIComponent(runId)}/members`, { method: 'POST', body: toCrewMember(member) }).then((r) => r.run),
-    /** Starts a pending member by hand, whatever its start condition; resolves once its session exists. 409 `member_started` or `run_stopped`. */
+    /** Starts a pending member by hand, whatever its start condition; resolves once its session exists. 409 `member_started`, `run_stopped` or `no_room`. */
     startRunMember: (runId: string, name: string) =>
       request<{ run: RunInfo }>(`/api/runs/${encodeURIComponent(runId)}/members/${encodeURIComponent(name)}/start`, { method: 'POST' }).then((r) => r.run),
     /** Stops every member's session; the worktrees stay. */

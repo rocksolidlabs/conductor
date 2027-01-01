@@ -96,6 +96,11 @@ describe('a task that will never run', () => {
 
 describe('taskWords', () => {
   const run = {}
+  it('says that a task of a run that has not begun waits for room', () => {
+    const t = task({ state: 'ready', reason: 'waits for room on this machine' })
+    expect(taskWords(t, { waits: '1 GB of memory free, less than 2 GB' }).text).toBe('waits for room on this machine: 1 GB of memory free, less than 2 GB')
+    expect(taskWords(t, { waits: '1 GB of memory free, less than 2 GB', stoppedAt: 'x' }).text).toBe('waits for room on this machine; ready, the run is stopped')
+  })
   it.each([
     [task({ state: 'blocked', needs: ['build'], reason: 'needs build' }), 'needs build', 'muted'],
     [task({ state: 'blocked', needs: ['build'], reason: 'needs build, which will not succeed' }), 'needs build, which will not succeed', 'error'],

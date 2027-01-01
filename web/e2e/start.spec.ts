@@ -91,6 +91,8 @@ test('a ticket with an approved plan: one press, the builder and the checker beg
   const verdict = end.locator('[data-candidate="check/2"]')
   await expect(verdict.locator('[data-candidate-verdict]')).toHaveText('approved')
   await expect(verdict.locator('[data-done-line][data-done-line-met="true"]')).toHaveText([/1\. It starts\.\s*tried in attempt 2/, /2\. It ends\.\s*tried in attempt 2/])
+  // What it took, as the engine counted it: the stubs keep no count of tokens of their own.
+  await expect(page.locator(`[data-run-card="${run}"] [data-run-used]`)).toHaveText(/^took .+ of processor, \d+(\.\d)? [GM]B RAM,.* the tokens of \d+ sessions not known$/)
 })
 
 test('a remark that breaks no line does not send the work back', async ({ page }) => {

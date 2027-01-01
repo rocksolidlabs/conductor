@@ -322,6 +322,16 @@ describe('runStatusLine', () => {
     expect(line.parts.find((p) => p.key === 'needs')?.tone).toBe('warning')
     expect(line.parts.filter((p) => p.key !== 'needs').every((p) => p.tone === 'neutral')).toBe(true)
   })
+  it('says what a run that has not begun waits for, and nothing of its tasks; one that ended says its outcome', () => {
+    const waits = '9.9 GB of disk free, less than 10 GB'
+    const words = `waits for room on this machine: ${waits}`
+    expect(runStatusLine(managed([task('a', { state: 'ready' }), task('b')], { waits }), [], [], NOW)).toMatchObject({ text: words, done: '0 of 2 done', outcome: '' })
+    expect(runStatusLine(managed([], { managed: undefined, tasks: undefined, members: [member('a', { status: 'pending' })], waits }), [], [], NOW).text).toBe(words)
+    expect(runStatusLine(managed([task('a', { state: 'ready' })], { waits, stoppedAt: ago(MIN) }), [], [], NOW).text).toBe('Stopped')
+    // Paused, it does not begin by itself: its words are a paused run's.
+    const paused = managed([task('a', { state: 'ready' })], { paused: true })
+    expect(runStatusLine({ ...paused, waits }, [], [], NOW)).toEqual(runStatusLine(paused, [], [], NOW))
+  })
   it('says finished apart from working, from the attempts\' sessions', () => {
     const run = managed([task('a', { state: 'running', attempt: attemptIn(WORKING) }), task('b', { state: 'running', attempt: attemptIn(FINISHED) })])
     expect(runStatusLine(run, [WORKING, FINISHED], [], NOW).text).toBe('0 of 2 done · 1 working · 1 finished')

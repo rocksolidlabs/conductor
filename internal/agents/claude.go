@@ -176,6 +176,7 @@ func claudeAdapter() Adapter {
 		},
 		MCPAllow: func() []string { return []string{claudeAllowFlag()} },
 		PlansDir: claudePlansDir,
+		Tokens:   claudeTokens,
 		// Checked against `claude --help` (2.1.314) and by the recipes tier;
 		// the = form, as --tools, --disallowedTools and --allowedTools take
 		// a list and would read a following word as one of its items.

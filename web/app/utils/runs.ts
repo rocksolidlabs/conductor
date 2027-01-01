@@ -50,7 +50,7 @@ export function runLive(state: RunState): boolean {
 }
 
 /** What runOffer and memberOffer read of a run. */
-export type OfferRun = Pick<RunInfo, 'stoppedAt' | 'managed' | 'class' | 'record'>
+export type OfferRun = Pick<RunInfo, 'stoppedAt' | 'managed' | 'class' | 'record' | 'waits'>
 
 /**
  * What a run offers by hand: Add agent (POST /api/runs/{id}/members) on a run not stopped; nothing of a hand's (no member added,
@@ -66,12 +66,12 @@ export function runOffer(run: OfferRun | null | undefined): { byHand: boolean; a
 /**
  * What a member's controls offer by hand (the run page's tile, the graph's node and its list, the page's palette row), as the engine
  * takes it, in a run that offers a hand's (runOffer): Start now for a waiting member, whatever its start condition, of a run not
- * stopped (POST /api/runs/{id}/members/{name}/start), Resume or Relaunch for an ended one (…/resume, which reopens a stopped run the
+ * stopped and not waiting for room itself (POST /api/runs/{id}/members/{name}/start), Resume or Relaunch for an ended one (…/resume, which reopens a stopped run the
  * engine still holds). Every surface that offers a member's start or resume asks it and adds no condition of its own.
  */
 export function memberOffer(status: MemberStatus | undefined, run: OfferRun | null | undefined): 'start' | 'resume' | null {
   if (!runOffer(run).byHand) return null
-  if (status === 'pending') return run!.stoppedAt ? null : 'start'
+  if (status === 'pending') return run!.stoppedAt || run!.waits ? null : 'start'
   return status === 'ended' ? 'resume' : null
 }
 

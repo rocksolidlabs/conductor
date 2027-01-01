@@ -178,6 +178,11 @@ describe('runPhase', () => {
     expect(l.needs).toBe(1)
     const failed = run({ managed: { revision: 1 }, outcome: 'failed', state: 'finished', members: [member({})], tasks: [{ id: 'a', member: 'lead', kind: 'work', state: 'succeeded', needs: [], attempts: 1 } as never, { id: 'b', member: 'lead', kind: 'work', state: 'failed', needs: [], attempts: 3 } as never] })
     expect(runLook(failed, [], [])).toMatchObject({ phase: 'failed', detail: '1 of 2 done' })
+    // One that has not begun for want of room waits, and is not at work; paused, it is a paused run, and ended, an ended one.
+    const waits = run({ members: [member({ status: 'pending' })], waits: '1 GB of memory free, less than 2 GB' })
+    expect(runLook(waits, [], [])).toMatchObject({ phase: 'running', view: { key: 'waiting', word: 'Waiting' }, detail: 'no room on this machine: 1 GB of memory free, less than 2 GB' })
+    expect(runLook({ ...waits, paused: true }, [], []).view.word).toBe('Running')
+    expect(runLook({ ...waits, state: 'stopped', stoppedAt: '2026-10-30T10:00:00Z' }, [], []).view.word).toBe('Stopped')
   })
 })
 
@@ -267,6 +272,8 @@ describe('memberLook', () => {
     expect(look(managed, { name: 'checker', status: 'pending' })).toMatchObject({ phase: 'waiting', view: { word: 'Checker waits for the builder' } })
     expect(look(managed, { name: 'builder', status: 'pending', sessionId: 's1' }, [session({ id: 's1', status: 'starting' })]).view.word).toBe('Starting the builder')
     expect(look(managed, { name: 'other', status: 'pending' }).view.word).toBe('Waiting to start')
+    // A run that has not begun for want of room says so at every member, with tasks or without.
+    for (const r of [managed, going]) expect(look({ ...r, waits: '1 GB of memory free, less than 2 GB' }, { name: 'builder', status: 'pending' }).view).toMatchObject({ word: 'Waits for room', legend: 'The run waits for room on this machine: 1 GB of memory free, less than 2 GB' })
     expect(look(run({ managed: { revision: 1 }, tasks: [{ ...tasks![1]!, blockedForGood: true }] }), { name: 'checker', status: 'pending' }).view.word).toBe('Waiting to start')
     expect(MEMBER_PHASES.map((p) => MEMBER_LOOK[p].word)).toEqual(['Working', 'Idle', 'Needs you', 'Waiting to start', 'Finished', 'Failed', 'Stopped'])
     expect(new Set(MEMBER_PHASES.map((p) => MEMBER_LOOK[p].mark)).size).toBe(MEMBER_PHASES.length)
@@ -317,6 +324,7 @@ describe('memberWords', () => {
     expect(memberWords(going, member({ start: after('lead') }), 'pending').text).toBe('starts after lead is done')
     expect(memberWords(going, member({ start: { when: 'manual' } }), 'pending').text).toBe('waits for Start now')
     expect(memberWords(going, member({}), 'pending').text).toBe('waiting to start')
+    expect(memberWords(run({ waits: '9 GB of disk free' }), member({ start: { when: 'manual' } }), 'pending').text, 'no Start now while the crew waits for room').toBe('waiting to start')
     expect(memberWords(stopped, member({}), 'pending')).toEqual({ text: 'not started', tone: 'muted' })
     expect(memberWords(stopped, member({ error: STOPPED_ERROR }), 'ended')).toEqual({ text: 'not started', tone: 'muted' })
     expect(memberWords(stopped, member({}), 'ended')).toEqual({ text: 'stopped', tone: 'muted' })
@@ -335,6 +343,7 @@ describe('runNote', () => {
     expect(runNote(cut, [])).toEqual({ text: '3 never started', tone: 'muted' })
     const waits = run({ members: [member({}), member({ name: 'docs', status: 'pending', start: { when: 'manual' } })] })
     expect(runNote(waits, [])).toEqual({ text: 'docs waits for Start now', tone: 'muted' })
+    expect(runNote({ ...waits, waits: '9 GB of disk free' }, [])).toEqual({ text: '', tone: 'muted' })
     const changed = run({
       state: 'finished',
       members: [member({ status: 'ended', branch: 'crew/x/lead', diff: { added: 400, removed: 50 } }), member({ name: 'b', status: 'ended', branch: 'crew/x/b', diff: { added: 12, removed: 8 } })],

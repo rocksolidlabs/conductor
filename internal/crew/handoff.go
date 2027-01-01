@@ -94,8 +94,10 @@ func (e *Engine) OnChange(info session.Info) {
 		}
 	}
 	sm.m.poke()
-	// The last member's session ending finishes the run.
+	// The last member's session ending finishes the run, whose record then
+	// says what is not counted yet.
 	if info.Status.Ended() {
+		e.countTokens(sm.r, info)
 		e.noteEnd(sm.r.id)
 	}
 }

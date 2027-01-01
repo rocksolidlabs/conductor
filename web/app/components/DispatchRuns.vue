@@ -6,6 +6,7 @@ import { historyEntries, ticketPath, type ChangeNames } from '~/utils/dispatch'
 import { changesSince, entryKey, entryRunId, launchEntryWords, launchRunState } from '~/utils/dispatchEvidence'
 import { launchStateWords, revisionTag } from '~/utils/dispatchPlans'
 import { linkedRunRecords } from '~/utils/linkedRuns'
+import { usedWords } from '~/utils/room'
 import { relativeTime } from '~/utils/sessions'
 import { taskBadges } from '~/utils/tasks'
 
@@ -58,6 +59,12 @@ const entries = computed<TicketRunEntry[]>(() => {
 
 /** The runs shown as the live store holds them, else their records (linkedRunRecords). */
 const { runOf } = linkedRunRecords(() => entries.value.map(entryRunId).filter(Boolean), live)
+
+/** What the runs shown took together, for more than one that ended: each card says its own. Older ones count once they are shown. */
+const used = computed(() => {
+  const counted = entries.value.map((e) => runOf(entryRunId(e))).filter((r) => usedWords([r]))
+  return counted.length > 1 ? `${props.runs.next.value ? 'The latest ' : ''}${counted.length} runs together ${usedWords(counted, props.now)}` : ''
+})
 
 /** A launch's run's state for its changed-since banner: the live store's or its record's, else the runs read's summary. */
 const stateOf = (e: TicketRunEntry) => launchRunState(runOf(entryRunId(e)), e.run, live.sessions.value)
@@ -129,6 +136,7 @@ async function showOlder() {
       <div class="flex-1" />
       <UButton v-if="!locked && !adding" label="Link a run" icon="i-lucide-workflow" size="xs" color="neutral" variant="ghost" data-run-link-open @click="openForm" />
     </div>
+    <p v-if="used" class="text-xs text-dimmed" data-ticket-runs-used>{{ used }}</p>
     <p v-if="runs.error.value" class="text-xs text-warning" data-ticket-runs-error>The ticket's runs could not be read: {{ runs.error.value }}</p>
     <p v-if="!entries.length && !adding && runs.pages.value" class="text-sm text-dimmed">
       No run yet. A launch from an approved plan revision lists its run here; any other managed run that works on the ticket can be linked

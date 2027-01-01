@@ -171,6 +171,7 @@ func codexAdapter() Adapter {
 		},
 		SkillPath:    codexSkill,
 		ConfigDirEnv: "CODEX_HOME",
+		Tokens:       codexTokens,
 		// Codex takes an MCP server as config overrides: [mcp_servers.<name>]
 		// command and args (its config.toml; verified against codex mcp add).
 		// It starts a stdio MCP server with a minimal environment of its own

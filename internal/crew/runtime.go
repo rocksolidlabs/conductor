@@ -41,6 +41,9 @@ func (e *Engine) SetRuntime(rt ext.Runtime) error {
 	if e.madeRun {
 		return errors.New("crew: the Runtime is set before the engine's first run, and it has made one")
 	}
+	if rt.Where() == ext.WhereNative {
+		rt = e.Metered(rt)
+	}
 	e.offered, e.exec = rt, execFor(rt)
 	return nil
 }
@@ -137,7 +140,7 @@ func procResult(r ext.CommandResult) proc.Result {
 		Process: proc.Process{PID: r.Process.PID, Group: r.Process.Group, StartedAt: r.Process.StartedAt},
 		Exit:    r.Exit, Signal: r.Signal,
 		Head: r.Head, Tail: r.Tail, Total: r.Total, Truncated: r.Truncated,
-		Started: r.Started, Duration: r.Duration,
+		Started: r.Started, Duration: r.Duration, CPU: r.CPU,
 		TimedOut: r.TimedOut, Canceled: r.Canceled, Killed: r.Killed,
 		Err: r.Err, LogErr: r.LogErr,
 	}

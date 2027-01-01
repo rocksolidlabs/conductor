@@ -65,11 +65,13 @@ type Pipes struct {
 
 // PipesExit is how a child ended: its exit code (128 plus the signal's
 // number for one a signal ended), the signal's name, and Err, what went
-// wrong beyond the exit status (nil for nothing).
+// wrong beyond the exit status (nil for nothing). CPU is the processor time
+// it took, as in Result.
 type PipesExit struct {
 	Code   int
 	Signal string
 	Err    error
+	CPU    time.Duration
 }
 
 // StartPipes starts s's child: s.Argv in s.Dir (s.DirFile's directory when
@@ -213,6 +215,9 @@ func (p *Pipes) end(exited <-chan error, wait func() error) {
 	st := pipesExit(p.cmd.ProcessState, err)
 	if watchErr != nil {
 		st.Err = errors.New("proc: the exit could not be watched, so the child was ended: " + watchErr.Error())
+	}
+	if p.cmd.ProcessState != nil {
+		st.CPU = cpuTime(p.cmd.ProcessState)
 	}
 	p.exit = st
 	close(p.done)

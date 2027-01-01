@@ -280,6 +280,9 @@ type Crews struct {
 	// docs/plans/agent-harness-order.md). On by default; off, a managed
 	// launch is refused while managed records stay readable.
 	Managed *bool `json:"managed,omitempty"`
+	// WaitForRoom has a crew wait to begin while the machine is low on disk
+	// or memory (crew/room.go). On by default.
+	WaitForRoom *bool `json:"waitForRoom,omitempty"`
 }
 
 // Checks is the checks section of the config: the checks a managed run
@@ -337,6 +340,10 @@ func (c *Config) HistorySessions() bool { return c.History.Sessions == nil || *c
 
 // ManagedCrews reports whether a crew with tasks may run (Crews.Managed, on by default).
 func (c *Config) ManagedCrews() bool { return c.Crews.Managed == nil || *c.Crews.Managed }
+
+// CrewsWaitForRoom says whether a crew waits to begin while the machine is low,
+// on unless turned off.
+func (c *Config) CrewsWaitForRoom() bool { return c.Crews.WaitForRoom == nil || *c.Crews.WaitForRoom }
 
 // DefaultRendezvousServer is the public switchyard every server publishes
 // its sessions to unless the config names another or turns it off: what
@@ -1013,13 +1020,12 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 			}
 		}
 	}
-	switch getenv("CONDUCTOR_CREWS_MANAGED") {
-	case "1", "true":
-		on := true
-		cfg.Crews.Managed = &on
-	case "0", "false":
-		off := false
-		cfg.Crews.Managed = &off
+	for name, set := range map[string]**bool{"CONDUCTOR_CREWS_MANAGED": &cfg.Crews.Managed, "CONDUCTOR_CREWS_WAIT_FOR_ROOM": &cfg.Crews.WaitForRoom} {
+		switch v := getenv(name); v {
+		case "1", "true", "0", "false":
+			on := v == "1" || v == "true"
+			*set = &on
+		}
 	}
 	if v := getenv("CONDUCTOR_CHECKS_MAX_CONCURRENT"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 64 {

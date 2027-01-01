@@ -505,6 +505,28 @@ in the palette while the attempt's `preview` is set: a new tab, since the
 preview is on the server's loopback, not proxied, and an iframe of it would
 be mixed content under TLS.
 
+The same goroutine beside it watches the room on the machine (`room.go`,
+`WatchRoom`, every ten seconds; none on a switchyard, which runs no crews):
+`internal/sysres` reads the free disk of the default folder and the memory
+available, `room` adds what the crews take, and the server tells every page on
+the events stream (`internal/api/room.go`). A run that has not begun asks
+`roomFor` as its first attempt is dispatched, or as its members start in a crew
+without tasks; while the machine is low the attempt is given back unspent, the
+run's `waits` says what is low, and nothing of it is dispatched or started by
+hand until `beginNext` begins it, one run at a look and the longest waiting
+first. It has begun once an attempt had its place among the sessions, so a run
+that finds none is looked at again (`retryPlaces`), as is one continued from a
+run that only waited. What a run took (`took.go`) is counted at the native
+Runtime: `Engine.Metered` wraps it, for the engine and for the sessions the
+server starts, and counts every program started for a run (`ext.ProcessRef`)
+while it runs, by what it and its descendants hold at each look, and as it
+ends, by the processor time the kernel gives with its exit. An agent's record
+is read once as its session ends, one record at a time, for what was used while
+that session ran. The folders are measured by the same look that removes them,
+every five minutes while a run is at work and once as it ends. All of it is in
+memory but the run's own record, which keeps `took`: the next server adds the
+folders of a run that ended just before the last one did.
+
 Where a run's trees and checks run is the Runtime's (`ext.Runtime`,
 `docs/plans/runtime.md`). The engine offers its managed runs one Runtime
 (`Engine.SetRuntime`, the native one by default) and keeps the native one

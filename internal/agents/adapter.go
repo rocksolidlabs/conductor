@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/catalog"
 )
@@ -88,6 +89,10 @@ type Adapter struct {
 	// from the session's working directory (PlansDir). nil for an agent
 	// that keeps none Conductor knows of.
 	PlansDir func(getenv func(string) string) string
+	// Tokens, when set, counts what the agent's session id used, from the
+	// agent's own record of it (ReadTokens); nil for an agent whose record
+	// Conductor does not know.
+	Tokens func(getenv func(string) string, id string, since, until time.Time) (Tokens, bool)
 	// ConfigDirEnv names the environment variable that moves the agent's
 	// own configuration directory, its directory under home, elsewhere
 	// (Claude Code's CLAUDE_CONFIG_DIR for ~/.claude, Codex's CODEX_HOME for

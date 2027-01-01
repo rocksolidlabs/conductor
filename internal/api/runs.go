@@ -897,6 +897,8 @@ func (s *Server) runError(w http.ResponseWriter, what, id string, err error) {
 		writeError(w, http.StatusConflict, "member_started", err.Error())
 	case errors.Is(err, crew.ErrRunStopped):
 		writeError(w, http.StatusConflict, "run_stopped", err.Error())
+	case errors.Is(err, crew.ErrNoRoom):
+		writeError(w, http.StatusConflict, "no_room", err.Error())
 	case errors.Is(err, crew.ErrRunRunning):
 		writeError(w, http.StatusConflict, "run_running", err.Error())
 	case errors.Is(err, crew.ErrRunUnsettled):

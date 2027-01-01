@@ -130,7 +130,7 @@ const mode = computed({
   set: (v: string) => (prefs.value.members = v === 'members'),
 })
 const taskRows = computed(() => taskListRows(props.tasks))
-const taskRun = computed<TaskRun>(() => ({ state: props.runState, stoppedAt: props.stopped ? 'stopped' : undefined, paused: props.paused, pausedWhy: props.pausedWhy, resumedBy: props.run?.resumedBy }))
+const taskRun = computed<TaskRun>(() => ({ state: props.runState, stoppedAt: props.stopped ? 'stopped' : undefined, paused: props.paused, pausedWhy: props.pausedWhy, waits: props.run?.waits, resumedBy: props.run?.resumedBy }))
 function taskWordsOf(t: RunTask) {
   return taskWords(t, taskRun.value)
 }

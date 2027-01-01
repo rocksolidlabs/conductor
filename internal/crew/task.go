@@ -1880,9 +1880,10 @@ func (e *Engine) pump(r *run) {
 		// A Check again's verification, whatever the pause.
 		e.startRechecks(r)
 	}
-	if !r.managed || r.holdsStarts() || r.paused || r.prereq != prereqPassed || r.ctx.Err() != nil {
+	if !r.managed || r.holdsStarts() || r.paused || r.prereq != prereqPassed || r.ctx.Err() != nil || r.waiting() != "" {
 		// Nothing is dispatched until the prerequisites passed, whatever
-		// pumps the run meanwhile (steps.go).
+		// pumps the run meanwhile (steps.go), nor while the run waits for
+		// room to begin (room.go).
 		return
 	}
 	r.ready()
@@ -2331,6 +2332,7 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 				return tx{}
 			}
 			r.unreserve(a, "waiting for a place among the server's sessions: "+session.CleanMessage(err.Error()))
+			r.noPlace = true // tried again once there is one (retryPlaces)
 			r.note(session.ActivityStatus, "task %s: no place for attempt %d yet: %v", t.def.ID, a.n, err)
 			return ev("attempt.unreserved", map[string]any{"task": t.def.ID, "attempt": a.n, "why": session.CleanMessage(err.Error())})
 		}, nil)
@@ -2338,17 +2340,31 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 	}
 	// The place goes to the launch; let go on every other way out.
 	defer res.Release()
+	low := e.lowFor(r)
 	worktree := filepath.Join(r.cwd, worktreesDir, r.id, fmt.Sprintf("%s.%d", t.def.ID, a.n))
 	branch := fmt.Sprintf("crew/%s/%s.%d", r.id, t.def.ID, a.n)
-	if err := e.transact(ctx, r, func() tx {
+	why, waited, made := "", false, false
+	// In the run's context, which a stop ends: giving the attempt back ends its own.
+	if err := e.transact(r.ctx, r, func() tx {
 		if !a.closedAt.IsZero() {
 			return tx{}
 		}
-		a.worktree, a.branch, a.provisional = worktree, branch, false
+		waited = r.waits != ""
+		if why = r.heldBack(low); why != "" {
+			r.unreserve(a, why) // nothing was made, and the attempt is not spent
+			return ev("attempt.unreserved", map[string]any{"task": t.def.ID, "attempt": a.n, "why": why})
+		}
+		made, a.worktree, a.branch, a.provisional = true, worktree, branch, false
 		r.markAttempt(a)
 		r.markTask(t)
-		return ev("attempt.reserved", map[string]any{"task": t.def.ID, "attempt": a.n, "member": m.def.Name, "start": a.start, "inputs": len(a.inputs)})
-	}, func() { a.worktree, a.branch, a.provisional = "", "", true }); err != nil {
+		out := ev("attempt.reserved", map[string]any{"task": t.def.ID, "attempt": a.n, "member": m.def.Name, "start": a.start, "inputs": len(a.inputs)})
+		out.done = func() { r.begun = true }
+		return out
+	}, func() {
+		if made {
+			a.worktree, a.branch, a.provisional = "", "", true
+		}
+	}); err != nil {
 		// The ledger refused the intent: nothing is made, and the run's
 		// dispatch pauses until a person looks.
 		_ = e.transact(context.Background(), r, func() tx {
@@ -2357,11 +2373,14 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 		}, nil)
 		return
 	}
+	if waited && why == "" { // another of its tasks found the machine low a moment ago
+		e.pumpLocked(r)
+	}
 	e.mu.Lock()
 	closed := !a.closedAt.IsZero()
 	e.mu.Unlock()
 	if closed {
-		return // cancelled or stopped before anything was made
+		return // cancelled, stopped or given back before anything was made
 	}
 	// The worktree, at the start commit, under the repository's lock.
 	if err := checkWorktreesDir(r.cwd); err != nil {

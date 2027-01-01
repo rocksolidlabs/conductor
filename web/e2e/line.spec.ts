@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { BAR_WORDS_PX } from '../app/utils/line'
+import { BAR_WORDS_PX, ROOM_PX } from '../app/utils/line'
 import type { Locator, Page } from '@playwright/test'
 import { atRest, DAILY, dayPage, expect, test, type Api, type Session } from './fixtures'
 import { BOX_SLACK, noSideways, TAP_MIN, tapTarget } from './layout'
@@ -66,6 +66,19 @@ const SIZES = [
   { name: '390 x 844', width: 390, height: 844, touch: true },
 ]
 
+/**
+ * What stands at rest in a bar `row` px wide: its presses, with their words from BAR_WORDS_PX and their mark and keys alone under it, and
+ * what the machine has left (#1490), here of any size, from ROOM_PX.
+ */
+const standing = (row: number) => [
+  row >= BAR_WORDS_PX ? /^\s*Earlier\s*\\\s*$/ : '',
+  ...(row >= ROOM_PX ? [/^Free: \S+ [GM]B disk, \S+ [GM]B RAM/] : []),
+  row >= BAR_WORDS_PX ? /^\s*Commands\s*Ctrl\s*K\s*$/i : /^\s*Ctrl\s*K\s*$/i,
+  row >= BAR_WORDS_PX ? /^\s*Shortcuts\s*\?\s*$/ : '?',
+]
+/** The sidebar beside the row, in a window of the wide layout: its 280 px and a part of one more. */
+const SIDEBAR = 281
+
 /** Earlier's one line before anything was said in the window (#1385). */
 const NOTHING_YET = 'What just happened is kept here from now on, with its time.'
 
@@ -76,7 +89,7 @@ for (const size of SIZES.filter((z) => !z.touch)) {
       const row = lineRow(page)
       const [earlier, commands, shortcuts] = ['earlier', 'commands', 'shortcuts'].map((w) => row.locator(`[data-line-${w}]`))
       await atRest(shortcuts!)
-      await expect(row.locator('button')).toHaveText([/^\s*Earlier\s*\\\s*$/, /^\s*Commands\s*Ctrl\s*K\s*$/i, /^\s*Shortcuts\s*\?\s*$/])
+      await expect(row.locator('button')).toHaveText(standing(size.width - SIDEBAR))
       await expect(earlier!, 'never dimmed').toBeEnabled()
       const [r, e, c, s] = (await Promise.all([row, earlier!, commands!, shortcuts!].map((l) => l.boundingBox()))).map((b) => b!)
       expect(r!.height).toBe(40)
@@ -113,7 +126,7 @@ for (const size of SIZES.filter((z) => !z.touch)) {
 }
 
 test("Commands shows a Mac's key on a Mac", async ({ browser, state }) => {
-  const page = await dayPage(browser, { server: state, path: '/agents' })
+  const page = await dayPage(browser, { server: state, path: '/agents', width: BAR_WORDS_PX + SIDEBAR })
   await page.context().addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }))
   await page.context().addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' }))
   await page.reload()
@@ -140,12 +153,12 @@ test('on a touch screen as wide as the wide layout the bar is 44 px, Commands it
 })
 
 test("a bar under 640 px shows the two presses' keys alone, their words as names and tooltips, and Earlier its mark alone", async ({ browser, state }) => {
-  const page = await dayPage(browser, { server: state, path: '/agents' })
+  const page = await dayPage(browser, { server: state, path: '/agents', width: BAR_WORDS_PX + SIDEBAR })
   const row = lineRow(page)
   await expect(row.locator('[data-line-commands]')).toContainText('Commands')
   await page.addStyleTag({ content: '[data-page-column] { flex: none !important; width: 600px !important }' })
   await expect(row).toHaveAttribute('data-line-narrow', '')
-  await expect(row.locator('button')).toHaveText(['', /^\s*Ctrl\s*K\s*$/i, '?'])
+  await expect(row.locator('button')).toHaveText(standing(600))
   for (const name of ['Earlier', 'Commands', 'Shortcuts']) {
     await row.getByRole('button', { name, exact: true }).hover()
     await expect(page.getByRole('tooltip', { name, includeHidden: true })).toHaveCount(1)
@@ -182,22 +195,21 @@ for (const key of ['Enter', 'Space']) {
   })
 }
 
-// The presses' words follow the row's width alone (BAR_WORDS_PX), below the wide layout and beside the sidebar.
-const WORDS = [/^\s*Earlier\s*\\\s*$/, /^\s*Commands\s*Ctrl\s*K\s*$/i, /^\s*Shortcuts\s*\?\s*$/]
-const KEYS = ['', /^\s*Ctrl\s*K\s*$/i, '?']
+// The presses' words follow the row's width alone (BAR_WORDS_PX), beside the sidebar and below the wide layout.
 test("the bar's presses show their words from the bound up, their mark and keys alone under it", async ({ browser, state }) => {
-  const page = await dayPage(browser, { server: state, path: '/agents', width: BAR_WORDS_PX, height: 800 })
+  const page = await dayPage(browser, { server: state, path: '/agents', width: BAR_WORDS_PX + SIDEBAR, height: 800 })
   const row = lineRow(page)
   for (const [window, words] of [
-    [BAR_WORDS_PX, true],
-    [BAR_WORDS_PX - 1, false],
+    [BAR_WORDS_PX + SIDEBAR, true],
+    [BAR_WORDS_PX + SIDEBAR - 1, false],
+    [1440, false],
     [1024, false],
-    [1440, true],
+    [1000, false],
   ] as const) {
     await page.setViewportSize({ width: window, height: 800 })
-    await expect(row.locator('button'), `a window ${window} px wide`).toHaveText(words ? WORDS : KEYS)
     const { width } = (await row.boundingBox())!
     expect(width >= BAR_WORDS_PX, `the row is ${width} px`).toBe(words)
+    await expect(row.locator('button'), `a window ${window} px wide`).toHaveText(standing(width))
     for (const name of ['Earlier', 'Commands', 'Shortcuts']) await expect(row.getByRole('button', { name, exact: true })).toBeVisible()
   }
 })
@@ -229,7 +241,7 @@ for (const width of [1000, 600]) {
     const row = lineRow(page)
     const presses = ['earlier', 'commands', 'shortcuts'].map((w) => row.locator(`[data-line-${w}]`))
     await atRest(presses[2]!)
-    await expect(row.locator('button')).toHaveText(width < BAR_WORDS_PX ? KEYS : WORDS)
+    await expect(row.locator('button')).toHaveText(standing(width))
     for (const name of ['Earlier', 'Commands', 'Shortcuts']) await expect(row.getByRole('button', { name, exact: true })).toBeVisible()
     const [r, tabs, e, c, s] = (await Promise.all([row, page.locator('[data-bottom-bar]'), ...presses].map((l) => l.boundingBox()))).map((b) => b!)
     expect(r!.height).toBe(40)

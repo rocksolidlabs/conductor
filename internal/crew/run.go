@@ -19,6 +19,7 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/session"
+	"github.com/rocksolidlabs/conductor/internal/sysres"
 )
 
 // A run is one launch of a crew. Every member becomes a server session of
@@ -150,6 +151,7 @@ var (
 	ErrRunNotFound    = errors.New("no such run")
 	ErrMemberNotFound = errors.New("no such member in the run")
 	ErrMemberStarted  = errors.New("the member has started already")
+	ErrNoRoom         = errors.New("the crew waits for room on this machine")
 	ErrRunStopped     = errors.New("the run is stopped")
 	ErrMemberRunning  = errors.New("the member is still running")
 	ErrRunRunning     = errors.New("the run is still running: stop it first")
@@ -344,6 +346,11 @@ type Run struct {
 	Paused    bool   `json:"paused,omitempty"`
 	PausedWhy string `json:"pausedWhy,omitempty"`
 	Outcome   string `json:"outcome,omitempty"`
+	// Waits says what this machine is low on while the run waits to begin
+	// (room.go): it begins by itself once there is room. Took is what the
+	// run took so far; absent before anything was measured.
+	Waits string `json:"waits,omitempty"`
+	Took  *Took  `json:"took,omitempty"`
 	// FinishedAt is when a managed run's outcome was set: its end, which
 	// nothing logged or ended after it moves (its members' sessions
 	// stopped later among them); absent while it has no outcome.
@@ -435,6 +442,15 @@ type Engine struct {
 	exec    treeExec
 	native  ext.Runtime
 	madeRun bool
+	// meter counts what the runs take (took.go). readMachine reads what the
+	// machine has left (room.go), and holdCrews says that a crew waits for it
+	// (SetWaitForRoom).
+	meter       *meter
+	readMachine func(folder string) sysres.Numbers
+	holdCrews   bool
+	// measured puts what the folders of a run that ended held on its record
+	// (RecordEnds), for one the engine does not hold any more.
+	measured func(runID string, bytes uint64)
 	// checkSem bounds the checks running at once (checkSlots).
 	checkSem chan struct{}
 	// envPassthrough is the server's envPassthrough (SetEnvPassthrough):
@@ -859,6 +875,14 @@ type run struct {
 	// refusal before that commit leaves no row of it, by construction
 	// (#623, review round 2).
 	continuation bool
+	// waits is what the machine was low on at the last look for a run that has
+	// not begun (waiting); begun says it waits no more; and noPlace that a task
+	// found no place among the sessions (room.go).
+	waits   string
+	begun   bool
+	noPlace bool
+	// meter is the engine's: what the run took (took.go).
+	meter *meter
 	// pkg is the launch package of a run launched from a ticket
 	// (LaunchPlanned) or of a continuation of one; nil for any other run.
 	pkg *runPackage
@@ -1069,9 +1093,12 @@ type member struct {
 func NewEngine(l Launcher, lookup func(sessionID string) (*session.Local, bool)) *Engine {
 	root, cut := context.WithCancel(context.Background())
 	life, endLife := context.WithCancel(context.Background())
-	return &Engine{launcher: l, lookup: lookup, await: AwaitReady, now: time.Now, boxQuiet: boxQuietPeriod, boxNow: time.Now,
-		runs: map[string]*run{}, offered: local.Native(), exec: execFor(local.Native()), native: local.Native(), teardownRoot: root, teardownCut: cut, boot: newBoot(),
-		life: life, endLife: endLife}
+	e := &Engine{launcher: l, lookup: lookup, await: AwaitReady, now: time.Now, boxQuiet: boxQuietPeriod, boxNow: time.Now,
+		runs: map[string]*run{}, teardownRoot: root, teardownCut: cut, boot: newBoot(), life: life, endLife: endLife,
+		meter: &meter{runs: map[string]*tally{}, folders: map[string]folder{}}, readMachine: readMachine, holdCrews: true}
+	e.native = e.Metered(local.Native())
+	e.offered, e.exec = e.native, execFor(e.native)
+	return e
 }
 
 // Launch is LaunchHeld for a caller that needs nothing more of the run once
@@ -1404,7 +1431,7 @@ func (e *Engine) resumeInto(ctx context.Context, c Crew, keeps map[string]kept, 
 	r := e.add(c, p, label)
 	defer e.launched(r)
 	e.mu.Lock()
-	r.resumedFrom = fromID
+	r.resumedFrom, r.begun = fromID, len(keeps) > 0
 	if old != nil {
 		old.resumedBy = r.id
 		old.resuming = false
@@ -1473,6 +1500,10 @@ func (e *Engine) startImmediate(ctx context.Context, r *run) (*Run, error) {
 	defer cancel()
 	defer context.AfterFunc(r.ctx, cancel)()
 
+	low := ""
+	if !r.managed { // a crew with tasks begins with its first attempt (dispatch)
+		low = e.lowFor(r)
+	}
 	e.mu.Lock()
 	if r.stopping {
 		foreign := r.foreign
@@ -1486,6 +1517,9 @@ func (e *Engine) startImmediate(ctx context.Context, r *run) (*Run, error) {
 		}
 		// Stopped before any start was reserved: the run stays, stopped.
 		return nil, ErrRunStopped
+	}
+	if !r.managed {
+		r.begun = r.heldBack(low) == ""
 	}
 	var starts []*member
 	for _, m := range r.members {
@@ -1549,7 +1583,7 @@ func (e *Engine) addRun(c Crew, p prepared, label, id string, pkg *runPackage) (
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &run{crewID: c.ID, name: c.Name, label: label, goal: c.Goal, cwd: c.Cwd, isolation: c.Isolation, prefix: p.prefix,
 		yolo: c.Yolo != nil && *c.Yolo, way: c.Way, changed: e.OnRunChange, startedAt: time.Now().UTC(), ctx: ctx, cancel: cancel, launching: true, managed: c.Managed(),
-		class: p.opts.Class, request: p.opts.Request, people: c.clone().People, continuation: p.continuation}
+		class: p.opts.Class, request: p.opts.Request, people: c.clone().People, continuation: p.continuation, meter: e.meter}
 	// Its openings take a spare while the router routes policies, which the
 	// engine is told once, before it runs anything.
 	r.dec.spares = e.RoutesPolicies()
@@ -1624,6 +1658,7 @@ func (e *Engine) addRun(c Crew, p prepared, label, id string, pkg *runPackage) (
 	defer e.mu.Unlock()
 	e.evict(r.class)
 	e.runs[r.id] = r
+	e.meter.add(r.id)
 	e.held.Store(r.id, struct{}{})
 	e.order = append(e.order, r)
 	switch {
@@ -1749,11 +1784,11 @@ func (r *run) member(name string) *member {
 	return nil
 }
 
-// reserve marks m starting when it is pending and r takes starts, and counts
-// the start in r.starts, which the caller ends with r.starts.Done. The caller
-// holds e.mu, so no start is counted once a stop waits for them.
+// reserve marks m starting when it is pending and r has begun and takes starts,
+// and counts the start in r.starts, which the caller ends with r.starts.Done.
+// The caller holds e.mu, so no start is counted once a stop waits for them.
 func (r *run) reserve(m *member) bool {
-	if r.holdsStarts() || m.state.Status != MemberPending {
+	if r.holdsStarts() || !r.begun || m.state.Status != MemberPending {
 		return false
 	}
 	m.state.Status = MemberStarting
@@ -2464,7 +2499,8 @@ func (r *run) startAfterPrompted(done *member) []*member {
 
 // StartMember starts a pending member of a run by hand, whatever its start
 // condition, and returns once its session exists or could not be started;
-// its prompt is typed once the session is ready.
+// its prompt is typed once the session is ready. None starts before the run
+// has begun (ErrNoRoom).
 func (e *Engine) StartMember(ctx context.Context, runID, name string) error {
 	e.mu.Lock()
 	r, ok := e.runs[runID]
@@ -2483,6 +2519,8 @@ func (e *Engine) StartMember(ctx context.Context, runID, name string) error {
 		err = ErrMemberNotFound
 	case r.stopping:
 		err = ErrRunStopped
+	case !r.begun:
+		err = fmt.Errorf("%w: %s", ErrNoRoom, cmp.Or(r.waits, "it is looked at now"))
 	case !r.reserve(m):
 		err = ErrMemberStarted
 	}
@@ -2499,7 +2537,8 @@ func (e *Engine) StartMember(ctx context.Context, runID, name string) error {
 // (ErrInvalid). A member that starts immediately starts, and
 // AddMember returns once its session exists or could not be started (the
 // member stays in the run, ended, its name taken); one that starts after
-// another waits for that one's next done.
+// another waits for that one's next done, and one added before the run has
+// begun starts with it.
 func (e *Engine) AddMember(ctx context.Context, runID string, m Member) error {
 	if err := m.Validate(); err != nil {
 		return err
@@ -2958,6 +2997,9 @@ func (e *Engine) idle(r *run) bool {
 		// (preview.go): forgotten, its teardown would end its services.
 		return false
 	}
+	if r.waiting() != "" {
+		return false // it begins once there is room (room.go)
+	}
 	for _, m := range r.members {
 		if m.state.Status == MemberStarting {
 			return false
@@ -3013,6 +3055,7 @@ func (e *Engine) forget(r *run) {
 		return
 	}
 	delete(e.runs, r.id)
+	e.meter.drop(r.id)
 	e.held.Delete(r.id)
 	e.order = slices.DeleteFunc(e.order, func(o *run) bool { return o == r })
 	for _, m := range r.members {
@@ -3194,7 +3237,7 @@ func (r *run) snapshot(withDiffs, withChat bool) Run {
 	out := Run{ID: r.id, CrewID: r.crewID, Name: r.name, Label: r.label, Goal: r.goal, Cwd: r.cwd, Isolation: r.isolation, Yolo: r.yolo,
 		Class: r.class, Request: r.request,
 		StartedAt: r.startedAt, StoppedAt: r.stoppedAt, Members: make([]MemberState, 0, len(r.members)),
-		ResumedFrom: r.resumedFrom, ResumedBy: r.resumedBy,
+		ResumedFrom: r.resumedFrom, ResumedBy: r.resumedBy, Waits: r.waiting(), Took: r.meter.took(r.id),
 		Log: append([]session.ActivityEntry{}, r.log...), People: Crew{People: r.people}.clone().People}
 	for _, m := range r.members {
 		st := m.state
@@ -3425,6 +3468,14 @@ func AwaitReady(ctx context.Context, l *session.Local, held func(question string
 // bounds are read without a lock.
 func ShortReadyWaitForTest() {
 	productReady = readyWait{poll: 25 * time.Millisecond, quiet: 250 * time.Millisecond, min: 250 * time.Millisecond}
+}
+
+// NoRoomReadForTest has every engine made from now on find no number of this
+// machine's, which holds no crew back (room.go), for a package whose tests
+// launch crews: what the machine they run on has left is not theirs. It is
+// called before any engine is made (a TestMain).
+func NoRoomReadForTest() {
+	readMachine = func(string) sysres.Numbers { return sysres.Numbers{} }
 }
 
 // SetNotReadyForTest makes the engine's readiness wait answer, once gate

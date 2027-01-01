@@ -99,8 +99,8 @@ test("runInfo's run, its tasks in each state the day holds, its members and serv
   const listed = (await stub('/api/runs')).runs as Array<Record<string, unknown>>
   expect(listed.map((r) => r.id)).toContain(run.id)
   // What a run carries only in a situation the stub's is not in: launched from a ticket, with a label, ended (its outcome and the
-  // moment it was set), with a chat.
-  const situational = ['ticket', 'label', 'outcome', 'finishedAt', 'chat']
+  // moment it was set), with a chat, once what it takes of the machine has been counted.
+  const situational = ['ticket', 'label', 'outcome', 'finishedAt', 'chat', 'took']
   const seen = new Set<string>()
   for (const r of real) {
     const get = await api.ok<Record<string, unknown>>('GET', `/api/runs/${r.id}`)

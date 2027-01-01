@@ -90,6 +90,7 @@ describe('runOffer and memberOffer', () => {
     expect(memberOffer('pending', managed)).toBeNull()
     expect(memberOffer('pending', brakeman)).toBeNull()
     expect(memberOffer('pending', stopped)).toBeNull()
+    expect(memberOffer('pending', { ...plain, waits: '9 GB of disk free, less than 10 GB' }), 'none starts while the crew waits for room (409 no_room)').toBeNull()
     expect(memberOffer('pending', undefined)).toBeNull()
     expect((['starting', 'running', 'needs_input', undefined] as const).map((s) => memberOffer(s, plain))).toEqual([null, null, null, null])
   })

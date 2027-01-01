@@ -19,6 +19,7 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/session"
 	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
+	"github.com/rocksolidlabs/conductor/internal/sysres"
 )
 
 // quietLog keeps the sessions' logs out of the test output.
@@ -121,6 +122,13 @@ type fakeLauncher struct {
 	// terminalErr fails every terminal a move starts.
 	beforeMove  func(name string)
 	terminalErr error
+	// used is what each agent's own session used, and when, by its id
+	// (Options.ModelTokens), under mu; counted is how often a record was read,
+	// counting how many are read now, and together the most at once. reading,
+	// when set, holds every read until it is closed.
+	used                        map[string][]use
+	counted, counting, together int
+	reading                     chan struct{}
 	// built has every session be a session of the built-in agent its member
 	// names, given its prompt by that agent's recipe (brief_test.go).
 	built bool
@@ -155,7 +163,7 @@ type fakeLauncher struct {
 func newFakeLauncher(t *testing.T) *fakeLauncher {
 	return &fakeLauncher{t: t, fail: map[string]error{}, procs: map[string]*sessiontest.FakeProc{},
 		locals: map[string]*session.Local{}, byID: map[string]*session.Local{}, ports: newFakePorts(), probes: newFakeProbes(),
-		protos: map[string]*sessiontest.FakeProtocol{}, unqualified: map[string]error{}, moveRefused: map[string]error{}}
+		used: map[string][]use{}, protos: map[string]*sessiontest.FakeProtocol{}, unqualified: map[string]error{}, moveRefused: map[string]error{}}
 }
 
 // newEngine returns an engine over a new fakeLauncher, its trees' ports
@@ -165,6 +173,8 @@ func newFakeLauncher(t *testing.T) *fakeLauncher {
 func newEngine(t *testing.T) (*Engine, *fakeLauncher) {
 	fl := newFakeLauncher(t)
 	e := NewEngine(fl, fl.lookup)
+	// What this machine has left holds no crew of a test back.
+	e.readMachine = func(string) sysres.Numbers { return sysres.Numbers{} }
 	e.exec.port, e.exec.probe = fl.ports.port, fl.probes.probe
 	fl.engine = e
 	// The engine's runs end at the test's end even when no process was
@@ -216,7 +226,7 @@ func (f *fakeLauncher) Launch(ctx context.Context, spec LaunchSpec) (*session.Lo
 	opts := session.Options{Log: quietLog, OnActivity: f.activity, OnChange: f.change,
 		SubmitPause: pause, TrustPattern: f.trust, TrustAnswers: f.trustAnswers, Questions: f.questions, InputWait: f.inputWait, EchoWait: f.echoWait, PromptShape: f.shape,
 		WorkingTitle: f.workingTitle, TitleSettle: f.titleSettle, ConfirmSubmit: f.confirm, ConfirmWait: f.confirmWait, AcceptWait: f.acceptWait,
-		AfterFunc: f.afterFunc}
+		AfterFunc: f.afterFunc, ModelTokens: f.count}
 	if f.built {
 		builtInOptions(f.t, spec, &opts)
 	}
@@ -401,6 +411,42 @@ func (f *fakeLauncher) member(name string) (*session.Local, *sessiontest.FakePro
 		f.t.Fatalf("member %q has no session", name)
 	}
 	return l, p
+}
+
+func (f *fakeLauncher) count(id string, since, until time.Time) (in, out int64, ok bool) {
+	f.mu.Lock()
+	f.counted++
+	f.counting++
+	f.together = max(f.together, f.counting)
+	reading := f.reading
+	f.mu.Unlock()
+	if reading != nil {
+		<-reading
+	}
+	time.Sleep(2 * time.Millisecond) // it reads a file
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.counting--
+	uses, ok := f.used[id]
+	for _, u := range uses {
+		if !u.at.Before(since) && !u.at.After(until) {
+			in, out = in+u.in, out+u.out
+		}
+	}
+	return in, out, ok
+}
+
+// use is what an agent's own session used at a time.
+type use struct {
+	at      time.Time
+	in, out int64
+}
+
+// uses puts a use on the record of the agent's own session id.
+func (f *fakeLauncher) uses(id string, at time.Time, in, out int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.used[id] = append(f.used[id], use{at, in, out})
 }
 
 // launched returns the names of the members launched, in order.

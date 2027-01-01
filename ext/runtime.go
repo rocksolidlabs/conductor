@@ -169,11 +169,14 @@ type Terminal interface {
 
 // ExitStatus is how a process ended: its exit code (128 plus the signal's
 // number for one a signal ended, natively), the signal's name, and Err,
-// what went wrong beyond the exit status ("" for nothing).
+// what went wrong beyond the exit status ("" for nothing). CPU is the
+// processor time it took, with that of every child it waited for; zero from
+// a Runtime that does not say.
 type ExitStatus struct {
 	Code   int
 	Signal string
 	Err    string
+	CPU    time.Duration
 }
 
 // ProcessInfo is a process as a Runtime reports it: its pid, its process
@@ -228,9 +231,11 @@ type CommandResult struct {
 	Total      int64
 	Truncated  bool
 	// Started and Duration are when the process started and how long the
-	// command ran from there.
+	// command ran from there; CPU is the processor time it took, as in
+	// ExitStatus.
 	Started  time.Time
 	Duration time.Duration
+	CPU      time.Duration
 	// TimedOut says Timeout passed; Canceled, that the caller's context
 	// ended first; Killed, that something the process left behind still
 	// held its output when the process exited, and went with the group.

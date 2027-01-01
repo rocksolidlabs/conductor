@@ -6,7 +6,7 @@ import { capacityKey } from '~/utils/capacity'
 import { launchLines, sheetNotes, sheetRows } from '~/utils/crewLaunch'
 import { displayBy, stateWords } from '~/utils/brakeman'
 import { launchBlockers, planRemedy, revisionTag, yoloWords } from '~/utils/dispatchPlans'
-import { CommandRefused, mintCommandId } from '~/utils/tasks'
+import { CommandRefused, mintCommandId, roomWaitWords } from '~/utils/tasks'
 import { planOf, planProblem, planningWords, rulesTicket } from '~/utils/ticketPlan'
 import { planWith, startChoices, startMembers, startPair, vendorWords, type StartPair, type TicketStart } from '~/utils/ticketStart'
 
@@ -390,6 +390,8 @@ function said(key: string, e: unknown) {
 }
 /** The run at work: the ticket's, or the one just started until the ticket's runs are read again. */
 const run = computed(() => props.running ?? (started.value?.id === props.ended?.id ? null : started.value))
+/** What the run is waiting for, while it has not begun for want of room on the machine. */
+const roomWait = computed(() => (run.value && sessions.runOf(run.value.id)?.waits) || '')
 watch(
   () => props.running?.id,
   (id) => id && (started.value = null),
@@ -412,7 +414,7 @@ watch(
     <p v-if="!run && !view && current && body?.crew.yolo && yolo && !(why && !op)" class="text-xs text-warning text-pretty" data-start-yolo="on">{{ yolo.label }}: {{ yolo.words }}</p>
     <div class="flex flex-wrap items-end gap-3">
       <template v-if="run">
-        <p class="min-w-0 flex-1 self-center text-sm">A crew is at work: <span class="text-highlighted">{{ run.label || run.id }}</span></p>
+        <p class="min-w-0 flex-1 self-center text-sm"><template v-if="!roomWait">A crew is at work: </template><span class="text-highlighted">{{ run.label || run.id }}</span>{{ roomWait && ` ${roomWaitWords(roomWait)}` }}</p>
         <UButton label="Open the run" icon="i-lucide-arrow-right" color="neutral" variant="outline" :to="`/runs/${encodeURIComponent(run.id)}`" :data-start-run="run.id" />
       </template>
       <template v-else>

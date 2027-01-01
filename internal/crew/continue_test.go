@@ -235,7 +235,7 @@ func TestAContinuationIsRefusedWhereItMustBe(t *testing.T) {
 // recovery: interrupted, each task as its rows say, the sessions ended.
 func TestRecoveredRecordSaysWhatTheLedgerConcluded(t *testing.T) {
 	now := time.Now().UTC()
-	rec := Run{ID: "r-00000001", State: RunRunning, NeedsInput: 1, Cleaning: 2,
+	rec := Run{ID: "r-00000001", State: RunRunning, NeedsInput: 1, Cleaning: 2, Waits: "1 GB of memory free, less than 2 GB",
 		Manifest: &RunManifest{Source: "crew", Revision: 1, Prerequisites: []PrerequisiteState{{ID: "node", K: 1, State: "passed"}, {ID: "tools", K: 1, State: "running"}}},
 		Members:  []MemberState{{Name: "lead", Status: MemberRunning, NeedsInput: true}, {Name: "writer", Status: MemberPending}},
 		Tasks:    []TaskState{{ID: "build", State: ledger.TaskSucceeded, Attempts: 1}, {ID: "docs", State: ledger.TaskRunning, Attempts: 1}, {ID: "site", State: ledger.TaskVerifying, Attempts: 2}, {ID: "late", State: ledger.TaskBlocked}}}
@@ -255,9 +255,10 @@ func TestRecoveredRecordSaysWhatTheLedgerConcluded(t *testing.T) {
 	if out.State != RunInterrupted || out.Managed == nil || out.Managed.Revision != 9 || !out.Paused || out.NeedsInput != 0 {
 		t.Fatalf("the run: %+v", out)
 	}
-	// Nothing runs after the server's end: no tree is cleaning, a
-	// prerequisite left running was interrupted; the pause keeps its words.
-	if p := out.Manifest.Prerequisites; out.Cleaning != 0 || out.PausedWhy != from.Run.PausedWhy || p[0].State != "passed" || p[1].State != "interrupted" {
+	// Nothing runs after the server's end: no tree is cleaning, nothing waits
+	// for room, a prerequisite left running was interrupted; the pause keeps
+	// its words.
+	if p := out.Manifest.Prerequisites; out.Cleaning != 0 || out.Waits != "" || out.PausedWhy != from.Run.PausedWhy || p[0].State != "passed" || p[1].State != "interrupted" {
 		t.Fatalf("the run: cleaning %d, paused %q, prerequisites %+v", out.Cleaning, out.PausedWhy, p)
 	}
 	if m := out.Members[0]; m.Status != MemberEnded || m.NeedsInput || m.Ended == nil {

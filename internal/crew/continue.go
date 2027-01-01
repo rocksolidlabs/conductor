@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -661,6 +662,8 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 	var imported, again, uncertain, held int
 	err := e.transactContinued(ctx, r, func() tx {
 		r.base, r.paused, r.pausedWhy, r.resumedFrom = from.Run.Base, from.Run.Paused, from.Run.PausedWhy, from.Run.ID
+		// An attempt without a worktree was cancelled as the run waited (room.go).
+		r.begun = len(h.unusable) > 0 || slices.ContainsFunc(slices.Collect(maps.Values(last)), func(a ledger.AttemptRow) bool { return a.Worktree != "" })
 		r.cmp.settled = h.settled
 		r.markRun()
 		// The prerequisites run again in the continuation, at its base,
@@ -1164,7 +1167,7 @@ func Recovered(rec Run, from Loaded) Run {
 		rec.State = RunFinished
 	}
 	rec.Managed = &Managed{Revision: from.Run.Revision}
-	rec.Paused, rec.PausedWhy, rec.Outcome, rec.NeedsInput = from.Run.Paused, from.Run.PausedWhy, from.Run.Outcome, 0
+	rec.Paused, rec.PausedWhy, rec.Outcome, rec.NeedsInput, rec.Waits = from.Run.Paused, from.Run.PausedWhy, from.Run.Outcome, 0, ""
 	// Its end is the ledger's: the moment its outcome was set, as its row
 	// keeps it.
 	rec.FinishedAt = nil

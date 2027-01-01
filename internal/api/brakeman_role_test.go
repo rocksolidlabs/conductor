@@ -2258,6 +2258,11 @@ func TestATurnHeldByTextInItsPromptBoxSaysSo(t *testing.T) {
 	if err := l.Input(sub, []byte("x")); err != nil {
 		t.Fatal(err)
 	}
+	// The stub draws its screen just before it listens: the key is waited for,
+	// so that the turn's end cannot come before it was read.
+	if !waitFor(30*time.Second, func() bool { return b.typedInto(t, id) == "x" }) {
+		t.Fatal("the person's key never reached the agent")
+	}
 	close(gate)
 	run := b.runOf(t, sid)
 	if !waitFor(30*time.Second, func() bool {

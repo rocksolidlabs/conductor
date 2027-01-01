@@ -6,8 +6,9 @@ import { attentionWords, liveSession, attentionFavicon, alerting, needingInput, 
 import { eventAlert, type RoutedEvent } from '~/utils/events'
 import { formedCrew } from '~/utils/activity'
 import { desktopBridge } from '~/utils/desktop'
-import type { ActivityEntry, ChatMessage, SessionActivity } from '~/utils/protocol'
+import type { ActivityEntry, ChatMessage, Room, SessionActivity } from '~/utils/protocol'
 import { EventsLink, type EventsTry } from '~/utils/eventsLink'
+import { asRoom } from '~/utils/room'
 import { RunStore } from '~/utils/runs'
 import { decisionsLive } from './useDecisions'
 import { asDispatchEvent, asDispatchRead, dispatchLive } from './useDispatchLive'
@@ -115,6 +116,8 @@ interface AttentionStore {
   lost: number | null
   /** A press of Try now is being tried. */
   trying: boolean
+  /** What the machine has left and what the crews take, as last told; null before the first. */
+  room: Room | null
 }
 
 /** The reply is the events stream itself: not a page put in front of the server (a sign-in page, a portal), often after a redirect. */
@@ -143,7 +146,7 @@ export async function openEvents(url: string, admin: { token: Ref<string>; answe
 
 /** The live session store behind useAttention, for readers that must not start it (useEvents). */
 export function useAttentionStore() {
-  return useState<AttentionStore>('attentionStore', () => ({ sessions: new Map(), connected: false, started: false, loaded: false, read: false, error: '', lost: null, trying: false }))
+  return useState<AttentionStore>('attentionStore', () => ({ sessions: new Map(), connected: false, started: false, loaded: false, read: false, error: '', lost: null, trying: false, room: null }))
 }
 
 /**
@@ -213,6 +216,7 @@ export function useAttention() {
   /** The connection is lost, as of when; null while it is not (a short drop says nothing), and before anything was read: the page says that. */
   const lost = computed(() => (store.value.read ? store.value.lost : null))
   const trying = computed(() => store.value.trying)
+  const room = computed(() => store.value.room)
 
   function bump() {
     version.value++
@@ -440,6 +444,8 @@ export function useAttention() {
       } else if (event === 'capacity') {
         // A reading of an agent's usage was kept: the capacity views shown of its key read again (useCapacity). Nothing else moves.
         capacityLive().event(payload)
+      } else if (event === 'room') {
+        store.value.room = asRoom(payload)
       } else if (event === 'activity') {
         const { sessionId, ...entry } = payload as SessionActivity
         offerFormedCrew(sessionId, entry)
@@ -567,7 +573,7 @@ export function useAttention() {
     runs.apply(run)
   }
 
-  return { sessions, needsInput, count, connected, loaded, error, lost, trying, tryNow, start, stop, refresh: () => poll(true), runs: runList, runNames, runOf, runReadFailed, refreshRun, applyRun }
+  return { sessions, needsInput, count, connected, loaded, error, lost, trying, room, tryNow, start, stop, refresh: () => poll(true), runs: runList, runNames, runOf, runReadFailed, refreshRun, applyRun }
 }
 
 /**

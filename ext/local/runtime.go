@@ -166,7 +166,7 @@ func commandResult(r proc.Result) ext.CommandResult {
 		Process: processInfo(r.Process),
 		Exit:    r.Exit, Signal: r.Signal,
 		Head: r.Head, Tail: r.Tail, Total: r.Total, Truncated: r.Truncated,
-		Started: r.Started, Duration: r.Duration,
+		Started: r.Started, Duration: r.Duration, CPU: r.CPU,
 		TimedOut: r.TimedOut, Canceled: r.Canceled, Killed: r.Killed,
 		Err: r.Err, LogErr: r.LogErr,
 	}
@@ -187,7 +187,7 @@ func (t *nativeTerminal) Done() <-chan struct{}          { return t.p.Done() }
 // Exit is the process's exit status, its error as words.
 func (t *nativeTerminal) Exit() ext.ExitStatus {
 	st := t.p.Exit()
-	out := ext.ExitStatus{Code: st.Code, Signal: st.Signal}
+	out := ext.ExitStatus{Code: st.Code, Signal: st.Signal, CPU: st.CPU}
 	if st.Err != nil {
 		out.Err = st.Err.Error()
 	}
@@ -228,7 +228,7 @@ func (p nativePipes) Done() <-chan struct{} { return p.p.Done() }
 // Exit is the child's exit status, its error as words.
 func (p nativePipes) Exit() ext.ExitStatus {
 	st := p.p.Exit()
-	out := ext.ExitStatus{Code: st.Code, Signal: st.Signal}
+	out := ext.ExitStatus{Code: st.Code, Signal: st.Signal, CPU: st.CPU}
 	if st.Err != nil {
 		out.Err = st.Err.Error()
 	}
