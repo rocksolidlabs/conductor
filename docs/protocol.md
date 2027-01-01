@@ -5899,8 +5899,9 @@ engine takes), `attempts`, latest
 people its `owner` and `ownerFrom`, `waits` (what it waits for when its state
 does not say so: of a ready task a free session place, its member at work on
 another task, the end of one of the 4 tasks at work, or the project's
-prerequisites; of a running one that its agent ended its turn without a result;
-made at each read, never stored), and `commands`, the task commands its
+prerequisites; of a running one that its agent ended its turn without a result,
+under a question of its agent's too, which a page says first; made at each read,
+never stored), and `commands`, the task commands its
 state allows now, `retry`, `accept` and `cancel` in that order, as the
 decision inbox's `crew.TaskCommands` judges them, absent for none and in a
 record: the run page offers these and no others), `paused` and, once every task is terminal, `outcome`

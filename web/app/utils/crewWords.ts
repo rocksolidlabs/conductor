@@ -378,15 +378,13 @@ export function memberLook(run: RunInfo, m: RunMember, sessions: readonly Sessio
       return one('needs')
     case 'working':
       return one('working')
-    case 'finished': {
-      // Its turn is over and its task is not: nobody but a person goes on, so it is not called finished.
-      const open = run.tasks?.find((t) => t.member === m.name && t.state === 'running' && t.waits)
-      return open ? { ...one('idle'), view: { key: 'running', word: 'No result yet', legend: `${sentence(open.waits!)}: open it and tell it how to go on` } } : one('finished')
-    }
     case 'exited':
       return { ...one('idle'), view: { key: 'running', word: sentence(mark.word), legend: mark.legend } }
   }
-  return one('idle')
+  // Its turn is over and its task is not: nobody but a person goes on, so it is called neither finished nor idle.
+  const open = run.tasks?.find((t) => t.member === m.name && t.state === 'running' && t.waits)
+  if (open) return { ...one('idle'), view: { key: 'running', word: 'No result yet', legend: `${sentence(open.waits!)}: open it and tell it how to go on` } }
+  return one(mark.key === 'finished' ? 'finished' : 'idle')
 }
 
 /**

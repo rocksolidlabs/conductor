@@ -106,7 +106,7 @@ const acts = (t: RunTask) => taskActions(t, live.value, clock.value)
 // A provider's run past its launch's time limit: a request for changes would be refused, and the review entry says so.
 const limitPassed = computed(() => timeLimitPassed(props.run.origin, clock.value))
 /** A task's row in the table: its words without the attempt, the attempt and the owner said once, its actions in the row and in its menu. */
-const rowOf = (t: RunTask) => taskRow(t, live.value, { brakeman: brakeman.available.value })
+const rowOf = (t: RunTask) => taskRow(t, live.value, { brakeman: brakeman.available.value, asks: statusOf(t).key === 'needs' })
 /** Whether the row draws an action (Answer, Retry, Accept, Open, Open preview or its menu): narrow, one that draws none has no line for them. */
 function hasActs(t: RunTask): boolean {
   const a = acts(t)

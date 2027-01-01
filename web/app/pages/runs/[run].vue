@@ -520,7 +520,7 @@ palette.registerPage(() => {
     return {
       key: `page:task:${t.id}`,
       label: t.id,
-      detail: `${t.kind} · ${t.member} · ${taskWords(t, r).text}`,
+      detail: `${t.kind} · ${t.member} · ${taskWords(t, r, { asks: taskMarks.value.get(t.id)?.key === 'needs' }).text}`,
       icon: t.kind === 'review' ? 'i-lucide-search-check' : 'i-lucide-hammer',
       state: markSection(taskMarks.value.get(t.id)?.key ?? 'waiting'),
       status: taskMarks.value.get(t.id),

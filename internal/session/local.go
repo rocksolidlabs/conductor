@@ -5028,7 +5028,7 @@ func (s *Local) beginTurn() {
 func (s *Local) Rests() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.rests && s.info.Attention.State != AttentionWorking
+	return s.rests
 }
 
 // PromptTaken says that the agent took a prompt, whoever wrote it: as an Enter
@@ -5275,7 +5275,7 @@ func (s *Local) resolve(id string, token uint64, by, byName, reqID string, keys 
 			// answer comes after (#281).
 			now := time.Now().UTC()
 			s.info.Attention = Attention{State: AttentionWorking, Source: SourceStatus, Since: &now}
-			s.statusReconciled = true
+			s.statusReconciled, s.rests, s.saysWork = true, false, true
 		} else if heldSource(q.Source) && s.statusSeen && s.lastStatus == StatusError && !s.turnEnded && !s.info.Status.Ended() {
 			// A dialog answered while the program's status says its turn
 			// ended in an error: read while the dialog showed, the error was
@@ -5624,7 +5624,7 @@ func (s *Local) withdrawShownLocked(source string) {
 		// overlay closes, before or after the screen shows it gone (#281).
 		now := time.Now().UTC()
 		s.info.Attention = Attention{State: AttentionWorking, Source: SourceStatus, Since: &now}
-		s.statusReconciled = true
+		s.statusReconciled, s.rests, s.saysWork = true, false, true
 	}
 	s.settleLocked(s.info.Attention)
 	s.signalAttention()

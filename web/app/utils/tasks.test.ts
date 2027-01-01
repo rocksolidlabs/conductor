@@ -485,6 +485,11 @@ describe("taskWords without the attempt (the task table's words)", () => {
     expect(taskWords(t, {}).text).toBe(whole)
     expect(taskWords(t, {}, { attempt: false }).text).toBe(without)
   })
+  it("says that an agent rests without a result, and not while the agent's own question is what it waits for", () => {
+    const rests = task({ state: 'running', attempts: 2, attempt: { n: 2, state: 'running' }, waits: 'bo ended its turn without a result' })
+    expect([taskWords(rests, {}).text, taskRow(rests, {}).words]).toEqual(['attempt 2: bo ended its turn without a result', 'bo ended its turn without a result'])
+    expect([taskWords(rests, {}, { asks: true }).text, taskRow(rests, {}, { asks: true }).words]).toEqual(['attempt 2 running', 'running'])
+  })
 })
 
 describe('a check that asks for changes again after the fix', () => {

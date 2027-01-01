@@ -265,18 +265,27 @@ func (h *heldEntry) tell() {
 	<-h.told
 }
 
-// An agent that asks and ends its turn waits for the answer, which its question
-// says: the task adds no words of its own.
-func TestAnAgentThatAsksWaitsForTheAnswer(t *testing.T) {
+// An agent that asks and ends its turn waits for the answer, which a page says
+// first. That it rests is said under its question: nothing tells a page to read
+// the run again when the question goes unanswered.
+func TestAnAgentThatAsksRestsUnderItsQuestion(t *testing.T) {
 	e, fl, _ := managedEngine(t)
+	var told atomic.Int64
+	e.OnRunChange = func(string) { told.Add(1) }
 	run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
 	l, _ := fl.attemptSession(t, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning))
+	l.SetAttention(session.AttentionDone, "built", session.SourceAPI)
+	waitLogged(t, e, run.ID, "reminded once", 1, 10*time.Second)
+	waitsOf(t, e, run.ID, "build", "")
 	if err := l.TryAsk("Which database?", session.SourceAPI, "", nil); err != nil {
 		t.Fatal(err)
 	}
+	before := told.Load()
 	l.SetAttention(session.AttentionDone, "asked", session.SourceAPI) // the question stands through a done
-	waitLogged(t, e, run.ID, "the reminder waits for its next done", 1, 10*time.Second)
-	waitsOf(t, e, run.ID, "build", "")
+	waitsOf(t, e, run.ID, "build", "lead ended its turn without a result")
+	if asks := l.Info().Attention.State; asks != session.AttentionNeedsInput || told.Load() != before+1 {
+		t.Fatalf("its question is %q, and the pages were told %d times of its rest", asks, told.Load()-before)
+	}
 	l.SetAttention(session.AttentionNone, "", session.SourceAdmin)
 	waitsOf(t, e, run.ID, "build", "lead ended its turn without a result")
 }

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -83,21 +84,60 @@ func TestAnAgentRestsUntilItGoesOn(t *testing.T) {
 	rests(false, "its work told under a line left in its box")
 }
 
-// Its program's status says that it works, read while a dialog was on the
-// screen and shown once the dialog has gone.
+// Its program's status says that it works, for the first time or as before,
+// read while a dialog was on the screen: at work once the dialog has gone,
+// answered here or in the terminal, and on when somebody clears what the
+// session shows. It says when it works, so an Enter after its next done ends
+// no rest.
 func TestWorkReadBehindADialogEndsTheRest(t *testing.T) {
-	s, p := newLocalWith(t, titled(200*time.Millisecond, Options{}))
-	out(p, codexTurnBegins, codexStatus(StatusWorking, ""))
-	reportState(t, s, AttentionDone, "built")
-	p.outW.Write([]byte(approvalDialog("ls -la")))
-	waitAttention(t, s, screenAsks)
-	out(p, codexStatus(StatusBlocked, "permission"), codexStatus(StatusWorking, ""))
-	if !s.Rests() {
-		t.Fatal("at work before the screen says so")
+	for i := range 4 {
+		here, before := i&1 == 1, i&2 == 2
+		s, p := newLocalWith(t, titled(200*time.Millisecond, Options{InputWait: 5 * time.Second}))
+		owner := ownerOf(t, s)
+		if before {
+			out(p, codexTurnBegins, codexStatus(StatusWorking, ""))
+		}
+		reportState(t, s, AttentionDone, "built")
+		p.outW.Write([]byte(approvalDialog("ls -la")))
+		asked := waitAttention(t, s, screenAsks)
+		out(p, codexStatus(StatusBlocked, "permission"), codexStatus(StatusWorking, ""))
+		if !s.Rests() {
+			t.Fatal("at work before the screen says so")
+		}
+		if here {
+			if err := s.AnswerInput(t.Context(), owner, asked.ID, []byte("y")); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			p.outW.Write([]byte(approvalGone("✔ You approved codex to run ls -la\r\n› ")))
+		}
+		waitAttention(t, s, statusWorks)
+		s.SetAttention(AttentionNone, "", SourceAdmin)
+		if s.Rests() {
+			t.Fatalf("an agent at work rests (answered here: %v, it worked before: %v)", here, before)
+		}
+		reportState(t, s, AttentionDone, "built, and tested")
+		if err := s.Input(owner, []byte("\r")); err != nil {
+			t.Fatal(err)
+		}
+		untilIdle(t, s)
+		if !s.Rests() {
+			t.Fatalf("an Enter it says nothing of ended its rest (answered here: %v, it worked before: %v)", here, before)
+		}
 	}
-	p.outW.Write([]byte(approvalGone("✔ You approved codex to run ls -la\r\n› ")))
-	waitAttention(t, s, statusWorks)
-	if s.Rests() {
-		t.Fatal("an agent at work rests")
+}
+
+// An Enter that is left out at the last check before its write reaches nobody:
+// the agent rests on, and its done still shows.
+func TestAnEnterLeftOutEndsNoRest(t *testing.T) {
+	s, p := newLocalWith(t, titled(time.Hour, Options{InputWait: 5 * time.Second}))
+	reportState(t, s, AttentionDone, "built")
+	shut := func() { s.writeGate.close() }
+	s.beforeEnter.Store(&shut)
+	if _, err := s.Submit(t.Context(), Submission{Text: "go on"}); !errors.Is(err, ErrMoving) {
+		t.Fatalf("the line: %v, want its Enter refused", err)
+	}
+	if got, shown := written(t, p), s.Info().Attention.State; got != "go on" || !s.Rests() || shown != AttentionDone {
+		t.Fatalf("written %q, rests %v, shows %q", got, s.Rests(), shown)
 	}
 }

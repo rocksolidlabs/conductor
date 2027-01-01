@@ -1637,9 +1637,8 @@ func (s *Local) pressEnter(ctx context.Context, sub Submission, res SubmitResult
 		}
 	}
 	// As the writer takes the Enter, never for one not written: the
-	// caller's BeforeEnter, what an Enter naming no question does to the
-	// questions (rawKeys: a bell's wait withdrawn), and the turn a done
-	// ended is behind (nextTurn).
+	// caller's BeforeEnter, and what an Enter naming no question does to the
+	// questions (rawKeys: a bell's wait withdrawn).
 	// The Enter's reading made again once the caller's BeforeEnter has
 	// run, the last thing before the write: refused then, the Enter is not
 	// written and nothing of it is noted (wait.last).
@@ -1660,7 +1659,6 @@ func (s *Local) pressEnter(ctx context.Context, sub Submission, res SubmitResult
 			// does not hold it back from such a dialog yet (#263).
 			s.rawKeys([]byte{'\r'}, keys, nil, s.startupMayShow(), true, sub.By != nil)
 		}
-		s.nextTurn()
 	}
 	// The last reading, made again after the notes above, as the very last
 	// thing before the write: the gap is the write call alone.
@@ -1680,6 +1678,8 @@ func (s *Local) pressEnter(ctx context.Context, sub Submission, res SubmitResult
 		}
 		return err
 	}
+	// Every check passed: the turn a done ended is behind.
+	wait.made = s.nextTurn
 	enterAt := time.Now().UTC()
 	landed, err := s.writeProc(ctx, []byte{'\r'}, wait)
 	pending := landed != nil

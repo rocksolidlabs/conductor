@@ -132,7 +132,7 @@ const mode = computed({
 const taskRows = computed(() => taskListRows(props.tasks))
 const taskRun = computed<TaskRun>(() => ({ state: props.runState, stoppedAt: props.stopped ? 'stopped' : undefined, paused: props.paused, pausedWhy: props.pausedWhy, waits: props.run?.waits, resumedBy: props.run?.resumedBy }))
 function taskWordsOf(t: RunTask) {
-  return taskWords(t, taskRun.value)
+  return taskWords(t, taskRun.value, { asks: props.taskMarks?.get(t.id)?.key === 'needs' })
 }
 const warnings = computed(() => new Map(taskRows.value.flatMap((n) => (n.warning ? [[n.id, n.warning] as const] : []))))
 // The stations: each task with its needs, its state, its mark (taskMarks: taskStatus, its attempt's session's state while it runs) and its words.

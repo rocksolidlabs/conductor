@@ -170,8 +170,9 @@ export function commandWords(t: Parameters<typeof checkAsks>[0]): { retry: strin
  * A task's state in words: what it waits for, which attempt runs, how it ended; on an interrupted run, what its continuation takes up;
  * on a run continued, a task it did not end is the continuation's. `attempt: false` leaves the attempt out of a live attempt's words
  * ("running", "waits for decision dr-7", "checking the result"): the task table says the attempt in a column of its own (taskRow).
+ * `asks`: its agent's question stands, which is what it waits for (taskStatus's needs).
  */
-export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean } = {}): { text: string; tone: Tone } {
+export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean; asks?: boolean } = {}): { text: string; tone: Tone } {
   const n = t.attempt?.n ?? t.attempts
   const live = (words: string, sep = ' ') => (o.attempt === false ? words : `attempt ${n}${sep}${words}`)
   if (run.resumedBy && t.state !== 'succeeded' && t.state !== 'cancelled') return { text: 'taken up by its continuation', tone: 'muted' }
@@ -199,7 +200,7 @@ export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean } = {
       // Its attempt asked a durable decision and waits for it (Program item DR1): what it waits for, which Answer opens.
       if (openHolds(t).length) return { text: live(holdsWords(t)), tone: 'warning' }
       if (t.blocker) return { text: live(`blocked by ${t.blocker.by}: ${t.blocker.reason}`), tone: 'warning' }
-      if (t.waits) return { text: live(t.waits, ': '), tone: 'warning' }
+      if (t.waits && !o.asks) return { text: live(t.waits, ': '), tone: 'warning' }
       return { text: live(turnWords(t) || 'running'), tone: 'default' }
     case 'verifying':
       return { text: live(['checking the result', turnWords(t)].filter((w) => w).join(', '), ': '), tone: 'default' }
@@ -347,8 +348,8 @@ export interface TaskRowParts {
  * a menu (Open in Conductor, Preview this candidate or its Open and Close, Cancel, Copy branch, Ask Brakeman why), from taskActions and taskAnswer as the row offered them. `brakeman`: the server has
  * Brakeman, so Ask Brakeman why is offered where it applies.
  */
-export function taskRow(t: RunTask, run: TaskRun & Pick<RunInfo, 'record' | 'resumedBy'> & Partial<Pick<RunInfo, 'manifest' | 'outcome'>>, o: { brakeman?: boolean } = {}): TaskRowParts {
-  const words = taskWords(t, run, { attempt: false }).text
+export function taskRow(t: RunTask, run: TaskRun & Pick<RunInfo, 'record' | 'resumedBy'> & Partial<Pick<RunInfo, 'manifest' | 'outcome'>>, o: { brakeman?: boolean; asks?: boolean } = {}): TaskRowParts {
+  const words = taskWords(t, run, { attempt: false, asks: o.asks }).text
   const n = t.attempt?.n ?? t.attempts
   const attempt = n > 1 && !words.includes(`attempt ${n}`) ? `attempt ${n}` : ''
   const a = taskActions(t, run)
