@@ -3283,9 +3283,8 @@ func runState(r Run) (string, int) {
 	case r.StoppedAt != nil:
 		return RunStopped, needs
 	case r.Managed != nil && r.Outcome != "":
-		// A managed run is finished once every task is terminal: its
-		// sessions (ending with their turns, or a failed run's) do not
-		// keep it running.
+		// A managed run is finished once every task is terminal: what its
+		// sessions do then does not keep it running.
 		return RunFinished, 0
 	case r.Managed == nil && ended == len(r.Members):
 		return RunFinished, 0

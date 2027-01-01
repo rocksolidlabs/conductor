@@ -5795,8 +5795,8 @@ record: the run page offers these and no others), `paused` and, once every task 
 (`succeeded` when all succeeded, `cancelled` when one was cancelled and none
 failed, `failed` otherwise): the run is `finished` then, and its sessions
 end, each once its agent's turn is over and at most a minute later (none of a
-`failed` run, which stay until its result is accepted or it is stopped, and
-none when the run is opened again first; an ended one is read as any other, and,
+`failed` run, which stay until its result is accepted, it is continued or it is
+stopped, and none when the run is opened again first; an ended one is read as any other, and,
 as no member of a managed run is, never resumed by hand); a managed run is
 not finished by its sessions ending. With its outcome comes `finishedAt`
 (RFC 3339, UTC, one timestamp): the moment the outcome was set, its end,

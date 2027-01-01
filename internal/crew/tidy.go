@@ -26,11 +26,11 @@ import (
 // tidyEvery is how often the ended runs' folders are looked at.
 const tidyEvery = time.Minute
 
-// letGo stops the agents of r, finished by its outcome, each once its turn is
-// over (the last result is submitted within one) and at most readyCap later.
-// A run opened again meanwhile keeps them: its next attempts let them go. One
-// that failed keeps them too, for whoever decides what becomes of it. The
-// caller holds e.mu.
+// letGo stops the agents of r, finished by its outcome or continued, each once
+// its turn is over (the last result is submitted within one) and at most
+// readyCap later. A run opened again meanwhile keeps them: its next attempts
+// let them go. One that failed keeps them until the ledger has what somebody
+// decided about it. The caller holds e.mu.
 func (e *Engine) letGo(r *run) {
 	for _, id := range r.sessionIDs() {
 		l, ok := e.lookup(id)
@@ -42,7 +42,7 @@ func (e *Engine) letGo(r *run) {
 			defer cancel()
 			turnOver(ctx, l)
 			e.mu.Lock()
-			done := r.outcome != "" && r.outcome != ledger.OutcomeFailed
+			done := r.resumedBy != "" || r.outcome == r.ledgerOutcome && r.outcome != "" && r.outcome != ledger.OutcomeFailed
 			e.mu.Unlock()
 			if done {
 				stopLocal(l)

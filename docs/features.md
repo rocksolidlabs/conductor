@@ -282,7 +282,7 @@ anywhere, and what came of each. No setting was added.
   session ends with its agent's turn, a minute later at most; it stays to be
   read, and is not started again. A crew that failed has not finished: its
   agents stay, to be asked what went wrong, until somebody retries it, accepts
-  its result or stops it. Merged is what git finds in the project's
+  its result, continues it or stops it. Merged is what git finds in the project's
   own branches, whoever hosts them: a merge, a squash and a rebase alike.
   (Later work often changes a squash's lines again: of 232 merges of this
   repository replayed as squashes, 230 are still seen with all the later ones

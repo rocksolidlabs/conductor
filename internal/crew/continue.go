@@ -909,6 +909,7 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 		old.decisions = slices.DeleteFunc(old.decisions, func(d *decision) bool { return d.n != 0 && d.waits() })
 		old.note(session.ActivityStatus, "continued as %s", r.id)
 		old.touch()
+		e.letGo(old)
 		e.mu.Unlock()
 	}
 	// The answered decisions moved are applied now, each in its own

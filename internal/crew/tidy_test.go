@@ -1,6 +1,7 @@
 package crew
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
+	"github.com/rocksolidlabs/conductor/internal/session"
 )
 
 // nobody works in no folder.
@@ -125,32 +127,66 @@ func TestAChainsFoldersGoOnceItsLastResultIsMerged(t *testing.T) {
 }
 
 // A run that failed waits for somebody to decide, who may ask its agent what
-// went wrong: it stays, until its result is accepted anyway.
-func TestAFailedRunsAgentStaysUntilItsResultIsAccepted(t *testing.T) {
-	e, fl, _ := managedEngine(t)
-	build := work("build", "lead")
-	build.Checks = []Check{{ID: "never", Argv: []string{"sh", "-c", "exit 1"}}}
-	run := launchManaged(t, e, repoCrew(newRepo(t), build))
-	for n := 1; n <= maxAttemptsPerTask; n++ {
-		a := waitTaskWhere(t, e, run.ID, "build", "running", func(ts TaskState) bool {
-			return ts.Attempts == n && ts.Attempt != nil && ts.Attempt.State == ledger.AttemptRunning
-		})
-		commitResult(t, e, a, "built.txt", strings.Repeat("try\n", n), "try")
+// went wrong: the agent stays until the ledger has the decision, whatever its
+// turn does meanwhile, and stops then. Two looks later than it would have
+// stopped, it is there still.
+func TestAFailedRunsAgentStaysUntilSomebodyDecides(t *testing.T) {
+	never := work("build", "lead")
+	never.Checks = []Check{{ID: "never", Argv: []string{"sh", "-c", "exit 1"}}}
+	stays := func(t *testing.T, lead *session.Local, when string) {
+		t.Helper()
+		turnOver(t.Context(), lead)
+		time.Sleep(2 * readyPoll)
+		if lead.Info().Status.Ended() {
+			t.Fatalf("the failed run's agent was stopped %s", when)
+		}
 	}
-	failed := waitTask(t, e, run.ID, "build", ledger.TaskFailed, maxAttemptsPerTask)
-	waitOutcome(t, e, run.ID, ledger.OutcomeFailed)
-	lead := sessionByID(t, fl, failed.Attempt.SessionID)
-	// Two looks later than its agent would have stopped.
-	turnOver(t.Context(), lead)
-	time.Sleep(2 * readyPoll)
-	if lead.Info().Status.Ended() {
-		t.Fatal("the failed run's agent was stopped")
-	}
-	if _, err := e.Accept(t.Context(), run.ID, "admin", Command{ID: "a1"}, "build"); err != nil {
-		t.Fatal(err)
-	}
-	waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
-	waitFake(t, "the accepted run's agent stopped", func() bool { return lead.Info().Status.Ended() })
+	t.Run("its result accepted", func(t *testing.T) {
+		e, fl, l := managedEngine(t)
+		run := launchManaged(t, e, chatCrew(newRepo(t), never))
+		for n := 1; n <= maxAttemptsPerTask; n++ {
+			commitResult(t, e, runningAttempt(t, e, fl, true, run.ID, "lead", "build", n), "built.txt", strings.Repeat("try\n", n), "try")
+		}
+		waitOutcome(t, e, run.ID, ledger.OutcomeFailed)
+		fp, lead := chatOf(t, fl, attemptName("lead", "build", maxAttemptsPerTask))
+		// A first decision, from a link, which the ledger holds while the
+		// agent's turn ends, and then refuses.
+		l.mu.Lock()
+		l.blockOn, l.blocked, l.release = "task.accepted", make(chan struct{}, 1), make(chan struct{})
+		l.mu.Unlock()
+		refused := make(chan error, 1)
+		go func() {
+			_, err := e.Accept(context.Background(), run.ID, "link:x", Command{ID: "a1", Stands: func() error { return nil }}, "build")
+			refused <- err
+		}()
+		within(t, "the acceptance at the gate", l.blocked)
+		turnEnds(t, fp, "done")
+		stays(t, lead, "by an acceptance under way")
+		l.mu.Lock()
+		l.blockOn, l.failOn, l.failOnce = "", "task.accepted", true
+		l.mu.Unlock()
+		close(l.release)
+		if err := <-refused; err == nil {
+			t.Fatal("the acceptance was taken")
+		}
+		stays(t, lead, "by an acceptance that was refused")
+		if _, err := e.Accept(t.Context(), run.ID, "admin", Command{ID: "a2"}, "build"); err != nil {
+			t.Fatal(err)
+		}
+		waitFake(t, "the accepted run's agent stopped", func() bool { return lead.Info().Status.Ended() })
+	})
+	t.Run("continued", func(t *testing.T) {
+		e, fl, _ := managedEngine(t)
+		run := launchManaged(t, e, repoCrew(newRepo(t), never))
+		lead := sessionByID(t, fl, spend(t, e, run.ID, "build", "built.txt").Attempt.SessionID)
+		waitOutcome(t, e, run.ID, ledger.OutcomeFailed)
+		stays(t, lead, "with its run")
+		if _, err := e.ContinueRun(t.Context(), run.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		waitFake(t, "the continued run's agent stopped", func() bool { return lead.Info().Status.Ended() })
+		waitFake(t, "the continued run at rest", func() bool { return !e.busyRun(run.ID) })
+	})
 }
 
 // Work is merged into the branch the main checkout is on, the one that
