@@ -18,7 +18,8 @@ import (
 // its first prompt at launch (PromptTaker) is given one line that names a
 // file, never the prompt itself, which would stay in the session's recorded
 // command: a legacy member's brief, written here, or an attempt's task file
-// (taskLine). A handoff or a message to an agent whose prompt's row is known
+// (taskLine). A Brakeman turn's own line is one already: it says where to read
+// the request. A handoff or a message to an agent whose prompt's row is known
 // (session.Local.TakesRow) is one short line that says who wrote and where to
 // read it: a file beside the briefs, or a managed member's inbox. Every other
 // agent has both typed whole, as before.
@@ -45,21 +46,23 @@ const (
 const shortReminder = "Conductor: a done does not finish a task: submit it with task_result"
 
 // givesPrompt reports whether m, launched to run as way, is given its prompt
-// with its launch. Never a Brakeman turn's member, whose line is its desk's,
-// nor one that moves to a chat, which its prompt is sent to.
-func (e *Engine) givesPrompt(r *run, m *member, way string) bool {
+// with its launch. Never one that moves to a chat, which its prompt is sent to.
+func (e *Engine) givesPrompt(m *member, way string) bool {
 	t, ok := e.launcher.(PromptTaker)
-	return ok && way == "" && r.class != ClassBrakeman && t.TakesPrompt(m.def.AgentID)
+	return ok && way == "" && t.TakesPrompt(m.def.AgentID)
 }
 
 // brief writes m's prompt, the goal in it, as a file in cwd, the folder it
 // starts in, and answers the line its launch gives it; "" when its prompt is
 // typed: it has none, its agent takes none so, or the file could not be made,
-// which the run's log says.
+// which the run's log says. A Brakeman turn's line is given as it is.
 func (e *Engine) brief(r *run, m *member, cwd, way string) string {
 	text := ExpandPrompt(m.def.Prompt, r.goal)
-	if strings.TrimSpace(text) == "" || !e.givesPrompt(r, m, way) {
+	if strings.TrimSpace(text) == "" || !e.givesPrompt(m, way) {
 		return ""
+	}
+	if r.class == ClassBrakeman {
+		return text
 	}
 	file, err := writeRunFile(func() (*os.Root, error) { return os.OpenRoot(cwd) }, r.id, "brief-"+m.def.Name+".md", text+"\n")
 	if err != nil {

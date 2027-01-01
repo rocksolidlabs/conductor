@@ -2610,7 +2610,7 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 	if tr != nil {
 		spec.Inject, spec.Allow = tr.names(), slices.Clone(tr.allow)
 	}
-	if e.givesPrompt(r, m, spec.Way) {
+	if e.givesPrompt(m, spec.Way) {
 		spec.Prompt = taskLine(t.def, a.n)
 	}
 	// A run launched from a ticket starts each member's session only from

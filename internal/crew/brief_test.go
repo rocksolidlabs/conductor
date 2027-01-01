@@ -290,6 +290,33 @@ func TestEveryMemberStartsOnItsBrief(t *testing.T) {
 	}
 }
 
+// TestABrakemanTurnStartsOnItsLine: a planner's or Brakeman's agent begins on
+// its one line, which says where to read the request, with nothing typed and no
+// file made in the folder it works in.
+func TestABrakemanTurnStartsOnItsLine(t *testing.T) {
+	for _, agent := range []string{"claude", "codex", "agy"} {
+		t.Run(agent, func(t *testing.T) {
+			e, fl := newEngine(t)
+			of := players(fl)
+			c := brakemanCrew()
+			c.Cwd = t.TempDir()
+			c.Members[0].AgentID, c.Members[0].Prompt = agent, `Brakeman request br-1 (plan): read it with the brakeman_request tool or "conductor brakeman request", and submit one brief.`
+			run, release, err := e.LaunchNamedWith(t.Context(), c, "", LaunchOpts{Class: ClassBrakeman, Request: "br-1"})
+			release()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if line := told(t, e, run.ID, of, c.Members[0].Name, 1); line != c.Members[0].Prompt {
+				t.Errorf("told %q", line)
+			}
+			waitLogged(t, e, run.ID, "gave brakeman its prompt at its launch", 1, 5*time.Second)
+			if left, err := os.ReadDir(c.Cwd); err != nil || len(left) > 0 {
+				t.Errorf("its folder holds %v, %v", left, err)
+			}
+		})
+	}
+}
+
 // TestAHandoffReachesAMemberWhoseTurnIsOver: it is told one short line that
 // says who wrote and names a file that holds the message, never the message,
 // and takes it up with no key of a person's, each handoff once and in order.

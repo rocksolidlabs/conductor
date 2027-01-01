@@ -4665,9 +4665,10 @@ right after the agent's command, so that is all of a prompt a session's
 recorded command holds; it is given at a start alone, never where a
 conversation is resumed. The member is `running`, its prompt counted as typed,
 as its session exists. The agent asks its own startup questions first, which a
-person answers as ever, and then begins the prompt's turn by itself. The
-prompt of any other agent, of a member that runs as a chat, of Brakeman's, and
-of a member whose file cannot be written is typed, as follows.
+person answers as ever, and then begins the prompt's turn by itself. The line
+of a Brakeman turn is given as it is, with no file. The prompt of any other
+agent, of a member that runs as a chat, and of a member whose file cannot be
+written is typed, as follows.
 
 A launch, a start or an added member answers once the member's session exists;
 the member is `starting` until its prompt is typed, then `running`. A member is
@@ -7941,8 +7942,9 @@ label "Brakeman · <kind> br-n". The member's session is named "Brakeman ·
 br-n" (the label Needs you shows), carries `CONDUCTOR_BRAKEMAN=<request>`
 and, with an account set, the adapter's configuration folder variable
 (`CLAUDE_CONFIG_DIR`) as the account, and its `crew` carries
-`brakeman: {request, quiet}` from its creation. The line typed once the
-session is ready (at most 300 bytes): `Brakeman request br-n (<kind>):
+`brakeman: {request, quiet}` from its creation. Its line (at most 300
+bytes), given with its launch where the agent takes its first prompt there
+and typed once the session is ready elsewhere: `Brakeman request br-n (<kind>):
 read it with the brakeman_request tool or "conductor brakeman request",
 and submit one brief with brief_submit or "conductor brakeman brief".
 Call guide for what you may read, its briefs section for a brief's

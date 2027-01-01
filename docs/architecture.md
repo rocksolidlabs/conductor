@@ -951,8 +951,9 @@ them), each resolved through `resolveCwd`, at most 16; Codex, whose
 `--add-dir` makes a folder writable, runs in the configured folder and its
 read-only sandbox reads beyond it. Settings shows both (`folders` in
 `GET /api/brakeman`), and a brief's provenance the folder its turn ran in. The run carries `class: brakeman` and the request's id, its
-session is "Brakeman · br-n" with `CONDUCTOR_BRAKEMAN` set, and the line
-typed into it once it is ready names the request and the tools. Every turn
+session is "Brakeman · br-n" with `CONDUCTOR_BRAKEMAN` set, and its line,
+given with its launch or else typed once it is ready, names the request and
+the tools. Every turn
 is a fresh session: the agent reads its request, the earlier briefs and
 their coverage from the server, never from a conversation, so a restart or
 another model changes nothing it can know. The watchdog ends a turn at its
