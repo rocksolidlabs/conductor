@@ -3,6 +3,7 @@ package crew
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -573,30 +574,49 @@ func TestACheckWaitsInTheFolderItRunsIn(t *testing.T) {
 	stopRun(t, e, run.ID)
 }
 
-// The look at what a check left in its checkout takes no longer than the check may:
-// the turn is held meanwhile.
-func TestAStuckComparisonEndsWithItsChecksTime(t *testing.T) {
-	dir := newRepo(t)
-	e, _, l := managedEngine(t)
-	docs := work("docs", "writer")
-	docs.Checks = []Check{{ID: "unit", Argv: []string{"true"}, TimeoutSeconds: 1}}
-	run := launchManaged(t, e, repoCrew(dir, docs))
-	a := waitAttempt(t, e, run.ID, "docs", ledger.AttemptRunning)
-	bin := t.TempDir()
-	writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\nexec sleep 600\n")
-	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+// The comparison of a checkout after its check has a time limit, as the turn is held
+// meanwhile. It is not the check's own.
+func TestHowLongAComparisonMayTake(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
 		t.Fatal(err)
 	}
-	e.beforeCompare = func(context.Context, string) {
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, tt := range []struct {
+		name, script string
+		wait         time.Duration
+		stable       bool
+	}{
+		{"one that hangs", "exec sleep 600", time.Second, false},
+		{"one longer than its check may take", fmt.Sprintf("sleep 0.3; exec %q \"$@\"", git), defaultCheckTimeout * time.Second, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			e, _, l := managedEngine(t)
+			if e.compareWait != defaultCheckTimeout*time.Second {
+				t.Fatalf("a comparison may take %s", e.compareWait)
+			}
+			e.compareWait = tt.wait
+			docs := work("docs", "writer")
+			docs.Checks = []Check{{ID: "unit", Argv: []string{"true"}, TimeoutSeconds: 1}}
+			run := launchManaged(t, e, repoCrew(dir, docs))
+			a := waitAttempt(t, e, run.ID, "docs", ledger.AttemptRunning)
+			bin := t.TempDir()
+			writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\n"+tt.script+"\n")
+			if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			e.beforeCompare = func(context.Context, string) {
+				t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			}
+			commitResult(t, e, a, "docs.txt", "yes\n", "written")
+			row := l.rowWhen(t, run.ID, "docs", 1, "unit", 1, func(c ledger.CheckRow) bool { return c.State == ledger.CheckFinished })
+			if row.Exit != 0 || row.Stable != tt.stable || (row.Error == "") != tt.stable {
+				t.Errorf("the check's receipt: %+v", row)
+			}
+			waitFake(t, "the line empty", func() bool { return len(e.line.list()) == 0 })
+			stopRun(t, e, run.ID)
+		})
 	}
-	commitResult(t, e, a, "docs.txt", "yes\n", "written")
-	row := l.rowWhen(t, run.ID, "docs", 1, "unit", 1, func(c ledger.CheckRow) bool { return c.State == ledger.CheckFinished })
-	if row.Exit != 0 || row.Stable || row.Error == "" {
-		t.Errorf("the check's receipt: %+v", row)
-	}
-	waitFake(t, "the line empty", func() bool { return len(e.line.list()) == 0 })
-	stopRun(t, e, run.ID)
 }
 
 // A result's check waits behind another agent's job, and its task says so, not

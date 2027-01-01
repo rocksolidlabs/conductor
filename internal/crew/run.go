@@ -453,8 +453,9 @@ type Engine struct {
 	measured func(runID string, bytes uint64)
 	// line is where the heavy work of every crew waits its turn (line.go).
 	line line
-	// jobWait is how long a call waits for a job (job.go).
-	jobWait time.Duration
+	// jobWait is how long a call waits for a job (job.go), and compareWait how
+	// long the comparison after a check may take (runCheck).
+	jobWait, compareWait time.Duration
 	// envPassthrough is the server's envPassthrough (SetEnvPassthrough):
 	// the host's names a project manifest's env may pass on (allowedEnv),
 	// none before it is set. ports are the port leases of the live trees,
@@ -1097,7 +1098,7 @@ func NewEngine(l Launcher, lookup func(sessionID string) (*session.Local, bool))
 	life, endLife := context.WithCancel(context.Background())
 	e := &Engine{launcher: l, lookup: lookup, await: AwaitReady, now: time.Now, boxQuiet: boxQuietPeriod, boxNow: time.Now,
 		runs: map[string]*run{}, teardownRoot: root, teardownCut: cut, boot: newBoot(), life: life, endLife: endLife,
-		meter: &meter{runs: map[string]*tally{}, folders: map[string]folder{}}, readMachine: readMachine, holdCrews: true, jobWait: JobWait}
+		meter: &meter{runs: map[string]*tally{}, folders: map[string]folder{}}, readMachine: readMachine, holdCrews: true, jobWait: JobWait, compareWait: defaultCheckTimeout * time.Second}
 	e.native = e.Metered(local.Native())
 	e.offered, e.exec = e.native, execFor(e.native)
 	return e

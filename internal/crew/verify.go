@@ -313,8 +313,9 @@ func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, tur
 	if e.beforeCompare != nil {
 		e.beforeCompare(ctx, ch.ID)
 	}
-	// For as long as the check may take: the turn is held meanwhile.
-	compareCtx, compared := context.WithTimeout(ctx, checkTimeout(ch))
+	// Bounded, as the turn is held meanwhile, and not by the check's own time: a
+	// large repository takes longer than a short check.
+	compareCtx, compared := context.WithTimeout(ctx, e.compareWait)
 	moved, changed, untracked, cerr := checkoutIntact(compareCtx, dir, a.result)
 	compared()
 	if ctx.Err() != nil {
