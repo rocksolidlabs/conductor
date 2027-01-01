@@ -271,6 +271,36 @@ func TestALineThatWaitsIsNotTypedOnceItIsKnown(t *testing.T) {
 	stopRun(t, e, run.ID)
 }
 
+// In a chat the line is a message, sent between turns, and not sent at all once the
+// agent asked in its turn.
+func TestAJobWakesItsAgentInAChat(t *testing.T) {
+	dir := newRepo(t)
+	e, fl, _ := managedEngine(t)
+	run := launchManaged(t, e, yolo(chatCrew(dir, work("build", "lead"))))
+	fp, _ := chatOf(t, fl, attemptName("lead", "build", 1))
+	turn(t, fp, sent(t, fp, 1)[0])
+	a := waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning)
+	waits := "handoff queued from Conductor to lead: lead " + chatBusyWords
+	leaveJob(t, e, a, shell("echo first"))
+	waitLogged(t, e, run.ID, waits, 1, 10*time.Second)
+	turnEnds(t, fp, "interrupted")
+	got := sent(t, fp, 2)
+	if want := "Conductor: sh -c 'echo first' exited 0"; !strings.HasPrefix(got[1].Text, want) {
+		t.Fatalf("after the turn: %q, want %q", got[1].Text, want)
+	}
+	turn(t, fp, got[1])
+	waitLogged(t, e, run.ID, "handoff delivered from Conductor to lead", 1, 10*time.Second)
+
+	leaveJob(t, e, a, shell("echo second"))
+	waitLogged(t, e, run.ID, waits, 2, 10*time.Second)
+	askJob(t, e, a, JobAsk{})
+	turnEnds(t, fp, "done")
+	if got := sent(t, fp, 3)[2].Text; !strings.Contains(got, "a done does not finish task") {
+		t.Errorf("after the turn in which it asked: %q", got)
+	}
+	stopRun(t, e, run.ID)
+}
+
 // A job that ends while its attempt's result is looked at is told of once that is
 // refused.
 func TestARefusedResultLeavesItsJobToTell(t *testing.T) {
