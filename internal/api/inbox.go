@@ -885,7 +885,9 @@ func (rd *inboxRead) taskItem(run crew.Run, task crew.TaskState) (*inboxItem, bo
 	if a := task.Attempt; a != nil && a.EndedAt != nil {
 		it.Since = *a.EndedAt
 	}
-	it.Title = fitText(fmt.Sprintf("%s %s in run %s", task.ID, task.State, run.Name), 200)
+	// Every ready-made crew has the same name: a run's own says whose work it is.
+	of := cmp.Or(run.Label, run.Name)
+	it.Title = fitText(fmt.Sprintf("%s %s in run %s", task.ID, task.State, of), 200)
 	words := fmt.Sprintf("Task %s of run %s is %s after %d attempts", task.ID, run.Name, task.State, task.Attempts)
 	if task.Reason != "" {
 		words += ": " + task.Reason
@@ -895,7 +897,7 @@ func (rd *inboxRead) taskItem(run crew.Run, task crew.TaskState) (*inboxItem, bo
 	}
 	it.Brief = fitText(words, 2<<10)
 	if task.Asks() {
-		it.Title = fitText(fmt.Sprintf("The check still asks for changes in %s", run.Name), 200)
+		it.Title = fitText(fmt.Sprintf("The check still asks for changes in %s", of), 200)
 		it.Brief = fitText(strings.Join(append([]string{"What is wrong after the fix:"}, task.Result.Faults()...), "\n"), 2<<10)
 	}
 	open := false

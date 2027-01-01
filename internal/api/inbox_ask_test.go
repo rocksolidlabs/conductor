@@ -19,7 +19,7 @@ func checkTwice(t *testing.T, e *testEnv) string {
 	t.Helper()
 	c := managedCrew(e.root)
 	c.Tasks[1] = crew.Task{ID: "check", Member: "writer", Kind: crew.TaskReview, Instructions: "Check it.", Needs: []string{"build"}}
-	run, release, err := e.srv.runs.LaunchNamed(t.Context(), c, "")
+	run, release, err := e.srv.runs.LaunchNamed(t.Context(), c, "CND-7 The button")
 	release()
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestInboxAsksAfterTheSecondCheck(t *testing.T) {
 		t.Fatalf("the list: %+v", page)
 	}
 	it := e.itemOf(t, ref)
-	if it.Title != "The check still asks for changes in Routes" || it.Brief != "What is wrong after the fix:\nbuilt.txt:1: the button is gone" || it.Question != page.Items[0].Question {
+	if it.Title != "The check still asks for changes in CND-7 The button" || it.Brief != "What is wrong after the fix:\nbuilt.txt:1: the button is gone" || it.Question != page.Items[0].Question {
 		t.Fatalf("the item: %+v", it)
 	}
 	want := []string{"Once more", "Take it as it is", "Stop"}
