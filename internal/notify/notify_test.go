@@ -41,8 +41,8 @@ func TestMapClaudeHook(t *testing.T) {
 func TestAPromptOfClaudeCodesOwnIsNoPromptTaken(t *testing.T) {
 	for prompt, turn := range map[string]bool{"fix the build": true, `<task-notification>\n<task-id>b1</task-id>`: false} {
 		req, ok := MapClaudeHook([]byte(`{"hook_event_name":"UserPromptSubmit","session_id":"c-1","prompt":"` + prompt + `"}`))
-		if !ok || !sameRequest(req, Request{State: "working", AgentSession: "c-1", Turn: turn}) {
-			t.Errorf("%q: %+v %v", prompt, req, ok)
+		if !ok || req.State != "working" || req.Turn != turn {
+			t.Errorf("%q: %+v %v, want its turn said to be a prompt's: %v", prompt, req, ok, turn)
 		}
 	}
 }

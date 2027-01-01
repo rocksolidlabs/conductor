@@ -3135,7 +3135,7 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	// Read here, before forgetLocked lets the question's consumption go: why its
 	// card says it left, should the change below let it go for good (#358).
 	ownConsumed := own.ID != "" && s.consumed == own.ID
-	if own.ID != "" && s.turnEnded && s.turn.Load() == s.ownTurn && (state == AttentionWorking && !reached || source == SourceSubmit) {
+	if own.ID != "" && s.turnEnded && s.turn.Load() == s.ownTurn && (state == AttentionWorking || source == SourceSubmit) {
 		// At work after that turn's done, and no prompt reached it since
 		// (beginTurn): the agent began this turn by itself (a command it left
 		// running ended). Nobody answered it: the question is in this turn now.
