@@ -1426,7 +1426,7 @@ func (e *Engine) commitHeld(ctx context.Context, r *run, first firstTx, judge fu
 	if r.endPending {
 		r.endPending = false
 		e.noteEndLater(r)
-		if r.stoppedAt == nil {
+		if r.stoppedAt == nil && r.outcome != ledger.OutcomeFailed {
 			e.letGo(r)
 		}
 	}

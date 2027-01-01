@@ -82,9 +82,8 @@ export function useTicketCandidates(o: { gate: DispatchOrder; key: () => string;
   const bases = shallowReactive(new Map<string, string>())
   /** By run: why its last read failed, until one answers. */
   const errors = shallowReactive(new Map<string, string>())
-  /** The signature each run was last asked to be read at, and the one its last answer was asked at. */
+  /** The signature each run was last asked to be read at. */
   const asked = new Map<string, string>()
-  const readAt = shallowReactive(new Map<string, string>())
   /** The runs to read on the next gathered read. */
   const dirty = new Set<string>()
   /** The runs whose read failed, asked again when `failTimer` fires. */
@@ -117,9 +116,8 @@ export function useTicketCandidates(o: { gate: DispatchOrder; key: () => string;
       void readDirty()
     }, wait)
   }
-  /** Read n of the run, asked at `signature`, answered: its failure is cleared unless a newer read met it, which stands and is asked again. */
-  function answered(id: string, n: number, signature: string): void {
-    readAt.set(id, signature)
+  /** Read n of the run answered: its failure is cleared unless a newer read met it, which stands and is asked again. */
+  function answered(id: string, n: number): void {
     answeredRead.set(id, Math.max(answeredRead.get(id) ?? 0, n))
     if ((failedRead.get(id) ?? 0) > n) return
     errors.delete(id)
@@ -156,7 +154,6 @@ export function useTicketCandidates(o: { gate: DispatchOrder; key: () => string;
   async function readRun(id: string): Promise<void> {
     const k = o.key()
     const n = (sentReads.get(id) ?? 0) + 1
-    const signature = asked.get(id) ?? ''
     sentReads.set(id, n)
     try {
       await throughOrAbsent(
@@ -181,14 +178,14 @@ export function useTicketCandidates(o: { gate: DispatchOrder; key: () => string;
             if (k !== o.key()) return
             byRun.set(id, tasks)
             if (base) bases.set(id, base)
-            answered(id, n, signature)
+            answered(id, n)
           },
           absent: (e) => e instanceof ApiError && e.status === 404,
           // A run the server knows nowhere has no candidates to name.
           gone: () => {
             if (k !== o.key()) return
             byRun.set(id, [])
-            answered(id, n, signature)
+            answered(id, n)
           },
         },
       )
@@ -237,7 +234,6 @@ export function useTicketCandidates(o: { gate: DispatchOrder; key: () => string;
     shownKey = k
     for (const id of asked.keys()) o.gate.drop(`delivery-candidates:${id}`)
     byRun.clear()
-    readAt.clear()
     errors.clear()
     asked.clear()
     dirty.clear()
@@ -278,8 +274,8 @@ export function useTicketCandidates(o: { gate: DispatchOrder; key: () => string;
 
   /** The runs shown with their tasks, in the order given, for the form's choices and the Decisions: not a run read only for a delivery. */
   const runs = computed(() => o.runs().flatMap((r) => (r.linked ? [] : [{ run: r.id, label: r.label, ...(r.startedAt ? { startedAt: r.startedAt } : {}), tasks: byRun.get(r.id) ?? [] }])))
-  /** Whether the candidates of every run shown have been read as the run is now, or could not be: not those kept from before it moved. */
-  const read = computed(() => o.runs().every((r) => r.linked || readAt.get(r.id) === r.signature || errors.has(r.id)))
+  /** Whether the candidates of every run shown have been read, or could not be. */
+  const read = computed(() => o.runs().every((r) => r.linked || byRun.has(r.id) || errors.has(r.id)))
   /** The first run shown whose read failed, and why, in words: '' when none. */
   const error = computed(() => {
     for (const r of o.runs()) {

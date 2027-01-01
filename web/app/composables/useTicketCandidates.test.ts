@@ -104,13 +104,9 @@ describe("a ticket's runs' candidates", () => {
     sent[1]!.fail(new Error('Failed to fetch'))
     await tick()
     expect(c.read.value).toBe(true)
-    // A run that moved is not read until it has been read again, whatever is kept of it meanwhile.
-    shown.value = [held1('team-0000aaaa', 's2')]
-    await tick(250)
-    expect([c.read.value, tasksOf(c, 'team-0000aaaa')]).toEqual([false, ['build']])
-    sent.at(-1)!.ok(page('team-0000aaaa', 'repair'))
+    shown.value = [...shown.value, held1('team-0000dddd')]
     await tick()
-    expect([c.read.value, tasksOf(c, 'team-0000aaaa')]).toEqual([true, ['repair']])
+    expect(c.read.value).toBe(false)
   })
 
   it('ask a run_changing reply again after its second, with nothing said as a failure', async () => {
