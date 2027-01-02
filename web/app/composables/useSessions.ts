@@ -880,12 +880,12 @@ export interface Finding {
 
 /**
  * A test Conductor ran on a result beside its check: `k` is the receipt that says how it went, and `words` what there is to say. In
- * `before` it fails without the change too, and in `differs` as well, but it printed something else there, which the check compares.
+ * `compare` it fails without the change too, and the check says what of it is new; in `before` the check found nothing new in it.
  */
 export interface ResultTest {
   phase: 'check' | 'verify'
   id: string
-  state: 'waits' | 'runs' | 'passed' | 'failed' | 'before' | 'differs'
+  state: 'waits' | 'runs' | 'passed' | 'failed' | 'compare' | 'before'
   k?: number
   base?: string
   words?: string

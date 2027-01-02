@@ -110,10 +110,13 @@ type Ledger interface {
 	// step's) with its log, as the ledger keeps it, for the attempt after
 	// the one it failed (taskfile.go); ok is false for no such row.
 	CheckLog(ctx context.Context, runID, taskID string, n int, id string, k int) (row ledger.CheckRow, ok bool, err error)
-	// Ran reads the newest receipts of a command that ended on a commit, in
-	// whatever run with its folders under a folder (tests.go): those that passed,
-	// or with failed all.
-	Ran(ctx context.Context, under string, argv []string, failed bool) ([]ledger.CheckRow, error)
+	// RanOn reads the commits that a command ended on, in whatever run, and Ran its
+	// receipts on some of them, newest first, in the runs with their folders under a
+	// folder (tests.go): those that passed, or with failed all. CrewOf reads a run's
+	// crew as launched, JSON.
+	RanOn(ctx context.Context, argv []string) (commits []string, err error)
+	Ran(ctx context.Context, under string, argv, commits []string, failed bool) ([]ledger.CheckRow, error)
+	CrewOf(ctx context.Context, runID string) (string, error)
 	// CheckChanged reads the tracked paths that receipt's command changed,
 	// from the finished event committed with its row (ledger.CheckChanged).
 	CheckChanged(ctx context.Context, runID, taskID string, n int, id string, k int) ([]string, error)
@@ -347,8 +350,17 @@ func (s sqlLedger) CheckLog(ctx context.Context, runID, taskID string, n int, id
 	return s.l.Check(ctx, runID, taskID, n, id, k)
 }
 
-func (s sqlLedger) Ran(ctx context.Context, under string, argv []string, failed bool) ([]ledger.CheckRow, error) {
-	return s.l.Ran(ctx, under, argv, failed)
+func (s sqlLedger) RanOn(ctx context.Context, argv []string) ([]string, error) {
+	return s.l.RanOn(ctx, argv)
+}
+
+func (s sqlLedger) Ran(ctx context.Context, under string, argv, commits []string, failed bool) ([]ledger.CheckRow, error) {
+	return s.l.Ran(ctx, under, argv, commits, failed)
+}
+
+func (s sqlLedger) CrewOf(ctx context.Context, runID string) (string, error) {
+	row, _, err := s.l.Run(ctx, runID)
+	return row.Crew, err
 }
 
 func (s sqlLedger) AttemptContext(ctx context.Context, runID, taskID string) (map[int][]ledger.AttemptContextRow, error) {
@@ -410,6 +422,11 @@ type Result struct {
 	// Tests are the tests of a work task's result that run beside its review
 	// (tests.go). Conductor writes them, whatever was sent.
 	Tests []Test `json:"tests,omitempty"`
+}
+
+// repeats reports whether r says of the work what was did.
+func (r Result) repeats(was Result) bool {
+	return r.Verdict == was.Verdict && r.Summary == was.Summary && slices.Equal(r.Findings, was.Findings) && slices.Equal(r.DoneLines, was.DoneLines)
 }
 
 // Finding is one thing a review found.
@@ -720,7 +737,7 @@ type attempt struct {
 	promptedAt time.Time
 	closedAt   time.Time
 	reminded   bool
-	compared   bool // its agent was given the tests to compare (tests.go)
+	returned   *Result // what it handed in before its agent was given the tests to compare (tests.go)
 	// provisional says the attempt has no place yet (dispatch has not
 	// reserved its row): the ledger does not see it, nor count it, until
 	// the reservation is committed, so one refused leaves no row behind.
@@ -2971,6 +2988,11 @@ func (e *Engine) Submit(ctx context.Context, sessionID string, res Result) (Task
 		r.txMu.Unlock()
 		return TaskState{}, false, ErrStaleAttempt
 	case ledger.AttemptRunning:
+		if a.returned != nil && res.repeats(*a.returned) { // sent once more: nothing was compared
+			e.mu.Unlock()
+			r.txMu.Unlock()
+			return TaskState{}, false, fmt.Errorf("%w: it is the one you handed in before. Read %s, and say in its summary what you found there", ErrBadResult, compareFile)
+		}
 	default:
 		state := a.state
 		e.mu.Unlock()
@@ -3229,13 +3251,15 @@ func (e *Engine) accept(r *run, a *attempt, ok bool, stage, errText string) (ctx
 			// failed, and the task stays ready for a continuation.
 			return tx{}
 		}
-		var reopened *task
-		var reopenEvents []event
+		var more []event
 		var res *Result
 		if ok {
 			res = a.submitted
 			if w := r.reviewed(t); w != nil && w.result != nil {
-				w.result.addFailedTests(r.resultName(w), res, a.compared)
+				w.result.addFailedTests(r.resultName(w), res, a.returned != nil)
+				if res.Verdict == VerdictApproved {
+					more = r.unbroken(w)
+				}
 			}
 			t.result = &taskResult{attempt: a.n, commit: a.result, summary: res.Summary, issues: slices.Clone(res.Issues), verdict: res.Verdict, findings: slices.Clone(res.Findings), lines: slices.Clone(res.DoneLines), at: time.Now().UTC(), fix: res.Fix, tests: res.Tests}
 			if len(res.Tests) > 0 {
@@ -3249,7 +3273,7 @@ func (e *Engine) accept(r *run, a *attempt, ok bool, stage, errText string) (ctx
 			t.repair = nil
 			e.closeAttempt(r, a, ledger.AttemptSucceeded, "", "")
 			if t.def.Kind == TaskReview && res.Verdict == VerdictNeedsChanges && !t.asks() {
-				reopened, reopenEvents = e.reopen(r, t, false)
+				_, more = e.reopen(r, t, false)
 			}
 		} else {
 			e.closeAttempt(r, a, ledger.AttemptFailed, stage, errText)
@@ -3262,9 +3286,7 @@ func (e *Engine) accept(r *run, a *attempt, ok bool, stage, errText string) (ctx
 			kind = "task.asks"
 		}
 		out := ev(kind, map[string]any{"task": t.def.ID, "attempt": a.n, "stage": stage, "error": errText, "commit": a.result, "state": a.state})
-		if reopened != nil {
-			out.events = append(out.events, reopenEvents...)
-		}
+		out.events = append(out.events, more...)
 		if r.outcome != "" {
 			out.events = append(out.events, r.finishedEv())
 		}

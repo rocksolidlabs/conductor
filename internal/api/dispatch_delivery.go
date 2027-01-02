@@ -238,13 +238,13 @@ func (s *Server) candidateVerified(ctx context.Context, c dispatch.Candidate) (v
 }
 
 // verifiedOf is the delivery's verification predicate over the rows: the
-// attempt succeeded, its tests are over, it has a receipt, and every one
-// finished with exit 0, stable, not timed out and with no signal, but for
-// what fails without the change too. It does not read a row's Error, which
+// attempt succeeded, none of its tests is open or held against it, it has a
+// receipt, and every one finished with exit 0, stable, not timed out and with
+// no signal, but for what fails without the change too. It does not read a row's Error, which
 // the engine's crew.FailedOutcome does: the history's candidate.verified
 // takes both (history_sources.go).
 func verifiedOf(a ledger.AttemptRow, cand runCandidate) bool {
-	passed := a.State == ledger.AttemptSucceeded && len(cand.Receipts) > 0 && !slices.ContainsFunc(cand.tests, crew.Test.Open)
+	passed := a.State == ledger.AttemptSucceeded && len(cand.Receipts) > 0 && !slices.ContainsFunc(cand.tests, func(t crew.Test) bool { return !t.Good() })
 	for _, r := range cand.Receipts {
 		passed = passed && (r.Before || r.State == ledger.CheckFinished && r.Exit != nil && *r.Exit == 0 && r.Stable && !r.TimedOut && r.Signal == "")
 	}

@@ -2,6 +2,7 @@ package crew
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -65,6 +66,14 @@ func receipts(l *fakeLedger, runID, taskID string, n int) []ledger.CheckRow {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.lastChecks(runID, taskID, n)
+}
+
+// comparing waits until the check has been given what fails without the change too.
+func comparing(t *testing.T, e *Engine, l *fakeLedger, runID string) TaskState {
+	t.Helper()
+	return waitTaskWhere(t, e, runID, "check", "asked to compare", func(ts TaskState) bool {
+		return l.count(runID, "result.returned") == 1 && ts.State == ledger.TaskRunning
+	})
 }
 
 // testsOf are the tests of the work's result.
@@ -181,6 +190,7 @@ func TestATestThatFailedOnlyOnceIsNotHeld(t *testing.T) {
 	}
 }
 
+// What fails without the change too is not held once the check has compared the two.
 func TestWhatFailsWithoutTheChangeIsNotHeld(t *testing.T) {
 	dir, suite := suiteRepo(t, "fails/Old")
 	// The tests use what the build makes, wherever they run.
@@ -194,7 +204,15 @@ func TestWhatFailsWithoutTheChangeIsNotHeld(t *testing.T) {
 		b := attemptRunning(t, e, run.ID, "build", 1)
 		commitResult(t, e, b, "built.txt", "1\n", "built")
 		approve(t, e, run.ID, 1)
+		c := comparing(t, e, l, run.ID)
+		if got := testsOf(t, e, run.ID); len(got) != 2 || got[0].State != TestCompare || got[1].State != TestCompare {
+			t.Fatalf("the tests before they are compared: %+v", got)
+		}
+		submit(t, e, c.Attempt.SessionID, Result{Verdict: VerdictApproved, Summary: "it works, and nothing more is broken"})
 		waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+		if kept := decodeResult(l.attemptRow(t, run.ID, "build", 1).Result).Tests; !slices.Equal(kept, testsOf(t, e, run.ID)) || l.count(run.ID, "task.test") != 4 {
+			t.Fatalf("the tests as the ledger has them, after %d events: %+v", l.count(run.ID, "task.test"), kept)
+		}
 		if _, err := os.Stat(b.Attempt.Worktree + ".base"); !os.IsNotExist(err) {
 			t.Fatalf("the checkout without the change is still there: %v", err)
 		}
@@ -216,37 +234,39 @@ func TestWhatFailsWithoutTheChangeIsNotHeld(t *testing.T) {
 	}
 }
 
-// A test that fails without the change too but does not print the same there is for the
-// check's agent to judge, which reads any language: it compares the two before its
-// verdict stands. What it finds is held, and nothing else of that test.
-func TestTheCheckComparesWhatFailsOtherwise(t *testing.T) {
+// Whether the change broke more of a test that fails without it too is for the check's
+// agent to judge, which reads any language: it compares the two before its verdict
+// stands. What it finds is held, and nothing else of that test.
+func TestTheCheckComparesWhatFailsWithoutTheChangeToo(t *testing.T) {
 	for _, tc := range []struct {
-		name, adds string
-		finds      []Finding
+		name, adds, says string
+		finds            []Finding
 	}{
-		{"a test that passes is new", "works/New", nil},
-		{"a test that fails is new", "fails/New", []Finding{{Severity: "blocker", Message: "New is broken", Blocks: BlocksBreak}}},
+		{"nothing is new", "notes/New", " No line printed both times is new with the change, but for times and marks such as dots: look at both.\n", nil},
+		{"a test that passes is new", "works/New", "\n  New ist gut\n", nil},
+		{"a test that fails is new", "fails/New", "\n  New ist kaputt\n", []Finding{{Severity: "blocker", Message: "New is broken", Blocks: BlocksBreak}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, suite := suiteRepo(t, "fails/Old")
 			e, fl, l := managedEngine(t)
 			run := launchManaged(t, e, besideCrew(dir, suite))
 			b := attemptRunning(t, e, run.ID, "build", 1)
+			if err := os.MkdirAll(filepath.Join(b.Attempt.Worktree, filepath.Dir(tc.adds)), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			writeFile(t, filepath.Join(b.Attempt.Worktree, tc.adds), "x\n")
 			commitResult(t, e, b, "built.txt", "1\n", "built")
 			s, _ := fl.attemptSession(t, attemptRunning(t, e, run.ID, "check", 1))
 			s.SetAttention(session.AttentionWorking, "", session.SourceAPI)
 			approve(t, e, run.ID, 1)
-			c := waitTaskWhere(t, e, run.ID, "check", "asked to compare", func(ts TaskState) bool {
-				return l.count(run.ID, "result.returned") == 1 && ts.State == ledger.TaskRunning
-			})
+			c := comparing(t, e, l, run.ID)
 			beside := filepath.Join(c.Attempt.Worktree, ".conductor")
 			md, err := os.ReadFile(filepath.Join(beside, "compare.md"))
-			if added := tc.adds[len("works/"):] + " ist "; err != nil || !strings.Contains(string(md), "  "+added) || strings.Contains(string(md), "Old ist") || !strings.Contains(string(md), "`.conductor/compare/unit.without.log`") {
+			if err != nil || !strings.Contains(string(md), tc.says) || strings.Contains(string(md), "Old ist") || !strings.Contains(string(md), "`.conductor/compare/unit.without.log`") {
 				t.Fatalf("what there is to compare (%v):\n%s", err, md)
 			}
 			for name, want := range map[string]bool{"unit.log": true, "unit.without.log": false} {
-				if log, err := os.ReadFile(filepath.Join(beside, "compare", name)); err != nil || !strings.Contains(string(log), "Old ist kaputt") || strings.Contains(string(log), "New ist") != want {
+				if log, err := os.ReadFile(filepath.Join(beside, "compare", name)); err != nil || !strings.Contains(string(log), "Old ist kaputt") || strings.Contains(string(log), "New ist") != (want && !strings.HasPrefix(tc.adds, "notes/")) {
 					t.Fatalf("%s: %q %v", name, log, err)
 				}
 			}
@@ -263,20 +283,91 @@ func TestTheCheckComparesWhatFailsOtherwise(t *testing.T) {
 				}
 				s.SetAttention(session.AttentionWorking, "", session.SourceAPI)
 			}
-			verdict := VerdictApproved
+			// What it said before it compared says nothing of it.
+			for _, again := range []Result{{Verdict: VerdictApproved, Summary: "it works"}, {Verdict: VerdictApproved, Summary: "it works", Findings: []Finding{}}} {
+				if _, err := e.SubmitResult(t.Context(), c.Attempt.SessionID, again); !errors.Is(err, ErrBadResult) || !strings.Contains(err.Error(), "Read .conductor/compare.md") {
+					t.Fatalf("the same result again: %v", err)
+				}
+			}
+			verdict, state := VerdictApproved, TestBefore
 			if tc.finds != nil {
-				verdict = VerdictNeedsChanges
+				verdict, state = VerdictNeedsChanges, TestCompare
 			}
 			submit(t, e, c.Attempt.SessionID, Result{Verdict: verdict, Summary: "compared", Findings: tc.finds})
 			if tc.finds != nil {
 				if _, f := taskFileOf(t, attemptRunning(t, e, run.ID, "build", 2)); !slices.Equal(f.Repair.Findings, tc.finds) {
 					t.Fatalf("what the fix is given: %+v", f.Repair.Findings)
 				}
-				return
+			} else {
+				waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
 			}
-			waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
-			if got := testsOf(t, e, run.ID); len(got) != 1 || got[0].State != TestDiffers || got[0].K != 2 || got[0].Base != run.ID+"/build/1/base/unit/3" {
+			if got := decodeResult(l.attemptRow(t, run.ID, "build", 1).Result).Tests; len(got) != 1 || got[0].State != state || got[0].K != 2 || got[0].Base != run.ID+"/build/1/base/unit/3" {
 				t.Fatalf("the test: %+v", got)
+			}
+		})
+	}
+}
+
+// Without the change a test is the base's own: its manifest's step with that checkout's
+// state and ports. One that the change brings is the change's.
+func TestWithoutTheChangeTheBasesOwnStepRuns(t *testing.T) {
+	dir, _ := suiteRepo(t, "fails/Old")
+	manifest := func(more string) string {
+		return `{"schema":1,"setup":[{"id":"mark","argv":["sh","-c","git rev-parse HEAD > \"$1\"/head","sh","${CONDUCTOR_STATE_DIR}"]}],` +
+			`"verify":[{"id":"unit","argv":["sh","-c","cat \"$1\"/head; sh tests.sh","sh","${CONDUCTOR_STATE_DIR}"]}` + more + `]}`
+	}
+	writeFile(t, filepath.Join(dir, manifestFile), manifest(""))
+	commitAll(t, dir, "manifest")
+	e, _, l := managedEngine(t)
+	crew := besideCrew(dir)
+	crew.Manifest = &Manifest{File: true}
+	run := launchManaged(t, e, crew)
+	b := attemptRunning(t, e, run.ID, "build", 1)
+	writeFile(t, filepath.Join(b.Attempt.Worktree, manifestFile), manifest(`,{"id":"new","argv":["false"]}`))
+	commitResult(t, e, b, "built.txt", "1\n", "built")
+	approve(t, e, run.ID, 1)
+	submit(t, e, comparing(t, e, l, run.ID).Attempt.SessionID, Result{Verdict: VerdictApproved, Summary: "compared"})
+	if _, f := taskFileOf(t, attemptRunning(t, e, run.ID, "build", 2)); len(f.Repair.Findings) != 1 || f.Repair.Findings[0].Message != "The test new fails: exited 1" {
+		t.Fatalf("what the fix is given: %+v", f.Repair.Findings)
+	}
+	var without []string
+	for _, row := range receipts(l, run.ID, "build", 1) {
+		if row.Phase == ledger.PhaseBase {
+			without = append(without, row.ID)
+		}
+		if row.ID == "unit" && !strings.HasPrefix(string(row.Log), row.Subject+"\n") {
+			t.Errorf("the %s of %s read the state of another checkout: %s", row.Phase, row.Subject, row.Log)
+		}
+	}
+	if !slices.Equal(without, []string{"unit"}) {
+		t.Errorf("what ran without the change: %v", without)
+	}
+}
+
+// A test that cannot run at all fails, with nothing to compare; and one that the ledger
+// could not record goes back without a receipt, which the fix would look for.
+func TestATestThatDidNotRunIsHeld(t *testing.T) {
+	for _, tc := range []struct{ name, tool, failOn, says, receipt string }{
+		{"no such tool", "no-such-tool-here", "", "The test full fails: could not run: ", "/build/1/check/full/2"},
+		{"not recorded", "true", "check.started[check=full]", "The test full fails: the ledger could not record the check: ", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _, l := managedEngine(t)
+			run := launchManaged(t, e, besideCrew(newRepo(t), Check{ID: "full", Argv: []string{tc.tool}}))
+			l.mu.Lock()
+			l.failOn, l.failTimes = tc.failOn, 2
+			l.mu.Unlock()
+			commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", "1\n", "built")
+			approve(t, e, run.ID, 1)
+			if tc.receipt != "" {
+				tc.receipt = run.ID + tc.receipt
+			}
+			_, f := taskFileOf(t, attemptRunning(t, e, run.ID, "build", 2))
+			if len(f.Repair.Findings) != 1 || !strings.HasPrefix(f.Repair.Findings[0].Message, tc.says) || f.Repair.Findings[0].Receipt != tc.receipt {
+				t.Fatalf("what the fix is given: %+v", f.Repair.Findings)
+			}
+			if n := l.count(run.ID, "step.started"); n != 0 {
+				t.Fatalf("%d runs without the change", n)
 			}
 		})
 	}
@@ -308,9 +399,9 @@ func TestWhatNobodyComparesIsHeld(t *testing.T) {
 }
 
 // What both runs of a test print on the result, and the one without the change does
-// not, is what the change broke, whatever the language. The outputs are the tools' own
-// (testdata/outputs), of a project with one test that fails from the start: as it was
-// (old), and run twice each with a change that breaks nothing (same), that breaks
+// not, names what the change broke, whatever the language. The outputs are the tools'
+// own (testdata/outputs), of a project with one test that fails from the start: as it
+// was (old), and run twice each with a change that breaks nothing (same), that breaks
 // another test beside the first (worse) and that breaks it in the first's place (swap).
 func TestWhatIsNewInAnOutputOfAnyLanguage(t *testing.T) {
 	r := &run{cwd: "/p"}
@@ -330,8 +421,7 @@ func TestWhatIsNewInAnOutputOfAnyLanguage(t *testing.T) {
 			rows[name] = ledger.CheckRow{Dir: "/p/.conductor/worktrees/r1/" + folder, Log: []byte(log), Total: int64(len(log)), Exit: 1}
 		}
 		fresh := func(variant string) []string {
-			second := rows[variant+"2"]
-			return r.onlyIn(rows[variant+"1"], rows["old"], &second)
+			return r.onlyIn(rows[variant+"1"], rows["old"], rows[variant+"2"])
 		}
 		tool := strings.TrimSuffix(filepath.Base(f), ".txt")
 		if got := fresh("same"); len(got) != 0 {
@@ -346,8 +436,7 @@ func TestWhatIsNewInAnOutputOfAnyLanguage(t *testing.T) {
 	}
 }
 
-// What varies by itself is told by the two runs on the same files, and is no reason to
-// take one failure for another.
+// What varies by itself is told by the two runs on the same files.
 func TestWhatVariesIsToldByTwoRuns(t *testing.T) {
 	r := &run{cwd: "/p"}
 	out := func(folder, log string) ledger.CheckRow {
@@ -357,17 +446,17 @@ func TestWhatVariesIsToldByTwoRuns(t *testing.T) {
 		{"a seed", "seed 33316\nA broken", "seed 27455\nA broken", "seed 99001\nA broken", ""},
 		{"a time", "A broken (0.01s)\nin 1m 23s", "A broken (0.01s)\nin 1m 23s", "A broken (0.02s)\nin 43s", ""},
 		{"a parameter", "port[9090] broken", "port[9090] broken", "port[8080] broken", "port[9090] broken"},
-		{"the order of marks", "..F.", "..F.", "F\nA broken\n...", ""},
-		{"one more mark", ".FF.", "F.F.", "..F.", "F"},
+		{"a time in a name", "wait/10s broken", "wait/10s broken", "wait/5s broken", "wait/10s broken"},
+		{"marks", ".FF.", ".FF.", "..F.", ""},
+		{"marks in colour", "\x1b[32m.\x1b[31mF\x1b[0m", "\x1b[32m.\x1b[31mF\x1b[0m", "\x1b[32m.\x1b[0m", ""},
 		{"the order of a list", "1) A broken\n2) B broken", "1) A broken\n2) B broken", "1) B broken\n2) A broken", ""},
 		{"the checkout", "at /p/.conductor/worktrees/r1/build.1.check/sub/a.x:7", "at /p/.conductor/worktrees/r1/build.1.check/sub/a.x:7", "at /p/.conductor/worktrees/r1/build.1.base/sub/a.x:7", ""},
-		{"a colour", "\x1b[31mA broken\x1b[0m", "A broken", "A broken", ""},
+		{"a colour", "\x1b[31mA broken\x1b[0m", "\x1b[31mA broken\x1b[0m", "A broken", ""},
 		{"once alone", "installing\nA broken\nB broken", "up to date\nA broken", "compiling\nA broken", ""},
 		{"twice as often", "broken\nbroken", "broken\nbroken", "broken", "broken"},
 		{"how many", "2 broken", "2 broken", "1 broken", "2 broken"},
 	} {
-		first, second := out("build.1.check", tc.first), out("build.1.check", tc.second)
-		if got := strings.Join(r.onlyIn(first, out("build.1.base", tc.base), &second), "\n"); got != tc.want {
+		if got := strings.Join(r.onlyIn(out("build.1.check", tc.first), out("build.1.base", tc.base), out("build.1.check", tc.second)), "\n"); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -397,25 +486,28 @@ func TestATestThatFailsAfterTheFixAsks(t *testing.T) {
 }
 
 // A version whose tests passed is not tested again, in whatever run: the result
-// there is counts, and stands with this one's receipts.
+// there is counts, and stands with this one's receipts. One whose checkout was made
+// ready otherwise is, for its tests may have passed by that.
 func TestAVersionThatPassedIsNotTestedAgain(t *testing.T) {
 	dir, count := newRepo(t), filepath.Join(t.TempDir(), "count")
 	e, _, l := managedEngine(t)
 	full := Check{ID: "full", Argv: []string{"sh", "-c", `echo x >> "$1"; echo all fine`, "sh", count}}
-	runs := func(content string) (string, int) {
+	runs := func(content string, setup []Check, checks ...Check) (string, int) {
 		t.Helper()
-		run := launchManaged(t, e, besideCrew(dir, full))
+		crew := besideCrew(dir, append(checks, full)...)
+		crew.Goal, crew.Setup = "the goal of "+content, setup
+		run := launchManaged(t, e, crew)
 		commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", content, "built")
 		approve(t, e, run.ID, 1)
 		waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
 		b, _ := os.ReadFile(count)
 		return run.ID, strings.Count(string(b), "x")
 	}
-	first, n := runs("1\n")
+	first, n := runs("1\n", nil)
 	if n != 1 {
 		t.Fatalf("the first version ran its tests %d times", n)
 	}
-	again, n := runs("1\n")
+	again, n := runs("1\n", nil)
 	if got, want := testsOf(t, e, again), (Test{Phase: "check", ID: "full", State: TestPassed, K: 1, Words: "passed before, on the same files"}); n != 1 || len(got) != 1 || got[0] != want {
 		t.Fatalf("the same version again ran its tests, %d times in all: %+v", n, got)
 	}
@@ -423,8 +515,14 @@ func TestAVersionThatPassedIsNotTestedAgain(t *testing.T) {
 	if is.State != ledger.CheckFinished || is.Subject != taskOf(t, e, again, "build").Result.Commit || string(is.Log) != string(was.Log) || !is.FinishedAt.Equal(was.FinishedAt) {
 		t.Fatalf("its receipt: %+v, the one it is of: %+v", is, was)
 	}
-	if _, n = runs("2\n"); n != 2 {
+	if _, n = runs("2\n", nil); n != 2 {
 		t.Fatalf("another version did not run its tests: %d in all", n)
+	}
+	if _, n = runs("1\n", []Check{{ID: "prepare", Argv: []string{"true"}}}); n != 3 {
+		t.Fatalf("the first version after another setup did not run its tests: %d in all", n)
+	}
+	if _, n = runs("1\n", nil, built); n != 4 {
+		t.Fatalf("the first version after another build did not run its tests: %d in all", n)
 	}
 }
 
@@ -449,6 +547,25 @@ func TestTheTestsEndWithTheirResult(t *testing.T) {
 	}
 	writeFile(t, gate, "")
 	waitOutcome(t, e, next.ID, ledger.OutcomeSucceeded)
+}
+
+// Work that is taken back is tested no more: what runs of it ends.
+func TestTheTestsOfWorkTakenBackEnd(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "gate")
+	e, _, l := managedEngine(t)
+	run := launchManaged(t, e, besideCrew(newRepo(t), whenOpen("full", gate)))
+	commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", "1\n", "built")
+	attemptRunning(t, e, run.ID, "check", 1)
+	waitTrue(t, "the test to run", func() bool { return l.count(run.ID, "check.running") == 1 })
+	rq := RepairRequest{Task: "build", Attempt: 1, Commit: taskOf(t, e, run.ID, "build").Result.Commit, Request: personsRequest("rv-0001")}
+	if _, err := e.RequestChanges(t.Context(), run.ID, "admin", Command{ID: "ask-1"}, rq); err != nil {
+		t.Fatal(err)
+	}
+	attemptRunning(t, e, run.ID, "build", 2)
+	waitTrue(t, "the test to end", func() bool {
+		rows := receipts(l, run.ID, "build", 1)
+		return len(rows) == 1 && rows[0].State == ledger.CheckInterrupted
+	})
 }
 
 // A continuation whose tests had ended takes them as they are.

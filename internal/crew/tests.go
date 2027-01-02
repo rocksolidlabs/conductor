@@ -3,6 +3,7 @@ package crew
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -29,10 +30,11 @@ import (
 // A test is a command of the project's own, in whatever language: it passes when it
 // exits 0, and no tool's way of saying what failed is known here. One that fails runs
 // once more by itself. What fails twice runs on the run's base, in a checkout of its
-// own, and when it passes there the change broke it. What fails there too is not
-// held against the work where its two runs print nothing that is not printed there.
-// Where they do, the review's agent compares them before its verdict stands
-// (compares). And a test that passed is not run again on the same files, whoever asks.
+// own, and when it passes there the change broke it. What fails there too is not held
+// against the work, but for what the change broke beside: that the review's agent
+// says, which reads any language, and compares the two outputs before its verdict
+// stands (compares). And a test that passed is not run again on the same files,
+// whoever asks.
 
 // Test is a test of a result beside its review: K is the receipt that says how it
 // went, its last on the result, Base names the one of its run without the change,
@@ -52,12 +54,12 @@ const (
 	TestRuns    = "runs"
 	TestPassed  = "passed"
 	TestFailed  = "failed"
-	TestBefore  = "before"  // it fails without the change too
-	TestDiffers = "differs" // there too, but it does not print the same
+	TestCompare = "compare" // it fails without the change too: whether the change broke more of it is the review's to say
+	TestBefore  = "before"  // there too, and the change broke no more of it
 )
 
 // testSaid is a test's end in words.
-var testSaid = map[string]string{TestPassed: "passed", TestFailed: "fails", TestBefore: "fails without the change too", TestDiffers: "fails without the change too, but does not print the same"}
+var testSaid = map[string]string{TestPassed: "passed", TestFailed: "fails", TestCompare: "fails without the change too", TestBefore: "fails without the change too"}
 
 // maxTests is the most tests a result has, and maxTestWords what each says, in
 // characters: all of them within ledger.MaxTests, however JSON keeps them.
@@ -74,8 +76,10 @@ func testWords(s string) string {
 	return s
 }
 
-// Open reports whether t is not over.
+// Open reports whether t is not over, and Good whether it is, with nothing of it held
+// against its result.
 func (t Test) Open() bool { return t.State == TestWaits || t.State == TestRuns }
+func (t Test) Good() bool { return t.State == TestPassed || t.State == TestBefore }
 
 // testing reports whether tests of res are under way. The caller holds e.mu.
 func (res *taskResult) testing() bool {
@@ -187,13 +191,40 @@ func (r *run) resultName(t *task) string {
 func (w *taskResult) addFailedTests(from string, res *Result, compared bool) {
 	var out []Finding
 	for _, t := range w.tests {
-		if t.State == TestFailed || t.State == TestDiffers && !compared {
-			out = append(out, Finding{Severity: "blocker", Message: fmt.Sprintf("The test %s fails: %s", t.ID, t.Words), Blocks: BlocksTest, Receipt: fmt.Sprintf("%s/%s/%s/%d", from, t.Phase, t.ID, t.K)})
+		if t.State == TestFailed || t.State == TestCompare && !compared {
+			f := Finding{Severity: "blocker", Message: fmt.Sprintf("The test %s fails: %s", t.ID, t.Words), Blocks: BlocksTest}
+			if t.K > 0 {
+				f.Receipt = fmt.Sprintf("%s/%s/%s/%d", from, t.Phase, t.ID, t.K)
+			}
+			out = append(out, f)
 		}
 	}
 	if len(out) > 0 {
 		res.Verdict, res.Findings = VerdictNeedsChanges, append(out, res.Findings...)
 	}
+}
+
+// unbroken says of w's tests that fail without the change too that the change broke no
+// more of them: its review compared them, and approved. The caller holds e.mu, in a
+// transaction's change, which has the events.
+func (r *run) unbroken(w *task) (events []event) {
+	for i := range w.result.tests {
+		if t := &w.result.tests[i]; t.State == TestCompare {
+			t.State = TestBefore
+			events = append(events, t.event(w.def.ID, w.result.attempt))
+		}
+	}
+	for _, a := range w.attempts {
+		if a.n == w.result.attempt && len(events) > 0 {
+			r.markAttempt(a)
+		}
+	}
+	return events
+}
+
+// event says how t, a test of the task's attempt n, went.
+func (t *Test) event(taskID string, n int) event {
+	return event{"task.test", map[string]any{"task": taskID, "attempt": n, "phase": t.Phase, "test": t.ID, "state": t.State, "k": t.K, "base": t.Base, "words": t.Words}}
 }
 
 // testsAmong are the ids of the tests that failed among findings, and the findings
@@ -229,7 +260,7 @@ func (e *Engine) untilTested(r *run, a *attempt) bool {
 // heldTest is a test that failed twice, the i-th of its result.
 type heldTest struct {
 	i           int
-	ch          Check
+	c           command
 	first, last ran
 }
 
@@ -268,11 +299,14 @@ func (e *Engine) runTests(ctx context.Context, r *run, a *attempt, p *place, res
 		if !ok {
 			return
 		}
-		if second.words == "" {
-			e.testEnded(r, a, res, i, Test{State: TestPassed, K: second.row.K, Words: "passed when run once more; the first time: " + first.with(r.onlyIn(first.row, second.row, nil))})
-			continue
+		switch {
+		case second.words == "":
+			e.testEnded(r, a, res, i, Test{State: TestPassed, K: second.row.K, Words: "passed when run once more; the first time: " + first.with(r.onlyIn(first.row, second.row, first.row))})
+		case !second.kept || second.row.PID == 0: // it did not run, or nobody can say how: there is nothing to compare
+			e.testEnded(r, a, res, i, Test{State: TestFailed, K: second.kth(), Words: second.words})
+		default:
+			held = append(held, heldTest{i, c, first, second})
 		}
-		held = append(held, heldTest{i, c.ch, first, second})
 	}
 	if len(held) > 0 {
 		e.leave(r, a, p) // its place in the line is the base's now, and its services end
@@ -290,6 +324,14 @@ func (e *Engine) test(ctx context.Context, r *run, a *attempt, p place, phase st
 	return out, ok
 }
 
+// kth is the number of the receipt of out, which failed; 0 where the ledger has none.
+func (out ran) kth() int {
+	if !out.kept {
+		return 0
+	}
+	return out.row.K
+}
+
 // baseOwner is the owner of the tree of a's tests without the change, which its
 // tests end and no close of a's, which is over.
 type baseOwner struct {
@@ -302,7 +344,8 @@ func (o baseOwner) closed() bool { return o.ctx.Err() != nil }
 // withoutChange ends the tests that failed twice: one that passes without the change,
 // on the run's base, is held against the work, and so is every one where the base
 // cannot be made ready. How one went on those files before counts, and the rest run
-// in a checkout of them, built as the result's is.
+// in a checkout of them, built as the result's is and with its own manifest's steps:
+// one that the change brings is the change's.
 func (e *Engine) withoutChange(ctx context.Context, r *run, a *attempt, res *taskResult, held []heldTest) {
 	dir := a.worktree + ".base"
 	var p place
@@ -330,40 +373,35 @@ func (e *Engine) withoutChange(ctx context.Context, r *run, a *attempt, res *tas
 		}
 	}()
 	for _, h := range held {
-		base, ok := e.ranBefore(ctx, r, a, filepath.Join(dir, r.prefix), r.base, h.ch.Argv, true)
+		base, ok := e.ranBefore(ctx, r, a, filepath.Join(dir, r.prefix), r.base, h.c.ch.Argv, true)
 		if (!ok || base.LogDropped) && made() == nil {
-			out, _ := e.test(ctx, r, a, p, ledger.PhaseBase, h.ch)
-			base = out.row
+			base = ledger.CheckRow{}
+			first, tests := commandsOf(a.t, p.tr, true)
+			for _, c := range slices.Concat(first, tests) {
+				if c.phase == h.c.phase && c.ch.ID == h.c.ch.ID {
+					out, _ := e.test(ctx, r, a, p, ledger.PhaseBase, c.ch)
+					base = out.row
+				}
+			}
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		end := Test{State: TestFailed, K: h.last.row.K, Words: h.last.words}
+		end := Test{State: TestFailed, K: h.last.kth(), Words: h.last.words}
 		if base.State == ledger.CheckFinished {
-			lines := r.onlyIn(h.first.row, base, &h.last.row)
-			switch end.Words = h.last.with(lines); {
-			case base.Error == "":
-			case len(lines) == 0 && failedAlike(h.last.row, base, h.first.row):
-				end.State, end.Base = TestBefore, receiptName(base)
-			default:
-				end.State, end.Base = TestDiffers, receiptName(base)
+			end.Words = h.last.with(r.onlyIn(h.first.row, base, h.last.row))
+			if FailedOutcome(base) {
+				end.State, end.Base = TestCompare, receiptName(base)
 			}
 		}
 		e.testEnded(r, a, res, h.i, end)
 	}
 }
 
-// failedAlike reports whether the commands of a and b ended the same way, with all
-// that they and that of c printed kept.
-func failedAlike(a, b, c ledger.CheckRow) bool {
-	cut := func(row ledger.CheckRow) bool { return row.Total > int64(len(row.Log)) }
-	return a.Exit == b.Exit && a.Signal == b.Signal && a.TimedOut == b.TimedOut && a.Stable == b.Stable && (a.PID == 0) == (b.PID == 0) && !cut(a) && !cut(b) && !cut(c)
-}
-
 // with says how out failed: with the first of lines, what only it printed, or in the
 // words of its end where its output does not say.
 func (out ran) with(lines []string) string {
-	if lines = slices.DeleteFunc(slices.Clone(lines), marks); len(lines) == 0 || out.row.TimedOut || out.row.Exit == 0 {
+	if len(lines) == 0 || out.row.TimedOut || out.row.Exit == 0 {
 		return out.words
 	}
 	return strings.Join(lines, " ")
@@ -371,16 +409,13 @@ func (out ran) with(lines []string) string {
 
 var (
 	colours = regexp.MustCompile(`\x1b\[[0-9;]*m`)
-	// timesIn is what is printed otherwise each time, whatever ran: times, and where in
-	// a list an item stands.
-	timesIn = regexp.MustCompile(`(?i)^\d+\) |\d{4}-\d\d-\d\d[t ]\d\d:\d\d(?::\d\d)?(?:[.,]\d+)?|(?:^|[\s[(=])\d+:\d\d(?::\d\d)?(?:[.,]\d+)?\b|` +
-		`(?:\d+(?:[.,]\d+)?\s?(?:[nµum]?s|secs?|seconds?|m|mins?|minutes?|h|hours?)\b\s?)+`)
-	numbersIn = regexp.MustCompile(`(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|0x[0-9a-f]+|\b[0-9a-f]{7,64}\b|\d+`)
+	// timesIn is what is printed otherwise each time, whatever ran: where in a list an item
+	// stands, and a time by itself. One within a name is the name's (wait[5s]).
+	timesIn = regexp.MustCompile(`(?i)^\d+\) |((?:^|\s)[(\[]?)(?:\d{4}-\d\d-\d\d[t ]\d\d:\d\d(?::\d\d)?(?:[.,]\d+)?|\d+:\d\d(?::\d\d)?(?:[.,]\d+)?\b|` +
+		`\d+(?:[.,]\d+)?\s?` + unitOfTime + `(?:\s\d+(?:[.,]\d+)?\s?` + unitOfTime + `)*)`)
 )
 
-// timeless is a printed line without its times, and shape one without its numbers too.
-func timeless(line string) string { return timesIn.ReplaceAllString(line, "#") }
-func shape(line string) string    { return numbersIn.ReplaceAllString(timeless(line), "#") }
+const unitOfTime = `(?:[nµum]?s|m?secs?|(?:milli|micro)?seconds?|m|mins?|minutes?|h|hours?)\b`
 
 // marks reports whether line is of marks alone, one for each test, such as "..F.".
 func marks(line string) bool {
@@ -393,50 +428,37 @@ func marks(line string) bool {
 	return true
 }
 
-// printed are the lines that the command of row printed, but for colours and where
-// its checkout is, and of a line of marks each mark.
+// printed are the lines that the command of row printed, but for those of marks, for
+// colours, and for where its checkout is.
 func (r *run) printed(row ledger.CheckRow) (lines []string) {
 	checkout, _ := r.checkoutOf(row.Dir)
 	here := strings.NewReplacer(checkout+string(filepath.Separator), "", checkout, "", filepath.Base(checkout), "")
 	for s := range strings.Lines(here.Replace(colours.ReplaceAllString(string(row.Log), ""))) {
-		if s = strings.TrimSpace(s); marks(s) {
-			lines = append(lines, strings.Split(s, "")...)
-		} else {
+		if s = strings.TrimSpace(s); !marks(s) {
 			lines = append(lines, s)
 		}
 	}
 	return lines
 }
 
-// onlyIn are the lines that the command of row printed and that of other, another run
-// of it, did not. again, if any, is a run on the files of row: a line counts that it
-// printed too, and by its shape alone only where it printed it otherwise.
-func (r *run) onlyIn(row, other ledger.CheckRow, again *ledger.CheckRow) (lines []string) {
-	mine, steady, twice, varies := r.printed(row), map[string]bool{}, map[string]bool{}, map[string]bool{}
-	if again != nil {
-		for _, s := range r.printed(*again) {
-			steady[timeless(s)], twice[shape(s)] = true, true
+// onlyIn are the lines that the command of row and that of again, both run on the same
+// files, printed, and that of other did not, but for times. It is a help for who reads
+// the outputs, and decides nothing.
+func (r *run) onlyIn(row, other, again ledger.CheckRow) (lines []string) {
+	count := func(row ledger.CheckRow) map[string]int {
+		in := map[string]int{}
+		for _, s := range r.printed(row) {
+			in[timesIn.ReplaceAllString(s, "$1#")]++
 		}
+		return in
 	}
-	for _, s := range mine {
-		if !steady[timeless(s)] {
-			varies[shape(s)] = true
+	twice, there := count(again), count(other)
+	for _, s := range r.printed(row) {
+		k := timesIn.ReplaceAllString(s, "$1#")
+		if twice[k]--; twice[k] < 0 {
+			continue
 		}
-	}
-	key := func(line string) string {
-		if k := shape(line); varies[k] {
-			return k
-		}
-		return timeless(line)
-	}
-	there := map[string]int{}
-	for _, s := range r.printed(other) {
-		there[key(s)]++
-	}
-	for _, s := range mine {
-		if k := key(s); there[k] > 0 {
-			there[k]--
-		} else if again == nil || twice[shape(s)] {
+		if there[k]--; there[k] < 0 {
 			lines = append(lines, s)
 		}
 	}
@@ -490,7 +512,7 @@ func (e *Engine) testEnded(r *run, a *attempt, res *taskResult, i int, end Test)
 			level = session.ActivityError
 		}
 		r.note(level, "task %s: attempt %d: the test %s %s%s", a.t.def.ID, a.n, t.ID, testSaid[t.State], suffix("", t.Words))
-		out := ev("task.test", map[string]any{"task": a.t.def.ID, "attempt": a.n, "phase": t.Phase, "test": t.ID, "state": t.State, "k": t.K, "base": t.Base, "words": t.Words})
+		out := tx{events: []event{t.event(a.t.def.ID, a.n)}}
 		if !slices.ContainsFunc(res.tests, Test.Open) {
 			close(res.tested)
 			e.settleRun(r)
@@ -525,31 +547,76 @@ func (e *Engine) passedBefore(ctx context.Context, r *run, a *attempt, p place, 
 }
 
 // ranBefore is the newest receipt, with its log, of argv run before on the files of
-// commit in the place of its checkout that cwd is, whatever commit, attempt or run
-// that was: one that passed, or with failed the newest however it went.
+// commit in the place of its checkout that cwd is, made ready as this crew does,
+// whatever commit, attempt or run that was: one that passed, or with failed the newest
+// however it went.
 func (e *Engine) ranBefore(ctx context.Context, r *run, a *attempt, cwd, commit string, argv []string, failed bool) (row ledger.CheckRow, ok bool) {
-	files := func(commit string) string {
-		if !fullCommit(commit) {
-			return ""
-		}
-		tree, _ := gitcli.Run(ctx, r.cwd, "rev-parse", "--verify", "--quiet", commit+"^{tree}")
-		return strings.TrimSpace(tree)
-	}
-	rows, err := e.ledger.Ran(ctx, filepath.Join(r.cwd, worktreesDir)+string(filepath.Separator), argv, failed)
-	if err != nil || len(rows) == 0 {
+	commits, err := e.ledger.RanOn(ctx, argv)
+	if err != nil || len(commits) == 0 {
 		return row, false
 	}
-	want := files(commit)
+	if commits = r.sameFiles(ctx, commit, commits); len(commits) == 0 {
+		return row, false
+	}
+	rows, err := e.ledger.Ran(ctx, filepath.Join(r.cwd, worktreesDir)+string(filepath.Separator), argv, commits, failed)
+	if err != nil {
+		return row, false
+	}
 	_, in := r.checkoutOf(cwd)
+	want := madeReady(r.crewJSON, a.t.def.ID)
 	i := slices.IndexFunc(rows, func(row ledger.CheckRow) bool {
-		_, at := r.checkoutOf(row.Dir)
-		return want != "" && row.Where == string(a.where) && at == in && files(row.Subject) == want
+		if _, at := r.checkoutOf(row.Dir); at != in || row.Where != string(a.where) {
+			return false
+		}
+		crew, err := e.ledger.CrewOf(ctx, row.RunID)
+		return err == nil && madeReady(crew, row.TaskID) == want
 	})
 	if i < 0 {
 		return row, false
 	}
 	row, ok, err = e.ledger.CheckLog(ctx, rows[i].RunID, rows[i].TaskID, rows[i].N, rows[i].ID, rows[i].K)
 	return row, ok && err == nil
+}
+
+// sameFiles are those of commits with the very files of commit, as far as the
+// repository has them still.
+func (r *run) sameFiles(ctx context.Context, commit string, commits []string) []string {
+	files := map[string]string{} // by commit, the hash of all its files
+	for some := range slices.Chunk(slices.DeleteFunc(append([]string{commit}, commits...), func(c string) bool { return !fullCommit(c) }), 500) {
+		out, err := gitcli.Run(ctx, r.cwd, append([]string{"rev-list", "--no-walk=unsorted", "--ignore-missing", "--format=%T"}, some...)...)
+		if err != nil {
+			return nil
+		}
+		of := ""
+		for line := range strings.Lines(out) {
+			if c, ok := strings.CutPrefix(strings.TrimSpace(line), "commit "); ok {
+				of = c
+			} else {
+				files[of] = strings.TrimSpace(line)
+			}
+		}
+	}
+	return slices.DeleteFunc(commits, func(c string) bool { return files[commit] == "" || files[c] != files[commit] })
+}
+
+// madeReady is what makes a checkout of taskID's result ready for its tests beside what
+// its files say: the manifest and the setup of crew, its JSON, and what says whether
+// the work builds.
+func madeReady(crew, taskID string) string {
+	var c Crew
+	if err := json.Unmarshal([]byte(crew), &c); err != nil {
+		return ""
+	}
+	var builds []Check
+	for _, t := range c.Tasks {
+		for _, ch := range t.Checks {
+			if t.ID == taskID && ch.Builds {
+				builds = append(builds, ch)
+			}
+		}
+	}
+	b, _ := json.Marshal([]any{c.Manifest, c.Setup, builds})
+	return string(b)
 }
 
 // What a review's agent is given to compare beside its task files, and the line that
@@ -564,16 +631,16 @@ const (
 )
 
 // compares has the agent of a, a review that handed in its result, compare what the
-// tests printed that fail without the change too but not the same way: whether the
-// change broke more of one is a question for who reads any language. It hands in its
-// result again, with what the change broke among its findings. False when there is
-// nothing to compare, or nobody to ask: those tests count against the work then.
+// tests printed that fail without the change too: whether the change broke more of one
+// is a question for who reads any language. It hands in its result again, with what the
+// change broke among its findings. False when there is nothing to compare, or nobody to
+// ask: those tests count against the work then.
 func (e *Engine) compares(r *run, a *attempt) bool {
 	e.mu.Lock()
 	var tests []Test
 	from := ""
-	if w := r.reviewed(a.t); w != nil && w.result != nil && !a.compared {
-		tests = slices.DeleteFunc(slices.Clone(w.result.tests), func(t Test) bool { return t.State != TestDiffers })
+	if w := r.reviewed(a.t); w != nil && w.result != nil && a.returned == nil {
+		tests = slices.DeleteFunc(slices.Clone(w.result.tests), func(t Test) bool { return t.State != TestCompare })
 		from = r.resultName(w)
 	}
 	l, ok := e.lookup(a.sessionID)
@@ -596,7 +663,7 @@ func (e *Engine) compares(r *run, a *attempt) bool {
 		if !a.closedAt.IsZero() || a.sessionEnded || r.stopping {
 			return tx{}
 		}
-		asked, a.compared, a.handed = true, true, !a.rests
+		asked, a.returned, a.handed = true, a.submitted, !a.rests
 		a.submitted, a.result, a.state, a.t.state = nil, "", ledger.AttemptRunning, ledger.TaskRunning
 		r.markAttempt(a)
 		r.markTask(a.t)
@@ -613,7 +680,7 @@ func (e *Engine) compares(r *run, a *attempt) bool {
 func (e *Engine) compareFiles(ctx context.Context, r *run, from string, tests []Test) (files map[string][]byte, ids []string, err error) {
 	files = map[string][]byte{}
 	var b strings.Builder
-	b.WriteString("# Compare before your verdict stands\n\nConductor ran the tests on this commit while you checked it. Those below fail on it, and without its change too, but they do not print the same there. Say whether the change broke more of them: what fails without it too is not held against it.\n\n")
+	b.WriteString("# Compare before your verdict stands\n\nConductor ran the tests on this commit while you checked it. Those below fail on it, and without its change too. Say whether the change broke more of them: what fails without it too is not held against it.\n\n")
 	for _, t := range tests {
 		// Its first run on the result, its last, and the one without the change.
 		names, rows := []string{fmt.Sprintf("%s/%s/%s/%d", from, t.Phase, t.ID, t.K-1), fmt.Sprintf("%s/%s/%s/%d", from, t.Phase, t.ID, t.K), t.Base}, [3]ledger.CheckRow{}
@@ -629,17 +696,16 @@ func (e *Engine) compareFiles(ctx context.Context, r *run, from string, tests []
 		with, without := fmt.Sprintf("%s/%s.log", compareDir, t.ID), fmt.Sprintf("%s/%s.without.log", compareDir, t.ID)
 		files[with], files[without] = rows[0].Log, rows[2].Log
 		fmt.Fprintf(&b, "## %s\n\nWith the change: %s (`%s`). Without it: %s (`%s`).", t.ID, (&job{row: rows[0]}).ended(), with, (&job{row: rows[2]}).ended(), without)
-		lines := slices.DeleteFunc(r.onlyIn(rows[0], rows[2], &rows[1]), marks)
-		if lines := cutBytes(strings.Join(lines, "\n"), maxCompare); lines != "" {
+		if lines := cutBytes(strings.Join(r.onlyIn(rows[0], rows[2], rows[1]), "\n"), maxCompare); lines != "" {
 			b.WriteString(" Only with the change it printed, both times it ran:\n")
 			writeIndentedFence(&b, strings.ToValidUTF8(lines, ""))
 		} else {
-			b.WriteString(" No line of words is new with the change, only marks such as dots.\n")
+			b.WriteString(" No line printed both times is new with the change, but for times and marks such as dots: look at both.\n")
 		}
 		b.WriteString("\n")
 		ids = append(ids, t.ID)
 	}
-	b.WriteString("## Then\n\nHand in your result again, all of it, as your task file says. Add a finding with `blocks` as `break` for each thing the change broke here, and none for what failed before it.\n")
+	b.WriteString("## Then\n\nHand in your result again, all of it, as your task file says. Add a finding with `blocks` as `break` for each thing the change broke here, and none for what failed before it. Say in its summary what you found here.\n")
 	files[compareFile] = []byte(b.String())
 	return files, ids, nil
 }

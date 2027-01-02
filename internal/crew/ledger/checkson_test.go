@@ -1,9 +1,11 @@
 package ledger
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -107,10 +109,11 @@ func TestChecksOnReadsTheChainsRows(t *testing.T) {
 	}
 }
 
-// Ran reads what a command did before in the folders under one, in whatever run and
-// for whatever task, newest first and without its logs: where it passed, or all it
-// came to. Not another command's, a setup step's, one that never started or has not
-// ended, nor what ran in the folders of another project.
+// RanOn reads on which commits a command ran, and Ran what it did on some of them in
+// the folders under one, in whatever run and for whatever task, newest first and
+// without its logs: where it passed, however often it ran since, or all it came to. Not
+// another command's, a setup step's, one that never started or has not ended, nor what
+// ran in the folders of another project.
 func TestRanReadsWhatACommandDidBefore(t *testing.T) {
 	l := openLedger(t, filepath.Join(t.TempDir(), "runs"))
 	ctx := context.Background()
@@ -118,16 +121,23 @@ func TestRanReadsWhatACommandDidBefore(t *testing.T) {
 	at := time.Now().UTC()
 	const here = "/p/.conductor/worktrees/"
 	for i, r := range []CheckRow{
-		{ID: "old", Error: "old exited 1"},
+		{ID: "old", Exit: 1, Error: "old exited 1"},
 		{ID: "base", Phase: PhaseBase},
-		{ID: "another", Argv: []string{"sh", "-c", "echo"}},
+		{ID: "another", Argv: []string{"sh", "-c", "echo"}, Subject: "c3"},
 		{ID: "elsewhere", Dir: "/p2/.conductor/worktrees/x"},
 		{ID: "setup", Phase: PhaseSetup},
-		{ID: "never", PID: -1, Error: "could not run"},
-		{ID: "running", State: CheckRunning},
+		{ID: "never", PID: -1, Exit: -1, Error: "could not run"},
+		{ID: "running", State: CheckRunning, Subject: "c4"},
 		{ID: "step", Phase: PhaseVerify, Log: []byte("fine")},
-		{ID: "last", Error: "last exited 2"},
+		// As version 4 had them, without words.
+		{ID: "exit", Exit: 2},
+		{ID: "signal", Signal: "killed"},
+		{ID: "late", TimedOut: true},
+		{ID: "moved", Tail: "changed a file"},
+		{ID: "other", Subject: "c2"},
 	} {
+		r.Stable = r.ID != "moved"
+		r.Subject = cmp.Or(r.Subject, "c1")
 		r.RunID, r.TaskID, r.N, r.K, r.Where, r.StartedAt = fmt.Sprintf("team-%08x", i), "build", 1, 1, WhereNative, at
 		r.FinishedAt = at.Add(time.Duration(i) * time.Second)
 		if r.Argv == nil {
@@ -142,12 +152,20 @@ func TestRanReadsWhatACommandDidBefore(t *testing.T) {
 		r.PID += 1 // none for the one that never started
 		newRun(t, l, r.RunID)
 		attemptOf(t, l, r.RunID, r.TaskID, 1, AttemptSucceeded)
+		for r.K = 1; r.ID == "exit" && r.K < MaxChecksOn; r.K++ {
+			if _, err := l.Transition(ctx, r.RunID, func(tx *Tx) error { return tx.PutCheck(r) }); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if _, err := l.Transition(ctx, r.RunID, func(tx *Tx) error { return tx.PutCheck(r) }); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for failed, want := range map[bool]string{false: "step base", true: "last step base old"} {
-		rows, err := l.Ran(ctx, here, argv, failed)
+	if on, err := l.RanOn(ctx, argv); err != nil || strings.Join(slices.Sorted(slices.Values(on)), " ") != "c1 c2" {
+		t.Errorf("the commits it ran on: %q %v", on, err)
+	}
+	for failed, want := range map[bool]string{false: "step base", true: "moved late signal" + strings.Repeat(" exit", MaxChecksOn) + " step base old"} {
+		rows, err := l.Ran(ctx, here, argv, []string{"c0", "c1"}, failed)
 		var got []string
 		for _, r := range rows {
 			if got = append(got, r.ID); r.Log != nil {

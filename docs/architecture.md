@@ -356,9 +356,10 @@ builds decide so. The result is then taken, its review begins, and its other
 checks run on in the same checkout (`tests.go`): one that fails runs once more,
 then on the run's base in a checkout of its own, and what the change broke joins
 the review's findings, whose decision waits for them. No test tool is known by
-name: an exit of 0 is a pass, and two failures are compared by the lines printed.
-Where those do not say it, the review's agent compares the two outputs. What
-passed before on the same git tree is not run again (`Ledger.Ran`).
+name: an exit of 0 is a pass, and of one that fails on the base too the review's
+agent says what is new, with both outputs beside it (`compares`). What passed before
+on the same git tree, in a checkout made ready the same way, is not run again
+(`Ledger.Ran`).
 A review's `needs_changes`
 reopens the task it reviewed and withdraws, transitively, whatever rested on
 the result, once by itself: the check of that fix is told to try only what

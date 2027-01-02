@@ -458,13 +458,14 @@ The five lines of the same plan's fourth step, for the crew that Start makes.
   so this is the same for every language: a test is a command of the project's own,
   which passes when it exits 0. What failed twice runs on the version without the
   change, and the change broke what passes there. A suite that failed there already
-  may hide a new failure, so the lines that both versions print are compared, without
-  times, places and what differs from one run to the next. Where they do not say it,
-  the checker reads both outputs and says what the change broke. It is tried on what
-  fifteen test tools of eleven languages print (`internal/crew/testdata/outputs`: C,
-  C#, Elixir, Go, Java, JavaScript, Perl, PHP, Python, Ruby and Rust).
+  may hide a new failure, and no rule can tell for every tool. So the checker reads
+  both outputs before its answer counts, and says what the change broke. It is shown
+  the lines that are new with the change, which is tried on what fifteen test tools of
+  eleven languages print (`internal/crew/testdata/outputs`: C, C#, Elixir, Go, Java,
+  JavaScript, Perl, PHP, Python, Ruby and Rust).
 - **A version that has passed is not tested again.** Another try with the same files,
-  the crew started again and another crew get the result that is there.
+  the crew started again and another crew get the result that is there, unless the
+  plan's setup or build is another.
 
 Not here: a command that asks for the ticket's own goal, such as `test -f NEW.md`,
 fails without the change too, so it holds nobody; the checker tries each done line.

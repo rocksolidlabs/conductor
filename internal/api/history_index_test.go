@@ -603,7 +603,8 @@ func TestATestsLastRunCountsForItsCandidate(t *testing.T) {
 		{name: "passed at its second run", exits: []int{1, 0}, test: crew.Test{State: crew.TestPassed, K: 2}, state: ledger.RunFinished, passed: true},
 		{name: "failed twice", exits: []int{1, 1}, test: crew.Test{State: crew.TestFailed, K: 2}, state: ledger.RunFinished},
 		{name: "fails without the change too", exits: []int{1, 1}, test: crew.Test{State: crew.TestBefore, K: 2}, state: ledger.RunFinished, passed: true},
-		{name: "the check compared the two", exits: []int{1, 1}, test: crew.Test{State: crew.TestDiffers, K: 2}, state: ledger.RunFinished, passed: true},
+		{name: "the check has not compared the two", exits: []int{1, 1}, test: crew.Test{State: crew.TestCompare, K: 2}, state: ledger.RunFinished},
+		{name: "its receipt was not kept", exits: []int{0}, test: crew.Test{State: crew.TestFailed}, state: ledger.RunFinished},
 		{name: "still runs", test: crew.Test{State: crew.TestRuns}, state: ledger.RunRunning, refuse: true},
 		{name: "never ran", exits: []int{0}, test: crew.Test{State: crew.TestWaits}, state: ledger.RunStopped},
 	} {

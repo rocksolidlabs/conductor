@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -896,17 +897,47 @@ func (l *Ledger) Check(ctx context.Context, runID, taskID string, n int, id stri
 	return r, true, nil
 }
 
-// Ran reads the newest receipts, without their logs and MaxChecksOn at most, of argv
-// run to its end in a folder whose path begins with under, in any run: of a task's
-// check or a verify step, on a result or the run's base. Those that passed alone,
-// but with failed.
-func (l *Ledger) Ran(ctx context.Context, under string, argv []string, failed bool) ([]CheckRow, error) {
+// RanOn reads the commits that argv ran on to its end, in any run.
+func (l *Ledger) RanOn(ctx context.Context, argv []string) (commits []string, err error) {
 	raw, err := encode(argv, MaxPayload)
 	if err != nil {
 		return nil, err
 	}
-	return l.checksOf(ctx, `argv = ? AND substr(dir, 1, length(?)) = ? AND phase IN (?, ?, ?) AND state = ? AND pid > 0 AND (error = '' OR ?) ORDER BY finished_at DESC`,
-		raw, under, under, PhaseCheck, PhaseVerify, PhaseBase, CheckFinished, failed)
+	err = l.readAt(ctx, func(q querier, _ int) error {
+		commits = nil
+		rows, err := q.QueryContext(ctx, `SELECT DISTINCT subject FROM checks WHERE argv = ? AND state = ?`, raw, CheckFinished)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c string
+			if err := rows.Scan(&c); err != nil {
+				return err
+			}
+			commits = append(commits, c)
+		}
+		return rows.Err()
+	})
+	return commits, err
+}
+
+// Ran reads the receipts, without their logs and newest first, of argv run to its end
+// on one of commits, in a folder whose path begins with under, in any run: of a task's
+// check or a verify step, on a result or the run's base. Those that passed alone, but
+// with failed: a version 4 database's failure has no words (Ledger's migration).
+func (l *Ledger) Ran(ctx context.Context, under string, argv, commits []string, failed bool) ([]CheckRow, error) {
+	raw, err := encode(argv, MaxPayload)
+	if err != nil {
+		return nil, err
+	}
+	args := []any{raw, CheckFinished}
+	for _, c := range commits {
+		args = append(args, c)
+	}
+	args = append(args, under, under, PhaseCheck, PhaseVerify, PhaseBase, failed)
+	return l.checksOf(ctx, `argv = ? AND state = ? AND subject IN (`+strings.Join(slices.Repeat([]string{"?"}, len(commits)), ", ")+`) AND substr(dir, 1, length(?)) = ? AND phase IN (?, ?, ?) AND pid > 0
+		AND (? OR error = '' AND exit = 0 AND signal = '' AND timed_out = 0 AND stable = 1) ORDER BY finished_at DESC`, args...)
 }
 
 // Bounds of ChecksOn: the runs it reads (a chain of continuations) and the
@@ -937,15 +968,15 @@ func (l *Ledger) ChecksOn(ctx context.Context, runs []string, taskID, phase, id,
 		args = append(args, r)
 	}
 	args = append(args, taskID, id, phase, subject)
-	return l.checksOf(ctx, `run_id IN (`+strings.Join(marks, ", ")+`) AND task_id = ? AND id = ? AND phase = ? AND subject = ? ORDER BY n DESC, k DESC, run_id`, args...)
+	return l.checksOf(ctx, `run_id IN (`+strings.Join(marks, ", ")+`) AND task_id = ? AND id = ? AND phase = ? AND subject = ? ORDER BY n DESC, k DESC, run_id LIMIT `+strconv.Itoa(MaxChecksOn), args...)
 }
 
-// checksOf reads the receipts of any run that where, with its order, chooses:
-// without their logs, and MaxChecksOn at most.
+// checksOf reads the receipts of any run that where, with its order, chooses, without
+// their logs.
 func (l *Ledger) checksOf(ctx context.Context, where string, args ...any) ([]CheckRow, error) {
 	var out []CheckRow
 	err := l.readAt(ctx, func(q querier, version int) error {
-		rows, err := q.QueryContext(ctx, `SELECT run_id, `+checkCols(version)+`, NULL FROM checks WHERE `+where+` LIMIT `+strconv.Itoa(MaxChecksOn), args...)
+		rows, err := q.QueryContext(ctx, `SELECT run_id, `+checkCols(version)+`, NULL FROM checks WHERE `+where, args...)
 		if err != nil {
 			return err
 		}

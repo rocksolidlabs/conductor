@@ -187,8 +187,8 @@ describe('a test that ran beside the check', () => {
     expect(t('passed')).toEqual({ text: 'passed', tone: 'success' })
     expect(t('passed', 'passed when run once more')).toEqual({ text: 'passed when run once more', tone: 'success' })
     expect(t('failed', 'exited 1: X is broken')).toEqual({ text: 'fails: exited 1: X is broken', tone: 'error' })
-    expect(t('before')).toEqual({ text: 'fails without the change too', tone: 'muted' })
-    expect(t('differs', 'Y is broken')).toEqual({ text: 'fails without the change too, but not the same way: Y is broken', tone: 'muted' })
+    expect(t('before', 'Y is broken')).toEqual({ text: 'fails without the change too', tone: 'muted' })
+    expect(t('compare', 'Y is broken')).toEqual({ text: 'fails without the change too; the check says what of it is new', tone: 'muted' })
   })
 })
 

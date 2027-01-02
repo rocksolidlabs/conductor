@@ -240,7 +240,7 @@ export function testWords(t: ResultTest): { text: string; tone: Tone } {
     case 'failed':
       return { text: `fails: ${t.words}`, tone: 'error' }
   }
-  return { text: `fails without the change too${t.state === 'differs' ? `, but not the same way: ${t.words}` : ''}`, tone: 'muted' }
+  return { text: `fails without the change too${t.state === 'compare' ? '; the check says what of it is new' : ''}`, tone: 'muted' }
 }
 
 /** A review's answers for the ticket's done lines, counted. */

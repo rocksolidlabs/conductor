@@ -5647,9 +5647,10 @@ another starts from it, and in a comparison, all its checks decide before it is
 taken. The ready-made crew's review is one.
 
 The work's `result` has them as `tests`, each `{phase, id, state, k?, base?,
-words?}`: `state` `waits`, `runs`, `passed`, `failed`, `before` (it fails without
-the change too) or `differs` (there too, but it does not print the same), `k` its
-last receipt on the result and `base` the receipt of its run without the change,
+words?}`: `state` `waits`, `runs`, `passed`, `failed`, `compare` (it fails without
+the change too, and what of it is new is for the review to say) or `before` (the
+review found nothing new in it), `k` its last receipt on the result, absent where
+none was kept, and `base` the receipt of its run without the change,
 `<run>/<task>/<n>/<phase>/<id>/<k>`. The event `task.test` `{task, attempt,
 phase, test, state, k, base, words}` says how each ended. A test passes when it
 exits 0, and nothing is known of any tool's own way to say what failed, so every
@@ -5658,30 +5659,35 @@ language's are judged alike:
 - One that fails runs once more at once, and passed when it passes then.
 - One that failed twice runs on the run's base, unless it ran on those files before,
   in a checkout of its own (`<worktree>.base`, gone after it), which the manifest at
-  the base makes ready and the commands with `builds` build. Its receipts there have the phase `base`,
+  the base makes ready and the commands with `builds` build. A `verify` step is that
+  manifest's own of the same id. Its receipts there have the phase `base`,
   its events the tree `base`. One that passes there is `failed`.
-- One that fails there too is `before` when it ended the same way and its two runs
-  on the result printed no line that the one without the change did not. Where a
-  checkout is and the times in a line are left out, and its numbers where the two
-  runs on the result differ in them. Else it is `differs`.
-- Where the base cannot be made ready, which the run log says, it is `failed`.
+- One that fails there too is `compare`.
+- Where the base cannot be made ready, which the run log says, or its manifest has
+  no such step, it is `failed`; and so is one that could not run at all on the
+  result, or that the ledger could not record.
 
 The review's answer waits for them ("waits for the tests: unit", its `waits`). Each
 that is `failed` is then a finding before the review's own, `{severity: "blocker",
-message, blocks: "test", receipt}`, and an `approved` is a `needs_changes`: one
+message, blocks: "test", receipt?}`, and an `approved` is a `needs_changes`: one
 list goes back, once (above), and the next attempt has the whole log of each in
-`.conductor/previous/`. Of one that `differs` the review's agent is asked first. Its
+`.conductor/previous/`. Of one in `compare` the review's agent is asked first. Its
 result is handed back to it (the event `result.returned` `{task, attempt, tests}`,
-its task `running` again) with `.conductor/compare.md`, which has what was printed
-with the change alone, and both outputs, `.conductor/compare/<id>.log` and
-`<id>.without.log`, and one line in its session says so. It hands in its result
-again, with a finding for each thing the change broke. It is asked once; where its
-session has ended or a log is not kept, the test is a finding as a `failed` one.
+its task `running` again) with `.conductor/compare.md` and both outputs,
+`.conductor/compare/<id>.log` and `<id>.without.log`, and one line in its session
+says so. `compare.md` has the lines printed both times with the change and not
+without it, but for times and for where the checkout is: a help to read the outputs,
+which decides nothing. It hands in
+its result again, with a finding for each thing the change broke and, in its
+`summary`, what it found; the one it handed in before is refused (`bad_result`). An
+`approved` makes the test `before`. It is asked once; where its session has ended or
+a log is not kept, the test is a finding as a `failed` one.
 
 A command that passed before on the same files does not run again: its receipt is
 copied, and the event of the copy names it in `from`. The same files are the same
-git tree, in the same place of a checkout on the same host, whatever the commit, the
-attempt or the run. One with `builds` is left out only where every other is, for the
+git tree, in the same place of a checkout on the same host, made ready the same way
+(the crew's `manifest`, `setup` and the task's checks with `builds`), whatever the
+commit, the attempt or the run. One with `builds` is left out only where every other is, for the
 tests use what it makes. A result taken back ends its tests, a continuation runs
 those that had not ended, and an agent that hands one over (`task_job`) is told
 that Conductor runs it itself, and how it went.
@@ -6663,8 +6669,8 @@ submitted and the receipts of the checks and verify steps that ran
 against that commit, the receipts being the attempt's rows whose subject
 is the commit, so a receipt is never shown against a commit it did not
 check. Of a test beside a review (Managed runs) its last run on the commit alone is
-shown, with `before` when it fails without the change too, which is no failure of
-the candidate. Each receipt says where it ran (`native`, the only runtime until
+shown, with `before` when it fails without the change too and the review found
+nothing new in it, which is no failure of the candidate. Each receipt says where it ran (`native`, the only runtime until
 another exists), how it ended and its log's SHA-256, which the step log
 route serves with the log; never a pid or a process group.
 

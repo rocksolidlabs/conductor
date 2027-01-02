@@ -114,11 +114,12 @@ type runCandidate struct {
 }
 
 // test reports whether the receipt r counts for c, and whether what it ran fails
-// without c's change too. Of a test that ran beside the review its last run counts.
+// without c's change too, and no more of it. Of a test that ran beside the review its
+// last run counts.
 func (c runCandidate) test(r ledger.CheckRow) (counts, before bool) {
 	for _, t := range c.tests {
 		if t.Phase == cmp.Or(r.Phase, ledger.PhaseCheck) && t.ID == r.ID && t.K > 0 {
-			return t.K == r.K, t.State == crew.TestBefore || t.State == crew.TestDiffers
+			return t.K == r.K, t.State == crew.TestBefore
 		}
 	}
 	return true, false
