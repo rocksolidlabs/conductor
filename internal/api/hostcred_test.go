@@ -381,7 +381,7 @@ func TestHostTokenRenewal(t *testing.T) {
 		f := newCredIdentity()
 		e, _ := credEnv(t, f)
 		h, _ := dialCred(t, e, hostReg("1", nil), credOld)
-		read, release := make(chan struct{}), make(chan struct{})
+		read, release := make(chan struct{}, 1), make(chan struct{}) // room for a hook that comes before <-read
 		e.srv.hostCred = &hostCredSeam{reading: func() {
 			select {
 			case read <- struct{}{}:

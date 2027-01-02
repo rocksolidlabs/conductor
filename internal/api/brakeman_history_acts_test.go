@@ -49,6 +49,8 @@ var actWords = map[string]map[string]string{
 		"ready.checker":         "a turn's follow-up names a saved crew (refused when sent)",
 		"ready.setup[].id":      "a turn's follow-up names a saved crew (refused when sent)",
 		"ready.setup[].argv[]":  "a turn's follow-up names a saved crew (refused when sent)",
+		"ready.builds[].id":     "a turn's follow-up names a saved crew (refused when sent)",
+		"ready.builds[].argv[]": "a turn's follow-up names a saved crew (refused when sent)",
 		"ready.checks[].id":     "a turn's follow-up names a saved crew (refused when sent)",
 		"ready.checks[].argv[]": "a turn's follow-up names a saved crew (refused when sent)",
 	},

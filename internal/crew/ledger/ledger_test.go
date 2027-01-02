@@ -1381,7 +1381,7 @@ func TestAVersion1DatabaseIsBroughtToTheVersionThisConductorWrites(t *testing.T)
 		t.Fatalf("the delivery was not kept: %+v", msgs)
 	}
 	if _, err := again.Transition(ctx, "team-00000001", func(tx *Tx) error {
-		return tx.PutAttempt(AttemptRow{Where: WhereNative, RunID: "team-00000001", TaskID: "build", N: 2, Member: "lead", State: AttemptReserved, ReservedAt: tx.Now(), Result: strings.Repeat("x", MaxResult+1)})
+		return tx.PutAttempt(AttemptRow{Where: WhereNative, RunID: "team-00000001", TaskID: "build", N: 2, Member: "lead", State: AttemptReserved, ReservedAt: tx.Now(), Result: strings.Repeat("x", MaxResult+MaxTests+1)})
 	}); err == nil || !strings.Contains(err.Error(), "more than") {
 		t.Fatalf("a result over the bound: %v", err)
 	}
