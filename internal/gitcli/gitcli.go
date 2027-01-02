@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -240,6 +241,18 @@ func TopOf(ctx context.Context, dir string) (string, error) {
 	return top, nil
 }
 
+// EmptyDotGit reports whether dir's .git is a folder with no HEAD in it: git
+// takes such a one for no repository and looks on above dir, and so does
+// whatever looks for dir's repository here.
+func EmptyDotGit(dir string) bool {
+	dotGit := filepath.Join(dir, ".git")
+	if fi, err := os.Lstat(dotGit); err != nil || !fi.IsDir() {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(dotGit, "HEAD"))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // ownTree reports whether top, the working tree git reports for dir, is
 // dir's own: dir itself or a directory inside it, or the nearest directory
 // at or above dir that holds a .git (a directory, a file or a link), where
@@ -279,7 +292,7 @@ func ownTree(dir, top string) bool {
 		}
 	}
 	for p := real; ; p = filepath.Dir(p) {
-		if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
+		if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil && !EmptyDotGit(p) {
 			fi, err := os.Stat(p)
 			return err == nil && os.SameFile(fi, topID)
 		}

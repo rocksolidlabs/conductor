@@ -16,6 +16,8 @@ import (
 	"github.com/go-git/go-billy/v5/helper/chroot"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+
+	"github.com/rocksolidlabs/conductor/internal/gitcli"
 )
 
 // ErrUnreadable says a file of the repository was not read; the error
@@ -563,11 +565,12 @@ func (r *refusal) first() error {
 // entered, not listed: a .git that is a link, whatever it leads to, or to
 // nothing, is a .git there, and the root's look that follows judges it.
 // The discovery looks above a folder only when the folder has no .git
-// entry: once it has found one, any failure of the root's look at it (a
-// link that leads to nothing in its folder, to itself, through a file, or
-// an entry gone between the two looks) is refused, as a .git the opener
-// cannot read is (unread). A root is opened only for the folder that holds
-// it (and for the root of the file system, when no folder up to it does).
+// entry, or an empty folder for one (gitcli.EmptyDotGit): once it has found
+// one, any failure of the root's look at it (a link that leads to nothing in
+// its folder, to itself, through a file, or an entry gone between the two
+// looks) is refused, as a .git the opener cannot read is (unread). A root is
+// opened only for the folder that holds it (and for the root of the file
+// system, when no folder up to it does).
 // The read's context is asked at each folder before its looks (ended), and
 // a look that failed once it had ended answers its error.
 func gitDirs(dir string, seen *refusal) (dot, wt billy.Filesystem, err error) {
@@ -590,7 +593,7 @@ func gitDirs(dir string, seen *refusal) (dot, wt billy.Filesystem, err error) {
 		}
 		up := filepath.Dir(p)
 		_, look := os.Lstat(filepath.Join(folder, git.GitDirName))
-		if os.IsNotExist(look) && up != p {
+		if (os.IsNotExist(look) || gitcli.EmptyDotGit(folder)) && up != p {
 			p = up
 			continue
 		} else if look != nil && !os.IsNotExist(look) {

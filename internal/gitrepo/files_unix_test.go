@@ -1041,17 +1041,20 @@ func TestADotGitGoneBetweenTheTwoLooksIsRefused(t *testing.T) {
 	}
 }
 
-// A folder beneath a repository that has no .git entry is looked above:
-// each of the four reads, started in it, reads the repository above.
+// A folder beneath a repository that has no .git entry, or an empty folder for
+// one, is looked above: each of the four reads, started in it, reads the
+// repository above.
 func TestAFolderWithNoDotGitBeneathARepositoryReadsTheOneAbove(t *testing.T) {
 	r := ordinary(t)
 	r.wt = filepath.Join(r.wt, "sub")
-	if err := os.Mkdir(r.wt, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, rd := range readers {
-		if err := rd.read(context.Background(), r); err != nil {
-			t.Errorf("%s: %v, want the repository above read", rd.name, err)
+	for _, dir := range []string{r.wt, filepath.Join(r.wt, ".git")} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, rd := range readers {
+			if err := rd.read(context.Background(), r); err != nil {
+				t.Errorf("%s with %s made: %v, want the repository above read", rd.name, filepath.Base(dir), err)
+			}
 		}
 	}
 }

@@ -107,13 +107,17 @@ func TestGetStatusEdges(t *testing.T) {
 }
 
 // A working tree is the directory's own when it is the directory, inside it,
-// or the one its nearest .git stands for, a link on the way included; one a
+// or the one its nearest .git stands for, a link on the way included and an
+// empty .git folder passed by, as git does; one a
 // core.worktree points elsewhere is ErrElsewhere for the status and the
 // porcelain alike, beside the directory or above it.
 func TestTheStatusIsOfTheDirectorysOwnWorkingTree(t *testing.T) {
 	dir := repo(t)
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "internal", ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range []string{dir, filepath.Join(dir, "internal", "api"), link, filepath.Join(link, "internal")} {

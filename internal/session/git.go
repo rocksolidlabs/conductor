@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/rocksolidlabs/conductor/internal/gitcli"
 )
 
 // MaxBranchLen bounds a reported branch name in bytes.
@@ -26,8 +28,7 @@ func GitBranch(dir string) string {
 func InRepository(dir string) bool { return gitDirAbove(dir) != "" }
 
 // gitDirAbove is the git directory of the repository containing dir, "" for
-// none. A .git folder without a HEAD is none, as git takes it, which looks on above
-// it.
+// none. An empty .git folder is none (gitcli.EmptyDotGit).
 func gitDirAbove(dir string) string {
 	if dir == "" {
 		return ""
@@ -38,13 +39,11 @@ func gitDirAbove(dir string) string {
 	}
 	for {
 		gitPath := filepath.Join(dir, ".git")
-		if fi, err := os.Stat(gitPath); err == nil {
+		if fi, err := os.Stat(gitPath); err == nil && !gitcli.EmptyDotGit(dir) {
 			if !fi.IsDir() {
 				return gitDirFromFile(gitPath, dir)
 			}
-			if _, err := os.Lstat(filepath.Join(gitPath, "HEAD")); err == nil {
-				return gitPath
-			}
+			return gitPath
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
