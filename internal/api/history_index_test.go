@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -782,11 +783,13 @@ func TestAFinishedReceiptIsReadOnce(t *testing.T) {
 	}
 }
 
-// indexClock is the indexer's clock and timer, moved by the test.
+// indexClock is the indexer's clock and timer, moved by the test. A timer counts
+// from the time last told (told), which its length was worked out from: the clock
+// may have moved since.
 type indexClock struct {
-	mu     sync.Mutex
-	now    time.Time
-	timers []indexTimer
+	mu        sync.Mutex
+	now, told time.Time
+	timers    []indexTimer
 }
 
 type indexTimer struct {
@@ -797,18 +800,19 @@ type indexTimer struct {
 func (c *indexClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.told = c.now
 	return c.now
 }
 
 func (c *indexClock) After(d time.Duration) <-chan time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	ch := make(chan time.Time, 1)
-	if d <= 0 {
+	ch, at := make(chan time.Time, 1), cmp.Or(c.told, c.now).Add(d)
+	if !at.After(c.now) {
 		ch <- c.now
 		return ch
 	}
-	c.timers = append(c.timers, indexTimer{c.now.Add(d), ch})
+	c.timers = append(c.timers, indexTimer{at, ch})
 	return ch
 }
 
