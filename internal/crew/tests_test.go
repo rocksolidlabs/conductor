@@ -803,7 +803,7 @@ func TestTheTestsAreLeftToConductor(t *testing.T) {
 			ask(b, "Conductor runs full on your result itself, while it is checked. Run only the tests of what you change")
 			commitResult(t, e, b, "built.txt", "1\n", "built")
 			c := attemptRunning(t, e, run.ID, "check", 1)
-			if md, _ := taskFileOf(t, c); !strings.Contains(md, "Conductor runs the tests (full) on this commit while you check it") || !strings.Contains(md, jobs) {
+			if md, _ := taskFileOf(t, c); !strings.Contains(md, "Conductor runs the tests (full) on this commit while you check it") || !strings.Contains(md, "do not run them yourself, not even to learn why one fails") || !strings.Contains(md, jobs) {
 				t.Errorf("who checks is told:\n%s", md)
 			}
 			ask(c, "Conductor runs full on this commit itself, and adds to your findings what the change broke: it has not ended")

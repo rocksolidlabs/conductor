@@ -994,7 +994,7 @@ func writeJobs(b *strings.Builder, f TaskFile) {
 	switch tests := strings.Join(f.tests, ", "); {
 	case tests == "":
 	case f.Kind == TaskReview:
-		own = fmt.Sprintf("Conductor runs the tests (%s) on this commit while you check it, and adds to your findings what the change broke. Leave them to it: try the work itself.", tests)
+		own = fmt.Sprintf("Conductor runs the tests (%s) on this commit while you check it. One that fails it runs again, and without the change too. What the change broke joins your findings, and what it cannot tell it shows you. So do not run them yourself, not even to learn why one fails: try the work itself.", tests)
 	default:
 		own = fmt.Sprintf("Run only the tests of what you change, such as the test file beside it. Leave all of them (%s) to Conductor, which runs them on your result while it is checked. What your change broke comes back to you in one list with what the check finds.", tests)
 	}
