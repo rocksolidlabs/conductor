@@ -359,7 +359,9 @@ the review's findings, whose decision waits for them. No test tool is known by
 name: an exit of 0 is a pass, and of one that fails on the base too the review's
 agent says what is new, with both outputs beside it (`compares`). What passed before
 on the same git tree, in a checkout made ready the same way, is not run again
-(`Ledger.Ran`).
+(`Ledger.Ran`). Files that the project needs and git does not keep, which the
+operator named in the ticket's plan, are read once as the run starts and copied into
+every worktree and checkout before anything runs there (`files.go`).
 A review's `needs_changes`
 reopens the task it reviewed and withdraws, transitively, whatever rested on
 the result, once by itself: the check of that fix is told to try only what
