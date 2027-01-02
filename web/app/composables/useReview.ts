@@ -649,11 +649,11 @@ export function useLaunchedCriteria(read: (id: string) => Promise<{ package?: un
  * A reply is applied only to the latest ask, for the candidate still named.
  */
 export function useNamedCandidate(o: {
-  read: (run: string, task: string, before: number) => Promise<{ base?: string; candidates?: Array<{ task: string; kind: 'work' | 'review'; candidates: RunCandidate[] }> }>
+  read: (run: string, task: string, before: number) => Promise<{ base?: string; ci?: string[]; candidates?: Array<{ task: string; kind: 'work' | 'review'; candidates: RunCandidate[] }> }>
   want: () => CandidateRef | null
   ticks: () => unknown
 }) {
-  const found = ref<{ key: string; c: RunCandidate; base: string; earlier: RunCandidate[] } | null>(null)
+  const found = ref<{ key: string; c: RunCandidate; base: string; ci?: string[]; earlier: RunCandidate[] } | null>(null)
   const error = ref('')
   const loading = ref(false)
   const asks = latest()
@@ -671,7 +671,7 @@ export function useNamedCandidate(o: {
       const all = page.candidates?.find((t) => t.task === w.task)?.candidates ?? []
       const c = all.find((x) => x.attempt === w.attempt && x.commit === w.commit)
       if (c) {
-        found.value = { key, c, base: page.base ?? '', earlier: all.filter((x) => x.attempt < w.attempt) }
+        found.value = { key, c, base: page.base ?? '', ci: page.ci, earlier: all.filter((x) => x.attempt < w.attempt) }
         error.value = ''
       } else error.value = `attempt ${w.attempt} of ${w.task} in run ${w.run} has no candidate at ${w.commit.slice(0, 12)}`
     } catch (e) {
@@ -688,6 +688,8 @@ export function useNamedCandidate(o: {
     candidate: computed(() => shown.value?.c ?? null),
     /** Its run's base, '' until read. */
     base: computed(() => shown.value?.base ?? ''),
+    /** The tests its crew left to the project's own CI, in words. */
+    ci: computed(() => shown.value?.ci),
     /** Its task's earlier attempts in its run, read with it (six at most with it): the earlier results a diff may be read against. */
     earlier: computed(() => shown.value?.earlier ?? []),
     error,

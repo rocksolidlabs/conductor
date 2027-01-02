@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brakemanServer } from './brakeman-server'
@@ -7,6 +7,7 @@ import { expect, showView, standingRoute, test, type Api, type Run, type RunTask
 import { freeProjectKey, makeProject, makeTicket, opOf } from './dispatch-helpers'
 import { runUntil } from './decisions-helpers'
 import { onLine } from './line'
+import { git } from './server'
 
 // Start on a ticket (#1333): a ticket whose plan is approved, one press, and the builder and the checker both begin, with no saved crew;
 // either is changed before the press; and a ticket with no plan has one written, to change and approve. What decides is the run as the server holds
@@ -416,7 +417,7 @@ test('with no plan, Start has Brakeman write one: changed and approved, it is th
     await draft.getByRole('textbox', { name: 'Setup' }).fill('true "one word"')
     await expect(draft.getByRole('textbox', { name: 'Build' })).toHaveValue('true drafted')
     await draft.getByRole('textbox', { name: 'Build' }).fill('true built')
-    await draft.getByRole('textbox', { name: 'Tests' }).fill(`touch ${mark}\ntrue && false`)
+    await draft.getByRole('textbox', { name: 'Tests' }).fill(`touch ${mark}\ntrue "&& false"`)
 
     // Nothing is written, built or run before the approval.
     expect((await srv.api.ok<Ticket>('GET', `/api/dispatch/tickets/${ticket}`)).ticket.acceptance).toBe(own)
@@ -438,9 +439,112 @@ test('with no plan, Start has Brakeman write one: changed and approved, it is th
       expect(body.constraints).toBe('### Left out\n\nThe rest.\n\n### Approach\n\nTwo small files.\n\n### Questions\n\n- Which colour?\n  Answer: Green.')
       expect(JSON.stringify(body.crew)).toContain('["true","one word"]')
       expect(body.crew.tasks.map((t) => [t.besideTests, t.checks?.map((c) => c.builds)])).toEqual([[undefined, [true, undefined, undefined]], [true, undefined]])
-      expect(JSON.stringify(body.crew), 'a command is its words, never a shell line').toContain('["true","&&","false"]')
+      expect(JSON.stringify(body.crew), 'a command is its words, never a shell line').toContain('["true","&& false"]')
     } finally {
       await srv.api.stopRun(run)
+    }
+  } finally {
+    await srv.stop()
+  }
+})
+
+// A folder with git and nothing else (#1503): no commit, no server, no CI of its own. What was found is shown once, to correct; a file that
+// git does not keep comes along once it is named; and the next ticket says whose commands these are.
+test('a folder with git and nothing else: its commands and files are shown once, its first commit is made, the next ticket has them, and a wrong one is corrected where Start stands', async ({ page }) => {
+  budget(300_000)
+  const srv = await brakemanServer({ name: 'start-folder' })
+  try {
+    const shop = join(srv.root, 'shop')
+    mkdirSync(join(shop, 'web'), { recursive: true })
+    const files = { 'AGENTS.md': 'Be brief.\n', '.gitignore': '*.local\n', 'web/page.txt': 'a page\n', '.env': 'KEY=1\n', 'app.local': 'x\n' }
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(shop, name), text)
+    git(shop, 'init', '-q')
+    git(shop, 'config', 'user.name', 'conductor-e2e')
+    git(shop, 'config', 'user.email', 'e2e@conductor.invalid')
+    await srv.api.ok('POST', '/api/dispatch/projects', { opId: opOf('SHOP', 'p'), key: 'SHOP', name: 'Shop', cwd: shop })
+    for (const n of ['1', '2']) await makeTicket(srv.api, 'SHOP', n, { title: `Change ${n}` })
+    const planned = (ticket: string) => {
+      const b = planBrief(ticket, join(srv.root, 'check-ran'))
+      srv.setBrief({ ...b, items: [{ ...b.items[0], questions: [], ci: ['the load test'] }] })
+    }
+    planned('SHOP-1')
+    srv.openGate()
+    await srv.open(page, '/dispatch/SHOP/1')
+    const start = page.locator('[data-start]')
+    const draft = start.locator('[data-start-draft]')
+    const box = (name: string) => draft.getByRole('textbox', { name })
+    await start.locator('[data-start-press]').click()
+    await expect(draft).toBeVisible({ timeout: 90_000 })
+    await expect(draft.locator('[data-start-draft-first-commit]')).toBeVisible()
+    await expect(box('Left to your CI')).toHaveValue('the load test')
+
+    // A line that only a shell reads is refused in words, before the press.
+    await box('Tests').fill('cd web && npm ci && npm test')
+    await expect(draft.locator('[data-start-draft-problem]')).toContainText('needs a shell')
+    await expect(draft.locator('[data-start-approve]')).toBeDisabled()
+    const tests = 'cd web && test -f page.txt\ntest -f .env\ntest -f app.local'
+    await box('Tests').fill(tests)
+    for (const name of ['.env', 'app.local']) await draft.locator(`[data-start-draft-offered="${name}"]`).click()
+    await expect(box("Files git doesn't keep")).toHaveValue('.env\napp.local')
+    await expect(draft.locator('[data-start-draft-offered]')).toHaveCount(0)
+    const choose = async () => {
+      await start.getByRole('combobox', { name: 'Who builds' }).click()
+      await page.getByRole('option', { name: 'Worker (e2e stub)' }).click()
+      await start.getByRole('combobox', { name: 'Who checks' }).click()
+      await page.getByRole('option', { name: /^Worker, CLI/ }).click()
+    }
+    await choose()
+    await draft.locator('[data-start-approve]').click()
+    const run = await opened(page)
+    try {
+      // The tests pass in a fresh folder, so the files are there; the first commit holds neither.
+      await runUntil(srv.api, run, allDone, 'the build and its check succeed')
+      expect(git(shop, 'ls-tree', '-r', '--name-only', 'HEAD').trim().split('\n')).toEqual(['.gitignore', 'AGENTS.md', 'web/page.txt'])
+      await srv.open(page, `/runs/${run}?view=tasks&task=build`)
+      await expect(page.locator('[data-result-test]')).toHaveText([/passed/, /passed/, /passed/], { timeout: 30_000 })
+      await expect(page.locator('[data-result-ci]')).toHaveText("Left to the project's CI, not run here: the load test.")
+    } finally {
+      await srv.api.stopRun(run)
+    }
+
+    planned('SHOP-2')
+    await srv.open(page, '/dispatch/SHOP/2')
+    await start.locator('[data-start-press]').click()
+    await expect(draft.locator('[data-start-draft-before]')).toContainText('Setup, build, tests and files, as in SHOP-1. Left to your CI: the load test.', { timeout: 90_000 })
+    await expect(box('Tests')).toHaveCount(0)
+    await expect(draft.locator('[data-start-draft-first-commit]')).toHaveCount(0)
+    await expect(draft.locator('[data-start-approve]')).toBeEnabled()
+    await draft.locator('[data-start-draft-change]').click()
+    await expect(box('Tests')).toHaveValue(tests)
+
+    // A setup that cannot run here stops the crew. It is corrected beside Start, and the rest of the plan stays as it was approved.
+    await box('Setup').fill('no-such-tool')
+    await choose()
+    await draft.locator('[data-start-approve]').click()
+    const wrong = await opened(page)
+    await runUntil(srv.api, wrong, (r) => !!r.paused, 'the setup fails')
+    await srv.api.stopRun(wrong)
+    await srv.open(page, '/dispatch/SHOP/2')
+    await start.locator('[data-start-change]').click()
+    const own = start.locator('[data-start-commands]')
+    await expect(own.getByRole('textbox', { name: 'Tests' })).toHaveValue(tests)
+    await expect(own.getByRole('textbox', { name: "Files git doesn't keep" })).toHaveValue('.env\napp.local')
+    await own.getByRole('textbox', { name: 'Setup' }).fill('true && true')
+    await expect(own.locator('[data-start-problem]')).toContainText('needs a shell')
+    await expect(own.locator('[data-start-press]')).toBeDisabled()
+    await own.getByRole('textbox', { name: 'Setup' }).fill('true')
+    await own.locator('[data-start-press]').click()
+    await expect(page).not.toHaveURL(new RegExp(wrong))
+    const right = await opened(page)
+    try {
+      await runUntil(srv.api, right, allDone, 'the build and its check succeed with the setup corrected')
+      const { plans } = await srv.api.ok<{ plans: Array<{ id: string; n: number; state: string }> }>('GET', '/api/dispatch/tickets/SHOP-2/plans')
+      expect(plans.map((p) => [p.n, p.state])).toEqual([[2, 'approved'], [1, 'superseded']])
+      const [now, was] = await Promise.all(plans.map((p) => srv.api.ok<{ plan: { body: { constraints: string; ready: object } } }>('GET', `/api/dispatch/plans/${p.id}`)))
+      expect(now!.plan.body.constraints).toBe(was!.plan.body.constraints)
+      expect(now!.plan.body.ready).toEqual({ ...was!.plan.body.ready, setup: [{ id: 'setup-1', argv: ['true'] }] })
+    } finally {
+      await srv.api.stopRun(right)
     }
   } finally {
     await srv.stop()

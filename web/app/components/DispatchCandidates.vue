@@ -12,6 +12,7 @@ import { SELECTION_WORDS, candidateSelection } from '~/utils/compareSelect'
 import { linesShown, noCandidateWords } from '~/utils/dispatchEvidence'
 import { doneLinesWords } from '~/utils/tasks'
 import { contextCountWords } from '~/utils/attemptContext'
+import { ciWords } from '~/utils/ticketStart'
 
 /**
  * A run's candidates (Program item DS2, docs/plans/dispatch-evidence.md, "web/app", PR-11), read from the ledger (GET
@@ -280,6 +281,7 @@ const tone = { warning: 'text-warning', error: 'text-error', muted: 'text-muted'
               </li>
             </ul>
             <p v-else-if="c.kind === 'work'" class="text-dimmed">No check ran against this commit.</p>
+            <p v-if="c.kind === 'work' && pages?.[0]?.ci" class="text-muted [overflow-wrap:anywhere]" data-candidate-ci>{{ ciWords(pages[0].ci) }}</p>
           </li>
         </ol>
         <p v-if="t.more" class="text-xs text-dimmed">{{ t.more }} older {{ t.more === 1 ? 'attempt' : 'attempts' }}: on the run's page.</p>

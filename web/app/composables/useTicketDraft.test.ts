@@ -73,6 +73,31 @@ describe("a draft's changes", () => {
   })
 })
 
+describe("the project's commands", () => {
+  const ran = { ticket: 'PL-0', checks: [{ id: 'test', argv: ['mvn', 'verify'] }], files: ['.env'] }
+  it('are those of its newest approved plan, read before the draft or after it, and never in place of what a person changed', async () => {
+    const before = vue.ref<typeof ran>()
+    const d = scope.run(() => useTicketDraft(() => 'PL-1', () => '', () => before.value))!
+    await settle()
+    expect(d.draft.value!.edits).toMatchObject({ checks: '', files: '' })
+    before.value = ran
+    await vue.nextTick()
+    expect(d.draft.value).toMatchObject({ from: ran, edits: { checks: 'mvn verify', files: '.env' } })
+
+    d.draft.value!.edits.checks = 'mvn -q verify'
+    before.value = { ...ran, checks: [{ id: 'test', argv: ['make', 'test'] }] }
+    await vue.nextTick()
+    expect(d.draft.value).toMatchObject({ from: ran, edits: { checks: 'mvn -q verify' } })
+
+    // Planned again: the new draft takes them too, and its own commands are passed over.
+    newest = 'br-2'
+    events.value = { seq: 1, id: 'br-2', state: 'queued' }
+    await vue.nextTick()
+    await settle()
+    expect(d.draft.value).toMatchObject({ id: 'br-2', edits: { checks: 'make test', files: '.env' } })
+  })
+})
+
 describe("a very big ticket's split", () => {
   const piece = (title: string) => ({ kind: 'draft_ticket/1', project: 'PL', title, acceptance: '- It works.' })
   const drafted = async () => {

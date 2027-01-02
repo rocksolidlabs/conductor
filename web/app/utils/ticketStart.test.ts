@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PlanBody } from '~/composables/useDispatch'
-import { planWith, startChoices, startMembers, startPair, vendorWords } from './ticketStart'
+import { beforeWords, ciWords, planWith, startChoices, startMembers, startPair, vendorWords } from './ticketStart'
 
 // Start on a ticket (#1333): who builds and who checks, and what a changed choice proposes.
 
@@ -81,8 +81,28 @@ describe('another agent chosen for an approved plan', () => {
       source: { evidence: ['l1'] },
     })
   })
+  it('has the commands a person corrected in place of its own, and says where there are none', () => {
+    const body = { crew, references: [], attachments: [], comments: [], constraints: 'As before.', decisions: [], note: '' } as unknown as PlanBody
+    const pair = { builder: 'codex', checker: 'claude' }
+    const checks = [{ id: 'test', argv: ['mix', 'test'] }]
+    expect(planWith({ id: 'p1', base: 'b' }, body, pair, { checks })).toEqual({ ready: { ...pair, setup: [], builds: [], checks, files: [], ci: [] }, base: 'b', basedOn: 'p1', constraints: 'As before.' })
+    expect(planWith({ id: 'p1', base: 'b' }, body, pair, null).ready).toEqual(pair)
+  })
   it('leaves out what the plan has none of', () => {
     const body = { crew, references: [], attachments: [], comments: [], constraints: '', decisions: [], note: '' } as unknown as PlanBody
     expect(planWith({ id: 'p1', base: 'b' }, body, { builder: 'codex', checker: 'claude' })).toEqual({ ready: { builder: 'codex', checker: 'claude' }, base: 'b', basedOn: 'p1' })
+  })
+})
+
+describe("the project's commands, shown once", () => {
+  const c = [{ id: 'a', argv: ['make'] }]
+  it('are named by the ticket that had them, with no tests said so', () => {
+    expect(beforeWords({ ticket: 'SHOP-4', setup: c, builds: c, checks: c, files: ['.env'] })).toBe('Setup, build, tests and files, as in SHOP-4.')
+    expect(beforeWords({ ticket: 'SHOP-4', checks: c, ci: ['the browser tests', 'the load test'] })).toBe('Tests, as in SHOP-4. Left to your CI: the browser tests; the load test.')
+    expect(beforeWords({ ticket: 'SHOP-4', setup: c })).toBe('Setup, as in SHOP-4, which has no tests run here.')
+    expect(beforeWords({ ticket: 'SHOP-4' })).toBe('Nothing to run, as in SHOP-4.')
+  })
+  it('never say that what is left to the CI passed', () => {
+    expect(ciWords(['the browser tests', 'the load test'])).toBe("Left to the project's CI, not run here: the browser tests; the load test.")
   })
 })

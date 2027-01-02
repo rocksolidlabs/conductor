@@ -1,8 +1,8 @@
 import type { BrakemanRequest, BriefItem } from '../utils/brakeman'
 import { closed, parseRef } from '../utils/brakeman'
 import { makeAgain } from '../utils/brakemanCards'
-import { personCancelled, planEdits, planPhase, splitParts, type PlanDraft, type PlanEdits } from '../utils/ticketPlan'
-import type { StartPair } from '../utils/ticketStart'
+import { commandEdits, personCancelled, planEdits, planPhase, sameCommands, splitParts, type PlanDraft, type PlanEdits } from '../utils/ticketPlan'
+import type { PlanCommands, StartPair } from '../utils/ticketStart'
 import { ApiError } from './useApi'
 
 // The plan being drafted for a ticket (#1333): its plan requests as the server keeps them, so a reload, another browser or a link finds
@@ -12,9 +12,12 @@ import { ApiError } from './useApi'
 /**
  * What a person changed in a draft, by the server, the ticket and the request it was made on (a request's id is its server's alone): kept while the app is open, since the ticket's page draws other views in its place.
  */
-const kept = new Map<string, { edits: PlanEdits; first: string; own: string }>()
+const kept = new Map<string, Pick<TicketDraft, 'edits' | 'first' | 'own' | 'from'>>()
 
-/** A draft with the edits on it: `own` is the ticket's acceptance the edits were made against, `first` what they began as; `items` its whole brief. */
+/**
+ * A draft with the edits on it: `own` is the ticket's acceptance the edits were made against, `first` what they began as, `from` whose
+ * commands they are; `items` its whole brief.
+ */
 export interface TicketDraft {
   id: string
   item: PlanDraft
@@ -22,9 +25,11 @@ export interface TicketDraft {
   edits: PlanEdits
   first: string
   own: string
+  from: PlanCommands
 }
 
-export function useTicketDraft(key: () => string, acceptance: () => string) {
+/** `before`: what the project's newest approved plan has Conductor run, which holds in place of the draft's own. */
+export function useTicketDraft(key: () => string, acceptance: () => string, before: () => PlanCommands | undefined = () => undefined) {
   const bk = useBrakeman()
   const asked = shallowRef<BrakemanRequest[]>([])
   const loaded = ref(false)
@@ -52,16 +57,21 @@ export function useTicketDraft(key: () => string, acceptance: () => string) {
       // Planned again: the done lines a person had changed in the plan before stay, as the ticket's own do.
       const last = draft.value
       const theirs = last && last.edits.acceptance !== last.first ? last.edits.acceptance : own
-      k = reactive({ edits: planEdits(item, theirs), first, own })
+      k = reactive({ edits: planEdits(item, theirs), first, own, from: item })
       kept.set(on, k)
     }
     draft.value = Object.assign(k, { id, item, items }) as TicketDraft
     follow()
   }
 
-  /** The ticket's done lines changed meanwhile: a draft whose own nobody touched takes them; one a person changed keeps the person's. */
+  /** The ticket's done lines changed meanwhile, or the project's commands were read: a draft whose own nobody touched takes them; one a person changed keeps the person's. */
   function follow() {
     const d = draft.value
+    const from = before()
+    if (d && from && sameCommands(d.edits, d.from)) {
+      d.from = from
+      Object.assign(d.edits, commandEdits(from))
+    }
     const now = acceptance()
     if (!d || d.own === now || d.edits.acceptance !== d.first) return
     d.own = now
@@ -108,7 +118,7 @@ export function useTicketDraft(key: () => string, acceptance: () => string) {
     if (key()) void read()
   }
   watch([key, () => bk.generation.value], restart, { immediate: true })
-  watch(acceptance, follow)
+  watch([acceptance, before], follow)
   watch(
     () => bk.events.value,
     (e) => {

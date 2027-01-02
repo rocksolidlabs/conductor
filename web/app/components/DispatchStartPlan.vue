@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import type { TicketDraft } from '~/composables/useTicketDraft'
 import { yoloWords } from '~/utils/dispatchPlans'
+import { sameCommands } from '~/utils/ticketPlan'
+import { beforeWords, type TicketStart } from '~/utils/ticketStart'
 
 /**
  * The plan of a ticket's Start as it was drafted, every part of it to change (#1333): the done lines, the person's own word for word before
- * the drafted ones, what is left out, the approach, the open questions with room to answer, and the commands, one a line. The edits are
+ * the drafted ones, what is left out, the approach, the open questions with room to answer, and the commands, one a line, with the files
+ * that git does not keep and the tests left to the project's CI. Those are shown once in a project: after an approved plan they are a
+ * line that names its ticket, which opens them again (#1503). The edits are
  * the draft's own object (useTicketDraft), so they outlast this view. Nothing is written or run from here: "Approve and start" is the
  * parent's (DispatchStart). `split`: the draft also says how to split the ticket, which the person passed by and may go back to.
  */
-const props = defineProps<{ draft: TicketDraft; busy: boolean; asking: boolean; problem: string; blocked: boolean; split: boolean }>()
+const props = defineProps<{ draft: TicketDraft; start: TicketStart | null; busy: boolean; asking: boolean; problem: string; blocked: boolean; split: boolean }>()
 defineEmits<{ approve: []; again: []; split: [] }>()
 
 const e = computed(() => props.draft.edits)
@@ -26,7 +30,11 @@ function dropQuestion(i: number) {
   e.value.questions.splice(i, 1)
   e.value.answers.splice(i, 1)
 }
-const mono = { base: 'font-mono text-xs' }
+
+const before = computed(() => props.start?.before)
+const open = ref(false)
+/** The commands stand as the plan before had them, and nobody asked to change them. */
+const settled = computed(() => !open.value && !!before.value && sameCommands(e.value, before.value))
 </script>
 
 <template>
@@ -52,18 +60,13 @@ const mono = { base: 'font-mono text-xs' }
         </div>
       </UFormField>
     </fieldset>
-    <div class="grid gap-3 lg:grid-cols-3">
-      <UFormField label="Setup" description="What a fresh copy needs first.">
-        <UTextarea v-model="e.setup" :rows="2" autoresize :maxrows="10" class="w-full" :ui="mono" spellcheck="false" :disabled="busy" data-start-draft-setup />
-      </UFormField>
-      <UFormField label="Build" description="Work that does not build goes back at once.">
-        <UTextarea v-model="e.builds" :rows="2" autoresize :maxrows="10" class="w-full" :ui="mono" spellcheck="false" :disabled="busy" data-start-draft-builds />
-      </UFormField>
-      <UFormField label="Tests" description="All of them, run while the work is checked.">
-        <UTextarea v-model="e.checks" :rows="2" autoresize :maxrows="10" class="w-full" :ui="mono" spellcheck="false" :disabled="busy" data-start-draft-checks />
-      </UFormField>
+    <div v-if="settled" class="flex flex-wrap items-center gap-2" data-start-draft-before>
+      <p class="min-w-0 text-sm [overflow-wrap:anywhere]">{{ beforeWords(before!) }}</p>
+      <UButton label="Change" size="xs" color="neutral" variant="outline" :disabled="busy" data-start-draft-change @click="open = true" />
     </div>
-    <p class="text-xs text-muted">One command a line, each at most an hour. Where the project's <span class="font-mono" data-mono="path">conductor.manifest.json</span> names setup or tests, those are run instead.</p>
+    <DispatchStartCommands v-else :edits="e" :offered="start?.offered" :busy="busy" />
+    <p v-if="start?.manifest" class="text-xs text-muted" data-start-draft-manifest>Where the project's <span class="font-mono" data-mono="path">conductor.manifest.json</span> names setup or tests, those are run instead.</p>
+    <p v-if="start?.firstCommit" class="text-sm" data-start-draft-first-commit>This folder has no commit yet. Approving makes its first one, of every file that git doesn't ignore but those you name above.</p>
     <p v-if="yolo" class="text-xs" :class="yolo.tone === 'warning' ? 'text-warning' : 'text-muted'" data-start-draft-yolo>{{ yolo.label }}: {{ yolo.words }}</p>
     <p v-if="problem" class="text-sm text-error [overflow-wrap:anywhere]" data-start-draft-problem>{{ problem }}</p>
     <div class="flex flex-wrap items-center gap-2">

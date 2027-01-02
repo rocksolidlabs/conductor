@@ -10,6 +10,7 @@ import { shortCommit } from '~/utils/dispatchPlans'
 import { CommandRefused } from '~/utils/tasks'
 import { receiptChips, receiptFailed, receiptKey, receiptName } from '~/utils/dispatchEvidence'
 import { lineageOf, type LineageAttempt, type LineageReviewTask } from '~/utils/reviewLineage'
+import { ciWords } from '~/utils/ticketStart'
 import type { RunInfo } from '~/composables/useSessions'
 import { appliedSelection, candidateSelection, compareRunOf, heldVerdict, reviewHold } from '~/utils/compareSelect'
 import {
@@ -814,6 +815,7 @@ defineExpose({
             <UButton v-if="receiptFailed(r)" label="Prepare a repair" icon="i-lucide-wrench" size="xs" color="neutral" variant="outline" :data-review-prepare="`${r.id}/${r.k}`" @click="prepare(r.id, r.k)" />
           </li>
         </ul>
+        <p v-if="named.ci.value" class="text-xs text-muted [overflow-wrap:anywhere]" data-review-ci>{{ ciWords(named.ci.value) }}</p>
       </section>
 
       <!-- The CI jobs on GitHub of the candidate's deliveries: a failed job's repair prepared. -->
