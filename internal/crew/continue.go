@@ -426,8 +426,8 @@ type history struct {
 	refusedCP map[string]bool
 	refs      map[string]ledger.AttemptRow
 	refOf     map[string]string
-	// crewOf is the crew, its JSON, of the run where each of refs was found.
-	crewOf map[string]string
+	// crews is the crew, its JSON, of each run that one of these is of.
+	crews map[string]string
 	// checks is each review's last attempt that gave a verdict, withdrawn
 	// or not (checkBefore).
 	checks map[string]ledger.AttemptRow
@@ -596,15 +596,13 @@ func (e *Engine) readHistory(ctx context.Context, from Loaded) (history, error) 
 		return "", ledger.AttemptRow{}, false
 	}
 	refs := map[string]ledger.AttemptRow{}
-	refOf, crewOf := map[string]string{}, map[string]string{}
+	refOf := map[string]string{}
 	for _, row := range from.Tasks {
 		if row.State != ledger.TaskSucceeded && !asking(row.Kind, row.State, true) || row.ResultAttempt == 0 || row.ResultAttempt <= row.Withdrawn {
 			continue
 		}
 		if ref, ra, ok := find(row); ok {
 			refs[row.ID], refOf[row.ID] = ra, ref
-			of, _, _, _ := parseImport(ref)
-			crewOf[row.ID] = sources[of].Run.Crew
 		}
 	}
 	if readErr != nil {
@@ -660,7 +658,11 @@ func (e *Engine) readHistory(ctx context.Context, from Loaded) (history, error) 
 		row.Log = nil
 		failed[id] = &failedCheck{run: la.RunID, row: row, changed: handedChanged(changed)}
 	}
-	return history{rows: rows, last: last, unusable: unusable, refusedCP: refusedCP, refs: refs, refOf: refOf, crewOf: crewOf, checks: checks, failed: failed}, nil
+	crews := map[string]string{}
+	for id, src := range sources {
+		crews[id] = src.Run.Crew
+	}
+	return history{rows: rows, last: last, unusable: unusable, refusedCP: refusedCP, refs: refs, refOf: refOf, crews: crews, checks: checks, failed: failed}, nil
 }
 
 // startContinued sets r up from the run it continues and records it: the
@@ -750,7 +752,9 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 			if hasLast && t.def.Kind == TaskWork && la.State == ledger.AttemptFailed && la.ResultCommit != "" && la.StartCommit != "" && refusedBeforeChecks(la.Stage) {
 				t.refused = &refusal{n: la.N, start: la.StartCommit, stage: la.Stage, err: la.Error, result: la.ResultCommit, branch: la.Branch}
 			}
-			if ca, ok := h.checks[t.def.ID]; ok {
+			// Whether a run of the chain had the checkouts made ready as this one has.
+			asNow := func(run string) bool { return madeReady(h.crews[run], t.def.ID) == madeReady(r.crewJSON, t.def.ID) }
+			if ca, ok := h.checks[t.def.ID]; ok && asNow(ca.RunID) {
 				t.priorCheck = &checked{n: ca.N, commit: ca.StartCommit, res: decodeResult(ca.Result)}
 			}
 			ra, found := refs[t.def.ID]
@@ -764,12 +768,12 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 				}
 			case row.State == ledger.TaskSucceeded && !found:
 				t.state, t.reason = ledger.TaskFailed, fmt.Sprintf("its result's attempt %d is not in the ledger: retry it", row.ResultAttempt)
-			case row.State == ledger.TaskSucceeded && t.def.Kind == TaskReview && madeReady(h.crewOf[t.def.ID], t.def.ID) != madeReady(r.crewJSON, t.def.ID):
+			case row.State == ledger.TaskSucceeded && t.def.Kind == TaskReview && !asNow(ra.RunID):
 				// What it looked at is verified again with the files of now (importedResult):
-				// it looks again then, at no cost to its attempts.
+				// it looks again then, at all of it, at no cost to its attempts.
 				t.state, t.reason, t.extra = ledger.TaskBlocked, "", t.extra+1
 			case row.State == ledger.TaskSucceeded:
-				t.result, t.imported = importedResult(row, ra, h.crewOf[t.def.ID], r.crewJSON), refOf[t.def.ID]
+				t.result, t.imported = importedResult(row, ra, h.crews[ra.RunID], r.crewJSON), refOf[t.def.ID]
 				t.state, t.reason = ledger.TaskSucceeded, ""
 				imported++
 			case row.State == ledger.TaskFailed:

@@ -280,13 +280,25 @@ func TestARunThatGoesOnTestsWithTheFilesOfThen(t *testing.T) {
 	approve(t, e, next.ID, 2)
 	waitOutcome(t, e, next.ID, ledger.OutcomeSucceeded)
 	fileHolds(t, filepath.Dir(count), "count", "KEY=one\nKEY=two\n")
-	// So does one that had ended, however often, and its check looks again.
-	for i, key := range []string{"three", "four"} {
-		writeFile(t, filepath.Join(dir, ".env"), "KEY="+key+"\n")
+	// So does one that had ended, however often, and its check looks again, at all of it,
+	// also where the run stops under it: what the one before said is of the files of then.
+	goesOn := func(check int) {
+		t.Helper()
 		next = continueRun(t, e, next.ID)
-		approve(t, e, next.ID, 3+i)
-		waitOutcome(t, e, next.ID, ledger.OutcomeSucceeded)
+		if _, f := taskFileOf(t, attemptRunning(t, e, next.ID, "check", check)); f.Before != nil {
+			t.Fatalf("attempt %d of the check goes by the one before: %+v", check, f.Before)
+		}
 	}
+	writeFile(t, filepath.Join(dir, ".env"), "KEY=three\n")
+	goesOn(3)
+	stopRun(t, e, next.ID)
+	goesOn(4)
+	approve(t, e, next.ID, 4)
+	waitOutcome(t, e, next.ID, ledger.OutcomeSucceeded)
+	writeFile(t, filepath.Join(dir, ".env"), "KEY=four\n")
+	goesOn(5)
+	approve(t, e, next.ID, 5)
+	waitOutcome(t, e, next.ID, ledger.OutcomeSucceeded)
 	waitOutcome(t, e, continueRun(t, e, next.ID).ID, ledger.OutcomeSucceeded)
 	fileHolds(t, filepath.Dir(count), "count", "KEY=one\nKEY=two\nKEY=three\nKEY=four\n")
 }
