@@ -395,7 +395,7 @@ async function confirm() {
       <div v-if="selectedTask.kind === 'work' && reviewTarget" class="flex flex-wrap items-center gap-2" data-task-review-entry>
         <UButton v-if="ticket" :label="`Review on ${ticket}`" icon="i-lucide-scan-eye" size="xs" color="neutral" variant="outline" :to="reviewAt(reviewTarget.run, selectedTask.id, reviewTarget.attempt, reviewTarget.commit)" data-task-review />
         <span v-if="limitPassed" class="text-xs text-warning" data-task-time-limit>{{ TIME_LIMIT_PASSED }}.</span>
-        <span v-else class="text-xs text-muted" data-task-review-unlinked>
+        <span v-else-if="!ticket" class="text-xs text-muted" data-task-review-unlinked>
           No ticket holds this run as far as the page read: no launch, and no run link to it or to a run of its chain. Link a run of its chain to a ticket to review it: a ticket's Runs section links a run by its id (<NuxtLink to="/dispatch" class="underline">Dispatch</NuxtLink>).
         </span>
       </div>
