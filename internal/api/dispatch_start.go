@@ -145,13 +145,15 @@ func (s *Server) startable(ctx context.Context, account string) []catalog.Agent 
 }
 
 // signedOut reports whether the agent's usage, as last read on the account
-// ("" for its default one), says it is signed out.
+// ("" for its default one), says it is signed out: a reading under way says
+// nothing yet.
 func (s *Server) signedOut(ctx context.Context, a catalog.Agent, account string) bool {
 	if s.capacity == nil {
 		return false
 	}
 	latest := func(k capacity.Key) capacity.View {
-		v, _ := s.capacity.cache.Latest(k)
+		v, last := s.capacity.cache.Latest(k)
+		v.State = cmp.Or(last, v.State)
 		return v
 	}
 	v, aerr := s.capacity.viewOf(ctx, a, capacityQuery{account: account, launch: "managed", held: true}, latest)

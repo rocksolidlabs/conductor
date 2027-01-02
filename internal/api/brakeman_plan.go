@@ -119,7 +119,7 @@ func (d *brakemanDesk) planAsk(in brakeman.Request, cfg brakeman.Config) (brakem
 	if plansFor(cfg, project, cwd) {
 		in.Planner = ""
 	} else if in.Planner == "" {
-		return in, cfg, &askAnswer{status: http.StatusConflict, code: "no_planner", words: "no agent is installed and signed in to draft the plan"}
+		return in, cfg, &askAnswer{status: http.StatusConflict, code: "no_planner", words: "no agent that can write a plan is installed and signed in to its own login here"}
 	}
 	cfg = d.planConfig(cfg, in.Planner, project, cwd)
 	if err := brakeman.Validate(cfg, brakemanFacts{s: d.s}); err != nil {
@@ -141,9 +141,10 @@ func (d *brakemanDesk) planAsk(in brakeman.Request, cfg brakeman.Config) (brakem
 // the one asked for, else the ready-made crew's builder (startAgents). Not
 // every agent that builds can write a plan (brakeman.RefusedAgent), and a plan's
 // turn is on its agent's own login (planConfig): where that one cannot, the
-// crew's checker does, else the first that can. The one asked for when none
-// can, and "" when none can be told. It is read before admission, never under
-// its lock.
+// crew's checker does, else the first that can. When none can it is the one
+// asked for, which says why, but "" where that one only is not installed or is
+// signed out, or none can be told. It is read before admission, never under its
+// lock.
 func (s *Server) planner(ctx context.Context, asked, checker, key string) string {
 	if asked == "" && s.dispatch != nil {
 		project, _, _ := dispatch.ParseKey(key)
@@ -151,7 +152,8 @@ func (s *Server) planner(ctx context.Context, asked, checker, key string) string
 			asked = s.startAgents(ctx, pv, "").Builder
 		}
 	}
-	if _, known := s.Catalog().Get(asked); !known {
+	a, known := s.Catalog().Get(asked)
+	if !known {
 		return asked
 	}
 	var able []string
@@ -164,6 +166,10 @@ func (s *Server) planner(ctx context.Context, asked, checker, key string) string
 		if slices.Contains(able, id) {
 			return id
 		}
+	}
+	here, told := s.installedFor(ctx, s.Catalog(), []crew.Member{{AgentID: asked}})(a.Command[0])
+	if brakeman.RefusedAgent(asked, brakemanFacts{s: s}) == "" && (told && !here || s.signedOut(ctx, a, capacity.DefaultID)) {
+		return ""
 	}
 	return asked
 }

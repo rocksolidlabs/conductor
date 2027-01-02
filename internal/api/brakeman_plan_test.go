@@ -11,9 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/agents"
 	"github.com/rocksolidlabs/conductor/internal/brakeman"
+	"github.com/rocksolidlabs/conductor/internal/capacity"
 	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/config"
 	"github.com/rocksolidlabs/conductor/internal/crew"
@@ -261,7 +263,10 @@ func planWriters(t *testing.T) []catalog.Agent {
 // the first that can: each only where it is installed, and signed in to the login
 // a plan's turn runs on, its own, whatever its default account is.
 func TestWhoWritesAPlanIsSignedInWhereItRuns(t *testing.T) {
-	claude, codex := newFakeUsage("claude"), newFakeUsage("codex")
+	claude, codex, turn := newFakeUsage("claude"), newFakeUsage("codex"), &turnClock{now: time.Now()}
+	var clock capacity.Clock = turn
+	capacityClock.Store(&clock)
+	t.Cleanup(func() { capacityClock.Store(nil) })
 	e := capEnv(t, nil, nil, claude, codex, planWriters(t))
 	writes := func(asked, checker, want string) bool {
 		return e.srv.planner(t.Context(), asked, checker, "CND-1") == want
@@ -278,6 +283,7 @@ func TestWhoWritesAPlanIsSignedInWhereItRuns(t *testing.T) {
 	signs := func(u *fakeUsage, agent, account, state string) {
 		t.Helper()
 		u.set(func(f *fakeUsage) { f.report.State = state })
+		turn.add(capacity.MinInterval)
 		readNow(t, e, agent, account, false)
 		waitUntil(t, agent+" on "+account+" is read", func() bool { return viewOfKey(t, e, "agent="+agent+"&account="+account)["state"] == state })
 	}
@@ -289,6 +295,21 @@ func TestWhoWritesAPlanIsSignedInWhereItRuns(t *testing.T) {
 	if !writes("cat", "codex-x", "claude-x") || !writes("codex-x", "cat", "claude-x") {
 		t.Error("an agent signed out writes the plan")
 	}
+	// Read again meanwhile, it stays as it was last read.
+	gate, read := make(chan struct{}), make(chan struct{})
+	codex.set(func(f *fakeUsage) { f.gate = gate })
+	turn.add(capacity.MinInterval)
+	go func() {
+		defer close(read)
+		e.call(t, "POST", "/api/capacity/read", map[string]any{"agent": "codex-x", "account": "default"})
+	}()
+	waitUntil(t, "codex-x is being read", func() bool { return viewOfKey(t, e, "agent=codex-x&account=default")["state"] == capacity.StateReading })
+	if !writes("cat", "codex-x", "claude-x") {
+		t.Error("an agent signed out writes the plan while it is read again")
+	}
+	codex.set(func(f *fakeUsage) { f.gate = nil })
+	close(gate)
+	<-read
 	work := addAccount(t, e, "codex", "Work")
 	signs(codex, "codex-x", work, agents.UsageOK)
 	use("codex", work)
@@ -301,6 +322,16 @@ func TestWhoWritesAPlanIsSignedInWhereItRuns(t *testing.T) {
 	use("claude", work)
 	if builds("claude-x") || !writes("claude-x", "", "claude-x") {
 		t.Error("an agent signed out of its default account alone does not write the plan, or builds")
+	}
+	// Nobody is left that can: that is said, and nothing is asked for.
+	signs(claude, "claude-x", "default", agents.UsageSignedOut)
+	e.newDispatchProject(t, "CND", map[string]any{"cwd": e.root})
+	e.newDispatchTicket(t, "CND", "Fix the login loop", nil)
+	for _, asked := range []string{"codex-x", "ghost", ""} {
+		out := e.expect(t, "POST", "/api/brakeman/requests", map[string]any{"opId": opID(), "kind": "plan", "subjects": []string{"ticket:CND-1"}, "planner": asked}, http.StatusConflict, "no_planner")
+		if words := fmt.Sprint(out); !strings.Contains(words, "signed in to its own login") {
+			t.Errorf("why no agent writes it, asked of %q: %s", asked, words)
+		}
 	}
 }
 

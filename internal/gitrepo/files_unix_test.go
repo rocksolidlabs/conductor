@@ -1020,7 +1020,7 @@ func TestADotGitGoneBetweenTheTwoLooksIsRefused(t *testing.T) {
 		// the look that does not follow a link and before the root's look.
 		if armed && n == 1 {
 			armed = false
-			if err := os.Remove(dotGit); err != nil {
+			if err := os.RemoveAll(dotGit); err != nil {
 				t.Error(err)
 			}
 			removed++
@@ -1028,7 +1028,8 @@ func TestADotGitGoneBetweenTheTwoLooksIsRefused(t *testing.T) {
 	}
 	defer func() { rootsOpen = nil }()
 	for _, rd := range readers {
-		if err := os.Mkdir(dotGit, 0o755); err != nil {
+		// With a HEAD: an empty one is not looked into at all.
+		if err := errors.Join(os.Mkdir(dotGit, 0o755), os.WriteFile(filepath.Join(dotGit, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)); err != nil {
 			t.Fatal(err)
 		}
 		armed = true
