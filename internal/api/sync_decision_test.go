@@ -303,8 +303,13 @@ func TestDecisionVerdictKeptAfterThePrune(t *testing.T) {
 // openPlanDecision opens a plan's decision gate g in run, through ld.
 func openPlanDecision(t *testing.T, ld *ledger.Ledger, run, g, req string) int64 {
 	t.Helper()
+	return openPlanDecisionIn(context.Background(), t, ld, run, g, req)
+}
+
+func openPlanDecisionIn(ctx context.Context, t *testing.T, ld *ledger.Ledger, run, g, req string) int64 {
+	t.Helper()
 	var n int64
-	if _, err := ld.Transition(context.Background(), run, func(tx *ledger.Tx) error {
+	if _, err := ld.Transition(ctx, run, func(tx *ledger.Tx) error {
 		d, _, err := tx.OpenDecision(ledger.DecisionRow{RunID: run, Origin: ledger.OriginPlan, Type: ledger.DecisionApproval, Gate: g, Plan: "pl-1", PlanDigest: "d1",
 			Fingerprint: "fp-" + g, Request: req, Policy: `{"revision":"local/1","approver":"operator","quorum":1,"authority":[{"kind":"operator"}]}`})
 		n = d.N
