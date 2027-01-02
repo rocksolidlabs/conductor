@@ -350,6 +350,15 @@ from that commit with the check's receipt in its task file (`previous.check`:
 the ledger's identity of the row, how it ended, the last 2 KiB of its output)
 and its whole log beside it (`.conductor/previous/check-<id>.log`), read from
 the ledger, so a continuation's first attempt gets the same after a restart.
+Where the result goes to reviews that begin beside its tests alone
+(`Task.BesideTests`, the ready-made crew's), only the commands that say whether it
+builds decide so. The result is then taken, its review begins, and its other
+checks run on in the same checkout (`tests.go`): one that fails runs once more,
+then on the run's base in a checkout of its own, and what the change broke joins
+the review's findings, whose decision waits for them. No test tool is known by
+name: an exit of 0 is a pass, and two failures are compared by the lines printed.
+Where those do not say it, the review's agent compares the two outputs. What
+passed before on the same git tree is not run again (`Ledger.Ran`).
 A review's `needs_changes`
 reopens the task it reviewed and withdraws, transitively, whatever rested on
 the result, once by itself: the check of that fix is told to try only what
