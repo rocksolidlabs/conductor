@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -27,6 +28,9 @@ func trustHome(t *testing.T, text string) (home, file string, getenv func(string
 	}
 	return home, file, func(k string) string { return map[string]string{"HOME": home}[k] }
 }
+
+// stays is a folder that is the launch's all along.
+func stays() bool { return true }
 
 func trusted(t *testing.T, file, root string) bool {
 	t.Helper()
@@ -49,7 +53,7 @@ func trusted(t *testing.T, file, root string) bool {
 // its text, the file its mode, and nothing of ours is left beside it.
 func TestClaudeTrustChangesOneKey(t *testing.T) {
 	home, file, getenv := trustHome(t, `{"numStartups":1e3,"oauthAccount":{"name":"A \u00e9"},"projects":{"/a":{"hasTrustDialogAccepted":false,"lastCost":0.10},"/b":{"history":[]}},"z":null}`)
-	if err := saveClaudeTrust(t.Context(), getenv, "/a", "/a"); err != nil {
+	if err := saveClaudeTrust(t.Context(), getenv, "/a", "/a", stays); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(file)
@@ -72,11 +76,11 @@ func TestClaudeTrustChangesOneKey(t *testing.T) {
 func TestClaudeTrustAddsAFolder(t *testing.T) {
 	for _, text := range []string{`{}`, `{"projects":null}`, `{"projects":{}}`, `{"projects":{"/new":null}}`} {
 		_, file, getenv := trustHome(t, text)
-		if err := saveClaudeTrust(t.Context(), getenv, "/new", "/new"); err != nil || !trusted(t, file, "/new") {
+		if err := saveClaudeTrust(t.Context(), getenv, "/new", "/new", stays); err != nil || !trusted(t, file, "/new") {
 			t.Errorf("%s: %v, trusted %v", text, err, trusted(t, file, "/new"))
 		}
 		before, _ := os.Stat(file)
-		if err := saveClaudeTrust(t.Context(), getenv, "/new", "/new"); err != nil {
+		if err := saveClaudeTrust(t.Context(), getenv, "/new", "/new", stays); err != nil {
 			t.Errorf("%s, again: %v", text, err)
 		}
 		if after, _ := os.Stat(file); !os.SameFile(before, after) {
@@ -122,7 +126,7 @@ func TestClaudeTrustFindsTheFile(t *testing.T) {
 		{"/b", loginAt(home, ".login"), own},
 		{"/c", loginAt(home, link), own},
 	} {
-		if err := saveClaudeTrust(ctx, tc.getenv, proj, tc.root); err != nil || !trusted(t, tc.want, tc.root) || trusted(t, file, tc.root) {
+		if err := saveClaudeTrust(ctx, tc.getenv, proj, tc.root, stays); err != nil || !trusted(t, tc.want, tc.root) || trusted(t, file, tc.root) {
 			t.Errorf("%s in %s: %v, there %v, in the home's %v", tc.root, tc.want, err, trusted(t, tc.want, tc.root), trusted(t, file, tc.root))
 		}
 	}
@@ -143,7 +147,7 @@ func TestClaudeTrustSharesAFile(t *testing.T) {
 			env = linked
 		}
 		all.Go(func() {
-			if err := saveClaudeTrust(t.Context(), env, fmt.Sprint("/", i), fmt.Sprint("/", i)); err != nil {
+			if err := saveClaudeTrust(t.Context(), env, fmt.Sprint("/", i), fmt.Sprint("/", i), stays); err != nil {
 				t.Error(err)
 			}
 		})
@@ -160,7 +164,7 @@ func TestClaudeTrustSharesAFile(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		defer cancel()
-		if err := saveClaudeTrust(ctx, linked, "/a", "/a"); err == nil || trusted(t, file, "/a") {
+		if err := saveClaudeTrust(ctx, linked, "/a", "/a", stays); err == nil || trusted(t, file, "/a") {
 			t.Errorf("held by %s: %v, trusted %v", held, err, trusted(t, file, "/a"))
 		}
 		if err := os.Remove(held + ".lock"); err != nil {
@@ -176,7 +180,7 @@ func TestClaudeTrustSharesAFile(t *testing.T) {
 func TestClaudeTrustInAHomeThatIsARepository(t *testing.T) {
 	home, file, getenv := trustHome(t, `{}`)
 	notes := filepath.Join(home, "notes")
-	if err := saveClaudeTrust(t.Context(), getenv, notes, home); err != nil || !trusted(t, file, notes) || trusted(t, file, home) {
+	if err := saveClaudeTrust(t.Context(), getenv, notes, home, stays); err != nil || !trusted(t, file, notes) || trusted(t, file, home) {
 		t.Errorf("%v: the folder %v, the home %v", err, trusted(t, file, notes), trusted(t, file, home))
 	}
 }
@@ -188,19 +192,19 @@ func TestClaudeTrustInAHomeThatIsARepository(t *testing.T) {
 func TestClaudeTrustLeavesItToBeAsked(t *testing.T) {
 	home, file, getenv := trustHome(t, `{}`)
 	for _, root := range []string{home, filepath.Dir(home), "/"} {
-		if err := saveClaudeTrust(t.Context(), getenv, root, root); err != nil || trusted(t, file, root) {
+		if err := saveClaudeTrust(t.Context(), getenv, root, root, stays); err != nil || trusted(t, file, root) {
 			t.Errorf("%s: %v, trusted %v", root, err, trusted(t, file, root))
 		}
 	}
 	for _, text := range []string{``, `[]`, `{"projects":[]}`, `{"projects":{"/a":7}}`, `{"a":1} {`} {
 		_, file, getenv := trustHome(t, text)
-		err := saveClaudeTrust(t.Context(), getenv, "/a", "/a")
+		err := saveClaudeTrust(t.Context(), getenv, "/a", "/a", stays)
 		if b, _ := os.ReadFile(file); err == nil || string(b) != text {
 			t.Errorf("%q: %v, and it holds %q", text, err, b)
 		}
 	}
 	_, none, getenvNone := trustHome(t, `{}`)
-	if err := errors.Join(os.Remove(none), saveClaudeTrust(t.Context(), getenvNone, "/a", "/a")); err != nil {
+	if err := errors.Join(os.Remove(none), saveClaudeTrust(t.Context(), getenvNone, "/a", "/a", stays)); err != nil {
 		t.Errorf("no file: %v", err)
 	}
 	if _, err := os.Stat(none); !errors.Is(err, fs.ErrNotExist) {
@@ -208,10 +212,89 @@ func TestClaudeTrustLeavesItToBeAsked(t *testing.T) {
 	}
 	ended, end := context.WithCancel(t.Context())
 	end()
-	if err := saveClaudeTrust(ended, getenv, "/a", "/a"); err == nil || trusted(t, file, "/a") {
+	if err := saveClaudeTrust(ended, getenv, "/a", "/a", stays); err == nil || trusted(t, file, "/a") {
 		t.Errorf("a launch that is over: %v, trusted %v", err, trusted(t, file, "/a"))
 	}
 	if _, err := os.Stat(file + ".lock"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("its lock: %v", err)
+	}
+}
+
+// whileHeld is a launch's context that runs fn when it is first asked whether it is
+// over, which is while another has the lock that the launch waits for.
+type whileHeld struct {
+	context.Context
+	fn func()
+}
+
+func (c whileHeld) Err() error { c.fn(); return c.Context.Err() }
+
+// What changes while it waits for a lock, or while the new file is made ready, is
+// seen before that takes the old one's place: a launch that is over and a folder
+// that was moved leave nothing trusted, a login that has another file by then leaves
+// the one it had as it is. No lock is left, wherever its folder is by then.
+func TestClaudeTrustSeesWhatChangesMeanwhile(t *testing.T) {
+	move := func(func()) error { return os.Rename("proj", "was") }
+	for what, c := range map[string]struct {
+		named, login string // the login's folder as the launch names it, and where that is
+		change       func(end func()) error
+	}{
+		"its launch ends":                    {"~/login", "login", func(end func()) error { end(); return nil }},
+		"its folder is moved":                {"~/login", "login", move},
+		"its folder is moved, the login too": {".login", "proj/.login", move},
+		"its login has another file": {"~/login", "login", func(func()) error {
+			return errors.Join(os.Remove("login/.claude.json"), os.Symlink("../other.json", "login/.claude.json"))
+		}},
+		"its login is another": {"~/link", "login", func(func()) error {
+			return errors.Join(os.Remove("link"), os.Symlink("other", "link"))
+		}},
+	} {
+		own := c.login + "/.claude.json.lock"
+		for when, lock := range map[string]string{"at its login's lock": own, "at the file's lock": ".claude.json.lock", "before the last step": ""} {
+			t.Run(what+" "+when, func(t *testing.T) {
+				home, file, _ := trustHome(t, `{}`)
+				t.Chdir(home)
+				if err := errors.Join(os.MkdirAll("proj/.login", 0o700), os.Mkdir("login", 0o700), os.Mkdir("other", 0o700), os.Symlink("login", "link"), os.WriteFile("other.json", []byte(`{}`), 0o600),
+					os.Symlink(file, "proj/.login/.claude.json"), os.Symlink(file, "login/.claude.json"), os.Symlink("../other.json", "other/.claude.json")); err != nil {
+					t.Fatal(err)
+				}
+				ctx, end := context.WithCancel(t.Context())
+				defer end()
+				var once sync.Once
+				change := func() {
+					once.Do(func() {
+						var err error
+						if lock != "" {
+							err = os.Remove(lock)
+						}
+						if err = errors.Join(err, c.change(end)); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+				launch := context.Context(whileHeld{ctx, change})
+				if lock == "" {
+					launch = ctx
+					t.Cleanup(ReplaceChmod(func(p string, m fs.FileMode) error { change(); return os.Chmod(p, m) }))
+				} else if err := os.Mkdir(lock, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				still := func() bool { _, err := os.Stat("proj"); return err == nil }
+				err := saveClaudeTrust(launch, loginAt(home, strings.Replace(c.named, "~", home, 1)), filepath.Join(home, "proj"), "/a", still)
+				// Who waited at its login's lock reads only then which file that has.
+				want := what == "its login has another file" && lock == own
+				if had, has := trusted(t, file, "/a"), trusted(t, "other.json", "/a"); had || has != want || (err == nil) != want {
+					t.Errorf("%v; trusted in the file it had: %v, in the other: %v", err, had, has)
+				}
+				if err := filepath.WalkDir(".", func(p string, _ fs.DirEntry, err error) error {
+					if strings.HasSuffix(p, ".lock") || strings.Contains(p, ".conductor-") {
+						t.Errorf("left: %s", p)
+					}
+					return err
+				}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
 	}
 }

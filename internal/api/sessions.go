@@ -748,16 +748,17 @@ func (s *Server) saveTrust(ctx context.Context, adapter, cwd string, dir *os.Fil
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitCheckTimeout)
 	defer cancel()
-	at, still := gitcli.OpenedPath(dir, cwd)
+	at, opened := gitcli.OpenedPath(dir, cwd)
 	folder, err := filepath.EvalSymlinks(at)
 	if err != nil {
 		return err
 	}
+	still := func() bool { return s.sameFolder(folder, at) && opened() }
 	roots := crew.RepoRoots(ctx, folder)
-	if !s.sameFolder(folder, at) || !still() {
+	if !still() {
 		return errors.New("its folder was moved meanwhile")
 	}
-	return ad.SaveTrust(ctx, getenv, folder, roots[len(roots)-1])
+	return ad.SaveTrust(ctx, getenv, folder, roots[len(roots)-1], still)
 }
 
 // noYoloRecipe is the notice of a launch with yolo on whose agent has no yolo

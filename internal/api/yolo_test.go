@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/rocksolidlabs/conductor/ext/local"
@@ -281,6 +283,66 @@ func TestTheFolderOpenedIsTheOneTrusted(t *testing.T) {
 	// Elsewhere a process cannot start in an open folder: the launch is refused.
 	if runtime.GOOS == "linux" && (resp.StatusCode != http.StatusCreated || !trusts(proj+".was")) {
 		t.Errorf("the folder opened: %d, trusted %v", resp.StatusCode, trusts(proj+".was"))
+	}
+}
+
+// A folder moved while the launch waits for the settings' lock is not trusted, and
+// neither is another that is at its path by then.
+func TestAFolderMovedWhileItsTrustWaits(t *testing.T) {
+	trusts := claudeHome(t)
+	shared, login := filepath.Join(os.Getenv("HOME"), ".claude.json"), t.TempDir()
+	if err := errors.Join(os.Symlink(shared, filepath.Join(login, ".claude.json")), os.Mkdir(shared+".lock", 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	e := newTestEnv(t, nil)
+	e.saveYoloAgent("cl", "claude", map[string]any{"args": []string{"--bypass"}, "env": map[string]string{"CLAUDE_CONFIG_DIR": login}})
+	proj, _, _ := launchTree(t, e)
+	gitIn(t, proj, "init", "-q")
+	launched := make(chan map[string]any, 1)
+	go func() {
+		_, info := e.do("POST", "/api/sessions", adminToken, map[string]any{"agentId": "cl", "cwd": proj, "yolo": true})
+		launched <- info
+	}()
+	waitUntil(t, "the launch has its login's lock and waits for the file's", func() bool {
+		_, err := os.Stat(filepath.Join(login, ".claude.json.lock"))
+		return err == nil
+	})
+	if err := errors.Join(os.Rename(proj, proj+".was"), os.Mkdir(proj, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, proj, "init", "-q")
+	if err := os.Remove(shared + ".lock"); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := (<-launched)["id"].(string); id != "" {
+		t.Cleanup(func() { _ = e.local(id).Stop(t.Context()) })
+	}
+	if trusts(proj) || trusts(proj+".was") {
+		t.Errorf("trusted: what is at its path now %v, the folder %v", trusts(proj), trusts(proj+".was"))
+	}
+}
+
+// One that is another while its repository is looked up is not trusted either,
+// though it is the launch's again once its settings are locked.
+func TestAFolderThatIsAnotherForAMoment(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("elsewhere the open folder has no path of its own to compare with")
+	}
+	trusts := claudeHome(t)
+	e := newTestEnv(t, nil)
+	e.saveYoloAgent("cl", "claude", map[string]any{"args": []string{"--bypass"}})
+	proj, outside, _ := launchTree(t, e)
+	var checked atomic.Bool
+	onLaunch(t, "checked", func() { checked.Store(true) })
+	e.srv.roots.stat = func(p string) (os.FileInfo, error) {
+		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".claude.json.lock")); err != nil && p == proj && checked.Load() {
+			p = outside
+		}
+		return os.Stat(p)
+	}
+	e.do2(map[string]any{"agentId": "cl", "cwd": proj, "yolo": true})
+	if trusts(proj) {
+		t.Error("it is trusted")
 	}
 }
 

@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 )
 
@@ -25,8 +24,9 @@ import (
 // its own changes, which it waits for until ctx ends. Never for the home folder or
 // one above it, whose trust Claude Code does not remember either, as it would cover
 // every plain folder below: of a home that is a repository, dir alone is trusted.
-// With no file there, or none it can read and change, the question is asked as ever.
-func saveClaudeTrust(ctx context.Context, getenv func(string) string, dir, root string) error {
+// With no file there, none it can read and change, or once still says that dir is
+// another folder than the launch's, the question is asked as ever.
+func saveClaudeTrust(ctx context.Context, getenv func(string) string, dir, root string, still func() bool) error {
 	resolved := func(p string) string {
 		if real, err := filepath.EvalSymlinks(p); err == nil {
 			return real
@@ -49,36 +49,41 @@ func saveClaudeTrust(ctx context.Context, getenv func(string) string, dir, root 
 		login = filepath.Join(dir, login)
 	}
 	name := filepath.Join(resolved(login), ".claude.json")
-	file, err := filepath.EvalSymlinks(name)
-	if errors.Is(err, fs.ErrNotExist) {
+	if _, trusted, err := claudeTrusting(name, root); trusted || errors.Is(err, fs.ErrNotExist) {
 		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if _, trusted, err := claudeTrusting(file, root); trusted || err != nil {
+	} else if err != nil {
 		return err
 	}
 	// The lock lies beside the name that a login has for the file: where that is a
 	// link, another login has the file's own name.
-	for _, n := range slices.Compact([]string{name, file}) {
-		lock := n + ".lock"
-		for err := os.Mkdir(lock, 0o755); err != nil; err = os.Mkdir(lock, 0o755) {
+	file := ""
+	for next := name; next != file; {
+		file = next
+		beside, err := os.OpenRoot(filepath.Dir(file)) // the lock is given back there, wherever that is by then
+		if err != nil {
+			return err
+		}
+		defer beside.Close()
+		lock := filepath.Base(file) + ".lock"
+		for err := beside.Mkdir(lock, 0o755); err != nil; err = beside.Mkdir(lock, 0o755) {
 			if !errors.Is(err, fs.ErrExist) || ctx.Err() != nil {
 				return err
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		defer os.Remove(lock)
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
+		defer beside.Remove(lock)
+		if next, err = filepath.EvalSymlinks(file); err != nil {
+			return err
+		}
 	}
 	data, trusted, err := claudeTrusting(file, root) // as it is now
 	if trusted || err != nil {
 		return err
 	}
-	_, err = replaceFile(file, name, data, 0)
+	_, err = replacing(file, name, data, 0, false, func() bool {
+		now, err := filepath.EvalSymlinks(filepath.Join(login, ".claude.json"))
+		return err == nil && now == file && still() && ctx.Err() == nil
+	})
 	return err
 }
 
