@@ -432,6 +432,8 @@ async function launchNow(key: string, of: string, plan: PlanSummary, rev: number
   step.value = 'launch'
   const out = await props.plans.launch(s.plan, '', s.id, undefined, s.rev, s.approve)
   if (key !== props.ticket.key) return
+  // Settled meanwhile, by its crew seen at work: only a run to open is news then.
+  if (!sent.value && out.state !== 'started' && out.state !== 'working') return
   if (out.state === 'refused') sent.value = null
   else if (out.state !== 'pending') settled()
   if (out.state === 'started') {

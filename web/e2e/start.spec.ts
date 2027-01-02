@@ -961,29 +961,36 @@ test('a press whose crew began though its answer was lost is settled by that cre
   await page.goto(`/dispatch/${key}/1`)
   await expect(start).toHaveAttribute('data-start-plan', '1', { timeout: 30_000 })
 
-  // The server does what it is asked, and the page never hears of it: `late` ends the second try once its crew is seen at work.
+  // The server does what it is asked, and the page never hears that it did. The second try ends at once, or once its crew is seen at work:
+  // lost too, or answered as by a server that is still starting it.
   const starts = '**/api/dispatch/plans/*/start'
-  const unheard = async (late: boolean, act: () => Promise<void>) => {
-    const began: string[] = []
+  const unheard = async (second: '' | 'lost' | 'pending', act: () => Promise<void>) => {
+    const began: Array<{ planId: string; runId: string }> = []
+    let ended = 0
     await page.route(starts, async (r) => {
       const { launch } = await (await r.fetch()).json()
-      if (began.push(launch.runId) === 2 && late) await atWork()
-      await r.abort()
+      const last = began.push(launch) === 2
+      if (last && second) await atWork()
+      if (last && second === 'pending') await r.fulfill({ status: 503, json: { error: { code: 'ledger_unavailable', message: 'the launch is still being started: send it again' }, launch: { ...launch, state: 'pending' } } })
+      else await r.abort()
+      ended++
     })
     await act()
-    await expect.poll(() => began.length).toBe(2)
+    await expect.poll(() => ended, { timeout: 40_000 }).toBe(2)
     await atWork()
     await page.unroute(starts)
-    runs.push(began[0]!)
-    await api.stopRun(began[0]!)
+    const run = began[0]!.runId
+    runs.push(run)
+    expect(began[1]!.runId, 'both tries are one launch').toBe(run)
+    await api.stopRun(run)
     await expect(start).not.toHaveAttribute('data-start-state', 'running', { timeout: 30_000 })
     await expect(start.locator('[data-start-ended]')).toBeVisible()
     await expect(start.locator('[data-start-error]')).toHaveCount(0)
-    return began
+    return began[0]!
   }
 
   // Another revision is chosen and corrected: the correction is the ticket's plan once its crew began.
-  const first = await unheard(false, async () => {
+  const first = await unheard('', async () => {
     await page.locator('[data-plan-others] [data-plan-revision="2"] [data-plan-choose]').click()
     await start.locator('[data-start-change]').click()
     await start.getByRole('textbox', { name: 'Tests' }).fill('true corrected')
@@ -991,9 +998,13 @@ test('a press whose crew began though its answer was lost is settled by that cre
   })
   await expect(start).toHaveAttribute('data-start-plan', '3')
   await expect(press).toHaveText('Start again')
-  const second = await unheard(true, () => press.click())
+  const second = await unheard('lost', () => press.click())
+  const third = await unheard('pending', () => press.click())
   await press.click()
-  const third = await opened(page)
-  runs.push(third)
-  expect([new Set(first).size, new Set(second).size, new Set([...first, ...second, third]).size], 'each press is one crew, and another press another').toEqual([1, 1, 3])
+  const last = await opened(page)
+  runs.push(last)
+  const { plans } = await api.ok<Plans>('GET', `/api/dispatch/tickets/${ticket}/plans`)
+  const corrected = plans.find((p) => p.n === 3)!.id
+  expect([first.planId, second.planId, third.planId]).toEqual([corrected, corrected, corrected])
+  expect(new Set([first.runId, second.runId, third.runId, last]).size, 'another press is another crew').toBe(4)
 })
