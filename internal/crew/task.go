@@ -2663,6 +2663,9 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 	if tr != nil {
 		spec.Inject, spec.Allow = tr.names(), slices.Clone(tr.allow)
 	}
+	for _, f := range r.brought {
+		spec.Private = append(spec.Private, filepath.Join(cwd, f.path))
+	}
 	if e.givesPrompt(m, spec.Way) {
 		spec.Prompt = taskLine(t.def, a.n)
 	}

@@ -96,6 +96,9 @@ type LaunchSpec struct {
 	// the session's own passthrough. Both nil without a project manifest.
 	Inject map[string]string
 	Allow  []string
+	// Private are the files in Cwd, by their full paths, that the agent uses and no page
+	// opens: those the crew was given beside what git keeps (Crew.Files).
+	Private []string
 	// Where is the Runtime the session starts in: an attempt's is its
 	// run's Runtime's (the engine's offered one when it took the run, the
 	// native one otherwise); empty for a legacy member, started natively.

@@ -495,7 +495,8 @@ and nothing else, whatever its language.
   the person names it.** The box is empty until they fill it, and offers what git
   ignores in the folder and a `.env` it was not told of, never an `.env.example` or
   another sample, which belongs in git; no agent can fill it. Each folder of the crew
-  gets a copy before anything runs there, and it goes with that folder. One that is
+  gets a copy before anything runs there, and it goes with that folder. The crew's
+  agents use it as any other file; no page of their sessions opens it. One that is
   missing, too large (4 MiB for all) or kept by git stops the start with words. The
   agents are told to use the files and commit none of them, and a result whose
   commits hold one is refused (`internal/crew/files.go`).

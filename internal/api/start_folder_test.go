@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -155,6 +157,9 @@ func TestStartShowsWhatTheFolderHas(t *testing.T) {
 	for _, f := range []string{"app/.env", "a.local", ".env", ".env.test", ".env.example", "node_modules/x/b.local", "notes.txt"} {
 		p.put(t, f, "x\n")
 	}
+	if err := os.Symlink("/etc/hosts", filepath.Join(p.repo, ".env.local")); err != nil {
+		t.Fatal(err)
+	}
 	if f := p.folderOf(t, "CND-1"); !slices.Equal(f.Offered, []string{".env.test", ".env", "a.local", "app/.env"}) || f.Manifest {
 		t.Fatalf("what a plan may name: %+v", f)
 	}
@@ -239,5 +244,36 @@ func TestARunSaysWhatItLeftToTheCI(t *testing.T) {
 	}
 	if got := candidatesOf(t, p.testEnv, run, "")["ci"]; !reflect.DeepEqual(got, left) {
 		t.Errorf("its results: %v", got)
+	}
+}
+
+// What the crew was given beside what git keeps is opened by no page, for nobody: by its
+// path, or by a link of either kind.
+func TestNoPageOpensWhatTheCrewWasGiven(t *testing.T) {
+	p := newPlanTest(t, nil, made("one", "Acme"), made("two", "Other"))
+	t.Cleanup(func() { stopEveryRun(p.srv) })
+	p.put(t, "app/.env", "KEY=quokka\n")
+	r := p.ready(t, map[string]any{"files": []string{"app/.env"}}, nil)
+	p.approve(t, r)
+	run := entityOf(t, p.expect(t, "POST", "/api/dispatch/tickets/CND-1/launch", map[string]any{"opId": opID(), "plan": r["id"]}, http.StatusCreated, ""), "launch")["runId"].(string)
+	id := startedAttempt(t, p.testEnv, run, 1)["sessionId"].(string)
+	d, _ := p.srv.registry.Get(id)
+	dir := d.Info().Cwd
+	if b, err := os.ReadFile(filepath.Join(dir, "app", ".env")); err != nil || string(b) != "KEY=quokka\n" {
+		t.Fatalf("the crew's copy: %q %v", b, err)
+	}
+	if err := errors.Join(os.Symlink("app/.env", filepath.Join(dir, "link")), os.Link(filepath.Join(dir, "app", ".env"), filepath.Join(dir, "same"))); err != nil {
+		t.Fatal(err)
+	}
+	_, link := p.do("POST", "/api/sessions/"+id+"/links", adminToken, map[string]any{"role": "view"})
+	for who, tok := range map[string]string{"the operator": adminToken, "a view link": link["token"].(string)} {
+		for _, q := range []string{"app/.env", "app/.env&stat=1", "app/.env&raw=1", "link", "same"} {
+			if resp, out := p.do("GET", "/api/sessions/"+id+"/files?path="+q, tok, nil); resp.StatusCode != http.StatusForbidden || strings.Contains(fmt.Sprint(out), "quokka") {
+				t.Errorf("%s reads %s: %d %v", who, q, resp.StatusCode, out)
+			}
+		}
+		if resp, out := p.do("GET", "/api/sessions/"+id+"/files?path=README", tok, nil); resp.StatusCode != http.StatusOK {
+			t.Errorf("%s reads what git keeps: %d %v", who, resp.StatusCode, out)
+		}
 	}
 }

@@ -60,6 +60,10 @@ type Options struct {
 	// `conductor host`'s follows the server on its machine
 	// (config.LocalFileDenyFunc). It is called from many goroutines.
 	FileDenyFunc func() []string
+	// Private are files, by their full paths, that no page reads, finds, saves or opens
+	// in an editor, as the deny list's are. The session's agent uses them as any other:
+	// its own calls are held to the deny list alone (flooredLocked).
+	Private []string
 	// Transport is reported in welcome messages ("ws" on the server, "webrtc"/"relay" on hosts).
 	Transport string
 	Log       *slog.Logger

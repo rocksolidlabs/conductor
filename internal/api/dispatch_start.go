@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -124,7 +126,8 @@ func (s *Server) startFolder(ctx context.Context, ds *dispatch.Store, pv dispatc
 
 // offeredFiles are files in cwd that git does not keep, those nearest to it first: an
 // .env it has not been told of, and what it ignores. A whole folder that git ignores is
-// passed over: what is in it was installed, or built.
+// passed over: what is in it was installed, or built. So is a link, whose file may lie
+// anywhere: a person names it.
 func offeredFiles(ctx context.Context, cwd string) []string {
 	ctx, cancel := context.WithTimeout(ctx, offerWait)
 	defer cancel()
@@ -136,7 +139,10 @@ func offeredFiles(ctx context.Context, cwd string) []string {
 		}
 		files = append(files, strings.Split(out, "\x00")...)
 	}
-	files = slices.DeleteFunc(files, func(f string) bool { return f == "" || strings.HasSuffix(f, "/") || envSample.MatchString(f) })
+	files = slices.DeleteFunc(files, func(f string) bool {
+		fi, err := os.Lstat(filepath.Join(cwd, f))
+		return err != nil || !fi.Mode().IsRegular() || envSample.MatchString(f)
+	})
 	slices.SortStableFunc(files, func(a, b string) int { return strings.Count(a, "/") - strings.Count(b, "/") })
 	return files[:min(len(files), maxOffered)]
 }

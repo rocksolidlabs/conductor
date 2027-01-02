@@ -121,7 +121,7 @@ func (s *Local) saveFile(sub *Subscription, h proto.FileWrite, body []byte) prot
 		return proto.FileHeader{Path: h.Path, Kind: "error", Error: &proto.ErrorInfo{Code: code, Message: msg}}
 	}
 	// The deny list as looked up once, for the check and the use (read).
-	ds := newDenySet(s.fileDeny())
+	ds := newDenySet(s.pageDeny())
 	// The session's folder, or the plans folder for one of the agent's
 	// plans outside it (folderFor, #289): the save goes where the check went.
 	folder := s.folderFor(h.Path)

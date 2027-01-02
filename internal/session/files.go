@@ -63,6 +63,9 @@ func (s *Local) fileDeny() []string {
 	return s.opts.FileDeny
 }
 
+// pageDeny is what no page reaches: the deny list, and the session's private files.
+func (s *Local) pageDeny() []string { return slices.Concat(s.fileDeny(), s.opts.Private) }
+
 // FileGet serves a file or directory read for sub. It enforces the role
 // policy, sub's credential (AttachOptions.Authorize: a link that no longer
 // opens the session is refused with why, revoked, and nothing is read), an
@@ -88,7 +91,7 @@ func (s *Local) FileGet(sub *Subscription, req proto.FileGet) error {
 		defer sub.inflight.Add(-1)
 		var h proto.FileHeader
 		var body []byte
-		deny := s.fileDeny()
+		deny := s.pageDeny()
 		switch req.Op {
 		case "":
 			// One of the agent's plans outside the folder is read through
@@ -169,11 +172,11 @@ func ReadPath(root, raw string, statOnly bool, deny []string) (proto.FileHeader,
 	return f.read(raw, statOnly, deny, RoleControl)
 }
 
-// ReadPath is the package's ReadPath through the session's own folder, for
-// a viewer of role: one that is not a controller is not given git's
-// settings and credentials (forControllers).
-func (s *Local) ReadPath(raw string, statOnly bool, deny []string, role Role) (proto.FileHeader, []byte) {
-	return s.folderFor(raw).read(raw, statOnly, deny, role)
+// ReadPath is the package's ReadPath through the session's own folder and
+// what it keeps from its pages, for a viewer of role: one that is not a
+// controller is not given git's settings and credentials (forControllers).
+func (s *Local) ReadPath(raw string, statOnly bool, role Role) (proto.FileHeader, []byte) {
+	return s.folderFor(raw).read(raw, statOnly, s.pageDeny(), role)
 }
 
 // read is ReadPath in the folder for a viewer of role: raw checked

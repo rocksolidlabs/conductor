@@ -1,6 +1,7 @@
 package session
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -139,6 +140,78 @@ func TestFileDenyFuncIsAskedAtEachRequest(t *testing.T) {
 	}
 	if nvim.Available() {
 		if err := s.NvimOpen(t.Context(), sub, proto.NvimOpen{T: proto.CtlNvimOpen, ReqID: "n1", Path: "state/catalog.json"}); err != ErrFileDenied {
+			t.Errorf("the editor: %v, want ErrFileDenied", err)
+		}
+	}
+}
+
+// A private file is the agent's to use and no page's to open: a person's window neither
+// reads, finds, saves nor lists it, and the agent's own calls on it are asked as on any
+// other file, where the deny list refuses them (TestPermissionFloor).
+func TestAPrivateFileIsTheAgentsAlone(t *testing.T) {
+	private := []string{""}
+	s, f, _ := permissionSession(t, Options{Private: private})
+	dir := s.Info().Cwd
+	private[0] = filepath.Join(dir, ".env")
+	for _, name := range []string{".env", "env.go"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("KEY=quokka\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s.Record(ActivityEntry{Type: ActivityFile, Op: "edit", Path: name})
+	}
+	for i, c := range [][2]string{{"Read", `{"file_path":"` + private[0] + `"}`}, {"Bash", bash("docker run --env-file .env app")}} {
+		call := fmt.Sprintf("c-%d", i)
+		announce(f, call, c[0], c[1])
+		a := ask(s, call, c[0], c[1])
+		openRequest(t, s, call)
+		if !a.held() {
+			t.Fatalf("the agent's %s was answered for the person: %+v", c[0], a.verdicts())
+		}
+		f.ToolEnded(call, ToolResult{Status: ToolOK})
+		a.returned(t)
+	}
+
+	sink := newChanSink(false)
+	sub, err := s.AttachWith(AttachOptions{Role: RoleControl, Name: "nate", Owner: true}, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	get := func(req proto.FileGet) proto.FileHeader {
+		t.Helper()
+		n++
+		req.T, req.ReqID = proto.CtlFileGet, "r"+strconv.Itoa(n)
+		if err := s.FileGet(sub, req); err != nil {
+			t.Fatal(err)
+		}
+		return fileReply(t, sink, req.ReqID)
+	}
+	for _, stat := range []bool{false, true} {
+		if h := get(proto.FileGet{Path: ".env", Stat: stat}); h.Error == nil || h.Error.Code != "denied" {
+			t.Errorf("read (stat %v): %+v, want it refused", stat, h)
+		}
+	}
+	if h, body := s.ReadPath(".env", false, RoleControl); h.Error == nil || h.Error.Code != "denied" || body != nil {
+		t.Errorf("read over HTTP: %+v %q, want it refused", h, body)
+	}
+	if h := get(proto.FileGet{Path: "env", Op: proto.FileOpFind}); !slices.Equal(h.Matches, []string{"env.go"}) {
+		t.Errorf("find: %+v, want env.go alone", h.Matches)
+	}
+	if h := get(proto.FileGet{Op: proto.FileOpTouched}); len(h.Touched) != 1 || h.Touched[0].Path != filepath.Join(dir, "env.go") {
+		t.Errorf("touched: %+v, want env.go alone", h.Touched)
+	}
+	if got := s.TouchedFiles(); len(got) != 1 || !s.Denied(private[0]) || s.Denied(filepath.Join(dir, "env.go")) {
+		t.Errorf("the index: %+v", got)
+	}
+	save(s, sub, "w1", ".env", []byte("KEY=2\n"), 512, "", true)
+	if h := fileReply(t, sink, "w1"); h.Error == nil || h.Error.Code != "denied" {
+		t.Errorf("save: %+v, want it refused", h)
+	}
+	if b, _ := os.ReadFile(private[0]); string(b) != "KEY=quokka\n" {
+		t.Errorf("the file holds %q", b)
+	}
+	if nvim.Available() {
+		if err := s.NvimOpen(t.Context(), sub, proto.NvimOpen{T: proto.CtlNvimOpen, ReqID: "n1", Path: ".env"}); err != ErrFileDenied {
 			t.Errorf("the editor: %v, want ErrFileDenied", err)
 		}
 	}

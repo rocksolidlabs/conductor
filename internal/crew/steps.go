@@ -2619,6 +2619,22 @@ func inFolder(argv []string) (folder string, command []string, ok bool) {
 	return argv[1], argv[3:], true
 }
 
+// isFolderIn reports whether at, from dir, is a folder of the checkout that holds dir at
+// prefix: by a link too, where that does not lead out of the checkout.
+func isFolderIn(dir, prefix, at string) bool {
+	top, in := strings.CutSuffix(dir+"/", prefix)
+	if !in {
+		top, prefix = dir, ""
+	}
+	root, err := os.OpenRoot(top)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	fi, err := root.Stat(filepath.Join(prefix, at))
+	return err == nil && fi.IsDir()
+}
+
 // runCommand runs one command of r's, a check or a step, in dir, or the folder in it
 // that the command names (inFolder), through
 // the executor of r's Runtime, ref what it is for: a process group of its
@@ -2628,7 +2644,7 @@ func inFolder(argv []string) (folder string, command []string, ok bool) {
 // tail kept, the log to log, whole within ledger.MaxLog.
 func (e *Engine) runCommand(ctx context.Context, r *run, ref ext.ProcessRef, dir string, argv []string, timeout time.Duration, env cmdEnv, log io.Writer, started func(proc.Process)) proc.Result {
 	if at, command, ok := inFolder(argv); ok {
-		if !filepath.IsLocal(at) {
+		if !filepath.IsLocal(at) || r.rt.Where() == ext.WhereNative && !isFolderIn(dir, r.prefix, at) {
 			return proc.Result{Exit: -1, Err: fmt.Sprintf("cd goes into a folder of the project, and %s is none", quote(at))}
 		}
 		if slices.Contains(command, "&&") {

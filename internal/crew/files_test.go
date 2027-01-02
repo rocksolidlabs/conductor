@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/rocksolidlabs/conductor/ext"
+	"github.com/rocksolidlabs/conductor/ext/local"
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
+	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
 )
 
 // A file the project needs and git does not keep comes along to every folder of the
@@ -295,16 +297,45 @@ func TestACommandRunsInAFolderOfTheProject(t *testing.T) {
 	if got := string(receipts(l, run.ID, "build", 1)[0].Log); !strings.HasSuffix(strings.TrimSpace(got), "/web|a b") {
 		t.Errorf("where the test ran, and with what: %q", got)
 	}
+	for name, to := range map[string]string{"site": "web", "out": t.TempDir()} {
+		if err := os.Symlink(to, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, c := range []struct {
 		argv []string
 		err  string
 	}{
+		{[]string{"cd", "site", "&&", "sh", "tests.sh", "a", "1"}, ""},
+		{[]string{"cd", "out", "&&", "true"}, `cd goes into a folder of the project, and "out" is none`},
+		{[]string{"cd", "wbe", "&&", "true"}, `cd goes into a folder of the project, and "wbe" is none`},
 		{[]string{"cd", "..", "&&", "true"}, `cd goes into a folder of the project, and ".." is none`},
 		{[]string{"cd", "/tmp", "&&", "true"}, `cd goes into a folder of the project, and "/tmp" is none`},
 		{[]string{"cd", "web", "&&", "true", "&&", "false"}, `one command follows cd "web"`},
 	} {
-		if res := e.runCommand(t.Context(), runOf(t, e, run.ID), ext.ProcessRef{}, dir, c.argv, time.Minute, cmdEnv{}, io.Discard, nil); res.Exit != -1 || !strings.Contains(res.Err, c.err) {
+		if res := e.runCommand(t.Context(), runOf(t, e, run.ID), ext.ProcessRef{}, dir, c.argv, time.Minute, cmdEnv{}, io.Discard, nil); (res.Exit == -1) != (c.err != "") || !strings.Contains(res.Err, c.err) {
 			t.Errorf("%q: %+v", c.argv, res)
+		}
+	}
+	// On another machine the folder is that machine's to find.
+	away := runOf(t, e, run.ID)
+	away.rt = &sessiontest.FakeRuntime{Base: local.Native()}
+	if res := e.runCommand(t.Context(), away, ext.ProcessRef{}, dir, []string{"cd", "there", "&&", "true"}, time.Minute, cmdEnv{}, io.Discard, nil); strings.Contains(res.Err, "is none") {
+		t.Errorf("a folder of another machine is looked for here: %+v", res)
+	}
+	// A project in a folder of its repository reaches another by a link of the repository's.
+	if err := os.Mkdir(filepath.Join(dir, "shop"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "shop", "app.txt"), "x\n")
+	for name, to := range map[string]string{"web": "../web", "out": "../out"} {
+		if err := os.Symlink(to, filepath.Join(dir, "shop", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for at, want := range map[string]bool{"web": true, "out": false, "app.txt": false} {
+		if got := isFolderIn(filepath.Join(dir, "shop"), "shop/", at); got != want {
+			t.Errorf("shop/%s is a folder of the checkout: %v", at, got)
 		}
 	}
 	if at, confirm, ok := npmInstall([]string{"cd", "web", "&&", "npm", "ci"}); !ok || at != "web" || !slices.Equal(confirm[:5], []string{"cd", "web", "&&", "npm", "install"}) {
