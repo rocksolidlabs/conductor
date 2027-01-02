@@ -52,15 +52,18 @@ const mono = { base: 'font-mono text-xs' }
         </div>
       </UFormField>
     </fieldset>
-    <div class="grid gap-3 lg:grid-cols-2">
-      <UFormField label="Checks" description="One command a line, each at most an hour. They say whether the work is done, and run again on every try.">
-        <UTextarea v-model="e.checks" :rows="2" autoresize :maxrows="10" class="w-full" :ui="mono" spellcheck="false" :disabled="busy" data-start-draft-checks />
-      </UFormField>
-      <UFormField label="Setup" description="One command a line, each at most an hour, run before the checks.">
+    <div class="grid gap-3 lg:grid-cols-3">
+      <UFormField label="Setup" description="What a fresh copy needs first.">
         <UTextarea v-model="e.setup" :rows="2" autoresize :maxrows="10" class="w-full" :ui="mono" spellcheck="false" :disabled="busy" data-start-draft-setup />
       </UFormField>
+      <UFormField label="Build" description="Work that does not build goes back at once.">
+        <UTextarea v-model="e.builds" :rows="2" autoresize :maxrows="10" class="w-full" :ui="mono" spellcheck="false" :disabled="busy" data-start-draft-builds />
+      </UFormField>
+      <UFormField label="Tests" description="All of them, run while the work is checked.">
+        <UTextarea v-model="e.checks" :rows="2" autoresize :maxrows="10" class="w-full" :ui="mono" spellcheck="false" :disabled="busy" data-start-draft-checks />
+      </UFormField>
     </div>
-    <p class="text-xs text-muted">Where the project's <span class="font-mono" data-mono="path">conductor.manifest.json</span> names checks or setup, those are run instead.</p>
+    <p class="text-xs text-muted">One command a line, each at most an hour. Where the project's <span class="font-mono" data-mono="path">conductor.manifest.json</span> names setup or tests, those are run instead.</p>
     <p v-if="yolo" class="text-xs" :class="yolo.tone === 'warning' ? 'text-warning' : 'text-muted'" data-start-draft-yolo>{{ yolo.label }}: {{ yolo.words }}</p>
     <p v-if="problem" class="text-sm text-error [overflow-wrap:anywhere]" data-start-draft-problem>{{ problem }}</p>
     <div class="flex flex-wrap items-center gap-2">

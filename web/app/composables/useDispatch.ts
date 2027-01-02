@@ -700,6 +700,8 @@ export interface PlanReady {
   builder?: string
   checker?: string
   setup?: PlanCheck[]
+  /** What says whether the work builds: with the checks at most 8. */
+  builds?: PlanCheck[]
   checks?: PlanCheck[]
 }
 
@@ -892,6 +894,8 @@ export interface CandidateReceipt {
   logSha256?: string
   logBytes: number
   logDropped: boolean
+  /** What it ran fails without the candidate's change too. */
+  before?: boolean
 }
 
 /** An attempt that submitted something, as a run's candidates show it: a work attempt's commit, a review's verdict and findings counted. */

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import type { RunStep, RunTask } from '~/composables/useSessions'
+import type { ResultTest, RunStep, RunTask } from '~/composables/useSessions'
 import type { RoomTurn } from './protocol'
 import { holdsWords, openDecisions, taskAnswer, neverRuns } from './tasks'
 import {
@@ -24,6 +24,7 @@ import {
   taskCounts,
   taskRow,
   taskWords,
+  testWords,
   type CommandBody,
   type Receipt,
   type TaskCommand,
@@ -120,7 +121,9 @@ describe('taskWords', () => {
     [task({ state: 'running', attempts: 1, attempt: { n: 1, state: 'running', turn: turn() } }), 'attempt 1 runs npm test', 'default'],
     [task({ state: 'verifying', attempts: 1, attempt: { n: 1, state: 'verifying' } }), 'attempt 1: checking the result', 'default'],
     [task({ state: 'verifying', attempts: 1, attempt: { n: 1, state: 'verifying', turn: turn({ waits: true }) } }), 'attempt 1: checking the result, waits in line: npm test', 'default'],
+    [task({ state: 'verifying', kind: 'review', attempts: 1, attempt: { n: 1, state: 'verifying' }, waits: 'waits for the tests: unit' }), 'attempt 1 waits for the tests: unit', 'default'],
     [task({ state: 'succeeded', result: { attempt: 2, commit: 'abc', summary: 'built it', at: '' } }), 'succeeded by attempt 2: built it', 'success'],
+    [task({ state: 'succeeded', attempts: 1, attempt: { n: 1, state: 'succeeded', turn: turn() }, result: { attempt: 1, commit: 'abc', summary: 'built it', at: '' } }), 'succeeded by attempt 1, runs npm test: built it', 'success'],
     [task({ state: 'succeeded', kind: 'review', result: { attempt: 1, verdict: 'approved', at: '' } }), 'approved', 'success'],
     [task({ state: 'succeeded', kind: 'review', result: { attempt: 1, verdict: 'approved', doneLines: [{ n: 1, met: true, how: 'a' }, { n: 2, met: false, how: 'b' }], at: '' } }), 'approved, 1 of 2 done lines met', 'success'],
     [task({ state: 'succeeded', kind: 'review', result: { attempt: 1, verdict: 'needs_changes', findings: [{ severity: 'major', message: 'x' }], at: '' } }), 'asked for changes (1 finding)', 'success'],
@@ -173,6 +176,19 @@ describe('taskWords', () => {
     const a = 'attempt 1 could not be made usable at setup lint: exited 2'
     expect(taskWords(task({ id: 'a', state: 'ready', reason: a }), { paused: true, pausedWhy: b })).toEqual({ text: `${a}; ready, scheduling is paused`, tone: 'warning' })
     expect(taskWords(task({ id: 'b', state: 'ready', reason: b }), { paused: true, pausedWhy: b })).toEqual({ text: `ready, the dispatch is paused: ${b}`, tone: 'warning' })
+  })
+})
+
+describe('a test that ran beside the check', () => {
+  it('says how it went, and that what failed before the change is none of its faults', () => {
+    const t = (state: ResultTest['state'], words?: string) => testWords({ phase: 'check', id: 'unit', state, words })
+    expect(t('waits')).toEqual({ text: 'not run yet', tone: 'muted' })
+    expect(t('runs')).toEqual({ text: 'running', tone: 'default' })
+    expect(t('passed')).toEqual({ text: 'passed', tone: 'success' })
+    expect(t('passed', 'passed when run once more')).toEqual({ text: 'passed when run once more', tone: 'success' })
+    expect(t('failed', 'exited 1: X is broken')).toEqual({ text: 'fails: exited 1: X is broken', tone: 'error' })
+    expect(t('before')).toEqual({ text: 'fails without the change too', tone: 'muted' })
+    expect(t('differs', 'Y is broken')).toEqual({ text: 'fails without the change too, but not the same way: Y is broken', tone: 'muted' })
   })
 })
 
@@ -337,6 +353,7 @@ describe('stepWords and the receipt helpers (EN1)', () => {
     expect(stepWhere({ dir: '/r/.conductor/worktrees/run/build.1/app' }, a)).toBe('worktree')
     expect(stepWhere({ dir: '/r/.conductor/worktrees/run/build.1.check' }, a)).toBe('checkout')
     expect(stepWhere({ dir: '/r/.conductor/worktrees/run/build.1.check/app' }, a)).toBe('checkout')
+    expect(stepWhere({ dir: '/r/.conductor/worktrees/run/build.1.base' }, a)).toBe('without the change')
     expect(stepWhere({ dir: '/r/.conductor/worktrees/run/build.10' }, a)).toBe('/r/.conductor/worktrees/run/build.10')
     expect(stepWhere({ dir: '/home/ann/src/app' })).toBe('~/src/app')
     expect(stepPorts({ web: 41234, db: 40112 })).toBe('web 41234, db 40112')

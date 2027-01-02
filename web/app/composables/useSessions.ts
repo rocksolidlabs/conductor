@@ -507,6 +507,8 @@ export interface CrewCheck {
   argv: string[]
   /** 1 to 3600; 600 when missing. */
   timeoutSeconds?: number
+  /** It says whether the work builds: it runs before the check begins, and the rest beside it (`CrewTask.besideTests`). */
+  builds?: boolean
 }
 
 /**
@@ -570,6 +572,8 @@ export interface CrewTask {
   needs?: string[]
   /** At most 8, none for a review. */
   checks?: CrewCheck[]
+  /** A review's: it begins once the work builds, while Conductor runs the rest of the work's checks. */
+  besideTests?: boolean
   /** The person accountable for its outcome, a name of the crew's `people`, apart from `member`, the agent that does it; absent for none (the crew's acceptance owner then). */
   owner?: string
 }
@@ -801,7 +805,7 @@ export interface RunAttempt {
  * prerequisites, as the ledger keeps it but for its log, whose size and SHA-256 it says (`stepLog`, `prerequisiteLog`).
  */
 export interface RunStep {
-  phase: 'check' | 'setup' | 'service' | 'ready' | 'verify' | 'cleanup' | 'prerequisite' | 'job'
+  phase: 'check' | 'setup' | 'service' | 'ready' | 'verify' | 'base' | 'cleanup' | 'prerequisite' | 'job'
   id: string
   /** The k-th run of this id on the attempt (or, for a prerequisite, in the run), whatever its phase. */
   k: number
@@ -870,8 +874,21 @@ export interface Finding {
   path?: string
   line?: number
   message: string
-  /** Why the work cannot go on with it: a break a person would hit, or a security hole; absent for a remark. */
-  blocks?: 'break' | 'security'
+  /** Why the work cannot go on with it: a break a person would hit, a security hole, or a test that fails; absent for a remark. */
+  blocks?: 'break' | 'security' | 'test'
+}
+
+/**
+ * A test Conductor ran on a result beside its check: `k` is the receipt that says how it went, and `words` what there is to say. In
+ * `before` it fails without the change too, and in `differs` as well, but it printed something else there, which the check compares.
+ */
+export interface ResultTest {
+  phase: 'check' | 'verify'
+  id: string
+  state: 'waits' | 'runs' | 'passed' | 'failed' | 'before' | 'differs'
+  k?: number
+  base?: string
+  words?: string
 }
 
 /** A review's answer for one of the ticket's done lines (its acceptance criteria read as lines, docs/protocol.md): the line's words are the server's. */
@@ -903,6 +920,8 @@ export interface RunTaskResult {
   findings?: Finding[]
   /** A review's, in a run whose ticket has done lines: an answer for each, in their order. */
   doneLines?: LineAnswer[]
+  /** A work task's, run beside its check. */
+  tests?: ResultTest[]
   at: string
 }
 

@@ -93,6 +93,12 @@ test('a ticket with an approved plan: one press, the builder and the checker beg
   await expect(verdict.locator('[data-done-line][data-done-line-met="true"]')).toHaveText([/1\. It starts\.\s*tried in attempt 2/, /2\. It ends\.\s*tried in attempt 2/])
   // What it took, as the engine counted it: the stubs keep no count of tokens of their own.
   await expect(page.locator(`[data-run-card="${run}"] [data-run-used]`)).toHaveText(/^took .+ of processor, \d+(\.\d)? [GM]B RAM,.* the tokens of \d+ sessions not known$/)
+
+  // The run's page says how each test went that ran beside the check, and names the ticket that holds the run.
+  await page.goto(`/runs/${run}?view=tasks&task=build`)
+  await expect(page.locator('[data-result-test="there"]')).toHaveText(/^\s*there passed\s*$/, { timeout: 30_000 })
+  await expect(page.locator('[data-task-review]')).toHaveText(`Review on ${ticket}`)
+  await expect(page.locator('[data-task-review-unlinked]')).toHaveCount(0)
 })
 
 test('a remark that breaks no line does not send the work back', async ({ page }) => {
@@ -364,12 +370,13 @@ const planBrief = (ticket: string, mark: string) => ({
       approach: 'One small file.',
       questions: ['Not needed?', 'Which colour?'],
       setup: [{ id: 'ready', argv: ['true'] }],
+      builds: [{ id: 'compile', argv: ['true', 'drafted'] }],
       checks: [{ id: 'mark', argv: ['touch', mark] }],
     },
   ],
 })
 type Ticket = { ticket: { acceptance: string; title: string } }
-type PlanBody = { plan: { body: { constraints: string; crew: { tasks: Array<{ checks?: Array<{ id: string; argv: string[] }>; setup?: Array<{ id: string; argv: string[] }> }> } } } }
+type PlanBody = { plan: { body: { constraints: string; crew: { tasks: Array<{ besideTests?: boolean; checks?: Array<{ id: string; argv: string[]; builds?: boolean }>; setup?: Array<{ id: string; argv: string[] }> }> } } } }
 
 /** A ticket's plan requests, newest first, as the server holds them. */
 const plansAsked = (api: Api, ticket: string) =>
@@ -407,7 +414,9 @@ test('with no plan, Start has Brakeman write one: changed and approved, it is th
     await draft.getByRole('button', { name: 'Remove the question' }).first().click()
     await draft.getByRole('textbox', { name: 'Which colour?' }).fill('Green.')
     await draft.getByRole('textbox', { name: 'Setup' }).fill('true "one word"')
-    await draft.getByRole('textbox', { name: 'Checks' }).fill(`touch ${mark}\ntrue && false`)
+    await expect(draft.getByRole('textbox', { name: 'Build' })).toHaveValue('true drafted')
+    await draft.getByRole('textbox', { name: 'Build' }).fill('true built')
+    await draft.getByRole('textbox', { name: 'Tests' }).fill(`touch ${mark}\ntrue && false`)
 
     // Nothing is written, built or run before the approval.
     expect((await srv.api.ok<Ticket>('GET', `/api/dispatch/tickets/${ticket}`)).ticket.acceptance).toBe(own)
@@ -428,6 +437,7 @@ test('with no plan, Start has Brakeman write one: changed and approved, it is th
       const { body } = (await srv.api.ok<PlanBody>('GET', `/api/dispatch/plans/${plans[0]!.id}`)).plan
       expect(body.constraints).toBe('### Left out\n\nThe rest.\n\n### Approach\n\nTwo small files.\n\n### Questions\n\n- Which colour?\n  Answer: Green.')
       expect(JSON.stringify(body.crew)).toContain('["true","one word"]')
+      expect(body.crew.tasks.map((t) => [t.besideTests, t.checks?.map((c) => c.builds)])).toEqual([[undefined, [true, undefined, undefined]], [true, undefined]])
       expect(JSON.stringify(body.crew), 'a command is its words, never a shell line').toContain('["true","&&","false"]')
     } finally {
       await srv.api.stopRun(run)

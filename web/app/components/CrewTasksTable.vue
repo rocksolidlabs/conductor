@@ -85,7 +85,7 @@ function update(i: number, patch: Partial<DraftTask>) {
 
 function setKind(i: number, kind: 'work' | 'review') {
   // A review has no checks: they go with the switch.
-  update(i, kind === 'review' ? { kind, checks: undefined } : { kind })
+  update(i, { kind, [kind === 'review' ? 'checks' : 'besideTests']: undefined })
 }
 
 /** Removes a task; the tasks that needed it no longer do. */

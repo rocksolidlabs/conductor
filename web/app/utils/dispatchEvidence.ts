@@ -197,9 +197,9 @@ export function receiptPassed(r: Pick<CandidateReceipt, 'state' | 'exit' | 'stab
   return r.state === 'finished' && r.exit === 0 && r.stable && !r.timedOut && !r.killed
 }
 
-/** Whether a receipt failed: it ended and did not pass (running or started is neither). */
-export function receiptFailed(r: Pick<CandidateReceipt, 'state' | 'exit' | 'stable' | 'timedOut' | 'killed'>): boolean {
-  return (r.state === 'finished' || r.state === 'interrupted') && !receiptPassed(r)
+/** Whether a receipt failed: it ended and did not pass (running or started is neither, nor is what fails without the change too). */
+export function receiptFailed(r: Pick<CandidateReceipt, 'state' | 'exit' | 'stable' | 'timedOut' | 'killed' | 'before'>): boolean {
+  return (r.state === 'finished' || r.state === 'interrupted') && !receiptPassed(r) && !r.before
 }
 
 /**
@@ -209,6 +209,7 @@ export function receiptFailed(r: Pick<CandidateReceipt, 'state' | 'exit' | 'stab
 export function receiptChips(r: CandidateReceipt): Chip[] {
   const out: Chip[] = []
   if (r.state === 'started' || r.state === 'running') out.push({ label: 'running', color: 'info', icon: 'i-lucide-loader' })
+  else if (r.before) out.push({ label: 'fails without the change too', color: 'neutral', icon: 'i-lucide-history' })
   else if (r.timedOut) out.push({ label: 'timed out', color: 'error', icon: 'i-lucide-timer-off' })
   else if (r.state === 'interrupted' || r.killed) out.push({ label: 'interrupted', color: 'warning', icon: 'i-lucide-circle-slash' })
   else if (r.signal) out.push({ label: `failed (${r.signal})`, color: 'error', icon: 'i-lucide-circle-x' })

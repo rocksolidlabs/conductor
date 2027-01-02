@@ -11,12 +11,12 @@ import type { StartPair } from './ticketStart'
  * The plan step of Start (#1333): a ticket with no approved plan has one drafted from the project's code (a Brakeman request of kind
  * `plan`), and the person changes any part of it before they approve it. The done lines go into the ticket's acceptance criteria, the rest
  * into a plan revision of the ready-made crew: what is left out, the approach and the questions as its constraints, which the agents are
- * given, the commands as its setup and checks. Nothing here is a shell line: a command is its words.
+ * given, the commands as its setup, builds and checks. Nothing here is a shell line: a command is its words.
  */
 export type PlanDraft = Extract<BriefItem, { kind: 'draft_plan/1' }>
 export type PlanCommand = { id: string; argv: string[] }
 
-/** The most setup commands, and the most checks (brakeman.MaxDraftCommands, a crew's own bound). */
+/** The most setup commands, and the most builds and tests together (brakeman.MaxDraftCommands, a crew's own bound). */
 export const PLAN_COMMANDS = 8
 /** A ticket's acceptance criteria, in bytes (dispatch.MaxAcceptance). */
 const MAX_ACCEPTANCE = 16 << 10
@@ -29,6 +29,7 @@ export interface PlanEdits {
   questions: string[]
   answers: string[]
   setup: string
+  builds: string
   checks: string
 }
 
@@ -91,6 +92,7 @@ export function planEdits(d: PlanDraft, own: string): PlanEdits {
     questions: [...(d.questions ?? [])],
     answers: (d.questions ?? []).map(() => ''),
     setup: commandText(d.setup),
+    builds: commandText(d.builds),
     checks: commandText(d.checks),
   }
 }
@@ -111,10 +113,11 @@ export function planConstraints(e: Pick<PlanEdits, 'leftOut' | 'approach' | 'que
 /** The plan revision the approval makes: the ready-made crew of the agents chosen. */
 export function planOf(e: PlanEdits, d: PlanDraft, pair: StartPair): NewPlan {
   const setup = commandsOf(e.setup, 'setup', d.setup ?? [])
-  const checks = commandsOf(e.checks, 'check', d.checks ?? [], setup.map((c) => c.id))
+  const builds = commandsOf(e.builds, 'build', d.builds ?? [], setup.map((c) => c.id))
+  const checks = commandsOf(e.checks, 'check', d.checks ?? [], [...setup, ...builds].map((c) => c.id))
   const constraints = planConstraints(e)
   return {
-    ready: { ...pair, ...(setup.length ? { setup } : {}), ...(checks.length ? { checks } : {}) },
+    ready: { ...pair, ...(setup.length ? { setup } : {}), ...(builds.length ? { builds } : {}), ...(checks.length ? { checks } : {}) },
     ...(constraints ? { constraints } : {}),
   }
 }
@@ -126,7 +129,7 @@ export function planProblem(e: PlanEdits, d: PlanDraft): string {
   if (utf8Bytes(planConstraints(e)) > PLAN_BOUNDS.constraints) return `What is left out, the approach and the questions are at most ${PLAN_BOUNDS.constraints >> 10} KiB together.`
   for (const [text, what, drafted] of [
     [e.setup, 'setup commands', d.setup ?? []],
-    [e.checks, 'checks', d.checks ?? []],
+    [`${e.builds}\n${e.checks}`, 'builds and tests together', [...(d.builds ?? []), ...(d.checks ?? [])]],
   ] as const) {
     const lines = linesOf(text)
     if (lines.length > PLAN_COMMANDS) return `At most ${PLAN_COMMANDS} ${what}.`
