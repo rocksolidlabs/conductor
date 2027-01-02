@@ -502,8 +502,19 @@ test('a folder with git and nothing else: its commands and files are shown once,
       await page.getByRole('option', { name: /^Worker, CLI/ }).click()
     }
     await choose()
+    // Two presses whose launch is lost, and a third: one revision, and the one launch.
+    const launches: string[] = []
+    const starts = '**/api/dispatch/plans/*/start'
+    await page.route(starts, (r) => (launches.push(`${r.request().url()} ${r.request().postDataJSON().opId}`), launches.length > 4 ? r.continue() : r.abort()))
+    for (const n of [2, 4]) {
+      await draft.locator('[data-start-approve]').click()
+      await expect(start.locator('[data-start-error]')).toContainText('press Start again')
+      expect(launches).toHaveLength(n)
+    }
     await draft.locator('[data-start-approve]').click()
     const run = await opened(page)
+    await page.unroute(starts)
+    expect(new Set(launches).size).toBe(1)
     try {
       // The tests pass in a fresh folder, so the files are there; the first commit holds neither.
       await runUntil(srv.api, run, allDone, 'the build and its check succeed')
@@ -869,26 +880,45 @@ test('a press starts the plan that the page shows: never one kept of a press tha
   await page.goto(`/dispatch/${key}/1`)
   await shows(1)
 
-  // Lost, and repeated under a plan proposed since: that one is sent.
+  // A press and its loss: the revision sent, and the launch it names. The page tries a lost request again by itself, as the same launch.
   const asked: string[] = []
-  await page.route(starts, (r) => (asked.push(new URL(r.request().url()).pathname.split('/').at(-2)!), r.abort()))
-  for (const n of [1, 1, 2]) {
-    if (n === 2) await propose(2)
-    await shows(n)
-    await start.locator('[data-start-press]').click()
+  await page.route(starts, (r) => (asked.push(`${new URL(r.request().url()).pathname.split('/').at(-2)} ${r.request().postDataJSON().opId}`), r.abort()))
+  const lost = async (press = () => start.locator('[data-start-press]').click()) => {
+    await press()
     await expect(error).toContainText('press Start again')
+    const sent = [...new Set(asked.splice(0))]
+    expect(sent).toHaveLength(1)
+    const [id, launch] = sent[0]!.split(' ')
     const { plans } = await api.ok<Plans>('GET', `/api/dispatch/tickets/${ticket}/plans`)
-    // The page tries a lost request again by itself.
-    expect([...new Set(asked.splice(0))], `the plan sent while revision ${n} is shown`).toEqual([plans.find((p) => p.n === n)!.id])
+    return { n: plans.find((p) => p.id === id)!.n, launch }
   }
+  // Repeated, it is the same launch.
+  const first = await lost()
+  expect(first.n).toBe(1)
+  expect(await lost()).toEqual(first)
 
-  // Corrected and lost, with another plan approved since: the correction is not sent again.
-  await approvedPlan(api, key, ticket, pair, 3)
+  // Under a plan proposed since it is that one's, here corrected: the correction is shown then, and its launch is the same again. The plan
+  // it was made of approved since, that one is sent.
+  await propose(2)
+  await shows(2)
+  const corrected = await lost(() => correct('true first'))
+  expect(corrected.n).toBe(3)
   await shows(3)
-  await correct('true corrected')
-  await expect(error).toContainText('press Start again')
-  await approvedPlan(api, key, ticket, pair, 5)
-  await shows(5)
+  expect(await lost()).toEqual(corrected)
+  const second = (await api.ok<{ plans: Array<{ id: string; n: number; rev: number }> }>('GET', `/api/dispatch/tickets/${ticket}/plans`)).plans.find((p) => p.n === 2)!
+  await api.ok('POST', `/api/dispatch/plans/${second.id}/approve`, { opId: opOf(key, 'a2'), expectedRev: second.rev })
+  await shows(2)
+  expect((await lost()).n).toBe(2)
+
+  // So with an approved plan, which stays the one shown: the correction is sent again as it was, and never under another.
+  await approvedPlan(api, key, ticket, pair, 4)
+  await shows(4)
+  const again = await lost(() => correct('true corrected'))
+  expect(again.n).toBe(5)
+  await shows(4)
+  expect(await lost()).toEqual(again)
+  await approvedPlan(api, key, ticket, pair, 6)
+  await shows(6)
 
   // Another is approved while a correction is being made: nothing is started.
   asked.length = 0
@@ -902,8 +932,8 @@ test('a press starts the plan that the page shows: never one kept of a press tha
     return r.fulfill({ response: answer })
   })
   await correct('true corrected too')
-  await approvedPlan(api, key, ticket, { builder: 'worker', checker: 'worker-cli' }, 7)
-  await shows(7)
+  await approvedPlan(api, key, ticket, { builder: 'worker', checker: 'worker-cli' }, 8)
+  await shows(8)
   made()
   await expect(error).toContainText('nothing was started')
   expect(asked).toEqual([])
@@ -915,5 +945,5 @@ test('a press starts the plan that the page shows: never one kept of a press tha
   runs.push(run)
   expect((await api.run(run)).members.map((m) => m.agentId)).toEqual(['worker', 'worker-cli'])
   const { plans } = await api.ok<Plans>('GET', `/api/dispatch/tickets/${ticket}/plans`)
-  expect(plans.filter((p) => p.state === 'approved').map((p) => p.n)).toEqual([7])
+  expect(plans.filter((p) => p.state === 'approved').map((p) => p.n)).toEqual([8])
 })

@@ -1,7 +1,7 @@
 import type { BrakemanRequest, BriefItem } from '../utils/brakeman'
 import { closed, parseRef } from '../utils/brakeman'
 import { makeAgain } from '../utils/brakemanCards'
-import { commandEdits, personCancelled, planEdits, planPhase, sameCommands, splitParts, type PlanDraft, type PlanEdits } from '../utils/ticketPlan'
+import { commandEdits, personCancelled, planEdits, planPhase, splitParts, type CommandEdits, type PlanDraft, type PlanEdits } from '../utils/ticketPlan'
 import type { PlanCommands, StartPair } from '../utils/ticketStart'
 import { ApiError } from './useApi'
 
@@ -64,13 +64,17 @@ export function useTicketDraft(key: () => string, acceptance: () => string, befo
     follow()
   }
 
-  /** The ticket's done lines changed meanwhile, or the project's commands were read: a draft whose own nobody touched takes them; one a person changed keeps the person's. */
+  /** The ticket's done lines changed meanwhile, or the project's commands were read: what nobody touched in the draft takes them; what a person changed stays the person's. */
   function follow() {
     const d = draft.value
     const from = before()
-    if (d && from !== undefined && sameCommands(d.edits, d.from)) {
-      d.from = from ?? d.item
-      Object.assign(d.edits, commandEdits(d.from))
+    if (d && from !== undefined) {
+      const now: PlanCommands = from ?? d.item
+      for (const [k, was] of Object.entries(commandEdits(d.from)) as Array<[keyof CommandEdits, string]>) {
+        if (d.edits[k] !== was) continue
+        d.from = { ...d.from, [k]: now[k] }
+        d.edits[k] = commandEdits(now)[k]
+      }
     }
     const now = acceptance()
     if (!d || d.own === now || d.edits.acceptance !== d.first) return

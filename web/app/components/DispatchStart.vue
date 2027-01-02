@@ -176,10 +176,10 @@ const refusedByServer = computed(() => !!(props.plans.server.managedOff || props
 const step = ref<'' | 'ask' | 'split' | 'plan' | 'launch'>('')
 const error = ref('')
 const started = ref<{ id: string; label: string } | null>(null)
-/** The launch last sent, until it is settled. `approve`: the server approves the revision with it. `of`: the plan the page showed at its press, '' for a draft. */
-const sent = ref<{ id: string; plan: PlanSummary; rev: number; approve: boolean; of: string } | null>(null)
-/** It, while the page shows that plan or its own: the next press sends the same one again, never another run. Another plan shown, a press starts that. */
-const op = computed(() => (sent.value && [sent.value.of, sent.value.plan.id].includes(current.value?.id ?? '') ? sent.value : null))
+/** The launch last sent, until it is settled: its plan started again is the same launch, never another run. `approve`: the server approves the revision with it. */
+const sent = ref<{ id: string; plan: PlanSummary; rev: number; approve: boolean } | null>(null)
+/** It, while the page shows its plan: the next press settles it, whatever keeps a new one from being pressed. */
+const op = computed(() => (sent.value?.plan.id === current.value?.id ? sent.value : null))
 /** A revision with what the person changed here that is proposed and not started yet, by what it was made of: the next press starts it, and proposes no other. */
 let made: { of: string; plan: PlanSummary } | null = null
 watch(
@@ -268,18 +268,18 @@ async function approveDraft() {
   const key = props.ticket.key
   let rev = props.ticket.rev
   const first = picked.value?.firstCommit
-  const plan = planOf(d.edits, d.from, p, first)
-  const of = JSON.stringify(plan)
+  const asShown = () => JSON.stringify(planOf(d.edits, d.from, p))
+  const of = asShown()
   error.value = ''
   step.value = 'plan'
   try {
-    // The project's commands may have been corrected or withdrawn on another ticket's page. A draft whose own nobody touched takes them as they
-    // are now: then they are shown before they are sent.
+    // The project's commands may have been corrected or withdrawn on another ticket's page. What nobody touched in the draft is then as they
+    // are now, and is shown before it is sent.
     const now = await api.start(key)
     if (key !== props.ticket.key) return
     picked.value = now
     await nextTick()
-    if (JSON.stringify(planOf(d.edits, d.from, p, first)) !== of) {
+    if (asShown() !== of) {
       error.value = "The project's commands and files were changed since the page showed them, so nothing was started. Read them again, then press again."
       return
     }
@@ -296,18 +296,18 @@ async function approveDraft() {
         return
       }
       rev = saved
+      sent.value = null
     }
     d.own = d.edits.acceptance
     // Another ticket's page meanwhile: the plan would be made on that one.
     if (key !== props.ticket.key) return
     if (revision.value?.of !== of) {
-      const made = await props.plans.propose(plan, rev)
+      const made = await props.plans.propose(planOf(d.edits, d.from, p, first), rev)
       if (!made) throw new Error('the plan was not made')
       if (key !== props.ticket.key) return
       revision.value = { of, plan: made }
     }
-    sent.value = { id: props.plans.mintOpId(), plan: revision.value.plan, rev, approve: true, of: '' }
-    await launchNow(key)
+    await launchNow(key, '', revision.value.plan, rev, true)
   } catch (e) {
     said(key, e)
   } finally {
@@ -363,7 +363,6 @@ async function skipRules() {
 function choose(p: PlanSummary) {
   if (step.value || op.value) return
   chosenPlan.value = p.id
-  sent.value = null
   error.value = ''
   void nextTick(() => section.value?.focus())
 }
@@ -371,7 +370,7 @@ defineExpose({ choose })
 
 /** The one press: the plan's launch, approved first when it waits for that, or, with no plan, the drafting of one. */
 function press() {
-  if (current.value || op.value) return start()
+  if (current.value) return start()
   if (step.value || why.value) return
   if (picked.value?.offerRules) offering.value = true
   else return askPlan()
@@ -395,23 +394,20 @@ async function start() {
     return
   }
   const { key, rev } = props.ticket
+  let plan = current.value!
+  const of = plan.id
+  // Read before the plan is made again: the list is read anew then, and the new revision's crew is not known at once. A revision
+  // made here is one builder and one checker by its making.
+  const approve = !!given.value || changed.value
   error.value = ''
   try {
-    if (!op.value) {
-      let plan = current.value!
-      const of = plan.id
-      // Read before the plan is made again: the list is read anew then, and the new revision's crew is not known at once. A revision
-      // made here is one builder and one checker by its making.
-      const approve = !!given.value || changed.value
-      if (changed.value || rewritten.value) {
-        step.value = 'plan'
-        plan = await withChosen(plan, { ...pair.value! }, rev)
-        if (key !== props.ticket.key) return
-      }
-      // One builder and one checker: the server approves, when the plan waits for that, and starts, in one act.
-      sent.value = { id: props.plans.mintOpId(), plan, rev, approve, of }
+    if (changed.value || rewritten.value) {
+      step.value = 'plan'
+      plan = await withChosen(plan, { ...pair.value! }, rev)
+      if (key !== props.ticket.key) return
     }
-    await launchNow(key)
+    // One builder and one checker: the server approves, when the plan waits for that, and starts, in one act.
+    await launchNow(key, of, plan, rev, approve)
   } catch (e) {
     said(key, e)
   } finally {
@@ -419,16 +415,16 @@ async function start() {
   }
 }
 
-/** Launches the operation held, on the ticket `key`, and says how it went. */
-async function launchNow(key: string) {
-  if (!op.value) {
-    sent.value = null
+/** Launches `plan` on the ticket `key`, while the page shows it or the plan `of` it was made of ('' for a draft), and says how it went. */
+async function launchNow(key: string, of: string, plan: PlanSummary, rev: number, approve: boolean) {
+  if (![of, plan.id].includes(current.value?.id ?? '')) {
     error.value = CHANGED
     return
   }
-  const { plan, id, rev, approve } = op.value
+  if (sent.value?.plan.id !== plan.id) sent.value = { id: props.plans.mintOpId(), plan, rev, approve }
+  const s = sent.value
   step.value = 'launch'
-  const out = await props.plans.launch(plan, '', id, undefined, rev, approve)
+  const out = await props.plans.launch(s.plan, '', s.id, undefined, s.rev, s.approve)
   if (key !== props.ticket.key) return
   if (out.state !== 'pending') sent.value = null
   // Started or failed, the revision this press made is approved: it is the ticket's plan now, and the next press starts it.
@@ -453,7 +449,7 @@ const CHANGED = 'The ticket was changed since the page showed it to you, so noth
 function said(key: string, e: unknown) {
   if (key !== props.ticket.key) return
   if (e instanceof CommandRefused && e.receipt.refusal === 'stale_revision') error.value = CHANGED
-  else error.value = op.value ? `${(e as Error).message}: press Start again; it is the same launch` : props.plans.failureWords(e)
+  else error.value = step.value === 'launch' ? `${(e as Error).message}: press Start again; it is the same launch` : props.plans.failureWords(e)
 }
 /** The run at work: the ticket's, or the one just started until the ticket's runs are read again. */
 const run = computed(() => props.running ?? (started.value?.id === props.ended?.id ? null : started.value))
@@ -461,7 +457,7 @@ const run = computed(() => props.running ?? (started.value?.id === props.ended?.
 const runWaits = computed(() => (run.value && crewWait(sessions.runOf(run.value.id), sessions.sessions.value, runItems(needsYou.items.value, run.value.id))?.words) || '')
 watch(
   () => props.running?.id,
-  (id) => id && (started.value = null),
+  (id) => id && (started.value = sent.value = null),
 )
 // The ticket opened by the person's press (startNext): its Start is pressed once it can be.
 watch(

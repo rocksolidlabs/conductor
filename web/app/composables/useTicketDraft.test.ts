@@ -74,7 +74,8 @@ describe("a draft's changes", () => {
 })
 
 describe("the project's commands", () => {
-  const ran = { ticket: 'PL-0', checks: [{ id: 'test', argv: ['mvn', 'verify'] }], files: ['.env'] }
+  const theirs = { checks: [{ id: 'test', argv: ['mvn', 'verify'] }], files: ['.env'] }
+  const ran = { ticket: 'PL-0', ...theirs }
   it('are those of its newest approved plan, read before the draft or after it, and never in place of what a person changed', async () => {
     const before = vue.ref<typeof ran | null>()
     const d = scope.run(() => useTicketDraft(() => 'PL-1', () => '', () => before.value))!
@@ -82,7 +83,7 @@ describe("the project's commands", () => {
     expect(d.draft.value!.edits).toMatchObject({ checks: '', files: '' })
     before.value = ran
     await vue.nextTick()
-    expect(d.draft.value).toMatchObject({ from: ran, edits: { checks: 'mvn verify', files: '.env' } })
+    expect(d.draft.value).toMatchObject({ from: theirs, edits: { checks: 'mvn verify', files: '.env' } })
     // That plan was withdrawn, and there is none before it: the draft's own again. While that is read, what is there stays.
     before.value = null
     await vue.nextTick()
@@ -92,10 +93,14 @@ describe("the project's commands", () => {
     before.value = undefined
     await vue.nextTick()
 
+    // A person's own tests stay theirs, and the files, which they never touched, go with the plan that had them.
     d.draft.value!.edits.checks = 'mvn -q verify'
+    before.value = null
+    await vue.nextTick()
+    expect(d.draft.value).toMatchObject({ from: { checks: theirs.checks, files: undefined }, edits: { checks: 'mvn -q verify', files: '' } })
     before.value = { ...ran, checks: [{ id: 'test', argv: ['make', 'test'] }] }
     await vue.nextTick()
-    expect(d.draft.value).toMatchObject({ from: ran, edits: { checks: 'mvn -q verify' } })
+    expect(d.draft.value).toMatchObject({ from: theirs, edits: { checks: 'mvn -q verify', files: '.env' } })
 
     // Planned again: the new draft takes them too, and its own commands are passed over.
     newest = 'br-2'
