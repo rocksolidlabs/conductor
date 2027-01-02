@@ -106,6 +106,9 @@ func TestAPlanBriefHoldsOnePlanOfItsTicket(t *testing.T) {
 	// Any other request's draft plan is a saved crew's.
 	wantInvalid(t, CheckAnswers(b, KindProposeCrew), "items[1].crew")
 	wantInvalid(t, CheckAnswers(made(func(b *Brief) { b.Items[1].DraftPlan.Crew = "locale-fix" }), KindAsk), "items[1]")
+	wantInvalid(t, CheckAnswers(made(func(b *Brief) {
+		b.Items[1].DraftPlan = &DraftPlan{Ticket: b.Items[1].DraftPlan.Ticket, Crew: "locale-fix", CI: []string{"the load test"}}
+	}), KindAsk), "items[1]")
 	if err := CheckAnswers(b, KindPlan); err != nil {
 		t.Error(err)
 	}
@@ -152,6 +155,12 @@ func TestAPlansCommandsAreArgvs(t *testing.T) {
 		"an escape": {[]string{"\x1b[2J"}, "items[1].checks[0].argv[0]"},
 		"none":      {nil, "items[1].checks[0].argv"},
 		"too long":  {long, "items[1].checks[0].argv"},
+		// No shell reads a command, so what one joins is refused before a person sees it.
+		"two":                     {[]string{"npm", "ci", "&&", "npm", "test"}, "items[1].checks[0].argv"},
+		"two in a folder":         {[]string{"cd", "web", "&&", "npm", "ci", "&&", "npm", "test"}, "items[1].checks[0].argv"},
+		"its output led away":     {[]string{"npm", "test", ">", "out.log"}, "items[1].checks[0].argv"},
+		"a folder and no command": {[]string{"cd", "web", "&&"}, "items[1].checks[0].argv"},
+		"one after another":       {[]string{"composer", "install", ";", "vendor/bin/phpunit"}, "items[1].checks[0].argv"},
 	} {
 		b := goodBrief(t)
 		p := planItem(t)
@@ -163,4 +172,33 @@ func TestAPlansCommandsAreArgvs(t *testing.T) {
 			wantInvalid(t, err, c.field)
 		}
 	}
+	for _, argv := range [][]string{{"find", ".", "-name", "*.php", "-exec", "php", "-l", "{}", ";"}, {"sh", "-c", "mvn verify | tee out.log"}} {
+		b, p := goodBrief(t), planItem(t)
+		p.DraftPlan.Checks[0].Argv = argv
+		b.Items = append(b.Items, p)
+		if err := check(b); err != nil {
+			t.Errorf("%q: %v", argv, err)
+		}
+	}
+}
+
+// A command in a folder of the project is one, and what is left to the CI is a line each.
+func TestAPlanSaysWhatIsLeftToTheCI(t *testing.T) {
+	with := func(ci ...string) Brief {
+		b, p := goodBrief(t), planItem(t)
+		p.DraftPlan.Checks[0].Argv = []string{"cd", "web", "&&", "npm", "test"}
+		p.DraftPlan.CI = ci
+		b.Items = append(b.Items, p)
+		return b
+	}
+	b := with("the browser tests,\non three systems")
+	if err := check(b); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Items[1].DraftPlan.CI[0]; got != "the browser tests, on three systems" {
+		t.Errorf("a line of it: %q", got)
+	}
+	wantInvalid(t, check(with(" ")), "items[1].ci[0]")
+	wantInvalid(t, check(with(strings.Repeat("a", MaxDraftCILine+1))), "items[1].ci[0]")
+	wantInvalid(t, check(with(strings.Split(strings.Repeat("a", MaxDraftCI+1), "")...)), "items[1].ci")
 }

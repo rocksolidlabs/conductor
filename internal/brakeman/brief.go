@@ -85,6 +85,8 @@ const (
 	MaxDraftArgv       = 32
 	MaxDraftArg        = 1 << 10 // bytes
 	MaxDraftArgvBytes  = 2 << 10 // in all
+	MaxDraftCI         = 8
+	MaxDraftCILine     = 200 // characters
 )
 
 // The kinds of a draft plan revision's decision, Dispatch's
@@ -244,13 +246,14 @@ type DraftPlan struct {
 	Setup       []DraftCommand   `json:"setup,omitempty"`       // at most 8
 	Builds      []DraftCommand   `json:"builds,omitempty"`      // at most 8 with the checks
 	Checks      []DraftCommand   `json:"checks,omitempty"`
+	CI          []string         `json:"ci,omitempty"` // at most 8: the tests left to the project's own CI, in words
 	From        []Ref            `json:"from,omitempty"`
 }
 
 // readyPlan reports whether the draft holds any field of a plan of the
 // ready-made crew.
 func (x *DraftPlan) readyPlan() bool {
-	return x.Acceptance != "" || x.LeftOut != "" || x.Approach != "" || len(x.Questions)+len(x.Setup)+len(x.Builds)+len(x.Checks) > 0
+	return x.Acceptance != "" || x.LeftOut != "" || x.Approach != "" || len(x.Questions)+len(x.Setup)+len(x.Builds)+len(x.Checks)+len(x.CI) > 0
 }
 
 // crewPlan reports whether the draft holds any field of a plan of a saved
@@ -843,7 +846,7 @@ func CheckAnswers(b Brief, requestKind string) error {
 		case it.DraftPlan.Crew == "":
 			return invalidBrief(field+".crew", "a saved crew's id: only a plan request's draft names none")
 		case it.DraftPlan.readyPlan():
-			return invalidBrief(field, "acceptance, leftOut, approach, questions, setup, builds and checks are a plan request's alone")
+			return invalidBrief(field, "acceptance, leftOut, approach, questions, setup, builds, checks and ci are a plan request's alone")
 		}
 	}
 	if requestKind != KindBriefing && requestKind != KindWake {
@@ -1388,11 +1391,22 @@ func checkDraftPlan(field string, x *DraftPlan) error {
 	if len(x.Builds)+len(x.Checks) > MaxDraftCommands {
 		return invalidBrief(field+".checks", "at most %d with the builds", MaxDraftCommands)
 	}
+	if len(x.CI) > MaxDraftCI {
+		return invalidBrief(field+".ci", "at most %d", MaxDraftCI)
+	}
+	for i := range x.CI {
+		x.CI[i] = cleanName(x.CI[i])
+		if err := chars(fmt.Sprintf("%s.ci[%d]", field, i), x.CI[i], MaxDraftCILine, true, invalidBrief); err != nil {
+			return err
+		}
+	}
 	return refList(field+".from", x.From, 0, 10)
 }
 
 // checkCommands holds a draft plan's commands to a crew's checks' shape:
-// each an id and an argv of printable words.
+// each an id and an argv of printable words, and one command: Conductor runs no shell,
+// but reads cd FOLDER && COMMAND (crew's inFolder). A last ; joins nothing: it is a
+// word of the command's own, as find has it.
 func checkCommands(field string, list []DraftCommand) error {
 	if len(list) > MaxDraftCommands {
 		return invalidBrief(field, "at most %d", MaxDraftCommands)
@@ -1419,9 +1433,22 @@ func checkCommands(field string, list []DraftCommand) error {
 		if total > MaxDraftArgvBytes {
 			return invalidBrief(cf+".argv", "at most %d bytes in all", MaxDraftArgvBytes)
 		}
+		one := c.Argv
+		if len(one) > 3 && one[0] == "cd" && one[2] == "&&" {
+			one = one[3:]
+		}
+		if len(one) > 1 && one[len(one)-1] == ";" {
+			one = one[:len(one)-1]
+		}
+		if i := slices.IndexFunc(one, func(w string) bool { return slices.Contains(shellWords, w) }); i >= 0 {
+			return invalidBrief(cf+".argv", "one command, as there is no shell to read %s: another command is an entry of its own, one in a folder of the project is cd, the folder, &&, then its words, and a line that needs a shell is one word after sh and -c", one[i])
+		}
 	}
 	return nil
 }
+
+// shellWords are words by which a shell joins commands, or leads their output elsewhere.
+var shellWords = []string{"&&", "||", "|", ";", "&", ">", ">>", "<", "2>&1"}
 
 // operationPattern is an operation's name as the guide lists it.
 var operationPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
