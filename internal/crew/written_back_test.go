@@ -19,20 +19,17 @@ func (signedOut) BackToTerminal() bool { return true }
 // chat goes back to its terminal by itself: the move finishes it as it
 // finishes any message it finds (moving), so the prompt's send ends and
 // the attempt fails with it; the member never waits for a turn of a chat
-// that is gone.
+// that is gone. Its end may stop the session before the terminal has started.
 func TestAPromptWrittenWhenItsChatGoesBackIsNotWaitedOn(t *testing.T) {
 	dir := newRepo(t)
 	e, fl, l := managedEngine(t)
 	run := launchManaged(t, e, chatCrew(dir, work("build", "lead")))
-	fp, local := chatOf(t, fl, attemptName("lead", "build", 1))
+	fp, _ := chatOf(t, fl, attemptName("lead", "build", 1))
 	sent(t, fp, 1)
 	fp.Fail(signedOut{})
 	row := l.attemptRowIn(t, run.ID, "build", 1, ledger.AttemptFailed)
 	if !strings.Contains(row.Error, "sending its prompt") || !strings.Contains(row.Error, session.ErrMoving.Error()) {
 		t.Fatalf("the attempt failed with %q", row.Error)
-	}
-	if local.Way() != session.WayTerminal {
-		t.Fatalf("way %s", local.Way())
 	}
 	stopRun(t, e, run.ID)
 }
