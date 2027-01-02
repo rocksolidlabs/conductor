@@ -38,9 +38,9 @@ async function opened(page: Page): Promise<string> {
 }
 
 /** A plan of the ready-made crew, approved: no saved crew is made. */
-async function approvedPlan(api: Api, key: string, ticket: string, ready: { builder: string; checker: string; checks?: Array<{ id: string; argv: string[] }> }): Promise<string> {
-  const { plan } = await api.ok<{ plan: { id: string; rev: number } }>('POST', `/api/dispatch/tickets/${ticket}/plans`, { opId: opOf(key, 'r1'), ready, constraints: 'No new dependency.' })
-  await api.ok('POST', `/api/dispatch/plans/${plan.id}/approve`, { opId: opOf(key, 'a1'), expectedRev: plan.rev })
+async function approvedPlan(api: Api, key: string, ticket: string, ready: { builder: string; checker: string; checks?: Array<{ id: string; argv: string[] }> }, n = 1): Promise<string> {
+  const { plan } = await api.ok<{ plan: { id: string; rev: number } }>('POST', `/api/dispatch/tickets/${ticket}/plans`, { opId: opOf(key, `r${n}`), ready, constraints: 'No new dependency.' })
+  await api.ok('POST', `/api/dispatch/plans/${plan.id}/approve`, { opId: opOf(key, `a${n}`), expectedRev: plan.rev })
   return plan.id
 }
 
@@ -443,6 +443,12 @@ test('with no plan, Start has Brakeman write one: changed and approved, it is th
     } finally {
       await srv.api.stopRun(run)
     }
+
+    // Its plan withdrawn on the open page, the draft there has its own commands again.
+    await srv.open(page, '/dispatch/PLN/1')
+    await expect(start).toHaveAttribute('data-start-plan', '1', { timeout: 30_000 })
+    await page.locator('[data-plan-featured] [data-plan-withdraw]').click()
+    await expect(draft.getByRole('textbox', { name: 'Build' })).toHaveValue('true drafted')
   } finally {
     await srv.stop()
   }
@@ -829,4 +835,31 @@ test('another plan proposed beside the approved one: chosen for Start, the one p
   runs.push(run)
   expect((await api.run(run)).members.map((m) => m.agentId)).toEqual(['worker', 'worker-cli'])
   expect(await states()).toEqual({ [first]: 'superseded', [second.id]: 'approved' })
+})
+
+test('a correction whose press never reached the server, and another plan approved meanwhile: the next press starts the approved one', async ({ page, api }) => {
+  const key = await freeProjectKey(api, 'STL')
+  await makeProject(api, key)
+  const ticket = await makeTicket(api, key, '1', { title: 'Start what is approved', acceptance: '- It starts.' })
+  await approvedPlan(api, key, ticket, { builder: 'worker', checker: 'worker' })
+
+  await page.goto(`/dispatch/${key}/1`)
+  const start = page.locator('[data-start]')
+  await expect(start).toHaveAttribute('data-start-plan', '1', { timeout: 30_000 })
+  await start.locator('[data-start-change]').click()
+  await start.getByRole('textbox', { name: 'Tests' }).fill('true corrected')
+  const sent = '**/api/dispatch/plans/*/start'
+  await page.route(sent, (r) => r.abort())
+  await start.locator('[data-start-press]').click()
+  await expect(start.locator('[data-start-error]')).toContainText('press Start again')
+  await page.unroute(sent)
+
+  await approvedPlan(api, key, ticket, { builder: 'worker', checker: 'worker-cli' }, 3)
+  await expect(start).toHaveAttribute('data-start-plan', '3')
+  await start.locator('[data-start-press]').click()
+  const run = await opened(page)
+  runs.push(run)
+  expect((await api.run(run)).members.map((m) => m.agentId)).toEqual(['worker', 'worker-cli'])
+  const { plans } = await api.ok<Plans>('GET', `/api/dispatch/tickets/${ticket}/plans`)
+  expect(plans.map((p) => [p.n, p.state])).toEqual([[3, 'approved'], [2, 'proposed'], [1, 'superseded']])
 })

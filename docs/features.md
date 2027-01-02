@@ -501,7 +501,8 @@ and nothing else, whatever its language.
   missing, too large (4 MiB for all) or kept by git stops the start with words. The
   agents are told to use the files and commit none of them, and a result or a
   checkpoint whose commits hold one is refused (`internal/crew/files.go`). A run that
-  goes on reads them anew, and where they changed it tests the result again.
+  goes on, one that had ended too, reads them anew, and where they changed it builds
+  and tests the result again and has it checked again.
 - **The full tests stay in the project's own CI if the person wants.** What they
   write in that box runs nowhere here, and the run, its results, the plan and the
   text of a pull request say "Left to the project's CI, not run here", never that it

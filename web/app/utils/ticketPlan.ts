@@ -72,7 +72,7 @@ export function commandLine(c: Pick<PlanCommand, 'argv'>): string {
   const enters = entersFolder(c.argv)
   return c.argv
     .map((a, i) => {
-      if (!SHELL.test(a) || /\s/.test(a) || (enters && i === 2) || (a.includes('"') && a.includes("'"))) return argsText([a])
+      if (!(SHELL.test(a) || ESCAPED.test(a)) || /\s/.test(a) || (enters && i === 2) || (a.includes('"') && a.includes("'"))) return argsText([a])
       return a.includes('"') ? `'${a}'` : `"${a}"`
     })
     .join(' ')
@@ -164,11 +164,11 @@ export function planOf(e: PlanEdits, d: PlanCommands, pair: StartPair, firstComm
 /** Why Conductor, which runs one program, cannot run the line as a shell would: '' where it can. */
 function shellProblem(line: string): string {
   const words = written(line)
-  const own = entersFolder(words) ? words.slice(3) : words
-  if (/^[A-Za-z_]\w*=/.test(own[0]!)) return `Write “${line}” with env before it: no shell reads it.`
+  const enters = entersFolder(words)
+  if (/^[A-Za-z_]\w*=/.test(words[enters ? 3 : 0]!)) return `Write “${line}” with env before it: no shell reads it.`
   // What stands in quotes is the command's own, and what follows them, up to the next space, is not.
-  const shell = (w: string) => !ESCAPED.test(w) && SHELL.test(w.replace(/^("[^"]*"|'[^']*')/, ''))
-  if (own.some(shell)) return `“${line}” needs a shell. Put each command on a line of its own, or in quotes after sh -c. Quotes go around a whole word, and one with & | ; < or > in it needs them.`
+  const shell = (w: string, i: number) => !(enters && i === 2) && !ESCAPED.test(w) && SHELL.test(w.replace(/^("[^"]*"|'[^']*')/, ''))
+  if (words.some(shell)) return `“${line}” needs a shell. Put each command on a line of its own, or in quotes after sh -c. Quotes go around a whole word, and one with & | ; < or > in it needs them.`
   return ''
 }
 

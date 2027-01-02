@@ -40,6 +40,8 @@ describe('the commands', () => {
       ['grep', '-c', '|', 'table.md'],
       ['ruby', '-e', 'puts "a"', '--x="y"'],
       ['mix', 'test', '--only', "it's"],
+      ['cd', 'a&b', '&&', 'rake'],
+      ...['\\(', '\\)', '\\;', '\\!'].map((w) => ['rg', '-q', w, 'lib']),
     ]
     for (const argv of all) {
       const line = commandLine({ argv })
@@ -100,7 +102,7 @@ describe('the plan as it is approved', () => {
     const shells = ['npm ci && npm test', 'mvn verify | tee out.log', 'bundle exec rake > log', 'cd web && npm ci && npm test', 'composer install; vendor/bin/phpunit', 'dotnet test 2>&1', 'cd web &&']
     shells.push('make -j$(nproc) test', 'make -j`nproc` test', '$HOME/bin/rspec', '~/bin/rspec', "mvn -Dtest='Foo*' test", 'mix test 2>/dev/null')
     // Without a space between: the program would take it for a word of its own, and the test would never run.
-    shells.push('python3 -c "import json" &&pytest', 'php -r "1;"&&vendor/bin/phpunit', 'ruby a.rb;ruby b.rb', 'mvn verify|tee out.log', 'dotnet test>out.log', 'mvn -Dtest=A|B test', 'cd web &&npm test')
+    shells.push('python3 -c "import json" &&pytest', 'php -r "1;"&&vendor/bin/phpunit', 'ruby a.rb;ruby b.rb', 'mvn verify|tee out.log', 'dotnet test>out.log', 'mvn -Dtest=A|B test', 'cd web &&npm test', 'cd web&&pytest && rake')
     for (const line of shells) {
       expect(planProblem({ ...e, checks: line }, draft), line).toContain('needs a shell')
     }

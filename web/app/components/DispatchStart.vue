@@ -64,15 +64,16 @@ const trial = computed(() => !!body.value?.crew.compare)
 const picked = ref<TicketStart | null>(null)
 /** Why the pick could not be read: with no plan, Start waits for it, since it says who builds, who checks and whether to offer the rules. */
 const unread = ref('')
+let reads = 0
 async function readPick() {
-  const key = props.ticket.key
+  const n = ++reads
   picked.value = null
   unread.value = ''
   try {
-    const s = await api.start(key)
-    if (key === props.ticket.key) picked.value = s
+    const s = await api.start(props.ticket.key)
+    if (n === reads) picked.value = s
   } catch (e) {
-    if (key === props.ticket.key) unread.value = (e as Error).message
+    if (n === reads) unread.value = (e as Error).message
   }
 }
 watch(() => props.ticket.key, readPick, { immediate: true })
@@ -190,6 +191,15 @@ watch(
     rulesOp = ''
     error.value = ''
     started.value = null
+  },
+)
+// Another plan approved, or this one withdrawn, here or elsewhere: no press repeats a launch kept of any other than the approved one, and
+// with none left the project's commands, which may have been that plan's, are read again.
+watch(
+  () => approved.value?.id,
+  (id, was) => {
+    if (op.value?.plan.id !== id) op.value = null
+    if (was && !id) void readPick()
   },
 )
 
