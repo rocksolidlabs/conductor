@@ -1,9 +1,11 @@
 package crew
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/session"
@@ -28,13 +30,17 @@ func noPlaceWords(err error) string {
 
 // waitsFor says what t waits for while nothing of it moves, "" for nothing: a
 // ready task, what keeps the pump from its start; a running one, its agent,
-// which rests without a result and not for its job. The caller holds e.mu.
+// which rests without a result and not for its job; a check that gave its answer,
+// the tests beside it. The caller holds e.mu.
 func (r *run) waitsFor(t *task) string {
 	if len(t.holds) > 0 {
 		return ""
 	}
 	if a := t.active(); a != nil && a.state == ledger.AttemptRunning && a.rests && !a.jobPending() {
 		return a.m.def.Name + " ended its turn without a result"
+	}
+	if w := r.reviewed(t); w != nil && t.state == ledger.TaskVerifying && w.result.testing() {
+		return "waits for the tests: " + w.result.openTests()
 	}
 	if t.state != ledger.TaskReady || r.paused || r.holdsStarts() || r.stoppedAt != nil || r.ctx.Err() != nil || r.waiting() != "" {
 		return ""
@@ -63,4 +69,31 @@ func (e *Engine) noteRest(r *run, a *attempt) {
 		a.rests = !a.rests
 		r.touch()
 	}
+}
+
+// noteAsks notes since when a's agent waits for a person, by its session's entry and
+// the state that goes with it, and records the wait once it goes on.
+func (e *Engine) noteAsks(r *run, a *attempt, entry session.ActivityEntry, state session.AttentionState) {
+	if entry.Type != session.ActivityAttention {
+		return
+	}
+	asks := state == session.AttentionNeedsInput
+	e.mu.Lock()
+	since := a.asked
+	if !asks {
+		a.asked = time.Time{}
+	} else if since.IsZero() {
+		a.asked = entry.At
+	}
+	e.mu.Unlock()
+	if asks || since.IsZero() {
+		return
+	}
+	go func() {
+		if err := e.transact(context.Background(), r, func() tx {
+			return ev("agent.waited", map[string]any{"task": a.t.def.ID, "attempt": a.n, "since": since, "until": entry.At})
+		}, nil); err != nil {
+			e.afterTransact(r, err)
+		}
+	}()
 }

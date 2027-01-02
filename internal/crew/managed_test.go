@@ -247,6 +247,21 @@ func (l *fakeLedger) CheckLog(ctx context.Context, runID, taskID string, n int, 
 	return ledger.CheckRow{}, false, nil
 }
 
+// Ran reads the receipts as last put, as the ledger's does.
+func (l *fakeLedger) Ran(ctx context.Context, under string, argv []string, failed bool) ([]ledger.CheckRow, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []ledger.CheckRow
+	for i := len(l.checks) - 1; i >= 0; i-- {
+		c := l.checks[i]
+		if slices.Contains([]string{ledger.PhaseCheck, ledger.PhaseVerify, ledger.PhaseBase}, c.Phase) && c.State == ledger.CheckFinished && (failed || c.Error == "") && slices.Equal(c.Argv, argv) && strings.HasPrefix(c.Dir, under) {
+			c.Log = nil
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 // CheckChanged reads the paths from the receipt's finished event, as the
 // ledger's does: the one naming k.
 func (l *fakeLedger) CheckChanged(ctx context.Context, runID, taskID string, n int, id string, k int) ([]string, error) {

@@ -1,0 +1,570 @@
+package crew
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
+	"github.com/rocksolidlabs/conductor/internal/session"
+)
+
+// A result's full tests run beside the check of it: what they find is in the one
+// list the work goes back with, and only what this change broke.
+
+// besideCrew is the crew a ticket's Start makes: one who builds, and one whose
+// check starts beside the full tests.
+func besideCrew(dir string, checks ...Check) Crew {
+	build, check := work("build", "lead"), review("check", "critic", "build")
+	build.Checks, check.BesideTests = checks, true
+	return repoCrew(dir, build, check)
+}
+
+// whenOpen is a test that passes once the file gate is there.
+func whenOpen(id, gate string) Check {
+	return Check{ID: id, Argv: []string{"sh", "-c", `while [ ! -e "$1" ]; do sleep 0.02; done`, "sh", gate}}
+}
+
+// built is what says that the work builds.
+var built = Check{ID: "compiles", Argv: []string{"test", "-f", "built.txt"}, Builds: true}
+
+// suiteRepo is a repository whose tests (sh tests.sh) fail for each file in fails,
+// with those given there from the start, and pass for each in works. They print what
+// no tool does, and nobody could have been told of.
+func suiteRepo(t *testing.T, fails ...string) (dir string, suite Check) {
+	t.Helper()
+	dir = newRepo(t)
+	writeFile(t, filepath.Join(dir, "tests.sh"), `n=0; bad=0
+for f in works/*; do [ -e "$f" ] && echo "${f#works/} ist gut" && n=$((n+1)); done
+for f in fails/*; do [ -e "$f" ] && echo "${f#fails/} ist kaputt" && n=$((n+1)) && bad=1; done
+echo "$n in $(date +%s%N)ns, hier: $PWD"; exit $bad
+`)
+	for _, f := range append([]string{"works/.keep", "fails/.keep"}, fails...) {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dir, f), "x\n")
+	}
+	commitAll(t, dir, "tests")
+	return dir, Check{ID: "unit", Argv: []string{"sh", "tests.sh"}}
+}
+
+// approve has the n-th check approve the work, with the findings as remarks.
+func approve(t *testing.T, e *Engine, runID string, n int, remarks ...Finding) {
+	t.Helper()
+	submit(t, e, attemptRunning(t, e, runID, "check", n).Attempt.SessionID, Result{Verdict: VerdictApproved, Summary: "it works", Findings: remarks})
+}
+
+// receipts are an attempt's, each as last put.
+func receipts(l *fakeLedger, runID, taskID string, n int) []ledger.CheckRow {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lastChecks(runID, taskID, n)
+}
+
+// testsOf are the tests of the work's result.
+func testsOf(t *testing.T, e *Engine, runID string) []Test {
+	t.Helper()
+	b := taskOf(t, e, runID, "build")
+	if b.Result == nil {
+		t.Fatalf("the work has no result: %+v", b)
+	}
+	return b.Result.Tests
+}
+
+func TestTheFullTestsRunBesideTheCheck(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "gate")
+	e, _, l := managedEngine(t)
+	run := launchManaged(t, e, besideCrew(newRepo(t), whenOpen("full", gate), built))
+	commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", "1\n", "built")
+	// It builds, so its check starts while the tests run.
+	approve(t, e, run.ID, 1)
+	c := waitTaskWhere(t, e, run.ID, "check", "waiting for the tests", func(ts TaskState) bool { return ts.Waits != "" })
+	if c.State != ledger.TaskVerifying || c.Waits != "waits for the tests: full" {
+		t.Fatalf("the check that has answered: %+v", c)
+	}
+	if b := taskOf(t, e, run.ID, "build"); b.State != ledger.TaskSucceeded || !slices.Equal(b.Result.Tests, []Test{{Phase: "check", ID: "full", State: TestRuns}}) {
+		t.Fatalf("the work while its tests run: %+v, its result %+v", b, b.Result)
+	}
+	if r, _ := e.Get(run.ID); r.Outcome != "" {
+		t.Fatalf("the run ended before its tests did: %q", r.Outcome)
+	}
+	writeFile(t, gate, "")
+	waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+	passed := []Test{{Phase: "check", ID: "full", State: TestPassed, K: 1}}
+	if c := taskOf(t, e, run.ID, "check"); c.Result.Verdict != VerdictApproved || len(c.Result.Findings) != 0 || !slices.Equal(testsOf(t, e, run.ID), passed) {
+		t.Fatalf("the check's result: %+v, the tests %+v", c.Result, testsOf(t, e, run.ID))
+	}
+	if kept := decodeResult(l.attemptRow(t, run.ID, "build", 1).Result).Tests; !slices.Equal(kept, passed) {
+		t.Fatalf("the tests as the ledger has them: %+v", kept)
+	}
+}
+
+func TestWorkThatDoesNotBuildGoesBackBeforeItsCheck(t *testing.T) {
+	ran := filepath.Join(t.TempDir(), "ran")
+	e, _, l := managedEngine(t)
+	run := launchManaged(t, e, besideCrew(newRepo(t), Check{ID: "full", Argv: []string{"touch", ran}}, built))
+	commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "other.txt", "1\n", "not built")
+	md, _ := taskFileOf(t, attemptRunning(t, e, run.ID, "build", 2))
+	if !strings.Contains(md, "Attempt 1 failed at check compiles") {
+		t.Fatalf("the next attempt is told:\n%s", md)
+	}
+	if c := taskOf(t, e, run.ID, "check"); c.Attempts != 0 {
+		t.Fatalf("the check of work that does not build: %+v", c)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("the tests of work that does not build ran")
+	}
+	if n := len(receipts(l, run.ID, "build", 1)); n != 1 {
+		t.Fatalf("what does not build was run %d times", n)
+	}
+}
+
+// A test that fails twice is in the list of the check, whatever the check says,
+// with its log; the fix has it, and the check after the fix leaves it to Conductor.
+func TestWhatTheTestsFindIsInTheOneList(t *testing.T) {
+	dir, suite := suiteRepo(t)
+	e, _, _ := managedEngine(t)
+	run := launchManaged(t, e, besideCrew(dir, built, suite))
+	b := attemptRunning(t, e, run.ID, "build", 1)
+	writeFile(t, filepath.Join(b.Attempt.Worktree, "fails", "New"), "x\n")
+	commitResult(t, e, b, "built.txt", "1\n", "built")
+	approve(t, e, run.ID, 1, Finding{Severity: "nit", Message: "a remark"})
+
+	fix := attemptRunning(t, e, run.ID, "build", 2)
+	md, f := taskFileOf(t, fix)
+	remark := Finding{Severity: "nit", Message: "a remark"}
+	if f.Repair == nil || f.Repair.Attempt != 1 || len(f.Repair.Findings) != 2 || f.Repair.Findings[1] != remark {
+		t.Fatalf("what the fix is given: %+v", f.Repair)
+	}
+	// Named by what it prints with the change and not without.
+	if got := f.Repair.Findings[0]; !strings.HasPrefix(got.Message, "The test unit fails: New ist kaputt 1 in ") || got.Severity != "blocker" || got.Blocks != BlocksTest || got.Receipt != run.ID+"/build/1/check/unit/2" {
+		t.Fatalf("the test among them: %+v", got)
+	}
+	if !strings.Contains(md, "New ist kaputt") || !strings.Contains(md, ".conductor/previous/check-unit.log") {
+		t.Fatalf("the fix is told:\n%s", md)
+	}
+	if log, err := os.ReadFile(filepath.Join(fix.Attempt.Worktree, ".conductor", "previous", "check-unit.log")); err != nil || !strings.HasPrefix(string(log), "New ist kaputt\n") {
+		t.Fatalf("the test's log beside the task: %q %v", log, err)
+	}
+
+	runGit(t, fix.Attempt.Worktree, "rm", "-q", "fails/New")
+	commitResult(t, e, fix, "built.txt", "2\n", "mended")
+	rv := attemptRunning(t, e, run.ID, "check", 2)
+	if md, f := taskFileOf(t, rv); f.Before == nil || !slices.Equal(f.Before.Findings, []Finding{remark}) || !slices.Equal(f.Before.Tests, []string{"unit"}) || !strings.Contains(md, "- the test unit, which Conductor runs again itself\n- nit: a remark\n") {
+		t.Fatalf("the check after the fix is told %+v:\n%s", f.Before, md)
+	}
+	approve(t, e, run.ID, 2)
+	waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+	if got := testsOf(t, e, run.ID); len(got) != 1 || got[0].State != TestPassed {
+		t.Fatalf("the tests of the fix: %+v", got)
+	}
+}
+
+func TestATestThatFailedOnlyOnceIsNotHeld(t *testing.T) {
+	once := filepath.Join(t.TempDir(), "once")
+	e, _, l := managedEngine(t)
+	run := launchManaged(t, e, besideCrew(newRepo(t), Check{ID: "flaky", Argv: []string{"sh", "-c", `echo one is fine; [ -e "$1" ] || { touch "$1"; echo two is too slow; exit 1; }; echo two is fine`, "sh", once}}))
+	commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", "1\n", "built")
+	approve(t, e, run.ID, 1)
+	waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+	if got, want := testsOf(t, e, run.ID), (Test{Phase: "check", ID: "flaky", State: TestPassed, K: 2, Words: "passed when run once more; the first time: two is too slow"}); len(got) != 1 || got[0] != want {
+		t.Fatalf("the test that failed once: %+v", got)
+	}
+	if rows := receipts(l, run.ID, "build", 1); len(rows) != 2 || rows[0].Exit != 1 || rows[1].Exit != 0 {
+		t.Fatalf("both runs are kept: %+v", rows)
+	}
+}
+
+func TestWhatFailsWithoutTheChangeIsNotHeld(t *testing.T) {
+	dir, suite := suiteRepo(t, "fails/Old")
+	// The tests use what the build makes, wherever they run.
+	build := Check{ID: "compile", Argv: []string{"sh", "-c", "echo program > made"}, Builds: true}
+	suite.Argv = []string{"sh", "-c", "cat made && sh tests.sh"}
+	lint := Check{ID: "lint", Argv: []string{"sh", "-c", "echo 3 problems; exit 1"}}
+	e, _, l := managedEngine(t)
+	ends := func() (runID string) {
+		t.Helper()
+		run := launchManaged(t, e, besideCrew(dir, build, suite, lint))
+		b := attemptRunning(t, e, run.ID, "build", 1)
+		commitResult(t, e, b, "built.txt", "1\n", "built")
+		approve(t, e, run.ID, 1)
+		waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+		if _, err := os.Stat(b.Attempt.Worktree + ".base"); !os.IsNotExist(err) {
+			t.Fatalf("the checkout without the change is still there: %v", err)
+		}
+		return run.ID
+	}
+	first := ends()
+	got := testsOf(t, e, first)
+	if want := (Test{Phase: "check", ID: "lint", State: TestBefore, K: 2, Base: first + "/build/1/base/lint/3", Words: "exited 1: 3 problems"}); len(got) != 2 || got[0].State != TestBefore || got[1] != want {
+		t.Fatalf("the tests that fail without the change too: %+v", got)
+	}
+	// What those files did is known by now, and the next one's do not run on them again.
+	// They run on its result, the same files as the first's, and the build before them.
+	next := ends()
+	if got := testsOf(t, e, next); len(got) != 2 || got[0].State != TestBefore || got[1].State != TestBefore || got[1].Base != first+"/build/1/base/lint/3" {
+		t.Fatalf("the next one's: %+v", got)
+	}
+	if n := l.count(next, "step.started"); n != 0 {
+		t.Fatalf("the next one ran %d tests without its change", n)
+	}
+}
+
+// A test that fails without the change too but does not print the same there is for the
+// check's agent to judge, which reads any language: it compares the two before its
+// verdict stands. What it finds is held, and nothing else of that test.
+func TestTheCheckComparesWhatFailsOtherwise(t *testing.T) {
+	for _, tc := range []struct {
+		name, adds string
+		finds      []Finding
+	}{
+		{"a test that passes is new", "works/New", nil},
+		{"a test that fails is new", "fails/New", []Finding{{Severity: "blocker", Message: "New is broken", Blocks: BlocksBreak}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, suite := suiteRepo(t, "fails/Old")
+			e, fl, l := managedEngine(t)
+			run := launchManaged(t, e, besideCrew(dir, suite))
+			b := attemptRunning(t, e, run.ID, "build", 1)
+			writeFile(t, filepath.Join(b.Attempt.Worktree, tc.adds), "x\n")
+			commitResult(t, e, b, "built.txt", "1\n", "built")
+			s, _ := fl.attemptSession(t, attemptRunning(t, e, run.ID, "check", 1))
+			s.SetAttention(session.AttentionWorking, "", session.SourceAPI)
+			approve(t, e, run.ID, 1)
+			c := waitTaskWhere(t, e, run.ID, "check", "asked to compare", func(ts TaskState) bool {
+				return l.count(run.ID, "result.returned") == 1 && ts.State == ledger.TaskRunning
+			})
+			beside := filepath.Join(c.Attempt.Worktree, ".conductor")
+			md, err := os.ReadFile(filepath.Join(beside, "compare.md"))
+			if added := tc.adds[len("works/"):] + " ist "; err != nil || !strings.Contains(string(md), "  "+added) || strings.Contains(string(md), "Old ist") || !strings.Contains(string(md), "`.conductor/compare/unit.without.log`") {
+				t.Fatalf("what there is to compare (%v):\n%s", err, md)
+			}
+			for name, want := range map[string]bool{"unit.log": true, "unit.without.log": false} {
+				if log, err := os.ReadFile(filepath.Join(beside, "compare", name)); err != nil || !strings.Contains(string(log), "Old ist kaputt") || strings.Contains(string(log), "New ist") != want {
+					t.Fatalf("%s: %q %v", name, log, err)
+				}
+			}
+			waitLogged(t, e, run.ID, "handoff delivered from Conductor to critic", 1, 10*time.Second)
+			// The turn that handed it in ends: nothing to be reminded of. The next one is.
+			check := runOf(t, e, run.ID).task("check")
+			for _, want := range []bool{false, true} {
+				s.SetAttention(session.AttentionDone, "it works", session.SourceAPI)
+				e.mu.Lock()
+				got := check.active().reminded
+				e.mu.Unlock()
+				if got != want {
+					t.Fatalf("a done while it compares: reminded %v, want %v", got, want)
+				}
+				s.SetAttention(session.AttentionWorking, "", session.SourceAPI)
+			}
+			verdict := VerdictApproved
+			if tc.finds != nil {
+				verdict = VerdictNeedsChanges
+			}
+			submit(t, e, c.Attempt.SessionID, Result{Verdict: verdict, Summary: "compared", Findings: tc.finds})
+			if tc.finds != nil {
+				if _, f := taskFileOf(t, attemptRunning(t, e, run.ID, "build", 2)); !slices.Equal(f.Repair.Findings, tc.finds) {
+					t.Fatalf("what the fix is given: %+v", f.Repair.Findings)
+				}
+				return
+			}
+			waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+			if got := testsOf(t, e, run.ID); len(got) != 1 || got[0].State != TestDiffers || got[0].K != 2 || got[0].Base != run.ID+"/build/1/base/unit/3" {
+				t.Fatalf("the test: %+v", got)
+			}
+		})
+	}
+}
+
+// Where its agent is gone there is nobody to compare, and the test counts.
+func TestWhatNobodyComparesIsHeld(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "gate")
+	dir, suite := suiteRepo(t, "fails/Old")
+	e, fl, _ := managedEngine(t)
+	run := launchManaged(t, e, besideCrew(dir, whenOpen("first", gate), suite))
+	b := attemptRunning(t, e, run.ID, "build", 1)
+	writeFile(t, filepath.Join(b.Attempt.Worktree, "works", "New"), "x\n")
+	commitResult(t, e, b, "built.txt", "1\n", "built")
+	c := attemptRunning(t, e, run.ID, "check", 1)
+	approve(t, e, run.ID, 1)
+	critic, _ := fl.attemptSession(t, c)
+	if err := critic.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitTrue(t, "the check's session ended", func() bool {
+		r, _ := e.Get(run.ID)
+		return r.Members[1].Status == MemberEnded
+	})
+	open(t, gate)
+	if _, f := taskFileOf(t, attemptRunning(t, e, run.ID, "build", 2)); len(f.Repair.Findings) != 1 || !strings.HasPrefix(f.Repair.Findings[0].Message, "The test unit fails: New ist gut") {
+		t.Fatalf("what the fix is given: %+v", f.Repair.Findings)
+	}
+}
+
+// What both runs of a test print on the result, and the one without the change does
+// not, is what the change broke, whatever the language. The outputs are the tools' own
+// (testdata/outputs), of a project with one test that fails from the start: as it was
+// (old), and run twice each with a change that breaks nothing (same), that breaks
+// another test beside the first (worse) and that breaks it in the first's place (swap).
+func TestWhatIsNewInAnOutputOfAnyLanguage(t *testing.T) {
+	r := &run{cwd: "/p"}
+	files, err := filepath.Glob("testdata/outputs/*.txt")
+	if err != nil || len(files) < 15 {
+		t.Fatalf("%d tools (%v)", len(files), err)
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := map[string]ledger.CheckRow{}
+		for _, part := range strings.Split(string(b), "\n=====[ ")[1:] {
+			name, log, _ := strings.Cut(part, " ]=====\n")
+			name, folder, _ := strings.Cut(name, " in ")
+			rows[name] = ledger.CheckRow{Dir: "/p/.conductor/worktrees/r1/" + folder, Log: []byte(log), Total: int64(len(log)), Exit: 1}
+		}
+		fresh := func(variant string) []string {
+			second := rows[variant+"2"]
+			return r.onlyIn(rows[variant+"1"], rows["old"], &second)
+		}
+		tool := strings.TrimSuffix(filepath.Base(f), ".txt")
+		if got := fresh("same"); len(got) != 0 {
+			t.Errorf("%s: a change that breaks nothing prints %q", tool, got)
+		}
+		for _, variant := range []string{"worse", "swap"} {
+			got := ran{row: rows[variant+"2"], words: "exited 1"}.with(fresh(variant))
+			if !strings.Contains(strings.ToLower(got), "div") {
+				t.Errorf("%s: a change that breaks division (%s) prints %q", tool, variant, got)
+			}
+		}
+	}
+}
+
+// What varies by itself is told by the two runs on the same files, and is no reason to
+// take one failure for another.
+func TestWhatVariesIsToldByTwoRuns(t *testing.T) {
+	r := &run{cwd: "/p"}
+	out := func(folder, log string) ledger.CheckRow {
+		return ledger.CheckRow{Dir: "/p/.conductor/worktrees/r1/" + folder + "/sub", Log: []byte(log)}
+	}
+	for _, tc := range []struct{ name, first, second, base, want string }{
+		{"a seed", "seed 33316\nA broken", "seed 27455\nA broken", "seed 99001\nA broken", ""},
+		{"a time", "A broken (0.01s)\nin 1m 23s", "A broken (0.01s)\nin 1m 23s", "A broken (0.02s)\nin 43s", ""},
+		{"a parameter", "port[9090] broken", "port[9090] broken", "port[8080] broken", "port[9090] broken"},
+		{"the order of marks", "..F.", "..F.", "F\nA broken\n...", ""},
+		{"one more mark", ".FF.", "F.F.", "..F.", "F"},
+		{"the order of a list", "1) A broken\n2) B broken", "1) A broken\n2) B broken", "1) B broken\n2) A broken", ""},
+		{"the checkout", "at /p/.conductor/worktrees/r1/build.1.check/sub/a.x:7", "at /p/.conductor/worktrees/r1/build.1.check/sub/a.x:7", "at /p/.conductor/worktrees/r1/build.1.base/sub/a.x:7", ""},
+		{"a colour", "\x1b[31mA broken\x1b[0m", "A broken", "A broken", ""},
+		{"once alone", "installing\nA broken\nB broken", "up to date\nA broken", "compiling\nA broken", ""},
+		{"twice as often", "broken\nbroken", "broken\nbroken", "broken", "broken"},
+		{"how many", "2 broken", "2 broken", "1 broken", "2 broken"},
+	} {
+		first, second := out("build.1.check", tc.first), out("build.1.check", tc.second)
+		if got := strings.Join(r.onlyIn(first, out("build.1.base", tc.base), &second), "\n"); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The test that still fails after the fix asks a person, as what the check finds does.
+func TestATestThatFailsAfterTheFixAsks(t *testing.T) {
+	dir, suite := suiteRepo(t)
+	e, _, _ := managedEngine(t)
+	run := launchManaged(t, e, besideCrew(dir, suite))
+	b := attemptRunning(t, e, run.ID, "build", 1)
+	writeFile(t, filepath.Join(b.Attempt.Worktree, "fails", "New"), "x\n")
+	commitResult(t, e, b, "built.txt", "1\n", "built")
+	approve(t, e, run.ID, 1)
+	commitResult(t, e, attemptRunning(t, e, run.ID, "build", 2), "built.txt", "2\n", "not mended")
+	if md, _ := taskFileOf(t, attemptRunning(t, e, run.ID, "check", 2)); !strings.Contains(md, "- the test unit, which Conductor runs again itself\n") || !strings.Contains(md, "is what changed. Try what the change touches") {
+		t.Fatalf("the check after the fix, with nothing of its own to try again, is told:\n%s", md)
+	}
+	approve(t, e, run.ID, 2)
+	if c := waitTask(t, e, run.ID, "check", ledger.TaskFailed, 2); !c.Asks() || c.Reason != "unit failed after the fix" || len(c.Result.Faults()) != 1 || !strings.HasPrefix(c.Result.Faults()[0], "The test unit fails: New ist kaputt") {
+		t.Fatalf("the question: %+v, %q", c, c.Result.Faults())
+	}
+	if _, err := e.Accept(t.Context(), run.ID, "Nate", Command{ID: "take-1"}, "check"); err != nil {
+		t.Fatal(err)
+	}
+	waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+}
+
+// A version whose tests passed is not tested again, in whatever run: the result
+// there is counts, and stands with this one's receipts.
+func TestAVersionThatPassedIsNotTestedAgain(t *testing.T) {
+	dir, count := newRepo(t), filepath.Join(t.TempDir(), "count")
+	e, _, l := managedEngine(t)
+	full := Check{ID: "full", Argv: []string{"sh", "-c", `echo x >> "$1"; echo all fine`, "sh", count}}
+	runs := func(content string) (string, int) {
+		t.Helper()
+		run := launchManaged(t, e, besideCrew(dir, full))
+		commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", content, "built")
+		approve(t, e, run.ID, 1)
+		waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
+		b, _ := os.ReadFile(count)
+		return run.ID, strings.Count(string(b), "x")
+	}
+	first, n := runs("1\n")
+	if n != 1 {
+		t.Fatalf("the first version ran its tests %d times", n)
+	}
+	again, n := runs("1\n")
+	if got, want := testsOf(t, e, again), (Test{Phase: "check", ID: "full", State: TestPassed, K: 1, Words: "passed before, on the same files"}); n != 1 || len(got) != 1 || got[0] != want {
+		t.Fatalf("the same version again ran its tests, %d times in all: %+v", n, got)
+	}
+	was, is := receipts(l, first, "build", 1)[0], receipts(l, again, "build", 1)[0]
+	if is.State != ledger.CheckFinished || is.Subject != taskOf(t, e, again, "build").Result.Commit || string(is.Log) != string(was.Log) || !is.FinishedAt.Equal(was.FinishedAt) {
+		t.Fatalf("its receipt: %+v, the one it is of: %+v", is, was)
+	}
+	if _, n = runs("2\n"); n != 2 {
+		t.Fatalf("another version did not run its tests: %d in all", n)
+	}
+}
+
+// The tests end with the result they are of: with the run, and when it is taken back.
+func TestTheTestsEndWithTheirResult(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "gate")
+	e, _, l := managedEngine(t)
+	run := launchManaged(t, e, besideCrew(newRepo(t), whenOpen("full", gate)))
+	commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", "1\n", "built")
+	attemptRunning(t, e, run.ID, "check", 1)
+	waitTrue(t, "the test to run", func() bool { return l.count(run.ID, "check.running") == 1 })
+	stopRun(t, e, run.ID)
+	if rows := receipts(l, run.ID, "build", 1); len(rows) != 1 || rows[0].State != ledger.CheckInterrupted {
+		t.Fatalf("the test of a stopped run: %+v", rows)
+	}
+
+	// A continuation runs the tests that had not ended, and then checks the work.
+	next := continueRun(t, e, run.ID)
+	approve(t, e, next.ID, 2)
+	if c := waitTaskWhere(t, e, next.ID, "check", "waiting for the tests", func(ts TaskState) bool { return ts.Waits != "" }); c.Waits != "waits for the tests: full" {
+		t.Fatalf("the check in the continuation: %+v", c)
+	}
+	writeFile(t, gate, "")
+	waitOutcome(t, e, next.ID, ledger.OutcomeSucceeded)
+}
+
+// A continuation whose tests had ended takes them as they are.
+func TestAContinuationKeepsTheTestsThatEnded(t *testing.T) {
+	dir, suite := suiteRepo(t)
+	e, _, l := managedEngine(t)
+	run := launchManaged(t, e, besideCrew(dir, suite))
+	b := attemptRunning(t, e, run.ID, "build", 1)
+	writeFile(t, filepath.Join(b.Attempt.Worktree, "fails", "New"), "x\n")
+	commitResult(t, e, b, "built.txt", "1\n", "built")
+	attemptRunning(t, e, run.ID, "check", 1)
+	waitTaskWhere(t, e, run.ID, "build", "tested", func(ts TaskState) bool { return ts.Result != nil && ts.Result.Tests[0].State == TestFailed })
+	stopRun(t, e, run.ID)
+	next := continueRun(t, e, run.ID)
+	approve(t, e, next.ID, 2)
+	if _, f := taskFileOf(t, attemptRunning(t, e, next.ID, "build", 2)); len(f.Repair.Findings) != 1 || f.Repair.Findings[0].Receipt != run.ID+"/build/1/check/unit/2" {
+		t.Fatalf("what the fix is given in the continuation: %+v", f.Repair)
+	}
+	if n := l.count(next.ID, "check.started"); n != 0 {
+		t.Fatalf("the continuation ran %d of the tests again", n)
+	}
+}
+
+// Work that anything else waits for is tested before it is accepted, as ever, and so
+// is that of a check not said to start beside the tests.
+func TestWorkThatOthersNeedIsTestedFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		crew func(dir string) Crew
+	}{
+		{"another needs it", func(dir string) Crew {
+			c := besideCrew(dir, Check{ID: "full", Argv: []string{"false"}})
+			docs := repoCrew(dir, work("docs", "writer", "build"))
+			c.Members, c.Tasks = append(c.Members, docs.Members...), append(c.Tasks, docs.Tasks...)
+			return c
+		}},
+		{"its check waits", func(dir string) Crew {
+			c := besideCrew(dir, Check{ID: "full", Argv: []string{"false"}})
+			c.Tasks[1].BesideTests = false
+			return c
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _, l := managedEngine(t)
+			run := launchManaged(t, e, tc.crew(newRepo(t)))
+			commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", "1\n", "built")
+			if md, _ := taskFileOf(t, attemptRunning(t, e, run.ID, "build", 2)); !strings.Contains(md, "Attempt 1 failed at check full") || l.count(run.ID, "check.finished") != 1 {
+				t.Fatalf("the next attempt is told, after %d runs of the test:\n%s", l.count(run.ID, "check.finished"), md)
+			}
+			if c := taskOf(t, e, run.ID, "check"); c.Attempts != 0 {
+				t.Fatalf("the check before the tests passed: %+v", c)
+			}
+		})
+	}
+}
+
+// Who builds runs the tests of what it changes, and who checks runs none: both are
+// told so, and a job that is one of the tests is answered, never run.
+func TestTheTestsAreLeftToConductor(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		t.Run(fmt.Sprintf("yolo %v", on), func(t *testing.T) {
+			gate := filepath.Join(t.TempDir(), "gate")
+			e, _, l := managedEngine(t)
+			full := whenOpen("full", gate)
+			crew := besideCrew(newRepo(t), full, built)
+			crew.Yolo = &on
+			run, jobs := launchManaged(t, e, crew), "such as compiles"
+			if on {
+				jobs = "the command as `argv`"
+			}
+			ask := func(ts TaskState, want string) {
+				t.Helper()
+				asks := []JobAsk{{Check: "full"}}
+				if on {
+					asks = append(asks, JobAsk{Argv: full.Argv})
+				}
+				for _, a := range asks {
+					if _, err := e.AskJob(t.Context(), ts.Attempt.SessionID, a); err == nil || !strings.Contains(err.Error(), want) {
+						t.Errorf("the job %+v is answered: %v", a, err)
+					}
+				}
+			}
+			b := attemptRunning(t, e, run.ID, "build", 1)
+			if md, _ := taskFileOf(t, b); !strings.Contains(md, "- compiles: `test -f built.txt`, before anyone checks your work") || !strings.Contains(md, "`, while your work is checked: what fails without your change too is not held against it\n") || !strings.Contains(md, "Run only the tests of what you change, such as the test file beside it. Leave all of them (full) to Conductor") || !strings.Contains(md, jobs) || strings.Contains(md, "such as full") {
+				t.Errorf("who builds is told:\n%s", md)
+			}
+			ask(b, "Conductor runs full on your result itself, while it is checked. Run only the tests of what you change")
+			commitResult(t, e, b, "built.txt", "1\n", "built")
+			c := attemptRunning(t, e, run.ID, "check", 1)
+			if md, _ := taskFileOf(t, c); !strings.Contains(md, "Conductor runs the tests (full) on this commit while you check it") || !strings.Contains(md, jobs) {
+				t.Errorf("who checks is told:\n%s", md)
+			}
+			ask(c, "Conductor runs full on this commit itself, and adds to your findings what the change broke: it has not ended")
+			writeFile(t, gate, "")
+			waitTaskWhere(t, e, run.ID, "build", "tested", func(ts TaskState) bool { return ts.Result != nil && ts.Result.Tests[0].State == TestPassed })
+			ask(c, "what the change broke: it passed")
+			if n := l.count(run.ID, "step.started"); n != 0 {
+				t.Errorf("%d jobs ran", n)
+			}
+		})
+	}
+}
+
+// Every result fits what the ledger keeps with its tests' words, however long.
+func TestTheWordsOfTheTestsFitTheLedger(t *testing.T) {
+	long := strings.Repeat("<", ledger.MaxPayload)
+	var res Result
+	var of taskResult
+	for i := range maxTests {
+		of.tests = append(of.tests, Test{Phase: ledger.PhaseVerify, ID: fmt.Sprintf("%s%d", strings.Repeat("x", 38), i%10), State: TestFailed, K: 1 << 20, Base: strings.Repeat("x", 200), Words: testWords(long)})
+	}
+	of.addFailedTests(strings.Repeat("x", 120), &res, false)
+	rp := TaskRepair{Findings: res.repairFindings()}
+	for what, v := range map[string]any{"the work's tests": Result{Tests: of.tests}, "the check's list": res, "the repair": rp} {
+		if b, err := json.Marshal(v); err != nil || len(b) > ledger.MaxTests {
+			t.Errorf("%s: %d bytes, more than the %d kept for them (%v)", what, len(b), ledger.MaxTests, err)
+		}
+	}
+}

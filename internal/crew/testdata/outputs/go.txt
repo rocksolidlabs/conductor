@@ -1,0 +1,60 @@
+
+=====[ old in build.1.base ]=====
+--- FAIL: TestSubtracts (0.00s)
+    calc_test.go:13: got 6, want 4
+FAIL
+FAIL	example.com/calc	0.014s
+?   	example.com/calc/other	[no test files]
+FAIL
+
+=====[ same1 in build.1.check ]=====
+--- FAIL: TestSubtracts (0.00s)
+    calc_test.go:13: got 6, want 4
+FAIL
+FAIL	example.com/calc	0.018s
+?   	example.com/calc/other	[no test files]
+FAIL
+
+=====[ same2 in build.1.check ]=====
+--- FAIL: TestSubtracts (0.00s)
+    calc_test.go:13: got 6, want 4
+FAIL
+FAIL	example.com/calc	0.027s
+?   	example.com/calc/other	[no test files]
+FAIL
+
+=====[ worse1 in build.3.check ]=====
+--- FAIL: TestSubtracts (0.00s)
+    calc_test.go:13: got 6, want 4
+--- FAIL: TestDivides (0.00s)
+    div_test.go:7: got 12, want 3
+FAIL
+FAIL	example.com/calc	0.025s
+?   	example.com/calc/other	[no test files]
+FAIL
+
+=====[ worse2 in build.3.check ]=====
+--- FAIL: TestSubtracts (0.00s)
+    calc_test.go:13: got 6, want 4
+--- FAIL: TestDivides (0.00s)
+    div_test.go:7: got 12, want 3
+FAIL
+FAIL	example.com/calc	0.021s
+?   	example.com/calc/other	[no test files]
+FAIL
+
+=====[ swap1 in build.4.check ]=====
+--- FAIL: TestDivides (0.00s)
+    div_test.go:7: got 12, want 3
+FAIL
+FAIL	example.com/calc	0.025s
+?   	example.com/calc/other	[no test files]
+FAIL
+
+=====[ swap2 in build.4.check ]=====
+--- FAIL: TestDivides (0.00s)
+    div_test.go:7: got 12, want 3
+FAIL
+FAIL	example.com/calc	0.026s
+?   	example.com/calc/other	[no test files]
+FAIL

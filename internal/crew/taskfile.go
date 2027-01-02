@@ -122,6 +122,9 @@ type TaskFile struct {
 	// may by their id (job.go).
 	yolo bool
 	jobs []string
+	// tests are the ids of what Conductor runs on the result beside its review
+	// (tests.go): its builder's, and its review's.
+	tests []string
 	// subjectLabel and subjectFrom are the origin's label and where the
 	// provider's words come from, which task.md quotes the subject with.
 	subjectLabel string
@@ -239,6 +242,9 @@ type TaskRepair struct {
 	Findings     []Finding      `json:"findings,omitempty"`
 	Request      *ChangeRequest `json:"request,omitempty"`
 	FindingsFrom *FindingsFrom  `json:"findingsFrom,omitempty"`
+	// Logs are the files of the whole logs of the tests among the findings, in the
+	// attempt's working directory.
+	Logs []string `json:"logs,omitempty"`
 }
 
 // FindingsFrom is the review task whose findings a person's request keeps:
@@ -314,9 +320,10 @@ type TaskManifest struct {
 // was cut from them (fitTaskFile); tr is a's worktree when the run has a
 // project manifest, whose identity the files name; blocks is the context
 // the providers gave a (askContext), none without. When the attempt before
-// failed at a check, its log is read from the ledger after e.mu is let go
-// (previousLog), for the files beside the task files. It takes e.mu.
-func (e *Engine) taskFile(ctx context.Context, r *run, a *attempt, tr *tree, blocks []TaskContext, handoff *TaskHandoff) (md, js, more []byte, log *checkLog, evidence []EvidenceRef, err error) {
+// failed at a check, or a test failed beside the review, its log is read from
+// the ledger after e.mu is let go (previousLogs), for the files beside the task
+// files. It takes e.mu.
+func (e *Engine) taskFile(ctx context.Context, r *run, a *attempt, tr *tree, blocks []TaskContext, handoff *TaskHandoff) (md, js, more []byte, logs []*checkLog, evidence []EvidenceRef, err error) {
 	e.mu.Lock()
 	t := a.t
 	f := TaskFile{Run: r.id, Crew: r.crewID, CrewName: r.name, Goal: r.goal, Task: t.def.ID, Attempt: a.n, MaxAttempts: maxAttemptsPerTask + t.extra, Member: a.m.def.Name, Role: a.m.def.Prompt, Kind: t.def.Kind,
@@ -324,6 +331,9 @@ func (e *Engine) taskFile(ctx context.Context, r *run, a *attempt, tr *tree, blo
 	f.Owner, f.OwnerFrom, f.People = taskPeople(Crew{People: r.people}, t.def)
 	f.Compare = compareFor(r.compare, r.plan, t.def.ID, r.base)
 	f.comparison = r.lanes != nil
+	for _, c := range r.testsBeside(a, tr) {
+		f.tests = append(f.tests, c.ch.ID)
+	}
 	if tr != nil {
 		f.Manifest = tr.task()
 	}
@@ -366,19 +376,19 @@ func (e *Engine) taskFile(ctx context.Context, r *run, a *attempt, tr *tree, blo
 		f.Checkpoint = c.api()
 	}
 	e.mu.Unlock()
+	var failed *TaskCheck
 	if p := f.Previous; p != nil && p.Check != nil {
 		// A copy: the one previousOf made may be an uncounted attempt's,
 		// kept for the attempt after it.
-		c := *p.Check
-		if log, err = e.previousLog(ctx, &c); err != nil {
-			return nil, nil, nil, nil, nil, err
-		}
-		prev := *p
-		prev.Check = &c
+		c, prev := *p.Check, *p
+		failed, prev.Check = &c, &c
 		f.Previous = &prev
 	}
+	if logs, err = e.previousLogs(ctx, failed, f.Repair); err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
 	md, js, more, err = fitTaskFile(f)
-	return md, js, more, log, evidence, err
+	return md, js, more, logs, evidence, err
 }
 
 // previousOf is the attempt before a as a's task file names it: the last
@@ -735,6 +745,13 @@ func (e *taskFileTooLarge) Error() string {
 	return fmt.Sprintf("the task files are %d and %d bytes with every part cut that can be, more than %d", e.md, e.js, maxTaskFile)
 }
 
+// writeTestLogs says where the logs of the tests among rp's findings are.
+func writeTestLogs(b *strings.Builder, rp *TaskRepair) {
+	if len(rp.Logs) > 0 {
+		fmt.Fprintf(b, "\nConductor ran the tests named there itself, each failed one twice. Their whole logs: `%s`.\n", strings.Join(rp.Logs, "`, `"))
+	}
+}
+
 // writeFindings writes a review task's findings, one list item each.
 func writeFindings(b *strings.Builder, findings []Finding) {
 	for _, fd := range findings {
@@ -870,6 +887,11 @@ func taskMarkdown(f TaskFile) string {
 			if ch.TimeoutSeconds > 0 {
 				fmt.Fprintf(&b, " (%ds)", ch.TimeoutSeconds)
 			}
+			if len(f.tests) > 0 && ch.Builds {
+				b.WriteString(", before anyone checks your work: one that fails sends it back at once")
+			} else if len(f.tests) > 0 {
+				b.WriteString(", while your work is checked: what fails without your change too is not held against it")
+			}
 			b.WriteString("\n")
 		}
 		b.WriteString("\n")
@@ -884,6 +906,7 @@ func taskMarkdown(f TaskFile) string {
 		}
 		b.WriteString(".\n\n")
 		writeFindings(&b, rp.Findings)
+		writeTestLogs(&b, rp)
 		b.WriteString("\nAddress each finding, or say in your summary why not; the review runs again on your result.\n\n")
 	}
 	if c := f.Checkpoint; c != nil {
@@ -963,17 +986,29 @@ func taskMarkdown(f TaskFile) string {
 	return b.String()
 }
 
-// writeJobs writes task.md's section on what its agent may hand over (job.go):
-// any command in Yolo, else the checks it may, nothing when there are none.
+// writeJobs writes task.md's section on the tests its agent runs itself, those it
+// leaves to Conductor (tests.go), and what it may hand over (job.go): any command in
+// Yolo, else the checks it may. Nothing when there are none of either.
 func writeJobs(b *strings.Builder, f TaskFile) {
-	what := "give the tool `task_job` the command as `argv`, or run `conductor task job -- COMMAND`"
-	if !f.yolo {
-		if len(f.jobs) == 0 {
-			return
-		}
-		what = fmt.Sprintf("give the tool `task_job` the id of one of the checks as `check`, such as %s, or run `conductor task job --check %s`", strings.Join(f.jobs[:min(len(f.jobs), 8)], ", "), f.jobs[0])
+	own, what := "Run a quick test of what you change yourself.", "give the tool `task_job` the command as `argv`, or run `conductor task job -- COMMAND`"
+	switch tests := strings.Join(f.tests, ", "); {
+	case tests == "":
+	case f.Kind == TaskReview:
+		own = fmt.Sprintf("Conductor runs the tests (%s) on this commit while you check it, and adds to your findings what the change broke. Leave them to it: try the work itself.", tests)
+	default:
+		own = fmt.Sprintf("Run only the tests of what you change, such as the test file beside it. Leave all of them (%s) to Conductor, which runs them on your result while it is checked. What your change broke comes back to you in one list with what the check finds.", tests)
 	}
-	fmt.Fprintf(b, "## Whole test suites and builds\n\nRun a quick test of what you change yourself. Hand over what is heavy: %s. It runs in your worktree once the machine has room, and the call answers when it has ended. If it goes on longer than that, end your turn: one line here tells you how it ended.\n\n", what)
+	switch {
+	case f.yolo:
+	case len(f.jobs) > 0:
+		what = fmt.Sprintf("give the tool `task_job` the id of one of the checks as `check`, such as %s, or run `conductor task job --check %s`", strings.Join(f.jobs[:min(len(f.jobs), 8)], ", "), f.jobs[0])
+	case len(f.tests) > 0:
+		fmt.Fprintf(b, "## Whole test suites and builds\n\n%s\n\n", own)
+		return
+	default:
+		return
+	}
+	fmt.Fprintf(b, "## Whole test suites and builds\n\n%s Hand over what is heavy: %s. It runs in your worktree once the machine has room, and the call answers when it has ended. If it goes on longer than that, end your turn: one line here tells you how it ended.\n\n", own, what)
 }
 
 // writeContext writes task.md's Context section: what the blocks are, then
@@ -1108,14 +1143,14 @@ func longestBacktickRun(s string) int {
 // is refused before anything is opened or written, and an attachment that
 // cannot be read, or whose size or SHA-256 is not the package's, is a
 // packageError; any file there already is refused, never written over.
-// With log (the attempt before failed at a check), its whole log goes in
-// previous/ through the same root, a write of it that fails a
-// receiptError (writePreviousLog). With evidence (a person's request whose
+// With logs (of the check that failed the attempt before, and the tests beside the
+// review), each goes whole in previous/ through the same root, a write of one that
+// fails a receiptError (writePreviousLogs). With evidence (a person's request whose
 // capture findings stand on a send's files), each file goes in evidence/
 // through the same root, copied through openEvidence (writeEvidence): one
 // that cannot be read, or whose size or SHA-256 is not the request's, is
 // an evidenceError.
-func writeTaskFiles(ctx context.Context, worktree, prefix string, md, js, more []byte, pkg *runPackage, open func(ctx context.Context, launch, sha256 string) (io.ReadCloser, error), log *checkLog,
+func writeTaskFiles(ctx context.Context, worktree, prefix string, md, js, more []byte, pkg *runPackage, open func(ctx context.Context, launch, sha256 string) (io.ReadCloser, error), logs []*checkLog,
 	evidence []EvidenceRef, openEvidence func(ctx context.Context, send, sha256 string) (io.ReadCloser, error)) error {
 	if pkg != nil {
 		if err := checkPackageFiles(pkg.p); err != nil {
@@ -1153,7 +1188,7 @@ func writeTaskFiles(ctx context.Context, worktree, prefix string, md, js, more [
 	if pkg != nil && len(pkg.p.Attachments) > 0 {
 		names = append(names, attachmentsDir)
 	}
-	if log != nil {
+	if len(logs) > 0 {
 		names = append(names, previousDir)
 	}
 	if len(evidence) > 0 {
@@ -1180,10 +1215,8 @@ func writeTaskFiles(ctx context.Context, worktree, prefix string, md, js, more [
 			return err
 		}
 	}
-	if log != nil {
-		if err := writePreviousLog(root, log); err != nil {
-			return err
-		}
+	if err := writePreviousLogs(root, logs); err != nil {
+		return err
 	}
 	if pkg != nil {
 		if err := writeAttachments(ctx, root, pkg, open); err != nil {
@@ -1193,29 +1226,34 @@ func writeTaskFiles(ctx context.Context, worktree, prefix string, md, js, more [
 	return writeEvidence(ctx, root, evidence, openEvidence)
 }
 
-// writePreviousLog writes the log of the check that failed the attempt
-// before in previous/ through root. Its error is a receiptError (a disk
-// full, say), as one reading it from the ledger is: the attempt is not
-// counted and the run pauses, so the attempt after the pause is handed the
-// receipt and its log, never one that took the receipt's place as the
-// attempt before (Codex's review of #559, round 2). log.fault, a test's,
-// is the write's error when it gives one.
-func writePreviousLog(root *os.Root, log *checkLog) error {
-	write := func() error {
+// writePreviousLogs writes the logs of the check that failed the attempt
+// before, and of the tests beside the review, in previous/ through root. Its
+// error is a receiptError (a disk full, say), as one reading it from the
+// ledger is: the attempt is not counted and the run pauses, so the attempt
+// after the pause is handed the receipt and its log, never one that took the
+// receipt's place as the attempt before (Codex's review of #559, round 2).
+// log.fault, a test's, is the write's error when it gives one.
+func writePreviousLogs(root *os.Root, logs []*checkLog) error {
+	for i, log := range logs {
+		if err := writePreviousLog(root, log, i == 0); err != nil {
+			return receiptErrorf("the log of the receipt %s could not be written beside the task files: %w", log.receipt, err)
+		}
+	}
+	return nil
+}
+
+func writePreviousLog(root *os.Root, log *checkLog, first bool) error {
+	if first {
 		if err := root.Mkdir(path.Join(taskDir, previousDir), 0o755); err != nil {
 			return err
 		}
-		if log.fault != nil {
-			if err := log.fault(); err != nil {
-				return err
-			}
+	}
+	if log.fault != nil {
+		if err := log.fault(); err != nil {
+			return err
 		}
-		return root.WriteFile(path.Join(taskDir, previousDir, log.name), log.data, 0o644)
 	}
-	if err := write(); err != nil {
-		return receiptErrorf("the log of the receipt %s could not be written beside the task files: %w", log.receipt, err)
-	}
-	return nil
+	return root.WriteFile(path.Join(taskDir, previousDir, log.name), log.data, 0o644)
 }
 
 // launchStage reports whether stage is one at which an attempt of a run

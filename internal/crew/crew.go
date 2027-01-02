@@ -167,6 +167,10 @@ type Task struct {
 	// Crew.People, apart from Member, the agent that does it; "" for none
 	// (TaskOwner: the crew's acceptance owner then).
 	Owner string `json:"owner,omitempty"`
+	// BesideTests, on a review, has the work go to it as soon as it builds
+	// (Check.Builds): Conductor runs the work's other checks meanwhile, and what
+	// fails joins the review's findings (tests.go).
+	BesideTests bool `json:"besideTests,omitempty"`
 }
 
 // Check is a command the controller runs: against a result (Task.Checks),
@@ -176,6 +180,10 @@ type Check struct {
 	ID             string   `json:"id"`
 	Argv           []string `json:"argv"`
 	TimeoutSeconds int      `json:"timeoutSeconds,omitempty"` // 1 to maxCheckTimeout; defaultCheckTimeout when 0
+	// Builds, on a check or a verify step, says that it is quick and tells whether
+	// the work builds at all: it runs before a review that would begin beside the
+	// others (Task.BesideTests).
+	Builds bool `json:"builds,omitempty"`
 }
 
 // Crew is a saved team of agents. The server sets ID, CreatedAt and UpdatedAt.
@@ -528,6 +536,9 @@ func (c Crew) checkTasks(names []string) error {
 		}
 		if t.Kind == TaskReview && len(t.Checks) > 0 {
 			return invalidf("task %s: a review has no checks: its verdict is its result", quote(t.ID))
+		}
+		if t.BesideTests && t.Kind != TaskReview {
+			return invalidf("task %s: besideTests is a review's: it says when the review begins", quote(t.ID))
 		}
 		checkIDs := make([]string, 0, len(t.Checks))
 		for i, ch := range t.Checks {

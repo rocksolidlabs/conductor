@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ChecksOn reads one task's receipts of one check on one commit across the
@@ -103,5 +104,58 @@ func TestChecksOnReadsTheChainsRows(t *testing.T) {
 	}
 	if _, err := l.ChecksOn(ctx, runs, "build", PhaseCheck, "test", "c2"); err == nil {
 		t.Fatal("more runs than the bound were read")
+	}
+}
+
+// Ran reads what a command did before in the folders under one, in whatever run and
+// for whatever task, newest first and without its logs: where it passed, or all it
+// came to. Not another command's, a setup step's, one that never started or has not
+// ended, nor what ran in the folders of another project.
+func TestRanReadsWhatACommandDidBefore(t *testing.T) {
+	l := openLedger(t, filepath.Join(t.TempDir(), "runs"))
+	ctx := context.Background()
+	argv := []string{"sh", "-c", "echo 'a' \"b\""}
+	at := time.Now().UTC()
+	const here = "/p/.conductor/worktrees/"
+	for i, r := range []CheckRow{
+		{ID: "old", Error: "old exited 1"},
+		{ID: "base", Phase: PhaseBase},
+		{ID: "another", Argv: []string{"sh", "-c", "echo"}},
+		{ID: "elsewhere", Dir: "/p2/.conductor/worktrees/x"},
+		{ID: "setup", Phase: PhaseSetup},
+		{ID: "never", PID: -1, Error: "could not run"},
+		{ID: "running", State: CheckRunning},
+		{ID: "step", Phase: PhaseVerify, Log: []byte("fine")},
+		{ID: "last", Error: "last exited 2"},
+	} {
+		r.RunID, r.TaskID, r.N, r.K, r.Where, r.StartedAt = fmt.Sprintf("team-%08x", i), "build", 1, 1, WhereNative, at
+		r.FinishedAt = at.Add(time.Duration(i) * time.Second)
+		if r.Argv == nil {
+			r.Argv = argv
+		}
+		if r.Dir == "" {
+			r.Dir = here + r.RunID + "/build.1.check"
+		}
+		if r.State == "" {
+			r.State = CheckFinished
+		}
+		r.PID += 1 // none for the one that never started
+		newRun(t, l, r.RunID)
+		attemptOf(t, l, r.RunID, r.TaskID, 1, AttemptSucceeded)
+		if _, err := l.Transition(ctx, r.RunID, func(tx *Tx) error { return tx.PutCheck(r) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for failed, want := range map[bool]string{false: "step base", true: "last step base old"} {
+		rows, err := l.Ran(ctx, here, argv, failed)
+		var got []string
+		for _, r := range rows {
+			if got = append(got, r.ID); r.Log != nil {
+				t.Errorf("%s came with its log", r.ID)
+			}
+		}
+		if err != nil || strings.Join(got, " ") != want {
+			t.Errorf("with those that failed %t: %q %v, want %q", failed, got, err, want)
+		}
 	}
 }

@@ -255,6 +255,39 @@ func receiptErrorf(format string, args ...any) error {
 	return &receiptError{err: fmt.Errorf(format, args...)}
 }
 
+// previousLogs reads the logs the next attempt is handed: of the check that failed
+// the attempt before (prev), and of the tests among what rp asks (rp.Logs names
+// their files). None twice.
+func (e *Engine) previousLogs(ctx context.Context, prev *TaskCheck, rp *TaskRepair) (logs []*checkLog, err error) {
+	add := func(c *TaskCheck) error {
+		log, err := e.previousLog(ctx, c)
+		if log != nil && !slices.ContainsFunc(logs, func(l *checkLog) bool { return l.name == log.name }) {
+			logs = append(logs, log)
+		}
+		return err
+	}
+	if prev != nil {
+		if err := add(prev); err != nil {
+			return nil, err
+		}
+	}
+	if rp != nil {
+		for _, f := range rp.Findings {
+			c, ok := f.test()
+			if !ok {
+				continue
+			}
+			if err := add(&c); err != nil {
+				return nil, err
+			}
+			if c.Log != "" {
+				rp.Logs = append(rp.Logs, c.Log)
+			}
+		}
+	}
+	return logs, nil
+}
+
 // previousLog reads the log of c's receipt from the ledger and fills in
 // what c says of it: its file, its size and its hash, or that the run's
 // bound dropped it (no file then, its hash and tail kept). A receipt the

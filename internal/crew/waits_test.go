@@ -9,6 +9,7 @@ import (
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/session"
+	"github.com/rocksolidlabs/conductor/internal/version"
 )
 
 // waitsOf waits until the task says want, and nothing else, of what it waits for.
@@ -91,6 +92,40 @@ func TestAnAgentThatRestsWithoutAResultIsNamed(t *testing.T) {
 	waitsOf(t, e, run.ID, "build", "")
 	if n := told.Load() - before; n != 2 {
 		t.Fatalf("the pages were told %d times, want at its rest and at its work", n)
+	}
+}
+
+// What a run records says since when its agent waited for a person, once it goes on,
+// and which Conductor ran it.
+func TestAWaitForAPersonIsRecorded(t *testing.T) {
+	e, fl, ld := managedEngine(t)
+	run := launchManaged(t, e, repoCrew(newRepo(t), work("build", "lead")))
+	l, _ := fl.attemptSession(t, waitAttempt(t, e, run.ID, "build", ledger.AttemptRunning))
+	l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
+	l.SetAttention(session.AttentionNeedsInput, "Which port?", session.SourceAPI)
+	asked := time.Now().UTC()
+	l.SetAttention(session.AttentionNeedsInput, "Which port, then?", session.SourceAPI)
+	l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
+	l.SetAttention(session.AttentionDone, "built", session.SourceAPI)
+	waitTrue(t, "its wait recorded", func() bool { return ld.count(run.ID, "agent.waited") > 0 })
+	ld.mu.Lock()
+	defer ld.mu.Unlock()
+	waits := 0
+	for _, ev := range ld.events {
+		switch p, _ := ev.payload.(map[string]any); ev.kind {
+		case "run.created":
+			if p["conductor"] != version.String() {
+				t.Errorf("which Conductor ran it: %v", p)
+			}
+		case "agent.waited":
+			waits++
+			if since, until := p["since"].(time.Time), p["until"].(time.Time); since.After(asked) || !until.After(since) || p["task"] != "build" || p["attempt"] != 1 {
+				t.Errorf("the wait: %v", p)
+			}
+		}
+	}
+	if waits != 1 {
+		t.Errorf("%d waits, want the one", waits)
 	}
 }
 

@@ -21,6 +21,9 @@ import (
 // oldest.
 const maxHandoffs = 10
 
+// conductorName is who a line of the engine's own is from.
+const conductorName = "Conductor"
+
 // handoff is a handoff waiting to be typed into a member: from names the
 // member that reported it, text is the line typed, less its carriage return,
 // and line the short one typed in its place where the member's agent takes

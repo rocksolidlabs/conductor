@@ -759,6 +759,12 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 				}
 			case row.State == ledger.TaskSucceeded && !found:
 				t.state, t.reason = ledger.TaskFailed, fmt.Sprintf("its result's attempt %d is not in the ledger: retry it", row.ResultAttempt)
+			case row.State == ledger.TaskSucceeded && slices.ContainsFunc(decodeResult(ra.Result).Tests, Test.Open):
+				// Its tests were under way: it is verified again, what
+				// passed not run again.
+				t.candidate = &candidate{n: ra.N, commit: ra.ResultCommit, start: ra.StartCommit, result: decodeResult(ra.Result)}
+				t.state, t.reason = ledger.TaskReady, fmt.Sprintf("attempt %d's result %s is verified again", ra.N, short(ra.ResultCommit))
+				again++
 			case row.State == ledger.TaskSucceeded:
 				t.result, t.imported = importedResult(row, ra), refOf[t.def.ID]
 				t.state, t.reason = ledger.TaskSucceeded, ""
@@ -1020,11 +1026,16 @@ func byN(attempts []ledger.AttemptRow, taskID string, n int) ledger.AttemptRow {
 }
 
 // decodeResult reads an attempt row's result; an empty or unreadable one
-// is empty.
+// is empty. A test that ran as it was written waits: no row says that one runs.
 func decodeResult(raw string) Result {
 	var res Result
 	if raw != "" {
 		_ = json.Unmarshal([]byte(raw), &res)
+	}
+	for i := range res.Tests {
+		if res.Tests[i].Open() {
+			res.Tests[i].State = TestWaits
+		}
 	}
 	return res
 }
@@ -1032,7 +1043,7 @@ func decodeResult(raw string) Result {
 // importedResult is the result row names, as its attempt's row ra has it.
 func importedResult(row ledger.TaskRow, ra ledger.AttemptRow) *taskResult {
 	res := decodeResult(ra.Result)
-	out := &taskResult{attempt: row.ResultAttempt, commit: row.ResultCommit, summary: res.Summary, issues: res.Issues, verdict: cmp.Or(res.Verdict, row.Verdict), findings: res.Findings, lines: res.DoneLines, at: ra.ClosedAt, branch: ra.Branch, fix: res.Fix}
+	out := &taskResult{attempt: row.ResultAttempt, commit: row.ResultCommit, summary: res.Summary, issues: res.Issues, verdict: cmp.Or(res.Verdict, row.Verdict), findings: res.Findings, lines: res.DoneLines, at: ra.ClosedAt, branch: ra.Branch, fix: res.Fix, tests: res.Tests}
 	if out.at.IsZero() {
 		out.at = time.Now().UTC()
 	}
@@ -1350,7 +1361,7 @@ func taskStateOfRow(st *TaskState, row ledger.TaskRow, hasRow bool, attempts []l
 				ra = imp
 			}
 			res := decodeResult(ra.Result)
-			st.Result = &ResultState{Attempt: row.ResultAttempt, Commit: row.ResultCommit, Summary: res.Summary, Issues: res.Issues, Verdict: row.Verdict, Findings: res.Findings, DoneLines: res.DoneLines, At: ra.ClosedAt}
+			st.Result = &ResultState{Attempt: row.ResultAttempt, Commit: row.ResultCommit, Summary: res.Summary, Issues: res.Issues, Verdict: row.Verdict, Findings: res.Findings, DoneLines: res.DoneLines, At: ra.ClosedAt, Tests: res.Tests}
 		}
 	}
 	var la ledger.AttemptRow

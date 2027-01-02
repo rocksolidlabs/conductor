@@ -108,9 +108,13 @@ func (r Result) faults() (unmet []LineAnswer, findings []Finding) {
 
 func (r Result) faultWords() string {
 	unmet, findings := r.faults()
+	tests, findings := testsAmong(findings)
 	var out []string
 	if len(unmet) > 0 {
 		out = append(out, fmt.Sprintf("%d of %d done lines not met", len(unmet), len(r.DoneLines)))
+	}
+	if len(tests) > 0 {
+		out = append(out, strings.Join(tests, ", ")+" failed")
 	}
 	if len(findings) > 0 {
 		out = append(out, findingsWords(len(findings)))
@@ -175,13 +179,15 @@ func (r Result) keepMet(before *checked, lines []string) Result {
 // TaskCheckBefore is the check before in a review's task file: its attempt, the
 // commit it looked at, its verdict, and what failed then, the lines and the
 // findings that sent the work back. Met are the lines met then: they keep that
-// answer unless this check gives them one.
+// answer unless this check gives them one. Tests are those beside it that failed,
+// which Conductor runs again itself.
 type TaskCheckBefore struct {
 	Attempt  int          `json:"attempt"`
 	Commit   string       `json:"commit"`
 	Verdict  string       `json:"verdict"`
 	NotMet   []LineAnswer `json:"notMet,omitempty"`
 	Findings []Finding    `json:"findings,omitempty"`
+	Tests    []string     `json:"tests,omitempty"`
 	Met      []int        `json:"met,omitempty"`
 }
 
@@ -191,6 +197,7 @@ func (c *checked) taskFile() *TaskCheckBefore {
 	}
 	b := &TaskCheckBefore{Attempt: c.n, Commit: c.commit, Verdict: c.res.Verdict}
 	b.NotMet, b.Findings = c.res.faults()
+	b.Tests, b.Findings = testsAmong(b.Findings)
 	for _, a := range c.res.DoneLines {
 		if a.Met {
 			b.Met = append(b.Met, a.N)
@@ -226,11 +233,14 @@ func writeCheckBefore(b *strings.Builder, f TaskFile) {
 		for _, a := range c.NotMet {
 			fmt.Fprintf(b, "- line %d: %s (how it was tried: %s)\n", a.N, a.Text, strings.TrimSpace(a.How))
 		}
+		for _, id := range c.Tests {
+			fmt.Fprintf(b, "- the test %s, which Conductor runs again itself\n", id)
+		}
 		writeFindings(b, c.Findings)
 		b.WriteString("\nThe work was fixed since")
 	}
 	fmt.Fprintf(b, ": `git diff %s HEAD` is what changed. Try ", c.Commit)
-	if c.Verdict != VerdictApproved {
+	if c.Verdict != VerdictApproved && (f.beforeCut || len(c.NotMet)+len(c.Findings) > 0) {
 		b.WriteString("what failed then, and ")
 	}
 	b.WriteString("what the change touches, where a person would meet it, and nothing else.")

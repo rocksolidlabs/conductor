@@ -1,0 +1,174 @@
+
+=====[ old in build.1.base ]=====
+.F.
+
+Failures:
+
+  1) Calc subtracts
+     Failure/Error: expect(Calc.sub(5, 1)).to eq 4
+
+       expected: 4
+            got: 6
+
+       (compared using ==)
+     # ./spec/calc_spec.rb:9:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.06776 seconds (files took 0.49357 seconds to load)
+3 examples, 1 failure
+
+Failed examples:
+
+rspec ./spec/calc_spec.rb:8 # Calc subtracts
+
+
+=====[ same1 in build.1.check ]=====
+.F.
+
+Failures:
+
+  1) Calc subtracts
+     Failure/Error: expect(Calc.sub(5, 1)).to eq 4
+
+       expected: 4
+            got: 6
+
+       (compared using ==)
+     # ./spec/calc_spec.rb:9:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.09905 seconds (files took 0.78533 seconds to load)
+3 examples, 1 failure
+
+Failed examples:
+
+rspec ./spec/calc_spec.rb:8 # Calc subtracts
+
+
+=====[ same2 in build.1.check ]=====
+.F.
+
+Failures:
+
+  1) Calc subtracts
+     Failure/Error: expect(Calc.sub(5, 1)).to eq 4
+
+       expected: 4
+            got: 6
+
+       (compared using ==)
+     # ./spec/calc_spec.rb:9:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.09708 seconds (files took 0.89437 seconds to load)
+3 examples, 1 failure
+
+Failed examples:
+
+rspec ./spec/calc_spec.rb:8 # Calc subtracts
+
+
+=====[ worse1 in build.3.check ]=====
+.F.F
+
+Failures:
+
+  1) Calc subtracts
+     Failure/Error: expect(Calc.sub(5, 1)).to eq 4
+
+       expected: 4
+            got: 6
+
+       (compared using ==)
+     # ./spec/calc_spec.rb:9:in 'block (2 levels) in <top (required)>'
+
+  2) Div divides
+     Failure/Error: expect(Calc.div(6, 2)).to eq 3
+
+       expected: 3
+            got: 12
+
+       (compared using ==)
+     # ./spec/div_spec.rb:5:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.09642 seconds (files took 0.80832 seconds to load)
+4 examples, 2 failures
+
+Failed examples:
+
+rspec ./spec/calc_spec.rb:8 # Calc subtracts
+rspec ./spec/div_spec.rb:4 # Div divides
+
+
+=====[ worse2 in build.3.check ]=====
+.F.F
+
+Failures:
+
+  1) Calc subtracts
+     Failure/Error: expect(Calc.sub(5, 1)).to eq 4
+
+       expected: 4
+            got: 6
+
+       (compared using ==)
+     # ./spec/calc_spec.rb:9:in 'block (2 levels) in <top (required)>'
+
+  2) Div divides
+     Failure/Error: expect(Calc.div(6, 2)).to eq 3
+
+       expected: 3
+            got: 12
+
+       (compared using ==)
+     # ./spec/div_spec.rb:5:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.09482 seconds (files took 0.78425 seconds to load)
+4 examples, 2 failures
+
+Failed examples:
+
+rspec ./spec/calc_spec.rb:8 # Calc subtracts
+rspec ./spec/div_spec.rb:4 # Div divides
+
+
+=====[ swap1 in build.4.check ]=====
+...F
+
+Failures:
+
+  1) Div divides
+     Failure/Error: expect(Calc.div(6, 2)).to eq 3
+
+       expected: 3
+            got: 12
+
+       (compared using ==)
+     # ./spec/div_spec.rb:5:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.07004 seconds (files took 0.76981 seconds to load)
+4 examples, 1 failure
+
+Failed examples:
+
+rspec ./spec/div_spec.rb:4 # Div divides
+
+
+=====[ swap2 in build.4.check ]=====
+...F
+
+Failures:
+
+  1) Div divides
+     Failure/Error: expect(Calc.div(6, 2)).to eq 3
+
+       expected: 3
+            got: 12
+
+       (compared using ==)
+     # ./spec/div_spec.rb:5:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.07373 seconds (files took 0.57023 seconds to load)
+4 examples, 1 failure
+
+Failed examples:
+
+rspec ./spec/div_spec.rb:4 # Div divides
+

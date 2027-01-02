@@ -343,8 +343,8 @@ func (t *Tx) RestorePeople(crew string) error {
 
 // PutTask puts a task's row, new or changed.
 func (t *Tx) PutTask(r TaskRow) error {
-	if len(r.Repair) > MaxPayload {
-		return fmt.Errorf("ledger: the repair of task %s is more than %d bytes", r.ID, MaxPayload)
+	if len(r.Repair) > MaxPayload+MaxTests {
+		return fmt.Errorf("ledger: the repair of task %s is more than %d bytes", r.ID, MaxPayload+MaxTests)
 	}
 	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO tasks (run_id, id, member, kind, state, reason, attempts, result_attempt, result_commit, verdict, imported_from, repair, extra, withdrawn)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -357,8 +357,8 @@ func (t *Tx) PutTask(r TaskRow) error {
 
 // PutAttempt puts an attempt's row, new or changed.
 func (t *Tx) PutAttempt(r AttemptRow) error {
-	if len(r.Result) > MaxResult {
-		return fmt.Errorf("ledger: the result of attempt %s/%d is more than %d bytes", r.TaskID, r.N, MaxResult)
+	if len(r.Result) > MaxResult+MaxTests {
+		return fmt.Errorf("ledger: the result of attempt %s/%d is more than %d bytes", r.TaskID, r.N, MaxResult+MaxTests)
 	}
 	if len(r.Checkpoint) > MaxCheckpoint {
 		return fmt.Errorf("ledger: the checkpoint of attempt %s/%d is more than %d bytes", r.TaskID, r.N, MaxCheckpoint)
@@ -896,6 +896,19 @@ func (l *Ledger) Check(ctx context.Context, runID, taskID string, n int, id stri
 	return r, true, nil
 }
 
+// Ran reads the newest receipts, without their logs and MaxChecksOn at most, of argv
+// run to its end in a folder whose path begins with under, in any run: of a task's
+// check or a verify step, on a result or the run's base. Those that passed alone,
+// but with failed.
+func (l *Ledger) Ran(ctx context.Context, under string, argv []string, failed bool) ([]CheckRow, error) {
+	raw, err := encode(argv, MaxPayload)
+	if err != nil {
+		return nil, err
+	}
+	return l.checksOf(ctx, `argv = ? AND substr(dir, 1, length(?)) = ? AND phase IN (?, ?, ?) AND state = ? AND pid > 0 AND (error = '' OR ?) ORDER BY finished_at DESC`,
+		raw, under, under, PhaseCheck, PhaseVerify, PhaseBase, CheckFinished, failed)
+}
+
 // Bounds of ChecksOn: the runs it reads (a chain of continuations) and the
 // rows it answers.
 const (
@@ -924,9 +937,15 @@ func (l *Ledger) ChecksOn(ctx context.Context, runs []string, taskID, phase, id,
 		args = append(args, r)
 	}
 	args = append(args, taskID, id, phase, subject)
+	return l.checksOf(ctx, `run_id IN (`+strings.Join(marks, ", ")+`) AND task_id = ? AND id = ? AND phase = ? AND subject = ? ORDER BY n DESC, k DESC, run_id`, args...)
+}
+
+// checksOf reads the receipts of any run that where, with its order, chooses:
+// without their logs, and MaxChecksOn at most.
+func (l *Ledger) checksOf(ctx context.Context, where string, args ...any) ([]CheckRow, error) {
 	var out []CheckRow
 	err := l.readAt(ctx, func(q querier, version int) error {
-		rows, err := q.QueryContext(ctx, `SELECT run_id, `+checkCols(version)+`, NULL FROM checks WHERE run_id IN (`+strings.Join(marks, ", ")+`) AND task_id = ? AND id = ? AND phase = ? AND subject = ? ORDER BY n DESC, k DESC, run_id LIMIT `+strconv.Itoa(MaxChecksOn), args...)
+		rows, err := q.QueryContext(ctx, `SELECT run_id, `+checkCols(version)+`, NULL FROM checks WHERE `+where+` LIMIT `+strconv.Itoa(MaxChecksOn), args...)
 		if err != nil {
 			return err
 		}

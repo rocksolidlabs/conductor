@@ -43,7 +43,7 @@ const (
 // check) or of its verify step id: words no refused start or running row
 // has, so ClassifyFailure tells a refused outcome from them.
 func unrecordedOutcome(phase, id string) string {
-	if phase == ledger.PhaseVerify {
+	if phase != ledger.PhaseCheck {
 		return unrecordedWords + "outcome of the step " + id
 	}
 	return unrecordedWords + "check's outcome"
@@ -77,29 +77,87 @@ func checkTimeout(ch Check) time.Duration {
 // moves the checkout or changes tracked content fails the attempt at that
 // check ("check <id>", "verify <id>"), and the rest do not run; untracked outputs are listed with the
 // check. A failure before the checks is a refused result, counted, the
-// next attempt starting where the refused one did. The phases and the
-// checks hold the tree, which is quiet when the decision is taken. It runs
-// on a goroutine the run's stop waits for (r.checks) and ends with the
-// attempt's context.
+// next attempt starting where the refused one did. Where the task's reviews
+// begin beside its tests (besideReview), only what says that it builds
+// decides, and the rest of the checks run once the result is taken
+// (runTests), which a review's own decision waits for. The phases and the
+// checks hold the tree, which is quiet when the decision is taken, but for
+// those. It runs on a goroutine the run's stop waits for (r.checks) and ends
+// with the attempt's context, and the tests with their result's.
 func (e *Engine) verify(r *run, a *attempt) {
 	defer r.checks.Done()
-	t := a.t
-	if t.def.Kind == TaskReview {
-		e.accept(r, a, true, "", "")
+	if a.t.def.Kind == TaskReview {
+		if e.untilTested(r, a) && !e.compares(r, a) {
+			e.accept(r, a, true, "", "")
+		}
 		return
 	}
 	ctx := a.ctx
-	dir := a.worktree + ".check"
-	e.gitMu.Lock()
-	err := AddDetachedWorktree(ctx, r.cwd, dir, a.result)
-	e.gitMu.Unlock()
-	if err != nil {
-		e.accept(r, a, false, "checkout", session.CleanMessage(err.Error()))
+	p, stage, err := e.checkoutAt(ctx, r, a, a, ledger.TreeCheckout, a.worktree+".check", a.result)
+	defer e.leave(r, a, &p)
+	if err == nil && p.tr != nil {
+		stage, err = e.prepareTree(ctx, r, a, p.tr)
+	}
+	switch {
+	case ctx.Err() != nil || errors.Is(err, errAttemptClosed):
+		return // closed meanwhile: cancelled or stopped
+	case err != nil:
+		e.leave(r, a, &p)
+		e.accept(r, a, false, stage, session.CleanMessage(err.Error()))
 		return
 	}
-	if head, err := headCommit(ctx, dir); err != nil || head != a.result {
-		e.accept(r, a, false, "checkout", fmt.Sprintf("the checkout is at %s, not the result %s", short(head), short(a.result)))
+	e.mu.Lock()
+	beside := r.besideReview(a.t)
+	e.mu.Unlock()
+	first, tests := commandsOf(a.t, p.tr, beside)
+	// A build is not run again where nothing else is: what it makes, the tests use.
+	known := beside && !slices.ContainsFunc(slices.Concat(first, tests), func(c command) bool {
+		_, ok := e.ranBefore(ctx, r, a, p.cwd, p.commit, c.ch.Argv, false)
+		return !ok
+	})
+	stage, words, decided := e.checkTree(ctx, r, a, p, first, known)
+	if !decided {
+		return // closed meanwhile: cancelled or stopped, the check's end recorded
+	}
+	if stage != "" || len(tests) == 0 {
+		e.leave(r, a, &p)
+		e.accept(r, a, stage == "", stage, words)
 		return
+	}
+	e.mu.Lock()
+	a.submitted.Tests = make([]Test, len(tests))
+	for i, c := range tests {
+		a.submitted.Tests[i] = Test{Phase: c.phase, ID: c.ch.ID, State: TestWaits}
+	}
+	e.mu.Unlock()
+	if ctx, res := e.accept(r, a, true, "", ""); res != nil {
+		e.runTests(ctx, r, a, &p, res, tests)
+	}
+}
+
+// place is a checkout of commit that commands test, cwd the crew's directory in
+// it: its tree, held, when the run has a manifest (nil otherwise), and the turn in
+// the line that its commands share.
+type place struct {
+	kind, dir, cwd, commit string
+	tr                     *tree
+	turn                   *lineTurn
+}
+
+// checkoutAt makes the checkout dir of commit, o's. Its error comes with the stage
+// it is at, and the caller leaves the place (leave) whatever came of it: the tree
+// is held from its resolution (resolveTree) on, so that a close that comes
+// meanwhile ends it once its commands have returned.
+func (e *Engine) checkoutAt(ctx context.Context, r *run, a *attempt, o treeOwner, kind, dir, commit string) (p place, stage string, err error) {
+	p = place{kind: kind, dir: dir, cwd: filepath.Join(dir, r.prefix), commit: commit, turn: e.newTurn(r, a)}
+	e.gitMu.Lock()
+	err = AddDetachedWorktree(ctx, r.cwd, dir, commit)
+	e.gitMu.Unlock()
+	if err != nil {
+		return p, "checkout", err
+	}
+	if head, err := headCommit(ctx, dir); err != nil || head != commit {
+		return p, "checkout", fmt.Errorf("the checkout is at %s, not the result %s", short(head), short(commit))
 	}
 	// The crew's directory in the checkout, as in the worktree: not
 	// through a link the result commits, which would send the checks
@@ -107,100 +165,130 @@ func (e *Engine) verify(r *run, a *attempt) {
 	// next attempt can work in. A result with no tracked file left there
 	// has none in the checkout: it is made, as an attempt's is.
 	if err := checkMemberDir(dir, r.prefix); err != nil {
-		e.accept(r, a, false, "checkout", session.CleanMessage(err.Error()))
-		return
+		return p, "checkout", err
 	}
-	cwd := filepath.Join(dir, r.prefix)
-	if err := os.MkdirAll(cwd, 0o755); err != nil {
-		e.accept(r, a, false, "checkout", session.CleanMessage(err.Error()))
-		return
+	if err := os.MkdirAll(p.cwd, 0o755); err != nil {
+		return p, "checkout", err
 	}
-	var tr *tree
 	if r.hasManifest() {
-		// Held from its resolution (resolveTree) through the checks: a
-		// close that comes meanwhile ends it once they have returned.
-		tr, err = e.resolveTree(ctx, r, a, a, ledger.TreeCheckout, dir, cwd, a.result)
-		if err != nil && tr != nil {
-			tr.busy.Done()
-		}
-		if errors.Is(err, errAttemptClosed) || (err != nil && ctx.Err() != nil) {
-			return // closed meanwhile: cancelled or stopped
-		}
-		if err != nil {
-			e.accept(r, a, false, "manifest", session.CleanMessage(err.Error()))
-			return
-		}
+		p.tr, err = e.resolveTree(ctx, r, a, o, kind, dir, p.cwd, commit)
 	}
-	stage, words, decided := e.checkTree(ctx, r, a, tr, dir, cwd)
-	if tr != nil {
-		tr.busy.Done()
-	}
-	if !decided {
-		return // closed meanwhile: cancelled or stopped, the check's end recorded
-	}
-	e.accept(r, a, stage == "", stage, words)
+	return p, "manifest", err
 }
 
-// checkTree runs the checkout's phases, when it is a tree, then the task's
-// checks in it and, after them, the manifest's verify steps (checks of
-// the crew's: rows of phase verify, all in one turn (line.go), and
-// the checkout compared after each, a failure at stage "verify <id>" decided
-// as a failing check's is): the stage and words of the first failure, ""
-// for none; decided is false when the attempt closed under them (cancelled
-// or stopped), which takes no decision. The caller holds the tree.
-func (e *Engine) checkTree(ctx context.Context, r *run, a *attempt, tr *tree, dir, cwd string) (stage, words string, decided bool) {
+// leave gives back p's turn in the line and lets go of its tree, once.
+func (e *Engine) leave(r *run, a *attempt, p *place) {
+	if p.turn == nil {
+		return
+	}
+	e.leaveTurn(r, a, p.turn)
+	if p.turn = nil; p.tr != nil {
+		p.tr.busy.Done()
+	}
+}
+
+// command is a command that tests a result, of phase check (the task's) or verify
+// (the manifest's).
+type command struct {
+	phase string
+	ch    Check
+}
+
+// commandsOf is what tests t's result, its checks and after them the verify steps
+// of the manifest of tr (nil for none): first decides before the result is taken,
+// and tests, where they run beside its review, runs after.
+func commandsOf(t *task, tr *tree, beside bool) (first, tests []command) {
+	add := func(phase string, list []Check) {
+		for _, ch := range list {
+			if beside && !ch.Builds {
+				tests = append(tests, command{phase, ch})
+			} else {
+				first = append(first, command{phase, ch})
+			}
+		}
+	}
+	add(ledger.PhaseCheck, t.def.Checks)
 	if tr != nil {
-		stage, err := e.prepareTree(ctx, r, a, tr)
-		if ctx.Err() != nil {
+		add(ledger.PhaseVerify, tr.man.m.Verify)
+	}
+	return first, tests
+}
+
+// checkTree runs in p, one after the other and in its turn (line.go), the
+// commands that decide a's result: the stage and words of the first failure
+// ("check <id>", "verify <id>"), "" for none; decided is false when the attempt
+// closed under them (cancelled or stopped), which takes no decision. known says
+// that each passed before on the same files: none is run again. The caller holds the
+// tree.
+func (e *Engine) checkTree(ctx context.Context, r *run, a *attempt, p place, cmds []command, known bool) (stage, words string, decided bool) {
+	for _, c := range cmds {
+		if known {
+			if _, ok := e.passedBefore(ctx, r, a, p, c); ok {
+				continue
+			}
+		}
+		out, ok := e.runCheck(ctx, r, a, p, c.phase, c.ch)
+		if !ok {
 			return "", "", false
 		}
-		if err != nil {
-			return stage, session.CleanMessage(err.Error()), true
+		if out.kept {
+			e.keepFailed(r, a, out.row, out.changed)
 		}
-	}
-	turn := e.newTurn(r, a)
-	defer e.leaveTurn(r, a, turn)
-	for _, ch := range a.t.def.Checks {
-		if stage, words, decided, ok := e.runCheck(ctx, r, a, tr, turn, dir, cwd, ledger.PhaseCheck, ch); !ok {
-			return stage, words, decided
-		}
-	}
-	if tr != nil {
-		for _, ch := range tr.man.m.Verify {
-			if stage, words, decided, ok := e.runCheck(ctx, r, a, tr, turn, dir, cwd, ledger.PhaseVerify, ch); !ok {
-				return stage, words, decided
-			}
+		if out.words != "" {
+			return c.phase + " " + c.ch.ID, out.words, true
 		}
 	}
 	return "", "", true
 }
 
-// runCheck runs one of the checkout's checks, of phase check (the task's)
-// or verify (the manifest's), and keeps its receipt: put started before it
-// runs, running with its process once started, and finished with its
-// outcome, the checkout compared with the result after it (a change is its
+// ran is a command of a checkout that ran: its receipt, with its log, the tracked
+// paths it changed as its finished event names them, and the words of its failure,
+// "" for a pass. kept says that the ledger has the failure, or will with its next
+// commit.
+type ran struct {
+	row     ledger.CheckRow
+	changed []string
+	words   string
+	kept    bool
+}
+
+// event is the event of the kind (started, running, finished) of the receipt k of
+// a's command id of phase in p, with more in its payload. Each names the receipt
+// (its task, attempt, id and k), so the paths a finished one lists are read back
+// for the next attempt after a restart (ledger.CheckChanged).
+func (p place) event(a *attempt, phase, id string, k int, kind string, more map[string]any) tx {
+	if phase != ledger.PhaseCheck {
+		return ev("step."+kind, stepPayload(a, p.kind, phase, id, k, more))
+	}
+	m := map[string]any{"task": a.t.def.ID, "attempt": a.n, "check": id, "k": k}
+	maps.Copy(m, more)
+	return ev("check."+kind, m)
+}
+
+// runCheck runs one of a checkout's commands, of phase check (the task's),
+// verify (the manifest's) or base (without the change), and keeps its receipt:
+// put started before it runs, running with its process once started, and finished
+// with its outcome, the checkout compared with its commit after it (a change is its
 // failure, naming the tree's services as its other possible author). A
 // task's check's events are check.started, check.running and
-// check.finished, as they always were; a verify step's are the steps'
+// check.finished, as they always were; another's are the steps'
 // (step.started, step.running, step.finished) with its phase and the
 // manifest that ran it. A running row the ledger refuses ends its process
 // and fails it with the ledger's words, as runStep does; one the attempt's
 // close interrupts, under it, while it waits for its turn or while its
 // checkout is compared, is concluded
 // interrupted with what its process left (its identity, its output). ok is
-// true when it passed; else the stage ("check <id>", "verify <id>") and
-// words of its failure, decided false when the attempt closed under it.
-func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, turn *lineTurn, dir, cwd, phase string, ch Check) (stage, words string, decided, ok bool) {
-	t := a.t
-	stage = phase + " " + ch.ID
+// false then, and what ran is nothing to go by.
+func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, p place, phase string, ch Check) (out ran, ok bool) {
+	t, tr := a.t, p.tr
 	if ctx.Err() != nil {
-		return "", "", false, false // closed meanwhile: cancelled or stopped
+		return ran{}, false // closed meanwhile: cancelled or stopped
 	}
-	step := phase == ledger.PhaseVerify
+	step := phase != ledger.PhaseCheck
 	e.mu.Lock()
 	k := a.nextK(ch.ID)
 	e.mu.Unlock()
-	row := ledger.CheckRow{RunID: r.id, TaskID: t.def.ID, N: a.n, ID: ch.ID, K: k, Phase: phase, Tries: 1, Argv: slices.Clone(ch.Argv), Dir: cwd, Subject: a.result, State: ledger.CheckStarted, Exit: -1, StartedAt: time.Now().UTC(),
+	row := ledger.CheckRow{RunID: r.id, TaskID: t.def.ID, N: a.n, ID: ch.ID, K: k, Phase: phase, Tries: 1, Argv: slices.Clone(ch.Argv), Dir: p.cwd, Subject: p.commit, State: ledger.CheckStarted, Exit: -1, StartedAt: time.Now().UTC(),
 		Where: string(a.where)}
 	if tr != nil {
 		row.Ports = maps.Clone(tr.ports)
@@ -208,32 +296,21 @@ func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, tur
 			row.Manifest = tr.man.identity()
 		}
 	}
-	// event is the receipt's event of the kind (started, running,
-	// finished), with more in its payload: each names the receipt (its
-	// task, attempt, id and k), so the paths a finished one lists are read
-	// back for the next attempt after a restart (ledger.CheckChanged).
-	event := func(kind string, more map[string]any) tx {
-		if step {
-			return ev("step."+kind, stepPayload(a, tr, phase, ch.ID, k, more))
-		}
-		p := map[string]any{"task": t.def.ID, "attempt": a.n, "check": ch.ID, "k": k}
-		maps.Copy(p, more)
-		return ev("check."+kind, p)
-	}
+	event := func(kind string, more map[string]any) tx { return p.event(a, phase, ch.ID, k, kind, more) }
 	unrecorded := unrecordedWords + "check"
 	if step {
 		unrecorded = unrecordedWords + "step " + ch.ID
 	}
 	if err := e.transact(ctx, r, func() tx {
-		more := map[string]any{"k": k, "subject": a.result}
+		more := map[string]any{"k": k, "subject": p.commit}
 		if step {
-			more = map[string]any{"manifest": row.Manifest, "subject": a.result}
+			more = map[string]any{"manifest": row.Manifest, "subject": p.commit}
 		}
 		out := event("started", more)
 		out.more = func(ltx LedgerTx) error { return ltx.PutCheck(row) }
 		return out
 	}, giveUp); err != nil {
-		return stage, unrecorded + ": " + session.CleanMessage(err.Error()), true, false
+		return ran{row: row, words: unrecorded + ": " + session.CleanMessage(err.Error())}, true
 	}
 	// The check's own context: a running row the ledger refuses ends the
 	// process under it, as a manifest step's does (runStep), so nothing
@@ -244,11 +321,11 @@ func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, tur
 	var log bytes.Buffer
 	// Closed while it waited for its turn, it is never started, and its
 	// receipt concluded below as interrupted all the same.
-	res := e.runInTurn(runCtx, r, a, turn, procRef(r, a, ledger.TreeCheckout), dir, ch.Argv, checkTimeout(ch), tr.env(r.id), &log, func(p proc.Process) {
+	res := e.runInTurn(runCtx, r, a, p.turn, procRef(r, a, p.kind), p.dir, ch.Argv, checkTimeout(ch), tr.env(r.id), &log, func(started proc.Process) {
 		running := row
-		running.State, running.PID, running.Group, running.ProcessStartedAt = ledger.CheckRunning, p.PID, p.Group, p.StartedAt
+		running.State, running.PID, running.Group, running.ProcessStartedAt = ledger.CheckRunning, started.PID, started.Group, started.StartedAt
 		if err := e.transact(context.Background(), r, func() tx {
-			out := event("running", map[string]any{"pid": p.PID, "group": p.Group})
+			out := event("running", map[string]any{"pid": started.PID, "group": started.Group})
 			out.more = func(ltx LedgerTx) error { return ltx.PutCheck(running) }
 			return out
 		}, nil); err != nil {
@@ -289,7 +366,7 @@ func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, tur
 	}
 	if ctx.Err() != nil {
 		interrupted()
-		return "", "", false, false
+		return ran{}, false
 	}
 	if refused != nil {
 		// Its running row refused: its process ended under it, and the
@@ -300,15 +377,14 @@ func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, tur
 		// attempt's failure, so the receipt is kept either way, as a verify
 		// step's refused outcome keeps its (Codex's review of #559, round 2).
 		fin.State = ledger.CheckFinished
-		words = unrecorded + ": " + session.CleanMessage(refused.Error())
+		words := unrecorded + ": " + session.CleanMessage(refused.Error())
 		fin.Error = words
 		_ = e.transact(context.Background(), r, func() tx {
 			out := event("finished", map[string]any{"exit": res.Exit, "timedOut": res.TimedOut, "stable": false, "duration": res.Duration.String(), "error": words})
 			out.more = func(ltx LedgerTx) error { return ltx.PutCheck(fin) }
 			return out
 		}, nil)
-		e.keepFailed(r, a, fin, nil)
-		return stage, words, true, false
+		return ran{row: fin, words: words, kept: true}, true
 	}
 	if e.beforeCompare != nil {
 		e.beforeCompare(ctx, ch.ID)
@@ -316,7 +392,7 @@ func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, tur
 	// Bounded, as the turn is held meanwhile, and not by the check's own time: a
 	// large repository takes longer than a short check.
 	compareCtx, compared := context.WithTimeout(ctx, e.compareWait)
-	moved, changed, untracked, cerr := checkoutIntact(compareCtx, dir, a.result)
+	moved, changed, untracked, cerr := checkoutIntact(compareCtx, p.dir, p.commit)
 	compared()
 	if ctx.Err() != nil {
 		// Closed while the checkout was compared: its git commands were
@@ -324,14 +400,14 @@ func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, tur
 		// receipt is interrupted, not a checkout that could not be
 		// compared (Codex's review of #498).
 		interrupted()
-		return "", "", false, false
+		return ran{}, false
 	}
 	fin.State, fin.FinishedAt, fin.Stable = ledger.CheckFinished, time.Now().UTC(), cerr == nil && !moved && len(changed) == 0
-	words = checkWords(ch, res, moved, changed, cerr)
+	words := checkWords(ch, res, moved, changed, cerr)
 	if ids := e.serviceIDs(tr); len(ids) > 0 && words != "" && words == intactWords(moved, changed, cerr) {
 		// The tree's services ran beside the check: the comparison
 		// cannot tell their writes from its own.
-		words = fmt.Sprintf("%s, or a service of the tree (%s), %s", stage, strings.Join(ids, ", "), words)
+		words = fmt.Sprintf("%s %s, or a service of the tree (%s), %s", phase, ch.ID, strings.Join(ids, ", "), words)
 	}
 	fin.Error = session.CleanMessage(words)
 	// The check's outcome is evidence: not recorded, the result is not
@@ -356,23 +432,13 @@ func (e *Engine) runCheck(ctx context.Context, r *run, a *attempt, tr *tree, tur
 		out.more = func(ltx LedgerTx) error { return ltx.PutCheck(fin) }
 		return out
 	}, undo); err != nil {
-		what := unrecordedOutcome(phase, ch.ID)
-		if step {
-			if words != "" {
-				// Its row and event kept for the next commit (no undo),
-				// which writes them before the attempt's failure: the
-				// receipt is the ledger's as the attempt's failure is, and
-				// the next attempt is handed it (Codex's review of #559).
-				e.keepFailed(r, a, fin, handed)
-			}
-		}
-		return stage, what + ": " + session.CleanMessage(err.Error()), true, false
+		// A step's row and event are kept for the next commit (no undo),
+		// which writes them before the attempt's failure: the receipt is the
+		// ledger's as the attempt's failure is, and the next attempt is
+		// handed it (Codex's review of #559).
+		return ran{row: fin, changed: handed, words: unrecordedOutcome(phase, ch.ID) + ": " + session.CleanMessage(err.Error()), kept: step && words != ""}, true
 	}
-	if words != "" {
-		e.keepFailed(r, a, fin, handed)
-		return stage, words, true, false
-	}
-	return "", "", true, true
+	return ran{row: fin, changed: handed, words: words, kept: words != ""}, true
 }
 
 // fitFinished keeps a check's or a verify step's finished payload p within

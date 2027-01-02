@@ -2433,6 +2433,7 @@ func (e *Engine) OnActivity(sessionID string, entry session.ActivityEntry, state
 	}
 	if sm.a != nil && (entry.Type == session.ActivityAttention || entry.Type == session.ActivityInput) {
 		e.noteRest(r, sm.a) // a done under a question changes nothing shown
+		e.noteAsks(r, sm.a, entry, state)
 		// A blocker the attempt reported is cleared once it works on, or
 		// once a person has dealt with its question, which not every agent
 		// reports to work on (checkpoints.go). Its done alone clears

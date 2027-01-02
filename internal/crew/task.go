@@ -18,6 +18,7 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/gitcli"
 	"github.com/rocksolidlabs/conductor/internal/session"
+	"github.com/rocksolidlabs/conductor/internal/version"
 )
 
 // A managed run (a crew with tasks, #334; docs/plans/agent-harness-order.md)
@@ -109,6 +110,10 @@ type Ledger interface {
 	// step's) with its log, as the ledger keeps it, for the attempt after
 	// the one it failed (taskfile.go); ok is false for no such row.
 	CheckLog(ctx context.Context, runID, taskID string, n int, id string, k int) (row ledger.CheckRow, ok bool, err error)
+	// Ran reads the newest receipts of a command that ended on a commit, in
+	// whatever run with its folders under a folder (tests.go): those that passed,
+	// or with failed all.
+	Ran(ctx context.Context, under string, argv []string, failed bool) ([]ledger.CheckRow, error)
 	// CheckChanged reads the tracked paths that receipt's command changed,
 	// from the finished event committed with its row (ledger.CheckChanged).
 	CheckChanged(ctx context.Context, runID, taskID string, n int, id string, k int) ([]string, error)
@@ -342,6 +347,10 @@ func (s sqlLedger) CheckLog(ctx context.Context, runID, taskID string, n int, id
 	return s.l.Check(ctx, runID, taskID, n, id, k)
 }
 
+func (s sqlLedger) Ran(ctx context.Context, under string, argv []string, failed bool) ([]ledger.CheckRow, error) {
+	return s.l.Ran(ctx, under, argv, failed)
+}
+
 func (s sqlLedger) AttemptContext(ctx context.Context, runID, taskID string) (map[int][]ledger.AttemptContextRow, error) {
 	return s.l.AttemptContext(ctx, runID, taskID)
 }
@@ -398,6 +407,9 @@ type Result struct {
 	// for work nobody sent back: what a check's next no does goes by it
 	// (secondcheck.go). Conductor writes it, whatever was sent.
 	Fix string `json:"fix,omitempty"`
+	// Tests are the tests of a work task's result that run beside its review
+	// (tests.go). Conductor writes them, whatever was sent.
+	Tests []Test `json:"tests,omitempty"`
 }
 
 // Finding is one thing a review found.
@@ -406,9 +418,12 @@ type Finding struct {
 	Path     string `json:"path,omitempty"`
 	Line     int    `json:"line,omitempty"`
 	Message  string `json:"message"`
-	// Blocks says why the work cannot go on with it: BlocksBreak or
-	// BlocksSecurity, "" for a remark.
+	// Blocks says why the work cannot go on with it: BlocksBreak,
+	// BlocksSecurity or, Conductor's own, BlocksTest, "" for a remark.
 	Blocks string `json:"blocks,omitempty"`
+	// Receipt names the receipt of the test that failed, as TaskCheck does:
+	// Conductor's own too.
+	Receipt string `json:"receipt,omitempty"`
 }
 
 // Verdicts of a review.
@@ -464,6 +479,9 @@ func (r Result) validate(kind string, lines []string) error {
 			if f.Blocks != "" && f.Blocks != BlocksBreak && f.Blocks != BlocksSecurity {
 				return fmt.Errorf("%w: a finding's blocks is %s or %s, or absent", ErrBadResult, BlocksBreak, BlocksSecurity)
 			}
+			if f.Receipt != "" {
+				return fmt.Errorf("%w: a finding's receipt is Conductor's to give: leave it out", ErrBadResult)
+			}
 		}
 		if err := r.answersLines(lines); err != nil {
 			return err
@@ -475,10 +493,11 @@ func (r Result) validate(kind string, lines []string) error {
 
 // fitsLedger refuses a result the ledger could not keep: its bounds count
 // characters, and JSON can make them several bytes each (a "<" is six).
-// Measured as the attempt's row keeps the result and, for a review that
-// asks for changes, as the task's row keeps the repair it makes (with the
-// largest review id, attempt and commit), so no result taken leaves a row
-// that every later commit fails on.
+// Measured as the attempt's row keeps the result and, for a review, as the
+// task's row keeps the repair it makes, which one that approves makes too when a
+// test fails (with the largest review id, attempt and commit), so no result taken
+// leaves a row that every later commit fails on. What Conductor adds of the tests
+// has room of its own there (ledger.MaxTests).
 func (r Result) fitsLedger(kind string) error {
 	b, err := json.Marshal(r)
 	if err != nil {
@@ -487,7 +506,7 @@ func (r Result) fitsLedger(kind string) error {
 	if len(b) > ledger.MaxResult {
 		return fmt.Errorf("%w: the result is %d bytes as the ledger keeps it, more than %d: shorten it", ErrBadResult, len(b), ledger.MaxResult)
 	}
-	if kind == TaskReview && r.Verdict == VerdictNeedsChanges {
+	if kind == TaskReview {
 		b, err := json.Marshal(TaskRepair{Review: strings.Repeat("x", 40), Attempt: 1 << 20, Commit: strings.Repeat("0", 64), Summary: r.Summary, Findings: r.repairFindings()})
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrBadResult, err)
@@ -660,6 +679,12 @@ type taskResult struct {
 	reviewed string
 	// fix is the result's own (Result.Fix).
 	fix string
+	// tests are its own too (Result.Tests), in the one array its attempt's row is
+	// written from. tested is closed once they are over, nil for none that run
+	// here, and untest ends those under way.
+	tests  []Test
+	tested chan struct{}
+	untest context.CancelFunc
 }
 
 // attempt is one try at a task: one member session in one worktree.
@@ -695,6 +720,7 @@ type attempt struct {
 	promptedAt time.Time
 	closedAt   time.Time
 	reminded   bool
+	compared   bool // its agent was given the tests to compare (tests.go)
 	// provisional says the attempt has no place yet (dispatch has not
 	// reserved its row): the ledger does not see it, nor count it, until
 	// the reservation is committed, so one refused leaves no row behind.
@@ -736,8 +762,13 @@ type attempt struct {
 	// member and its slot (decisions_wait.go: park). parking says a park
 	// of it is on its way.
 	turnEnded, parking bool
-	// rests says its agent ended its turn and has not gone on since (noteRest).
+	// rests says its agent ended its turn and has not gone on since (noteRest), and
+	// asked since when it waits for a person, zero while it does not (noteAsks).
 	rests bool
+	asked time.Time
+	// handed says the turn that handed in a result it has to compare goes on: the done
+	// that ends that turn is none without a result (compares).
+	handed bool
 	// where is where the attempt runs: its run's Runtime's Where, set as
 	// the attempt is made and never changed; its row and every receipt of
 	// it say it (ledger.AttemptRow.Where, CheckRow.Where).
@@ -861,6 +892,8 @@ type ResultState struct {
 	// with the line's words.
 	DoneLines []LineAnswer `json:"doneLines,omitempty"`
 	At        time.Time    `json:"at"`
+	// Tests are the tests that run beside the result's review, and how each went.
+	Tests []Test `json:"tests,omitempty"`
 }
 
 // newTasks makes the engine's tasks of a plan: blocked until their needs
@@ -909,7 +942,7 @@ func (r *run) taskStates() []TaskState {
 			st.Attempt = &as
 		}
 		if res := t.result; res != nil {
-			st.Result = &ResultState{Attempt: res.attempt, Commit: res.commit, Summary: res.summary, Issues: slices.Clone(res.issues), Verdict: res.verdict, Findings: slices.Clone(res.findings), DoneLines: slices.Clone(res.lines), At: res.at}
+			st.Result = &ResultState{Attempt: res.attempt, Commit: res.commit, Summary: res.summary, Issues: slices.Clone(res.issues), Verdict: res.verdict, Findings: slices.Clone(res.findings), DoneLines: slices.Clone(res.lines), At: res.at, Tests: slices.Clone(res.tests)}
 		}
 		out = append(out, st)
 	}
@@ -1627,6 +1660,9 @@ func (r *run) outcomeNow() string {
 	for _, t := range r.tasks {
 		switch t.state {
 		case ledger.TaskSucceeded:
+			if t.result.testing() {
+				return ""
+			}
 		case ledger.TaskFailed:
 			if t.asks() {
 				return ""
@@ -2027,7 +2063,7 @@ func (e *Engine) startManaged(ctx context.Context, r *run) error {
 			r.markTask(t)
 		}
 		r.armPrerequisites()
-		payload := map[string]any{"base": r.base, "tasks": len(r.tasks)}
+		payload := map[string]any{"base": r.base, "tasks": len(r.tasks), "conductor": version.String()}
 		if r.pkg != nil {
 			// Launched from a ticket (LaunchPlanned): which, and the
 			// package's digest, which its row keeps the bytes of.
@@ -2523,9 +2559,9 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 	// The handoff package a person sent for the task, asked just before
 	// the task files are written (askHandoff): the take uses it up.
 	handoff := e.askHandoff(ctx, r, a)
-	md, js, more, log, evidence, err := e.taskFile(ctx, r, a, tr, blocks, handoff)
+	md, js, more, logs, evidence, err := e.taskFile(ctx, r, a, tr, blocks, handoff)
 	if err == nil {
-		err = writeTaskFiles(ctx, a.worktree, r.prefix, md, js, more, r.pkg, e.openPackageFile, log, evidence, e.openEvidenceFile)
+		err = writeTaskFiles(ctx, a.worktree, r.prefix, md, js, more, r.pkg, e.openPackageFile, logs, evidence, e.openEvidenceFile)
 	}
 	if err != nil {
 		release()
@@ -2762,6 +2798,8 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 	if a == nil || !a.closedAt.IsZero() || a.state != ledger.AttemptRunning {
 		return
 	}
+	handed := a.handed
+	a.handed = false
 	if d := r.waitingDecision(a); d != nil {
 		// Its agent ended its turn to wait for a decision: never told to
 		// submit while it waits, and reminded at its next done once the
@@ -2777,8 +2815,8 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 		a.t.blocker.waits = true
 		return
 	}
-	if a.jobPending() {
-		return // it ended its turn to wait for its job (job.go)
+	if a.jobPending() || handed {
+		return // it ended its turn to wait for its job (job.go), or what it handed in came back
 	}
 	if a.reminded || kind == session.KindInterrupted {
 		// Reminded once already, or a turn a person stopped (a chat's
@@ -2903,7 +2941,7 @@ func (e *Engine) Submit(ctx context.Context, sessionID string, res Result) (Task
 	lines := r.doneLines()
 	e.mu.Lock()
 	res = res.keepMet(t.checkBefore(a.n), lines)
-	res.Fix = t.repair.fix()
+	res.Fix, res.Tests = t.repair.fix(), nil
 	e.mu.Unlock()
 	if err := res.validate(t.def.Kind, lines); err != nil {
 		return TaskState{}, false, err
@@ -3172,9 +3210,11 @@ func treeReserved(ctx context.Context, dir, commit string) (reserved, links bool
 }
 
 // accept records the decision on a's result, succeeded with the result or
-// failed at a stage, and dispatches what follows once it is recorded. The
-// caller does not hold e.mu.
-func (e *Engine) accept(r *run, a *attempt, ok bool, stage, errText string) {
+// failed at a stage, and dispatches what follows once it is recorded. A review's
+// is made with what failed of the tests beside it. taken is the result whose
+// tests the caller runs now, while ctx lasts; nil for none. The caller does not
+// hold e.mu.
+func (e *Engine) accept(r *run, a *attempt, ok bool, stage, errText string) (ctx context.Context, taken *taskResult) {
 	t := a.t
 	// A comparison's last lane may end in this change, which then opens
 	// the selection: its words are the comparison's, read first.
@@ -3194,7 +3234,14 @@ func (e *Engine) accept(r *run, a *attempt, ok bool, stage, errText string) {
 		var res *Result
 		if ok {
 			res = a.submitted
-			t.result = &taskResult{attempt: a.n, commit: a.result, summary: res.Summary, issues: slices.Clone(res.Issues), verdict: res.Verdict, findings: slices.Clone(res.Findings), lines: slices.Clone(res.DoneLines), at: time.Now().UTC(), fix: res.Fix}
+			if w := r.reviewed(t); w != nil && w.result != nil {
+				w.result.addFailedTests(r.resultName(w), res, a.compared)
+			}
+			t.result = &taskResult{attempt: a.n, commit: a.result, summary: res.Summary, issues: slices.Clone(res.Issues), verdict: res.Verdict, findings: slices.Clone(res.Findings), lines: slices.Clone(res.DoneLines), at: time.Now().UTC(), fix: res.Fix, tests: res.Tests}
+			if len(res.Tests) > 0 {
+				taken, t.result.tested = t.result, make(chan struct{})
+				ctx, taken.untest = context.WithCancel(r.ctx)
+			}
 			t.imported = "" // made in this run
 			if t.def.Kind == TaskReview {
 				t.result.reviewed = a.start
@@ -3224,6 +3271,7 @@ func (e *Engine) accept(r *run, a *attempt, ok bool, stage, errText string) {
 		return out
 	}, nil)
 	e.afterTransact(r, err)
+	return ctx, taken
 }
 
 // reopen takes a review's needs_changes to the task it reviewed: the task
@@ -3265,7 +3313,7 @@ func (e *Engine) reopen(r *run, review *task, grant bool) (*task, []event) {
 // transaction's change.
 func (e *Engine) reopenFor(r *run, sub *task, rp *repair, who, ready string, grant bool, ev map[string]any) []event {
 	sub.repair = rp
-	sub.result, sub.imported = nil, ""
+	r.dropResult(sub)
 	n := len(rp.findings)
 	if rp.request != nil {
 		n = len(rp.request.Changes)
@@ -3349,7 +3397,7 @@ func (e *Engine) withdrawFrom(r *run, sub *task, why string, seen map[*task]bool
 			r.note(session.ActivityStatus, "task %s: attempt %d withdrawn before its result was verified again: %s", t.def.ID, t.candidate.n, why)
 			events = append(events, event{"attempt.withdrawn", map[string]any{"task": t.def.ID, "attempt": t.candidate.n, "needs": sub.def.ID}})
 		case t.state == ledger.TaskSucceeded, asked:
-			t.result, t.imported = nil, ""
+			r.dropResult(t)
 			t.extra++
 			r.note(session.ActivityStatus, "task %s: its result is withdrawn: %s", t.def.ID, why)
 			events = append(events, event{"task.withdrawn", map[string]any{"task": t.def.ID, "needs": sub.def.ID}})
