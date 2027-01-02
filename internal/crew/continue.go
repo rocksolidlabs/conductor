@@ -426,6 +426,8 @@ type history struct {
 	refusedCP map[string]bool
 	refs      map[string]ledger.AttemptRow
 	refOf     map[string]string
+	// crews is the crew, its JSON, of each run that one of these is of.
+	crews map[string]string
 	// checks is each review's last attempt that gave a verdict, withdrawn
 	// or not (checkBefore).
 	checks map[string]ledger.AttemptRow
@@ -656,7 +658,11 @@ func (e *Engine) readHistory(ctx context.Context, from Loaded) (history, error) 
 		row.Log = nil
 		failed[id] = &failedCheck{run: la.RunID, row: row, changed: handedChanged(changed)}
 	}
-	return history{rows: rows, last: last, unusable: unusable, refusedCP: refusedCP, refs: refs, refOf: refOf, checks: checks, failed: failed}, nil
+	crews := map[string]string{}
+	for id, src := range sources {
+		crews[id] = src.Run.Crew
+	}
+	return history{rows: rows, last: last, unusable: unusable, refusedCP: refusedCP, refs: refs, refOf: refOf, crews: crews, checks: checks, failed: failed}, nil
 }
 
 // startContinued sets r up from the run it continues and records it: the
@@ -746,7 +752,9 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 			if hasLast && t.def.Kind == TaskWork && la.State == ledger.AttemptFailed && la.ResultCommit != "" && la.StartCommit != "" && refusedBeforeChecks(la.Stage) {
 				t.refused = &refusal{n: la.N, start: la.StartCommit, stage: la.Stage, err: la.Error, result: la.ResultCommit, branch: la.Branch}
 			}
-			if ca, ok := h.checks[t.def.ID]; ok {
+			// Whether a run of the chain had the checkouts made ready as this one has.
+			asNow := func(run string) bool { return madeReady(h.crews[run], t.def.ID) == madeReady(r.crewJSON, t.def.ID) }
+			if ca, ok := h.checks[t.def.ID]; ok && asNow(ca.RunID) {
 				t.priorCheck = &checked{n: ca.N, commit: ca.StartCommit, res: decodeResult(ca.Result)}
 			}
 			ra, found := refs[t.def.ID]
@@ -760,8 +768,12 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 				}
 			case row.State == ledger.TaskSucceeded && !found:
 				t.state, t.reason = ledger.TaskFailed, fmt.Sprintf("its result's attempt %d is not in the ledger: retry it", row.ResultAttempt)
+			case row.State == ledger.TaskSucceeded && t.def.Kind == TaskReview && !asNow(ra.RunID):
+				// What it looked at is verified again with the files of now (importedResult):
+				// it looks again then, at all of it, at no cost to its attempts.
+				t.state, t.reason, t.extra = ledger.TaskBlocked, "", t.extra+1
 			case row.State == ledger.TaskSucceeded:
-				t.result, t.imported = importedResult(row, ra), refOf[t.def.ID]
+				t.result, t.imported = importedResult(row, ra, h.crews[ra.RunID], r.crewJSON), refOf[t.def.ID]
 				t.state, t.reason = ledger.TaskSucceeded, ""
 				imported++
 			case row.State == ledger.TaskFailed:
@@ -769,7 +781,7 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 				if sub := r.reviewed(t); found && sub != nil && refOf[sub.def.ID] != "" {
 					// A check that asks goes on asking, on the work it
 					// looked at.
-					t.result, t.imported = importedResult(row, ra), refOf[t.def.ID]
+					t.result, t.imported = importedResult(row, ra, "", ""), refOf[t.def.ID]
 				}
 			case row.State == ledger.TaskCancelled:
 				// Its words kept (a gate's rejection, Program item DR1:
@@ -1035,8 +1047,10 @@ func decodeResult(raw string) Result {
 	return res
 }
 
-// importedResult is the result row names, as its attempt's row ra has it.
-func importedResult(row ledger.TaskRow, ra ledger.AttemptRow) *taskResult {
+// importedResult is the result row names, as its attempt's row ra has it. The crew it is
+// of and the one that takes it over, their JSON, may make a checkout ready otherwise,
+// with other files that git does not keep: then it is built and tested again.
+func importedResult(row ledger.TaskRow, ra ledger.AttemptRow, of, now string) *taskResult {
 	res := decodeResult(ra.Result)
 	out := &taskResult{attempt: row.ResultAttempt, commit: row.ResultCommit, summary: res.Summary, issues: res.Issues, verdict: cmp.Or(res.Verdict, row.Verdict), findings: res.Findings, lines: res.DoneLines, at: ra.ClosedAt, branch: ra.Branch, fix: res.Fix, tests: res.Tests}
 	if out.at.IsZero() {
@@ -1047,7 +1061,7 @@ func importedResult(row ledger.TaskRow, ra ledger.AttemptRow) *taskResult {
 		// starts there in the continuation too (#351).
 		out.reviewed = ra.StartCommit
 	}
-	if slices.ContainsFunc(out.tests, Test.Pending) {
+	if slices.ContainsFunc(out.tests, Test.Pending) || madeReady(of, row.ID) != madeReady(now, row.ID) {
 		out.again = &candidate{n: ra.N, commit: ra.ResultCommit, start: ra.StartCommit, result: res}
 	}
 	return out
@@ -1152,7 +1166,7 @@ func Recovered(rec Run, from Loaded) Run {
 				rec.Tasks = append(rec.Tasks, TaskState{ID: t.ID, Member: t.Member, Kind: t.Kind, Needs: slices.Clone(t.Needs), State: ledger.TaskBlocked})
 			}
 			rec.Manifest = launchedManifest(c, from.Run.Manifest)
-			rec.Compare = runCompareOf(c.Compare, c.Tasks)
+			rec.Compare, rec.CI = runCompareOf(c.Compare, c.Tasks), c.CI
 		}
 		rec.Ticket = ticketOfRow(from.Run)
 		if !from.Run.ClosedAt.IsZero() && from.Run.State == ledger.RunStopped {

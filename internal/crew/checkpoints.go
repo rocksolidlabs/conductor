@@ -287,6 +287,10 @@ func (e *Engine) SaveCheckpoint(ctx context.Context, sessionID, done, remaining,
 	e.mu.Lock()
 	start, branch := a.start, a.branch
 	e.mu.Unlock()
+	// The task's next attempt may start at it: what no result may hold, it may not.
+	if err := r.givenCommitted(ctx, worktree, start, head); err != nil {
+		return AttemptState{}, err
+	}
 	c := &checkpoint{done: done, remaining: remaining, notes: notes, commit: head, at: time.Now().UTC(), n: a.n, start: start, branch: branch}
 	// As the ledger keeps it: within its bound before anything changes, so
 	// a refused row never stays marked for every transaction after.

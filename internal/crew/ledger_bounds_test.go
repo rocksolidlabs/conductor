@@ -412,6 +412,7 @@ func TestAFailedCheckHandoffAtItsWorst(t *testing.T) {
 	}
 	f := TaskFile{Task: c.Task, Attempt: maxAttemptsPerTask + 1, MaxAttempts: maxAttemptsPerTask + 1, Member: "lead", Kind: TaskWork, Goal: goal, Role: role, Instructions: instructions,
 		Start: c.Subject, Inputs: inputs, Checks: checks, Ticket: worstTicket(), ticketTitle: strings.Repeat("<", maxTicketTitle), ticketQuoted: worstQuotedTitle(), packageQuoted: true,
+		Files:    []string{strings.Repeat("<", maxNamed/6)},
 		Repair:   &TaskRepair{Review: "check", Attempt: 1, Commit: strings.Repeat("r", 40), Summary: strings.Repeat("r", maxSummary), Findings: findings},
 		Previous: &TaskPrevious{Attempt: c.Attempt, State: ledger.AttemptFailed, Stage: "verify " + c.ID, Error: strings.Repeat("e", 40<<10), Check: c}}
 	md, js, more, err := fitTaskFile(f)

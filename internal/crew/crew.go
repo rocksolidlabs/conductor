@@ -217,6 +217,16 @@ type Crew struct {
 	// Compare makes the crew a comparison of candidate tasks (compare.go);
 	// only with Tasks. Absent, the crew is what it was before comparisons.
 	Compare *Compare `json:"compare,omitempty"`
+	// Files are the files that the project needs and git does not keep, by their
+	// paths in Cwd (files.go). Only with Tasks, and only from a ticket's plan, where a
+	// person names them. FilesSum is the hash of what they held as a run read them,
+	// on the crew as launched.
+	Files    []string `json:"files,omitempty"`
+	FilesSum string   `json:"filesSum,omitempty"`
+	// CI is what is left to the project's own CI of its tests, in words: nothing
+	// here runs them, and what tells of a result says so. Only with Tasks, and only
+	// from a ticket's plan.
+	CI []string `json:"ci,omitempty"`
 	// Yolo overrides the server's yolo default for the crew's runs: nil
 	// follows it, false launches every member without its agent's yolo
 	// recipe, true with it. A launch fixes the choice on the run.
@@ -322,6 +332,9 @@ func (c Crew) ValidateSave() error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
+	if len(c.Files)+len(c.CI) > 0 || c.FilesSum != "" {
+		return invalidf("files that git does not keep, and tests left to the CI, come with a ticket's plan, never with a saved crew")
+	}
 	for _, m := range c.Members {
 		if m.Bound != nil {
 			return invalidf("member %s: a binding is the server's to make at a launch: name an account", quote(m.Name))
@@ -413,6 +426,9 @@ func (c Crew) Validate() error {
 		return err
 	}
 	if err := c.checkPeople(names); err != nil {
+		return err
+	}
+	if err := c.checkFiles(); err != nil {
 		return err
 	}
 	b, err := store.Encode(c)

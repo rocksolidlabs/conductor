@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brakemanServer } from './brakeman-server'
@@ -7,6 +7,7 @@ import { expect, showView, standingRoute, test, type Api, type Run, type RunTask
 import { freeProjectKey, makeProject, makeTicket, opOf } from './dispatch-helpers'
 import { runUntil } from './decisions-helpers'
 import { onLine } from './line'
+import { git } from './server'
 
 // Start on a ticket (#1333): a ticket whose plan is approved, one press, and the builder and the checker both begin, with no saved crew;
 // either is changed before the press; and a ticket with no plan has one written, to change and approve. What decides is the run as the server holds
@@ -36,10 +37,12 @@ async function opened(page: Page): Promise<string> {
   return decodeURIComponent(new URL(page.url()).pathname.split('/').pop()!)
 }
 
+type Ready = { builder: string; checker: string; checks?: Array<{ id: string; argv: string[] }> }
+
 /** A plan of the ready-made crew, approved: no saved crew is made. */
-async function approvedPlan(api: Api, key: string, ticket: string, ready: { builder: string; checker: string; checks?: Array<{ id: string; argv: string[] }> }): Promise<string> {
-  const { plan } = await api.ok<{ plan: { id: string; rev: number } }>('POST', `/api/dispatch/tickets/${ticket}/plans`, { opId: opOf(key, 'r1'), ready, constraints: 'No new dependency.' })
-  await api.ok('POST', `/api/dispatch/plans/${plan.id}/approve`, { opId: opOf(key, 'a1'), expectedRev: plan.rev })
+async function approvedPlan(api: Api, key: string, ticket: string, ready: Ready, n = 1): Promise<string> {
+  const { plan } = await api.ok<{ plan: { id: string; rev: number } }>('POST', `/api/dispatch/tickets/${ticket}/plans`, { opId: opOf(key, `r${n}`), ready, constraints: 'No new dependency.' })
+  await api.ok('POST', `/api/dispatch/plans/${plan.id}/approve`, { opId: opOf(key, `a${n}`), expectedRev: plan.rev })
   return plan.id
 }
 
@@ -416,7 +419,7 @@ test('with no plan, Start has Brakeman write one: changed and approved, it is th
     await draft.getByRole('textbox', { name: 'Setup' }).fill('true "one word"')
     await expect(draft.getByRole('textbox', { name: 'Build' })).toHaveValue('true drafted')
     await draft.getByRole('textbox', { name: 'Build' }).fill('true built')
-    await draft.getByRole('textbox', { name: 'Tests' }).fill(`touch ${mark}\ntrue && false`)
+    await draft.getByRole('textbox', { name: 'Tests' }).fill(`touch ${mark}\ntrue "&& false"`)
 
     // Nothing is written, built or run before the approval.
     expect((await srv.api.ok<Ticket>('GET', `/api/dispatch/tickets/${ticket}`)).ticket.acceptance).toBe(own)
@@ -438,9 +441,140 @@ test('with no plan, Start has Brakeman write one: changed and approved, it is th
       expect(body.constraints).toBe('### Left out\n\nThe rest.\n\n### Approach\n\nTwo small files.\n\n### Questions\n\n- Which colour?\n  Answer: Green.')
       expect(JSON.stringify(body.crew)).toContain('["true","one word"]')
       expect(body.crew.tasks.map((t) => [t.besideTests, t.checks?.map((c) => c.builds)])).toEqual([[undefined, [true, undefined, undefined]], [true, undefined]])
-      expect(JSON.stringify(body.crew), 'a command is its words, never a shell line').toContain('["true","&&","false"]')
+      expect(JSON.stringify(body.crew), 'a command is its words, never a shell line').toContain('["true","&& false"]')
     } finally {
       await srv.api.stopRun(run)
+    }
+
+    // Its plan withdrawn on the open page, the draft there has its own commands again.
+    await srv.open(page, '/dispatch/PLN/1')
+    await expect(start).toHaveAttribute('data-start-plan', '1', { timeout: 30_000 })
+    await page.locator('[data-plan-featured] [data-plan-withdraw]').click()
+    await expect(draft.getByRole('textbox', { name: 'Build' })).toHaveValue('true drafted')
+  } finally {
+    await srv.stop()
+  }
+})
+
+// A folder with git and nothing else (#1503): no commit, no server, no CI of its own. What was found is shown once, to correct; a file that
+// git does not keep comes along once it is named; and the next ticket says whose commands these are.
+test('a folder with git and nothing else: its commands and files are shown once, its first commit is made, the next ticket has them, and a wrong one is corrected where Start stands', async ({ page }) => {
+  budget(300_000)
+  const srv = await brakemanServer({ name: 'start-folder' })
+  try {
+    const shop = join(srv.root, 'shop')
+    mkdirSync(join(shop, 'web'), { recursive: true })
+    const files = { 'AGENTS.md': 'Be brief.\n', '.gitignore': '*.local\n', 'web/page.txt': 'a page\n', '.env': 'KEY=1\n', 'app.local': 'x\n' }
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(shop, name), text)
+    git(shop, 'init', '-q')
+    git(shop, 'config', 'user.name', 'conductor-e2e')
+    git(shop, 'config', 'user.email', 'e2e@conductor.invalid')
+    await srv.api.ok('POST', '/api/dispatch/projects', { opId: opOf('SHOP', 'p'), key: 'SHOP', name: 'Shop', cwd: shop })
+    for (const n of ['1', '2']) await makeTicket(srv.api, 'SHOP', n, { title: `Change ${n}` })
+    const planned = (ticket: string) => {
+      const b = planBrief(ticket, join(srv.root, 'check-ran'))
+      srv.setBrief({ ...b, items: [{ ...b.items[0], questions: [], ci: ['the load test'] }] })
+    }
+    planned('SHOP-1')
+    srv.openGate()
+    await srv.open(page, '/dispatch/SHOP/1')
+    const start = page.locator('[data-start]')
+    const draft = start.locator('[data-start-draft]')
+    const box = (name: string) => draft.getByRole('textbox', { name })
+    await start.locator('[data-start-press]').click()
+    await expect(draft).toBeVisible({ timeout: 90_000 })
+    await expect(draft.locator('[data-start-draft-first-commit]')).toBeVisible()
+    await expect(box('Left to your CI')).toHaveValue('the load test')
+
+    // A line that only a shell reads is refused in words, before the press.
+    await box('Tests').fill('cd web && npm ci && npm test')
+    await expect(draft.locator('[data-start-draft-problem]')).toContainText('needs a shell')
+    await expect(draft.locator('[data-start-approve]')).toBeDisabled()
+    const tests = 'cd web && test -f page.txt\ntest -f .env\ntest -f app.local'
+    await box('Tests').fill(tests)
+    for (const name of ['.env', 'app.local']) await draft.locator(`[data-start-draft-offered="${name}"]`).click()
+    await expect(box("Files git doesn't keep")).toHaveValue('.env\napp.local')
+    await expect(draft.locator('[data-start-draft-offered]')).toHaveCount(0)
+    const choose = async () => {
+      await start.getByRole('combobox', { name: 'Who builds' }).click()
+      await page.getByRole('option', { name: 'Worker (e2e stub)' }).click()
+      await start.getByRole('combobox', { name: 'Who checks' }).click()
+      await page.getByRole('option', { name: /^Worker, CLI/ }).click()
+    }
+    await choose()
+    // Two presses whose launch is lost, and a third: one revision, and the one launch.
+    const launches: string[] = []
+    const starts = '**/api/dispatch/plans/*/start'
+    await page.route(starts, (r) => (launches.push(`${r.request().url()} ${r.request().postDataJSON().opId}`), launches.length > 4 ? r.continue() : r.abort()))
+    for (const n of [2, 4]) {
+      await draft.locator('[data-start-approve]').click()
+      await expect(start.locator('[data-start-error]')).toContainText('press Start again')
+      expect(launches).toHaveLength(n)
+    }
+    await draft.locator('[data-start-approve]').click()
+    const run = await opened(page)
+    await page.unroute(starts)
+    expect(new Set(launches).size).toBe(1)
+    try {
+      // The tests pass in a fresh folder, so the files are there; the first commit holds neither.
+      await runUntil(srv.api, run, allDone, 'the build and its check succeed')
+      expect(git(shop, 'ls-tree', '-r', '--name-only', 'HEAD').trim().split('\n')).toEqual(['.gitignore', 'AGENTS.md', 'web/page.txt'])
+      await srv.open(page, `/runs/${run}?view=tasks&task=build`)
+      await expect(page.locator('[data-result-test]')).toHaveText([/passed/, /passed/, /passed/], { timeout: 30_000 })
+      await expect(page.locator('[data-result-ci]')).toHaveText("Left to the project's CI, not run here: the load test.")
+    } finally {
+      await srv.api.stopRun(run)
+    }
+
+    planned('SHOP-2')
+    await srv.open(page, '/dispatch/SHOP/2')
+    await start.locator('[data-start-press]').click()
+    await expect(draft.locator('[data-start-draft-before]')).toContainText('Setup, build, tests and files, as in SHOP-1. Left to your CI: the load test.', { timeout: 90_000 })
+    await expect(box('Tests')).toHaveCount(0)
+    await expect(draft.locator('[data-start-draft-first-commit]')).toHaveCount(0)
+    await expect(draft.locator('[data-start-approve]')).toBeEnabled()
+
+    // They are corrected on the other ticket while this page is open: the press starts nothing, says so, and shows what they are now.
+    const [first] = (await srv.api.ok<Plans>('GET', '/api/dispatch/tickets/SHOP-1/plans')).plans
+    const { ready } = (await srv.api.ok<{ plan: { body: { ready: Ready } } }>('GET', `/api/dispatch/plans/${first!.id}`)).plan.body
+    await approvedPlan(srv.api, 'SHOP', 'SHOP-1', { ...ready, checks: [{ id: 'check-1', argv: ['test', '-f', '.env'] }] }, 2)
+    await draft.locator('[data-start-approve]').click()
+    await expect(start.locator('[data-start-error]')).toContainText('commands and files were changed')
+    expect((await srv.api.ok<Plans>('GET', '/api/dispatch/tickets/SHOP-2/plans')).plans).toEqual([])
+    await draft.locator('[data-start-draft-change]').click()
+    await expect(box('Tests')).toHaveValue('test -f .env')
+    await box('Tests').fill(tests)
+    // Once more: what the person wrote here is theirs, and stops nothing.
+    await approvedPlan(srv.api, 'SHOP', 'SHOP-1', ready, 3)
+
+    // A setup that cannot run here stops the crew. It is corrected beside Start, and the rest of the plan stays as it was approved.
+    await box('Setup').fill('no-such-tool')
+    await choose()
+    await draft.locator('[data-start-approve]').click()
+    const wrong = await opened(page)
+    await runUntil(srv.api, wrong, (r) => !!r.paused, 'the setup fails')
+    await srv.api.stopRun(wrong)
+    await srv.open(page, '/dispatch/SHOP/2')
+    await start.locator('[data-start-change]').click()
+    const own = start.locator('[data-start-commands]')
+    await expect(own.getByRole('textbox', { name: 'Tests' })).toHaveValue(tests)
+    await expect(own.getByRole('textbox', { name: "Files git doesn't keep" })).toHaveValue('.env\napp.local')
+    await own.getByRole('textbox', { name: 'Setup' }).fill('true && true')
+    await expect(own.locator('[data-start-problem]')).toContainText('needs a shell')
+    await expect(own.locator('[data-start-press]')).toBeDisabled()
+    await own.getByRole('textbox', { name: 'Setup' }).fill('true')
+    await own.locator('[data-start-press]').click()
+    await expect(page).not.toHaveURL(new RegExp(wrong))
+    const right = await opened(page)
+    try {
+      await runUntil(srv.api, right, allDone, 'the build and its check succeed with the setup corrected')
+      const { plans } = await srv.api.ok<{ plans: Array<{ id: string; n: number; state: string }> }>('GET', '/api/dispatch/tickets/SHOP-2/plans')
+      expect(plans.map((p) => [p.n, p.state])).toEqual([[2, 'approved'], [1, 'superseded']])
+      const [now, was] = await Promise.all(plans.map((p) => srv.api.ok<{ plan: { body: { constraints: string; ready: object } } }>('GET', `/api/dispatch/plans/${p.id}`)))
+      expect(now!.plan.body.constraints).toBe(was!.plan.body.constraints)
+      expect(now!.plan.body.ready).toEqual({ ...was!.plan.body.ready, setup: [{ id: 'setup-1', argv: ['true'] }] })
+    } finally {
+      await srv.api.stopRun(right)
     }
   } finally {
     await srv.stop()
@@ -725,4 +859,152 @@ test('another plan proposed beside the approved one: chosen for Start, the one p
   runs.push(run)
   expect((await api.run(run)).members.map((m) => m.agentId)).toEqual(['worker', 'worker-cli'])
   expect(await states()).toEqual({ [first]: 'superseded', [second.id]: 'approved' })
+})
+
+test('a press starts the plan that the page shows: never one kept of a press that was lost, nor one corrected as another was approved', async ({ page, api }) => {
+  const key = await freeProjectKey(api, 'STL')
+  await makeProject(api, key)
+  const ticket = await makeTicket(api, key, '1', { title: 'Start what is shown', acceptance: '- It starts.' })
+  const pair = { builder: 'worker', checker: 'worker' }
+  const propose = (n: number) => api.ok('POST', `/api/dispatch/tickets/${ticket}/plans`, { opId: opOf(key, `r${n}`), ready: pair })
+  const start = page.locator('[data-start]')
+  const shows = (n: number) => expect(start).toHaveAttribute('data-start-plan', String(n), { timeout: 30_000 })
+  const error = start.locator('[data-start-error]')
+  const correct = async (tests: string) => {
+    await start.locator('[data-start-change]').click()
+    await start.getByRole('textbox', { name: 'Tests' }).fill(tests)
+    await start.locator('[data-start-press]').click()
+  }
+  const starts = '**/api/dispatch/plans/*/start'
+  await propose(1)
+  await page.goto(`/dispatch/${key}/1`)
+  await shows(1)
+
+  // A press and its loss: the revision sent, and the launch it names. The page tries a lost request again by itself, as the same launch.
+  const asked: string[] = []
+  await page.route(starts, (r) => (asked.push(`${new URL(r.request().url()).pathname.split('/').at(-2)} ${r.request().postDataJSON().opId}`), r.abort()))
+  const lost = async (press = () => start.locator('[data-start-press]').click()) => {
+    await press()
+    await expect(error).toContainText('press Start again')
+    const sent = [...new Set(asked.splice(0))]
+    expect(sent).toHaveLength(1)
+    const [id, launch] = sent[0]!.split(' ')
+    const { plans } = await api.ok<Plans>('GET', `/api/dispatch/tickets/${ticket}/plans`)
+    return { n: plans.find((p) => p.id === id)!.n, launch }
+  }
+  // Repeated, it is the same launch.
+  const first = await lost()
+  expect(first.n).toBe(1)
+  expect(await lost()).toEqual(first)
+
+  // Under a plan proposed since it is that one's, here corrected: the correction is shown then, and its launch is the same again. The plan
+  // it was made of approved since, that one is sent.
+  await propose(2)
+  await shows(2)
+  const corrected = await lost(() => correct('true first'))
+  expect(corrected.n).toBe(3)
+  await shows(3)
+  expect(await lost()).toEqual(corrected)
+  const second = (await api.ok<{ plans: Array<{ id: string; n: number; rev: number }> }>('GET', `/api/dispatch/tickets/${ticket}/plans`)).plans.find((p) => p.n === 2)!
+  await api.ok('POST', `/api/dispatch/plans/${second.id}/approve`, { opId: opOf(key, 'a2'), expectedRev: second.rev })
+  await shows(2)
+  expect((await lost()).n).toBe(2)
+
+  // So with an approved plan, which stays the one shown: the correction is sent again as it was, and never under another.
+  await approvedPlan(api, key, ticket, pair, 4)
+  await shows(4)
+  const again = await lost(() => correct('true corrected'))
+  expect(again.n).toBe(5)
+  await shows(4)
+  expect(await lost()).toEqual(again)
+  await approvedPlan(api, key, ticket, pair, 6)
+  await shows(6)
+
+  // Another is approved while a correction is being made: nothing is started.
+  asked.length = 0
+  let made = () => {}
+  const held = new Promise<void>((done) => (made = done))
+  const proposals = `**/api/dispatch/tickets/${ticket}/plans`
+  await page.route(proposals, async (r) => {
+    if (r.request().method() !== 'POST') return r.continue()
+    const answer = await r.fetch()
+    await held
+    return r.fulfill({ response: answer })
+  })
+  await correct('true corrected too')
+  await approvedPlan(api, key, ticket, { builder: 'worker', checker: 'worker-cli' }, 8)
+  await shows(8)
+  made()
+  await expect(error).toContainText('nothing was started')
+  expect(asked).toEqual([])
+
+  await page.unroute(proposals)
+  await page.unroute(starts)
+  await start.locator('[data-start-press]').click()
+  const run = await opened(page)
+  runs.push(run)
+  expect((await api.run(run)).members.map((m) => m.agentId)).toEqual(['worker', 'worker-cli'])
+  const { plans } = await api.ok<Plans>('GET', `/api/dispatch/tickets/${ticket}/plans`)
+  expect(plans.filter((p) => p.state === 'approved').map((p) => p.n)).toEqual([8])
+})
+
+test('a press whose crew began though its answer was lost is settled by that crew: once it ended, nothing says that the next press is the same one', async ({ page, api }) => {
+  const key = await freeProjectKey(api, 'STM')
+  await makeProject(api, key)
+  const ticket = await makeTicket(api, key, '1', { title: 'Start me once', acceptance: '- It starts.' })
+  const pair = { builder: 'worker', checker: 'worker' }
+  await approvedPlan(api, key, ticket, pair)
+  await api.ok('POST', `/api/dispatch/tickets/${ticket}/plans`, { opId: opOf(key, 'r2'), ready: pair })
+  const start = page.locator('[data-start]')
+  const press = start.locator('[data-start-press]')
+  const atWork = () => expect(start).toHaveAttribute('data-start-state', 'running', { timeout: 30_000 })
+  await page.goto(`/dispatch/${key}/1`)
+  await expect(start).toHaveAttribute('data-start-plan', '1', { timeout: 30_000 })
+
+  // The server does what it is asked, and the page never hears that it did. The second try ends at once, or once its crew is seen at work:
+  // lost too, or answered as by a server that is still starting it.
+  const starts = '**/api/dispatch/plans/*/start'
+  const unheard = async (second: '' | 'lost' | 'pending', act: () => Promise<void>) => {
+    const began: Array<{ planId: string; runId: string }> = []
+    let ended = 0
+    await page.route(starts, async (r) => {
+      const { launch } = await (await r.fetch()).json()
+      const last = began.push(launch) === 2
+      if (last && second) await atWork()
+      if (last && second === 'pending') await r.fulfill({ status: 503, json: { error: { code: 'ledger_unavailable', message: 'the launch is still being started: send it again' }, launch: { ...launch, state: 'pending' } } })
+      else await r.abort()
+      ended++
+    })
+    await act()
+    await expect.poll(() => ended, { timeout: 40_000 }).toBe(2)
+    await atWork()
+    await page.unroute(starts)
+    const run = began[0]!.runId
+    runs.push(run)
+    expect(began[1]!.runId, 'both tries are one launch').toBe(run)
+    await api.stopRun(run)
+    await expect(start).not.toHaveAttribute('data-start-state', 'running', { timeout: 30_000 })
+    await expect(start.locator('[data-start-ended]')).toBeVisible()
+    await expect(start.locator('[data-start-error]')).toHaveCount(0)
+    return began[0]!
+  }
+
+  // Another revision is chosen and corrected: the correction is the ticket's plan once its crew began.
+  const first = await unheard('', async () => {
+    await page.locator('[data-plan-others] [data-plan-revision="2"] [data-plan-choose]').click()
+    await start.locator('[data-start-change]').click()
+    await start.getByRole('textbox', { name: 'Tests' }).fill('true corrected')
+    await press.click()
+  })
+  await expect(start).toHaveAttribute('data-start-plan', '3')
+  await expect(press).toHaveText('Start again')
+  const second = await unheard('lost', () => press.click())
+  const third = await unheard('pending', () => press.click())
+  await press.click()
+  const last = await opened(page)
+  runs.push(last)
+  const { plans } = await api.ok<Plans>('GET', `/api/dispatch/tickets/${ticket}/plans`)
+  const corrected = plans.find((p) => p.n === 3)!.id
+  expect([first.planId, second.planId, third.planId]).toEqual([corrected, corrected, corrected])
+  expect(new Set([first.runId, second.runId, third.runId, last]).size, 'another press is another crew').toBe(4)
 })

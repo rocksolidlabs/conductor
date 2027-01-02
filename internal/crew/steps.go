@@ -2609,13 +2609,49 @@ func sortSteps(steps []StepState) {
 	sort.SliceStable(steps, func(i, j int) bool { return steps[i].StartedAt.Before(steps[j].StartedAt) })
 }
 
-// runCommand runs one command of r's, a check or a step, in dir through
+// inFolder reads argv as a command in a folder of the project, as a person types it:
+// cd FOLDER && COMMAND. Conductor goes there itself, and no shell reads it. ok is false
+// for any other command, which argv is then.
+func inFolder(argv []string) (folder string, command []string, ok bool) {
+	if len(argv) < 4 || argv[0] != "cd" || argv[2] != "&&" {
+		return "", argv, false
+	}
+	return argv[1], argv[3:], true
+}
+
+// isFolderIn reports whether at, from dir, is a folder of the checkout that holds dir at
+// prefix: by a link too, where that does not lead out of the checkout.
+func isFolderIn(dir, prefix, at string) bool {
+	top, in := strings.CutSuffix(dir+"/", prefix)
+	if !in {
+		top, prefix = dir, ""
+	}
+	root, err := os.OpenRoot(top)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	fi, err := root.Stat(filepath.Join(prefix, at))
+	return err == nil && fi.IsDir()
+}
+
+// runCommand runs one command of r's, a check or a step, in dir, or the folder in it
+// that the command names (inFolder), through
 // the executor of r's Runtime, ref what it is for: a process group of its
 // own, no PTY, the
 // environment without Conductor's tokens (env passes the manifest's
 // approved names on and gives the tree's own names), the output's head and
 // tail kept, the log to log, whole within ledger.MaxLog.
 func (e *Engine) runCommand(ctx context.Context, r *run, ref ext.ProcessRef, dir string, argv []string, timeout time.Duration, env cmdEnv, log io.Writer, started func(proc.Process)) proc.Result {
+	if at, command, ok := inFolder(argv); ok {
+		if !filepath.IsLocal(at) || r.rt.Where() == ext.WhereNative && !isFolderIn(dir, r.prefix, at) {
+			return proc.Result{Exit: -1, Err: fmt.Sprintf("cd goes into a folder of the project, and %s is none", quote(at))}
+		}
+		if slices.Contains(command, "&&") {
+			return proc.Result{Exit: -1, Err: fmt.Sprintf("one command follows cd %s: the next is a command of its own", quote(at))}
+		}
+		dir, argv = filepath.Join(dir, at), command
+	}
 	return e.execOf(r).run(ctx, ref, proc.Spec{Argv: slices.Clone(argv), Dir: dir, Allow: slices.Clone(env.allow), Inject: maps.Clone(env.inject), Timeout: timeout,
 		Head: checkHead, Tail: checkTail, Log: log, LogLimit: ledger.MaxLog, Started: started})
 }

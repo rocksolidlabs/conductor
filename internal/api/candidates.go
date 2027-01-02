@@ -189,7 +189,8 @@ func acceptances(rows []ledger.CommandRow) map[string]map[int]candidateAccepted 
 var candidatesSeam atomic.Pointer[func(run string)]
 
 // handleRunCandidates answers a page of a run's candidates: 200 {run,
-// managed, base, candidates, next?}, candidates at most candidateTasksPage
+// managed, base, candidates, next?, ci?}, ci what the crew left to the project's
+// own CI of its tests, candidates at most candidateTasksPage
 // tasks in the crew's order from after the task ?after names, each with
 // its candidates, next the page's last task when more follow; under
 // MaxCandidatesReply. ?task= names one task instead, the page holding it
@@ -381,6 +382,9 @@ func (s *Server) handleRunCandidates(w http.ResponseWriter, r *http.Request) {
 		out = append(out, tc)
 	}
 	reply := map[string]any{"run": runID, "managed": true, "base": row.Base, "candidates": out}
+	if len(c.CI) > 0 {
+		reply["ci"] = c.CI
+	}
 	if only == "" && from+len(tasks) < len(c.Tasks) {
 		reply["next"] = tasks[len(tasks)-1].ID
 	}

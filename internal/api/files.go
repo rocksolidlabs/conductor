@@ -100,7 +100,7 @@ func (s *Server) handleGetFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Through the folder the session holds, as the in-band file_get reads.
-	h, body := local.ReadPath(path, q.Get("stat") == "1", s.fileDeny(), role)
+	h, body := local.ReadPath(path, q.Get("stat") == "1", role)
 	status := http.StatusOK
 	if h.Kind == "error" {
 		switch h.Error.Code {

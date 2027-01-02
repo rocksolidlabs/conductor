@@ -281,7 +281,7 @@ export function requirementWords(r: string): string {
 }
 
 /** "a", "a and b", "a, b and c". */
-function andList(items: readonly string[]): string {
+export function andList(items: readonly string[]): string {
   if (items.length <= 1) return items[0] ?? ''
   return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`
 }

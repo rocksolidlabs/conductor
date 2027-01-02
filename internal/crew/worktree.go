@@ -77,6 +77,7 @@ type State struct {
 	InRepo    bool   // dir is in a git working tree
 	Toplevel  string // its top, when InRepo
 	HasCommit bool   // HEAD is a commit to branch from
+	New       bool   // the operator's launch makes its first commit
 	Message   string // the words a launch's refusal uses, or that worktrees can be made
 }
 
@@ -172,6 +173,7 @@ func gitStateIn(ctx context.Context, dir string, env map[string]string) (State, 
 	if refusal != nil {
 		st.Message = refusal.Error()
 	}
+	st.New = isNew && refusal == nil
 	return st, nil
 }
 

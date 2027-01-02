@@ -201,6 +201,9 @@ func (e *Engine) loadForPreview(ctx context.Context, runID string) (*run, error)
 	r := &run{managed: true, created: true, previewOnly: true, id: runID, crewID: c.ID, name: c.Name, goal: c.Goal, cwd: c.Cwd, isolation: c.Isolation, prefix: prefix,
 		plan: slices.Clone(c.Tasks), base: row.Base, tasks: newTasks(c.Tasks), crewJSON: row.Crew, manifest: c.effectiveManifest(), manifestRev: c.ManifestRevision,
 		revision: row.Revision, outcome: row.Outcome, ledgerOutcome: row.Outcome, changed: e.OnRunChange, startedAt: row.CreatedAt, prereq: prereqPassed, prereqK: map[string]int{}, prereqRows: map[string]prereqReceipt{}}
+	if r.brought, _, err = readFiles(ctx, c, row.Base, prefix); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrPreviewRefused, err)
+	}
 	// Nothing starts under its context: ended from the start.
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	r.cancel()

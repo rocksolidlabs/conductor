@@ -598,6 +598,16 @@ func writePlan(w io.Writer, key string, plans []planEntry, p planEntry, b planBo
 	writeManifest(&lines, m, b.Crew.Setup)
 	section("Project manifest", lines.String())
 	lines.Reset()
+	for _, f := range b.Crew.Files {
+		fmt.Fprintf(&lines, "- %s\n", oneLine(f))
+	}
+	section("Files git does not keep, copied for its members", lines.String())
+	lines.Reset()
+	for _, l := range b.Crew.CI {
+		fmt.Fprintf(&lines, "- %s\n", oneLine(l))
+	}
+	section("Left to the project's CI, not run here", lines.String())
+	lines.Reset()
 	for _, r := range b.References {
 		fmt.Fprintf(&lines, "- %s (%s %s)", oneLine(referenceText(r.Path, r.Start, r.End)), oneLine(r.Kind), short(r.Object))
 		if r.Note != "" {

@@ -287,8 +287,13 @@ func TestAPersonsRequestStartsTheCountAgain(t *testing.T) {
 // threeLines launches build and its check for a ticket with three done lines.
 func threeLines(t *testing.T, tasks ...Task) (*Engine, string) {
 	t.Helper()
-	dir := newRepo(t)
-	base := head(t, dir)
+	return threeLinesOf(t, repoCrew(newRepo(t), tasks...))
+}
+
+// threeLinesOf launches the crew for it.
+func threeLinesOf(t *testing.T, c Crew) (*Engine, string) {
+	t.Helper()
+	base := head(t, c.Cwd)
 	e, _ := sqlEngine(t)
 	runID := "api-sweep-0000d0d1"
 	var p Package
@@ -301,8 +306,13 @@ func threeLines(t *testing.T, tasks ...Task) (*Engine, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	launchPlanned(t, e, repoCrew(dir, tasks...), Planned{RunID: runID, Base: base, Digest: packageDigest(raw), Package: raw})
+	launchPlanned(t, e, c, Planned{RunID: runID, Base: base, Digest: packageDigest(raw), Package: raw})
 	return e, runID
+}
+
+// allMet answers that each of the three lines is met.
+func allMet(how string) []LineAnswer {
+	return []LineAnswer{{N: 1, Met: true, How: how}, {N: 2, Met: true, How: how}, {N: 3, Met: true, How: how}}
 }
 
 func taskMarkdownOf(t *testing.T, ts TaskState) string {
@@ -385,16 +395,13 @@ func TestTheCheckBeforeOutlastsTwoContinuations(t *testing.T) {
 func TestAnApprovedCheckTriesOnlyWhatTheFixChanged(t *testing.T) {
 	e, runID := threeLines(t, work("build", "lead"), review("check", "critic", "build"), review("second", "other", "build"))
 	commitResult(t, e, attemptRunning(t, e, runID, "build", 1), "built.txt", "1\n", "build 1")
-	all := func(how string) []LineAnswer {
-		return []LineAnswer{{N: 1, Met: true, How: how}, {N: 2, Met: true, How: how}, {N: 3, Met: true, How: how}}
-	}
 	rv := attemptRunning(t, e, runID, "check", 1)
-	submit(t, e, rv.Attempt.SessionID, Result{Verdict: VerdictApproved, DoneLines: all("tried it")})
+	submit(t, e, rv.Attempt.SessionID, Result{Verdict: VerdictApproved, DoneLines: allMet("tried it")})
 	waitTask(t, e, runID, "check", ledger.TaskSucceeded, 1)
 	then := "at the check before, on " + short(rv.Attempt.Start) + ": tried it"
 	for n := 1; n <= 2; n++ {
 		sc := attemptRunning(t, e, runID, "second", n)
-		submit(t, e, sc.Attempt.SessionID, Result{Verdict: VerdictNeedsChanges, DoneLines: all("fine"), Findings: []Finding{{Severity: "major", Message: "a hole", Blocks: BlocksSecurity}}})
+		submit(t, e, sc.Attempt.SessionID, Result{Verdict: VerdictNeedsChanges, DoneLines: allMet("fine"), Findings: []Finding{{Severity: "major", Message: "a hole", Blocks: BlocksSecurity}}})
 		if n == 2 {
 			break // it asks
 		}
@@ -418,6 +425,33 @@ func TestAnApprovedCheckTriesOnlyWhatTheFixChanged(t *testing.T) {
 	submit(t, e, rv.Attempt.SessionID, Result{Verdict: VerdictApproved})
 	if got := waitTask(t, e, runID, "check", ledger.TaskSucceeded, 3).Result.DoneLines; len(got) != 3 || got[0].How != then {
 		t.Fatalf("the answers carried twice: %+v", got)
+	}
+}
+
+// A finished ticket that goes on with another .env: its check answers for each line
+// anew, also where a run between had stopped under its own.
+func TestACheckWithOtherFilesGoesByNothingOfTheOneBefore(t *testing.T) {
+	dir := secretRepo(t)
+	e, runID := threeLinesOf(t, withFiles(repoCrew(dir, work("build", "lead"), review("check", "critic", "build")), ".env"))
+	commitResult(t, e, attemptRunning(t, e, runID, "build", 1), "built.txt", "1\n", "build 1")
+	submit(t, e, attemptRunning(t, e, runID, "check", 1).Attempt.SessionID, Result{Verdict: VerdictApproved, DoneLines: allMet("with the first")})
+	waitOutcome(t, e, runID, ledger.OutcomeSucceeded)
+
+	writeFile(t, filepath.Join(dir, ".env"), "KEY=two\n")
+	between := continueRun(t, e, runID)
+	attemptRunning(t, e, between.ID, "check", 2)
+	stopRun(t, e, between.ID)
+	next := continueRun(t, e, between.ID)
+	rv := attemptRunning(t, e, next.ID, "check", 3)
+	if md := taskMarkdownOf(t, rv); strings.Contains(md, "The check before") {
+		t.Errorf("the check with another .env goes by the one before:\n%s", md)
+	}
+	if _, err := e.SubmitResult(t.Context(), rv.Attempt.SessionID, Result{Verdict: VerdictApproved}); !errors.Is(err, ErrBadResult) || !strings.Contains(err.Error(), "lines 1, 2, 3 have no answer") {
+		t.Fatalf("a check with another .env that answers no line: %v", err)
+	}
+	submit(t, e, rv.Attempt.SessionID, Result{Verdict: VerdictApproved, DoneLines: allMet("with the second")})
+	if got := waitTask(t, e, next.ID, "check", ledger.TaskSucceeded, 3).Result.DoneLines; len(got) != 3 || got[0].How != "with the second" {
+		t.Fatalf("its answers: %+v", got)
 	}
 }
 

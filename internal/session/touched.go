@@ -161,7 +161,7 @@ func (x *TouchedIndex) Snapshot() []proto.TouchedFile { return x.snapshot() }
 // deny list refuses left out. A snapshot under the session's lock; the deny
 // list is read outside it, as a file request reads it.
 func (s *Local) TouchedFiles() []proto.TouchedFile {
-	deny := s.fileDeny()
+	deny := s.pageDeny()
 	s.mu.Lock()
 	list := s.touched.snapshot()
 	s.mu.Unlock()
@@ -180,7 +180,7 @@ func (s *Local) TouchedFiles() []proto.TouchedFile {
 // either (the context providers, internal/api's extcontext.go). It reads
 // the files the list names, outside the session's lock.
 func (s *Local) Denied(path string) bool {
-	return DeniedBy(path, s.fileDeny())
+	return DeniedBy(path, s.pageDeny())
 }
 
 // DeniedBy reports whether the deny list deny refuses path, as Denied

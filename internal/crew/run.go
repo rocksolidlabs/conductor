@@ -96,6 +96,9 @@ type LaunchSpec struct {
 	// the session's own passthrough. Both nil without a project manifest.
 	Inject map[string]string
 	Allow  []string
+	// Private are the files in Cwd, by their full paths, that the agent uses and no page
+	// opens: those the crew was given beside what git keeps (Crew.Files).
+	Private []string
 	// Where is the Runtime the session starts in: an attempt's is its
 	// run's Runtime's (the engine's offered one when it took the run, the
 	// native one otherwise); empty for a legacy member, started natively.
@@ -365,6 +368,9 @@ type Run struct {
 	// Chat is the run's chat, oldest first, at most session.MaxRunChat
 	// messages: on a run read alone (Get) and in its record, not in a list.
 	Chat []proto.ChatMessage `json:"chat,omitempty"`
+	// CI is what the crew leaves to the project's own CI of its tests, in words
+	// (Crew.CI): nothing here ran them.
+	CI []string `json:"ci,omitempty"`
 	// Ticket is the Dispatch ticket and plan revision a managed run was
 	// launched from (LaunchPlanned), read from its package, which its
 	// continuations carry; absent for a run no ticket launched.
@@ -832,6 +838,11 @@ type run struct {
 	checks   sync.WaitGroup
 	revision int64
 	crewJSON string // the crew as launched, for the ledger's run row
+	// brought is what each folder of the run is given beside what git keeps
+	// (files.go), and given those files' paths from the repository's top.
+	brought []aFile
+	given   []string
+	ci      []string // what is left to the project's CI (Crew.CI)
 	// compare is the crew's compare block as launched (compare.go), nil
 	// for a run of no comparison, and lanes its tasks' lanes
 	// (compareLanes): set as the run is made and never changed.
@@ -1201,6 +1212,10 @@ type prepared struct {
 	prefix string
 	base   string
 	man    resolvedManifest
+	// files are what a managed crew's Files held as it was prepared, filesSum
+	// their hash (readFiles).
+	files    []aFile
+	filesSum string
 	// opts are the run's class and request (LaunchNamedWith).
 	opts LaunchOpts
 	// continuation makes the run a continuation (run.continuation).
@@ -1295,6 +1310,9 @@ func (e *Engine) prepareWith(ctx context.Context, c Crew, base string, pkg *runP
 	}
 	p.base = base
 	p.fromFirst = !made.Made && IsFirstCommit(ctx, c.Cwd, base)
+	if p.files, p.filesSum, err = readFiles(ctx, c, base, prefix); err != nil {
+		return prepared{}, err
+	}
 	m := c.effectiveManifest()
 	if !m.File {
 		p.man = resolvedManifest{m: m, source: sourceCrew, revision: c.ManifestRevision}
@@ -1597,6 +1615,7 @@ func (e *Engine) addRun(c Crew, p prepared, label, id string, pkg *runPackage) (
 		// the run runs (steps.go).
 		r.plan, r.base = slices.Clone(c.Tasks), p.base
 		r.tasks = newTasks(c.Tasks)
+		r.brought, r.given, r.ci, c.FilesSum = p.files, givenAt(c.Files, p.prefix), c.CI, p.filesSum
 		r.crewJSON = crewAsLaunched(c)
 		if c.Compare != nil {
 			cmp := c.Compare.clone()
@@ -3267,6 +3286,7 @@ func (r *run) snapshot(withDiffs, withChat bool) Run {
 		out.Manifest = r.manifestState()
 		out.Cleaning = r.trees.n
 		out.Ticket = r.pkg.ticket()
+		out.CI = r.ci
 		out.Origin = originOfRow(r.origin)
 		out.Compare = runCompareOf(r.compare, r.plan)
 	}

@@ -1,11 +1,11 @@
 import type { NewPlan, NewTicket, PlanCheck } from '~/composables/useDispatch'
-import { argsText, hasOpenQuote, readsBack, splitArgs } from './argv'
+import { argsText, hasOpenQuote, splitArgs } from './argv'
 import type { BrakemanRequest, BriefItem } from './brakeman'
 import { closed } from './brakeman'
 import { madeKey, utf8Bytes } from './brakemanCards'
 import { closedStatus } from './dispatch'
 import { PLAN_BOUNDS } from './dispatchPlans'
-import type { StartPair } from './ticketStart'
+import type { PlanCommands, StartPair } from './ticketStart'
 
 /**
  * The plan step of Start (#1333): a ticket with no approved plan has one drafted from the project's code (a Brakeman request of kind
@@ -31,7 +31,20 @@ export interface PlanEdits {
   setup: string
   builds: string
   checks: string
+  files: string
+  ci: string
 }
+
+export type CommandEdits = Pick<PlanEdits, 'setup' | 'builds' | 'checks' | 'files' | 'ci'>
+
+/** What Conductor runs, as the person has it: of `from`, the plan approved before this one in the project, else the draft. */
+export function commandEdits(from: PlanCommands): CommandEdits {
+  const text = (l?: readonly string[]) => (l ?? []).join('\n')
+  return { setup: commandText(from.setup), builds: commandText(from.builds), checks: commandText(from.checks), files: text(from.files), ci: text(from.ci) }
+}
+
+/** Whether `e` has the commands as `from` has them. */
+export const sameCommands = (e: CommandEdits, from: PlanCommands) => Object.entries(commandEdits(from)).every(([k, v]) => e[k as keyof CommandEdits] === v)
 
 const bare = (line: string) =>
   line
@@ -49,15 +62,30 @@ export function doneLines(own: string, added: string): string {
   return `${own}${own.endsWith('\n') ? '' : '\n'}${more.join('\n')}`
 }
 
-/** A command as the line the person reads and changes. */
+/** What only a shell reads in a word, wherever it stands: an operator, a redirection, what it would fill in, a quote inside the word. */
+const SHELL = /[&|;<>`"']|\$[\w{(]|^~\//
+/** Whether a line's words begin by going into a folder, which Conductor does itself (crew's inFolder). */
+const entersFolder = (words: readonly string[]) => words.length > 3 && words[0] === 'cd' && words[2] === '&&'
+
+/** A command as the line the person reads and changes: a word a shell would read otherwise stands in quotes, as planProblem wants it back. */
 export function commandLine(c: Pick<PlanCommand, 'argv'>): string {
-  return argsText(c.argv)
+  const enters = entersFolder(c.argv)
+  return c.argv
+    .map((a, i) => {
+      if (!(SHELL.test(a) || ESCAPED.test(a)) || /\s/.test(a) || (enters && i === 2) || (a.includes('"') && a.includes("'"))) return argsText([a])
+      return a.includes('"') ? `'${a}'` : `"${a}"`
+    })
+    .join(' ')
 }
 export function commandText(list: readonly PlanCommand[] | undefined): string {
   return (list ?? []).map(commandLine).join('\n')
 }
 
 const linesOf = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean)
+/** A line's words as they are written, one in quotes with them: splitArgs makes one argument of each. */
+const written = (line: string): string[] => line.match(/"[^"]*"\S*|'[^']*'\S*|\S+/g) ?? []
+/** An operator of a shell that a command takes as a word of its own, written with a backslash as in a terminal: find's \;. */
+const ESCAPED = /^\\[;()!]$/
 
 /**
  * The commands of a text, one a line. A line the draft gave and nobody changed is the draft's own command, whatever its words hold; any
@@ -69,7 +97,7 @@ export function commandsOf(text: string, prefix: string, drafted: readonly PlanC
   const mine = linesOf(text).map((line) => {
     const i = left.findIndex((c) => commandLine(c).trim() === line)
     const c = i < 0 ? null : left.splice(i, 1)[0]!
-    if (!c || used.has(c.id)) return { id: '', argv: c?.argv ?? splitArgs(line) }
+    if (!c || used.has(c.id)) return { id: '', argv: c?.argv ?? written(line).flatMap((w) => (ESCAPED.test(w) ? w.slice(1) : splitArgs(w))) }
     used.add(c.id)
     return { id: c.id, argv: c.argv }
   })
@@ -83,17 +111,15 @@ export function commandsOf(text: string, prefix: string, drafted: readonly PlanC
   })
 }
 
-/** The draft as the person first sees it, on a ticket whose done lines are `own`. */
-export function planEdits(d: PlanDraft, own: string): PlanEdits {
+/** The draft as the person first sees it, on a ticket whose done lines are `own`, with the commands of `from`. */
+export function planEdits(d: PlanDraft, own: string, from: PlanCommands = d): PlanEdits {
   return {
     acceptance: doneLines(own, d.acceptance ?? ''),
     leftOut: d.leftOut ?? '',
     approach: d.approach ?? '',
     questions: [...(d.questions ?? [])],
     answers: (d.questions ?? []).map(() => ''),
-    setup: commandText(d.setup),
-    builds: commandText(d.builds),
-    checks: commandText(d.checks),
+    ...commandEdits(from),
   }
 }
 
@@ -110,31 +136,64 @@ export function planConstraints(e: Pick<PlanEdits, 'leftOut' | 'approach' | 'que
   return out.join('\n\n')
 }
 
-/** The plan revision the approval makes: the ready-made crew of the agents chosen. */
-export function planOf(e: PlanEdits, d: PlanDraft, pair: StartPair): NewPlan {
+/** What Conductor runs by the texts of `e`, edited from `d`: a list only where there is something in it. */
+export function commandsFrom(e: CommandEdits, d: PlanCommands): PlanCommands {
   const setup = commandsOf(e.setup, 'setup', d.setup ?? [])
   const builds = commandsOf(e.builds, 'build', d.builds ?? [], setup.map((c) => c.id))
   const checks = commandsOf(e.checks, 'check', d.checks ?? [], [...setup, ...builds].map((c) => c.id))
-  const constraints = planConstraints(e)
+  const files = linesOf(e.files)
+  const ci = linesOf(e.ci)
   return {
-    ready: { ...pair, ...(setup.length ? { setup } : {}), ...(builds.length ? { builds } : {}), ...(checks.length ? { checks } : {}) },
-    ...(constraints ? { constraints } : {}),
+    ...(setup.length ? { setup } : {}),
+    ...(builds.length ? { builds } : {}),
+    ...(checks.length ? { checks } : {}),
+    ...(files.length ? { files } : {}),
+    ...(ci.length ? { ci } : {}),
   }
 }
 
+/**
+ * The plan revision the approval makes: the ready-made crew of the agents chosen, its commands edited from those of `d`. `firstCommit`:
+ * the page says that the press makes the folder's first commit.
+ */
+export function planOf(e: PlanEdits, d: PlanCommands, pair: StartPair, firstCommit = false): NewPlan {
+  const constraints = planConstraints(e)
+  return { ready: { ...pair, ...commandsFrom(e, d), ...(firstCommit && { firstCommit }) }, ...(constraints ? { constraints } : {}) }
+}
+
+/** Why Conductor, which runs one program, cannot run the line as a shell would: '' where it can. */
+function shellProblem(line: string): string {
+  const words = written(line)
+  const enters = entersFolder(words)
+  if (/^[A-Za-z_]\w*=/.test(words[enters ? 3 : 0]!)) return `Write “${line}” with env before it: no shell reads it.`
+  // What stands in quotes is the command's own, and what follows them, up to the next space, is not.
+  const shell = (w: string, i: number) => !(enters && i === 2) && !ESCAPED.test(w) && SHELL.test(w.replace(/^("[^"]*"|'[^']*')/, ''))
+  if (words.some(shell)) return `“${line}” needs a shell. Put each command on a line of its own, or in quotes after sh -c. Quotes go around a whole word, and one with & | ; < or > in it needs them.`
+  return ''
+}
+
 /** Why the plan cannot be approved as it is, or ''. */
-export function planProblem(e: PlanEdits, d: PlanDraft): string {
+export function planProblem(e: PlanEdits, d: PlanCommands): string {
   if (!e.acceptance.trim()) return 'Say in the done lines what must hold for the ticket to be done.'
   if (utf8Bytes(e.acceptance) > MAX_ACCEPTANCE) return `The done lines are at most ${MAX_ACCEPTANCE >> 10} KiB.`
   if (utf8Bytes(planConstraints(e)) > PLAN_BOUNDS.constraints) return `What is left out, the approach and the questions are at most ${PLAN_BOUNDS.constraints >> 10} KiB together.`
+  return commandsProblem(e, d)
+}
+
+/** Why Conductor cannot run what `e` says, edited from `d`, or ''. */
+export function commandsProblem(e: CommandEdits, d: PlanCommands): string {
   for (const [text, what, drafted] of [
     [e.setup, 'setup commands', d.setup ?? []],
     [`${e.builds}\n${e.checks}`, 'builds and tests together', [...(d.builds ?? []), ...(d.checks ?? [])]],
   ] as const) {
     const lines = linesOf(text)
     if (lines.length > PLAN_COMMANDS) return `At most ${PLAN_COMMANDS} ${what}.`
-    const open = lines.find((l) => hasOpenQuote(l) && !drafted.some((c) => !readsBack(c.argv) && commandLine(c).trim() === l))
+    // A line nobody changed is the command it came from, whatever its words hold (commandsOf).
+    const typed = lines.filter((l) => !drafted.some((c) => commandLine(c).trim() === l))
+    const open = typed.find(hasOpenQuote)
     if (open) return `A quote is not closed in “${open}”.`
+    const shell = typed.map(shellProblem).find(Boolean)
+    if (shell) return shell
   }
   return ''
 }

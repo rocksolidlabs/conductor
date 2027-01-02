@@ -281,6 +281,11 @@ class Sitting:
         crew = self.do("POST", "/api/crews", {"name": name, "goal": "make it", "cwd": str(self.root / "home" / "repo"), "where": "server", "isolation": "worktree", "members": members, "tasks": tasks})
         return self.do("POST", f"/api/crews/{crew.get('crew', crew)['id']}/launch", {})["run"]["id"]
 
+    def start(self, plan):
+        """The run of a plan of UP-1, approved and started, once it ended."""
+        self.op(f"/plans/{plan['id']}/approve", expectedRev=plan["rev"])
+        return self.ends(self.op("/tickets/UP-1/launch", plan=plan["id"])["run"]["id"])
+
     def ends(self, run):
         """The run, once it ended: a failure fails here."""
         try:
@@ -310,10 +315,13 @@ class Sitting:
         width = 0.4 if first else 0.6
         self.do("PUT", "/api/ui/layout", {"v": 1, "editor": {"layout": "side", "split": width}})
         said["/api/ui/layout", "editor.split"] = width
-        self.ends(self.crew("Crew " + tag, "Read it."))
+        run = self.ends(self.crew("Crew " + tag, "Read it."))
+        if not first:  # The plan of before the update.
+            self.start(self.do("GET", "/api/dispatch/tickets/UP-1/plans")["plans"][-1])
+        self.op("/tickets/UP-1/plans", crew=self.do("GET", "/api/runs/" + run)["run"]["crewId"])
         session = self.do("POST", "/api/sessions", {"agentId": "shell", "name": "Shell " + tag, "cwd": str(self.root / "home" / "repo")})
         self.do("DELETE", "/api/sessions/" + session.get("session", session)["id"])
-        if not first:  # What the published release has no route or field for yet: the last launch's effort, its place, a check that asks a person, and tests beside one.
+        if not first:  # What the published release has no route or field for yet: the last launch's effort, its place, a check that asks a person, tests beside one, and a plan's files and tests left to the CI.
             session = self.do("POST", "/api/sessions", {"agentId": "thinker", "effort": "high", "cwd": str(self.root / "home" / "repo")})
             self.do("DELETE", "/api/sessions/" + session.get("session", session)["id"])
             said["/api/launch/last", "models.thinker.effort"] = "high"
@@ -324,6 +332,13 @@ class Sitting:
             said["/api/runs/" + run, "run.tasks.1.reason"] = "1 finding after the fix"
             run = self.ends(self.crew("Tests " + tag, "Read it.", [{"id": "builds", "argv": ["true"], "builds": True}, {"id": "tests", "argv": ["true"]}]))
             said["/api/runs/" + run, "run.tasks.0.result.tests.0.state"] = "passed"
+            repo = self.root / "home" / "repo"
+            (repo / ".env").write_text("KEY=1\n")
+            (repo / ".git" / "info" / "exclude").write_text(".env\n")  # the robot adds all that git does not ignore
+            ready = {"builder": "robot", "checker": "robot", "checks": [{"id": "env", "argv": ["test", "-f", ".env"]}], "files": [".env"], "ci": ["the load test"]}
+            plan = self.op("/tickets/UP-1/plans", ready=ready)["plan"]
+            said["/api/runs/" + self.start(plan), "run.ci.0"] = "the load test"
+            said["/api/dispatch/plans/" + plan["id"], "plan.body.ready.files.0"] = ".env"
         return said
 
     def said(self):

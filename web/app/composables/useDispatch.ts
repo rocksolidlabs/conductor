@@ -656,6 +656,10 @@ export interface PlanCrew {
   people?: CrewPerson[]
   /** A comparison's block (CP1), as the revision keeps it: its candidates name the lanes' tasks, in the block's order. */
   compare?: CrewCompare
+  /** Files that git does not keep, by their paths in the project's folder: each folder of the crew gets a copy. */
+  files?: string[]
+  /** The tests left to the project's own CI, in words: nothing here runs them. */
+  ci?: string[]
 }
 
 /** A plan revision's body, immutable once made: what its approval covers and what a launch runs. */
@@ -672,6 +676,8 @@ export interface PlanBody {
   note: string
   /** What of the linked item it hands over: absent when it hands over neither the steps to reproduce nor an evidence link. */
   source?: PlanSource
+  /** What the operator had the ready-made crew run: absent for a saved crew. */
+  ready?: PlanReady
 }
 
 /** A plan revision read whole (GET /api/dispatch/plans/{id}): its summary and its body. */
@@ -703,6 +709,11 @@ export interface PlanReady {
   /** What says whether the work builds: with the checks at most 8. */
   builds?: PlanCheck[]
   checks?: PlanCheck[]
+  /** As the crew's (PlanCrew). */
+  files?: string[]
+  ci?: string[]
+  /** The press makes the first commit of a folder that has none, as the page said. */
+  firstCommit?: boolean
 }
 
 /** A proposal (POST …/{key}/plans): a saved crew's id (or `ready` for the ready-made one, never both), the base (HEAD when absent), the revision it revises, and what it hands over. */
@@ -945,6 +956,8 @@ export interface RunCandidatesPage {
   base?: string
   candidates: TaskCandidates[]
   next?: string
+  /** The tests its crew left to the project's own CI, in words. */
+  ci?: string[]
 }
 
 /** What every Dispatch write carries beside its fields: the op id the browser mints, the revision it expects (none: absent), the display name. */

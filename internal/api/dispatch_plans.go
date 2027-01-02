@@ -736,10 +736,13 @@ var proposeSeam atomic.Pointer[func(key string)]
 // resolved, before git runs there. When it reports false it has answered.
 //
 // first is the operator's own proposal: the crew of an agent trial (its
-// compare block) in a new folder gets its first commit there
-// (crew.EnsureFirstCommit), in the folder opened through its allowed root,
+// compare block), or the ready-made one that asks for it, in a new folder gets its first commit
+// there (crew.EnsureFirstCommit), in the folder opened through its allowed root,
 // once it is resolved and admitted and before it is checked, so the
-// revision's base is that commit. Every other proposal meets the refusal
+// revision's base is that commit. It alone names files that git does not keep
+// (crew.Crew.Files), which are looked at as the launch will read them, and what
+// it has the ready-made crew run holds for the project's later tickets
+// (dispatch.PlanBody.Ready). Every other proposal meets the refusal
 // it always met.
 func (s *Server) planBody(ctx context.Context, w http.ResponseWriter, ds *dispatch.Store, key string, req dispatch.PlanRequest, guard *planGuard, first bool) (dispatch.PlanBody, bool) {
 	fail := func(status int, code, format string, args ...any) (dispatch.PlanBody, bool) {
@@ -813,11 +816,22 @@ func (s *Server) planBody(ctx context.Context, w http.ResponseWriter, ds *dispat
 			return dispatch.PlanBody{}, false
 		}
 	}
-	if first && c.Compare != nil {
+	c.Cwd = cwd
+	if len(c.Files) > 0 {
+		if !first {
+			return fail(http.StatusForbidden, "operator_only", "a file that git does not keep is the operator's to name, as they approve the plan")
+		}
+		// Before anything is made: a first commit leaves these files out by their names.
+		if err := crew.CheckFiles(ctx, c, "", ""); err != nil {
+			return fail(http.StatusConflict, dispatch.RefusalInvalid, "%s", err.Error())
+		}
+	}
+	if first && (c.Compare != nil || ready != nil && req.Ready.FirstCommit) {
 		in, done, err := s.firstCommitIn(cwd)
 		if err != nil {
 			return fail(http.StatusConflict, dispatch.RefusalInvalid, "the crew's working directory: %s", err.Error())
 		}
+		in.Without = c.Files
 		made, err := crew.EnsureFirstCommit(ctx, *in)
 		done()
 		switch {
@@ -870,6 +884,13 @@ func (s *Server) planBody(ctx context.Context, w http.ResponseWriter, ds *dispat
 			return fail(http.StatusConflict, dispatch.RefusalInvalid, "%s", words)
 		}
 		c = ready.Crew
+		c.Cwd = cwd
+	}
+	switch err := crew.CheckFiles(ctx, c, base, prefix); {
+	case errors.Is(err, crew.ErrInvalid):
+		return fail(http.StatusConflict, dispatch.RefusalInvalid, "%s", err.Error())
+	case err != nil:
+		return s.gitFailed(w, "the files at the base", err)
 	}
 	var manifest *dispatch.PlanManifestFile
 	if c.Manifest != nil && c.Manifest.File {
@@ -905,11 +926,17 @@ func (s *Server) planBody(ctx context.Context, w http.ResponseWriter, ds *dispat
 	for _, id := range req.Comments {
 		comments = append(comments, dispatch.PlanComment{ID: id})
 	}
-	return dispatch.PlanBody{
+	body := dispatch.PlanBody{
 		Base: base, Crew: encodeRaw(c), Agents: agents, ManifestFile: manifest, References: refs,
 		Attachments: req.Attachments, Comments: comments, Constraints: req.Constraints, Decisions: req.Decisions, Note: req.Note,
 		Source: req.Source,
-	}, true
+	}
+	if first && ready != nil && ready.says != nil {
+		says := *ready.says
+		says.Builder, says.Checker, says.FirstCommit = "", "", false // the crew's members are they
+		body.Ready = &says
+	}
+	return body, true
 }
 
 // savedCrew is the saved crew a proposal names. When it reports false it

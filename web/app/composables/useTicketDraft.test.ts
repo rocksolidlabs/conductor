@@ -73,6 +73,44 @@ describe("a draft's changes", () => {
   })
 })
 
+describe("the project's commands", () => {
+  const theirs = { checks: [{ id: 'test', argv: ['mvn', 'verify'] }], files: ['.env'] }
+  const ran = { ticket: 'PL-0', ...theirs }
+  it('are those of its newest approved plan, read before the draft or after it, and never in place of what a person changed', async () => {
+    const before = vue.ref<typeof ran | null>()
+    const d = scope.run(() => useTicketDraft(() => 'PL-1', () => '', () => before.value))!
+    await settle()
+    expect(d.draft.value!.edits).toMatchObject({ checks: '', files: '' })
+    before.value = ran
+    await vue.nextTick()
+    expect(d.draft.value).toMatchObject({ from: theirs, edits: { checks: 'mvn verify', files: '.env' } })
+    // That plan was withdrawn, and there is none before it: the draft's own again. While that is read, what is there stays.
+    before.value = null
+    await vue.nextTick()
+    expect(d.draft.value!.edits).toMatchObject({ checks: '', files: '' })
+    before.value = ran
+    await vue.nextTick()
+    before.value = undefined
+    await vue.nextTick()
+
+    // A person's own tests stay theirs, and the files, which they never touched, go with the plan that had them.
+    d.draft.value!.edits.checks = 'mvn -q verify'
+    before.value = null
+    await vue.nextTick()
+    expect(d.draft.value).toMatchObject({ from: { checks: theirs.checks, files: undefined }, edits: { checks: 'mvn -q verify', files: '' } })
+    before.value = { ...ran, checks: [{ id: 'test', argv: ['make', 'test'] }] }
+    await vue.nextTick()
+    expect(d.draft.value).toMatchObject({ from: theirs, edits: { checks: 'mvn -q verify', files: '.env' } })
+
+    // Planned again: the new draft takes them too, and its own commands are passed over.
+    newest = 'br-2'
+    events.value = { seq: 1, id: 'br-2', state: 'queued' }
+    await vue.nextTick()
+    await settle()
+    expect(d.draft.value).toMatchObject({ id: 'br-2', edits: { checks: 'make test', files: '.env' } })
+  })
+})
+
 describe("a very big ticket's split", () => {
   const piece = (title: string) => ({ kind: 'draft_ticket/1', project: 'PL', title, acceptance: '- It works.' })
   const drafted = async () => {

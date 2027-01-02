@@ -8,6 +8,7 @@ import { taskReviewTarget } from '~/utils/review'
 import { relativeTime } from '~/utils/sessions'
 import { latestReads, ownedBy, type Owned } from '~/utils/latestReads'
 import { checkAsks, commandWords, neverRuns, prerequisitesRefused, stepManifest, taskActions, taskAnswer, taskRow, taskWords, testWords } from '~/utils/tasks'
+import { ciWords } from '~/utils/ticketStart'
 import { attemptSession, taskStatus } from '~/utils/status'
 import type { DecisionSummary } from '~/utils/decisions'
 import { ownerWords } from '~/utils/crews'
@@ -432,6 +433,7 @@ async function confirm() {
             <span class="font-medium">{{ t.id }}</span> <span :class="tones[testWords(t).tone]">{{ testWords(t).text }}</span>
           </li>
         </ul>
+        <p v-if="selectedTask.kind === 'work' && run.ci" class="text-muted [overflow-wrap:anywhere]" data-result-ci>{{ ciWords(run.ci) }}</p>
         <DoneLines v-if="selectedTask.result.doneLines?.length" :lines="selectedTask.result.doneLines" />
         <ul v-if="selectedTask.result.findings?.length" class="flex flex-col gap-0.5" data-result-findings>
           <li v-for="(f, k) in selectedTask.result.findings" :key="k" class="flex flex-wrap items-center gap-2">

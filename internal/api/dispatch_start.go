@@ -7,8 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/capacity"
 	"github.com/rocksolidlabs/conductor/internal/catalog"
@@ -61,12 +65,93 @@ type startReply struct {
 	// OfferRules says the project has no rules file at its top and nobody
 	// has answered the offer to write one (offersRules).
 	OfferRules bool `json:"offerRules"`
+	startFolder
+}
+
+// startFolder is what a ticket's Start shows of the project's folder beside who
+// builds and checks there.
+type startFolder struct {
+	// Before is what the newest plan approved in the project has Conductor run, and
+	// its ticket: a person sees and corrects it once, and it holds for the tickets
+	// after. None before the first.
+	Before *startBefore `json:"before,omitempty"`
+	// Manifest says conductor.manifest.json is in the newest commit: it names what
+	// it runs itself.
+	Manifest bool `json:"manifest,omitempty"`
+	// Offered are files in the folder that git does not keep, and so no fresh copy
+	// has: a plan may name them (dispatch.PlanReady.Files).
+	Offered []string `json:"offered,omitempty"`
+	// FirstCommit says the folder has no commit yet, and that the operator's
+	// approval makes it.
+	FirstCommit bool `json:"firstCommit,omitempty"`
+}
+
+type startBefore struct {
+	Ticket string `json:"ticket"`
+	dispatch.PlanReady
+}
+
+const (
+	maxOffered = 8
+	offerWait  = 5 * time.Second
+)
+
+// envSample is the end of the name of an .env that shows others what to write: git keeps
+// it, or will with the folder's first commit.
+var envSample = regexp.MustCompile(`\.(example|sample|template|dist|defaults?)$`)
+
+// startFolder reads what Start shows of the project's folder. A folder that cannot be
+// used has nothing to show here: the start says why.
+func (s *Server) startFolder(ctx context.Context, ds *dispatch.Store, pv dispatch.ProjectView) (startFolder, error) {
+	var out startFolder
+	ready, ticket, err := ds.LastReady(ctx, pv.Project.ID)
+	if err != nil {
+		return out, err
+	}
+	if ticket != "" {
+		out.Before = &startBefore{ticket, ready}
+	}
+	cwd, err := s.resolveCwd(s.planCwd(pv, crew.Crew{}))
+	if err != nil {
+		return out, nil
+	}
+	if st, err := gitState(ctx, cwd); err == nil {
+		out.FirstCommit = st.New
+	}
+	_, err = gitcli.Run(ctx, cwd, "rev-parse", "--verify", "--quiet", "HEAD:./"+planManifestFile)
+	out.Manifest = err == nil
+	out.Offered = offeredFiles(ctx, cwd)
+	return out, nil
+}
+
+// offeredFiles are files in cwd that git does not keep, those nearest to it first: an
+// .env it has not been told of, and what it ignores. A whole folder that git ignores is
+// passed over: what is in it was installed, or built. So is a link, whose file may lie
+// anywhere: a person names it.
+func offeredFiles(ctx context.Context, cwd string) []string {
+	ctx, cancel := context.WithTimeout(ctx, offerWait)
+	defer cancel()
+	var files []string
+	for _, of := range [][]string{{"--", ":(glob)**/.env", ":(glob)**/.env.*"}, {"--ignored", "--directory"}} {
+		out, err := gitcli.Run(ctx, cwd, append([]string{"ls-files", "-z", "--others", "--exclude-standard"}, of...)...)
+		if err != nil {
+			return nil
+		}
+		files = append(files, strings.Split(out, "\x00")...)
+	}
+	files = slices.DeleteFunc(files, func(f string) bool {
+		fi, err := os.Lstat(filepath.Join(cwd, f))
+		return err != nil || !fi.Mode().IsRegular() || envSample.MatchString(f)
+	})
+	slices.SortStableFunc(files, func(a, b string) int { return strings.Count(a, "/") - strings.Count(b, "/") })
+	return files[:min(len(files), maxOffered)]
 }
 
 // handleDispatchStart answers who builds and who checks the ticket's
-// ready-made crew when nobody chose, and whether Start offers to have the
-// project's rules written first: {start: {builder, checker, oneVendor,
-// offerRules}};
+// ready-made crew when nobody chose, whether Start offers to have the
+// project's rules written first, and what it shows of the project's folder:
+// {start: {builder, checker, oneVendor, offerRules, before?, manifest?,
+// offered?, firstCommit?}};
 // 404 not_found; 400 invalid_request for any parameter.
 func (s *Server) handleDispatchStart(w http.ResponseWriter, r *http.Request) {
 	ds, ok := s.dispatchStore(w)
@@ -89,6 +174,10 @@ func (s *Server) handleDispatchStart(w http.ResponseWriter, r *http.Request) {
 	}
 	start := s.startAgents(r.Context(), pv, "")
 	start.OfferRules = s.offersRules(r.Context(), pv)
+	if start.startFolder, err = s.startFolder(r.Context(), ds, pv); err != nil {
+		s.dispatchError(w, "project's newest plan", err)
+		return
+	}
 	writeDispatch(w, http.StatusOK, map[string]any{"start": start})
 }
 
@@ -192,6 +281,7 @@ type readyCrew struct {
 	crew.Crew
 	fresh         bool
 	setup, checks []crew.Check
+	says          *dispatch.PlanReady // what it has Conductor run: the request's, else the revision's it is based on
 }
 
 // readyCrew makes the crew the request's ready asks for, on the ticket key,
@@ -220,7 +310,7 @@ func (s *Server) readyCrew(ctx context.Context, ds *dispatch.Store, key string, 
 			return nil, invalid("the shell is no agent: it neither builds nor checks")
 		}
 	}
-	out := &readyCrew{fresh: true, setup: crewChecks(ask.Setup), checks: crewChecks(ask.Builds)}
+	out := &readyCrew{fresh: true, says: req.Ready, setup: crewChecks(ask.Setup), checks: crewChecks(ask.Builds)}
 	for i := range out.checks {
 		out.checks[i].Builds = true
 	}
@@ -248,7 +338,8 @@ func (s *Server) readyCrew(ctx context.Context, ds *dispatch.Store, key string, 
 		if builder == nil || checker == nil {
 			return nil, invalid("the crew %s of revision %d is not one builder and one checker: revise it with a saved crew", out.Name, v.N)
 		}
-		if out.fresh = len(ask.Setup)+len(ask.Builds)+len(ask.Checks) > 0; !out.fresh {
+		if out.fresh = ask.Fresh(); !out.fresh {
+			out.says = b.Ready
 			moved := giveTo(builder, ask.Builder)
 			if giveTo(checker, ask.Checker) || moved {
 				// No longer the crew it was saved as.
@@ -273,6 +364,7 @@ func (s *Server) readyCrew(ctx context.Context, ds *dispatch.Store, key string, 
 	}
 	byTask := crew.Start{When: crew.StartTask}
 	out.Crew = crew.Crew{ID: id, Name: readyName, Goal: tk.Title, Where: crew.WhereServer, Isolation: crew.IsolationWorktree, CreatedAt: tk.CreatedAt,
+		Yolo: out.Yolo, Files: ask.Files, CI: ask.CI,
 		Members: []crew.Member{
 			{Name: readyBuilder, AgentID: ask.Builder, Prompt: "You build what the ticket asks.", Start: byTask},
 			{Name: readyChecker, AgentID: ask.Checker, Prompt: "You check another agent's work against the ticket, and change nothing.", Start: byTask},
@@ -318,7 +410,11 @@ func (rc *readyCrew) checked(ctx context.Context, cwd, base, prefix string) (str
 		rc.Manifest = &crew.Manifest{Setup: rc.setup}
 	}
 	rc.Tasks[0].Checks = rc.checks
-	if err := rc.ValidateSave(); err != nil {
+	// Held to what a saved crew is. What no saved crew has is looked at by planBody
+	// (crew.CheckFiles).
+	saved := rc.Crew
+	saved.Files, saved.CI = nil, nil
+	if err := saved.ValidateSave(); err != nil {
 		return "the ready-made crew: " + err.Error(), nil
 	}
 	return "", nil

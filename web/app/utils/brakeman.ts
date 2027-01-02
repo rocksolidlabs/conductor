@@ -321,6 +321,8 @@ export type BriefItem =
       setup?: Array<{ id: string; argv: string[] }>
       builds?: Array<{ id: string; argv: string[] }>
       checks?: Array<{ id: string; argv: string[] }>
+      /** The tests it leaves to the project's own CI, in words. */
+      ci?: string[]
       from?: string[]
     }
   | { kind: 'handoff/1'; objective: string; constraints?: string; decisions?: string[]; revision?: string; questions?: string[]; evidence?: string[] }

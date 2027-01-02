@@ -114,7 +114,7 @@ func TestAChainsFoldersGoOnceItsLastResultIsMerged(t *testing.T) {
 	}
 	tidy := func(rows ...ledger.TaskRow) {
 		t.Helper()
-		e.tidyRun(t.Context(), "run", dir, root, rows, mergeTargets(t.Context(), dir), nobody, slog.New(slog.DiscardHandler))
+		e.tidyRun(t.Context(), "run", dir, root, rows, nil, mergeTargets(t.Context(), dir), nobody, slog.New(slog.DiscardHandler))
 	}
 	tidy(first, other, last, onWay)
 	if !isThere(filepath.Join(root, "build.1")) || !isThere(filepath.Join(root, "more.1")) {
@@ -333,7 +333,7 @@ func TestAFolderWithSomethingOfItsOwnStays(t *testing.T) {
 			before, _ := os.Stat(filepath.Dir(wt))
 			into := mergeTargets(t.Context(), dir)
 			isMerged := func(commit string) bool { return mergedIn(t.Context(), dir, commit, into) }
-			err := e.dropFolder(t.Context(), "run", dir, wt, isMerged, func(string) bool { return own == nil })
+			err := e.dropFolder(t.Context(), "run", dir, wt, nil, isMerged, func(string) bool { return own == nil })
 			if name == nothing {
 				if err != nil || isThere(wt) {
 					t.Fatalf("the folder stays: %v", err)

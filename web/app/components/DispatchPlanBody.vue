@@ -3,6 +3,7 @@ import type { DispatchTicket, PlanBody } from '~/composables/useDispatch'
 import type { AgentInfo } from '~/composables/useSessions'
 import { handedCommentWords, linkLabel } from '~/utils/dispatch'
 import { argvLine, checksEachWords, comparisonChecks, expectedChecks, planForWords, planMemberModel, resolvedArgv, shortCommit, yoloWords } from '~/utils/dispatchPlans'
+import { ciWords } from '~/utils/ticketStart'
 
 /**
  * A plan revision's body as the ticket page shows it (Program item DS2, docs/plans/dispatch-evidence.md, "web/app"): exactly what its
@@ -115,7 +116,9 @@ const manifestWords = computed(() => {
         {{ checks.length }} {{ checks.length === 1 ? 'check is' : 'checks are' }} expected<template v-if="checks.some((c) => c.phase === 'verify')">, the manifest's verify steps ({{ checks.filter((c) => c.phase === 'verify').map((c) => c.id).join(', ') }}) among them, run on each result</template>.
       </template>
       <template v-else>No check is expected: a work task's result is accepted as submitted.</template>
+      <span v-if="body.crew.ci?.length" data-plan-ci>{{ ` ${ciWords(body.crew.ci)}` }}</span>
     </p>
+    <p v-if="body.crew.files?.length" class="text-xs text-muted" data-plan-files>Files git doesn't keep, copied into each folder of the crew: <code class="break-all">{{ body.crew.files.join(', ') }}</code></p>
 
     <div v-if="body.references.length" class="flex flex-col gap-1">
       <h4 class="text-xs font-semibold text-muted">References at the base</h4>

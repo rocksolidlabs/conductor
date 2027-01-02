@@ -472,6 +472,45 @@ fails without the change too, so it holds nobody; the checker tries each done li
 In a saved crew, in a comparison and where another task needs the work too, all the
 tests pass before the work is taken, as ever, and nothing runs twice.
 
+## Any project, from the first press of Start (#1503; 2027-01-02)
+
+The first two lines and the last of the same plan's fifth step: a folder with git
+and nothing else, whatever its language.
+
+- **Conductor finds the tests and shows them to the person once.** The plan that
+  Start has written names the project's setup, its build and its tests, found in its
+  files. The person sees them with the first ticket, can correct them there, and what
+  they approve is offered as one line for the project's next tickets ("Setup, build,
+  tests and files, as in SHOP-4.", with Change). A command is one a line, without a
+  shell: a line that only a shell reads is refused in words before the press,
+  `cd web && npm test` runs one in a folder, and what stands in quotes, or as
+  `\;` after a `find`, is the command's own. No list of languages or tools stands
+  behind it: the agent that writes the plan reads the project, and the person has the
+  last word. After an update the boxes are shown once more. What turns out wrong in a
+  crew's first run is corrected where Start stands, by "Change commands and files": the
+  next press approves the plan with it and starts again.
+- **A folder without a commit gets its first one by the approval**, of every file
+  git does not ignore but those the person names below. The page says so before; a
+  plan proposed by hand, which says nothing of it, makes none.
+- **A file the project needs and git does not keep, such as `.env`, comes along once
+  the person names it.** The box is empty until they fill it, and offers what git
+  ignores in the folder and a `.env` it was not told of, never an `.env.example` or
+  another sample, which belongs in git; no agent can fill it. Each folder of the crew
+  gets a copy before anything runs there, and it goes with that folder. The crew's
+  agents use it as any other file; no page of their sessions opens it. One that is
+  missing, too large (4 MiB for all) or kept by git stops the start with words. The
+  agents are told to use the files and commit none of them, and a result or a
+  checkpoint whose commits hold one is refused (`internal/crew/files.go`). A run that
+  goes on, one that had ended too, reads them anew, and where they changed it builds
+  and tests the result again and has all of it checked again.
+- **The full tests stay in the project's own CI if the person wants.** What they
+  write in that box runs nowhere here, and the run, its results, the plan and the
+  text of a pull request say "Left to the project's CI, not run here", never that it
+  passed.
+
+Not here: bringing the result into the person's branch and pushing it to any git
+server, which are the same step's other half; these boxes for a saved crew.
+
 ## Start on a ticket (#1333; 2026-12-22)
 
 - **Start is the ticket page's main action** (`DispatchStart.vue`). With an
@@ -498,8 +537,8 @@ tests pass before the work is taken, as ever, and nothing runs twice.
   by Brakeman or, where it is off, the builder's agent, and where that one
   cannot write a plan (signed out, no read-only mode, or not Conductor's tools) the
   checker's or another that can: the done lines, what is left out, the
-  approach, the setup, the build, the tests and the open questions.
-  Each can be changed. Approve and start saves the done lines to the ticket
+  approach, the setup, the build, the tests, those left to the project's CI and
+  the open questions. Each can be changed. Approve and start saves the done lines to the ticket
   and starts; nothing is built or run before it.
 - **A project with no `AGENTS.md` or `CLAUDE.md`** is offered a ticket that
   writes them at its first such Start, and never again once answered.

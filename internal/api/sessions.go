@@ -99,6 +99,9 @@ type createSessionRequest struct {
 	// approved (LaunchSpec.Allow), passed on beside the passthrough.
 	inject map[string]string
 	allow  []string
+	// private, set by Launch for an attempt, are the files in its folder that no
+	// page opens (crew.LaunchSpec.Private).
+	private []string
 	// conductorArgs, set by Launch for a Brakeman turn's member, says Args
 	// are Conductor's own (the adapter's read-only, model and tools
 	// arguments, launchTurn checked them), taken whatever the agent's
@@ -646,6 +649,7 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		FileView:            string(s.cfg.FileView),
 		FileEdit:            string(s.cfg.FileEdit),
 		FileDenyFunc:        s.fileDeny,
+		Private:             req.private,
 		Transport:           proto.TransportWS,
 		Log:                 s.log,
 		Tokens:              &s.agentTokens,

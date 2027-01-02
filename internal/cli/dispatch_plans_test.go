@@ -612,11 +612,13 @@ func TestDispatchPlanShowSaysEveryManifestPhase(t *testing.T) {
 				"- verify e2e: make test-e2e\n- cleanup down: docker compose down (timeout 30 s)\n"},
 		{"legacy setup", map[string]any{"setup": []any{map[string]any{"id": "deps", "argv": []string{"npm", "ci"}, "timeoutSeconds": 300}}},
 			"## Project manifest\n\n- setup deps: npm ci (timeout 300 s)\n"},
+		{"files and tests left to the CI", map[string]any{"files": []string{".env", "conf/app.local"}, "ci": []string{"the browser tests"}},
+			"## Files git does not keep, copied for its members\n\n- .env\n- conf/app.local\n\n## Left to the project's CI, not run here\n\n- the browser tests\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			crewBody := map[string]any{"id": "team", "name": "Team", "members": []any{},
 				"tasks": []any{map[string]any{"id": "build", "member": "lead", "kind": "work", "instructions": "Build it."}}}
-			for _, k := range []string{"manifest", "setup"} {
+			for _, k := range []string{"manifest", "setup", "files", "ci"} {
 				if v, ok := tc.body[k]; ok {
 					crewBody[k] = v
 				}

@@ -2,6 +2,7 @@ package crew
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -135,7 +136,11 @@ func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir stri
 		if err != nil {
 			return err
 		}
-		if e.tidyRun(ctx, r.ID, cwd, root, tasks, into, inUse, log) {
+		given, err := givenTo(ctx, l, end.ID, cwd)
+		if err != nil {
+			return err
+		}
+		if e.tidyRun(ctx, r.ID, cwd, root, tasks, given, into, inUse, log) {
 			seen[r.ID] = at
 		}
 	}
@@ -153,11 +158,29 @@ func (e *Engine) tidy(ctx context.Context, l *ledger.Ledger, inUse func(dir stri
 	return ctx.Err()
 }
 
+// givenTo are the files that the folders of the run in cwd were given beside what git
+// keeps, by their paths from the repository's top (files.go).
+func givenTo(ctx context.Context, l *ledger.Ledger, runID, cwd string) ([]string, error) {
+	row, _, err := l.Run(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	var c Crew
+	if json.Unmarshal([]byte(row.Crew), &c) != nil || len(c.Files) == 0 {
+		return nil, nil
+	}
+	prefix, err := repoPrefix(ctx, cwd)
+	if err != nil {
+		return nil, nil // its repository is gone, and nothing there is tidied
+	}
+	return givenAt(c.Files, prefix), nil
+}
+
 // tidyRun removes the run's folders under root, once every result of tasks is
 // in one of into and there is one: each folder whose own commit is too, and
-// that holds no change. It reports false when one was in use, which is worth
-// another look.
-func (e *Engine) tidyRun(ctx context.Context, runID, cwd, root string, tasks []ledger.TaskRow, into []string, inUse func(dir string) bool, log *slog.Logger) (settled bool) {
+// that holds no change, those given to it aside. It reports false when one was in
+// use, which is worth another look.
+func (e *Engine) tidyRun(ctx context.Context, runID, cwd, root string, tasks []ledger.TaskRow, given, into []string, inUse func(dir string) bool, log *slog.Logger) (settled bool) {
 	var merged, left []string
 	for _, t := range tasks {
 		switch {
@@ -195,10 +218,10 @@ func (e *Engine) tidyRun(ctx context.Context, runID, cwd, root string, tasks []l
 		case inUse(dir):
 			settled = false
 			continue
-		case !onlyMerged(ctx, cwd, dir, isMerged):
+		case !onlyMerged(ctx, cwd, dir, given, isMerged):
 			continue
 		}
-		switch err := e.dropFolder(ctx, runID, cwd, dir, isMerged, inUse); {
+		switch err := e.dropFolder(ctx, runID, cwd, dir, given, isMerged, inUse); {
 		case err == nil:
 			removed++
 		case errors.Is(err, errRunBusy):
@@ -217,8 +240,8 @@ func (e *Engine) tidyRun(ctx context.Context, runID, cwd, root string, tasks []l
 // onlyMerged reports whether dir is a worktree of repo's repository, not locked
 // there, that holds nothing of its own: its commit is merged, no change to a
 // file, staged or passed over by git status (checkoutIntact), no file that git
-// does not know of, and no repository inside it.
-func onlyMerged(ctx context.Context, repo, dir string, isMerged func(commit string) bool) bool {
+// does not know of but those given to it, and no repository inside it.
+func onlyMerged(ctx context.Context, repo, dir string, given []string, isMerged func(commit string) bool) bool {
 	top, common, err := gitcli.RepoOf(ctx, dir)
 	_, own, oerr := gitcli.RepoOf(ctx, repo)
 	if err != nil || oerr != nil || !sameFolder(top, dir) || !sameFolder(common, own) {
@@ -232,11 +255,12 @@ func onlyMerged(ctx context.Context, repo, dir string, isMerged func(commit stri
 	if err != nil || isThere(strings.TrimSpace(lock)) || isThere(filepath.Join(dir, ".gitmodules")) {
 		return false
 	}
-	if _, changes, _, err := gitcli.Porcelain(ctx, dir); err != nil || len(changes) > 0 {
+	_, changes, _, err := gitcli.Porcelain(ctx, dir)
+	if err != nil || slices.ContainsFunc(changes, func(c gitcli.Change) bool { return !slices.Contains(given, c.Path) }) {
 		return false
 	}
 	moved, changed, unknown, err := checkoutIntact(ctx, dir, head)
-	return err == nil && !moved && len(changed)+len(unknown) == 0 && !holdsRepo(dir)
+	return err == nil && !moved && len(changed)+len(notGiven(unknown, given)) == 0 && !holdsRepo(dir)
 }
 
 // holdsRepo reports whether another repository's or worktree's files are in
@@ -270,12 +294,12 @@ var errRunBusy = errors.New("something of the run is running")
 // under the lock every worktree is made under, which may be long in coming:
 // what somebody did in dir meanwhile, a run opened again, a preview, and, last,
 // somebody at work there are seen first.
-func (e *Engine) dropFolder(ctx context.Context, runID, repo, dir string, isMerged func(commit string) bool, inUse func(dir string) bool) error {
+func (e *Engine) dropFolder(ctx context.Context, runID, repo, dir string, given []string, isMerged func(commit string) bool, inUse func(dir string) bool) error {
 	gone := filepath.Join(filepath.Dir(dir), goneFolder+filepath.Base(dir))
 	if err := func() error {
 		e.gitMu.Lock()
 		defer e.gitMu.Unlock()
-		if !onlyMerged(ctx, repo, dir, isMerged) || e.busyRun(runID) || inUse(dir) {
+		if !onlyMerged(ctx, repo, dir, given, isMerged) || e.busyRun(runID) || inUse(dir) {
 			return errRunBusy
 		}
 		if err := os.Rename(dir, gone); err != nil {
