@@ -490,7 +490,8 @@ and nothing else, whatever its language.
   crew's first run is corrected where Start stands, by "Change commands and files": the
   next press approves the plan with it and starts again.
 - **A folder without a commit gets its first one by the approval**, of every file
-  git does not ignore but those the person names below. The page says so before.
+  git does not ignore but those the person names below. The page says so before; a
+  plan proposed by hand, which says nothing of it, makes none.
 - **A file the project needs and git does not keep, such as `.env`, comes along once
   the person names it.** The box is empty until they fill it, and offers what git
   ignores in the folder and a `.env` it was not told of, never an `.env.example` or
@@ -498,8 +499,9 @@ and nothing else, whatever its language.
   gets a copy before anything runs there, and it goes with that folder. The crew's
   agents use it as any other file; no page of their sessions opens it. One that is
   missing, too large (4 MiB for all) or kept by git stops the start with words. The
-  agents are told to use the files and commit none of them, and a result whose
-  commits hold one is refused (`internal/crew/files.go`).
+  agents are told to use the files and commit none of them, and a result or a
+  checkpoint whose commits hold one is refused (`internal/crew/files.go`). A run that
+  goes on reads them anew, and where they changed it tests the result again.
 - **The full tests stay in the project's own CI if the person wants.** What they
   write in that box runs nowhere here, and the run, its results, the plan and the
   text of a pull request say "Left to the project's CI, not run here", never that it
