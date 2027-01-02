@@ -939,7 +939,8 @@ func TestABodyFromEachDispatchSchemaIsTaken(t *testing.T) {
 }
 
 // crew_create's input is a crew as GET /api/crews/{id} reads it without
-// the fields the server sets (id, createdAt, updatedAt, manifestRevision):
+// the fields the server sets (id, createdAt, updatedAt, manifestRevision) and
+// those of a ticket's plan alone, which no saved crew has (files, filesSum, ci):
 // a crew read back, with a project manifest or with a legacy setup (both
 // carry manifestRevision), cut to the schema's properties fits it and is
 // saved by its route.
@@ -952,7 +953,7 @@ func TestCrewCreatesSchemaIsACrewReadBackWithoutTheServersFields(t *testing.T) {
 	}
 	props, _ := op.Input["properties"].(map[string]any)
 	// origin is the server's too: only a Brakeman draft's make sets it.
-	server := []string{"id", "createdAt", "updatedAt", "manifestRevision", "origin"}
+	server := []string{"id", "createdAt", "updatedAt", "manifestRevision", "origin", "files", "filesSum", "ci"}
 	var want []string
 	for k := range fullOf(t, reflect.TypeFor[crew.Crew]()) {
 		if !slices.Contains(server, k) {

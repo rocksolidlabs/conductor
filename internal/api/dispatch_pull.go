@@ -99,6 +99,7 @@ type pullChange struct {
 	lines     []crew.LineAnswer
 	taken     bool // as it is, by a person: its check still asked for changes
 	verified  *dispatch.Verified
+	ci        []string // the tests left to the project's own CI
 }
 
 // pullWords is a refusal said to the person as it is.
@@ -423,7 +424,7 @@ func (s *Server) pullChangeOf(ctx context.Context, ds *dispatch.Store, key strin
 		if review.Verdict == "" || work.ResultCommit == "" {
 			continue
 		}
-		ch := pullChange{folder: c.Cwd, base: row.Base, taken: review.Verdict != crew.VerdictApproved}
+		ch := pullChange{folder: c.Cwd, base: row.Base, taken: review.Verdict != crew.VerdictApproved, ci: c.CI}
 		ch.candidate.Run, ch.candidate.Task, ch.candidate.Attempt = standingResult(row, work)
 		ch.candidate.Commit = work.ResultCommit
 		if code, words, err := s.compareDeliveryRefusal(ctx, ch.candidate); err != nil {
@@ -604,6 +605,9 @@ func pullTextOf(key, fixes string, ch *pullChange, words int) string {
 			how = fmt.Sprintf("failed (exit %d)", *r.Exit)
 		}
 		fmt.Fprintf(&b, "- %s: %s\n", r.ID, how)
+	}
+	for _, l := range ch.ci {
+		fmt.Fprintf(&b, "- %s: left to the project's CI, not run here\n", cutRunes(oneLine(l), words))
 	}
 	if len(ch.verified.Receipts) > 0 && !ch.verified.Passed {
 		b.WriteString("\nA person accepted this result although its checks did not all pass.\n")

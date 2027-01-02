@@ -1152,6 +1152,36 @@ func (s *Store) Plan(ctx context.Context, id string) (PlanView, error) {
 	return answer(out, err)
 }
 
+// LastReady is what the operator had the ready-made crew run (PlanBody.Ready) in the
+// newest revision they approved in the project, with its ticket's key; the key is "" with
+// none. One withdrawn since, and one of a deleted ticket, count for nothing.
+func (s *Store) LastReady(ctx context.Context, projectID string) (ready PlanReady, key string, err error) {
+	err = s.read(ctx, func(q queryer) error {
+		if schemaOf(q) < 2 {
+			return nil
+		}
+		// A revision made on another machine has no body here, and no JSON is read of it.
+		var js, ticket string
+		err := q.QueryRowContext(ctx, `SELECT ready, ticket_id FROM (
+			SELECT id, ticket_id, approved_at, CASE WHEN body != '' THEN json_extract(body, '$.ready') END AS ready FROM plans
+			WHERE approved_at != '' AND state != ? AND ticket_id IN (SELECT id FROM tickets WHERE project_id = ? AND deleted_at = ''))
+			WHERE ready IS NOT NULL ORDER BY approved_at DESC, id DESC LIMIT 1`, PlanWithdrawn, projectID).Scan(&js, &ticket)
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(js), &ready); err != nil {
+			return err
+		}
+		tk, err := readTicketByID(ctx, q, ticket)
+		key = tk.Key
+		return err
+	})
+	return ready, key, err
+}
+
 // machineName is the name of another machine by its tag as a read gives
 // it: its device's name, else its tag; "" for this machine (no tag).
 func machineName(ctx context.Context, q queryer, tag string) (string, error) {

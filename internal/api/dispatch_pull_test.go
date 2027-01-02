@@ -309,12 +309,13 @@ func TestPullRequestTextKeepsEveryVerdictAndCheck(t *testing.T) {
 		ch := &pullChange{candidate: dispatch.Candidate{Commit: strings.Repeat("a", 40)}, verified: &dispatch.Verified{}}
 		ch.verified.Receipts = append(ch.verified.Receipts, dispatch.VerifiedReceipt{ID: "build", Exit: &zero, Stable: true}, dispatch.VerifiedReceipt{ID: "unit", Exit: &one, Stable: true, Before: true})
 		ch.verified.Passed = true
+		ch.ci = []string{"the browser tests"}
 		for i := range crew.MaxDoneLines {
 			ch.lines = append(ch.lines, crew.LineAnswer{N: i + 1, Met: true, Text: fmt.Sprintf(tc.text, i+1), How: tc.how})
 		}
 		text := pullText("CND-1", "Fixes #12", ch)
 		if len(text) > maxPullText || !strings.HasPrefix(text, "Fixes #12\n\n## Done\n") || strings.Count(text, "\n  Met: ") != crew.MaxDoneLines || strings.Count(text, "- [x] ") != crew.MaxDoneLines ||
-			!strings.Contains(text, "- build: passed\n- unit: fails without this change too\n\nMade by") || !strings.HasSuffix(text, "approved it.\n") || strings.Contains(text, "…\n") != (len(tc.how) > 10) {
+			!strings.Contains(text, "- build: passed\n- unit: fails without this change too\n- the browser tests: left to the project's CI, not run here\n\nMade by") || !strings.HasSuffix(text, "approved it.\n") || strings.Contains(text, "…\n") != (len(tc.how) > 10) {
 			t.Fatalf("%d bytes, %d verdicts:\n%s", len(text), strings.Count(text, "  Met: "), text[max(0, len(text)-300):])
 		}
 	}

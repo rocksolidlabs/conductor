@@ -53,6 +53,8 @@ var actWords = map[string]map[string]string{
 		"ready.builds[].argv[]": "a turn's follow-up names a saved crew (refused when sent)",
 		"ready.checks[].id":     "a turn's follow-up names a saved crew (refused when sent)",
 		"ready.checks[].argv[]": "a turn's follow-up names a saved crew (refused when sent)",
+		"ready.files[]":         "a turn's follow-up names a saved crew (refused when sent)",
+		"ready.ci[]":            "a turn's follow-up names a saved crew (refused when sent)",
 	},
 	brakeman.ActRequestRepair: {
 		"opId": "the act's op id", "byName": "planted", "candidate": "a candidate the operation resolves", "base": "a commit the operation resolves",

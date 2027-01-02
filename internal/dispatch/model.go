@@ -1005,14 +1005,24 @@ type PlanRequest struct {
 // left out is the server's to pick, or the one of the revision it is based
 // on. Setup, Builds and Checks are the plan's, for what the project's own
 // manifest has not: Builds say whether the work builds at all, and run before
-// its check begins (crew.Check.Builds). Based on a revision and with none of
-// them, it is that revision's crew with these agents.
+// its check begins (crew.Check.Builds). Files are those that the project needs
+// and git does not keep, by their paths in its folder, and CI is what is left to
+// the project's own CI of its tests, in words (crew.Crew.Files and CI). Based on a
+// revision and with none of them, it is that revision's crew with these agents.
 type PlanReady struct {
 	Builder string      `json:"builder,omitempty"`
 	Checker string      `json:"checker,omitempty"`
 	Setup   []PlanCheck `json:"setup,omitempty"`
 	Builds  []PlanCheck `json:"builds,omitempty"`
 	Checks  []PlanCheck `json:"checks,omitempty"`
+	Files   []string    `json:"files,omitempty"`
+	CI      []string    `json:"ci,omitempty"`
+}
+
+// Fresh reports whether r asks for a crew made anew, not for other agents alone: one of its
+// lists is given, if only to say that there is none of it.
+func (r PlanReady) Fresh() bool {
+	return r.Setup != nil || r.Builds != nil || r.Checks != nil || r.Files != nil || r.CI != nil
 }
 
 // PlanCheck is a command of a PlanReady, as a crew's check is: an argv
@@ -1061,9 +1071,11 @@ type PlanReferenceRequest struct {
 // attachments and comments handed over, each comment with the SHA-256 of
 // its body, which the store sets from the comment's row; the
 // constraints; the decisions a person will make; a note; what it hands
-// over of the ticket's source (Source, none when nothing). The API builds
-// it from the request; the store checks every part's shape and bound,
-// then the whole (MaxPlanBody).
+// over of the ticket's source (Source, none when nothing); and what the
+// operator had the ready-made crew run (Ready, none for any other revision),
+// which holds for the project's later tickets once it is approved (LastReady).
+// The API builds it from the request; the store checks every part's shape and
+// bound, then the whole (MaxPlanBody).
 type PlanBody struct {
 	Base         string            `json:"base"`
 	Crew         json.RawMessage   `json:"crew"`
@@ -1076,6 +1088,7 @@ type PlanBody struct {
 	Decisions    []PlanDecision    `json:"decisions"`
 	Note         string            `json:"note"`
 	Source       *PlanSource       `json:"source,omitempty"`
+	Ready        *PlanReady        `json:"ready,omitempty"`
 }
 
 // PlanAgent is an agent a revision's crew names, as the catalog resolved
