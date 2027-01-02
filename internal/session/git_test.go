@@ -52,6 +52,28 @@ func TestGitBranchDetachedAndMissing(t *testing.T) {
 	}
 }
 
+// An empty .git folder, as a program that was stopped leaves one, is no repository:
+// what is below it belongs to the one above, or to none.
+func TestAnEmptyGitFolderIsNoRepository(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, filepath.Join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
+	below := filepath.Join(repo, "a", "b")
+	for _, dir := range []string{filepath.Join(repo, "a", ".git"), below} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := GitBranch(below); got != "main" || !InRepository(below) {
+		t.Errorf("below an empty .git folder in a repository: %q, in one: %v", got, InRepository(below))
+	}
+	if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if got := GitBranch(below); got != "" || InRepository(below) {
+		t.Errorf("below an empty .git folder in no repository: %q, in one: %v", got, InRepository(below))
+	}
+}
+
 func TestGitBranchFollowsWorktreeGitFile(t *testing.T) {
 	main := t.TempDir()
 	writeFile(t, filepath.Join(main, ".git", "worktrees", "wt", "HEAD"), "ref: refs/heads/wt-branch\n")

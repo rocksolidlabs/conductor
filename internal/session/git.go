@@ -26,7 +26,8 @@ func GitBranch(dir string) string {
 func InRepository(dir string) bool { return gitDirAbove(dir) != "" }
 
 // gitDirAbove is the git directory of the repository containing dir, "" for
-// none.
+// none. A .git folder without a HEAD is none, as git takes it, which looks on above
+// it.
 func gitDirAbove(dir string) string {
 	if dir == "" {
 		return ""
@@ -41,7 +42,9 @@ func gitDirAbove(dir string) string {
 			if !fi.IsDir() {
 				return gitDirFromFile(gitPath, dir)
 			}
-			return gitPath
+			if _, err := os.Lstat(filepath.Join(gitPath, "HEAD")); err == nil {
+				return gitPath
+			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
