@@ -223,6 +223,9 @@ func (s *Server) handleBrakemanMake(w http.ResponseWriter, r *http.Request) {
 	var unopened *errRefStore
 	switch {
 	case err == nil:
+		if in.Ticket != nil && req.Kind == brakeman.KindPlan {
+			in.Ticket.Parent = req.Subjects[0].Ticket // a piece of the ticket the plan is for
+		}
 	case errors.As(err, &inv):
 		writeDraftError(w, err)
 		return

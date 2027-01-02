@@ -137,8 +137,7 @@ func (a Agent) ChangedPrompt() *PromptRecipe {
 // Operators can override any entry by ID or disable the whole set with
 // disableDefaults. Each built-in carries the yolo recipe the research found
 // (docs/features.md, the adapter matrix: what each disables, verified live or
-// from docs) and, for Claude Code and Codex, the words of its trust question
-// as drawn by Claude Code 2.1.287 and Codex 0.159.0.
+// from docs) and, for Claude Code and Codex, the words of its trust question.
 func defaults() []Agent {
 	return []Agent{
 		{
@@ -153,7 +152,8 @@ func defaults() []Agent {
 			Adapter:     "claude",
 			Signal:      &Signal{Kind: SignalHook},
 			Yolo:        &Yolo{Args: []string{"--dangerously-skip-permissions"}},
-			TrustPrompt: `Is\s*this\s*a\s*project\s*you\s*created\s*or\s*one\s*you\s*trust\?`,
+			// Its heading since 2.1.358, and the sentence of the versions before.
+			TrustPrompt: `Trust\s*this\s*folder\?|Is\s*this\s*a\s*project\s*you\s*created\s*or\s*one\s*you\s*trust\?`,
 			// Claude Code highlights "No, exit" first: the trusting answer is Down, then Enter (verified in a PTY on 2026-10-03, 2.1.288).
 			TrustAnswers: []Answer{{Label: "Yes, I trust this folder", Input: "\x1b[B\r"}, {Label: "No, exit", Input: "\r"}},
 			// Its prompt at rest, by its shape (2.1.319 in a PTY, #714): a
@@ -204,6 +204,13 @@ func defaults() []Agent {
 				Prompt:            claudeAnswersReview,
 				Anytime:           true,
 				AnswersFromScreen: true,
+			}, {
+				// In a worktree or a subfolder of a repository it asks for
+				// the whole repository, and for the home folder too where the
+				// repository holds it (2.1.358, recorded in a PTY on
+				// 2026-12-30): the folder's question in all but its words.
+				Prompt:  `Trust\s*this\s*repository(?:\s*and\s*your\s*home\s*folder)?\?`,
+				Answers: []Answer{{Label: "Yes, I trust it", Input: "\x1b[B\r"}, {Label: "No, exit", Input: "\r"}},
 			}, {
 				// Signed out, Claude Code does not exit: it opens its
 				// sign-in screen and waits there for a browser's sign-in

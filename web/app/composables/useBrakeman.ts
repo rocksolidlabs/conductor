@@ -937,7 +937,7 @@ export function useBrakeman() {
   }
 
   /** Asks Brakeman: the request kept (201) or the one this id asked already (200). */
-  async function ask(body: { kind: string; subjects?: string[]; note?: string; since?: string; by?: string; planner?: string }) {
+  async function ask(body: { kind: string; subjects?: string[]; note?: string; since?: string; by?: string; planner?: string; builder?: string; checker?: string }) {
     const at = store.generation
     const send = sameToken(at, 'The token changed before the ask was sent again: see whether the server it was sent to has it.', (b: typeof body & { opId: string }) =>
       request<{ request: BrakemanRequest }>('/api/brakeman/requests', { method: 'POST', body: b }),

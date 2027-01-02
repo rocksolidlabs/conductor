@@ -405,7 +405,8 @@ func (e *Engine) settleWithdrawn(r *run, actor, id, intent string, args []string
 // attempt in flight a cancel closes, the run's outcome and prerequisites,
 // and what waits for the change's commit (the cancels, stops and trees
 // it queued). A blocker's question a cancel's close withdrew from its
-// session is not asked again.
+// session is not asked again, and a decision the change ended (cancelAsked)
+// stays ended.
 type cmdMark struct {
 	tasks                 []taskMark
 	pause                 pauseMark
@@ -426,8 +427,14 @@ type taskMark struct {
 	repair        *repair
 	imported      string
 	blocker       *blocker
-	a             *attempt
-	attempt       attemptMark
+	// What a withdrawal takes back beside them (withdrawFrom).
+	withdrawn  int
+	candidate  *candidate
+	checkpoint *checkpoint
+	refused    *refusal
+	unusable   *unusable
+	a          *attempt
+	attempt    attemptMark
 }
 
 // attemptMark is an attempt in flight as a close changes it.
@@ -450,7 +457,8 @@ func (r *run) markOf() cmdMark {
 	m := cmdMark{pause: r.pauseMarkOf(), outcome: r.outcome, finishedAt: r.finishedAt, endPending: r.endPending, active: r.active,
 		cancels: len(r.pendingCancels), stops: len(r.pendingStops), trees: len(r.pendingTrees)}
 	for _, t := range r.tasks {
-		tm := taskMark{t: t, state: t.state, reason: t.reason, extra: t.extra, result: t.result, repair: t.repair, imported: t.imported, blocker: t.blocker}
+		tm := taskMark{t: t, state: t.state, reason: t.reason, extra: t.extra, result: t.result, repair: t.repair, imported: t.imported, blocker: t.blocker,
+			withdrawn: t.withdrawn, candidate: t.candidate, checkpoint: t.checkpoint, refused: t.refused, unusable: t.unusable}
 		if a := t.active(); a != nil {
 			tm.a = a
 			tm.attempt = attemptMark{state: a.state, stage: a.stage, err: a.err, preview: a.preview, closedAt: a.closedAt, provisional: a.provisional}
@@ -469,6 +477,7 @@ func (m cmdMark) restore(r *run) {
 	for _, tm := range m.tasks {
 		t := tm.t
 		t.state, t.reason, t.extra, t.result, t.repair, t.imported, t.blocker = tm.state, tm.reason, tm.extra, tm.result, tm.repair, tm.imported, tm.blocker
+		t.withdrawn, t.candidate, t.checkpoint, t.refused, t.unusable = tm.withdrawn, tm.candidate, tm.checkpoint, tm.refused, tm.unusable
 		r.markTask(t)
 		if a := tm.a; a != nil {
 			am := tm.attempt
@@ -684,9 +693,15 @@ func (e *Engine) reopenRun(r *run, cause string) {
 
 // retryTask gives failed or cancelled t one more attempt: it is blocked
 // or ready again (a repair it carries stays), the run open, and the
-// prerequisites its end interrupted armed again. The caller holds e.mu,
-// in a transaction.
+// prerequisites its end interrupted armed again. A check that asks goes
+// once more: what it found to the work, and the check again on the result.
+// The caller holds e.mu, in a transaction.
 func (e *Engine) retryTask(r *run, t *task) []event {
+	retried := event{"task.retried", map[string]any{"task": t.def.ID}}
+	if t.asks() {
+		_, events := e.reopen(r, t, true)
+		return append([]event{retried}, events...)
+	}
 	if len(t.attempts)+t.prior >= maxAttemptsPerTask+t.extra {
 		t.extra++
 	}
@@ -695,23 +710,32 @@ func (e *Engine) retryTask(r *run, t *task) []event {
 	e.reopenRun(r, t.def.ID+" was retried")
 	r.ready()
 	r.note(session.ActivityStatus, "task %s: retried, one more attempt allowed", t.def.ID)
-	return []event{{"task.retried", map[string]any{"task": t.def.ID}}}
+	return []event{retried}
 }
 
 // acceptTask takes failed t's last submitted result as its result all the
 // same ("Accept anyway": a commit that failed its checks, decided by a
 // person): the task succeeds with that commit, and what needs it goes on.
 // A result a withdrawal took back rested on an input since changed: never
-// accepted. The caller holds e.mu, in a transaction.
+// accepted. A check that asks has its result already: the work stands as it
+// is, and the check with what it found. The caller holds e.mu, in a
+// transaction.
 func (e *Engine) acceptTask(r *run, t *task, actor string) ([]event, error) {
-	last, err := acceptFrom(t)
-	if err != nil {
-		return nil, err
+	said := "taken as it is by " + actor
+	if t.asks() {
+		t.reason = said
+	} else {
+		last, err := acceptFrom(t)
+		if err != nil {
+			return nil, err
+		}
+		res := last.submitted
+		t.result = &taskResult{attempt: last.n, commit: last.result, summary: res.Summary, issues: slices.Clone(res.Issues), verdict: res.Verdict, findings: slices.Clone(res.Findings), lines: slices.Clone(res.DoneLines), at: time.Now().UTC(), fix: res.Fix}
+		t.repair, t.imported = nil, ""
+		t.reason = fmt.Sprintf("accepted by %s with attempt %d's result", actor, last.n)
+		said = fmt.Sprintf("attempt %d's result accepted by %s", last.n, actor)
 	}
-	res := last.submitted
-	t.result = &taskResult{attempt: last.n, commit: last.result, summary: res.Summary, issues: slices.Clone(res.Issues), verdict: res.Verdict, findings: slices.Clone(res.Findings), lines: slices.Clone(res.DoneLines), at: time.Now().UTC()}
-	t.repair, t.imported = nil, ""
-	t.state, t.reason = ledger.TaskSucceeded, fmt.Sprintf("accepted by %s with attempt %d's result", actor, last.n)
+	t.state = ledger.TaskSucceeded
 	r.markTask(t)
 	// Open again (what needs the task goes on), the prerequisites the
 	// run's end interrupted armed again and its gates asked again, unless
@@ -719,8 +743,8 @@ func (e *Engine) acceptTask(r *run, t *task, actor string) ([]event, error) {
 	e.reopenRun(r, t.def.ID+" was accepted")
 	r.ready()
 	e.settleRun(r)
-	r.note(session.ActivityStatus, "task %s: attempt %d's result accepted by %s", t.def.ID, last.n, actor)
-	events := []event{{"task.accepted", map[string]any{"task": t.def.ID, "attempt": last.n, "actor": actor, "commit": last.result}}}
+	r.note(session.ActivityStatus, "task %s: %s", t.def.ID, said)
+	events := []event{{"task.accepted", map[string]any{"task": t.def.ID, "attempt": t.result.attempt, "actor": actor, "commit": t.result.commit}}}
 	if r.outcome != "" {
 		events = append(events, r.finishedEv())
 	}
@@ -862,7 +886,7 @@ func (e *Engine) commandsOf(r *run, t *task) TaskCommandSet {
 		if a != nil {
 			out.AcceptAttempt, out.AcceptCommit = a.n, a.result
 		}
-		if name == TaskRetry {
+		if name == TaskRetry && !t.asks() {
 			out.RetryStart = r.startCommit(t)
 		}
 	}
@@ -898,6 +922,14 @@ func (e *Engine) withCommands(r *run, out *Run) {
 // gains, of the task or of its run, goes here, so the two never disagree.
 // The caller holds e.mu.
 func taskCommandCheck(r *run, name string, t *task) (*attempt, error) {
+	if t.asks() && name != TaskCancel {
+		// Stop was one of the answers; its work and its question are a
+		// continuation's.
+		if r.stoppedAt != nil || r.stopping {
+			return nil, fmt.Errorf("%w: the run is stopped: continue it, and the check asks again", ErrTaskState)
+		}
+		return nil, nil
+	}
 	switch name {
 	case TaskRetry:
 		return nil, retryable(t)

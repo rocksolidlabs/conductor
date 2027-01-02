@@ -36,6 +36,17 @@ func TestMapClaudeHook(t *testing.T) {
 	}
 }
 
+// Claude Code begins a turn by itself when a command it left running ends, with a
+// prompt of its own: it took nobody's prompt, and no person answered it.
+func TestAPromptOfClaudeCodesOwnIsNoPromptTaken(t *testing.T) {
+	for prompt, turn := range map[string]bool{"fix the build": true, `<task-notification>\n<task-id>b1</task-id>`: false} {
+		req, ok := MapClaudeHook([]byte(`{"hook_event_name":"UserPromptSubmit","session_id":"c-1","prompt":"` + prompt + `"}`))
+		if !ok || req.State != "working" || req.Turn != turn {
+			t.Errorf("%q: %+v %v, want its turn said to be a prompt's: %v", prompt, req, ok, turn)
+		}
+	}
+}
+
 func TestMapCodex(t *testing.T) {
 	req, ok := MapCodex([]byte(`{"type":"agent-turn-complete","last-assistant-message":"Need a decision"}`))
 	if !ok || req.State != "done" || req.Message != "Need a decision" {

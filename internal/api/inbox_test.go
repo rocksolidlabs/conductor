@@ -1038,8 +1038,9 @@ func TestInboxTrackHowAQuestionLeft(t *testing.T) {
 
 // A hosted session's question set aside while the agent works (the
 // host's Info.Kept) has not left: waiting, no resumption noted; shown
-// again at its turn's done it waits still; gone at the work of the next
-// turn, its resumption is that change's, set once.
+// again at its turn's done it waits still, and so it does through a turn
+// the agent begins by itself (#1456); gone at the agent's work on a line
+// typed at its terminal, its resumption is that change's, set once.
 func TestInboxTrackHostedQuestionSetAside(t *testing.T) {
 	e := newTestEnv(t, nil)
 	id := startHost(t, e, []string{"/bin/cat"})
@@ -1050,26 +1051,29 @@ func TestInboxTrackHostedQuestionSetAside(t *testing.T) {
 		return q != ""
 	})
 	ref := questionRef(id, q)
-	report(t, e, id, map[string]any{"state": "working"})
-	until(t, "the question set aside", func() bool {
-		v := hostedSession(t, e, id).HostView()
-		return v.Attention.State == session.AttentionWorking && slices.Contains(v.Kept, q)
-	})
-	got := e.trackOf(t, ref, q, "r1")
-	if got[stepRecorded].State != stepWaiting || got[stepRecorded].Words != keptWords || got[stepResumed].State != stepWaiting {
-		t.Fatalf("set aside: %+v", got)
+	for range 2 {
+		report(t, e, id, map[string]any{"state": "working"})
+		until(t, "the question set aside", func() bool {
+			v := hostedSession(t, e, id).HostView()
+			return v.Attention.State == session.AttentionWorking && slices.Contains(v.Kept, q)
+		})
+		got := e.trackOf(t, ref, q, "r1")
+		if got[stepRecorded].State != stepWaiting || got[stepRecorded].Words != keptWords || got[stepResumed].State != stepWaiting {
+			t.Fatalf("set aside: %+v", got)
+		}
+		if res, _, _ := e.srv.hostedSeen.of(id, q); res != nil {
+			t.Fatalf("a resumption noted for a question set aside: %+v", res)
+		}
+		report(t, e, id, map[string]any{"state": "done", "message": "done for now"})
+		until(t, "shown again at the done", func() bool { return hostedSession(t, e, id).HostView().Attention.ID == q })
+		if got := e.trackOf(t, ref, q, "r1"); got[stepResumed].State != stepWaiting || got[stepRecorded].State != stepUnknown {
+			t.Fatalf("shown again: %+v", got)
+		}
 	}
-	if res, _, _ := e.srv.hostedSeen.of(id, q); res != nil {
-		t.Fatalf("a resumption noted for a question set aside: %+v", res)
-	}
-	report(t, e, id, map[string]any{"state": "done", "message": "done for now"})
-	until(t, "shown again at the done", func() bool { return hostedSession(t, e, id).HostView().Attention.ID == q })
-	if got := e.trackOf(t, ref, q, "r1"); got[stepResumed].State != stepWaiting || got[stepRecorded].State != stepUnknown {
-		t.Fatalf("shown again: %+v", got)
-	}
+	typeAtHost(t, e, id, "go on")
 	report(t, e, id, map[string]any{"state": "working"})
 	var worked *time.Time
-	until(t, "gone at the next turn's work", func() bool {
+	until(t, "gone at its work on the line", func() bool {
 		v := hostedSession(t, e, id).HostView()
 		worked = v.Attention.Since
 		return v.Attention.State == session.AttentionWorking && !slices.Contains(v.Kept, q)
@@ -1084,6 +1088,31 @@ func TestInboxTrackHostedQuestionSetAside(t *testing.T) {
 			t.Fatalf("resumed %+v, the work at %v", got, worked)
 		}
 	}
+}
+
+// typeAtHost types line and Enter at the terminal of the hosted session id, as
+// a person in a browser does over the relay, and returns once the terminal
+// shows the line.
+func typeAtHost(t *testing.T, e *testEnv, id, line string) {
+	t.Helper()
+	v := dialViewer(t, e, id, adminToken)
+	v.hello(80, 24)
+	v.expectControl(proto.CtlWelcome)
+	relay, _ := proto.EncodeJSON(proto.TypeSignal, proto.Simple{T: proto.SigRelay})
+	v.send(relay)
+	for {
+		f, err := v.read()
+		if err != nil {
+			t.Fatalf("waiting for relay_ok: %v", err)
+		}
+		if tt, _ := proto.ParseHeader(f.Payload); f.Type == proto.TypeSignal && tt == proto.SigRelayOK {
+			break
+		}
+	}
+	v.hello(80, 24) // the host's own welcome, over the relay
+	v.expectControl(proto.CtlWelcome)
+	v.send(proto.Encode(proto.TypeInput, []byte(line+"\r")))
+	v.expectOutput(line)
 }
 
 // The server notes how a hosted question went on before it publishes the

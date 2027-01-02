@@ -773,9 +773,12 @@ func isCommand(name string) bool {
 }
 
 // laneTakes leaves on it the actions a link's lane takes (an answer and
-// the task commands): Check again is the workbench's.
+// the task commands): Check again and a run's Stop are the workbench's.
 func laneTakes(it *inboxItem) *inboxItem {
 	it.Actions = slices.DeleteFunc(it.Actions, func(a inboxAction) bool { return a.Name != "answer" && !isCommand(a.Name) })
+	if it.Kind == inboxTask && it.Question == checkQuestion {
+		it.Question = linkCheckQuestion
+	}
 	return it
 }
 

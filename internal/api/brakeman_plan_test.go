@@ -46,9 +46,9 @@ func newPlanDesk(t *testing.T) *planDesk {
 // plan asks for CND-1's plan and answers the request.
 func (p *planDesk) plan(t *testing.T, planner string) map[string]any {
 	t.Helper()
-	status, req := p.ask(t, "plan", map[string]any{"subjects": []string{"ticket:CND-1"}, "planner": planner})
-	if status != http.StatusCreated {
-		t.Fatalf("ask: %d %v", status, req)
+	status, req := p.ask(t, "plan", map[string]any{"subjects": []string{"ticket:CND-1"}, "planner": planner, "builder": "bk", "checker": "cat"})
+	if status != http.StatusCreated || req["builder"] != "bk" || req["checker"] != "cat" {
+		t.Fatalf("ask: %d %v", status, req) // who builds and who checks, kept for whoever approves the plan
 	}
 	return req
 }
@@ -127,6 +127,52 @@ func TestAStandInDraftsThePlanReadOnly(t *testing.T) {
 	}
 	// It is approved on its ticket, never made work here.
 	p.expect(t, "POST", "/api/brakeman/requests/"+id+"/items/0/make", map[string]any{"opId": opID()}, http.StatusBadRequest, "invalid_draft")
+}
+
+// The pieces of a very big ticket, kept beside its plan, are made by a person, one
+// press each: tickets of their own under the one they are of, in their order, and
+// the ticket itself can still be started whole.
+func TestAVeryBigTicketsPiecesAreMadeUnderIt(t *testing.T) {
+	p := newPlanDesk(t)
+	id := p.plan(t, "bk")["id"].(string)
+	sid, tok, _ := p.turnSession(t, id)
+	p.waitState(t, id, brakeman.StateRunning)
+	brief := planBriefOf("CND-1")
+	piece := func(title string, blocks ...int) map[string]any {
+		return map[string]any{"kind": brakeman.ItemDraftTicket, "project": "CND", "title": title, "acceptance": "- " + title + " works.", "blocks": blocks}
+	}
+	brief["items"] = append(brief["items"].([]any), piece("The redirect", 2), piece("The session"))
+	if status, out := p.submit(t, sid, tok, "b-1", brief); status != http.StatusCreated {
+		t.Fatalf("the plan: %d %v", status, out)
+	}
+	p.waitState(t, id, brakeman.StateBriefed)
+	if n := len(p.children(t, "CND-1")); n != 0 {
+		t.Fatalf("%d tickets before anybody pressed", n)
+	}
+	for _, item := range []string{"1", "2"} {
+		p.expect(t, "POST", "/api/brakeman/requests/"+id+"/items/"+item+"/make", map[string]any{"opId": opID()}, http.StatusCreated, "")
+	}
+	if got := p.children(t, "CND-1"); !slices.Equal(got, []string{"CND-2 The redirect", "CND-3 The session"}) {
+		t.Fatalf("its pieces: %q", got)
+	}
+	tk, err := p.srv.dispatch.Ticket(t.Context(), "CND-3")
+	if err != nil || len(tk.Relations) != 1 || tk.Relations[0].Kind != dispatch.RelationBlocks {
+		t.Fatalf("the order between them: %+v %v", tk.Relations, err)
+	}
+}
+
+// children are the tickets under key, each its key and its title.
+func (p *planDesk) children(t *testing.T, key string) []string {
+	t.Helper()
+	page, err := p.srv.dispatch.Children(t.Context(), key, 50, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, tk := range page.Tickets {
+		out = append(out, tk.Key+" "+tk.Title)
+	}
+	return out
 }
 
 // Turned on and off, Brakeman's switch does not end a stand-in's turn, and

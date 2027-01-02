@@ -4,7 +4,7 @@ import { liveAttention } from './attention'
 import type { PlanSummary } from '~/composables/useDispatch'
 import { briefRegions, factNumbers, parseRef, provenance, readsWords, refLabel, refRoute, type BrakemanAct, type BrakemanBrief, type BrakemanEdge, type BrakemanMade, type BrakemanRequest, type BriefItem } from './brakeman'
 import { PLAN_BOUNDS, approvable, planReasons, revisionTag } from './dispatchPlans'
-import { taskActions, type TaskCommand } from './tasks'
+import { checkAsks, COMMAND_WORDS, taskActions, type TaskCommand } from './tasks'
 
 // A brief's decision cards and proposals as Conductor's controls (docs/plans/brakeman.md, "web/app: decision cards, drafts,
 // handoffs and the entry points"; PR-7). A card's text is the brief's; its controls are read from the live record of what it is
@@ -39,6 +39,8 @@ export type CardControls =
       task: string
       /** The commands the task's state allows, by taskActions' rules, in the run page's order. */
       commands: TaskCommand[]
+      /** The commands are a check's answers (checkAsks): in their own words, and asked once. */
+      asks?: boolean
       /** The run's revision the turn read: every command carries it. 0 when the brief names none (no command is offered then). */
       expectedRevision: number
       /** The run page at the task, where the person sees it as it is. */
@@ -138,7 +140,7 @@ function taskControls(run: Pick<RunInfo, 'id' | 'stoppedAt' | 'record' | 'resume
   const base = { kind: 'task' as const, run: run.id, task: t.id, to }
   if (!commands.length) return { ...base, commands: [], expectedRevision, words: `${t.id} is ${t.state}: nothing can be done to it from here now.` }
   if (!expectedRevision) return { ...base, commands: [], expectedRevision: 0, words: 'Brakeman named no revision of the run it read: act from the run page, on the run as it is.' }
-  return { ...base, commands, expectedRevision, words: `${t.id} is ${t.state}. Each command carries revision ${expectedRevision} of the run, the one Brakeman read.` }
+  return { ...base, commands, ...(checkAsks(t) ? { asks: true } : {}), expectedRevision, words: `${t.id} is ${t.state}. Each command carries revision ${expectedRevision} of the run, the one Brakeman read.` }
 }
 
 /**
@@ -150,9 +152,9 @@ export function cardReason(c: CardControls): string {
   return ''
 }
 
-/** What a card's command button says. */
-export function commandLabel(c: TaskCommand): string {
-  return c === 'retry' ? 'Retry' : c === 'accept' ? 'Accept anyway…' : 'Cancel…'
+/** What a card's command button says, as the run page's does. */
+export function commandLabel(c: TaskCommand, asks = false): string {
+  return c === 'cancel' ? 'Cancel…' : COMMAND_WORDS[asks ? 'asks' : 'out'][c]
 }
 
 /**

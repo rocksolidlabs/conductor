@@ -245,6 +245,37 @@ func TestPullRequestIsOfferedFromTheDoneLinesAndTheChecks(t *testing.T) {
 	}
 }
 
+// A change taken as it is, its check still asking for changes, is offered as
+// what it is: never as approved by the agent that checked it.
+func TestPullRequestOfAChangeTakenAsItIsSaysSo(t *testing.T) {
+	p := newPullTest(t)
+	p.finished(t, "taken-0000abcd", p.change, crew.VerdictNeedsChanges, ledger.OutcomeSucceeded)
+	o := p.offer(t)
+	text, _ := o["text"].(string)
+	if o["refused"] != nil || strings.Contains(text, "approved it") || !strings.HasSuffix(text, "and asked for more changes, and a person took it as it is.\n") {
+		t.Fatalf("the offer: %v\n%s", o, text)
+	}
+}
+
+// Another check's approval of the same commit does not hide it, whichever the
+// crew names first.
+func TestPullRequestSaysTheCheckAPersonOverruledBesideOneThatApproved(t *testing.T) {
+	for _, last := range []bool{false, true} {
+		p := newPullTest(t)
+		overruled, other := reviewTask("check", "build", p.change, crew.VerdictNeedsChanges), reviewTask("second", "build", p.change, crew.VerdictApproved)
+		overruled.result.DoneLines[1].Met = false
+		tasks := []endedTask{workTask("build", p.change), overruled, other}
+		if last {
+			tasks[1], tasks[2] = other, overruled
+		}
+		p.ended(t, "taken-0000abcd", ledger.OutcomeSucceeded, tasks...)
+		text, _ := p.offer(t)["text"].(string)
+		if !strings.Contains(text, "- [ ] It is short.\n  Not met: read it, check\n") || !strings.Contains(text, "- [x] It does not loop.") || !strings.HasSuffix(text, "and a person took it as it is.\n") {
+			t.Fatalf("named last %v:\n%s", last, text)
+		}
+	}
+}
+
 // The crew began from commits only this folder has: the offer counts them,
 // and not the change's own.
 func TestPullRequestOfferCountsWhatElseItPublishes(t *testing.T) {

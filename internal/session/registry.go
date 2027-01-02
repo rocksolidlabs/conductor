@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -12,6 +13,15 @@ var ErrNotFound = errors.New("session: not found")
 
 // ErrTooManySessions is returned when the registry is full.
 var ErrTooManySessions = errors.New("session: too many sessions")
+
+// FullError is ErrTooManySessions of a registry whose Max places are all in use.
+type FullError struct{ Max int }
+
+func (e FullError) Error() string {
+	return fmt.Sprintf("%v: all %d are in use", ErrTooManySessions, e.Max)
+}
+
+func (e FullError) Unwrap() error { return ErrTooManySessions }
 
 // Registry indexes live and recently ended sessions. It asks a session for
 // its description (Info) holding none of its own locks, from a copy of its
@@ -83,13 +93,13 @@ type Reservation struct {
 }
 
 // Reserve holds a place for one session, counted against the capacity
-// as a session is, or refuses with ErrTooManySessions: a managed run's
+// as a session is, or refuses with a FullError: a managed run's
 // attempt asks before it makes anything (crew.Launcher).
 func (r *Registry) Reserve() (*Reservation, error) {
 	r.addMu.Lock()
 	defer r.addMu.Unlock()
 	if r.active()+r.reserved >= r.max {
-		return nil, ErrTooManySessions
+		return nil, FullError{r.max}
 	}
 	r.reserved++
 	return &Reservation{r: r}, nil

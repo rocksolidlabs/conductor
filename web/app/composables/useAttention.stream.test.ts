@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch, type Ref } from 'vue'
 import { ApiError } from './useApi'
 import { decisionsLive } from './useDecisions'
 import { inboxLive } from './useInbox'
+import type { RunInfo } from './useSessions'
 import { useAttention, useAttentionStore } from './useAttention'
 
 // The events stream has one owner, whichever page asked for it (#1413): Try now from another caller ends the stream before and leaves
@@ -88,6 +89,30 @@ describe("the app's one events stream", () => {
     streams[1]!.answer()
     await vi.waitFor(() => expect(first.connected.value).toBe(true))
     expect([first.trying.value, open()]).toEqual([false, 1])
+  })
+
+  it("says of a crew's session that its agent rests for as long as its run says so, to every page", async () => {
+    vi.resetModules() // the runs' store is one for the app's life, with the version of the page that made it
+    const live = (await import('./useAttention')).useAttention()
+    try {
+      live.start()
+      streams[0]!.answer()
+      const of = (id: string) => ({ id, name: id, status: 'running', createdAt: '2027-01-01T12:00:00Z', turns: true, attention: { state: '', source: 'input' }, crew: { runId: 'r1', crewId: 'c', member: id } })
+      streams[0]!.say(`event: snapshot\ndata: ${JSON.stringify([of('s1'), of('s2')])}\n\n`)
+      await vi.waitFor(() => expect(live.sessions.value).toHaveLength(2))
+      const resting = () => live.sessions.value.filter((s) => s.rests).map((s) => s.id)
+      const run = (waits?: string) => ({ id: 'r1', startedAt: '2027-01-01T12:00:00Z', members: [], log: [], tasks: [{ id: 'build', member: 's1', state: 'running', attempts: 1, attempt: { n: 1, state: 'running', sessionId: 's1' }, waits }] }) as unknown as RunInfo
+      expect(resting()).toEqual([])
+      const list = live.sessions.value
+      live.applyRun(run())
+      expect(live.sessions.value, 'a run that says nothing of it makes no list anew: what waits on the list keeps its time').toBe(list)
+      live.applyRun(run('s1 ended its turn without a result'))
+      expect(resting()).toEqual(['s1'])
+      live.applyRun(run())
+      expect(resting()).toEqual([])
+    } finally {
+      live.stop()
+    }
   })
 
   it('keeps what the machine has left as last told, through a drop too', async () => {

@@ -425,6 +425,9 @@ type history struct {
 	refusedCP map[string]bool
 	refs      map[string]ledger.AttemptRow
 	refOf     map[string]string
+	// checks is each review's last attempt that gave a verdict, withdrawn
+	// or not (checkBefore).
+	checks map[string]ledger.AttemptRow
 	// failed is the receipt that failed each task's last attempt, when it
 	// failed at a check or a verify step, from the run that holds it.
 	failed map[string]*failedCheck
@@ -478,7 +481,11 @@ func (e *Engine) readHistory(ctx context.Context, from Loaded) (history, error) 
 	// uncounted its attempts whose worktree could not be made usable.
 	last, top := map[string]ledger.AttemptRow{}, map[string]ledger.AttemptRow{}
 	uncounted := map[string][]ledger.AttemptRow{}
+	checks := map[string]ledger.AttemptRow{}
 	consider := func(a ledger.AttemptRow) {
+		if row := rows[a.TaskID]; row.Kind == TaskReview && a.State == ledger.AttemptSucceeded && a.N <= row.Attempts && a.N > checks[a.TaskID].N {
+			checks[a.TaskID] = a
+		}
 		if !usable(a) {
 			return
 		}
@@ -530,12 +537,15 @@ func (e *Engine) readHistory(ctx context.Context, from Loaded) (history, error) 
 	// stopped again) takes its last attempt from the run it continued,
 	// and so back: attempt numbers run on across continuations, so the
 	// highest is the latest, and with it its checkpoint, its refusal or
-	// its candidate.
+	// its candidate. So does a review whose checks here gave no verdict:
+	// the last that gave one is the check before its next.
 	seen := map[string]bool{from.Run.ID: true}
 	for prevID := from.Run.ContinuedFrom; prevID != "" && !seen[prevID]; {
 		lacking := false
 		for _, row := range from.Tasks {
-			if _, ok := last[row.ID]; !ok && row.Attempts > row.Withdrawn {
+			_, made := last[row.ID]
+			_, checked := checks[row.ID]
+			if !made && row.Attempts > row.Withdrawn || !checked && row.Kind == TaskReview && row.Attempts > 0 {
 				lacking = true
 				break
 			}
@@ -585,7 +595,7 @@ func (e *Engine) readHistory(ctx context.Context, from Loaded) (history, error) 
 	refs := map[string]ledger.AttemptRow{}
 	refOf := map[string]string{}
 	for _, row := range from.Tasks {
-		if row.State != ledger.TaskSucceeded || row.ResultAttempt == 0 || row.ResultAttempt <= row.Withdrawn {
+		if row.State != ledger.TaskSucceeded && !asking(row.Kind, row.State, true) || row.ResultAttempt == 0 || row.ResultAttempt <= row.Withdrawn {
 			continue
 		}
 		if ref, ra, ok := find(row); ok {
@@ -645,7 +655,7 @@ func (e *Engine) readHistory(ctx context.Context, from Loaded) (history, error) 
 		row.Log = nil
 		failed[id] = &failedCheck{run: la.RunID, row: row, changed: handedChanged(changed)}
 	}
-	return history{rows: rows, last: last, unusable: unusable, refusedCP: refusedCP, refs: refs, refOf: refOf, failed: failed}, nil
+	return history{rows: rows, last: last, unusable: unusable, refusedCP: refusedCP, refs: refs, refOf: refOf, checks: checks, failed: failed}, nil
 }
 
 // startContinued sets r up from the run it continues and records it: the
@@ -735,6 +745,9 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 			if hasLast && t.def.Kind == TaskWork && la.State == ledger.AttemptFailed && la.ResultCommit != "" && la.StartCommit != "" && refusedBeforeChecks(la.Stage) {
 				t.refused = &refusal{n: la.N, start: la.StartCommit, stage: la.Stage, err: la.Error, result: la.ResultCommit, branch: la.Branch}
 			}
+			if ca, ok := h.checks[t.def.ID]; ok {
+				t.priorCheck = &checked{n: ca.N, commit: ca.StartCommit, res: decodeResult(ca.Result)}
+			}
 			ra, found := refs[t.def.ID]
 			switch {
 			case row.State == ledger.TaskSucceeded && row.ResultAttempt > 0 && row.ResultAttempt <= row.Withdrawn:
@@ -747,25 +760,16 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 			case row.State == ledger.TaskSucceeded && !found:
 				t.state, t.reason = ledger.TaskFailed, fmt.Sprintf("its result's attempt %d is not in the ledger: retry it", row.ResultAttempt)
 			case row.State == ledger.TaskSucceeded:
-				res := decodeResult(ra.Result)
-				at := ra.ClosedAt
-				if at.IsZero() {
-					at = time.Now().UTC()
-				}
-				t.result = &taskResult{attempt: row.ResultAttempt, commit: row.ResultCommit, summary: res.Summary, issues: res.Issues, verdict: res.Verdict, findings: res.Findings, lines: res.DoneLines, at: at, branch: ra.Branch}
-				if t.def.Kind == TaskReview {
-					// The review's candidate, the source attempt's start: a
-					// dependent starts there in the continuation too (#351).
-					t.result.reviewed = ra.StartCommit
-				}
-				if t.result.verdict == "" {
-					t.result.verdict = row.Verdict
-				}
-				t.imported = refOf[t.def.ID]
+				t.result, t.imported = importedResult(row, ra), refOf[t.def.ID]
 				t.state, t.reason = ledger.TaskSucceeded, ""
 				imported++
 			case row.State == ledger.TaskFailed:
 				t.state, t.reason = ledger.TaskFailed, row.Reason
+				if sub := r.reviewed(t); found && sub != nil && refOf[sub.def.ID] != "" {
+					// A check that asks goes on asking, on the work it
+					// looked at.
+					t.result, t.imported = importedResult(row, ra), refOf[t.def.ID]
+				}
 			case row.State == ledger.TaskCancelled:
 				// Its words kept (a gate's rejection, Program item DR1:
 				// "rejected in dr-4 by Nate: …"), the bare word for none.
@@ -1023,6 +1027,21 @@ func decodeResult(raw string) Result {
 		_ = json.Unmarshal([]byte(raw), &res)
 	}
 	return res
+}
+
+// importedResult is the result row names, as its attempt's row ra has it.
+func importedResult(row ledger.TaskRow, ra ledger.AttemptRow) *taskResult {
+	res := decodeResult(ra.Result)
+	out := &taskResult{attempt: row.ResultAttempt, commit: row.ResultCommit, summary: res.Summary, issues: res.Issues, verdict: cmp.Or(res.Verdict, row.Verdict), findings: res.Findings, lines: res.DoneLines, at: ra.ClosedAt, branch: ra.Branch, fix: res.Fix}
+	if out.at.IsZero() {
+		out.at = time.Now().UTC()
+	}
+	if row.Kind == TaskReview {
+		// The review's candidate, the source attempt's start: a dependent
+		// starts there in the continuation too (#351).
+		out.reviewed = ra.StartCommit
+	}
+	return out
 }
 
 // reverify makes the attempt that verifies t's candidate again: no
@@ -1331,7 +1350,7 @@ func taskStateOfRow(st *TaskState, row ledger.TaskRow, hasRow bool, attempts []l
 				ra = imp
 			}
 			res := decodeResult(ra.Result)
-			st.Result = &ResultState{Attempt: row.ResultAttempt, Commit: row.ResultCommit, Summary: res.Summary, Issues: res.Issues, Verdict: row.Verdict, Findings: res.Findings, At: ra.ClosedAt}
+			st.Result = &ResultState{Attempt: row.ResultAttempt, Commit: row.ResultCommit, Summary: res.Summary, Issues: res.Issues, Verdict: row.Verdict, Findings: res.Findings, DoneLines: res.DoneLines, At: ra.ClosedAt}
 		}
 	}
 	var la ledger.AttemptRow

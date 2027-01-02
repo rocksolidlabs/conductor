@@ -1077,6 +1077,36 @@ func TestPromptThatAnswersCarriesNoText(t *testing.T) {
 	}
 }
 
+// In a chat too a question stands through a turn its agent began by itself: one
+// no message was written for. A turn a message began takes its place for good.
+func TestAChatsQuestionOutlastsATurnNoMessageBegan(t *testing.T) {
+	s, _, f := protocolSession(t, Options{})
+	f.TurnStarted("")
+	id, err := s.TryAskID("Which branch?", SourceAPI, KindPrompt, nil)
+	if err != nil || id == "" {
+		t.Fatalf("ask %q: %v", id, err)
+	}
+	f.TurnEnded("asked", Usage{})
+	for range 2 {
+		f.TurnStarted("")
+		if a := s.Info().Attention; a.State != AttentionWorking {
+			t.Fatalf("at work by itself: %+v", a)
+		}
+		f.TurnEnded("read the build's result", Usage{})
+		if a := s.Info().Attention; a.State != AttentionNeedsInput || a.ID != id {
+			t.Fatalf("at the end of its own turn: %+v, want the question %s", a, id)
+		}
+	}
+	_, err = s.Submit(context.Background(), Submission{Text: "look at the docs first", By: attachRole(t, s, RoleControl), ReqID: "r1"})
+	mustPending(t, err)
+	waitCalls(t, f, "the write", sends(1))
+	f.TurnStarted("")
+	f.TurnEnded("looked", Usage{})
+	if a := s.Info().Attention; a.State != AttentionDone {
+		t.Fatalf("after a message's turn: %+v", a)
+	}
+}
+
 // Stop answers the open requests, closes the agent's input, then stops
 // the child, then ends the session.
 func TestProtocolStopClosesInputFirst(t *testing.T) {

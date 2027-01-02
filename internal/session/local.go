@@ -602,6 +602,9 @@ type Local struct {
 	// ended is still the last one, and a bell or OSC notification now is
 	// that turn's own (unlessTurnEnded). Guarded by mu.
 	turnEnded bool
+	// rests says a done was reported and the agent has not gone on since
+	// (Rests), saysWork that it has said before that it works. Guarded by mu.
+	rests, saysWork bool
 	// lastDone is the last done reported while the done shown stands (the
 	// one shown, then each one of its turn after it): a done the same as it
 	// records nothing (setAttentionLooked). Guarded by mu.
@@ -798,8 +801,9 @@ type Local struct {
 	// showing is it, its id), set aside (ownAside: in the turn it was
 	// asked in, another state took its place, and the turn's done shows it
 	// again, the same Attention), or held over by the hold of the turn
-	// (heldOver is it). ownTurn is the turn it was asked in (turn): it is
-	// in its turn while turn is that and no done has ended it (turnEnded).
+	// (heldOver is it). ownTurn is the turn it was asked in (turn), or the last
+	// its agent began by itself since: it is in its turn while turn is that
+	// and no done has ended it (turnEnded).
 	// A question a reply or a person's keys reached is removed, never set
 	// aside (keepOwnLocked). Empty while none is kept. Under mu.
 	own      Attention
@@ -2628,6 +2632,13 @@ func (s *Local) TrySetAttentionTurn(state AttentionState, message, source, kind 
 	return s.setAttentionLooked(state, message, source, kind, options, spendToken|fromReport, anyTurn, 0, plan, turnOpt(turn)...)
 }
 
+// TryPromptTaken is TrySetAttentionTurn for the agent's report that it took a
+// prompt and works on it (PromptTaken, with the change itself: one refused
+// says nothing).
+func (s *Local) TryPromptTaken(message, source, kind string, options []Option, turn string) error {
+	return s.setAttentionLooked(AttentionWorking, message, source, kind, options, spendToken|fromReport|promptTaken, anyTurn, 0, "", turnOpt(turn)...)
+}
+
 // turnOpt is the option of a change that names its turn, none for "".
 func turnOpt(turn string) []attentionOpt {
 	if turn == "" {
@@ -2645,7 +2656,8 @@ func turnOpt(turn string) []attentionOpt {
 // and Since), and a done leaves it showing. It goes with an answer (a
 // person's keys or reply, which also remove it while it is set aside), the
 // agent's clear or next question, another state after its turn's done (the
-// agent at work in a new turn), or the session's end. The bell, an OSC
+// agent at work on a prompt it took), or the session's end. A turn the agent
+// began by itself counts as the one it was asked in. The bell, an OSC
 // notification and the screen pattern never take its place. It is for a
 // report that has paid already: the one the server sends on to a hosted
 // session's host.
@@ -2836,6 +2848,9 @@ const (
 	// question asked during the work (keepAsked), whether or not it spends
 	// a token here (a forwarded report paid on the server).
 	fromReport
+	// promptTaken marks the agent's report that it took a prompt
+	// (TryPromptTaken): the turn a done ended is behind, as PromptTaken has it.
+	promptTaken
 )
 
 // setAttention is SetAttentionFull, applied as rules say. The token, the look
@@ -3103,6 +3118,12 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		}
 		return nil
 	}
+	if state == AttentionDone || state == AttentionWorking {
+		s.rests, s.saysWork = state == AttentionDone, s.saysWork || state == AttentionWorking
+	}
+	if rules&promptTaken != 0 {
+		s.beginTurn()
+	}
 	// Whether the change comes in the turn the agent's own question was
 	// asked in (no done since), and whether a reply or a person's keys
 	// reached it (a claim on it, or consumed: the held text entered, its
@@ -3114,6 +3135,14 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 	// Read here, before forgetLocked lets the question's consumption go: why its
 	// card says it left, should the change below let it go for good (#358).
 	ownConsumed := own.ID != "" && s.consumed == own.ID
+	if own.ID != "" && s.turnEnded && s.turn.Load() == s.ownTurn && (state == AttentionWorking || source == SourceSubmit) {
+		// At work after that turn's done, and no prompt reached it since
+		// (beginTurn): the agent began this turn by itself (a command it left
+		// running ended). Nobody answered it: the question is in this turn now.
+		// The hold of the turn is no prompt either, and the turn it begins the same.
+		s.beginTurn()
+		s.ownTurn, inTurn = s.turn.Load(), true
+	}
 	if s.held != nil && source != SourceSubmit && !heldSource(source) {
 		// The session's turn is held for a typed text (holdTyped): the hold
 		// is what shows, until a person types into the terminal, but for a
@@ -3456,8 +3485,8 @@ func (s *Local) setAttentionLooked(state AttentionState, message, source, kind s
 		// at the next done, until its decision is answered or withdrawn.
 		s.ownAside = true
 	default:
-		// A state after its turn's done (the agent at work in a new turn,
-		// another wait), a clear, or a question a reply or a person's
+		// A state after its turn's done (the agent at work on a prompt it
+		// took, another wait), a clear, or a question a reply or a person's
 		// keys reached: it goes for good, its card saying why (a reply
 		// under way resolves nothing once the question has left).
 		reason := ChatLeftAgent
@@ -4962,8 +4991,10 @@ func (s *Local) nextTurn() {
 	if gave {
 		s.withdrawShownLocked(SourceInput)
 	}
+	went := s.rests && !s.saysWork
+	s.rests = s.rests && !went
 	s.mu.Unlock()
-	if gave {
+	if gave || went {
 		go s.notifyChange()
 	}
 }
@@ -4989,6 +5020,24 @@ func (s *Local) beginTurn() {
 	s.turn.Add(1)
 	s.titleWorking = false
 	s.disarmSettleLocked()
+}
+
+// Rests reports whether the agent ended its turn and has not gone on since: by
+// its word that it works, or, of one that never says so, by an Enter. Whoever
+// hears of the session's changes asks it here: they may be told late.
+func (s *Local) Rests() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rests
+}
+
+// PromptTaken says that the agent took a prompt, whoever wrote it: as an Enter
+// does (nextTurn), it puts the turn a done ended behind, and the work that
+// follows takes the place of the agent's own question for good.
+func (s *Local) PromptTaken() {
+	s.mu.Lock()
+	s.beginTurn()
+	s.mu.Unlock()
 }
 
 // dropOwnLocked forgets the agent's own question the session keeps (own):
@@ -5226,7 +5275,7 @@ func (s *Local) resolve(id string, token uint64, by, byName, reqID string, keys 
 			// answer comes after (#281).
 			now := time.Now().UTC()
 			s.info.Attention = Attention{State: AttentionWorking, Source: SourceStatus, Since: &now}
-			s.statusReconciled = true
+			s.statusReconciled, s.rests, s.saysWork = true, false, true
 		} else if heldSource(q.Source) && s.statusSeen && s.lastStatus == StatusError && !s.turnEnded && !s.info.Status.Ended() {
 			// A dialog answered while the program's status says its turn
 			// ended in an error: read while the dialog showed, the error was
@@ -5575,7 +5624,7 @@ func (s *Local) withdrawShownLocked(source string) {
 		// overlay closes, before or after the screen shows it gone (#281).
 		now := time.Now().UTC()
 		s.info.Attention = Attention{State: AttentionWorking, Source: SourceStatus, Since: &now}
-		s.statusReconciled = true
+		s.statusReconciled, s.rests, s.saysWork = true, false, true
 	}
 	s.settleLocked(s.info.Attention)
 	s.signalAttention()

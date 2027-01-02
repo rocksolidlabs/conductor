@@ -331,13 +331,7 @@ func TestARefusedResultLeavesItsJobToTell(t *testing.T) {
 	}()
 	waitFake(t, "the result looked at", func() bool { _, err := os.Stat(looks); return err == nil })
 	open(t, end)
-	v, _ := e.bySession.Load(a.Attempt.SessionID)
-	j := func() *job {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		return v.(sessionMember).a.job
-	}()
-	waitFake(t, "its job over", func() bool { return isClosed(j.over) })
+	jobOver(t, e, a)
 	if got, ok := readSubmission(p, 200*time.Millisecond); ok {
 		t.Fatalf("typed while the result was looked at: %q", got)
 	}
@@ -384,6 +378,16 @@ func TestTheCallsThatWaitForAJobAreBounded(t *testing.T) {
 	stopRun(t, e, run.ID)
 }
 
+// jobOver waits until the last job of a's attempt is over for the engine.
+func jobOver(t *testing.T, e *Engine, a TaskState) {
+	t.Helper()
+	v, _ := e.bySession.Load(a.Attempt.SessionID)
+	e.mu.Lock()
+	j := v.(sessionMember).a.job
+	e.mu.Unlock()
+	waitFake(t, "its job over", func() bool { return isClosed(j.over) })
+}
+
 // A job ends as its agent says so, as its attempt's result is handed in, and as
 // the attempt ends, with everything it started.
 func TestWhatEndsAJob(t *testing.T) {
@@ -420,6 +424,7 @@ func TestWhatEndsAJob(t *testing.T) {
 				t.Errorf("its receipt says %q", row.Error)
 			}
 			ended(t, "what it started", child)
+			jobOver(t, e, a) // its receipt is written first
 			if _, err := e.AskJob(t.Context(), a.Attempt.SessionID, shell("true")); c.name != "its agent" && !errors.Is(err, ErrNotRunning) {
 				t.Errorf("another one afterwards: %v", err)
 			}

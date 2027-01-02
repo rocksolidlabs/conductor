@@ -194,6 +194,10 @@ func codexAdapter() Adapter {
 		// configuration adds (codexReadOnlyApprovals says what and why).
 		ReadOnlyArgs: func() []string { return []string{"--sandbox", "read-only", "-c", codexReadOnlyApprovals} },
 		ReadOnlyGap:  codexReadOnlyGap,
+		// Once a newer version is out, Codex asks at every start whether to
+		// update, and does nothing before the answer (0.179.0, tried with this
+		// and without).
+		CrewArgs: func() []string { return []string{"-c", "check_for_update_on_startup=false"} },
 		ModelArgs: func(model string) []string {
 			if model == "" {
 				return nil

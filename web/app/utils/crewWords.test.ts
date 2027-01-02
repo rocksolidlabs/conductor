@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CrewInput, CrewMember, RunInfo, RunMember, SessionInfo } from '~/composables/useSessions'
 import {
+  crewWait,
   askedCount,
   barsSummary,
   changedFields,
@@ -184,6 +185,24 @@ describe('runPhase', () => {
     expect(runLook({ ...waits, paused: true }, [], []).view.word).toBe('Running')
     expect(runLook({ ...waits, state: 'stopped', stoppedAt: '2026-10-30T10:00:00Z' }, [], []).view.word).toBe('Stopped')
   })
+
+  it('says what a crew waits for, and nothing of one at work (crewWait, #1495)', () => {
+    const task = (id: string, state: string, waits?: string) => ({ id, member: 'lead', kind: 'work', state, needs: [], attempts: 1, waits }) as never
+    const of = (over: Partial<RunInfo>) => crewWait(run({ managed: { revision: 1 }, members: [member({})], ...over }), [], [])?.words ?? null
+    expect(of({ tasks: [task('a', 'running'), task('b', 'ready', 'waits for lead, at work on a')] })).toBeNull()
+    expect(of({ tasks: [task('a', 'verifying'), task('b', 'ready', 'waits for a free session place')] })).toBeNull()
+    expect(of({ tasks: [task('a', 'ready', 'waits for a free session place: all 32 are in use')] })).toBe('waits for a free session place: all 32 are in use')
+    expect(of({ tasks: [task('a', 'running', 'lead ended its turn without a result')] })).toBe('stands still: lead ended its turn without a result')
+    expect(of({ waits: '1 GB of memory free, less than 2 GB' })).toBe('waits for room on this machine: 1 GB of memory free, less than 2 GB')
+    expect(of({ paused: true, waits: '1 GB of memory free, less than 2 GB' })).toBe('is paused')
+    expect(of({ paused: true, pausedWhy: 'npm ci failed' })).toBe('is paused: npm ci failed')
+    expect(of({ outcome: 'succeeded', state: 'finished', tasks: [task('a', 'succeeded')] })).toBeNull()
+    expect(crewWait(undefined, [], [])).toBeNull()
+    // A question of its agent's comes first; gone unanswered, the same run says that the agent rests, read again or not.
+    const asks = run({ managed: { revision: 1 }, members: [member({ sessionId: 's1' })], tasks: [task('a', 'running', 'lead ended its turn without a result')] })
+    expect(crewWait(asks, [session({ id: 's1', attention: { state: 'needs_input', message: 'x' } })], [])).toEqual({ needs: true, words: 'needs you' })
+    expect(crewWait(asks, [session({ id: 's1', attention: { state: '' } })], [])).toEqual({ needs: false, words: 'stands still: lead ended its turn without a result' })
+  })
 })
 
 describe("the review's fix pass (F2, F3, N2, N3)", () => {
@@ -272,6 +291,22 @@ describe('memberLook', () => {
     expect(look(managed, { name: 'checker', status: 'pending' })).toMatchObject({ phase: 'waiting', view: { word: 'Checker waits for the builder' } })
     expect(look(managed, { name: 'builder', status: 'pending', sessionId: 's1' }, [session({ id: 's1', status: 'starting' })]).view.word).toBe('Starting the builder')
     expect(look(managed, { name: 'other', status: 'pending' }).view.word).toBe('Waiting to start')
+    // Its task waits for something else than another task: in the engine's words, whole in the legend.
+    const full = run({ managed: { revision: 1 }, tasks: [{ ...tasks![0]!, state: 'ready', waits: 'waits for a free session place: all 32 are in use' }] })
+    expect(look(full, { name: 'builder', status: 'pending' })).toMatchObject({ phase: 'waiting', view: { word: 'Waits for a free session place', legend: 'Waits for a free session place: all 32 are in use' } })
+    // A check that asks, in a run continued after a restart, where nobody has a session yet: all wait for the person's answer.
+    const asks = { ...tasks![1]!, state: 'failed', attempts: 2, result: { attempt: 2, at: '', verdict: 'needs_changes' } } as NonNullable<RunInfo['tasks']>[number]
+    const asked = run({ managed: { revision: 1 }, tasks: [{ ...tasks![0]!, state: 'succeeded' }, asks, { ...tasks![1]!, id: 'docs', member: 'writer', kind: 'work', needs: ['check'] }] })
+    for (const name of ['builder', 'checker', 'writer']) expect(look(asked, { name, status: 'pending' })).toMatchObject({ phase: 'waiting', view: { word: 'Waits for your answer', legend: 'The task check asks: once more, take it as it is, or stop?' } })
+    // Its turn is over and its task is not, and nobody but a person goes on: never "Finished".
+    const rested = run({ managed: { revision: 1 }, tasks: [{ ...tasks![0]!, waits: 'builder ended its turn without a result' }, tasks![1]!] })
+    const over = [session({ id: 's1', attention: { state: 'done', since: iso(0) } })]
+    expect(look(rested, { name: 'builder', sessionId: 's1' }, over)).toMatchObject({ phase: 'idle', view: { key: 'running', word: 'No result yet', legend: 'Builder ended its turn without a result: open it and tell it how to go on' } })
+    expect(look(managed, { name: 'builder', sessionId: 's1' }, over).view.word).toBe('Finished')
+    // So too once its question has gone unanswered, or a person's keys have cleared what showed; its question comes first.
+    const of = (attention: SessionInfo['attention']) => look(rested, { name: 'builder', sessionId: 's1' }, [session({ id: 's1', turns: true, rests: true, attention })]).view.word
+    expect([of({ state: '' }), of({ state: '', source: 'input' }), of({ state: 'needs_input', message: 'Which one?' }), of({ state: 'working' })]).toEqual(['No result yet', 'No result yet', 'Needs you', 'Working'])
+    expect(look(managed, { name: 'builder', sessionId: 's1' }, [session({ id: 's1', attention: { state: '' } })]).view.word).toBe('Idle')
     // A run that has not begun for want of room says so at every member, with tasks or without.
     for (const r of [managed, going]) expect(look({ ...r, waits: '1 GB of memory free, less than 2 GB' }, { name: 'builder', status: 'pending' }).view).toMatchObject({ word: 'Waits for room', legend: 'The run waits for room on this machine: 1 GB of memory free, less than 2 GB' })
     expect(look(run({ managed: { revision: 1 }, tasks: [{ ...tasks![1]!, blockedForGood: true }] }), { name: 'checker', status: 'pending' }).view.word).toBe('Waiting to start')

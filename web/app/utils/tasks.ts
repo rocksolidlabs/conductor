@@ -152,11 +152,27 @@ function turnWords(t: Partial<Pick<RunTask, 'attempt'>>): string {
 }
 
 /**
+ * Whether the task is a check that waits for a person's answer: it asked for changes again after the fix (crew.TaskState.Asks). Its
+ * commands are answers then, in their own words and asked once: once more (retry), or the work as it is (accept).
+ */
+export function checkAsks(t: Pick<RunTask, 'state'> & Partial<Pick<RunTask, 'kind' | 'result'>>): boolean {
+  return t.kind === 'review' && t.state === 'failed' && !!t.result
+}
+
+/** What a task's Retry and its Accept say on their buttons: a check's answers (checkAsks), and those of a task out of attempts. */
+export const COMMAND_WORDS = { asks: { retry: 'Once more', accept: 'Take it as it is' }, out: { retry: 'Retry', accept: 'Accept anyway…' } } as const
+
+export function commandWords(t: Parameters<typeof checkAsks>[0]): { retry: string; accept: string } {
+  return COMMAND_WORDS[checkAsks(t) ? 'asks' : 'out']
+}
+
+/**
  * A task's state in words: what it waits for, which attempt runs, how it ended; on an interrupted run, what its continuation takes up;
  * on a run continued, a task it did not end is the continuation's. `attempt: false` leaves the attempt out of a live attempt's words
  * ("running", "waits for decision dr-7", "checking the result"): the task table says the attempt in a column of its own (taskRow).
+ * `asks`: its agent's question stands, which is what it waits for (taskStatus's needs).
  */
-export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean } = {}): { text: string; tone: Tone } {
+export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean; asks?: boolean } = {}): { text: string; tone: Tone } {
   const n = t.attempt?.n ?? t.attempts
   const live = (words: string, sep = ' ') => (o.attempt === false ? words : `attempt ${n}${sep}${words}`)
   if (run.resumedBy && t.state !== 'succeeded' && t.state !== 'cancelled') return { text: 'taken up by its continuation', tone: 'muted' }
@@ -168,7 +184,7 @@ export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean } = {
     case 'ready': {
       // Held by a decision (a gate's, Program item DR1): it starts once the operator's answer is applied, never before.
       if (openHolds(t).length) return { text: run.state === 'interrupted' ? `${holdsWords(t)}; taken up when the run is continued` : holdsWords(t), tone: 'warning' }
-      const why = t.reason ? `${t.reason}; ` : ''
+      const why = t.reason && t.reason !== t.waits ? `${t.reason}; ` : ''
       if (run.waits && !run.stoppedAt && !run.paused) return { text: roomWaitWords(run.waits), tone: 'default' }
       if (run.state === 'interrupted') return { text: `${why}taken up when the run is continued`, tone: 'warning' }
       if (run.stoppedAt) return { text: `${why}ready, the run is stopped`, tone: 'muted' }
@@ -178,12 +194,13 @@ export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean } = {
       // paused the run) is not presented as its cause: it reads as before, the pause after it.
       if (run.paused && run.pausedWhy && t.reason && t.reason === run.pausedWhy) return { text: `ready, the dispatch is paused: ${t.reason}`, tone: 'warning' }
       if (run.paused) return { text: `${why}ready, scheduling is paused`, tone: 'warning' }
-      return { text: `${why}ready to start`, tone: 'default' }
+      return { text: `${why}${t.waits || 'ready to start'}`, tone: 'default' }
     }
     case 'running':
       // Its attempt asked a durable decision and waits for it (Program item DR1): what it waits for, which Answer opens.
       if (openHolds(t).length) return { text: live(holdsWords(t)), tone: 'warning' }
       if (t.blocker) return { text: live(`blocked by ${t.blocker.by}: ${t.blocker.reason}`), tone: 'warning' }
+      if (t.waits && !o.asks) return { text: live(t.waits, ': '), tone: 'warning' }
       return { text: live(turnWords(t) || 'running'), tone: 'default' }
     case 'verifying':
       return { text: live(['checking the result', turnWords(t)].filter((w) => w).join(', '), ': '), tone: 'default' }
@@ -193,11 +210,13 @@ export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean } = {
       const kept = t.importedFrom ? ' (kept from the run continued)' : ''
       const found = r.findings?.length ?? 0
       const lines = r.doneLines?.length ? `, ${doneLinesWords(countLines(r.doneLines))}` : ''
-      if (t.kind === 'review') return { text: `${r.verdict === 'needs_changes' ? `asked for changes (${found} ${found === 1 ? 'finding' : 'findings'})` : `approved${found ? ` with ${found} ${found === 1 ? 'note' : 'notes'}` : ''}`}${lines}${kept}`, tone: 'success' }
+      // A check a person took as it is keeps its verdict, with who took it before it (`reason`).
+      const taken = t.reason ? `${t.reason}: ` : ''
+      if (t.kind === 'review') return { text: `${taken}${r.verdict === 'needs_changes' ? `asked for changes (${found} ${found === 1 ? 'finding' : 'findings'})` : `approved${found ? ` with ${found} ${found === 1 ? 'note' : 'notes'}` : ''}`}${lines}${kept}`, tone: 'success' }
       return { text: `succeeded by attempt ${r.attempt}${kept}${r.summary ? `: ${r.summary}` : ''}`, tone: 'success' }
     }
     case 'failed':
-      return { text: t.reason || 'failed', tone: 'error' }
+      return { text: t.reason || 'failed', tone: checkAsks(t) ? 'warning' : 'error' }
     case 'cancelled':
       // Why, when the engine says more than the word (a gate's rejection, Program item DR1: "rejected in dr-4 by Nate: …").
       return { text: t.reason && t.reason !== 'cancelled' ? `cancelled: ${t.reason}` : 'cancelled', tone: 'muted' }
@@ -329,8 +348,8 @@ export interface TaskRowParts {
  * a menu (Open in Conductor, Preview this candidate or its Open and Close, Cancel, Copy branch, Ask Brakeman why), from taskActions and taskAnswer as the row offered them. `brakeman`: the server has
  * Brakeman, so Ask Brakeman why is offered where it applies.
  */
-export function taskRow(t: RunTask, run: TaskRun & Pick<RunInfo, 'record' | 'resumedBy'> & Partial<Pick<RunInfo, 'manifest' | 'outcome'>>, o: { brakeman?: boolean } = {}): TaskRowParts {
-  const words = taskWords(t, run, { attempt: false }).text
+export function taskRow(t: RunTask, run: TaskRun & Pick<RunInfo, 'record' | 'resumedBy'> & Partial<Pick<RunInfo, 'manifest' | 'outcome'>>, o: { brakeman?: boolean; asks?: boolean } = {}): TaskRowParts {
+  const words = taskWords(t, run, { attempt: false, asks: o.asks }).text
   const n = t.attempt?.n ?? t.attempts
   const attempt = n > 1 && !words.includes(`attempt ${n}`) ? `attempt ${n}` : ''
   const a = taskActions(t, run)

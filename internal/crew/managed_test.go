@@ -1331,7 +1331,7 @@ func TestNoPlaceAmongTheSessionsSpendsNoAttempt(t *testing.T) {
 	run := launchManaged(t, e, repoCrew(dir, work("build", "lead")))
 	waitLogged(t, e, run.ID, "no place for attempt 1 yet", 1, 5*time.Second)
 	ts := taskOf(t, e, run.ID, "build")
-	if ts.State != ledger.TaskReady || ts.Attempts != 0 || !strings.Contains(ts.Reason, "waiting for a place") {
+	if ts.State != ledger.TaskReady || ts.Attempts != 0 || !strings.HasPrefix(ts.Reason, noPlace) {
 		t.Fatalf("build: %+v", ts)
 	}
 	if l.count(run.ID, "attempt.reserved") != 0 || len(fl.launched()) != 0 {

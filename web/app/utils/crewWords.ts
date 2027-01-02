@@ -9,7 +9,7 @@ import { rowStatus } from './historyRows'
 import { runLive, runState } from './runs'
 import { agentName } from './sessions'
 import { memberStatusOf, runStatusLine, type MarkKey, type MarkView } from './status'
-import { roomWaitWords } from './tasks'
+import { checkAsks, roomWaitWords } from './tasks'
 
 /**
  * The words of the Crews pages. Two nouns, said every time: a crew is a saved
@@ -261,6 +261,24 @@ export function runLook(run: RunInfo, sessions: readonly SessionInfo[], items: r
 
 const needWords = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you`
 
+/**
+ * What a live run waits for, as words after its name, where a ticket says that a crew is at work on it; null while it is. A person
+ * (`needs`), the end of its pause, room on the machine, or, with nobody at work, what one of its tasks says it waits for (RunTask.waits).
+ */
+export function crewWait(run: RunInfo | undefined, sessions: readonly SessionInfo[], items: readonly NeedsItem[], now = Date.now()): { needs: boolean; words: string } | null {
+  if (!run) return null
+  const { phase } = runLook(run, sessions, items, now)
+  if (phase === 'needs') return { needs: true, words: 'needs you' }
+  if (phase !== 'running') return null
+  const waits = (words: string) => ({ needs: false, words })
+  if (run.paused) return waits(run.pausedWhy ? `is paused: ${run.pausedWhy}` : 'is paused')
+  if (run.waits) return waits(roomWaitWords(run.waits))
+  const tasks = run.tasks ?? []
+  if (tasks.some((t) => t.state === 'verifying' || (t.state === 'running' && !t.waits))) return null
+  const still = tasks.find((t) => t.waits)
+  return still ? waits(still.state === 'running' ? `stands still: ${still.waits}` : still.waits!) : null
+}
+
 /** A member's state as the Crews pages say it. */
 export type MemberPhase = 'working' | 'idle' | 'needs' | 'waiting' | 'finished' | 'failed' | 'stopped'
 export const MEMBER_PHASES: readonly MemberPhase[] = ['working', 'idle', 'needs', 'waiting', 'finished', 'failed', 'stopped']
@@ -286,29 +304,34 @@ export interface MemberLook {
   after: string
 }
 
+const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1)
+
 /** A member as a sentence names it: "the builder", and a name that is no plain word as it is. */
 const theMember = (name: string) => (/^[a-z]+$/.test(name) ? `the ${name}` : name)
 
 /**
  * What a member that has not started is waiting for: room on the machine, in a run that waits for it; in a run with tasks (#1358) its
- * own task under way, whose folder and agent are being made ready ("Starting the builder"), or the member whose task its own needs
- * first ("Checker waits for the builder"). Null in a run without tasks and for a member with none that will start: "Waiting to start"
- * says it.
+ * own task that waits to start, in the engine's words, or that is under way, its folder and agent being made ready ("Starting the
+ * builder"), or the member whose task its own needs first ("Checker waits for the builder"), or the person, whom a check asks
+ * (checkAsks). Null in a run without tasks and for a member with none that will start: "Waiting to start" says it.
  */
 export function memberWaits(run: Pick<RunInfo, 'tasks' | 'waits'>, m: Pick<RunMember, 'name'>): { word: string; legend: string } | null {
   if (run.waits) return { word: 'Waits for room', legend: `The run ${roomWaitWords(run.waits)}` }
   const tasks = run.tasks ?? []
   const mine = tasks.filter((t) => t.member === m.name)
   const going = mine.find((t) => t.state === 'ready' || t.state === 'running')
+  if (going?.waits) return { word: sentence(going.waits.split(':')[0]!), legend: sentence(going.waits) }
   if (going) return { word: `Starting ${theMember(m.name)}`, legend: `Starting ${theMember(m.name)}: its folder and its agent are made ready for the task ${going.id}` }
   for (const t of mine) {
     if (t.state !== 'blocked' || t.blockedForGood) continue
     const first = tasks.find((n) => t.needs?.includes(n.id) && n.member !== m.name && n.state !== 'succeeded')
     if (!first) continue
-    const name = m.name.charAt(0).toUpperCase() + m.name.slice(1)
+    if (checkAsks(first)) break
+    const name = sentence(m.name)
     return { word: `${name} waits for ${theMember(first.member)}`, legend: `${name} waits for ${theMember(first.member)}: its task ${t.id} starts once ${first.id} has a result` }
   }
-  return null
+  const asked = tasks.find(checkAsks)
+  return asked ? { word: 'Waits for your answer', legend: `The task ${asked.id} asks: once more, take it as it is, or stop?` } : null
 }
 
 /**
@@ -355,12 +378,13 @@ export function memberLook(run: RunInfo, m: RunMember, sessions: readonly Sessio
       return one('needs')
     case 'working':
       return one('working')
-    case 'finished':
-      return one('finished')
     case 'exited':
-      return { ...one('idle'), view: { key: 'running', word: mark.word.charAt(0).toUpperCase() + mark.word.slice(1), legend: mark.legend } }
+      return { ...one('idle'), view: { key: 'running', word: sentence(mark.word), legend: mark.legend } }
   }
-  return one('idle')
+  // Its turn is over and its task is not: nobody but a person goes on, so it is called neither finished nor idle.
+  const open = run.tasks?.find((t) => t.member === m.name && t.state === 'running' && t.waits)
+  if (open) return { ...one('idle'), view: { key: 'running', word: 'No result yet', legend: `${sentence(open.waits!)}: open it and tell it how to go on` } }
+  return one(mark.key === 'finished' ? 'finished' : 'idle')
 }
 
 /**

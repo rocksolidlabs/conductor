@@ -164,7 +164,7 @@ const maxPlanDone = 8 << 10
 // inboxAction is one thing a person may do with an item, through its own
 // operation's route, at the revision that operation checks (Expect).
 type inboxAction struct {
-	Name      string `json:"name"`             // answer | retry | accept | cancel | recheck | approve | start | withdraw; a DR1 record's answer | approve | reject | more_info | comment
+	Name      string `json:"name"`             // answer | retry | accept | cancel | recheck | stop | approve | start | withdraw; a DR1 record's answer | approve | reject | more_info | comment
 	Label     string `json:"label"`            // 80
 	Input     string `json:"input,omitempty"`  // exact: a choice's keys
 	Text      bool   `json:"text,omitempty"`   // a line is typed
@@ -775,6 +775,10 @@ func (rd *inboxRead) taskActions(it *inboxItem, run crew.Run, set crew.TaskComma
 		track = ref
 	}
 	base := "/api/runs/" + run.ID + "/tasks/" + task.ID + "/"
+	if task.Asks() {
+		rd.askActions(it, run, set, depWords)
+		return
+	}
 	for _, name := range set.Commands {
 		a := inboxAction{Name: name, Expect: rev, Route: http.MethodPost + " " + base + name, Track: track}
 		switch name {
@@ -818,6 +822,43 @@ func (rd *inboxRead) taskActions(it *inboxItem, run crew.Run, set crew.TaskComma
 	}
 }
 
+// stopRun is the name of an item's action that stops its run: the run's own
+// route, which keeps no receipt. A link's lane never takes it (laneTakes).
+const stopRun = "stop"
+
+// checkQuestion is what a check that asks for changes again after the fix asks
+// a person (crew.TaskState.Asks), and linkCheckQuestion the same over a
+// decision link, which stops no run.
+const (
+	checkQuestion     = "Once more, take it as it is, or stop?"
+	linkCheckQuestion = "Once more, or take it as it is?"
+)
+
+// askActions adds the three answers of a check that asks: once more is its
+// Retry, taking the work as it is its Accept, and stopping the run's own Stop,
+// offered while the run takes one of the others. None asks first: each is the
+// answer to the question above it.
+func (rd *inboxRead) askActions(it *inboxItem, run crew.Run, set crew.TaskCommandSet, depWords string) {
+	task := set.Task
+	rev := strconv.FormatInt(set.Revision, 10)
+	for _, name := range set.Commands {
+		a := inboxAction{Name: name, Expect: rev, Route: http.MethodPost + " /api/runs/" + run.ID + "/tasks/" + task.ID + "/" + name}
+		switch name {
+		case crew.TaskRetry:
+			a.Label = "Once more"
+			a.Scope = fmt.Sprintf("%s fixes what is listed above, and %s looks at it again", task.Needs[0], task.ID)
+		case crew.TaskAccept:
+			a.Label = "Take it as it is"
+			a.Scope = fmt.Sprintf("The result of %s stands with the faults above; %s", task.Needs[0], depWords)
+		}
+		it.addAction(a)
+	}
+	if len(set.Commands) > 0 {
+		it.addAction(inboxAction{Name: stopRun, Label: "Stop", Expect: rev, Route: http.MethodPost + " /api/runs/" + run.ID + "/stop",
+			Scope: "The run stops. Its work stays on its branches, and you can continue it later"})
+	}
+}
+
 // short is a commit's first 12 hex digits.
 func short(commit string) string {
 	if len(commit) > 12 {
@@ -844,7 +885,9 @@ func (rd *inboxRead) taskItem(run crew.Run, task crew.TaskState) (*inboxItem, bo
 	if a := task.Attempt; a != nil && a.EndedAt != nil {
 		it.Since = *a.EndedAt
 	}
-	it.Title = fitText(fmt.Sprintf("%s %s in run %s", task.ID, task.State, run.Name), 200)
+	// Every ready-made crew has the same name: a run's own says whose work it is.
+	of := cmp.Or(run.Label, run.Name)
+	it.Title = fitText(fmt.Sprintf("%s %s in run %s", task.ID, task.State, of), 200)
 	words := fmt.Sprintf("Task %s of run %s is %s after %d attempts", task.ID, run.Name, task.State, task.Attempts)
 	if task.Reason != "" {
 		words += ": " + task.Reason
@@ -853,6 +896,10 @@ func (rd *inboxRead) taskItem(run crew.Run, task crew.TaskState) (*inboxItem, bo
 		words += "; the run is for " + run.Ticket.Key
 	}
 	it.Brief = fitText(words, 2<<10)
+	if task.Asks() {
+		it.Title = fitText(fmt.Sprintf("The check still asks for changes in %s", of), 200)
+		it.Brief = fitText(strings.Join(append([]string{"What is wrong after the fix:"}, task.Result.Faults()...), "\n"), 2<<10)
+	}
 	open := false
 	if held {
 		it.Revision = strconv.FormatInt(set.Revision, 10)
@@ -860,6 +907,9 @@ func (rd *inboxRead) taskItem(run crew.Run, task crew.TaskState) (*inboxItem, bo
 			rd.taskActions(it, run, set, "")
 			it.number()
 			open = len(set.Commands) > 0
+		}
+		if open && task.Asks() {
+			it.Question = checkQuestion
 		}
 	}
 	switch {
@@ -896,8 +946,8 @@ func (rd *inboxRead) taskItem(run crew.Run, task crew.TaskState) (*inboxItem, bo
 				}
 			}
 		}
-		if a.Result != "" {
-			it.addRef("commit:"+run.ID+"/"+a.Result, "the commit "+short(a.Result))
+		if commit := cmp.Or(a.Result, a.Start); a.Result != "" || task.Asks() {
+			it.addRef("commit:"+run.ID+"/"+commit, "the commit "+short(commit))
 		}
 	}
 	if run.Ticket != nil {

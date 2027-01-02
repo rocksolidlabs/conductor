@@ -352,7 +352,9 @@ and its whole log beside it (`.conductor/previous/check-<id>.log`), read from
 the ledger, so a continuation's first attempt gets the same after a restart.
 A review's `needs_changes`
 reopens the task it reviewed and withdraws, transitively, whatever rested on
-the result. Every transition is one ledger transaction committed before the
+the result, once by itself: the check of that fix is told to try only what
+failed and what changed, and when it asks for changes too, a person is asked
+(`secondcheck.go`). Every transition is one ledger transaction committed before the
 side effect it precedes (the reservation before the worktree, the launch
 before the session, the typing before the line, a check before its process),
 so a crash leaves intents the next start concludes: `ledger.Recover` marks

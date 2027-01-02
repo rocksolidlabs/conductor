@@ -6,10 +6,10 @@ import { yoloWords } from '~/utils/dispatchPlans'
  * The plan of a ticket's Start as it was drafted, every part of it to change (#1333): the done lines, the person's own word for word before
  * the drafted ones, what is left out, the approach, the open questions with room to answer, and the commands, one a line. The edits are
  * the draft's own object (useTicketDraft), so they outlast this view. Nothing is written or run from here: "Approve and start" is the
- * parent's (DispatchStart).
+ * parent's (DispatchStart). `split`: the draft also says how to split the ticket, which the person passed by and may go back to.
  */
-const props = defineProps<{ draft: TicketDraft; busy: boolean; asking: boolean; problem: string; blocked: boolean }>()
-defineEmits<{ approve: []; again: [] }>()
+const props = defineProps<{ draft: TicketDraft; busy: boolean; asking: boolean; problem: string; blocked: boolean; split: boolean }>()
+defineEmits<{ approve: []; again: []; split: [] }>()
 
 const e = computed(() => props.draft.edits)
 /** Whether the run's agents work without their prompts: the ready-made crew takes the server's own setting. Unknown until read. */
@@ -66,6 +66,7 @@ const mono = { base: 'font-mono text-xs' }
     <div class="flex flex-wrap items-center gap-2">
       <UButton label="Approve and start" icon="i-lucide-play" :loading="busy" :disabled="!!problem || blocked || asking" data-start-approve @click="$emit('approve')" />
       <UButton label="Plan again" icon="i-lucide-rotate-cw" color="neutral" variant="ghost" :loading="asking" :disabled="busy" data-start-again @click="$emit('again')" />
+      <UButton v-if="split" label="Split it instead" icon="i-lucide-split" color="neutral" variant="ghost" :disabled="busy || asking" data-start-split-instead @click="$emit('split')" />
     </div>
   </div>
 </template>

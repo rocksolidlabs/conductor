@@ -36,7 +36,7 @@ export interface ActFeedback {
   busy: string
   /** Its refusal by a receipt, or why nothing was sent, in words; '' for none. */
   words: string
-  /** A send kept in no recent entry (a comment) whose outcome is unknown, in words; '' otherwise. */
+  /** A send kept in no recent entry (a comment, a run's stop) whose outcome is unknown, in words; '' otherwise. */
   unknown: string
 }
 
@@ -58,6 +58,8 @@ export interface ActSends {
    */
   recheck: (run: string, task: string, o: { expectedRevision?: number; commandId: string; attempt: number; commit: string }) => Promise<unknown>
   plan: (a: InboxAction, id: string, o: { what: string; expectedRev?: number; opId: string }) => Promise<unknown>
+  /** Stops the run (a check's third answer). */
+  stop: (run: string) => Promise<unknown>
   comment: (ticket: string, body: string, opId: string) => Promise<unknown>
   /**
    * The words of a stale refusal (the run, the revision moved on), read from what the item is now; `at`, for a Check again, is the run
@@ -67,7 +69,7 @@ export interface ActSends {
 }
 
 /** What a send came to: the four outcomes (sent is the time before one of the other three), or nothing sent at all. */
-export type ActCame = { how: 'confirmed' } | { how: 'refused'; words: string } | { how: 'unconfirmed' } | { how: 'not_sent'; words: string }
+export type ActCame = { how: 'confirmed' } | { how: 'refused'; words: string } | { how: 'unconfirmed'; words?: string } | { how: 'not_sent'; words: string }
 
 /**
  * The session an answer to a question of session `id` goes to, its kind known before anything is sent: the stream's listing when it
@@ -125,6 +127,7 @@ export class InboxActs {
     if (a.name === 'answer') return this.answer(it, a, text, taken)
     if (a.name === 'retry' || a.name === 'accept' || a.name === 'cancel' || a.name === 'recheck') return this.command(it, a)
     if (a.name === 'approve' || a.name === 'start' || a.name === 'withdraw') return this.plan(it, a)
+    if (a.name === 'stop') return this.stop(it, a)
     return Promise.resolve(null)
   }
 
@@ -138,7 +141,24 @@ export class InboxActs {
         await this.sends.comment(ticket, body, opId)
         return { how: 'confirmed' }
       } catch (e) {
-        return receiptFailure(e) === 'refused' ? { how: 'refused', words: `Not commented: ${dispatchFailureWords(e)}` } : { how: 'unconfirmed' }
+        if (receiptFailure(e) === 'refused') return { how: 'refused', words: `Not commented: ${dispatchFailureWords(e)}` }
+        return { how: 'unconfirmed', words: 'Your comment went, and no receipt came back to say whether Dispatch took it: its ticket shows whether it is there; comment again only if it is not.' }
+      }
+    })
+  }
+
+  /** Stops the item's run: kept in no recent entry either, for a stop has no receipt; the run's own state says what became of it. */
+  private stop(it: InboxItem, a: InboxAction): Promise<ActCame | null> {
+    const run = /\/api\/runs\/([^/]+)\/stop$/.exec(a.route)?.[1]
+    if (!run) return Promise.resolve(null)
+    return this.send(null, it.ref, { receipt: `stop:${this.ids.command()}` }, a.label, async (sent) => {
+      sent()
+      try {
+        await this.sends.stop(run)
+        return { how: 'confirmed' }
+      } catch (e) {
+        if (e instanceof ApiError && e.status < 500) return { how: 'refused', words: `Not stopped: ${e.message}` }
+        return { how: 'unconfirmed', words: 'The stop went, and no answer came back to say whether the run stopped. Read again to see what the server knows now.' }
       }
     })
   }
@@ -259,8 +279,7 @@ export class InboxActs {
       const said = came.how === 'refused' || came.how === 'not_sent' ? came.words.charAt(0).toUpperCase() + came.words.slice(1) : ''
       const there = where?.(came, steps) ?? ''
       const words = said && there ? `${/[.!?]$/.test(said) ? said : `${said}.`} ${there}` : said
-      const unknown =
-        !entry && came.how === 'unconfirmed' ? 'Your comment went, and no receipt came back to say whether Dispatch took it: its ticket shows whether it is there; comment again only if it is not.' : ''
+      const unknown = came.how === 'unconfirmed' ? (came.words ?? '') : ''
       this.set(ref, { ...f!, busy: '', words, unknown })
     }
     return came
@@ -401,6 +420,7 @@ export function useInboxActs() {
         if (reply && a.name === 'approve') msg.add({ title: 'Approved: launching is a separate step on the ticket page', description: reply.receipt.repeat ? 'It was done already.' : undefined, icon: 'i-lucide-check', color: 'success' })
         return reply
       },
+      stop: async (run) => live.applyRun(await api.stopRun(run)),
       comment: (ticket, body, opId) => ops.run((b) => dispatch.addComment(ticket, { ...b, body }), { thing: `ticket:${ticket}`, what: ticket, opId, raise: true }),
       movedOn: async (it, a, at) => {
         if (it.kind === 'plan') return movedOnWords('plan', await api.inboxItem(it.ref).catch(() => null))

@@ -437,6 +437,52 @@ test('with no plan, Start has Brakeman write one: changed and approved, it is th
   }
 })
 
+test('a very big ticket: Start proposes how to split it; split, each piece is a ticket under it and the first is started; kept whole, its own plan shows', async ({ page }) => {
+  budget(240_000)
+  const srv = await brakemanServer({ name: 'start-split' })
+  try {
+    writeFileSync(join(srv.repo, 'AGENTS.md'), 'Be brief.\n')
+    await makeProject(srv.api, 'BIG')
+    const ticket = await makeTicket(srv.api, 'BIG', '1', { title: 'A new billing page' })
+    const brief = planBrief(ticket, join(srv.root, 'check-ran'))
+    const piece = (title: string, blocks: number[] = []) => ({ kind: 'draft_ticket/1', project: 'BIG', title, description: `${title}, by itself.`, acceptance: `- ${title} works.`, blocks })
+    srv.setBrief({ ...brief, items: [...brief.items, piece('The invoices', [2]), piece('The payments')] })
+    srv.openGate()
+    await srv.open(page, '/dispatch/BIG/1')
+    const start = page.locator('[data-start]')
+    await start.locator('[data-start-press]').click()
+
+    const split = start.locator('[data-start-split]')
+    await expect(split).toContainText('It could be 2 smaller ones', { timeout: 90_000 })
+    await expect(split.locator('[data-start-part]')).toHaveText([/The invoices\s*The invoices, by itself\./, /The payments\s*The payments, by itself\./])
+    const piece1 = await split.locator('[data-start-part]').first().boundingBox()
+    expect(piece1!.height, 'a piece takes no more than its two lines, so that a phone shows the press below them').toBeLessThan(60)
+    const children = page.locator('[data-ticket-children]')
+    await expect(children).toHaveAttribute('data-count', '0')
+
+    // Kept whole, the plan is the ticket's own, with the way back.
+    await split.locator('[data-start-whole]').click()
+    await expect(start.getByRole('textbox', { name: 'Done lines' })).toHaveValue('- The drafted line holds.')
+    await expect(start.locator('[data-start-approve]')).toBeEnabled()
+    await start.locator('[data-start-split-instead]').click()
+
+    await split.getByRole('button', { name: 'Split it into 2 tickets' }).click()
+    await expect(split.locator('[data-start-part]')).toHaveText([/BIG-2\s*The invoices/, /BIG-3\s*The payments/], { timeout: 30_000 })
+    await expect(children.locator('[data-child]')).toHaveText([/BIG-2\s*The invoices/, /BIG-3\s*The payments/], { timeout: 30_000 })
+    const { ticket: second } = await srv.api.ok<Ticket>('GET', '/api/dispatch/tickets/BIG-3')
+    expect(second.acceptance).toBe('- The payments works.')
+
+    // The next piece is started from here: its own plan is asked for as its page opens.
+    srv.setBrief(planBrief('BIG-2', join(srv.root, 'check-ran')))
+    await split.getByRole('button', { name: 'Start BIG-2' }).click()
+    await expect(page).toHaveURL(/\/dispatch\/BIG\/2$/)
+    await expect(start.getByRole('textbox', { name: 'Done lines' })).toHaveValue('- The invoices works.\n- The drafted line holds.', { timeout: 90_000 })
+    expect(await plansAsked(srv.api, 'BIG-2')).toHaveLength(1)
+  } finally {
+    await srv.stop()
+  }
+})
+
 test("where Brakeman is off the builder's agent writes the plan; cancelled, Start is as it was", async ({ page }) => {
   budget(180_000)
   const srv = await brakemanServer({ name: 'start-stand-in', enabled: false })
@@ -448,14 +494,21 @@ test("where Brakeman is off the builder's agent writes the plan; cancelled, Star
     await srv.open(page, '/dispatch/STN/1')
     const start = page.locator('[data-start]')
     const press = async () => {
-      await start.getByRole('combobox', { name: 'Who builds' }).click()
-      await page.getByRole('option', { name: /Brakeman/ }).click()
+      for (const who of ['Who builds', 'Who checks']) {
+        await start.getByRole('combobox', { name: who }).click()
+        await page.getByRole('option', { name: /Brakeman/ }).click()
+      }
       await expect(start.locator('[data-start-builder]')).toHaveAttribute('data-start-builder', 'brakeman-stub')
       await start.locator('[data-start-press]').click()
     }
     await press()
     await expect(start.locator('[data-start-planning]')).toBeVisible({ timeout: 30_000 })
     expect((await plansAsked(srv.api, ticket)).map((r) => r.planner)).toEqual(['brakeman-stub'])
+    // Who builds and who checks stay as picked for whoever comes back to the plan, here or on another device.
+    await page.reload()
+    await expect(start.locator('[data-start-planning]')).toBeVisible({ timeout: 30_000 })
+    await expect(start.locator('[data-start-builder]')).toHaveAttribute('data-start-builder', 'brakeman-stub')
+    await expect(start.locator('[data-start-checker]')).toHaveAttribute('data-start-checker', 'brakeman-stub')
     await start.locator('[data-start-cancel]').click()
     await expect(start.locator('[data-start-press]')).toBeEnabled({ timeout: 30_000 })
     await expect(start.locator('[data-start-planning]')).toHaveCount(0)
@@ -512,6 +565,59 @@ test("a project with no rules: the first Start offers a ticket that writes them,
     expect(await plansAsked(srv.api, 'RLB-1')).toEqual([])
     const { start: b } = await srv.api.ok<{ start: { offerRules: boolean } }>('GET', '/api/dispatch/tickets/RLB-2/start')
     expect(b.offerRules).toBe(false)
+  } finally {
+    await srv.stop()
+  }
+})
+
+// The check after the fix (#1495): a second one that fails asks the person once, in Your turn and on the run, and goes on by the answer. The
+// stub's reviewer approves at its fourth check, so the question comes back after one more.
+test('a check that fails again after the fix asks one question: once more, take it as it is, or stop', async ({ page }) => {
+  budget(300_000)
+  const srv = await brakemanServer({ name: 'start-asks', enabled: false, agents: [{ id: 'strict', from: 'worker-cli', env: { STUB_REVIEW_APPROVES_AT: '4' } }] })
+  try {
+    await makeProject(srv.api, 'ASK')
+    const ticket = await makeTicket(srv.api, 'ASK', '1', { title: 'Ask about me', acceptance: '- It starts.\n- It ends.' })
+    await approvedPlan(srv.api, 'ASK', ticket, { builder: 'worker', checker: 'strict' })
+    await srv.open(page, '/dispatch/ASK/1')
+    await page.locator('[data-start-press]').click()
+    const run = await opened(page)
+    try {
+      const asksAt = (n: number) => runUntil(srv.api, run, (r) => taskOf(r, 'check').state === 'failed' && taskOf(r, 'check').attempts === n, `check ${n} asks`)
+      const asked = await asksAt(2)
+      expect([taskOf(asked, 'build').attempts, asked.outcome ?? '']).toEqual([2, ''])
+
+      // Your turn: what is asked, and the three answers.
+      const ref = `task:${run}/check`
+      await srv.open(page, `/decisions?item=${encodeURIComponent(ref)}`)
+      const item = page.locator(`[data-inbox-item="${ref}"]`)
+      await expect(item.locator('[data-inbox-question]')).toHaveText('Once more, take it as it is, or stop?', { timeout: 30_000 })
+      await expect(item.locator('[data-inbox-action]')).toHaveText(['Once more', 'Take it as it is', 'Stop'])
+      await item.locator('[data-inbox-action="retry"]').click()
+      const again = await asksAt(3)
+      expect(taskOf(again, 'build').attempts, 'once more: one more fix, and one more check of it').toBe(3)
+
+      // The ticket and its row say that the crew needs a person, never that it is at work.
+      await srv.open(page, '/dispatch/ASK')
+      await expect(page.locator(`[data-ticket-row="${ticket}"] [data-row-at-work]`)).toHaveText('Crew needs you', { timeout: 30_000 })
+      await srv.open(page, '/dispatch/ASK/1')
+      await expect(page.locator('[data-ticket-at-work]')).toContainText('A crew needs you', { timeout: 30_000 })
+      await expect(page.locator('[data-start][data-start-state="running"]')).toContainText('needs you')
+
+      // The run's page asks the same, and the change is taken as it is.
+      await srv.open(page, `/runs/${encodeURIComponent(run)}`)
+      await page.getByRole('tab', { name: 'Tasks' }).click({ timeout: 30_000 })
+      const row = page.locator('[data-task-row="check"]')
+      await expect(row.locator('[data-task-words]')).toContainText('1 of 2 done lines not met')
+      await expect(row.getByRole('button', { name: 'Once more', exact: true })).toBeVisible()
+      await row.getByRole('button', { name: 'Take it as it is', exact: true }).click()
+      const taken = await runUntil(srv.api, run, (r) => r.outcome === 'succeeded', 'the change is taken as it is')
+      expect([taskOf(taken, 'check').state, taskOf(taken, 'check').result?.verdict]).toEqual(['succeeded', 'needs_changes'])
+      await srv.open(page, '/dispatch/ASK/1')
+      await expect(page.locator('[data-start-ended]')).toContainText('Succeeded · 2 of 2 done', { timeout: 30_000 })
+    } finally {
+      await srv.api.stopRun(run)
+    }
   } finally {
     await srv.stop()
   }

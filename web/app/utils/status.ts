@@ -6,7 +6,7 @@ import type { Attention } from '~/utils/protocol'
 import { isEnded, liveAttention } from './attention'
 import { memberSession, memberStatus, ownError, type MemberStatus } from './crews'
 import { runState } from './runs'
-import { NEVER_RUNS_WORDS, neverRuns, roomWaitWords, taskAnswer } from './tasks'
+import { checkAsks, NEVER_RUNS_WORDS, neverRuns, roomWaitWords, taskAnswer } from './tasks'
 
 /**
  * One status language (the UX review's P1; docs/design/system.md, Status): a session is in one of five states, each with one mark
@@ -68,6 +68,8 @@ export interface StatusInput {
   attention?: Attention
   turns?: boolean
   exitCode?: number
+  /** Its crew's run says that its agent rests (restsIn): an Enter alone is no work of it. */
+  rests?: boolean
 }
 
 const HOST_AWAY_LEGEND = 'host away: the machine that runs it is not connected; it shows again when its host returns'
@@ -94,8 +96,8 @@ export function finishedWord(since: string | undefined, now: number): string {
  * 0; a stopped session, ended by a person, says "exited" whatever its code); a question (liveAttention's needs_input) is needs,
  * "needs you · host away" while its host is away; a host away otherwise takes the exited mark, "host away"; working is working;
  * done is finished, with its age from the attention's since; the empty state with source input on a session whose agent reports
- * its turns is working (after an answer, or after the Enter that began the next turn); anything else is running, "starting" while
- * the process starts.
+ * its turns is working (after an answer, or after the Enter that began the next turn), but finished where its run says that it rests;
+ * anything else is running, "starting" while the process starts.
  */
 export function sessionStatus(s: StatusInput, now = Date.now()): StatusView {
   if (isEnded(s.status)) return view('exited', s.status === 'exited' && s.exitCode !== undefined && s.exitCode !== 0 ? `exit ${s.exitCode}` : 'exited')
@@ -104,9 +106,14 @@ export function sessionStatus(s: StatusInput, now = Date.now()): StatusView {
   if (s.status === 'host_disconnected') return view('exited', 'host away', undefined, HOST_AWAY_LEGEND)
   if (a?.state === 'working') return view('working', undefined, a.since)
   if (a?.state === 'done') return view('finished', finishedWord(a.since, now), a.since)
-  if (a?.state === '' && a.source === 'input' && s.turns) return view('working')
+  if (a?.state === '' && a.source === 'input' && s.turns) return view(s.rests ? 'finished' : 'working')
   if (s.status === 'starting') return view('running', 'starting', undefined, STARTING_LEGEND)
   return view('running')
+}
+
+/** Whether a session's run says that its agent rests, its turn ended without a result (RunTask.waits): what the store gives every page. */
+export function restsIn(run: RunInfo | undefined, id: string): boolean {
+  return !!run?.tasks?.some((t) => t.state === 'running' && t.waits && t.attempt?.sessionId === id)
 }
 
 /** The order a block of sessions is drawn by (blockStatus): needs, working, running, finished, exited. */
@@ -185,6 +192,7 @@ const NEVER_RUNS_LEGEND = 'will not run: a task it needs failed or was cancelled
 const CHECKING_LEGEND = "checking: the attempt's result is being checked"
 const HELD_LEGEND = "needs you: it waits for a person's decision; nothing moves until someone answers"
 const OUT_LEGEND = 'needs you: it failed, and a person decides: retry it, or accept its last result anyway'
+const ASKS_LEGEND = 'needs you: the check still finds faults after the fix, and a person decides: once more, take it as it is, or stop'
 const WAITING_TO_START_LEGEND = 'waiting to start: the member has not started yet'
 const MEMBER_FAILED_LEGEND = 'failed: the member ended with an error of its own'
 
@@ -193,14 +201,14 @@ function mark(key: MarkKey, word = markLook(key).word, legend = markLook(key).le
 }
 
 /** What taskStatus reads of a task: its state, and where it has them, its holds, the engine's commands and its attempt. */
-export type TaskInput = Pick<RunTask, 'state'> & Partial<Pick<RunTask, 'holds' | 'commands' | 'blockedForGood'>>
+export type TaskInput = Pick<RunTask, 'state'> & Partial<Pick<RunTask, 'holds' | 'commands' | 'blockedForGood' | 'kind' | 'result' | 'waits'>>
 
 /**
  * A task's state, by these rules in order: a decision still open that holds it (taskAnswer) is needs, and so is a failed task on which
  * the engine names a command (`commands`: the inbox's own rule, internal/api/inbox.go taskItem; a record carries none); a hold answered
  * and not yet applied is Yardmaster's to apply, not a person's. A running task is its attempt's session's state (working, finished,
  * needs or running), running while no live session is known; verifying is the working mark with "checking"; a task that will never run
- * (neverRuns) is the cancelled mark with "will not run"; blocked is waiting and
+ * (neverRuns) is the cancelled mark with "will not run"; blocked is waiting, and so is ready that says what it waits for (`waits`), else
  * ready is the waiting mark with "ready"; succeeded is done, failed with no command failed, cancelled cancelled.
  */
 export function taskStatus(t: TaskInput, run: (Pick<RunInfo, 'record'> & Partial<Pick<RunInfo, 'outcome'>>) | undefined, attemptSession: StatusInput | undefined, now = Date.now()): MarkView {
@@ -208,7 +216,7 @@ export function taskStatus(t: TaskInput, run: (Pick<RunInfo, 'record'> & Partial
   // A task that will never run (blocked for good, or never started in a run that ended) is not waiting: the dash, "will not run".
   if (neverRuns(t, run)) return mark('cancelled', NEVER_RUNS_WORDS, NEVER_RUNS_LEGEND)
   if (!terminal && taskAnswer(t)) return mark('needs', 'needs you', HELD_LEGEND)
-  if (t.state === 'failed' && !run?.record && (t.commands?.length ?? 0) > 0) return mark('needs', 'needs you', OUT_LEGEND)
+  if (t.state === 'failed' && !run?.record && (t.commands?.length ?? 0) > 0) return mark('needs', 'needs you', checkAsks(t) ? ASKS_LEGEND : OUT_LEGEND)
   switch (t.state) {
     case 'running': {
       if (!attemptSession) return mark('running')
@@ -221,7 +229,7 @@ export function taskStatus(t: TaskInput, run: (Pick<RunInfo, 'record'> & Partial
     case 'blocked':
       return mark('waiting')
     case 'ready':
-      return mark('waiting', 'ready', READY_LEGEND)
+      return t.waits ? mark('waiting', 'waiting', `waiting: it ${t.waits}`) : mark('waiting', 'ready', READY_LEGEND)
     case 'succeeded':
       return mark('done')
     case 'failed':

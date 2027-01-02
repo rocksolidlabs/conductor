@@ -97,6 +97,7 @@ type pullChange struct {
 	folder    string
 	base      string // the commit the crew began from
 	lines     []crew.LineAnswer
+	taken     bool // as it is, by a person: its check still asked for changes
 	verified  *dispatch.Verified
 }
 
@@ -359,7 +360,9 @@ func (s *Server) linkPull(ctx context.Context, ds *dispatch.Store, key string, c
 
 // pullChangeOf is the change the ticket's newest crew finished with: the
 // approved commit that holds every other approved one (in a comparison the
-// selected result's), as the work attempt that made it. nil when that crew
+// selected result's), as the work attempt that made it; a commit whose check
+// still asked for changes, which a person took as it is, counts as approved,
+// by their word. nil when that crew
 // is at work, did not succeed or had no review; pullWords when the change
 // cannot be a pull request.
 func (s *Server) pullChangeOf(ctx context.Context, ds *dispatch.Store, key string) (*pullChange, error) {
@@ -417,10 +420,10 @@ func (s *Server) pullChangeOf(ctx context.Context, ds *dispatch.Store, key strin
 			continue
 		}
 		review, work := taskRow(t.ID), taskRow(t.Needs[0])
-		if review.Verdict != crew.VerdictApproved || work.ResultCommit == "" {
+		if review.Verdict == "" || work.ResultCommit == "" {
 			continue
 		}
-		ch := pullChange{folder: c.Cwd, base: row.Base}
+		ch := pullChange{folder: c.Cwd, base: row.Base, taken: review.Verdict != crew.VerdictApproved}
 		ch.candidate.Run, ch.candidate.Task, ch.candidate.Attempt = standingResult(row, work)
 		ch.candidate.Commit = work.ResultCommit
 		if code, words, err := s.compareDeliveryRefusal(ctx, ch.candidate); err != nil {
@@ -452,6 +455,9 @@ func (s *Server) pullChangeOf(ctx context.Context, ds *dispatch.Store, key strin
 		if !holds(ctx, c.Cwd, ch.candidate.Commit, a.candidate.Commit) {
 			return nil, refusedf("The crew ended with more than one approved change, %.7s and %.7s, and none holds the others. Open their pull requests yourself.", ch.candidate.Commit, a.candidate.Commit)
 		}
+		if a.candidate.Commit == ch.candidate.Commit {
+			ch.hear(a)
+		}
 	}
 	v, code, words, err := s.candidateVerified(ctx, ch.candidate)
 	if err != nil {
@@ -461,6 +467,20 @@ func (s *Server) pullChangeOf(ctx context.Context, ds *dispatch.Store, key strin
 	}
 	ch.verified = v
 	return &ch, nil
+}
+
+// hear adds what another check said of the same commit: one that a person
+// overruled, and a line not met, stand beside an approval.
+func (ch *pullChange) hear(a pullChange) {
+	ch.taken = ch.taken || a.taken
+	for _, l := range a.lines {
+		i := slices.IndexFunc(ch.lines, func(c crew.LineAnswer) bool { return c.N == l.N })
+		if i < 0 {
+			ch.lines = append(ch.lines, l)
+		} else if !l.Met && ch.lines[i].Met {
+			ch.lines[i] = l
+		}
+	}
 }
 
 // holds reports whether the commit a is b or came after it, false when the
@@ -586,7 +606,11 @@ func pullTextOf(key, fixes string, ch *pullChange, words int) string {
 	if len(ch.verified.Receipts) > 0 && !ch.verified.Passed {
 		b.WriteString("\nA person accepted this result although its checks did not all pass.\n")
 	}
-	fmt.Fprintf(&b, "\nMade by a Conductor crew for the ticket %s; another agent checked the commit %.7s and approved it.\n", key, ch.candidate.Commit)
+	end := "approved it"
+	if ch.taken {
+		end = "asked for more changes, and a person took it as it is"
+	}
+	fmt.Fprintf(&b, "\nMade by a Conductor crew for the ticket %s; another agent checked the commit %.7s and %s.\n", key, ch.candidate.Commit, end)
 	return b.String()
 }
 

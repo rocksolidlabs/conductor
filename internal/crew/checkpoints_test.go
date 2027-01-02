@@ -61,15 +61,18 @@ func TestABlockerShowsOnTheTaskUntilTheAttemptWorksOn(t *testing.T) {
 
 // A member that says it is blocked ends its turn to wait for a person: that
 // done leaves the task blocked and its question standing, and nothing tells
-// it to submit (#1340). It is over once the member works on, or once a person
-// has answered, which an agent that reports its done alone never says; its
-// next done then reminds it as any other's does.
+// it to submit (#1340), nor does a turn the member begins by itself, as when a
+// command it left in the background ends (#1456). It is over once the member
+// works on a prompt it took, or once a person has answered, which an agent
+// that reports its done alone never says; its next done then reminds it as
+// any other's does.
 func TestABlockedMemberWaitsForAPerson(t *testing.T) {
 	for _, tc := range []struct {
 		name, how, typed string
 		answer           func(l *session.Local, asked string) error
 	}{
 		{"it works on", "it works on", "", func(l *session.Local, _ string) error {
+			l.PromptTaken()
 			l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
 			return nil
 		}},
@@ -95,12 +98,18 @@ func TestABlockedMemberWaitsForAPerson(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			end("Waiting for an answer.", "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b")
-			if now := l.Info().Attention; now.ID != asked.ID || now.State != session.AttentionNeedsInput {
-				t.Fatalf("the question after its turn ended: %+v", now)
-			}
-			if got := taskOf(t, e, run.ID, "build"); got.Blocker == nil {
-				t.Fatal("the end of its turn ended the wait")
+			for i, turn := range []string{"0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5a", "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"} {
+				if i > 0 {
+					// The turn it begins by itself.
+					l.SetAttention(session.AttentionWorking, "", session.SourceAPI)
+				}
+				end("Waiting for an answer.", turn)
+				if now := l.Info().Attention; now.ID != asked.ID || now.State != session.AttentionNeedsInput {
+					t.Fatalf("the question after turn %d ended: %+v", i+1, now)
+				}
+				if got := taskOf(t, e, run.ID, "build"); got.Blocker == nil {
+					t.Fatalf("the end of turn %d ended the wait", i+1)
+				}
 			}
 
 			if err := tc.answer(l, asked.ID); err != nil {

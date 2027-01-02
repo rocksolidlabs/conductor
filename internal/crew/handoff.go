@@ -95,6 +95,9 @@ func (e *Engine) OnChange(info session.Info) {
 			e.mu.Unlock()
 		}
 	}
+	if sm.a != nil {
+		e.noteRest(sm.r, sm.a)
+	}
 	sm.m.poke()
 	// The last member's session ending finishes the run, whose record then
 	// says what is not counted yet.

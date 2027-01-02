@@ -7,6 +7,7 @@ import type { Decision } from './decisions'
 import type { InboxSummary } from './inbox'
 import { needsYou } from './needsYou'
 import type { Attention } from './protocol'
+import { sessionRow } from './sidebar'
 import {
   blockStatus,
   finishedWord,
@@ -14,6 +15,7 @@ import {
   markLook,
   markSection,
   memberStatusOf,
+  restsIn,
   runBarParts,
   runItems,
   runStatusLine,
@@ -28,6 +30,7 @@ import {
   type StatusInput,
   type StatusKey,
 } from './status'
+import { yardCounts } from './wall'
 
 const NOW = Date.parse('2026-11-16T12:00:00Z')
 const ago = (ms: number) => new Date(NOW - ms).toISOString()
@@ -234,6 +237,7 @@ describe('taskStatus', () => {
     expect(of(task('a', { state: 'verifying', attempts: 1 }))).toEqual(['working', 'checking'])
     expect(of(task('a', { state: 'blocked', needs: ['b'] }))).toEqual(['waiting', 'waiting'])
     expect(of(task('a', { state: 'ready' }))).toEqual(['waiting', 'ready'])
+    expect(taskStatus(task('a', { state: 'ready', waits: 'waits for lead, at work on b' }), run, undefined, NOW)).toMatchObject({ key: 'waiting', word: 'waiting', legend: 'waiting: it waits for lead, at work on b' })
     expect(of(task('a', { state: 'succeeded' }))).toEqual(['done', 'done'])
     expect(of(task('a', { state: 'cancelled' }))).toEqual(['cancelled', 'cancelled'])
     expect(of(task('a', { state: 'failed' }))).toEqual(['failed', 'failed'])
@@ -241,6 +245,11 @@ describe('taskStatus', () => {
   it.each(COMMAND_ROWS.filter((r) => r.state === 'failed').map((r) => [r.name, r] as const))("a failed task is needs exactly when the engine names a command on it: %s", (_, row) => {
     const t = task('a', { state: 'failed', attempts: 3, ...(row.commands.length ? { commands: row.commands } : {}) })
     expect(taskStatus(t, run, undefined, NOW).key).toBe(row.commands.length ? 'needs' : 'failed')
+  })
+  it('says of a check that asks after the fix what a person decides, not that it is out of attempts', () => {
+    const asks = task('a', { state: 'failed', kind: 'review', attempts: 2, commands: ['retry', 'accept'], result: { attempt: 2, verdict: 'needs_changes', at: '' } })
+    expect(taskStatus(asks, run, undefined, NOW)).toMatchObject({ key: 'needs', legend: expect.stringContaining('once more, take it as it is, or stop') })
+    expect(taskStatus({ ...asks, kind: 'work' }, run, undefined, NOW).legend).toContain('retry it')
   })
   it('marks a task that will never run "will not run" on the cancelled mark, never waiting: blocked for good, or never started in a run that ended', () => {
     expect(of(task('a', { state: 'blocked', needs: ['b'], reason: 'needs b, which will not succeed', blockedForGood: true }))).toEqual(['cancelled', 'will not run'])
@@ -335,6 +344,22 @@ describe('runStatusLine', () => {
   it('says finished apart from working, from the attempts\' sessions', () => {
     const run = managed([task('a', { state: 'running', attempt: attemptIn(WORKING) }), task('b', { state: 'running', attempt: attemptIn(FINISHED) })])
     expect(runStatusLine(run, [WORKING, FINISHED], [], NOW).text).toBe('0 of 2 done · 1 working · 1 finished')
+  })
+  it('calls no agent working for an Enter alone once the run says that it rests: at its task, its member and in the counts', () => {
+    const entered = sess('s-entered', { state: '', source: 'input' })
+    const all = (s: SessionInfo, waits?: string) => {
+      const t = task('a', { state: 'running', attempts: 1, attempt: attemptIn(s), waits })
+      const m = member('lead', { sessionId: s.id })
+      const r = managed([t, task('b', { member: 'other', state: 'blocked' })], { members: [m] })
+      const read = { ...s, rests: restsIn(r, s.id) } // as the store gives it to every page
+      return [taskStatus(t, r, read, NOW).key, memberStatusOf(r, m, [read], NOW).mark.key, sessionRow(read).state, runStatusLine(r, [read], [], NOW).text, yardCounts([read], NOW).working]
+    }
+    const rests = 'lead ended its turn without a result'
+    expect(all(entered)).toEqual(['working', 'working', 'working', '0 of 2 done · 1 working', 1])
+    expect(all(entered, rests)).toEqual(['finished', 'finished', 'finished', '0 of 2 done · 1 finished', 0])
+    // Its agent's own word, newer than the run the page has read, and its question come first.
+    expect(all(WORKING, rests)).toEqual(['working', 'working', 'working', '0 of 2 done · 1 working', 1])
+    expect(all(ASKING, rests).slice(0, 3)).toEqual(['needs', 'needs', 'needs'])
   })
   it('counts items, never tasks: one gate that holds two tasks is one, two decisions that hold one task are two', () => {
     const two = managed([task('a', { holds: [hold('dr-1')] }), task('b', { holds: [hold('dr-1')] })])

@@ -59,6 +59,8 @@ export interface SessionInfo {
    * status), never cleared. Missing when it has not, and from an older server.
    */
   turns?: boolean
+  /** Its crew's run says that its agent rests, its turn ended without a result: the store's (restsIn), never the server's. */
+  rests?: boolean
   /**
    * The agent's first reply in this session has ended: its terminal reported a turn's end of its own. A move to Chat is refused
    * before, and the session page offers it by this alone. Never cleared; missing until then, on a resume until its own first turn
@@ -720,6 +722,12 @@ export interface RunTask {
   importedFrom?: string
   /** What the attempt in flight says stops it (#334, row 10), until it works on or ends. */
   blocker?: { reason: string; message?: string; by: string; at: string }
+  /**
+   * What it waits for while nothing of it moves, in the engine's words: a ready task, what keeps it from starting ("waits for a free
+   * session place: all 32 are in use"); a running one, its agent, which ended its turn without a result. Absent for nothing, and for
+   * what the run, a decision, a blocker or its turn in the line says.
+   */
+  waits?: string
   /**
    * The task commands its state allows now, as the engine judges them (`crew.TaskCommands`, the decision inbox's too): retry, accept,
    * cancel, in that order; absent for none and in a record. The run page offers these and no others (taskActions).

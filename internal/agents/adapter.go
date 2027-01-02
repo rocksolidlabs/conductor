@@ -110,6 +110,11 @@ type Adapter struct {
 	// turn launches with them; an agent without them cannot be Brakeman's.
 	// nil for an agent Conductor knows no read-only mode of.
 	ReadOnlyArgs func() []string
+	// CrewArgs, when set, returns the arguments that keep the agent, started
+	// for a crew or a plan with nobody at its terminal, from asking what only
+	// a person at it would want to be asked: Codex, whether to update itself
+	// now. A session that a person starts has none of them.
+	CrewArgs func() []string
 	// ReadOnlyGap says, in words for Settings, what the agent's read-only
 	// mode does not hold: "" when it holds (Claude Code's, with
 	// --strict-mcp-config). An agent with a gap is still taken as

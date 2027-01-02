@@ -189,6 +189,10 @@ the end of your turn finishes nothing; only a submitted result does.
 
       "${CONDUCTOR_BIN:-conductor}" task result --verdict needs_changes --line "1:met signed in twice" --line "2:not-met it signed out" --finding "major/break:internal/api/users.go:42 the page stays empty"
 
+- A review whose task has "The check before" looks at the same work again:
+  try what failed then and what changed since, and nothing else. A line
+  met then keeps its answer: leave it out, unless the change broke it.
+
 - The findings to address may come from a person, who reviewed your
   task's candidate: each has its id, its lines as they saw them and the
   resolution asked for. Do the changes asked for, answer each question in

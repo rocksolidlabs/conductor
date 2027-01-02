@@ -857,18 +857,29 @@ func CheckAnswers(b Brief, requestKind string) error {
 // CheckPlanBrief holds b, the brief of a plan request for ticket, to its
 // rule (requestRules): exactly one draft_plan/1, for that ticket, naming
 // no crew and none of a saved crew's fields, its approach given; beside
-// it facts, interpretations and evidence alone. The error is an *Invalid
-// (invalid_brief).
+// it facts, interpretations and evidence, and for a very big ticket how to
+// split it: two or more draft_ticket/1 of its project, each with done lines
+// of its own. The error is an *Invalid (invalid_brief).
 func CheckPlanBrief(b Brief, ticket Ref) error {
-	plan := -1
+	plan, parts := -1, 0
+	project := ticket.Ticket[:max(strings.LastIndexByte(ticket.Ticket, '-'), 0)]
 	for i, it := range b.Items {
 		field := fmt.Sprintf("items[%d]", i)
 		switch it.Kind {
 		case ItemFact, ItemInterpretation, ItemEvidence:
 			continue
 		case ItemDraftPlan:
+		case ItemDraftTicket:
+			switch x := it.DraftTicket; {
+			case x.Project != project:
+				return invalidBrief(field+".project", "a piece of %s is a ticket of its own project, %s", ticket, project)
+			case strings.TrimSpace(x.Acceptance) == "":
+				return invalidBrief(field+".acceptance", "a piece of %s has done lines of its own", ticket)
+			}
+			parts++
+			continue
 		default:
-			return invalidBrief(field+".kind", "a plan request's brief holds one draft_plan/1, and beside it facts, interpretations and evidence alone")
+			return invalidBrief(field+".kind", "a plan request's brief holds one draft_plan/1, and beside it facts, interpretations, evidence and the pieces of a very big ticket (draft_ticket/1) alone")
 		}
 		x := it.DraftPlan
 		switch {
@@ -885,6 +896,9 @@ func CheckPlanBrief(b Brief, ticket Ref) error {
 	}
 	if plan < 0 {
 		return invalidBrief("items", "a plan request's brief holds exactly one draft_plan/1, for %s", ticket)
+	}
+	if parts == 1 {
+		return invalidBrief("items", "a split of %s is two or more draft_ticket/1: leave the one out", ticket)
 	}
 	return nil
 }

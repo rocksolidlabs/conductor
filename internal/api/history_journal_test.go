@@ -359,13 +359,17 @@ func TestATerminalAnswerIsNotAWithdrawal(t *testing.T) {
 	until(t, "the question moved past", func() bool {
 		return slices.ContainsFunc(fs.l.ChatHistory(), func(m session.ChatMessage) bool { return m.Ref == q && m.Event == "withdrawn" })
 	})
-	r, _ := recordFile(t, e, id)
 	outcomes := map[string]journal.Entry{}
-	for _, en := range r.Entries {
-		if en.Kind == journal.KindAnswer {
-			outcomes[en.Ref] = en
+	// The chat shows an outcome before the record is told of it.
+	until(t, "both outcomes in the record", func() bool {
+		r, _ := recordFile(t, e, id)
+		for _, en := range r.Entries {
+			if en.Kind == journal.KindAnswer {
+				outcomes[en.Ref] = en
+			}
 		}
-	}
+		return outcomes[a.ID].Outcome != "" && outcomes[q].Outcome != ""
+	})
 	if o := outcomes[a.ID]; o.Outcome != journal.OutcomeAnsweredInTerminal || o.Message != "" {
 		t.Fatalf("the terminal's answer %+v", o)
 	}

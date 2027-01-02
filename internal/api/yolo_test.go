@@ -141,6 +141,25 @@ func TestCodexTrustGoesWithYolo(t *testing.T) {
 	}
 }
 
+// A Codex that Conductor starts for a crew asks nobody whether to update
+// itself: nobody sits at its terminal, and it would do nothing until somebody
+// answered. One a person starts asks as ever.
+func TestACrewsCodexDoesNotAskToUpdate(t *testing.T) {
+	e := newTestEnv(t, nil)
+	body := agentBody("cx")
+	body["command"], body["adapter"] = []string{"/bin/sh", "-c", `[ "$1" = --version ] && echo codex-cli 0.179.0 || exec cat`, "sh"}, "codex"
+	e.save(body)
+	const asksNot = "check_for_update_on_startup=false"
+	member := e.local(e.waitRunning(t, e.launchCrew(t, "Codex", map[string]any{"name": "a", "agentId": "cx", "prompt": "", "start": map[string]any{"when": "immediately"}}), "a"))
+	t.Cleanup(func() { _ = member.Stop(t.Context()) })
+	if got := member.Info().Command; !slices.Contains(got, asksNot) {
+		t.Errorf("a crew's asks: %q", got)
+	}
+	if got := commandOf(e.do2(map[string]any{"agentId": "cx"})); slices.Contains(got, asksNot) {
+		t.Errorf("a person's does not ask: %q", got)
+	}
+}
+
 // Antigravity's trust goes with its yolo recipe, naming the very folder the
 // launch starts in, a folder in a repository too, and never without it. A
 // --settings of the person's own is left as it is, alone: agy reads the last.

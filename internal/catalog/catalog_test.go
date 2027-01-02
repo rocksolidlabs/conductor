@@ -963,16 +963,17 @@ func TestDefaultYoloRecipes(t *testing.T) {
 		}
 	}
 	// The words the CLIs drew in the prompt investigation's captures (Claude
-	// Code 2.1.287, Codex 0.159.0), as the trust watcher reads a screen: each
-	// escape sequence a space.
-	for id, tc := range map[string]struct{ screen, words string }{
-		"claude": {"root/c1 Quick safety check: Is this a project you created or one you trust? (Like your own code", "Is this a project you created or one you trust?"},
-		"codex":  {"root/x1 Trust this folder? Codex can read, edit, and run files here", "Trust this folder?"},
+	// Code 2.1.287, Codex 0.159.0) and Claude Code 2.1.358 draws (#1376), as the
+	// trust watcher reads a screen: each escape sequence a space.
+	for _, tc := range []struct{ id, screen, words string }{
+		{"claude", "root/c1 Quick safety check: Is this a project you created or one you trust? (Like your own code", "Is this a project you created or one you trust?"},
+		{"claude", "Trust this folder? /work/shop Files here can run code without asking.", "Trust this folder?"},
+		{"codex", "root/x1 Trust this folder? Codex can read, edit, and run files here", "Trust this folder?"},
 	} {
-		a, _ := Default().Get(id)
+		a, _ := Default().Get(tc.id)
 		re, err := CompilePattern(a.TrustPrompt)
 		if words := tc.words; err != nil || re.FindString(tc.screen) != words {
-			t.Errorf("%s's trust prompt %q does not find %q: %v", id, a.TrustPrompt, tc.words, err)
+			t.Errorf("%s's trust prompt %q does not find %q: %v", tc.id, a.TrustPrompt, tc.words, err)
 		}
 	}
 }
@@ -1231,7 +1232,7 @@ func TestStartupQuestions(t *testing.T) {
 // do.
 func TestClaudeCodesDialogQuestion(t *testing.T) {
 	claude, _ := Default().Get("claude")
-	if len(claude.Questions) != 7 {
+	if len(claude.Questions) != 8 {
 		t.Fatalf("claude: %+v", claude.Questions)
 	}
 	q, last := claude.Questions[0], claude.Questions[1]

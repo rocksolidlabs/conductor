@@ -394,6 +394,10 @@ type Result struct {
 	// requested changes (repair.go), each by its id: a claim, never the
 	// change's resolution.
 	Addressed []Addressed `json:"addressed,omitempty"`
+	// Fix says on whose word the work was changed, FixCheck or FixPerson, ""
+	// for work nobody sent back: what a check's next no does goes by it
+	// (secondcheck.go). Conductor writes it, whatever was sent.
+	Fix string `json:"fix,omitempty"`
 }
 
 // Finding is one thing a review found.
@@ -549,6 +553,9 @@ type task struct {
 	// standing failed candidate until it makes an attempt of its own
 	// (standingFailed).
 	priorLast *ledger.AttemptRow
+	// priorCheck is, in a continuation, a review's last check of the runs it
+	// continues that gave a verdict (checkBefore).
+	priorCheck *checked
 	// holds are the decisions that hold the task (decisions.go): pump
 	// dispatches no attempt of a held task, whatever its needs. A hold is
 	// a fact beside the state, which it leaves as it is.
@@ -651,6 +658,8 @@ type taskResult struct {
 	// started at: a review submits no commit, and a task needing it starts
 	// there (#351), a continuation's too (imported with the result).
 	reviewed string
+	// fix is the result's own (Result.Fix).
+	fix string
 }
 
 // attempt is one try at a task: one member session in one worktree.
@@ -727,6 +736,8 @@ type attempt struct {
 	// member and its slot (decisions_wait.go: park). parking says a park
 	// of it is on its way.
 	turnEnded, parking bool
+	// rests says its agent ended its turn and has not gone on since (noteRest).
+	rests bool
 	// where is where the attempt runs: its run's Runtime's Where, set as
 	// the attempt is made and never changed; its row and every receipt of
 	// it say it (ledger.AttemptRow.Where, CheckRow.Where).
@@ -765,6 +776,8 @@ type TaskState struct {
 	ImportedFrom string `json:"importedFrom,omitempty"`
 	// Blocker is what the attempt in flight says stops it (checkpoints.go).
 	Blocker *Blocker `json:"blocker,omitempty"`
+	// Waits says what the task waits for while nothing of it moves (waits.go).
+	Waits string `json:"waits,omitempty"`
 	// Commands are the task commands its state allows now (retry, accept,
 	// cancel, in that order), as TaskCommands judges them, in the engine's
 	// reads of a live run (Get, GetWithDiffs, List, TaskOf); absent for none and in a
@@ -881,6 +894,7 @@ func (r *run) taskStates() []TaskState {
 	for _, t := range r.tasks {
 		st := TaskState{ID: t.def.ID, Member: t.def.Member, Kind: t.def.Kind, Needs: slices.Clone(t.def.Needs), State: t.state, Reason: t.reason, Attempts: len(t.attempts) + t.prior, ImportedFrom: t.imported}
 		st.BlockedForGood = t.state == ledger.TaskBlocked && doomed[t]
+		st.Waits = r.waitsFor(t)
 		st.setOwner(Crew{People: r.people}, t.def)
 		if b := t.blocker; b != nil {
 			st.Blocker = &Blocker{Reason: b.reason, Message: b.message, By: b.by, At: b.at}
@@ -1614,6 +1628,9 @@ func (r *run) outcomeNow() string {
 		switch t.state {
 		case ledger.TaskSucceeded:
 		case ledger.TaskFailed:
+			if t.asks() {
+				return ""
+			}
 			failed = true
 		case ledger.TaskCancelled:
 			cancelled = true
@@ -1657,6 +1674,9 @@ func (r *run) doomed() map[*task]bool {
 	needs, states := make([][]string, len(r.tasks)), make([]string, len(r.tasks))
 	for i, t := range r.tasks {
 		needs[i], states[i] = t.def.Needs, t.state
+		if t.asks() {
+			states[i] = ledger.TaskRunning // a person may still take it
+		}
 	}
 	d := doomedAmong(needs, states, func(id string) int { return slices.IndexFunc(r.tasks, func(t *task) bool { return t.def.ID == id }) })
 	out := make(map[*task]bool, len(r.tasks))
@@ -1714,6 +1734,9 @@ func markBlockedForGood(tasks []TaskState) {
 	needs, states := make([][]string, len(tasks)), make([]string, len(tasks))
 	for i, t := range tasks {
 		needs[i], states[i] = t.Needs, t.State
+		if t.Asks() {
+			states[i] = ledger.TaskRunning
+		}
 	}
 	d := doomedAmong(needs, states, func(id string) int { return slices.IndexFunc(tasks, func(t TaskState) bool { return t.ID == id }) })
 	for i := range tasks {
@@ -2101,6 +2124,9 @@ func (e *Engine) closeAttempt(r *run, a *attempt, state, stage, errText string) 
 	switch state {
 	case ledger.AttemptSucceeded:
 		t.state, t.reason = ledger.TaskSucceeded, ""
+		if why := r.askWords(t); why != "" {
+			t.state, t.reason = ledger.TaskFailed, why
+		}
 	case ledger.AttemptCancelled:
 		t.state, t.reason = ledger.TaskCancelled, "cancelled"
 	case ledger.AttemptStopped:
@@ -2118,9 +2144,13 @@ func (e *Engine) closeAttempt(r *run, a *attempt, state, stage, errText string) 
 	r.ready()
 	r.holdReason(t)
 	r.note(session.ActivityStatus, "task %s: attempt %d %s%s", t.def.ID, a.n, state, suffix(stage, errText))
+	if t.asks() {
+		r.note(session.ActivityStatus, "task %s asks a person: %s", t.def.ID, t.reason)
+	}
 	// A review that asks for changes reopens the task it reviewed next
 	// (accept → reopen), which settles the run then: settled here, the run
-	// would end for a moment on a result about to be withdrawn.
+	// would end for a moment on a result about to be withdrawn. One that asks
+	// a person leaves the run open.
 	if state == ledger.AttemptSucceeded && t.def.Kind == TaskReview && a.submitted != nil && a.submitted.Verdict == VerdictNeedsChanges {
 		return
 	}
@@ -2339,7 +2369,7 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 			if !a.closedAt.IsZero() {
 				return tx{}
 			}
-			r.unreserve(a, "waiting for a place among the server's sessions: "+session.CleanMessage(err.Error()))
+			r.unreserve(a, noPlaceWords(err))
 			r.noPlace = true // tried again once there is one (retryPlaces)
 			r.note(session.ActivityStatus, "task %s: no place for attempt %d yet: %v", t.def.ID, a.n, err)
 			return ev("attempt.unreserved", map[string]any{"task": t.def.ID, "attempt": a.n, "why": session.CleanMessage(err.Error())})
@@ -2744,6 +2774,7 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 	if a.t.blocker != nil {
 		// It said it is blocked and ended its turn to wait for a person: its
 		// question stands, and it is not told to submit meanwhile (#1340).
+		a.t.blocker.waits = true
 		return
 	}
 	if a.jobPending() {
@@ -2870,6 +2901,10 @@ func (e *Engine) Submit(ctx context.Context, sessionID string, res Result) (Task
 	}
 	t := a.t
 	lines := r.doneLines()
+	e.mu.Lock()
+	res = res.keepMet(t.checkBefore(a.n), lines)
+	res.Fix = t.repair.fix()
+	e.mu.Unlock()
 	if err := res.validate(t.def.Kind, lines); err != nil {
 		return TaskState{}, false, err
 	}
@@ -3159,22 +3194,25 @@ func (e *Engine) accept(r *run, a *attempt, ok bool, stage, errText string) {
 		var res *Result
 		if ok {
 			res = a.submitted
-			t.result = &taskResult{attempt: a.n, commit: a.result, summary: res.Summary, issues: slices.Clone(res.Issues), verdict: res.Verdict, findings: slices.Clone(res.Findings), lines: slices.Clone(res.DoneLines), at: time.Now().UTC()}
+			t.result = &taskResult{attempt: a.n, commit: a.result, summary: res.Summary, issues: slices.Clone(res.Issues), verdict: res.Verdict, findings: slices.Clone(res.Findings), lines: slices.Clone(res.DoneLines), at: time.Now().UTC(), fix: res.Fix}
 			t.imported = "" // made in this run
 			if t.def.Kind == TaskReview {
 				t.result.reviewed = a.start
 			}
 			t.repair = nil
 			e.closeAttempt(r, a, ledger.AttemptSucceeded, "", "")
-			if t.def.Kind == TaskReview && res.Verdict == VerdictNeedsChanges {
-				reopened, reopenEvents = e.reopen(r, t, a, res)
+			if t.def.Kind == TaskReview && res.Verdict == VerdictNeedsChanges && !t.asks() {
+				reopened, reopenEvents = e.reopen(r, t, false)
 			}
 		} else {
 			e.closeAttempt(r, a, ledger.AttemptFailed, stage, errText)
 		}
 		kind := "task.succeeded"
-		if !ok {
+		switch {
+		case !ok:
 			kind = "attempt.failed"
+		case t.asks():
+			kind = "task.asks"
 		}
 		out := ev(kind, map[string]any{"task": t.def.ID, "attempt": a.n, "stage": stage, "error": errText, "commit": a.result, "state": a.state})
 		if reopened != nil {
@@ -3193,19 +3231,20 @@ func (e *Engine) accept(r *run, a *attempt, ok bool, stage, errText string) {
 // the findings in its task file (a repair), and what rested on the result
 // is withdrawn: the review goes back to blocked, to run again on the new
 // result, as does whatever else needed the task. A task with no attempt
-// left fails instead, keeping the repair for a retry. The caller holds
-// e.mu, in a transaction's change.
-func (e *Engine) reopen(r *run, review *task, a *attempt, res *Result) (*task, []event) {
-	if len(review.def.Needs) == 0 {
-		return nil, nil
-	}
-	sub := r.task(review.def.Needs[0])
+// left fails instead, keeping the repair for a retry, unless a person
+// grants one more (once more, for a check that asks) or asked for the
+// work reviewed. The caller holds e.mu, in a transaction's change.
+func (e *Engine) reopen(r *run, review *task, grant bool) (*task, []event) {
+	sub, res := r.reviewed(review), review.result
 	if sub == nil || sub.state != ledger.TaskSucceeded || sub.result == nil {
 		return nil, nil
 	}
-	rp := &repair{review: review.def.ID, attempt: a.n, commit: sub.result.commit, summary: res.Summary, findings: res.repairFindings()}
+	// What a person asked for gets the one fix by itself too, whatever
+	// attempts are left.
+	grant = grant || sub.result.fix == FixPerson
+	rp := &repair{review: review.def.ID, attempt: res.attempt, commit: sub.result.commit, summary: res.summary, findings: res.asResult().repairFindings()}
 	who := "review " + review.def.ID
-	return sub, e.reopenFor(r, sub, rp, who, who+" asked for changes: "+findingsWords(len(rp.findings)), false, map[string]any{"review": review.def.ID, "attempt": a.n})
+	return sub, e.reopenFor(r, sub, rp, who, who+" asked for changes: "+findingsWords(len(rp.findings)), grant, map[string]any{"review": review.def.ID, "attempt": res.attempt})
 }
 
 // reopenFor is the repair transition, one for its two sources: a review
@@ -3218,11 +3257,12 @@ func (e *Engine) reopen(r *run, review *task, a *attempt, res *Result) (*task, [
 // so a gate may ask a decision. A person's request checks the room those
 // gates need first (retryNeedsRoom), as Retry does. A task whose
 // attempts are spent fails, keeping the repair for a retry, unless grant
-// (a person's request, the authority for one more attempt as a Retry is)
-// allows one more. A task a decision holds stays held, its reason the
-// hold's. who names the source in the run's words, ready its reason; ev is
-// the task.reopened event's members beside the task, its findings and its
-// state. The caller holds e.mu, in a transaction's change.
+// (a person's request, the one fix after it or their once more, the
+// authority for one more attempt as a Retry is) allows one more. A task a
+// decision holds stays held, its reason the hold's. who names the source in
+// the run's words, ready its reason; ev is the task.reopened event's members
+// beside the task, its findings and its state. The caller holds e.mu, in a
+// transaction's change.
 func (e *Engine) reopenFor(r *run, sub *task, rp *repair, who, ready string, grant bool, ev map[string]any) []event {
 	sub.repair = rp
 	sub.result, sub.imported = nil, ""
@@ -3269,7 +3309,8 @@ func (e *Engine) reopenFor(r *run, sub *task, rp *repair, who, ready string, gra
 // its session stopped once that is durable), and neither it nor a result
 // made on it counts against its task, nor does a continuation's attempt
 // whose result waits to be verified again (its candidate). A task that
-// succeeded loses its result; it and a ready or blocked one are blocked
+// succeeded loses its result, as does a check that asks a person; it and a
+// ready or blocked one are blocked
 // again. A task that failed or was cancelled stays so until a person
 // retries it, which starts it at the new input. Each task is visited once (a dense graph is walked
 // once under e.mu). The caller holds e.mu, in a transaction.
@@ -3284,6 +3325,7 @@ func (e *Engine) withdrawFrom(r *run, sub *task, why string, seen map[*task]bool
 			continue
 		}
 		seen[t] = true
+		asked := t.asks()
 		if e.afterVisit != nil {
 			e.afterVisit(t.def.ID)
 		}
@@ -3306,7 +3348,7 @@ func (e *Engine) withdrawFrom(r *run, sub *task, why string, seen map[*task]bool
 			t.extra++
 			r.note(session.ActivityStatus, "task %s: attempt %d withdrawn before its result was verified again: %s", t.def.ID, t.candidate.n, why)
 			events = append(events, event{"attempt.withdrawn", map[string]any{"task": t.def.ID, "attempt": t.candidate.n, "needs": sub.def.ID}})
-		case t.state == ledger.TaskSucceeded:
+		case t.state == ledger.TaskSucceeded, asked:
 			t.result, t.imported = nil, ""
 			t.extra++
 			r.note(session.ActivityStatus, "task %s: its result is withdrawn: %s", t.def.ID, why)
@@ -3320,7 +3362,7 @@ func (e *Engine) withdrawFrom(r *run, sub *task, why string, seen map[*task]bool
 			t.withdrawn = n
 		}
 		t.repair, t.candidate, t.checkpoint, t.refused, t.unusable = nil, nil, nil, nil, nil
-		if t.state != ledger.TaskFailed && t.state != ledger.TaskCancelled {
+		if asked || t.state != ledger.TaskFailed && t.state != ledger.TaskCancelled {
 			t.state, t.reason = ledger.TaskBlocked, why
 		}
 		r.markTask(t)

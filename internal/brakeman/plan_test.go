@@ -32,6 +32,9 @@ func TestAPlanRequestMayNameItsStandIn(t *testing.T) {
 		{Request{OpID: "op-1", Kind: KindPlan, Subjects: []Ref{ticket}, Planner: "codex"}, ""},
 		{Request{OpID: "op-1", Kind: KindExplain, Subjects: []Ref{ticket}, Planner: "codex"}, "planner"},
 		{Request{OpID: "op-1", Kind: KindPlan, Subjects: []Ref{ticket}, Planner: "no agent"}, "planner"},
+		{Request{OpID: "op-1", Kind: KindPlan, Subjects: []Ref{ticket}, Builder: "codex", Checker: "claude"}, ""},
+		{Request{OpID: "op-1", Kind: KindExplain, Subjects: []Ref{ticket}, Builder: "codex"}, "builder"},
+		{Request{OpID: "op-1", Kind: KindPlan, Subjects: []Ref{ticket}, Checker: "no agent"}, "checker"},
 	} {
 		err := c.r.checkAsked()
 		if c.field == "" && err != nil {
@@ -68,17 +71,30 @@ func TestAPlanBriefHoldsOnePlanOfItsTicket(t *testing.T) {
 	if err := CheckPlanBrief(b, ticket); err != nil {
 		t.Fatal(err)
 	}
+	// The pieces of a very big ticket stand beside its plan: two or more.
+	part := func(project, acceptance string) Item {
+		return Item{Kind: ItemDraftTicket, DraftTicket: &DraftTicket{Project: project, Title: "One piece", Acceptance: acceptance}}
+	}
+	parts := func(items ...Item) func(b *Brief) {
+		return func(b *Brief) { b.Items = append(b.Items, items...) }
+	}
+	if err := CheckPlanBrief(made(parts(part("CND", "- It holds."), part("CND", "- So does it."))), ticket); err != nil {
+		t.Errorf("a split: %v", err)
+	}
 	for name, c := range map[string]struct {
 		change func(b *Brief)
 		field  string
 	}{
-		"no plan":          {func(b *Brief) { b.Items = b.Items[:1] }, "items"},
-		"two":              {func(b *Brief) { b.Items = append(b.Items, planItem(t)) }, "items[2]"},
-		"another ticket's": {func(b *Brief) { b.Items[1].DraftPlan.Ticket = ref(t, "ticket:CND-13") }, "items[1].ticket"},
-		"of a saved crew":  {func(b *Brief) { b.Items[1].DraftPlan.Crew = "locale-fix" }, "items[1]"},
-		"a base":           {func(b *Brief) { b.Items[1].DraftPlan.Base = "main" }, "items[1]"},
-		"no approach":      {func(b *Brief) { b.Items[1].DraftPlan.Approach = "" }, "items[1].approach"},
-		"a decision":       {func(b *Brief) { b.Items = append(b.Items, decision(t)) }, "items[2].kind"},
+		"one piece":             {parts(part("CND", "- It holds.")), "items"},
+		"another project's":     {parts(part("CND", "- It holds."), part("OTH", "- So does it.")), "items[3].project"},
+		"a piece with no lines": {parts(part("CND", ""), part("CND", "- It holds.")), "items[2].acceptance"},
+		"no plan":               {func(b *Brief) { b.Items = b.Items[:1] }, "items"},
+		"two":                   {func(b *Brief) { b.Items = append(b.Items, planItem(t)) }, "items[2]"},
+		"another ticket's":      {func(b *Brief) { b.Items[1].DraftPlan.Ticket = ref(t, "ticket:CND-13") }, "items[1].ticket"},
+		"of a saved crew":       {func(b *Brief) { b.Items[1].DraftPlan.Crew = "locale-fix" }, "items[1]"},
+		"a base":                {func(b *Brief) { b.Items[1].DraftPlan.Base = "main" }, "items[1]"},
+		"no approach":           {func(b *Brief) { b.Items[1].DraftPlan.Approach = "" }, "items[1].approach"},
+		"a decision":            {func(b *Brief) { b.Items = append(b.Items, decision(t)) }, "items[2].kind"},
 	} {
 		if err := CheckPlanBrief(made(c.change), ticket); err == nil {
 			t.Errorf("%s: taken", name)

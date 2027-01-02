@@ -10,6 +10,7 @@ import type { ActivityEntry, ChatMessage, Room, SessionActivity } from '~/utils/
 import { EventsLink, type EventsTry } from '~/utils/eventsLink'
 import { asRoom } from '~/utils/room'
 import { RunStore } from '~/utils/runs'
+import { restsIn } from '~/utils/status'
 import { decisionsLive } from './useDecisions'
 import { asDispatchEvent, asDispatchRead, dispatchLive } from './useDispatchLive'
 import { asBrakemanEvent, brakemanLive, brakemanStream } from './useBrakeman'
@@ -168,9 +169,15 @@ export function useAttention() {
   const msg = useLine()
   const opens = useLinkOpens()
 
+  // The sessions whose agent rests by their run's word, as one string: the list is made anew when they change, not at each update of a run.
+  const resting = computed(() => {
+    void version.value
+    return Array.from(store.value.sessions.values()).filter((s) => s.crew && restsIn(runOf(s.crew.runId), s.id)).map((s) => s.id).join()
+  })
   const sessions = computed(() => {
     void version.value
-    return Array.from(store.value.sessions.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    const rest = new Set(resting.value.split(','))
+    return Array.from(store.value.sessions.values(), (s) => (rest.has(s.id) ? { ...s, rests: true } : s)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   })
 
   // The runs, beside the sessions: read on every snapshot (a stream that

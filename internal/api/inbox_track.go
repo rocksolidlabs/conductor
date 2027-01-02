@@ -257,6 +257,11 @@ func (s *Server) commandSteps(ctx context.Context, runID, taskID, actor, id stri
 	}
 	var deps []dependent
 	depsKnown := false
+	if row.Intent == crew.TaskRetry && task != nil && task.Kind == crew.TaskReview && len(task.Needs) > 0 {
+		// A check's once more begins with the work it checks.
+		_, as := s.taskNow(ctx, runID, task.Needs[0])
+		deps = append(deps, dependent{id: task.Needs[0], attempts: as})
+	}
 	if row.Intent == crew.TaskAccept {
 		var tasks []crew.TaskState
 		tasks, depsKnown = s.runDependents(runID, taskID)
@@ -397,7 +402,8 @@ func startedSince(attempts []crew.AttemptState, since time.Time) *crew.AttemptSt
 }
 
 // doneResumed is the resumed step of a command the engine took: a retry's
-// next attempt running, an accept's dependents dispatched (the first
+// next attempt running (the work's, in deps, for a check's once more), an
+// accept's dependents dispatched (the first
 // attempt of any of them that started since, read from every attempt it
 // keeps, so that a later attempt reserved and not started yet, or one
 // that failed, does not hide the start that resumed the work), a
@@ -408,8 +414,14 @@ func doneResumed(row ledger.CommandRow, rc crew.Receipt, task *crew.TaskState, a
 		if task == nil {
 			return step(stepResumed, stepUnknown, nil, "the task is not held here any more", "")
 		}
-		if a := startedSince(attempts, row.CreatedAt); a != nil {
-			return step(stepResumed, stepDone, a.StartedAt, fmt.Sprintf("attempt %d started", a.N), "")
+		a, of := startedSince(attempts, row.CreatedAt), ""
+		for _, d := range deps {
+			if w := startedSince(d.attempts, row.CreatedAt); w != nil && (a == nil || w.StartedAt.Before(*a.StartedAt)) {
+				a, of = w, d.id+"'s "
+			}
+		}
+		if a != nil {
+			return step(stepResumed, stepDone, a.StartedAt, fmt.Sprintf("%sattempt %d started", of, a.N), "")
 		}
 		return step(stepResumed, stepWaiting, nil, "the next attempt has not started yet", "")
 	case crew.TaskAccept:

@@ -57,11 +57,12 @@ const plan: { it: InboxItem; a: InboxAction } = {
 
 /** The page's sends, each a held promise the test settles, with what each was called with. */
 function sendsOf(o: { listed?: SessionKnown[]; read?: (id: string) => Promise<SessionKnown> } = {}) {
-  const calls: { answer: Array<{ s: SessionKnown; reqId: string; what?: { input: string } | { text: string } }>; command: string[]; recheck: Array<{ run: string; task: string; attempt: number; commit: string; expectedRevision?: number; commandId: string }>; plan: string[] } = {
+  const calls: { answer: Array<{ s: SessionKnown; reqId: string; what?: { input: string } | { text: string } }>; command: string[]; recheck: Array<{ run: string; task: string; attempt: number; commit: string; expectedRevision?: number; commandId: string }>; plan: string[]; stop: string[] } = {
     answer: [],
     command: [],
     recheck: [],
     plan: [],
+    stop: [],
   }
   let next: ReturnType<typeof held<unknown>> = held()
   const sends: ActSends = {
@@ -80,6 +81,10 @@ function sendsOf(o: { listed?: SessionKnown[]; read?: (id: string) => Promise<Se
     },
     plan: (_a, _id, x) => {
       calls.plan.push(x.opId)
+      return next.p
+    },
+    stop: (run) => {
+      calls.stop.push(run)
       return next.p
     },
     comment: () => next.p,
@@ -343,6 +348,35 @@ describe('a Check again (#713)', () => {
       expect(await taskMovedOn(task.it, task.a, read)).toBe('The run moved on (revision 9 now, the choice was read at 7): build is failed now. Nothing was done.')
       expect(asked).toEqual({ runs: ['r1'], items: [] })
     })
+  })
+})
+
+describe('a check that asks: Stop', () => {
+  const a: InboxAction = { name: 'stop', label: 'Stop', expect: '7', scope: '', route: 'POST /api/runs/r1/stop' }
+
+  it("stops the item's run, with no receipt to keep", async () => {
+    const p = await page()
+    const out = p.acts.act(task.it, a)
+    expect(p.feedback()[task.it.ref]!.busy).toBe('Stop')
+    p.s.reply.done({})
+    expect(await out).toEqual({ how: 'confirmed' })
+    expect(p.s.calls.stop).toEqual(['r1'])
+    expect(p.state().recent).toEqual([])
+    p.stop()
+  })
+
+  it('says a refusal in its words, and a reply that never came as not known', async () => {
+    const p = await page()
+    const refused = p.acts.act(task.it, a)
+    p.s.reply.fail(new ApiError(404, 'not_found', 'no such run'))
+    expect(await refused).toMatchObject({ how: 'refused' })
+    expect(p.feedback()[task.it.ref]).toMatchObject({ words: 'Not stopped: no such run', unknown: '' })
+    p.s.hold()
+    const lost = p.acts.act(task.it, a)
+    p.s.reply.fail(new TypeError('Failed to fetch'))
+    expect(await lost).toMatchObject({ how: 'unconfirmed' })
+    expect(p.feedback()[task.it.ref]).toMatchObject({ words: '', unknown: expect.stringContaining('whether the run stopped') })
+    p.stop()
   })
 })
 

@@ -420,6 +420,7 @@ describe('the decision kind', () => {
     }
     expect(inboxKindWords('decision')).toBe('A decision for you')
     expect(inboxKindWords('task')).toBe('A task out of attempts')
+    expect(inboxKindWords('task', 'Once more, take it as it is, or stop?')).toBe('A question for you')
     expect(inboxKindWords('question')).toBe('A question for you')
     expect(inboxKindWords('plan')).toBe('A plan to approve')
   })

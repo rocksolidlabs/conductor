@@ -5,9 +5,12 @@ import type { TicketPlans } from '~/composables/useTicketPlans'
 import { capacityKey } from '~/utils/capacity'
 import { launchLines, sheetNotes, sheetRows } from '~/utils/crewLaunch'
 import { displayBy, stateWords } from '~/utils/brakeman'
+import { ticketPath } from '~/utils/dispatch'
 import { launchBlockers, planRemedy, revisionTag, yoloWords } from '~/utils/dispatchPlans'
-import { CommandRefused, mintCommandId, roomWaitWords } from '~/utils/tasks'
-import { planOf, planProblem, planningWords, rulesTicket } from '~/utils/ticketPlan'
+import { crewWait } from '~/utils/crewWords'
+import { runItems } from '~/utils/status'
+import { CommandRefused, mintCommandId } from '~/utils/tasks'
+import { nextPart, planOf, planProblem, planningWords, rulesTicket } from '~/utils/ticketPlan'
 import { planWith, startChoices, startMembers, startPair, vendorWords, type StartPair, type TicketStart } from '~/utils/ticketStart'
 
 /**
@@ -23,7 +26,8 @@ import { planWith, startChoices, startMembers, startPair, vendorWords, type Star
  *
  * With no plan the press has one drafted from the project's code (useTicketDraft): it is shown as being written, then whole, every part of
  * it to change (DispatchStartPlan). "Approve and start" writes the done lines into the ticket's acceptance criteria and the rest into a
- * plan revision, and approves and launches that in the one act. Nothing is built, and no command of the plan is run, before that press. In a project with
+ * plan revision, and approves and launches that in the one act. Nothing is built, and no command of the plan is run, before that press.
+ * A draft that says how to split a very big ticket asks that first (DispatchStartSplit): split, or kept whole. In a project with
  * no rules file the first such press offers to have one written: yes makes a ticket of it and starts that as any other.
  */
 const props = defineProps<{
@@ -72,8 +76,18 @@ async function readPick() {
 }
 watch(() => props.ticket.key, readPick, { immediate: true })
 
-/** Who builds and who checks as the plan has them, else as the server would; null for a plan of another shape. */
-const given = computed<StartPair | null>(() => (body.value ? startPair(body.value.crew) : current.value || !picked.value?.builder ? null : picked.value))
+// The plan step's draft, with the request that asked for it.
+const draft = useTicketDraft(
+  () => props.ticket.key,
+  () => props.ticket.acceptance,
+)
+/** Who builds and who checks as the plan has them, else as last picked when a draft was asked for, else as the server would; null for a plan of another shape. */
+const given = computed<StartPair | null>(() => {
+  if (body.value) return startPair(body.value.crew)
+  if (current.value || !picked.value?.builder) return null
+  const { builder, checker } = draft.request.value ?? {}
+  return builder && checker ? { builder, checker } : picked.value
+})
 const chosen = reactive<{ builder?: string; checker?: string }>({})
 watch(
   () => props.ticket.key,
@@ -151,7 +165,7 @@ const why = computed(() => {
 })
 const refusedByServer = computed(() => !!(props.plans.server.managedOff || props.plans.server.noLedger))
 
-const step = ref<'' | 'ask' | 'plan' | 'launch'>('')
+const step = ref<'' | 'ask' | 'split' | 'plan' | 'launch'>('')
 const error = ref('')
 const started = ref<{ id: string; label: string } | null>(null)
 /** The launch sent and not settled: the next press sends the same one again, never another run. `approve`: the server approves the revision with it. */
@@ -165,7 +179,7 @@ watch(
     made = null
     revision.value = null
     chosenPlan.value = ''
-    offering.value = false
+    offering.value = whole.value = false
     rulesOp = ''
     error.value = ''
     started.value = null
@@ -175,15 +189,15 @@ watch(
 // The plan step.
 const bkIdentity = useIdentity()
 const sessions = useAttention()
-const draft = useTicketDraft(
-  () => props.ticket.key,
-  () => props.ticket.acceptance,
-)
-/** What the section shows in place of the plain press: the offer of rules, the plan being written, or the plan to approve. */
-const view = computed<'' | 'rules' | 'planning' | 'draft'>(() => {
+const needsYou = useNeedsYou()
+/** Whether the person keeps a very big ticket whole, so its own plan is shown and not the split. */
+const whole = ref(false)
+/** What the section shows in place of the plain press: the offer of rules, the plan being written, a big ticket's split, or the plan to approve. */
+const view = computed<'' | 'rules' | 'planning' | 'split' | 'draft'>(() => {
   if (current.value || !props.plans.listed.value) return ''
   if (offering.value) return 'rules'
   if (draft.phase.value === 'planning') return 'planning'
+  if (draft.parts.value.length && !whole.value) return 'split'
   return draft.draft.value ? 'draft' : ''
 })
 const planner = computed(() => sessions.sessions.value.find((s) => s.id === draft.request.value?.sessionId))
@@ -196,7 +210,7 @@ async function askPlan() {
   error.value = ''
   offering.value = false
   try {
-    await draft.ask(pair.value?.builder ?? '', displayBy(bkIdentity.name.value))
+    await draft.ask(pair.value, displayBy(bkIdentity.name.value))
   } catch (e) {
     error.value = `The plan was not asked for: ${(e as Error).message}`
   } finally {
@@ -210,6 +224,26 @@ async function cancelPlan() {
   } catch (e) {
     error.value = (e as Error).message
   }
+}
+
+/** Makes the pieces tickets under this one; what fails is said, and the next press makes the rest. */
+async function splitTicket() {
+  if (step.value) return
+  const key = props.ticket.key
+  step.value = 'split'
+  error.value = ''
+  try {
+    await draft.split(displayBy(bkIdentity.name.value))
+  } catch (e) {
+    if (key === props.ticket.key) error.value = `Not every ticket was made: ${(e as Error).message}`
+  } finally {
+    step.value = ''
+  }
+}
+/** Opens the piece to build next, its Start pressed for the person. */
+function startPart(key: string) {
+  startNext.value = key
+  return navigateTo(ticketPath(key))
 }
 
 const planWrong = computed(() => (draft.draft.value ? planProblem(draft.draft.value.edits, draft.draft.value.item) : ''))
@@ -261,7 +295,7 @@ async function approveDraft() {
 const offering = ref(false)
 /** The rules ticket's operation, kept so that a press after a lost answer makes the same one ticket. */
 let rulesOp = ''
-/** The ticket whose Start is pressed for the person as its page opens: the rules' ticket they just asked for. */
+/** The ticket whose Start is pressed for the person as its page opens: the rules' ticket they just asked for, or a split's next piece. */
 const startNext = useState<string>('dispatch-start-next', () => '')
 async function writeRules() {
   if (step.value) return
@@ -390,13 +424,13 @@ function said(key: string, e: unknown) {
 }
 /** The run at work: the ticket's, or the one just started until the ticket's runs are read again. */
 const run = computed(() => props.running ?? (started.value?.id === props.ended?.id ? null : started.value))
-/** What the run is waiting for, while it has not begun for want of room on the machine. */
-const roomWait = computed(() => (run.value && sessions.runOf(run.value.id)?.waits) || '')
+/** What the run waits for, in words after its name; '' while it is at work. */
+const runWaits = computed(() => (run.value && crewWait(sessions.runOf(run.value.id), sessions.sessions.value, runItems(needsYou.items.value, run.value.id))?.words) || '')
 watch(
   () => props.running?.id,
   (id) => id && (started.value = null),
 )
-// The rules' ticket, opened by the person's yes: its Start is pressed once it can be.
+// The ticket opened by the person's press (startNext): its Start is pressed once it can be.
 watch(
   () => startNext.value === props.ticket.key && draft.loaded.value && !!picked.value && !why.value,
   (go) => {
@@ -414,7 +448,7 @@ watch(
     <p v-if="!run && !view && current && body?.crew.yolo && yolo && !(why && !op)" class="text-xs text-warning text-pretty" data-start-yolo="on">{{ yolo.label }}: {{ yolo.words }}</p>
     <div class="flex flex-wrap items-end gap-3">
       <template v-if="run">
-        <p class="min-w-0 flex-1 self-center text-sm"><template v-if="!roomWait">A crew is at work: </template><span class="text-highlighted">{{ run.label || run.id }}</span>{{ roomWait && ` ${roomWaitWords(roomWait)}` }}</p>
+        <p class="min-w-0 flex-1 self-center text-sm"><template v-if="!runWaits">A crew is at work: </template><span class="text-highlighted">{{ run.label || run.id }}</span>{{ runWaits && ` ${runWaits}` }}</p>
         <UButton label="Open the run" icon="i-lucide-arrow-right" color="neutral" variant="outline" :to="`/runs/${encodeURIComponent(run.id)}`" :data-start-run="run.id" />
       </template>
       <template v-else>
@@ -475,6 +509,16 @@ watch(
         <UButton label="Cancel" size="sm" color="neutral" variant="ghost" data-start-cancel @click="cancelPlan" />
       </div>
 
+      <DispatchStartSplit
+        v-else-if="view === 'split'"
+        :parts="draft.parts.value"
+        :next="nextPart(draft.parts.value, ticket.children?.tickets ?? [])"
+        :busy="step === 'split'"
+        @split="splitTicket"
+        @whole="whole = true"
+        @start="startPart"
+      />
+
       <DispatchStartPlan
         v-else-if="view === 'draft' && draft.draft.value"
         :key="draft.draft.value.id"
@@ -483,8 +527,10 @@ watch(
         :asking="step === 'ask'"
         :problem="planWrong"
         :blocked="!!why || !pair"
+        :split="draft.parts.value.length > 0"
         @approve="approveDraft"
         @again="askPlan"
+        @split="whole = false"
       />
       <p v-if="error" role="alert" class="text-sm text-error [overflow-wrap:anywhere]" data-start-error>{{ error }}</p>
     </template>

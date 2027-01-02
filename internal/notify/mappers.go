@@ -77,7 +77,13 @@ type ClaudeHook struct {
 	Error                json.RawMessage `json:"error"`
 	SessionID            string          `json:"session_id"`
 	Cwd                  string          `json:"cwd"`
+	// Prompt is only looked at (claudeOwnPrompt), never sent.
+	Prompt string `json:"prompt"`
 }
+
+// claudeOwnPrompt begins the prompt Claude Code writes itself when a command it
+// left running ends (live, 2.1.358): it begins a turn nobody asked for.
+const claudeOwnPrompt = "<task-notification>"
 
 // claudeFiles are the file events a Claude Code tool call yields (design
 // 4e): Read reads, Edit, MultiEdit and NotebookEdit edit, Write writes, the
@@ -271,7 +277,7 @@ func MapClaudeHook(raw []byte) (req Request, ok bool) {
 	req, ok = mapClaudeHook(h)
 	if ok && req.Event == "" {
 		req.AgentSession = truncate(h.SessionID, 128)
-		req.Turn = h.HookEventName == "Stop" || h.HookEventName == "UserPromptSubmit"
+		req.Turn = h.HookEventName == "Stop" || h.HookEventName == "UserPromptSubmit" && !strings.HasPrefix(h.Prompt, claudeOwnPrompt)
 	}
 	return req, ok
 }

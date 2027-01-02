@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { PLAN_COMMANDS, commandLine, commandsOf, commandText, doneLines, planConstraints, planEdits, planOf, planPhase, planProblem, planningWords, rulesTicket, type PlanDraft } from './ticketPlan'
+import { commandLine, commandsOf, commandText, doneLines, nextPart, PLAN_COMMANDS, planConstraints, planEdits, planningWords, planOf, planPhase, planProblem, rulesTicket, splitParts, type PlanDraft } from './ticketPlan'
 
 const draft: PlanDraft = {
   kind: 'draft_plan/1',
@@ -95,4 +95,17 @@ it("the rules ticket has its done lines ready, within the server's bounds", () =
 it("the draft's bounds are the server's", () => {
   const go = readFileSync(new URL('../../../internal/brakeman/brief.go', import.meta.url), 'utf8')
   expect(go).toContain(`MaxDraftCommands   = ${PLAN_COMMANDS}`)
+})
+
+describe("a split's next piece", () => {
+  const items = [{ kind: 'draft_plan/1', ticket: 'ticket:CND-1' }, { kind: 'draft_ticket/1', project: 'CND', title: 'One' }, { kind: 'draft_ticket/1', project: 'CND', title: 'Two' }] as const
+  const parts = splitParts(items, [{ item: 1, opId: 'a', state: 'made', key: 'CND-2', at: '' }, { item: 2, opId: 'b', state: 'made', key: 'CND-3', at: '' }])
+  it('is the first whose ticket is open, in the order to build them', () => {
+    const at = (two: string, three: string) => nextPart(parts, [{ key: 'CND-3', status: three }, { key: 'CND-2', status: two }])
+    expect(at('backlog', 'backlog')).toBe('CND-2')
+    expect(at('done', 'in_progress')).toBe('CND-3')
+    expect(at('done', 'cancelled')).toBe('')
+    // The ticket is not read again yet, or a piece was deleted since.
+    expect(nextPart(parts, [])).toBe('')
+  })
 })
