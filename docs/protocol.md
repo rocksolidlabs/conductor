@@ -1713,7 +1713,9 @@ Claude Code (`Trust this folder?` in 2.1.358, `Is this a project you created
 or one you trust?` in the versions before; in a worktree or a subfolder of a
 repository it asks for the whole repository, one of its `questions` below)
 and Codex 0.159.0 (`Trust this folder?`). It exists for crew runs: a member's
-prompt is never typed while it shows (see Crew runs).
+prompt is never typed while it shows (see Crew runs). With yolo on, an agent
+the server starts finds its folder trusted and asks only in the home folder
+(README.md, Yolo).
 
 Explicit updates: `POST /api/sessions/{id}/attention` with
 `{state: "needs_input"|"working"|"done"|"clear", message?, kind?, options?, agentSession?, turn?, ask?, plan?, turnId?}` (`ask`

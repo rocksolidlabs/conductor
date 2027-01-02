@@ -420,31 +420,48 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 // gitMessage is the line of git's standard error that says why it failed (gitcli.Message).
 func gitMessage(stderr string) string { return gitcli.Message(stderr) }
 
-// RepoRoots returns the directories a per-launch trust names for dir: the top
-// of its git working tree and, for a linked worktree, the main repository's
-// top too, where an agent that trusts by repository looks (Codex resolves a
-// worktree to its main repository). Not in a repository, or git missing or
-// failing, it is dir alone. Each path is absolute; none is repeated.
+// RepoRoots returns the directories a trust names for dir: the top of its git
+// working tree and, for a linked worktree, the main repository's top too, where an
+// agent that trusts by repository looks (Codex and Claude Code resolve a worktree
+// to its main repository). Only dir's own are named: no top that a setting of the
+// repository puts elsewhere, and no repository that does not know the worktree, so
+// that no folder can have another one trusted. Not in a repository, or git missing
+// or failing, it is dir alone. Each path is absolute; none is repeated.
 func RepoRoots(ctx context.Context, dir string) []string {
-	// --git-common-dir may answer relative to dir (git before 2.31 has no
-	// --path-format=absolute).
-	out, err := git(ctx, dir, "rev-parse", "--show-toplevel", "--git-common-dir")
-	if err != nil {
+	top, err := gitcli.TopOf(ctx, dir)
+	if err != nil || !filepath.IsAbs(top) {
 		return []string{dir}
 	}
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 2 || !filepath.IsAbs(lines[0]) {
-		return []string{dir}
+	if main := mainOf(top); main != "" {
+		return []string{top, main}
 	}
-	roots := []string{lines[0]}
-	common := lines[1]
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(dir, common)
-	}
-	if filepath.Base(common) == ".git" {
-		if main := filepath.Dir(common); main != lines[0] {
-			roots = append(roots, main)
+	return []string{top}
+}
+
+// mainOf is the top of the main repository of the linked worktree at top: its .git
+// is a file that names <main>/.git/worktrees/<name>, where that .git is named in
+// turn. "" for any other working tree.
+func mainOf(top string) string {
+	// named is the path that the file p holds, after prefix, from the folder it
+	// is in when it is relative.
+	named := func(p, prefix string) string {
+		b, _ := os.ReadFile(p)
+		to, ok := strings.CutPrefix(strings.TrimSpace(string(b)), prefix)
+		if ok && !filepath.IsAbs(to) {
+			to = filepath.Join(filepath.Dir(p), to)
 		}
+		return to
 	}
-	return roots
+	file := filepath.Join(top, ".git")
+	own := named(file, "gitdir: ")
+	common := filepath.Dir(filepath.Dir(own))
+	if filepath.Base(common) != ".git" || filepath.Base(filepath.Dir(own)) != "worktrees" {
+		return ""
+	}
+	known, err := os.Stat(named(filepath.Join(own, "gitdir"), ""))
+	fi, err2 := os.Stat(file)
+	if err != nil || err2 != nil || !os.SameFile(known, fi) {
+		return ""
+	}
+	return filepath.Dir(common)
 }

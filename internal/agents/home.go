@@ -284,18 +284,19 @@ func (e *modeError) Unwrap() error { return e.err }
 // *modeError naming it. Directories it makes are 0700. A link or anything
 // else that is not a regular file is refused.
 func replaceFile(p, name string, data []byte, mode fs.FileMode) (bool, error) {
-	return replacing(p, name, data, mode, false)
+	return replacing(p, name, data, mode, false, nil)
 }
 
 // replaceExecutable is replaceFile for a file that is of no use without its
 // mode, a program: a mode it cannot set keeps the new content out, so the
 // file there, if any, stays as it was, and the error is a *modeError.
 func replaceExecutable(p, name string, data []byte, mode fs.FileMode) (bool, error) {
-	return replacing(p, name, data, mode, true)
+	return replacing(p, name, data, mode, true, nil)
 }
 
-// replacing is replaceFile, and replaceExecutable when strict.
-func replacing(p, name string, data []byte, mode fs.FileMode, strict bool) (bool, error) {
+// replacing is replaceFile, and replaceExecutable when strict. valid, if given, is
+// asked right before the new content takes the old one's place: a no keeps it out.
+func replacing(p, name string, data []byte, mode fs.FileMode, strict bool, valid func() bool) (bool, error) {
 	fi, err := existing(p, name)
 	if err != nil {
 		return false, err
@@ -346,6 +347,9 @@ func replacing(p, name string, data []byte, mode fs.FileMode, strict bool) (bool
 	}
 	if err := f.Close(); err != nil {
 		return false, err
+	}
+	if valid != nil && !valid() {
+		return false, fmt.Errorf("%s: what its change was for is no longer so", name)
 	}
 	if err := os.Rename(f.Name(), p); err != nil {
 		return false, err

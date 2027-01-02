@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -41,6 +42,26 @@ func newPlanDesk(t *testing.T) *planDesk {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// With yolo on, nobody is asked whether the planner may trust the project's
+// folder either: it stays read-only, and its agent finds the trust where it looks
+// for it.
+func TestAPlannersTrustGoesWithYolo(t *testing.T) {
+	for planner, trusts := range map[string]func(t *testing.T, home, repo string, command []string) bool{
+		"bk": func(t *testing.T, home, repo string, _ []string) bool { return claudeTrusts(t, home, repo) },
+		"bkcodex": func(_ *testing.T, _, repo string, command []string) bool {
+			return slices.Contains(command, `projects={"`+repo+`"={trust_level="trusted"}}`)
+		},
+	} {
+		p := newPlanDesk(t)
+		home := os.Getenv("HOME")
+		claudeSettings(t, home)
+		_, _, l := p.turnSession(t, p.plan(t, planner)["id"].(string))
+		if info := l.Info(); info.Yolo || !trusts(t, home, realRoot(t, p.repo), info.Command) {
+			t.Errorf("%s: yolo %v, its folder not trusted: %q", planner, info.Yolo, info.Command)
+		}
+	}
 }
 
 // plan asks for CND-1's plan and answers the request.

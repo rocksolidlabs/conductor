@@ -389,9 +389,51 @@ func TestRepoRoots(t *testing.T) {
 	if got := RepoRoots(t.Context(), wt); !slices.Equal(got, []string{wt, repo}) {
 		t.Fatalf("a worktree: %q", got)
 	}
+	near := filepath.Join(repo, "near") // the two name each other relative to themselves (git 2.48 and later)
+	runGit(t, repo, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "-b", "near", near)
+	if got := RepoRoots(t.Context(), near); !slices.Equal(got, []string{near, repo}) {
+		t.Fatalf("a worktree by relative paths: %q", got)
+	}
 	plain := t.TempDir()
 	if got := RepoRoots(t.Context(), plain); !slices.Equal(got, []string{plain}) {
 		t.Fatalf("no repository: %q", got)
+	}
+}
+
+// A folder names no other one as its root: not with a working tree set elsewhere,
+// nor with a .git that leads into a repository that does not know it.
+func TestRepoRootsAreTheFoldersOwn(t *testing.T) {
+	repo := newRepo(t)
+	runGit(t, repo, "worktree", "add", "-q", "-b", "side", filepath.Join(t.TempDir(), "wt"))
+	above, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := func(name, file string) string {
+		dir := filepath.Join(above, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if file != "" {
+			if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: "+file+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	set := made("set", "")
+	runGit(t, set, "init", "-q")
+	runGit(t, set, "config", "core.worktree", above)
+	aside := made("aside", "g")
+	runGit(t, above, "init", "-q", "--bare", filepath.Join(aside, "g"))
+	runGit(t, filepath.Join(aside, "g"), "config", "core.bare", "false")
+	if err := os.WriteFile(filepath.Join(aside, "g", "commondir"), []byte(filepath.Join(repo, ".git")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{set, aside, made("into", filepath.Join(repo, ".git")), made("side", filepath.Join(repo, ".git", "worktrees", "wt"))} {
+		if got := RepoRoots(t.Context(), dir); !slices.Equal(got, []string{dir}) {
+			t.Errorf("%s: %q", filepath.Base(dir), got)
+		}
 	}
 }
 

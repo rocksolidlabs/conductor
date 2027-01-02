@@ -25,10 +25,10 @@ import { git, renderConfig, scratchRepo, startServer, stopServer, type Started }
 // What it checks, per agent: a typed prompt answered without a person
 // pressing Enter (and, for Codex, no false "needs input" from its hidden
 // title thread meanwhile); the trust question held in a repository the
-// agent has not seen, answered by Enter in its terminal; yolo (Codex's trust
-// override makes the question not appear and its config gains nothing;
-// Claude Code still asks); and a conversation resumed after its session
-// ended.
+// agent has not seen, answered by Enter in its terminal; yolo (the question
+// does not appear: Codex's trust is an argument and its config gains nothing,
+// Claude Code's is saved before it starts); and a conversation resumed after
+// its session ended.
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = process.env.CONDUCTOR_E2E_LIVE_REPO ?? ''
@@ -37,7 +37,8 @@ const PROMPT = 'Reply with the single word READY and nothing else'
 // A write and a read through the agent's own file tools, so its hooks report both (design 4e); the reply says it is done.
 // The file is the agent's own: the trusted repository promises no file of its own at HEAD.
 const FILES_PROMPT = 'Create a file named touched.txt containing the single word TOUCHED with your file editing tool (not a shell command), then read touched.txt back with your file reading tool, then reply with the single word TOUCHED and nothing else'
-const TRUST_WORDS: Record<string, RegExp> = { claude: /project you created or one you trust/i, codex: /trust this folder/i }
+// Claude Code 2.1.358 asks in other words than the versions before.
+const TRUST_WORDS: Record<string, RegExp> = { claude: /trust this (folder|repository)|project you created or one you trust/i, codex: /trust this folder/i }
 // What answers the trust question with "yes": Claude Code 2.1.288 highlights "No, exit" first, so its yes is Down then Enter
 // (verified in a PTY on 2026-10-03); Codex 0.159 highlights the trusting answer, so Enter alone.
 const TRUST_YES: Record<string, string[]> = { claude: ['ArrowDown', 'Enter'], codex: ['Enter'] }
@@ -472,7 +473,7 @@ for (const agent of ['claude', 'codex']) {
       }
     })
 
-    test('with yolo on, Codex asks nothing and saves nothing; Claude Code still asks', async ({ server }) => {
+    test('with yolo on, nobody is asked to trust the repository, and Codex saves nothing', async ({ server }) => {
       test.setTimeout(240_000)
       forgetTrust(server.untrusted)
       const api = new Api(server)
@@ -481,34 +482,29 @@ for (const agent of ['claude', 'codex']) {
       try {
         const toml = join(homedir(), '.codex', 'config.toml')
         const before = existsSync(toml) ? readFileSync(toml, 'utf8') : ''
+        let sawTrust = false
+        await expect
+          .poll(async () => {
+            const r = await api.run(run.id)
+            const m = member(r, 'solo')
+            const says = m.sessionId ? (await api.session(m.sessionId)).attention : undefined
+            if (says?.source === 'trust') sawTrust = true
+            return says?.state === 'working' || says?.state === 'done'
+          }, { timeout: 90_000, intervals: [500] })
+          .toBe(true)
+        expect(sawTrust, 'the trust given before the start makes the question not appear').toBe(false)
+        const solo = await api.session(member(await api.run(run.id), 'solo').sessionId ?? '')
+        await answerOrExit(api, run.id, () => answerOf(api, run.id), 'READY', 150_000)
         if (agent === 'codex') {
-          let sawTrust = false
-          await expect
-            .poll(async () => {
-              const r = await api.run(run.id)
-              const m = member(r, 'solo')
-              const says = m.sessionId ? (await api.session(m.sessionId)).attention : undefined
-              if (says?.source === 'trust') sawTrust = true
-              return says?.state === 'working' || says?.state === 'done'
-            }, { timeout: 60_000, intervals: [500] })
-            .toBe(true)
-          expect(sawTrust, 'the yolo trust override makes the question not appear').toBe(false)
-          const solo = await api.session(member(await api.run(run.id), 'solo').sessionId ?? '')
           expect(solo.command).toContain('--dangerously-bypass-approvals-and-sandbox')
           expect((solo.command ?? []).some((a) => a.startsWith('projects={') && a.includes('trust_level="trusted"'))).toBe(true)
-          await answerOrExit(api, run.id, () => answerOf(api, run.id), 'READY', 150_000)
           const after = existsSync(toml) ? readFileSync(toml, 'utf8') : ''
           expect(after.includes(server.untrusted), 'config.toml gains no trust entry').toBe(false)
           expect(after === before || !after.includes(server.untrusted)).toBe(true)
         } else {
-          // The trust question itself: every startup screen the catalog knows raises the same source, a first-run one too.
-          await expect
-            .poll(async () => {
-              const m = member(await api.run(run.id), 'solo')
-              const asks = m.sessionId ? (await api.session(m.sessionId)).attention : undefined
-              return asks?.source === 'trust' ? (asks.message ?? '') : ''
-            }, { timeout: 90_000, intervals: [500] })
-            .toMatch(TRUST_WORDS[agent]!)
+          expect(solo.command).toContain('--dangerously-skip-permissions')
+          const { projects } = JSON.parse(readFileSync(join(homedir(), '.claude.json'), 'utf8')) as { projects?: Record<string, { hasTrustDialogAccepted?: boolean }> }
+          expect(projects?.[server.untrusted]?.hasTrustDialogAccepted, 'its settings say that the repository is trusted').toBe(true)
         }
       } finally {
         await cleanup(api, run, server.untrusted)

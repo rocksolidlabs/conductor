@@ -1275,10 +1275,11 @@ while a trust question shows (see below). Every member's process sees
 `CONDUCTOR_SESSION_ID` and notify variables.
 
 **Trust the repository once.** Claude Code and Codex ask whether to trust a
-folder the first time they start in it, yolo or not, and a worktree of a
-repository they trust asks nothing. Before a crew's first run in a repository,
-including the fresh one the todo-app example wants, open `claude` and `codex`
-there once and accept. A member that meets the question anyway is held, never
+folder the first time they start in it, and a worktree of a repository they
+trust asks nothing. With yolo on Conductor sees to it, and nobody is asked.
+Without, before a crew's first run in a repository, including the fresh one the
+todo-app example wants, open `claude` and `codex` there once and accept. A
+member that meets the question anyway is held, never
 typed into: its tile and the sidebar show that it needs you, with the
 question's words, the run's log says so once, and its prompt waits until
 you answer it in its terminal with Enter (an arrow key that moves the
@@ -1289,7 +1290,11 @@ Codex and Antigravity are trusted for that launch alone, and nothing is saved:
 Codex through `-c projects={…}` naming the repository, Antigravity through
 `--settings` naming the folder it starts in, unless your own arguments hold a
 `--settings` (it reads one alone: yours stays, and it asks). Claude Code has no
-such option, so trust it once yourself.
+such option. Conductor marks the repository trusted in its settings
+(`.claude.json`) before it starts, as its own question's Yes does, so it stays
+trusted when you open Claude Code there yourself. Your home folder is left out:
+its trust would cover every folder below it that is no repository, so Claude
+Code asks there.
 
 The question's answers are choices wherever the prompt shows: the session
 page's reply bar, the sidebar's row, the Yard's card and the chat, from the
@@ -2259,7 +2264,7 @@ environment as its own `env` (a recipe cannot set `CONDUCTOR_*`):
 
 | Agent | Recipe | What it turns off |
 |---|---|---|
-| Claude Code | `--dangerously-skip-permissions`; the warning Claude Code shows before its first such launch is skipped through the hooks settings file | every permission prompt; protected paths such as `.git` and `.claude` become writable; deny rules still apply |
+| Claude Code | `--dangerously-skip-permissions`; the warning Claude Code shows before its first such launch is skipped through the hooks settings file; and the repository trusted in its `.claude.json` | every permission prompt, and its folder-trust question; protected paths such as `.git` and `.claude` become writable; deny rules still apply |
 | Codex CLI | `--dangerously-bypass-approvals-and-sandbox`, and the repository trusted for this launch | every approval **and the sandbox**: the agent reaches the network and the whole filesystem as the server's user |
 | Antigravity | `--dangerously-skip-permissions`, and the folder it starts in trusted for this launch | every tool permission request, and its folder-trust question |
 | Copilot CLI | `--yolo`, `COPILOT_ALLOW_ALL=true` | every tool, path and URL prompt, and its folder-trust question |
@@ -2277,7 +2282,9 @@ the real CLIs; the others come from their documentation (the adapter matrix in
 [docs/features.md](docs/features.md) says which). A session launched with its
 agent's recipe shows a **yolo** badge in its header, its tile and the sidebar:
 the badge means Conductor applied the recipe, not that no question can appear
-(a trust question still can; see Crews). An agent without a recipe is launched
+(Claude Code still asks for trust in your home folder; see Crews). A planner and
+Brakeman never run with yolo; with it on at the server, they ask nobody for trust
+either. An agent without a recipe is launched
 as it would be without yolo, with a note in its activity (and, for a crew
 member, in the run's log) and no badge. Edit a recipe on the Agents page
 (**Yolo recipe**) or in the catalog (`"yolo": {"args": [...], "env": {...}}`):

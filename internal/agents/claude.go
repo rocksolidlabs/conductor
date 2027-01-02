@@ -165,6 +165,7 @@ func claudeAdapter() Adapter {
 			}
 			return []string{"--settings", filepath.Join(hooksDir, settings)}, nil
 		},
+		SaveTrust:      saveClaudeTrust,
 		ConfirmsSubmit: true,
 		Install: func(home, hooksDir string) ([]string, error) {
 			return install(home, claudeSteps(hooksDir)...)

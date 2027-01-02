@@ -286,15 +286,15 @@ func staleRewriter(marker, ours string) func(string) (string, bool) {
 // (`notify --claude-hook --files`): a stale copy of it keeps the suffix.
 const filesSuffix = " --files"
 
-// hooksOf returns the "hooks" object of a JSON document, empty when there is
-// none or it is null. ok is false when it is not an object.
-func hooksOf(doc *object) (*object, bool) {
-	raw, found := doc.get("hooks")
+// objectOf returns the object doc holds under key, empty when there is none or
+// it is null. ok is false when it is not an object.
+func objectOf(doc *object, key string) (*object, bool) {
+	raw, found := doc.get(key)
 	if !found || isNull(raw) {
 		return &object{vals: map[string]json.RawMessage{}}, true
 	}
-	hooks, err := parseObject(raw)
-	return hooks, err == nil
+	o, err := parseObject(raw)
+	return o, err == nil
 }
 
 func writeJSON(h *homeDir, rel string, data []byte) (bool, error) {
@@ -330,7 +330,7 @@ func mergeJSONHooks(h *homeDir, rel string, asset []byte, marker string) (bool, 
 	if err != nil {
 		return false, fmt.Errorf("asset for %s: %w", rel, err)
 	}
-	add, ok := hooksOf(ours)
+	add, ok := objectOf(ours, "hooks")
 	if !ok {
 		return false, fmt.Errorf("asset for %s: hooks is not an object", rel)
 	}
@@ -338,7 +338,7 @@ func mergeJSONHooks(h *homeDir, rel string, asset []byte, marker string) (bool, 
 	if err != nil {
 		return false, fmt.Errorf("asset for %s: %w", rel, err)
 	}
-	hooks, ok := hooksOf(doc)
+	hooks, ok := objectOf(doc, "hooks")
 	if !ok {
 		return false, byHand("in %s, \"hooks\" is not an object, so Conductor cannot merge its hooks into it; add them from the snippet", h.path(rel))
 	}
@@ -430,8 +430,8 @@ func createJSON(h *homeDir, rel string, asset []byte, marker, hint string) (bool
 		}
 	}
 	ours, _ := parseObject(asset)
-	want, _ := hooksOf(ours)
-	have, isObject := hooksOf(doc)
+	want, _ := objectOf(ours, "hooks")
+	have, isObject := objectOf(doc, "hooks")
 	complete := isObject
 	for _, event := range want.keys {
 		raw, ok := have.get(event)

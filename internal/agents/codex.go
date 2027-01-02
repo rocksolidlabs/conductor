@@ -148,7 +148,7 @@ func codexAdapter() Adapter {
 		// The per-launch trust override Codex takes in place of the trust
 		// saved in config.toml: -c projects={"<dir>"={trust_level="trusted"}}
 		// (the dotted -c form does not skip the question). Applied only with
-		// the yolo recipe.
+		// yolo on.
 		TrustArgs: func(_ string, _ []string, roots func() []string) []string {
 			var parts []string
 			for _, d := range roots() {
