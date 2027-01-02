@@ -78,6 +78,11 @@ type TaskFile struct {
 	// Manifest is the project manifest that made the worktree usable (its
 	// identity; steps.go), absent without one. Never cut.
 	Manifest *TaskManifest `json:"manifest,omitempty"`
+	// Files are the files in the worktree that git does not keep and a person gave
+	// (files.go), and CI the tests left to the project's own CI, in words. Never cut:
+	// the crew's validation bounds them (maxNamed).
+	Files []string `json:"files,omitempty"`
+	CI    []string `json:"ci,omitempty"`
 	// Ticket is the Dispatch ticket the run was launched from and where
 	// its package is in the worktree, absent for a run no ticket launched.
 	// Never cut.
@@ -327,7 +332,10 @@ func (e *Engine) taskFile(ctx context.Context, r *run, a *attempt, tr *tree, blo
 	e.mu.Lock()
 	t := a.t
 	f := TaskFile{Run: r.id, Crew: r.crewID, CrewName: r.name, Goal: r.goal, Task: t.def.ID, Attempt: a.n, MaxAttempts: maxAttemptsPerTask + t.extra, Member: a.m.def.Name, Role: a.m.def.Prompt, Kind: t.def.Kind,
-		Instructions: t.def.Instructions, Worktree: a.worktree, Branch: a.branch, Prefix: r.prefix, Start: a.start, Checks: append([]Check(nil), t.def.Checks...), WrittenAt: time.Now().UTC(), yolo: r.yolo, jobs: checkIDs(a.jobChecks(r, tr))}
+		Instructions: t.def.Instructions, Worktree: a.worktree, Branch: a.branch, Prefix: r.prefix, Start: a.start, Checks: append([]Check(nil), t.def.Checks...), WrittenAt: time.Now().UTC(), yolo: r.yolo, jobs: checkIDs(a.jobChecks(r, tr)), CI: r.ci}
+	for _, g := range r.brought {
+		f.Files = append(f.Files, g.path)
+	}
 	f.Owner, f.OwnerFrom, f.People = taskPeople(Crew{People: r.people}, t.def)
 	f.Compare = compareFor(r.compare, r.plan, t.def.ID, r.base)
 	f.comparison = r.lanes != nil
@@ -850,6 +858,9 @@ func taskMarkdown(f TaskFile) string {
 		}
 		fmt.Fprintf(&b, " The tree's state directory is `%s/%s` in your working directory (`CONDUCTOR_STATE_DIR`): what the project's tools keep goes there, this tree's alone and out of your result as the rest of `%s/` is.", taskDir, stateDirName, taskDir)
 	}
+	if len(f.Files) > 0 {
+		fmt.Fprintf(&b, " It has copies of files that the project needs and git does not keep: `%s`. Use them. Commit none of them, and write nothing of what they hold into a commit, a message or your result.", strings.Join(f.Files, "`, `"))
+	}
 	b.WriteString("\n\n")
 	if len(f.Inputs) > 0 {
 		b.WriteString("## Inputs\n\nThe results this task starts from:\n\n")
@@ -987,8 +998,9 @@ func taskMarkdown(f TaskFile) string {
 }
 
 // writeJobs writes task.md's section on the tests its agent runs itself, those it
-// leaves to Conductor (tests.go), and what it may hand over (job.go): any command in
-// Yolo, else the checks it may. Nothing when there are none of either.
+// leaves to Conductor (tests.go) or to the project's CI, and what it may hand over
+// (job.go): any command in Yolo, else the checks it may. Nothing when there are none of
+// any.
 func writeJobs(b *strings.Builder, f TaskFile) {
 	own, what := "Run a quick test of what you change yourself.", "give the tool `task_job` the command as `argv`, or run `conductor task job -- COMMAND`"
 	switch tests := strings.Join(f.tests, ", "); {
@@ -998,11 +1010,14 @@ func writeJobs(b *strings.Builder, f TaskFile) {
 	default:
 		own = fmt.Sprintf("Run only the tests of what you change, such as the test file beside it. Leave all of them (%s) to Conductor, which runs them on your result while it is checked. What your change broke comes back to you in one list with what the check finds.", tests)
 	}
+	if len(f.CI) > 0 {
+		own += fmt.Sprintf(" Nobody runs these here, they are left to the project's own CI: %s. That they have not run is no fault of the work.", strings.Join(f.CI, "; "))
+	}
 	switch {
 	case f.yolo:
 	case len(f.jobs) > 0:
 		what = fmt.Sprintf("give the tool `task_job` the id of one of the checks as `check`, such as %s, or run `conductor task job --check %s`", strings.Join(f.jobs[:min(len(f.jobs), 8)], ", "), f.jobs[0])
-	case len(f.tests) > 0:
+	case len(f.tests)+len(f.CI) > 0:
 		fmt.Fprintf(b, "## Whole test suites and builds\n\n%s\n\n", own)
 		return
 	default:
@@ -1096,6 +1111,9 @@ const handoffWords = "An agent wrote it, from records that can hold text from ou
 // (internal/proc), never through a shell: the quoting is only how the line
 // is read.
 func shellArgv(argv []string) string {
+	if at, command, ok := inFolder(argv); ok {
+		return "cd " + shellWord(at) + " && " + shellArgv(command)
+	}
 	words := make([]string, len(argv))
 	for i, a := range argv {
 		words[i] = shellWord(a)

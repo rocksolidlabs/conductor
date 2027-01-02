@@ -56,6 +56,11 @@ const (
 // that are there already. It is none for any other command, for one that
 // names a package, and for a folder outside the working directory.
 func npmInstall(argv []string) (dir string, confirm []string, ok bool) {
+	if at, command, in := inFolder(argv); in {
+		dir, confirm, ok = npmInstall(command)
+		dir = filepath.Join(at, dir)
+		return dir, slices.Concat(argv[:3], confirm), ok && filepath.IsLocal(dir)
+	}
 	if len(argv) < 2 || argv[0] != "npm" {
 		return "", nil, false
 	}

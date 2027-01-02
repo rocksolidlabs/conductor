@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -2512,15 +2511,11 @@ func (e *Engine) dispatch(ctx context.Context, r *run, a *attempt) {
 		fail("worktree", fmt.Errorf("the worktree is at %s, not %s", short(head), short(a.start)), false, false)
 		return
 	}
-	if err := checkMemberDir(a.worktree, r.prefix); err != nil {
+	if err := r.crewFolder(a.worktree); err != nil {
 		fail("worktree", err, false, false)
 		return
 	}
 	cwd := filepath.Join(a.worktree, r.prefix)
-	if err := os.MkdirAll(cwd, 0o755); err != nil {
-		fail("worktree", err, false, false)
-		return
-	}
 	e.mu.Lock()
 	m.state.Branch, m.state.Worktree = a.branch, a.worktree
 	m.base = a.start
@@ -3059,6 +3054,7 @@ func (e *Engine) Submit(ctx context.Context, sessionID string, res Result) (Task
 		}
 		dirty = append(dirty, c.Path)
 	}
+	dirty = notGiven(dirty, r.given)
 	if len(dirty) > 0 {
 		if len(dirty) > 20 {
 			dirty = append(dirty[:20], "…")
@@ -3106,6 +3102,9 @@ func (e *Engine) Submit(ctx context.Context, sessionID string, res Result) (Task
 		}
 		if links {
 			return back(ErrSubmodules)
+		}
+		if err := r.givenCommitted(ctx, worktree, start, head); err != nil {
+			return back(err)
 		}
 	}
 	// Recorded, then decided: the states move with the commit, and move

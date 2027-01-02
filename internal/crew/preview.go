@@ -612,10 +612,7 @@ func (e *Engine) makePreviewCheckout(ctx context.Context, r *run, p *preview, re
 			return fmt.Errorf("the checkout is at %s, not the result %s", short(head), short(p.commit))
 		}
 	}
-	if err := checkMemberDir(p.dir, r.prefix); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(p.cwd, 0o755); err != nil {
+	if err := r.crewFolder(p.dir); err != nil {
 		return err
 	}
 	return makeStateDir(p.cwd, true)

@@ -164,10 +164,7 @@ func (e *Engine) checkoutAt(ctx context.Context, r *run, a *attempt, o treeOwner
 	// elsewhere than the tree compared, nor a file, which no check and no
 	// next attempt can work in. A result with no tracked file left there
 	// has none in the checkout: it is made, as an attempt's is.
-	if err := checkMemberDir(dir, r.prefix); err != nil {
-		return p, "checkout", err
-	}
-	if err := os.MkdirAll(p.cwd, 0o755); err != nil {
+	if err := r.crewFolder(dir); err != nil {
 		return p, "checkout", err
 	}
 	if r.hasManifest() {

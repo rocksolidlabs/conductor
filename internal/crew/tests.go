@@ -621,8 +621,8 @@ func (r *run) sameFiles(ctx context.Context, commit string, commits []string) []
 }
 
 // madeReady is what makes a checkout of taskID's result ready for its tests beside what
-// its files say: the manifest and the setup of crew, its JSON, and what says whether
-// the work builds.
+// its files say: the manifest and the setup of crew, its JSON, what says whether the
+// work builds, and what the files that git does not keep held.
 func madeReady(crew, taskID string) string {
 	var c Crew
 	if err := json.Unmarshal([]byte(crew), &c); err != nil {
@@ -636,7 +636,7 @@ func madeReady(crew, taskID string) string {
 			}
 		}
 	}
-	b, _ := json.Marshal([]any{c.Manifest, c.Setup, builds})
+	b, _ := json.Marshal([]any{c.Manifest, c.Setup, builds, c.FilesSum})
 	return string(b)
 }
 

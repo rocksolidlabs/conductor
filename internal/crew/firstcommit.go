@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -131,6 +132,9 @@ var signerReach = []string{"SSH_AUTH_SOCK", "GNUPGHOME"}
 type FirstCommitIn struct {
 	Folder *os.Root
 	Path   string
+	// Without are files in the folder, by their paths there, that the commit
+	// leaves out: what its person said git is not to keep.
+	Without []string
 	// Wait bounds each git but the commit's, CommitWait the commit's (git
 	// commit, which runs the person's hooks and signing program); zero for
 	// FirstCommitWait.
@@ -425,7 +429,7 @@ func (f *firstCommitter) firstCommit(ctx context.Context) (FirstCommit, error) {
 	}
 	repo := f.g.in(".git", nil)
 	f.hold("init")
-	nested, err := f.measure(ctx, repo)
+	out, err := f.measure(ctx, repo)
 	if err != nil {
 		return FirstCommit{}, err
 	}
@@ -439,7 +443,7 @@ func (f *firstCommitter) firstCommit(ctx context.Context) (FirstCommit, error) {
 			f.undoAdd(ctx, repo)
 		}
 	}()
-	if _, err := repo.run(ctx, append([]string{"add", "-A", "--"}, pathspecs(nested)...)...); err != nil {
+	if _, err := repo.run(ctx, append([]string{"add", "-A", "--"}, pathspecs(out)...)...); err != nil {
 		return FirstCommit{}, f.failed(ctx, "the folder's files could not be added to its first commit", err)
 	}
 	f.hold("added")
@@ -522,14 +526,15 @@ func gitIdentity(ctx context.Context, g gitAt) (map[string]string, error) {
 }
 
 // pathspecs are what a first commit takes of the folder: all of it but
-// Conductor's own .conductor/ at any depth and each folder inside it that
-// is a repository of its own, with a .git of its own (left as it is,
-// untracked). Everything else is added as git adds it: a bare repository
+// Conductor's own .conductor/ at any depth and what without names, as measure
+// lists it: each folder inside it that is a repository of its own, with a .git
+// of its own (left as it is, untracked), and the files its person keeps out
+// (Without). Everything else is added as git adds it: a bare repository
 // inside the folder (HEAD, objects, refs, no .git) is no repository git
 // sees there, and its files go in, as by hand.
-func pathspecs(nested []string) []string {
+func pathspecs(without []string) []string {
 	out := []string{".", ":(exclude,glob)**/.conductor", ":(exclude,glob)**/.conductor/**"}
-	for _, n := range nested {
+	for _, n := range without {
 		out = append(out, ":(exclude,literal)"+n)
 	}
 	return out
@@ -538,10 +543,12 @@ func pathspecs(nested []string) []string {
 // measure checks what git add would take where g runs (git ls-files
 // --others --exclude-standard: every file the ignore files and excludes
 // keep, sizes by a look that follows no link) against the bound, stopping
-// as soon as it passes it, which it then refuses; and gives the
-// repositories nested in the folder, which git lists as their folder and
-// which are left out, their files not counted.
-func (f *firstCommitter) measure(ctx context.Context, g gitAt) (nested []string, err error) {
+// as soon as it passes it, which it then refuses; and gives what is left
+// out of it, not counted: the repositories nested in the folder, which git
+// lists as their folder, and the files of Without, whatever their case, as a
+// Mac's disk knows them. One that git ignores is not among them: git add
+// refuses a path that is ignored and left out by name.
+func (f *firstCommitter) measure(ctx context.Context, g gitAt) (out []string, err error) {
 	var files int
 	var bytes int64
 	_, err = g.each(ctx, func(rec []byte) bool {
@@ -551,7 +558,10 @@ func (f *firstCommitter) measure(ctx context.Context, g gitAt) (nested []string,
 		case p == "":
 			return true
 		case strings.HasSuffix(p, "/"):
-			nested = append(nested, strings.TrimSuffix(p, "/"))
+			out = append(out, strings.TrimSuffix(p, "/"))
+			return true
+		case slices.ContainsFunc(f.in.Without, func(w string) bool { return strings.EqualFold(w, p) }):
+			out = append(out, p)
 			return true
 		}
 		files++
@@ -563,7 +573,7 @@ func (f *firstCommitter) measure(ctx context.Context, g gitAt) (nested []string,
 	if err != nil {
 		return nil, f.failed(ctx, "the folder's files could not be listed", err)
 	}
-	return nested, pastBound(files, bytes)
+	return out, pastBound(files, bytes)
 }
 
 // maxGitWords bounds what of git's own line a refusal carries.

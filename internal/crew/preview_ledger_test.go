@@ -70,13 +70,20 @@ func (f *fakeLauncher) launches() int {
 }
 
 // evicted is a finished run's candidate, the run then forgotten by the
-// engine past maxRuns (its attempt's session ended first, so nothing
-// holds it): Get no longer has it.
+// engine (evict).
 func evicted(t *testing.T, e *Engine, fl *fakeLauncher, l *fakeLedger, dir string) (Run, TaskState) {
+	t.Helper()
+	run, ts := candidateOf(t, e, l, repoManifestCrew(dir, previewManifest(), work("build", "lead")))
+	evict(t, e, fl, run, ts)
+	return run, ts
+}
+
+// evict has the engine forget the finished run past maxRuns (the session of
+// its attempt ended first, so nothing holds it): Get no longer has it.
+func evict(t *testing.T, e *Engine, fl *fakeLauncher, run Run, ts TaskState) {
 	t.Helper()
 	old := maxRuns
 	t.Cleanup(func() { maxRuns = old })
-	run, ts := candidateOf(t, e, l, repoManifestCrew(dir, previewManifest(), work("build", "lead")))
 	s, _ := fl.attemptSession(t, ts)
 	if err := s.Stop(t.Context()); err != nil {
 		t.Fatal(err)
@@ -93,7 +100,6 @@ func evicted(t *testing.T, e *Engine, fl *fakeLauncher, l *fakeLedger, dir strin
 	if _, ok := e.Get(run.ID); ok {
 		t.Fatal("the finished run was not evicted")
 	}
-	return run, ts
 }
 
 // A finished run evicted past maxRuns before any preview opens a preview
