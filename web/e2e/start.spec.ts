@@ -37,8 +37,10 @@ async function opened(page: Page): Promise<string> {
   return decodeURIComponent(new URL(page.url()).pathname.split('/').pop()!)
 }
 
+type Ready = { builder: string; checker: string; checks?: Array<{ id: string; argv: string[] }> }
+
 /** A plan of the ready-made crew, approved: no saved crew is made. */
-async function approvedPlan(api: Api, key: string, ticket: string, ready: { builder: string; checker: string; checks?: Array<{ id: string; argv: string[] }> }, n = 1): Promise<string> {
+async function approvedPlan(api: Api, key: string, ticket: string, ready: Ready, n = 1): Promise<string> {
   const { plan } = await api.ok<{ plan: { id: string; rev: number } }>('POST', `/api/dispatch/tickets/${ticket}/plans`, { opId: opOf(key, `r${n}`), ready, constraints: 'No new dependency.' })
   await api.ok('POST', `/api/dispatch/plans/${plan.id}/approve`, { opId: opOf(key, `a${n}`), expectedRev: plan.rev })
   return plan.id
@@ -520,8 +522,19 @@ test('a folder with git and nothing else: its commands and files are shown once,
     await expect(box('Tests')).toHaveCount(0)
     await expect(draft.locator('[data-start-draft-first-commit]')).toHaveCount(0)
     await expect(draft.locator('[data-start-approve]')).toBeEnabled()
+
+    // They are corrected on the other ticket while this page is open: the press starts nothing, says so, and shows what they are now.
+    const [first] = (await srv.api.ok<Plans>('GET', '/api/dispatch/tickets/SHOP-1/plans')).plans
+    const { ready } = (await srv.api.ok<{ plan: { body: { ready: Ready } } }>('GET', `/api/dispatch/plans/${first!.id}`)).plan.body
+    await approvedPlan(srv.api, 'SHOP', 'SHOP-1', { ...ready, checks: [{ id: 'check-1', argv: ['test', '-f', '.env'] }] }, 2)
+    await draft.locator('[data-start-approve]').click()
+    await expect(start.locator('[data-start-error]')).toContainText('commands and files were changed')
+    expect((await srv.api.ok<Plans>('GET', '/api/dispatch/tickets/SHOP-2/plans')).plans).toEqual([])
     await draft.locator('[data-start-draft-change]').click()
-    await expect(box('Tests')).toHaveValue(tests)
+    await expect(box('Tests')).toHaveValue('test -f .env')
+    await box('Tests').fill(tests)
+    // Once more: what the person wrote here is theirs, and stops nothing.
+    await approvedPlan(srv.api, 'SHOP', 'SHOP-1', ready, 3)
 
     // A setup that cannot run here stops the crew. It is corrected beside Start, and the rest of the plan stays as it was approved.
     await box('Setup').fill('no-such-tool')
@@ -837,29 +850,70 @@ test('another plan proposed beside the approved one: chosen for Start, the one p
   expect(await states()).toEqual({ [first]: 'superseded', [second.id]: 'approved' })
 })
 
-test('a correction whose press never reached the server, and another plan approved meanwhile: the next press starts the approved one', async ({ page, api }) => {
+test('a press starts the plan that the page shows: never one kept of a press that was lost, nor one corrected as another was approved', async ({ page, api }) => {
   const key = await freeProjectKey(api, 'STL')
   await makeProject(api, key)
-  const ticket = await makeTicket(api, key, '1', { title: 'Start what is approved', acceptance: '- It starts.' })
-  await approvedPlan(api, key, ticket, { builder: 'worker', checker: 'worker' })
-
-  await page.goto(`/dispatch/${key}/1`)
+  const ticket = await makeTicket(api, key, '1', { title: 'Start what is shown', acceptance: '- It starts.' })
+  const pair = { builder: 'worker', checker: 'worker' }
+  const propose = (n: number) => api.ok('POST', `/api/dispatch/tickets/${ticket}/plans`, { opId: opOf(key, `r${n}`), ready: pair })
   const start = page.locator('[data-start]')
-  await expect(start).toHaveAttribute('data-start-plan', '1', { timeout: 30_000 })
-  await start.locator('[data-start-change]').click()
-  await start.getByRole('textbox', { name: 'Tests' }).fill('true corrected')
-  const sent = '**/api/dispatch/plans/*/start'
-  await page.route(sent, (r) => r.abort())
-  await start.locator('[data-start-press]').click()
-  await expect(start.locator('[data-start-error]')).toContainText('press Start again')
-  await page.unroute(sent)
+  const shows = (n: number) => expect(start).toHaveAttribute('data-start-plan', String(n), { timeout: 30_000 })
+  const error = start.locator('[data-start-error]')
+  const correct = async (tests: string) => {
+    await start.locator('[data-start-change]').click()
+    await start.getByRole('textbox', { name: 'Tests' }).fill(tests)
+    await start.locator('[data-start-press]').click()
+  }
+  const starts = '**/api/dispatch/plans/*/start'
+  await propose(1)
+  await page.goto(`/dispatch/${key}/1`)
+  await shows(1)
 
-  await approvedPlan(api, key, ticket, { builder: 'worker', checker: 'worker-cli' }, 3)
-  await expect(start).toHaveAttribute('data-start-plan', '3')
+  // Lost, and repeated under a plan proposed since: that one is sent.
+  const asked: string[] = []
+  await page.route(starts, (r) => (asked.push(new URL(r.request().url()).pathname.split('/').at(-2)!), r.abort()))
+  for (const n of [1, 1, 2]) {
+    if (n === 2) await propose(2)
+    await shows(n)
+    await start.locator('[data-start-press]').click()
+    await expect(error).toContainText('press Start again')
+    const { plans } = await api.ok<Plans>('GET', `/api/dispatch/tickets/${ticket}/plans`)
+    // The page tries a lost request again by itself.
+    expect([...new Set(asked.splice(0))], `the plan sent while revision ${n} is shown`).toEqual([plans.find((p) => p.n === n)!.id])
+  }
+
+  // Corrected and lost, with another plan approved since: the correction is not sent again.
+  await approvedPlan(api, key, ticket, pair, 3)
+  await shows(3)
+  await correct('true corrected')
+  await expect(error).toContainText('press Start again')
+  await approvedPlan(api, key, ticket, pair, 5)
+  await shows(5)
+
+  // Another is approved while a correction is being made: nothing is started.
+  asked.length = 0
+  let made = () => {}
+  const held = new Promise<void>((done) => (made = done))
+  const proposals = `**/api/dispatch/tickets/${ticket}/plans`
+  await page.route(proposals, async (r) => {
+    if (r.request().method() !== 'POST') return r.continue()
+    const answer = await r.fetch()
+    await held
+    return r.fulfill({ response: answer })
+  })
+  await correct('true corrected too')
+  await approvedPlan(api, key, ticket, { builder: 'worker', checker: 'worker-cli' }, 7)
+  await shows(7)
+  made()
+  await expect(error).toContainText('nothing was started')
+  expect(asked).toEqual([])
+
+  await page.unroute(proposals)
+  await page.unroute(starts)
   await start.locator('[data-start-press]').click()
   const run = await opened(page)
   runs.push(run)
   expect((await api.run(run)).members.map((m) => m.agentId)).toEqual(['worker', 'worker-cli'])
   const { plans } = await api.ok<Plans>('GET', `/api/dispatch/tickets/${ticket}/plans`)
-  expect(plans.map((p) => [p.n, p.state])).toEqual([[3, 'approved'], [2, 'proposed'], [1, 'superseded']])
+  expect(plans.filter((p) => p.state === 'approved').map((p) => p.n)).toEqual([7])
 })

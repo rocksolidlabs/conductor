@@ -176,14 +176,16 @@ const refusedByServer = computed(() => !!(props.plans.server.managedOff || props
 const step = ref<'' | 'ask' | 'split' | 'plan' | 'launch'>('')
 const error = ref('')
 const started = ref<{ id: string; label: string } | null>(null)
-/** The launch sent and not settled: the next press sends the same one again, never another run. `approve`: the server approves the revision with it. */
-const op = ref<{ id: string; plan: PlanSummary; rev: number; approve: boolean } | null>(null)
+/** The launch last sent, until it is settled. `approve`: the server approves the revision with it. `of`: the plan the page showed at its press, '' for a draft. */
+const sent = ref<{ id: string; plan: PlanSummary; rev: number; approve: boolean; of: string } | null>(null)
+/** It, while the page shows that plan or its own: the next press sends the same one again, never another run. Another plan shown, a press starts that. */
+const op = computed(() => (sent.value && [sent.value.of, sent.value.plan.id].includes(current.value?.id ?? '') ? sent.value : null))
 /** A revision with what the person changed here that is proposed and not started yet, by what it was made of: the next press starts it, and proposes no other. */
 let made: { of: string; plan: PlanSummary } | null = null
 watch(
   () => props.ticket.key,
   () => {
-    op.value = null
+    sent.value = null
     made = null
     revision.value = null
     chosenPlan.value = ''
@@ -193,15 +195,8 @@ watch(
     started.value = null
   },
 )
-// Another plan approved, or this one withdrawn, here or elsewhere: no press repeats a launch kept of any other than the approved one, and
-// with none left the project's commands, which may have been that plan's, are read again.
-watch(
-  () => approved.value?.id,
-  (id, was) => {
-    if (op.value?.plan.id !== id) op.value = null
-    if (was && !id) void readPick()
-  },
-)
+// With the approved plan withdrawn, the project's commands, which may have been its own, are read again.
+watch(() => approved.value?.id, (id, was) => was && !id && void readPick())
 
 // The plan step.
 const bkIdentity = useIdentity()
@@ -272,9 +267,22 @@ async function approveDraft() {
   if (step.value || !d || !p || why.value || planWrong.value) return
   const key = props.ticket.key
   let rev = props.ticket.rev
+  const first = picked.value?.firstCommit
+  const plan = planOf(d.edits, d.from, p, first)
+  const of = JSON.stringify(plan)
   error.value = ''
   step.value = 'plan'
   try {
+    // The project's commands may have been corrected or withdrawn on another ticket's page. A draft whose own nobody touched takes them as they
+    // are now: then they are shown before they are sent.
+    const now = await api.start(key)
+    if (key !== props.ticket.key) return
+    picked.value = now
+    await nextTick()
+    if (JSON.stringify(planOf(d.edits, d.from, p, first)) !== of) {
+      error.value = "The project's commands and files were changed since the page showed them, so nothing was started. Read them again, then press again."
+      return
+    }
     if (props.ticket.acceptance !== d.edits.acceptance) {
       if (props.ticket.acceptance !== d.own) {
         d.own = props.ticket.acceptance
@@ -292,15 +300,13 @@ async function approveDraft() {
     d.own = d.edits.acceptance
     // Another ticket's page meanwhile: the plan would be made on that one.
     if (key !== props.ticket.key) return
-    const plan = planOf(d.edits, d.from, p, picked.value?.firstCommit)
-    const of = JSON.stringify(plan)
     if (revision.value?.of !== of) {
       const made = await props.plans.propose(plan, rev)
       if (!made) throw new Error('the plan was not made')
       if (key !== props.ticket.key) return
       revision.value = { of, plan: made }
     }
-    op.value = { id: props.plans.mintOpId(), plan: revision.value.plan, rev, approve: true }
+    sent.value = { id: props.plans.mintOpId(), plan: revision.value.plan, rev, approve: true, of: '' }
     await launchNow(key)
   } catch (e) {
     said(key, e)
@@ -357,6 +363,7 @@ async function skipRules() {
 function choose(p: PlanSummary) {
   if (step.value || op.value) return
   chosenPlan.value = p.id
+  sent.value = null
   error.value = ''
   void nextTick(() => section.value?.focus())
 }
@@ -392,6 +399,7 @@ async function start() {
   try {
     if (!op.value) {
       let plan = current.value!
+      const of = plan.id
       // Read before the plan is made again: the list is read anew then, and the new revision's crew is not known at once. A revision
       // made here is one builder and one checker by its making.
       const approve = !!given.value || changed.value
@@ -401,7 +409,7 @@ async function start() {
         if (key !== props.ticket.key) return
       }
       // One builder and one checker: the server approves, when the plan waits for that, and starts, in one act.
-      op.value = { id: props.plans.mintOpId(), plan, rev, approve }
+      sent.value = { id: props.plans.mintOpId(), plan, rev, approve, of }
     }
     await launchNow(key)
   } catch (e) {
@@ -413,11 +421,16 @@ async function start() {
 
 /** Launches the operation held, on the ticket `key`, and says how it went. */
 async function launchNow(key: string) {
-  const { plan, id, rev, approve } = op.value!
+  if (!op.value) {
+    sent.value = null
+    error.value = CHANGED
+    return
+  }
+  const { plan, id, rev, approve } = op.value
   step.value = 'launch'
   const out = await props.plans.launch(plan, '', id, undefined, rev, approve)
   if (key !== props.ticket.key) return
-  if (out.state !== 'pending') op.value = null
+  if (out.state !== 'pending') sent.value = null
   // Started or failed, the revision this press made is approved: it is the ticket's plan now, and the next press starts it.
   if (out.state === 'started' || out.state === 'failed' || out.state === 'working') {
     made = null
