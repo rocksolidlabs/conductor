@@ -108,6 +108,8 @@ func TestAnAgentIsWokenOnceByItsJob(t *testing.T) {
 			a, _, p := attemptOn(t, e, fl, run.ID, "build")
 			gate := filepath.Join(t.TempDir(), "gate")
 			t.Cleanup(func() { open(t, gate) })
+			// Its turn may end in the very moment in which the line is typed.
+			e.tried = func(string, bool) { reportDone(e, a.Attempt.SessionID) }
 			if longer {
 				e.jobWait = time.Millisecond
 				j, err := e.AskJob(t.Context(), a.Attempt.SessionID, shell(gated(gate)))

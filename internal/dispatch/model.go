@@ -1003,13 +1003,15 @@ type PlanRequest struct {
 // PlanReady asks for the ready-made crew (#1333) in place of a saved one: a
 // builder with one work task and a checker with the review of it. An agent
 // left out is the server's to pick, or the one of the revision it is based
-// on. Setup and Checks are the plan's, for what the project's own manifest
-// has not. Based on a revision and with neither, it is that revision's crew
-// with these agents.
+// on. Setup, Builds and Checks are the plan's, for what the project's own
+// manifest has not: Builds say whether the work builds at all, and run before
+// its check begins (crew.Check.Builds). Based on a revision and with none of
+// them, it is that revision's crew with these agents.
 type PlanReady struct {
 	Builder string      `json:"builder,omitempty"`
 	Checker string      `json:"checker,omitempty"`
 	Setup   []PlanCheck `json:"setup,omitempty"`
+	Builds  []PlanCheck `json:"builds,omitempty"`
 	Checks  []PlanCheck `json:"checks,omitempty"`
 }
 

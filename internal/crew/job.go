@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -171,7 +173,8 @@ func (h handoff) unlessMoot() func() (session.Held, error) {
 
 // jobChecks are the checks a's agent hands over by their id: its own task's, then
 // the manifest's verify steps, which t has, and those of the tasks its own needs,
-// whose results it builds on or reviews. The caller holds e.mu.
+// whose results it builds on or reviews. None of those that Conductor runs beside
+// the review (testsBeside). The caller holds e.mu.
 func (a *attempt) jobChecks(r *run, t *tree) []Check {
 	checks := slices.Clone(a.t.def.Checks)
 	if t != nil {
@@ -183,6 +186,9 @@ func (a *attempt) jobChecks(r *run, t *tree) []Check {
 		}
 	}
 	named := map[string]bool{}
+	for _, c := range r.testsBeside(a, t) {
+		named[c.ch.ID] = true
+	}
 	return slices.DeleteFunc(checks, func(ch Check) bool {
 		again := named[ch.ID]
 		named[ch.ID] = true
@@ -200,6 +206,11 @@ func (e *Engine) startJob(r *run, a *attempt, ask JobAsk) (*job, error) {
 	}
 	if !a.closedAt.IsZero() || a.state != ledger.AttemptRunning || r.stopping || t.ending {
 		return nil, ErrNotRunning
+	}
+	for _, c := range r.testsBeside(a, t) {
+		if ask.Check == c.ch.ID || ask.Check == "" && slices.Equal(ask.Argv, c.ch.Argv) {
+			return nil, invalidf("%s", r.testIsConductors(a, c.ch.ID))
+		}
 	}
 	checks := a.jobChecks(r, t)
 	ids := "none"
@@ -250,10 +261,18 @@ func (e *Engine) runJob(ctx context.Context, r *run, a *attempt, t *tree, j *job
 	e.tellOfJob(r, a)
 }
 
-// writeJobLog writes log, without the secret of t, its tree, as the log of a job in
-// the folder that l, its agent's session, holds open. What lies there by then is
-// taken away, never opened.
+// writeJobLog writes log, without the secret of t, its tree, as the log of a job
+// of l's agent.
 func writeJobLog(l *session.Local, t *tree, log []byte) error {
+	if t.secret != "" {
+		log = bytes.ReplaceAll(log, []byte(t.secret), []byte("${CONDUCTOR_TREE_SECRET}"))
+	}
+	return writeBeside(l, map[string][]byte{jobLog: log})
+}
+
+// writeBeside writes files beside the task files, in the folder that l, an agent's
+// session, holds open. What lies at a name by then is taken away, never opened.
+func writeBeside(l *session.Local, files map[string][]byte) error {
 	folder, err := l.FolderCopy()
 	if err != nil {
 		return err
@@ -264,16 +283,20 @@ func writeJobLog(l *session.Local, t *tree, log []byte) error {
 		return err
 	}
 	defer root.Close()
-	_ = root.Remove(jobLog)
-	f, err := root.OpenFile(jobLog, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return err
+	for name, data := range files {
+		if err := root.Mkdir(path.Dir(name), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		_ = root.Remove(name)
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return err
+		}
+		if _, err = f.Write(data); errors.Join(err, f.Close()) != nil {
+			return err
+		}
 	}
-	if t.secret != "" {
-		log = bytes.ReplaceAll(log, []byte(t.secret), []byte("${CONDUCTOR_TREE_SECRET}"))
-	}
-	_, err = f.Write(log)
-	return errors.Join(err, f.Close())
+	return nil
 }
 
 // tellOfJob has a's agent told by one line how its job ended, once, unless it
@@ -293,13 +316,14 @@ func (e *Engine) tellOfJob(r *run, a *attempt) {
 	if j.log != "" {
 		how += " Log: " + j.log
 	}
-	e.hand(r, a.m, l, handoff{from: "Conductor", text: "Conductor: " + what + how, line: rowText("Conductor: ", what, how), job: j})
+	e.hand(r, a.m, l, handoff{from: conductorName, text: "Conductor: " + what + how, line: rowText("Conductor: ", what, how), job: j})
 }
 
-// jobPending reports whether a's agent waits for its job: it has not ended, or
-// the line that says so is not typed yet. The caller holds e.mu.
+// jobPending reports whether a's agent waits for its job, or for a line of the
+// engine's that is not typed yet: that its job ended, or that there is something to
+// compare (tests.go). The caller holds e.mu.
 func (a *attempt) jobPending() bool {
-	return a.job != nil && (!isClosed(a.job.over) || slices.ContainsFunc(a.m.handoffs, func(h handoff) bool { return h.job == a.job }))
+	return a.job != nil && !isClosed(a.job.over) || a.m.typing == conductorName || slices.ContainsFunc(a.m.handoffs, func(h handoff) bool { return h.from == conductorName })
 }
 
 // jobNow is j as its agent is told of it. The caller holds e.mu.

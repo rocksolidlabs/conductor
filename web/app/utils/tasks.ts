@@ -1,4 +1,4 @@
-import type { LineAnswer, RunAttempt, RunInfo, RunStep, RunTask } from '~/composables/useSessions'
+import type { LineAnswer, ResultTest, RunAttempt, RunInfo, RunStep, RunTask } from '~/composables/useSessions'
 import { relativeTime, shortCwd } from './sessions'
 import { timeLimitPassed } from './runOrigin'
 
@@ -203,6 +203,8 @@ export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean; asks
       if (t.waits && !o.asks) return { text: live(t.waits, ': '), tone: 'warning' }
       return { text: live(turnWords(t) || 'running'), tone: 'default' }
     case 'verifying':
+      // A check that gave its answer waits for the tests beside it.
+      if (t.waits) return { text: live(t.waits), tone: 'default' }
       return { text: live(['checking the result', turnWords(t)].filter((w) => w).join(', '), ': '), tone: 'default' }
     case 'succeeded': {
       const r = t.result
@@ -213,7 +215,9 @@ export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean; asks
       // A check a person took as it is keeps its verdict, with who took it before it (`reason`).
       const taken = t.reason ? `${t.reason}: ` : ''
       if (t.kind === 'review') return { text: `${taken}${r.verdict === 'needs_changes' ? `asked for changes (${found} ${found === 1 ? 'finding' : 'findings'})` : `approved${found ? ` with ${found} ${found === 1 ? 'note' : 'notes'}` : ''}`}${lines}${kept}`, tone: 'success' }
-      return { text: `succeeded by attempt ${r.attempt}${kept}${r.summary ? `: ${r.summary}` : ''}`, tone: 'success' }
+      // Its tests go on beside its check.
+      const tests = turnWords(t)
+      return { text: `succeeded by attempt ${r.attempt}${kept}${tests && `, ${tests}`}${r.summary ? `: ${r.summary}` : ''}`, tone: 'success' }
     }
     case 'failed':
       return { text: t.reason || 'failed', tone: checkAsks(t) ? 'warning' : 'error' }
@@ -222,6 +226,21 @@ export function taskWords(t: RunTask, run: TaskRun, o: { attempt?: boolean; asks
       return { text: t.reason && t.reason !== 'cancelled' ? `cancelled: ${t.reason}` : 'cancelled', tone: 'muted' }
   }
   return { text: t.state, tone: 'muted' }
+}
+
+/** A test that ran beside the check, in words. */
+export function testWords(t: ResultTest): { text: string; tone: Tone } {
+  switch (t.state) {
+    case 'waits':
+      return { text: 'not run yet', tone: 'muted' }
+    case 'runs':
+      return { text: 'running', tone: 'default' }
+    case 'passed':
+      return { text: t.words || 'passed', tone: 'success' }
+    case 'failed':
+      return { text: `fails: ${t.words}`, tone: 'error' }
+  }
+  return { text: `fails without the change too${t.state === 'compare' ? '; the check says what of it is new' : ''}`, tone: 'muted' }
 }
 
 /** A review's answers for the ticket's done lines, counted. */
@@ -448,12 +467,13 @@ export function stepManifest(m?: string): string {
   return m
 }
 
-/** Where a receipt ran: the attempt's worktree, its result's checkout (`<worktree>.check`), or the directory itself (a prerequisite's: the crew's). */
+/** Where a receipt ran: the attempt's worktree, its result's checkout (`<worktree>.check`), the one without the change (`<worktree>.base`), or the directory itself (a prerequisite's: the crew's). */
 export function stepWhere(s: Pick<RunStep, 'dir'>, attempt?: Pick<RunAttempt, 'worktree'>): string {
   const dir = s.dir ?? ''
   const wt = attempt?.worktree
   if (wt && dir) {
     if (dir === `${wt}.check` || dir.startsWith(`${wt}.check/`)) return 'checkout'
+    if (dir === `${wt}.base` || dir.startsWith(`${wt}.base/`)) return 'without the change'
     if (dir === wt || dir.startsWith(`${wt}/`)) return 'worktree'
   }
   return shortCwd(dir)

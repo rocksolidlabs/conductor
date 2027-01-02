@@ -1081,8 +1081,9 @@ type member struct {
 	// handoffs wait to be typed into the member, oldest first, at most
 	// maxHandoffs (handoff.go). delivering is set, under e.mu, while a
 	// goroutine types them (deliver), and read without it by poke; wake makes
-	// that goroutine look again.
+	// that goroutine look again. typing is who the one it types now is from.
 	handoffs []handoff
+	typing   string
 	// answers are the decisions' answers waiting to be typed into the
 	// member's attempt that asked them, ahead of its handoffs
 	// (decisions.go: queueAnswer), under e.mu.
@@ -2433,6 +2434,7 @@ func (e *Engine) OnActivity(sessionID string, entry session.ActivityEntry, state
 	}
 	if sm.a != nil && (entry.Type == session.ActivityAttention || entry.Type == session.ActivityInput) {
 		e.noteRest(r, sm.a) // a done under a question changes nothing shown
+		e.noteAsks(r, sm.a, entry, state)
 		// A blocker the attempt reported is cleared once it works on, or
 		// once a person has dealt with its question, which not every agent
 		// reports to work on (checkpoints.go). Its done alone clears

@@ -179,7 +179,7 @@ func (rm resolvedManifest) row() string {
 // of its services that exited on its own before that, and died is closed
 // with it, for the phase that waits on a probe.
 type tree struct {
-	kind     string // ledger.TreeWorktree | ledger.TreeCheckout
+	kind     string // ledger.TreeWorktree | ledger.TreeCheckout | ledger.TreeBase
 	dir      string // the worktree or the checkout
 	cwd      string // the crew's working directory in it
 	commit   string
@@ -698,7 +698,7 @@ func (e *Engine) resolveTree(ctx context.Context, r *run, a *attempt, o treeOwne
 		if kind == ledger.TreePreview {
 			return t, nil // its checkout, and its state directory, come after
 		}
-		if err := makeStateDir(cwd, kind == ledger.TreeCheckout); err != nil {
+		if err := makeStateDir(cwd, t.checkout()); err != nil {
 			return t, fmt.Errorf("the state directory %s/%s could not be made: %w", taskDir, stateDirName, err)
 		}
 		return t, nil
@@ -841,7 +841,7 @@ func (e *Engine) prepareTree(ctx context.Context, r *run, a *attempt, t *tree) (
 	if stage, err := e.serve(ctx, r, a, t); err != nil {
 		return stage, err
 	}
-	if t.kind == ledger.TreeCheckout && (len(t.man.m.Services) > 0 || len(t.man.m.Ready) > 0) {
+	if t.checkout() && (len(t.man.m.Services) > 0 || len(t.man.m.Ready) > 0) {
 		moved, changed, _, err := checkoutIntact(ctx, t.dir, t.commit)
 		if ctx.Err() != nil {
 			return "ready", fmt.Errorf("the ready phase was interrupted: %w", ctx.Err())
@@ -939,9 +939,9 @@ func serviceExit(res proc.Result) string {
 }
 
 // stepPayload is a step event's payload: its phase, id and k, its task,
-// attempt and tree, and more.
-func stepPayload(a *attempt, t *tree, phase, id string, k int, more map[string]any) map[string]any {
-	p := map[string]any{"phase": phase, "id": id, "k": k, "task": a.t.def.ID, "attempt": a.n, "tree": t.kind}
+// attempt and the kind of its tree, and more.
+func stepPayload(a *attempt, tree, phase, id string, k int, more map[string]any) map[string]any {
+	p := map[string]any{"phase": phase, "id": id, "k": k, "task": a.t.def.ID, "attempt": a.n, "tree": tree}
 	for key, v := range more {
 		p[key] = v
 	}
@@ -979,7 +979,7 @@ func (e *Engine) startService(ctx context.Context, r *run, a *attempt, t *tree, 
 	row := ledger.CheckRow{RunID: r.id, TaskID: a.t.def.ID, N: a.n, ID: ch.ID, K: k, Phase: ledger.PhaseService, Manifest: t.man.identity(), Ports: maps.Clone(t.ports), Tries: 1,
 		Argv: slices.Clone(ch.Argv), Dir: t.cwd, Subject: t.commit, State: ledger.CheckStarted, Exit: -1, StartedAt: time.Now().UTC(), Where: string(a.where)}
 	if err := e.transact(ctx, r, func() tx {
-		out := ev("step.started", stepPayload(a, t, ledger.PhaseService, ch.ID, k, map[string]any{"manifest": row.Manifest}))
+		out := ev("step.started", stepPayload(a, t.kind, ledger.PhaseService, ch.ID, k, map[string]any{"manifest": row.Manifest}))
 		out.more = func(ltx LedgerTx) error { return ltx.PutCheck(row) }
 		return out
 	}, giveUp); err != nil {
@@ -1034,7 +1034,7 @@ func (e *Engine) startService(ctx context.Context, r *run, a *attempt, t *tree, 
 		return fmt.Errorf("%s was stopped as it started: its tree's end had begun", ch.ID)
 	}
 	err = e.transact(context.Background(), r, func() tx {
-		out := ev("step.running", stepPayload(a, t, ledger.PhaseService, ch.ID, k, map[string]any{"pid": p.PID, "group": p.Group}))
+		out := ev("step.running", stepPayload(a, t.kind, ledger.PhaseService, ch.ID, k, map[string]any{"pid": p.PID, "group": p.Group}))
 		out.more = func(ltx LedgerTx) error { return ltx.PutCheck(running) }
 		return out
 	}, nil)
@@ -1061,7 +1061,7 @@ func (e *Engine) serviceNotRun(r *run, a *attempt, t *tree, row ledger.CheckRow,
 	fin := row
 	fin.State, fin.FinishedAt, fin.Error = ledger.CheckFinished, time.Now().UTC(), words
 	_ = e.transact(context.Background(), r, func() tx {
-		out := ev("step.finished", stepPayload(a, t, ledger.PhaseService, row.ID, row.K, map[string]any{"exit": -1, "error": words}))
+		out := ev("step.finished", stepPayload(a, t.kind, ledger.PhaseService, row.ID, row.K, map[string]any{"exit": -1, "error": words}))
 		out.more = func(ltx LedgerTx) error { return ltx.PutCheck(fin) }
 		return out
 	}, nil)
@@ -1140,10 +1140,18 @@ func (e *Engine) watchService(r *run, a *attempt, t *tree, ts *treeService) {
 	}
 }
 
+// checkout reports whether t is a checkout that commands test, compared with its
+// commit after each: a result's, or the run's base's.
+func (t *tree) checkout() bool {
+	return t.kind == ledger.TreeCheckout || t.kind == ledger.TreeBase
+}
+
 // whose is the tree in the run log's words, before what of it they name:
 // "" for a worktree, "the checkout's ", "the preview's ".
 func (t *tree) whose() string {
 	switch t.kind {
+	case ledger.TreeBase:
+		return "without the change, the checkout's "
 	case ledger.TreeCheckout:
 		return "the checkout's "
 	case ledger.TreePreview:
@@ -1261,7 +1269,7 @@ func (e *Engine) runProbe(ctx context.Context, r *run, a *attempt, t *tree, p Pr
 	row := ledger.CheckRow{RunID: r.id, TaskID: a.t.def.ID, N: a.n, ID: p.ID, K: k, Phase: ledger.PhaseReady, Manifest: t.man.identity(), Ports: maps.Clone(t.ports), Tries: 0,
 		Argv: slices.Clone(p.Argv), URL: p.URL, Dir: t.cwd, Subject: t.commit, State: ledger.CheckStarted, Exit: -1, StartedAt: time.Now().UTC(), Where: string(a.where)}
 	if err := e.transact(ctx, r, func() tx {
-		out := ev("step.started", stepPayload(a, t, ledger.PhaseReady, p.ID, k, map[string]any{"manifest": row.Manifest}))
+		out := ev("step.started", stepPayload(a, t.kind, ledger.PhaseReady, p.ID, k, map[string]any{"manifest": row.Manifest}))
 		out.more = func(ltx LedgerTx) error { return ltx.PutCheck(row) }
 		return out
 	}, giveUp); err != nil {
@@ -1375,7 +1383,7 @@ func (e *Engine) runProbe(ctx context.Context, r *run, a *attempt, t *tree, p Pr
 	}
 	fin.Error = session.CleanMessage(words)
 	if err := e.transact(context.Background(), r, func() tx {
-		out := ev("step.finished", stepPayload(a, t, ledger.PhaseReady, p.ID, k, map[string]any{"exit": fin.Exit, "tries": fin.Tries, "duration": fin.FinishedAt.Sub(fin.StartedAt).String(),
+		out := ev("step.finished", stepPayload(a, t.kind, ledger.PhaseReady, p.ID, k, map[string]any{"exit": fin.Exit, "tries": fin.Tries, "duration": fin.FinishedAt.Sub(fin.StartedAt).String(),
 			"error": fin.Error, "interrupted": interrupted}))
 		out.more = func(ltx LedgerTx) error { return ltx.PutCheck(fin) }
 		return out
@@ -1644,7 +1652,7 @@ func (e *Engine) runStep(ctx context.Context, r *run, a *attempt, t *tree, phase
 		words = fmt.Sprintf("the ledger could not record the step %s: %v", ch.ID, refused)
 	default:
 		words = stepWords(phase, ch, res)
-		if words == "" && t != nil && t.kind == ledger.TreeCheckout && phase == ledger.PhaseSetup {
+		if words == "" && t != nil && t.checkout() && phase == ledger.PhaseSetup {
 			fin.Stable, words = checkoutAfter(ctx, t, phase, ch)
 			interrupted = ctx.Err() != nil
 		}

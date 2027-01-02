@@ -242,6 +242,7 @@ describe('a receipt', () => {
     expect(chips({ stable: false })).toEqual(['changed the tree'])
     expect(chips({ state: 'running', exit: undefined, finishedAt: undefined })).toEqual(['running'])
     expect(chips({ exit: 2, logDropped: true })).toEqual(['failed (exit 2)', 'log dropped'])
+    expect(chips({ exit: 1, before: true })).toEqual(['fails without the change too'])
     expect([receiptState(receipt()), receiptState(receipt({ exit: 1 })), receiptState(receipt({ state: 'interrupted' })), receiptState(receipt({ state: 'started' }))]).toEqual(['passed', 'failed', 'interrupted', 'running'])
     expect(receipt().where).toBe('native')
   })
@@ -264,6 +265,7 @@ describe('candidates', () => {
   it("say a work attempt's checks and a review's verdict with its findings counted", () => {
     expect(candidateWords(candidate({ receipts: [receipt({ exit: 1 })], state: 'failed', stage: 'check fixed' })).text).toBe('failed check fixed')
     expect(candidateWords(candidate({ receipts: [receipt()] })).text).toBe('passed its checks')
+    expect(candidateWords(candidate({ receipts: [receipt({ exit: 1, before: true })] })).text, 'what failed before it is none of its own').toBe('passed its checks')
     expect(candidateWords(candidate()).text).toBe('succeeded, no check')
     expect(candidateWords(candidate({ receipts: [receipt({ exit: 1 })], acceptedAnyway: { actor: 'admin', at: '', command: 'c1' } })).text).toBe('accepted anyway')
     expect(candidateWords(candidate({ kind: 'review', verdict: 'needs_changes', findings: { major: 1, nit: 2 } })).text).toBe('asked for changes: 1 major, 2 nit')

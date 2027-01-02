@@ -31,6 +31,7 @@ const (
 const (
 	BlocksBreak    = "break"    // a person would hit it
 	BlocksSecurity = "security" // a security hole
+	BlocksTest     = "test"     // a test beside the review fails: Conductor's own (tests.go)
 )
 
 // DoneLine is a done line as a review's task file lists it.

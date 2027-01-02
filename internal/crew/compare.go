@@ -277,7 +277,7 @@ func (cmp *Compare) validate(c Crew) error {
 			return invalidf("compare: candidates %s and %s have different instructions: a trial gives every candidate the same", quote(first.ID), quote(t.ID))
 		}
 		if !slices.EqualFunc(t.Checks, first.Checks, func(a, b Check) bool {
-			return a.ID == b.ID && slices.Equal(a.Argv, b.Argv) && a.TimeoutSeconds == b.TimeoutSeconds
+			return a.ID == b.ID && slices.Equal(a.Argv, b.Argv) && a.TimeoutSeconds == b.TimeoutSeconds && a.Builds == b.Builds
 		}) {
 			return invalidf("compare: candidates %s and %s have different checks: a trial checks every candidate alike", quote(first.ID), quote(t.ID))
 		}

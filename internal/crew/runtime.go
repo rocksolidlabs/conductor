@@ -77,8 +77,8 @@ func (e *Engine) execOf(r *run) treeExec {
 
 // procRef is what a process of r's is for (ext.ProcessRef): the run, and
 // for one of attempt a's trees the task, the attempt's number and the
-// tree's kind (ledger.TreeWorktree, ledger.TreeCheckout); a prerequisite's
-// (a nil) names the run alone.
+// tree's kind (ledger.TreeWorktree, ledger.TreeCheckout, ledger.TreeBase); a
+// prerequisite's (a nil) names the run alone.
 func procRef(r *run, a *attempt, kind string) ext.ProcessRef {
 	ref := ext.ProcessRef{Run: r.id}
 	if a != nil {

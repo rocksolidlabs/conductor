@@ -1,0 +1,242 @@
+
+=====[ old in build.1.base ]=====
+
+Randomized with seed 39970
+
+Calc
+  subtracts (FAILED - 1)
+  multiplies
+  adds
+
+Failures:
+
+  1) Calc subtracts
+     Failure/Error: expect(Calc.sub(5, 1)).to eq 4
+
+       expected: 4
+            got: 6
+
+       (compared using ==)
+     # ./spec/calc_spec.rb:9:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.07087 seconds (files took 0.55216 seconds to load)
+3 examples, 1 failure
+
+Failed examples:
+
+rspec ./spec/calc_spec.rb:8 # Calc subtracts
+
+Randomized with seed 39970
+
+
+=====[ same1 in build.1.check ]=====
+
+Randomized with seed 43556
+
+Calc
+  adds
+  subtracts (FAILED - 1)
+  multiplies
+
+Failures:
+
+  1) Calc subtracts
+     Failure/Error: expect(Calc.sub(5, 1)).to eq 4
+
+       expected: 4
+            got: 6
+
+       (compared using ==)
+     # ./spec/calc_spec.rb:9:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.07448 seconds (files took 0.83675 seconds to load)
+3 examples, 1 failure
+
+Failed examples:
+
+rspec ./spec/calc_spec.rb:8 # Calc subtracts
+
+Randomized with seed 43556
+
+
+=====[ same2 in build.1.check ]=====
+
+Randomized with seed 9426
+
+Calc
+  multiplies
+  adds
+  subtracts (FAILED - 1)
+
+Failures:
+
+  1) Calc subtracts
+     Failure/Error: expect(Calc.sub(5, 1)).to eq 4
+
+       expected: 4
+            got: 6
+
+       (compared using ==)
+     # ./spec/calc_spec.rb:9:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.09312 seconds (files took 1.08 seconds to load)
+3 examples, 1 failure
+
+Failed examples:
+
+rspec ./spec/calc_spec.rb:8 # Calc subtracts
+
+Randomized with seed 9426
+
+
+=====[ worse1 in build.3.check ]=====
+
+Randomized with seed 16617
+
+Calc
+  subtracts (FAILED - 1)
+  adds
+  multiplies
+
+Div
+  divides (FAILED - 2)
+
+Failures:
+
+  1) Calc subtracts
+     Failure/Error: expect(Calc.sub(5, 1)).to eq 4
+
+       expected: 4
+            got: 6
+
+       (compared using ==)
+     # ./spec/calc_spec.rb:9:in 'block (2 levels) in <top (required)>'
+
+  2) Div divides
+     Failure/Error: expect(Calc.div(6, 2)).to eq 3
+
+       expected: 3
+            got: 12
+
+       (compared using ==)
+     # ./spec/div_spec.rb:5:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.08044 seconds (files took 0.66736 seconds to load)
+4 examples, 2 failures
+
+Failed examples:
+
+rspec ./spec/calc_spec.rb:8 # Calc subtracts
+rspec ./spec/div_spec.rb:4 # Div divides
+
+Randomized with seed 16617
+
+
+=====[ worse2 in build.3.check ]=====
+
+Randomized with seed 10868
+
+Div
+  divides (FAILED - 1)
+
+Calc
+  adds
+  subtracts (FAILED - 2)
+  multiplies
+
+Failures:
+
+  1) Div divides
+     Failure/Error: expect(Calc.div(6, 2)).to eq 3
+
+       expected: 3
+            got: 12
+
+       (compared using ==)
+     # ./spec/div_spec.rb:5:in 'block (2 levels) in <top (required)>'
+
+  2) Calc subtracts
+     Failure/Error: expect(Calc.sub(5, 1)).to eq 4
+
+       expected: 4
+            got: 6
+
+       (compared using ==)
+     # ./spec/calc_spec.rb:9:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.08916 seconds (files took 0.84167 seconds to load)
+4 examples, 2 failures
+
+Failed examples:
+
+rspec ./spec/div_spec.rb:4 # Div divides
+rspec ./spec/calc_spec.rb:8 # Calc subtracts
+
+Randomized with seed 10868
+
+
+=====[ swap1 in build.4.check ]=====
+
+Randomized with seed 30961
+
+Div
+  divides (FAILED - 1)
+
+Calc
+  subtracts
+  multiplies
+  adds
+
+Failures:
+
+  1) Div divides
+     Failure/Error: expect(Calc.div(6, 2)).to eq 3
+
+       expected: 3
+            got: 12
+
+       (compared using ==)
+     # ./spec/div_spec.rb:5:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.07526 seconds (files took 0.77349 seconds to load)
+4 examples, 1 failure
+
+Failed examples:
+
+rspec ./spec/div_spec.rb:4 # Div divides
+
+Randomized with seed 30961
+
+
+=====[ swap2 in build.4.check ]=====
+
+Randomized with seed 44112
+
+Calc
+  subtracts
+  multiplies
+  adds
+
+Div
+  divides (FAILED - 1)
+
+Failures:
+
+  1) Div divides
+     Failure/Error: expect(Calc.div(6, 2)).to eq 3
+
+       expected: 3
+            got: 12
+
+       (compared using ==)
+     # ./spec/div_spec.rb:5:in 'block (2 levels) in <top (required)>'
+
+Finished in 0.06155 seconds (files took 0.75146 seconds to load)
+4 examples, 1 failure
+
+Failed examples:
+
+rspec ./spec/div_spec.rb:4 # Div divides
+
+Randomized with seed 44112
+

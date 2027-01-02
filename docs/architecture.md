@@ -350,6 +350,16 @@ from that commit with the check's receipt in its task file (`previous.check`:
 the ledger's identity of the row, how it ended, the last 2 KiB of its output)
 and its whole log beside it (`.conductor/previous/check-<id>.log`), read from
 the ledger, so a continuation's first attempt gets the same after a restart.
+Where the result goes to one review alone, which begins beside its tests
+(`Task.BesideTests`, the ready-made crew's), only the commands that say whether it
+builds decide so. The result is then taken, its review begins, and its other
+checks run on in the same checkout (`tests.go`): one that fails runs once more,
+then on the run's base in a checkout of its own, and what the change broke joins
+the review's findings, whose decision waits for them. No test tool is known by
+name: an exit of 0 is a pass, and of one that fails on the base too the review's
+agent says what is new, with both outputs beside it (`compares`). What passed before
+on the same git tree, in a checkout made ready the same way, is not run again
+(`Ledger.Ran`).
 A review's `needs_changes`
 reopens the task it reviewed and withdraws, transitively, whatever rested on
 the result, once by itself: the check of that fix is told to try only what
@@ -951,8 +961,9 @@ them), each resolved through `resolveCwd`, at most 16; Codex, whose
 `--add-dir` makes a folder writable, runs in the configured folder and its
 read-only sandbox reads beyond it. Settings shows both (`folders` in
 `GET /api/brakeman`), and a brief's provenance the folder its turn ran in. The run carries `class: brakeman` and the request's id, its
-session is "Brakeman · br-n" with `CONDUCTOR_BRAKEMAN` set, and the line
-typed into it once it is ready names the request and the tools. Every turn
+session is "Brakeman · br-n" with `CONDUCTOR_BRAKEMAN` set, and its line,
+given with its launch or else typed once it is ready, names the request and
+the tools. Every turn
 is a fresh session: the agent reads its request, the earlier briefs and
 their coverage from the server, never from a conversation, so a restart or
 another model changes nothing it can know. The watchdog ends a turn at its

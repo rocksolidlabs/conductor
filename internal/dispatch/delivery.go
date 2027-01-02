@@ -96,8 +96,8 @@ func ParseCandidate(s string) (Candidate, error) {
 
 // Verified is a delivery's verification receipt: when the API read it,
 // whether the candidate passed (its attempt succeeded and every receipt
-// finished with exit 0, stable; false for a candidate with no check at
-// all), the attempt, and the receipts of its checks and verify steps run
+// finished with exit 0, stable, or fails without the change too; false for
+// a candidate with no check at all), the attempt, and the receipts of its checks and verify steps run
 // against the candidate's commit, each with where it ran, so a recorded
 // receipt tells native checks from a guest's once Program item F lands.
 // At most MaxLinkVerified bytes as encoded.
@@ -111,7 +111,8 @@ type Verified struct {
 // VerifiedReceipt is one receipt of a verification receipt: a check's or
 // a verify step's run (phase, id, k: the ledger's identity of the row
 // within its attempt), where it ran, its exit when it finished, whether
-// it was stable, and its log's SHA-256.
+// it was stable, its log's SHA-256, and whether what it ran fails without
+// the candidate's change too.
 type VerifiedReceipt struct {
 	Phase     string `json:"phase"`
 	ID        string `json:"id"`
@@ -120,10 +121,12 @@ type VerifiedReceipt struct {
 	Exit      *int   `json:"exit,omitempty"`
 	Stable    bool   `json:"stable"`
 	LogSHA256 string `json:"logSha256,omitempty"`
+	Before    bool   `json:"before,omitempty"`
 }
 
-// passes says the receipt is a pass: it finished with exit 0, stable.
-func (r VerifiedReceipt) passes() bool { return r.Exit != nil && *r.Exit == 0 && r.Stable }
+// passes says the receipt is a pass: it finished with exit 0, stable, or its
+// failure is none of the candidate's.
+func (r VerifiedReceipt) passes() bool { return r.Before || r.Exit != nil && *r.Exit == 0 && r.Stable }
 
 // what is the receipt's check as words name it: "the check test", "the
 // verify step lint".

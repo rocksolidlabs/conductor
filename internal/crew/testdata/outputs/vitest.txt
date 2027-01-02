@@ -1,0 +1,287 @@
+
+=====[ old in build.1.base ]=====
+
+ RUN  v4.1.12 /p/.conductor/worktrees/r1/build.1.base
+
+ ❯ calc.test.mjs (3 tests | 1 failed) 48ms
+   × subtracts 26ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  calc.test.mjs > subtracts
+AssertionError: expected 6 to be 4 // Object.is equality
+
+- Expected
++ Received
+
+- 4
++ 6
+
+ ❯ calc.test.mjs:8:21
+      6| })
+      7| test('subtracts', () => {
+      8|   expect(sub(5, 1)).toBe(4)
+       |                     ^
+      9| })
+     10| test('multiplies', () => {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+   Start at  21:28:03
+   Duration  943ms (transform 129ms, setup 0ms, import 211ms, tests 48ms, environment 0ms)
+
+
+=====[ same1 in build.1.check ]=====
+
+ RUN  v4.1.12 /p/.conductor/worktrees/r1/build.1.check
+
+ ❯ calc.test.mjs (3 tests | 1 failed) 79ms
+   × subtracts 50ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  calc.test.mjs > subtracts
+AssertionError: expected 6 to be 4 // Object.is equality
+
+- Expected
++ Received
+
+- 4
++ 6
+
+ ❯ calc.test.mjs:8:21
+      6| })
+      7| test('subtracts', () => {
+      8|   expect(sub(5, 1)).toBe(4)
+       |                     ^
+      9| })
+     10| test('multiplies', () => {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+   Start at  21:28:06
+   Duration  1.40s (transform 206ms, setup 0ms, import 332ms, tests 79ms, environment 1ms)
+
+
+=====[ same2 in build.1.check ]=====
+
+ RUN  v4.1.12 /p/.conductor/worktrees/r1/build.1.check
+
+ ❯ calc.test.mjs (3 tests | 1 failed) 101ms
+   × subtracts 62ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  calc.test.mjs > subtracts
+AssertionError: expected 6 to be 4 // Object.is equality
+
+- Expected
++ Received
+
+- 4
++ 6
+
+ ❯ calc.test.mjs:8:21
+      6| })
+      7| test('subtracts', () => {
+      8|   expect(sub(5, 1)).toBe(4)
+       |                     ^
+      9| })
+     10| test('multiplies', () => {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+   Start at  21:28:10
+   Duration  1.54s (transform 231ms, setup 0ms, import 395ms, tests 101ms, environment 0ms)
+
+
+=====[ worse1 in build.3.check ]=====
+
+ RUN  v4.1.12 /p/.conductor/worktrees/r1/build.3.check
+
+ ❯ div.test.mjs (1 test | 1 failed) 78ms
+   × divides 66ms
+ ❯ calc.test.mjs (3 tests | 1 failed) 96ms
+   × subtracts 62ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  calc.test.mjs > subtracts
+AssertionError: expected 6 to be 4 // Object.is equality
+
+- Expected
++ Received
+
+- 4
++ 6
+
+ ❯ calc.test.mjs:8:21
+      6| })
+      7| test('subtracts', () => {
+      8|   expect(sub(5, 1)).toBe(4)
+       |                     ^
+      9| })
+     10| test('multiplies', () => {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  div.test.mjs > divides
+AssertionError: expected 12 to be 3 // Object.is equality
+
+- Expected
++ Received
+
+- 3
++ 12
+
+ ❯ div.test.mjs:5:21
+      3|
+      4| test('divides', () => {
+      5|   expect(div(6, 2)).toBe(3)
+       |                     ^
+      6| })
+      7|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  2 failed (2)
+      Tests  2 failed | 2 passed (4)
+   Start at  21:28:22
+   Duration  1.81s (transform 420ms, setup 0ms, import 695ms, tests 174ms, environment 3ms)
+
+
+=====[ worse2 in build.3.check ]=====
+
+ RUN  v4.1.12 /p/.conductor/worktrees/r1/build.3.check
+
+ ❯ calc.test.mjs (3 tests | 1 failed) 58ms
+   × subtracts 34ms
+ ❯ div.test.mjs (1 test | 1 failed) 60ms
+   × divides 50ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  calc.test.mjs > subtracts
+AssertionError: expected 6 to be 4 // Object.is equality
+
+- Expected
++ Received
+
+- 4
++ 6
+
+ ❯ calc.test.mjs:8:21
+      6| })
+      7| test('subtracts', () => {
+      8|   expect(sub(5, 1)).toBe(4)
+       |                     ^
+      9| })
+     10| test('multiplies', () => {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  div.test.mjs > divides
+AssertionError: expected 12 to be 3 // Object.is equality
+
+- Expected
++ Received
+
+- 3
++ 12
+
+ ❯ div.test.mjs:5:21
+      3|
+      4| test('divides', () => {
+      5|   expect(div(6, 2)).toBe(3)
+       |                     ^
+      6| })
+      7|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  2 failed (2)
+      Tests  2 failed | 2 passed (4)
+   Start at  21:28:27
+   Duration  1.41s (transform 289ms, setup 0ms, import 526ms, tests 118ms, environment 2ms)
+
+
+=====[ swap1 in build.4.check ]=====
+
+ RUN  v4.1.12 /p/.conductor/worktrees/r1/build.4.check
+
+ ❯ div.test.mjs (1 test | 1 failed) 75ms
+   × divides 63ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  div.test.mjs > divides
+AssertionError: expected 12 to be 3 // Object.is equality
+
+- Expected
++ Received
+
+- 3
++ 12
+
+ ❯ div.test.mjs:5:21
+      3|
+      4| test('divides', () => {
+      5|   expect(div(6, 2)).toBe(3)
+       |                     ^
+      6| })
+      7|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 3 passed (4)
+   Start at  21:28:31
+   Duration  1.89s (transform 639ms, setup 0ms, import 969ms, tests 99ms, environment 2ms)
+
+
+=====[ swap2 in build.4.check ]=====
+
+ RUN  v4.1.12 /p/.conductor/worktrees/r1/build.4.check
+
+ ❯ div.test.mjs (1 test | 1 failed) 73ms
+   × divides 57ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  div.test.mjs > divides
+AssertionError: expected 12 to be 3 // Object.is equality
+
+- Expected
++ Received
+
+- 3
++ 12
+
+ ❯ div.test.mjs:5:21
+      3|
+      4| test('divides', () => {
+      5|   expect(div(6, 2)).toBe(3)
+       |                     ^
+      6| })
+      7|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 3 passed (4)
+   Start at  21:28:35
+   Duration  1.55s (transform 270ms, setup 0ms, import 521ms, tests 99ms, environment 2ms)
+

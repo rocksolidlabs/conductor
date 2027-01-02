@@ -7,7 +7,7 @@ import { candidateRef, ticketPath } from '~/utils/dispatch'
 import { taskReviewTarget } from '~/utils/review'
 import { relativeTime } from '~/utils/sessions'
 import { latestReads, ownedBy, type Owned } from '~/utils/latestReads'
-import { checkAsks, commandWords, neverRuns, prerequisitesRefused, stepManifest, taskActions, taskAnswer, taskRow, taskWords } from '~/utils/tasks'
+import { checkAsks, commandWords, neverRuns, prerequisitesRefused, stepManifest, taskActions, taskAnswer, taskRow, taskWords, testWords } from '~/utils/tasks'
 import { attemptSession, taskStatus } from '~/utils/status'
 import type { DecisionSummary } from '~/utils/decisions'
 import { ownerWords } from '~/utils/crews'
@@ -181,6 +181,7 @@ function attemptColor(state: RunAttempt['state']): 'success' | 'warning' | 'erro
   }
   return 'neutral'
 }
+const tones = { warning: 'text-warning', error: 'text-error', muted: 'text-muted', default: 'text-default', success: 'text-success' }
 function severityColor(s: string): 'error' | 'warning' | 'neutral' | 'info' {
   return s === 'blocker' ? 'error' : s === 'major' ? 'warning' : s === 'minor' ? 'info' : 'neutral'
 }
@@ -394,7 +395,7 @@ async function confirm() {
       <div v-if="selectedTask.kind === 'work' && reviewTarget" class="flex flex-wrap items-center gap-2" data-task-review-entry>
         <UButton v-if="ticket" :label="`Review on ${ticket}`" icon="i-lucide-scan-eye" size="xs" color="neutral" variant="outline" :to="reviewAt(reviewTarget.run, selectedTask.id, reviewTarget.attempt, reviewTarget.commit)" data-task-review />
         <span v-if="limitPassed" class="text-xs text-warning" data-task-time-limit>{{ TIME_LIMIT_PASSED }}.</span>
-        <span v-else class="text-xs text-muted" data-task-review-unlinked>
+        <span v-else-if="!ticket" class="text-xs text-muted" data-task-review-unlinked>
           No ticket holds this run as far as the page read: no launch, and no run link to it or to a run of its chain. Link a run of its chain to a ticket to review it: a ticket's Runs section links a run by its id (<NuxtLink to="/dispatch" class="underline">Dispatch</NuxtLink>).
         </span>
       </div>
@@ -425,6 +426,11 @@ async function confirm() {
         <p v-if="selectedTask.result.summary" class="whitespace-pre-wrap">{{ selectedTask.result.summary }}</p>
         <ul v-if="selectedTask.result.issues?.length" class="list-disc pl-5 text-muted">
           <li v-for="(i, k) in selectedTask.result.issues" :key="k">{{ i }}</li>
+        </ul>
+        <ul v-if="selectedTask.result.tests?.length" class="flex flex-col gap-0.5" data-result-tests>
+          <li v-for="t in selectedTask.result.tests" :key="`${t.phase}/${t.id}`" class="[overflow-wrap:anywhere]" :data-result-test="t.id" :data-test-state="t.state">
+            <span class="font-medium">{{ t.id }}</span> <span :class="tones[testWords(t).tone]">{{ testWords(t).text }}</span>
+          </li>
         </ul>
         <DoneLines v-if="selectedTask.result.doneLines?.length" :lines="selectedTask.result.doneLines" />
         <ul v-if="selectedTask.result.findings?.length" class="flex flex-col gap-0.5" data-result-findings>

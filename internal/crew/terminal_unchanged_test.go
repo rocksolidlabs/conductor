@@ -13,6 +13,7 @@ import (
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/session"
+	"github.com/rocksolidlabs/conductor/internal/version"
 )
 
 // terminalRunOnMain is what two runs of crews with no way made, on the
@@ -22,8 +23,8 @@ import (
 // into its terminals, the run's log, and what it ended with; for the
 // managed run the ledger's events with their payloads and its rows, each
 // with the run's, the sessions' and the commits' ids taken out
-// (terminalRun). It was written by this test on that engine, not by the
-// engine it now tests.
+// (terminalRun), and the version that made the run, recorded since. It was
+// written by this test on that engine, not by the engine it now tests.
 const terminalRunOnMain = `typed:
 "<line>\r"
 "Conductor: a done does not finish task \"build\". Commit your work and submit it with the task_result tool or \"conductor task result --summary ...\"; a review submits --verdict.\r"
@@ -129,7 +130,7 @@ func terminalRun(t *testing.T) (string, []*fakeLauncher) {
 	waitFake(t, "the run's end committed", func() bool { return slices.Contains(l.kinds(run.ID), "run.finished") })
 	lines = append(lines, typed(p)...)
 
-	ids := map[string]string{run.ID: "<run>", build.Attempt.SessionID: "<session>", dir: "<dir>"}
+	ids := map[string]string{run.ID: "<run>", build.Attempt.SessionID: "<session>", dir: "<dir>", " conductor=" + version.String(): ""}
 	hex := regexp.MustCompile(`\b[0-9a-f]{40}\b|\b[0-9a-f]{12}\b`)
 	clean := func(s string) string {
 		for id, as := range ids {

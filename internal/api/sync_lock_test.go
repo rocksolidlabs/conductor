@@ -114,10 +114,12 @@ func TestTheLedgersCheckNeverWaitsForTheIndex(t *testing.T) {
 	// Let go before the server's stop, which waits for the index.
 	t.Cleanup(open)
 	x.enqueue(func() { <-gate })
-	before := x.waited.Load()
-	n := openPlanDecision(t, f.srv.ledger, f.run, "g1", `{"question":"Ship the migration to every region?","options":[{"label":"Approve"},{"label":"Reject"}],"subject":{"kind":"plan","plan":"pl-1","digest":"d1"}}`)
-	if got := x.waited.Load(); got != before {
-		t.Fatalf("the opening waited for the index %d times", got-before)
+	// The opening's own waits, counted under its context: the settle waits for the
+	// index too, on a goroutine of its own.
+	var waits atomic.Int64
+	n := openPlanDecisionIn(withWaitCount(context.Background(), &waits), t, f.srv.ledger, f.run, "g1", `{"question":"Ship the migration to every region?","options":[{"label":"Approve"},{"label":"Reject"}],"subject":{"kind":"plan","plan":"pl-1","digest":"d1"}}`)
+	if got := waits.Load(); got != 0 {
+		t.Fatalf("the opening waited for the index %d times", got)
 	}
 	if v, _, _ := f.srv.ledger.OutputVerdicts(context.Background(), n); v[ledger.PartQuestion] != verdictPending {
 		t.Fatalf("the question with the index held: %v", v)

@@ -247,6 +247,39 @@ func (l *fakeLedger) CheckLog(ctx context.Context, runID, taskID string, n int, 
 	return ledger.CheckRow{}, false, nil
 }
 
+// RanOn and Ran read the receipts as last put, as the ledger's do.
+func (l *fakeLedger) RanOn(ctx context.Context, argv []string) ([]string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []string
+	for _, c := range l.checks {
+		if c.State == ledger.CheckFinished && slices.Equal(c.Argv, argv) && !slices.Contains(out, c.Subject) {
+			out = append(out, c.Subject)
+		}
+	}
+	return out, nil
+}
+
+func (l *fakeLedger) Ran(ctx context.Context, under string, argv, commits []string, failed bool) ([]ledger.CheckRow, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []ledger.CheckRow
+	for i := len(l.checks) - 1; i >= 0; i-- {
+		c := l.checks[i]
+		if slices.Contains([]string{ledger.PhaseCheck, ledger.PhaseVerify, ledger.PhaseBase}, c.Phase) && c.State == ledger.CheckFinished && slices.Contains(commits, c.Subject) && (failed || !FailedOutcome(c)) && slices.Equal(c.Argv, argv) && strings.HasPrefix(c.Dir, under) {
+			c.Log = nil
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (l *fakeLedger) CrewOf(ctx context.Context, runID string) (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.runs[runID].Crew, nil
+}
+
 // CheckChanged reads the paths from the receipt's finished event, as the
 // ledger's does: the one naming k.
 func (l *fakeLedger) CheckChanged(ctx context.Context, runID, taskID string, n int, id string, k int) ([]string, error) {

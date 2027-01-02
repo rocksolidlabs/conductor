@@ -21,6 +21,9 @@ import (
 // oldest.
 const maxHandoffs = 10
 
+// conductorName is who a line of the engine's own is from.
+const conductorName = "Conductor"
+
 // handoff is a handoff waiting to be typed into a member: from names the
 // member that reported it, text is the line typed, less its carriage return,
 // and line the short one typed in its place where the member's agent takes
@@ -263,7 +266,7 @@ func (e *Engine) deliver(r *run, m *member, l *session.Local) {
 			continue
 		}
 		h := m.handoffs[0]
-		m.handoffs = slices.Delete(m.handoffs, 0, 1)
+		m.handoffs, m.typing = slices.Delete(m.handoffs, 0, 1), h.from
 		e.mu.Unlock()
 		if h.seq > 0 && !e.typing(r, h.seq) {
 			continue // not recorded: the message waits for the next delivery
@@ -300,6 +303,7 @@ func (e *Engine) deliver(r *run, m *member, l *session.Local) {
 		again := row && !res.Entered && (err == nil || errors.Is(err, session.ErrBoxHoldsText))
 		h.typed, h.pressed = h.typed || res.Typed, h.pressed || row && res.Unconfirmed
 		e.mu.Lock()
+		m.typing = ""
 		switch {
 		case errors.Is(err, session.ErrSubmitPending) && inChat(l):
 			r.note(session.ActivityStatus, "handoff from %s to %s sent to %s's chat: it is delivered once its agent takes it", h.from, m.def.Name, m.def.Name)

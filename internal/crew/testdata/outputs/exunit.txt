@@ -1,0 +1,156 @@
+
+=====[ old in build.1.base ]=====
+Compiling 1 file (.ex)
+Generated calc app
+Running ExUnit with seed: 653391, max_cases: 128
+
+.
+
+  1) test subtracts (CalcTest)
+     test/calc_test.exs:8
+     Assertion with == failed
+     code:  assert Calc.sub(5, 1) == 4
+     left:  6
+     right: 4
+     stacktrace:
+       test/calc_test.exs:9: (test)
+
+.
+Finished in 0.2 seconds (0.00s async, 0.2s sync)
+3 tests, 1 failure
+
+=====[ same1 in build.1.check ]=====
+Compiling 1 file (.ex)
+Generated calc app
+Running ExUnit with seed: 911097, max_cases: 128
+
+..
+
+  1) test subtracts (CalcTest)
+     test/calc_test.exs:8
+     Assertion with == failed
+     code:  assert Calc.sub(5, 1) == 4
+     left:  6
+     right: 4
+     stacktrace:
+       test/calc_test.exs:9: (test)
+
+
+Finished in 0.2 seconds (0.00s async, 0.2s sync)
+3 tests, 1 failure
+
+=====[ same2 in build.1.check ]=====
+Running ExUnit with seed: 825283, max_cases: 128
+
+..
+
+  1) test subtracts (CalcTest)
+     test/calc_test.exs:8
+     Assertion with == failed
+     code:  assert Calc.sub(5, 1) == 4
+     left:  6
+     right: 4
+     stacktrace:
+       test/calc_test.exs:9: (test)
+
+
+Finished in 0.3 seconds (0.00s async, 0.3s sync)
+3 tests, 1 failure
+
+=====[ worse1 in build.3.check ]=====
+Compiling 1 file (.ex)
+Generated calc app
+Running ExUnit with seed: 53419, max_cases: 128
+
+
+
+  1) test subtracts (CalcTest)
+     test/calc_test.exs:8
+     Assertion with == failed
+     code:  assert Calc.sub(5, 1) == 4
+     left:  6
+     right: 4
+     stacktrace:
+       test/calc_test.exs:9: (test)
+
+..
+
+  2) test divides (DivTest)
+     test/div_test.exs:4
+     Assertion with == failed
+     code:  assert Calc.divide(6, 2) == 3
+     left:  12
+     right: 3
+     stacktrace:
+       test/div_test.exs:5: (test)
+
+
+Finished in 0.2 seconds (0.00s async, 0.2s sync)
+4 tests, 2 failures
+
+=====[ worse2 in build.3.check ]=====
+Running ExUnit with seed: 837388, max_cases: 128
+
+
+
+  1) test divides (DivTest)
+     test/div_test.exs:4
+     Assertion with == failed
+     code:  assert Calc.divide(6, 2) == 3
+     left:  12
+     right: 3
+     stacktrace:
+       test/div_test.exs:5: (test)
+
+..
+
+  2) test subtracts (CalcTest)
+     test/calc_test.exs:8
+     Assertion with == failed
+     code:  assert Calc.sub(5, 1) == 4
+     left:  6
+     right: 4
+     stacktrace:
+       test/calc_test.exs:9: (test)
+
+
+Finished in 0.4 seconds (0.00s async, 0.4s sync)
+4 tests, 2 failures
+
+=====[ swap1 in build.4.check ]=====
+Compiling 1 file (.ex)
+Generated calc app
+Running ExUnit with seed: 850805, max_cases: 128
+
+
+
+  1) test divides (DivTest)
+     test/div_test.exs:4
+     Assertion with == failed
+     code:  assert Calc.divide(6, 2) == 3
+     left:  12
+     right: 3
+     stacktrace:
+       test/div_test.exs:5: (test)
+
+...
+Finished in 0.2 seconds (0.00s async, 0.2s sync)
+4 tests, 1 failure
+
+=====[ swap2 in build.4.check ]=====
+Running ExUnit with seed: 659376, max_cases: 128
+
+
+
+  1) test divides (DivTest)
+     test/div_test.exs:4
+     Assertion with == failed
+     code:  assert Calc.divide(6, 2) == 3
+     left:  12
+     right: 3
+     stacktrace:
+       test/div_test.exs:5: (test)
+
+...
+Finished in 0.4 seconds (0.00s async, 0.4s sync)
+4 tests, 1 failure

@@ -917,6 +917,13 @@ describe('tasks in the editor', () => {
     expect(toCrewInput(c).setup).toEqual([{ id: 's', argv: ['true'] }])
     expect(toCrewInput(defaultCrew([]))).not.toHaveProperty('tasks')
   })
+  it('keeps what runs before the check and what beside it through the editor', () => {
+    const tasks: CrewTask[] = [
+      { id: 'build', member: 'a', kind: 'work', instructions: 'X.', checks: [{ id: 'compile', argv: ['make'], builds: true }, { id: 'unit', argv: ['make', 'test'] }] },
+      { id: 'check', member: 'b', kind: 'review', instructions: 'Y.', needs: ['build'], besideTests: true },
+    ]
+    expect(toCrewInput(toDraft({ ...info, tasks })).tasks).toEqual(tasks)
+  })
   it('makes a task id from the member name, not one taken', () => {
     expect(draftTask('builder')).toMatchObject({ id: 'builder', member: 'builder', kind: 'work', instructions: '', needKeys: [] })
     expect(draftTask('builder', ['builder']).id).toBe('builder-2')

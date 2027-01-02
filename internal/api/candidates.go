@@ -64,6 +64,8 @@ type candidateReceipt struct {
 	LogSHA256  string     `json:"logSha256,omitempty"`
 	LogBytes   int64      `json:"logBytes"`
 	LogDropped bool       `json:"logDropped"`
+	// Before says that what it ran fails without the candidate's change too.
+	Before bool `json:"before,omitempty"`
 }
 
 // candidateAccepted is the Accept anyway that took a candidate as its
@@ -107,6 +109,20 @@ type runCandidate struct {
 	// start and by lookups (docs/plans/context-seams.md, CT-3); absent for
 	// none. The task's read lists them.
 	Context int `json:"context,omitempty"`
+	// tests are those that ran beside its review.
+	tests []crew.Test
+}
+
+// test reports whether the receipt r counts for c, and whether what it ran fails
+// without c's change too, and no more of it. Of a test that ran beside the review its
+// last run counts.
+func (c runCandidate) test(r ledger.CheckRow) (counts, before bool) {
+	for _, t := range c.tests {
+		if t.Phase == cmp.Or(r.Phase, ledger.PhaseCheck) && t.ID == r.ID && t.K > 0 {
+			return t.K == r.K, t.State == crew.TestBefore
+		}
+	}
+	return true, false
 }
 
 // taskCandidates is a task's candidates on a page: at most
@@ -375,7 +391,7 @@ func (s *Server) handleRunCandidates(w http.ResponseWriter, r *http.Request) {
 // its commit (a work attempt's result; a review's is the start it
 // reviewed), whether it stands, whether a withdrawal took it back, the
 // Accept anyway that took it, a review's verdict and findings counted,
-// and the receipts of its rows whose subject is that commit.
+// and the receipts of its rows whose subject is that commit and that count.
 func candidateOf(kind string, tr ledger.TaskRow, a ledger.AttemptRow, checks []ledger.CheckRow, accepted map[int]candidateAccepted) runCandidate {
 	var res crew.Result
 	_ = json.Unmarshal([]byte(a.Result), &res)
@@ -384,7 +400,7 @@ func candidateOf(kind string, tr ledger.TaskRow, a ledger.AttemptRow, checks []l
 	subject := a.StartCommit
 	if kind != crew.TaskReview {
 		c.Commit = cmp.Or(a.ResultCommit, res.Commit)
-		subject = c.Commit
+		subject, c.tests = c.Commit, res.Tests
 	} else {
 		c.Verdict = res.Verdict
 		c.Findings = map[string]int{}
@@ -410,10 +426,16 @@ func candidateOf(kind string, tr ledger.TaskRow, a ledger.AttemptRow, checks []l
 		if row.Phase != "" && row.Phase != ledger.PhaseCheck && row.Phase != ledger.PhaseVerify {
 			continue
 		}
+		counts, before := c.test(row)
+		if !counts {
+			continue
+		}
 		if len(c.Receipts) == maxCandidateReceipts {
 			break
 		}
-		c.Receipts = append(c.Receipts, candidateReceiptOf(row))
+		rc := candidateReceiptOf(row)
+		rc.Before = before
+		c.Receipts = append(c.Receipts, rc)
 	}
 	return c
 }

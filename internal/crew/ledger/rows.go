@@ -54,7 +54,8 @@ const (
 // The phases a receipt is of (CheckRow.Phase): a task's check, or a step
 // of a project manifest's phase (EN1); a prerequisite's receipt is a
 // PrerequisiteRow, of the phase PhasePrerequisite. A job is a command an
-// attempt's agent handed over. A step's row runs
+// attempt's agent handed over, and base a test of a result run without its
+// change, on the run's base. A step's row runs
 // started → running → finished, or interrupted, as a check's does.
 const (
 	PhaseCheck        = "check"
@@ -65,10 +66,11 @@ const (
 	PhaseCleanup      = "cleanup"
 	PhasePrerequisite = "prerequisite"
 	PhaseJob          = "job"
+	PhaseBase         = "base"
 )
 
-// A tree's kinds and states (TreeRow): an attempt's worktree or the
-// checkout of its result, resolved (its manifest read, the row put),
+// A tree's kinds and states (TreeRow): an attempt's worktree, the
+// checkout of its result or one of the run's base, resolved (its manifest read, the row put),
 // ready (made usable) and ended (its end recorded). A preview checkout of
 // a candidate (previews.go) is a tree of kind preview, whose rows are the
 // previews table's, never the trees'.
@@ -76,6 +78,7 @@ const (
 	TreeWorktree = "worktree"
 	TreeCheckout = "checkout"
 	TreePreview  = "preview"
+	TreeBase     = "base"
 
 	TreeResolved = "resolved"
 	TreeReady    = "ready"
@@ -336,6 +339,9 @@ const (
 	MaxPayload = 64 << 10
 	// MaxResult bounds an attempt's submitted result (AttemptRow.Result).
 	MaxResult = 256 << 10
+	// MaxTests is what an attempt's result and a task's repair may hold beyond
+	// their bounds: what Conductor adds of the tests beside a review.
+	MaxTests = 32 << 10
 	// MaxCrew bounds the crew JSON kept with a run.
 	MaxCrew = 1 << 20
 	// MaxPackage bounds the launch package kept with a run (RunRow.Package):

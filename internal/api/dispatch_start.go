@@ -21,7 +21,8 @@ import (
 
 // Start on a ticket (#1333): the crew a ticket's work starts with when no
 // person has saved one, a builder and a checker of another vendor, with one
-// work task and the review of it. The server makes it as a plan revision
+// work task and the review of it, which begins beside the work's tests
+// (crew.Task.BesideTests). The server makes it as a plan revision
 // asks for it (dispatch.PlanReady) and saves none: the revision keeps its
 // own copy, as it does of a saved crew. Its updatedAt is zero, which no saved
 // crew's is, and by that the reads know it (planReplies.crewChanged).
@@ -216,7 +217,11 @@ func (s *Server) readyCrew(ctx context.Context, ds *dispatch.Store, key string, 
 			return nil, invalid("the shell is no agent: it neither builds nor checks")
 		}
 	}
-	out := &readyCrew{fresh: true, setup: crewChecks(ask.Setup), checks: crewChecks(ask.Checks)}
+	out := &readyCrew{fresh: true, setup: crewChecks(ask.Setup), checks: crewChecks(ask.Builds)}
+	for i := range out.checks {
+		out.checks[i].Builds = true
+	}
+	out.checks = append(out.checks, crewChecks(ask.Checks)...)
 	id := "ticket-" + strings.ToLower(key)
 	if req.BasedOn != "" {
 		v, err := ds.Plan(ctx, req.BasedOn)
@@ -240,7 +245,7 @@ func (s *Server) readyCrew(ctx context.Context, ds *dispatch.Store, key string, 
 		if builder == nil || checker == nil {
 			return nil, invalid("the crew %s of revision %d is not one builder and one checker: revise it with a saved crew", out.Name, v.N)
 		}
-		if out.fresh = len(ask.Setup)+len(ask.Checks) > 0; !out.fresh {
+		if out.fresh = len(ask.Setup)+len(ask.Builds)+len(ask.Checks) > 0; !out.fresh {
 			moved := giveTo(builder, ask.Builder)
 			if giveTo(checker, ask.Checker) || moved {
 				// No longer the crew it was saved as.
@@ -271,14 +276,15 @@ func (s *Server) readyCrew(ctx context.Context, ds *dispatch.Store, key string, 
 		},
 		Tasks: []crew.Task{
 			{ID: readyWork, Member: readyBuilder, Kind: crew.TaskWork, Instructions: readyWorkText},
-			{ID: readyReview, Member: readyChecker, Kind: crew.TaskReview, Instructions: readyReviewText, Needs: []string{readyWork}},
+			{ID: readyReview, Member: readyChecker, Kind: crew.TaskReview, Instructions: readyReviewText, Needs: []string{readyWork}, BesideTests: true},
 		}}
 	return out, nil
 }
 
 // checked gives a fresh ready-made crew its setup and its checks: the
 // project's manifest at the base (conductor.manifest.json) where it has
-// them, the plan's where it has not. The manifest stays the file's, but one
+// them, the plan's where it has not, what says whether the work builds for
+// itself (buildsBeside). The manifest stays the file's, but one
 // with no setup of its own, which the plan then gives, is copied into the
 // crew with it. The words say why the crew is refused; the error is git's.
 func (rc *readyCrew) checked(ctx context.Context, cwd, base, prefix string) (string, error) {
@@ -294,14 +300,14 @@ func (rc *readyCrew) checked(ctx context.Context, cwd, base, prefix string) (str
 		} else if err != nil {
 			return "", err
 		}
-		if len(m.Verify) > 0 {
-			rc.checks = nil
-		}
 		if len(m.Setup) > 0 || len(rc.setup) == 0 {
 			rc.Manifest = &crew.Manifest{File: true}
 		} else {
 			m.Schema, m.Setup = 0, rc.setup
 			rc.Manifest = &m
+		}
+		if len(m.Verify) > 0 {
+			rc.checks = buildsBeside(rc.checks, m)
 		}
 	case !gitUnresolved(err):
 		return "", err
@@ -313,6 +319,30 @@ func (rc *readyCrew) checked(ctx context.Context, cwd, base, prefix string) (str
 		return "the ready-made crew: " + err.Error(), nil
 	}
 	return "", nil
+}
+
+// buildsBeside is what of the plan's checks runs beside the verify steps of m:
+// those that say whether the work builds, where none of the steps does. One whose id
+// m has already gets another.
+func buildsBeside(checks []crew.Check, m crew.Manifest) []crew.Check {
+	if slices.ContainsFunc(m.Verify, func(c crew.Check) bool { return c.Builds }) {
+		return nil
+	}
+	named := map[string]bool{}
+	for _, c := range slices.Concat(m.Prerequisites, m.Setup, m.Services, m.Verify, m.Cleanup) {
+		named[c.ID] = true
+	}
+	for _, p := range m.Ready {
+		named[p.ID] = true
+	}
+	checks = slices.DeleteFunc(checks, func(c crew.Check) bool { return !c.Builds })
+	for i := range checks {
+		for id, n := checks[i].ID, 2; named[checks[i].ID]; n++ {
+			checks[i].ID = fmt.Sprintf("%.36s-%d", id, n)
+		}
+		named[checks[i].ID] = true
+	}
+	return checks
 }
 
 // pairOf is c's one builder and its one checker: the member who does its

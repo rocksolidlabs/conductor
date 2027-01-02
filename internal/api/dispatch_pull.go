@@ -594,6 +594,8 @@ func pullTextOf(key, fixes string, ch *pullChange, words int) string {
 	for _, r := range ch.verified.Receipts {
 		how := "did not finish"
 		switch {
+		case r.Before:
+			how = "fails without this change too"
 		case r.Exit != nil && *r.Exit == 0 && r.Stable:
 			how = "passed"
 		case r.Exit != nil && *r.Exit == 0:

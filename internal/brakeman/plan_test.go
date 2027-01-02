@@ -1,6 +1,7 @@
 package brakeman
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -111,6 +112,29 @@ func TestAPlanBriefHoldsOnePlanOfItsTicket(t *testing.T) {
 	if !strings.Contains(strings.Join(Words(), "\n"), "A plan request's brief holds exactly one draft_plan/1") {
 		t.Error("the words do not say the plan's rule")
 	}
+}
+
+// The builds and the checks are the work's checks, as many as it may have.
+func TestAPlansBuildsAreAmongItsChecks(t *testing.T) {
+	commands := func(id string, n int) (out []DraftCommand) {
+		for i := range n {
+			out = append(out, DraftCommand{ID: fmt.Sprint(id, i), Argv: []string{"true"}})
+		}
+		return out
+	}
+	with := func(builds, checks int) Brief {
+		b, p := goodBrief(t), planItem(t)
+		p.DraftPlan.Builds, p.DraftPlan.Checks = commands("build-", builds), commands("check-", checks)
+		b.Items = append(b.Items, p)
+		return b
+	}
+	if err := check(with(3, MaxDraftCommands-3)); err != nil {
+		t.Error(err)
+	}
+	wantInvalid(t, check(with(3, MaxDraftCommands-2)), "items[1].checks")
+	broken := with(1, 1)
+	broken.Items[1].DraftPlan.Builds[0].Argv = []string{"make\nall"}
+	wantInvalid(t, check(broken), "items[1].builds[0].argv[0]")
 }
 
 // A command is an argv of printable words, never a line with a newline in

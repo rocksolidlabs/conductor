@@ -3963,7 +3963,7 @@ its run, and on no other.
 | `POST /api/runs/{run}/broadcast` | admin | type a line into members of the run: body `{text, members?, byName?}`, `members` empty or missing for every member; reply `{sent, skipped, unconfirmed?}`, `sent` the names typed into (a chat's member only once its agent took the line), `skipped` entries `{member, reason}` with `reason` `needs_input` (a prompt showing, or the session's turn held for a person: answered at once), `in_turn` (a chat in a turn, or with lines waiting before it, no question showing), `not_running`, `busy` (a member that runs whose session's turn another line held until the broadcast's 15 s bound ran out, or refused for any other reason while it runs: 64 lines waiting for it already, moving between its terminal and its chat, its program's input stalled; nothing typed), `unknown` or `no_enter` (typed, its carriage return left out because a question came up; see Crew runs), and `unconfirmed`, present only when not empty, the names whose line was queued or written and not yet taken by the broadcast's 15 s bound (it may still arrive; never typed again); `400 invalid_request` for a text with nothing left, or over 4096 bytes, once made one line; `404` when unknown |
 | `GET /api/runs/{run}/links` | admin | `{links, published?, republish?}`: the run's share links, each with `runId` and `active`, the viewers attached through it to its members' sessions; with a switchyard configured, `published` says a member is published there now, and `republish: true` that a running member's publication the switchyard ended has not been made again, which the next run link does; `409 run_record` for a run the server keeps only as its record (one that ended before the server last started, or that it let go with the oldest runs), whose page opens from that record: it has no links, and the error's message says why; `404` when unknown |
 | `GET /api/runs/{run}/commands/{command}` | admin | a command's receipt from the managed runs' ledger (#334): `{command: {id, intent, status, receipt?, createdAt}}`, `status` one of `accepted`, `done`, `failed`, `uncertain`; `404 not_found` for a run or command unknown, or one that is not the admin's; `400 invalid_request` for a command id that is not 1 to 32 of letters, digits, `.`, `_`, `~` and `-`. A read: it never acts, so a client that lost a reply looks here before it sends again |
-| `GET /api/runs/{run}/tasks/{task}` | admin | a managed run's task with every attempt (#334, row 6): `{task, attempts}`, `task` as the run reports it (Managed runs) and `attempts` each `{n, sessionId?, worktree?, branch?, start?, result?, state, stage?, error?, startedAt?, endedAt?, submitted?, checkpoint?, steps?, preview?, app?, where?, context?}`, `submitted` what the attempt submitted (`{summary, commit, issues, verdict, findings}`), `steps` its receipts as the steps route below answers them, `preview` its worktree's preview until its close, `app` whether the app behind it is `running`, `starting` or `stopped` (Project manifests, under Managed runs), `previewing` a preview checkout of its result while one is open (A candidate's preview) and `where` where it ran (Where an attempt ran, under Managed runs), absent only from a run record saved before the ledger kept it; `context` the context the attempt was given, as the ledger records it, each `{seq, phase, source, title, ref?, pack?, sha256, bytes, at}` (`phase` `task` for a block given at its start, `lookup` for a lookup's pack; never the text, which the route below gives), absent for an attempt given none, for a run the server holds and one read from the ledger alike; for a run the server no longer holds (evicted, or run by a server before this one) the task and its attempts as the ledger has them, with no `preview` and with the `previewing` the server holds, a result a continuation imported read from the run that made it; `404 not_found` for a run or task neither the server nor the ledger has; `503 ledger_unavailable` for a run not held when there is no ledger to read; `400 invalid_request` for an id that is not shaped as one |
+| `GET /api/runs/{run}/tasks/{task}` | admin | a managed run's task with every attempt (#334, row 6): `{task, attempts}`, `task` as the run reports it (Managed runs) and `attempts` each `{n, sessionId?, worktree?, branch?, start?, result?, state, stage?, error?, startedAt?, endedAt?, submitted?, checkpoint?, steps?, preview?, app?, where?, context?}`, `submitted` what the attempt submitted (`{summary, commit, issues, verdict, findings, doneLines, tests}`), `steps` its receipts as the steps route below answers them, `preview` its worktree's preview until its close, `app` whether the app behind it is `running`, `starting` or `stopped` (Project manifests, under Managed runs), `previewing` a preview checkout of its result while one is open (A candidate's preview) and `where` where it ran (Where an attempt ran, under Managed runs), absent only from a run record saved before the ledger kept it; `context` the context the attempt was given, as the ledger records it, each `{seq, phase, source, title, ref?, pack?, sha256, bytes, at}` (`phase` `task` for a block given at its start, `lookup` for a lookup's pack; never the text, which the route below gives), absent for an attempt given none, for a run the server holds and one read from the ledger alike; for a run the server no longer holds (evicted, or run by a server before this one) the task and its attempts as the ledger has them, with no `preview` and with the `previewing` the server holds, a result a continuation imported read from the run that made it; `404 not_found` for a run or task neither the server nor the ledger has; `503 ledger_unavailable` for a run not held when there is no ledger to read; `400 invalid_request` for an id that is not shaped as one |
 | `GET /api/runs/{run}/tasks/{task}/attempts/{n}/steps` | admin | an attempt's receipts from the ledger (Project manifests below): `{steps}`, by when each started, each `{phase, id, k, state, argv?, url?, dir?, subject?, manifest?, exit?, timedOut?, duration?, error?, ports?, tries, startedAt, finishedAt?, logBytes, logDropped?, logSha256?, where}`, the row whole but for its log, `where` where its command ran (its attempt's; Where an attempt ran, under Managed runs) (`duration` in milliseconds; `exit` once it finished); a run the server let go answers the same; `404 not_found` for a run or attempt the ledger has not; `503 ledger_unavailable`; `400 invalid_request` for an id or number that is not shaped as one |
 | `GET /api/runs/{run}/tasks/{task}/attempts/{n}/steps/{id}/{k}/log` | admin | one receipt's log: `200 text/plain`, the bytes the ledger keeps (at most 1 MiB: the output's head, a line saying how many bytes were dropped, and its last bytes), their SHA-256 in `X-Conductor-Log-SHA256` (exposed to a dev origin's script; a log kept empty answers `200`, empty, with its hash); `404 not_found` for a row the ledger has not, one still running, or one that ended with no log (a check its attempt closed under, a step or prerequisite the recovery concluded); `410 log_dropped` for a log not kept past the run's 64 MiB of logs, a job's past half of them (its hash and tail stay on the row); fetched with the bearer header, never as a link the browser follows |
 | `GET /api/runs/{run}/tasks/{task}/attempts/{n}/steps/{id}/{k}/repair` | admin | the prepared failed-check request of one receipt (Program item RV1, docs/plans/review-repair.md): `{finding, criteria, plan?, ticket?, recheck}`; `finding` a draft note `{kind: "check", intent: "change", message, check}`, `message` a first draft of its words (at most 1,000 characters), `check` the receipt as the ledger keeps it `{source: "ledger", receipt, run, task, attempt, phase, id, k, subject, argv, exit?, signal?, timedOut, killed, stable, state, error?, where, logSha256?, logBytes, tail, class, chosen, quote, previous?}`, `receipt` its identity `<run>/<task>/<n>/<phase>/<id>/<k>`, `argv` whole, `error` cut to 500 bytes, `tail` the log's last 2 KiB, `class` the server's (`code`, `infrastructure`, `flaky`, `unavailable`, `cancelled`, worked out from the receipt's row, its attempt and the same check's receipts on the same commit in the run's chain), `chosen` and `quote` the person's to change (set to the class and the tail), `previous` the attempt before `{attempt, state, stage?, commit?}`; `criteria` `{source: "ticket", acceptance}` from the package of a run a ticket launched, else `{source: "checks", checks}` the task's checks as the crew names them; `plan` `{id, n}` and `ticket` `{id, key}` the launch's; `recheck` `{allowed, run, revision, attempt, commit, why?}`: whether Check again would be taken now, by the engine's own rule, on the newest run of the receipt's chain (`run`, at `revision`), `attempt` and `commit` the candidate as the receipt names it, `why` the words when not ("continue run X first", "attempt 4 failed since, …"); `404 not_found` for a run, attempt or receipt the ledger has not; `409 task_state` for a receipt that did not fail (running, passed) or a cleanup step's; `503 run_changing` while a continuation of the chain is made; whole, under 512 KiB (`MaxRepairReply`) |
@@ -4167,7 +4167,7 @@ the body first: a crew that breaks one of these rules is refused with
 and an unknown `id` (`404`); an agent the catalog does not have is `400 invalid_crew` whatever else
 holds. An error message quotes at most 80 characters of a value, with `…` where
 it was cut. A crew may name its people (People in a crew below), whatever its
-members' start rules. A crew with `tasks` is a managed one (#334): every member's `start.when` is `task` (refused in a crew without tasks), `isolation` is `worktree`, at most 128 tasks, each `{id, member, kind, instructions, needs?, checks?}` with an `id` matching `^[a-z0-9][a-z0-9_-]{0,39}$` and unique, a `member` of the crew, a `kind` of `work` or `review`, `instructions` of at most 8000 characters, `needs` naming other tasks with no cycle (a review needs exactly one work task), and at most 8 `checks`, none for a review, each `{id, argv, timeoutSeconds?}` with an `id` as a task's, `argv` naming a program within the member-args bounds (at most 32 entries of 4096 bytes, 8 KiB in all; never a shell line) and `timeoutSeconds` 1 to 3600 (600 when left out); every member has a task; `setup`, only with tasks, is at most 8 such commands run in every new attempt worktree. A crew with tasks launches as a managed run (Managed runs below) when `crews.managed` is on (`409 managed_off` otherwise) and the ledger is the server's (`503 ledger_unavailable` otherwise); a managed run's members are never started, added or resumed by hand (`409 managed_run`), and its record is continued, not resumed, by the resume route.
+members' start rules. A crew with `tasks` is a managed one (#334): every member's `start.when` is `task` (refused in a crew without tasks), `isolation` is `worktree`, at most 128 tasks, each `{id, member, kind, instructions, needs?, checks?, besideTests?}` with an `id` matching `^[a-z0-9][a-z0-9_-]{0,39}$` and unique, a `member` of the crew, a `kind` of `work` or `review`, `instructions` of at most 8000 characters, `needs` naming other tasks with no cycle (a review needs exactly one work task), and at most 8 `checks`, none for a review, each `{id, argv, timeoutSeconds?, builds?}` with an `id` as a task's, `argv` naming a program within the member-args bounds (at most 32 entries of 4096 bytes, 8 KiB in all; never a shell line) and `timeoutSeconds` 1 to 3600 (600 when left out); `besideTests`, a review's alone, has it begin once the checks with `builds` passed, while the others run (Tests beside a review, under Managed runs); every member has a task; `setup`, only with tasks, is at most 8 such commands run in every new attempt worktree. A crew with tasks launches as a managed run (Managed runs below) when `crews.managed` is on (`409 managed_off` otherwise) and the ledger is the server's (`503 ledger_unavailable` otherwise); a managed run's members are never started, added or resumed by hand (`409 managed_run`), and its record is continued, not resumed, by the resume route.
 People in a crew (docs/plans/decisions.md, HM1): `people`, at most 12, each
 `{name, responsibilities?, note?}`, are the persons who own the crew's
 decisions and its tasks' outcomes: local labels, as Dispatch's people are,
@@ -4307,8 +4307,8 @@ ready?, preview?, verify?, cleanup?}`. `file: true` reads
 `conductor.manifest.json` from the crew's directory at each tree's commit, with
 nothing else set. `prerequisites`, `setup`, `verify` and `cleanup` are at most
 8 steps each and `services` at most 4, each step `{id, argv,
-timeoutSeconds?}` held to a check's bounds; left out, a prerequisite's
-timeout is 60 s, a setup or verify step's 600 s and a cleanup step's 60 s, and
+timeoutSeconds?}` held to a check's bounds, a `verify` step's with `builds?` as
+a check's; left out, a prerequisite's timeout is 60 s, a setup or verify step's 600 s and a cleanup step's 60 s, and
 a service has none (it runs as long as its tree; `timeoutSeconds` is refused
 on it). `ready` is at most 8 probes `{id, argv | url, timeoutSeconds?,
 intervalSeconds?}`, never both `argv` and `url`, the timeout 1 to 3600 (60
@@ -4665,9 +4665,10 @@ right after the agent's command, so that is all of a prompt a session's
 recorded command holds; it is given at a start alone, never where a
 conversation is resumed. The member is `running`, its prompt counted as typed,
 as its session exists. The agent asks its own startup questions first, which a
-person answers as ever, and then begins the prompt's turn by itself. The
-prompt of any other agent, of a member that runs as a chat, of Brakeman's, and
-of a member whose file cannot be written is typed, as follows.
+person answers as ever, and then begins the prompt's turn by itself. The line
+of a Brakeman turn is given as it is, with no file. The prompt of any other
+agent, of a member that runs as a chat, and of a member whose file cannot be
+written is typed, as follows.
 
 A launch, a start or an added member answers once the member's session exists;
 the member is `starting` until its prompt is typed, then `running`. A member is
@@ -5560,7 +5561,8 @@ counted, for a run on another machine and for runs of before this field, and
 is kept with the run.
 
 **Heavy work in line.** What a crew runs that can fill the machine takes a turn:
-a result's checks and `verify` steps, one turn for all of them, and each job its
+a result's checks and `verify` steps, one turn for all of them (and one more for
+those that run again without the change), and each job its
 agents hand over, those of every crew of the server in one line, first come,
 first served. With none at work the next starts at once. Beside others one more
 starts at a look at the machine (every ten seconds) when each of those at work
@@ -5635,6 +5637,62 @@ further check that asks for changes to a fix asks again. A person's own Request
 changes is no fix of a check's, so the check after it may send the work back once
 by itself again, whatever attempts the work has left. In a comparison no check
 asks: it goes on until its attempts are spent.
+
+**Tests beside a review** (#1499). A review with `besideTests` begins as soon as
+the work builds. Of the work's checks and the manifest's `verify` steps those
+with `builds` run first and decide as ever. Then the result is taken, its review
+can start, and the others, its tests, run on in the same checkout, one after
+another. So it is where nothing but this one review needs the result: where another
+task starts from it or checks it too, and in a comparison, all its checks decide
+before it is taken. The ready-made crew's review is one.
+
+The work's `result` has them as `tests`, each `{phase, id, state, k?, base?,
+words?}`: `state` `waits`, `runs`, `passed`, `failed`, `compare` (it fails without
+the change too, and what of it is new is for the review to say) or `before` (the
+review found nothing new in it), `k` its last receipt on the result, absent where
+none was kept, and `base` the receipt of its run without the change,
+`<run>/<task>/<n>/<phase>/<id>/<k>`. The event `task.test` `{task, attempt,
+phase, test, state, k, base, words}` says how each ended. A test passes when it
+exits 0, and nothing is known of any tool's own way to say what failed, so every
+language's are judged alike:
+
+- One that fails runs once more at once, and passed when it passes then.
+- One that failed twice runs on the run's base, in a checkout of its own
+  (`<worktree>.base`, gone after it), which the manifest at the base makes ready and
+  the commands with `builds` build. A `verify` step is that manifest's own of the
+  same id. One that the base has too and that failed on those files before does not
+  run there again. Its receipts there have the phase `base`,
+  its events the tree `base`. One that passes there is `failed`.
+- One that fails there too is `compare`.
+- Where the base cannot be made ready, which the run log says, or its manifest has
+  no such step, it is `failed`; and so is one that could not run at all on the
+  result, or that the ledger could not record.
+
+The review's answer waits for them ("waits for the tests: unit", its `waits`). Each
+that is `failed` is then a finding before the review's own, `{severity: "blocker",
+message, blocks: "test", receipt?}`, and an `approved` is a `needs_changes`: one
+list goes back, once (above), and the next attempt has the whole log of each in
+`.conductor/previous/`. Of one in `compare` the review's agent is asked first (the
+event `result.returned` `{task, attempt, tests}`). It is given
+`.conductor/compare.md` and both outputs, `.conductor/compare/<id>.log` and
+`<id>.without.log`. Where the tests are over when it hands in its result, the answer
+says so (`bad_result`). One that was taken while they ran is handed back to it, its
+task `running` again, and a line in its session says so. `compare.md` has the lines
+printed both times with the change and not without it, but for times and for where the
+checkout is: a help to read the outputs, which decides nothing. The agent hands in
+its result again, with a finding for each thing the change broke and, in its
+`summary`, what it found; the one it handed in before is refused (`bad_result`). An
+`approved` makes the test `before`. It is asked once; where its session has ended or
+a log is not kept, the test is a finding as a `failed` one.
+
+A command that passed before on the same files does not run again: its receipt is
+copied, and the event of the copy names it in `from`. The same files are the same
+git tree, in the same place of a checkout on the same host, made ready the same way
+(the crew's `manifest`, `setup` and the task's checks with `builds`), whatever the
+commit, the attempt or the run. One with `builds` is left out only where every other is, for the
+tests use what it makes. A result taken back ends its tests, a continuation runs
+those that had not ended or were not compared, and an agent that hands one over (`task_job`) is told
+that Conductor runs it itself, and how it went.
 
 An agent reads its task and submits its result through its session's task
 routes (`GET /api/sessions/{id}/task`, `POST /api/sessions/{id}/task/result`
@@ -5878,7 +5936,10 @@ the person, and is not told to submit while its task is blocked. Nor, after
 that `done`, does the work of a turn the agent begins by itself, which only
 sets the question aside (Attention, above, #1456). A question
 whose mark a person clears unanswered leaves the task blocked until the
-session's next entry. An attempt saves a checkpoint (`POST …/task/checkpoint`, `task_checkpoint`, `conductor task
+session's next entry. Whatever an attempt's agent asked a person, the event
+`agent.waited` `{task, attempt, since, until}` says how long it waited, once it
+goes on; and `run.created`, and `run.continued` in a continuation, say which
+Conductor ran the run (`conductor`). An attempt saves a checkpoint (`POST …/task/checkpoint`, `task_checkpoint`, `conductor task
 checkpoint`): what is done, what remains and notes, tied to the commit its
 worktree is at, on the attempt (`attempt.checkpoint`) and in the ledger
 (`task.checkpoint`; at most 16 KiB as kept, refused before anything
@@ -6341,14 +6402,18 @@ ticket has at most 100 revisions. Their changes are `dispatch` events of
 the entity `plan`, naming the revision, its ticket and its project.
 
 **The ready-made crew.** A proposal with `ready: {builder?, checker?, setup?,
-checks?}` takes no saved crew: the server makes one, a member `builder` with
+builds?, checks?}` takes no saved crew: the server makes one, a member `builder` with
 the work task `build` and a member `checker` with the review task `check` of
-it, and the revision alone keeps it. `builder` and `checker` are catalog
-agents' ids; one left out is picked as `GET …/{key}/start` picks it. `setup`
-and `checks` are lists of `{id, argv, timeoutSeconds?}`, a crew's check whose
-limit is an hour when it names none, and hold only for what the project's `conductor.manifest.json` at the base has
-not: its own setup and verify steps win. With `basedOn` and neither `setup`
-nor `checks`, it is that revision's crew instead, whole, with the agents
+it, which begins beside the work's tests (`besideTests`), and the revision alone
+keeps it. `builder` and `checker` are catalog
+agents' ids; one left out is picked as `GET …/{key}/start` picks it. `setup`,
+`builds` and `checks` are lists of `{id, argv, timeoutSeconds?}`, a crew's check whose
+limit is an hour when it names none, `builds` and `checks` at most 8 together.
+They hold only for what the project's `conductor.manifest.json` at the base has
+not: its own setup and verify steps win, and `builds` is left out where one of
+those says `builds`; one of `builds` whose id is a step's gets another (`<id>-2`).
+With `basedOn` and none of the three, it is that revision's
+crew instead, whole, with the agents
 named here in place of its builder's and its checker's; a member given
 another agent loses its arguments, model and account. A based-on revision
 that is not one builder and one checker is `409 invalid`, as are the shell,
@@ -6606,7 +6671,9 @@ order, the attempts that submitted something, each with the commit it
 submitted and the receipts of the checks and verify steps that ran
 against that commit, the receipts being the attempt's rows whose subject
 is the commit, so a receipt is never shown against a commit it did not
-check. Each receipt says where it ran (`native`, the only runtime until
+check. Of a test beside a review (Managed runs) its last run on the commit alone is
+shown, with `before` when it fails without the change too and the review found
+nothing new in it, which is no failure of the candidate. Each receipt says where it ran (`native`, the only runtime until
 another exists), how it ended and its log's SHA-256, which the step log
 route serves with the log; never a pid or a process group.
 
@@ -6618,13 +6685,14 @@ no ticket's, so no close policy is met through it). The link keeps that
 candidate's verification receipt as the ledger had it when the link was
 added, the one fact of a run's evidence Dispatch records, so the close
 policy is a function of Dispatch's own rows: `verified` `{at, passed,
-attempt, receipts: [{phase, id, k, where, exit?, stable, logSha256?}]}`,
+attempt, receipts: [{phase, id, k, where, exit?, stable, logSha256?, before?}]}`,
 at most 16 receipts (the attempt's `check` and `verify` rows whose
 subject is the commit, as the candidates route reads them, each with
 where it ran) and 8 KiB, `passed` when the attempt succeeded and every
 receipt finished with exit 0, stable (a leftover child killed after a
-check exited is no failure of it), and false for a candidate with no
-check at all (one accepted anyway among them). Only an ended attempt's
+check exited is no failure of it), or is `before`, and false for a candidate with no
+check at all (one accepted anyway among them). A task's result whose tests still run
+beside its review, or have still to be compared, is refused. Only an ended attempt's
 candidate is taken, once every one of its receipts is finished (a cancel
 or a stop ends the attempt before the check under it writes its
 interrupted receipt), and a finished receipt never changes, so the
@@ -7941,8 +8009,9 @@ label "Brakeman · <kind> br-n". The member's session is named "Brakeman ·
 br-n" (the label Needs you shows), carries `CONDUCTOR_BRAKEMAN=<request>`
 and, with an account set, the adapter's configuration folder variable
 (`CLAUDE_CONFIG_DIR`) as the account, and its `crew` carries
-`brakeman: {request, quiet}` from its creation. The line typed once the
-session is ready (at most 300 bytes): `Brakeman request br-n (<kind>):
+`brakeman: {request, quiet}` from its creation. Its line (at most 300
+bytes), given with its launch where the agent takes its first prompt there
+and typed once the session is ready elsewhere: `Brakeman request br-n (<kind>):
 read it with the brakeman_request tool or "conductor brakeman request",
 and submit one brief with brief_submit or "conductor brakeman brief".
 Call guide for what you may read, its briefs section for a brief's
@@ -8523,14 +8592,16 @@ them by the make route, each then a ticket under the one the plan is for
 (`parent`), or starts the ticket whole by its plan. The draft names no
 `crew` and takes `acceptance?` (the done lines to add to the ticket's own,
 Markdown, 8 KiB), `leftOut?` (1 KiB), `approach` (3 KiB), `questions?` (at
-most 5 of 300 bytes), `setup?` and `checks?` (at most 8 each, `{id, argv}`,
+most 5 of 300 bytes), `setup?` (at most 8), `builds?` and `checks?` (at most 8
+together; the quick ones that say whether the work builds, and the project's full
+tests), each `{id, argv}`,
 an argv of 1 to 32 words, at most 2 KiB in all, no control character:
-never a shell line) and `from?`; none of a saved crew's fields, as a
+never a shell line, and `from?`; none of a saved crew's fields, as a
 request of any other kind takes none of these. It is kept and changes
 nothing: no command of it is run, and it is not made work here (`400
 invalid_draft`). The page writes it into the ticket once a person approves
 it: the done lines into the ticket's acceptance, the rest into a plan
-revision of the ready-made crew (its `constraints`, `setup` and `checks`),
+revision of the ready-made crew (its `constraints`, `setup`, `builds` and `checks`),
 then approves and launches that, each by its own route.
 
 **Refs** name records: `run:<run>`, `task:<run>/<task>`,

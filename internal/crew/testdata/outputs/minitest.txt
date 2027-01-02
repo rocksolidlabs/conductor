@@ -1,0 +1,122 @@
+
+=====[ old in build.1.base ]=====
+Run options: --seed 58343
+
+# Running:
+
+..F
+
+Finished in 0.006933s, 432.6930 runs/s, 432.6930 assertions/s.
+
+  1) Failure:
+CalcTest#test_subtracts [/p/.conductor/worktrees/r1/build.1.base/test/calc_test.rb:10]:
+Expected: 4
+  Actual: 6
+
+3 runs, 3 assertions, 1 failures, 0 errors, 0 skips
+
+=====[ same1 in build.1.check ]=====
+Run options: --seed 1905
+
+# Running:
+
+.F.
+
+Finished in 0.007202s, 416.5412 runs/s, 416.5412 assertions/s.
+
+  1) Failure:
+CalcTest#test_subtracts [/p/.conductor/worktrees/r1/build.1.check/test/calc_test.rb:10]:
+Expected: 4
+  Actual: 6
+
+3 runs, 3 assertions, 1 failures, 0 errors, 0 skips
+
+=====[ same2 in build.1.check ]=====
+Run options: --seed 30748
+
+# Running:
+
+..F
+
+Finished in 0.005501s, 545.3392 runs/s, 545.3392 assertions/s.
+
+  1) Failure:
+CalcTest#test_subtracts [/p/.conductor/worktrees/r1/build.1.check/test/calc_test.rb:10]:
+Expected: 4
+  Actual: 6
+
+3 runs, 3 assertions, 1 failures, 0 errors, 0 skips
+
+=====[ worse1 in build.3.check ]=====
+Run options: --seed 46481
+
+# Running:
+
+..FF
+
+Finished in 0.004835s, 827.3324 runs/s, 827.3324 assertions/s.
+
+  1) Failure:
+CalcTest#test_subtracts [/p/.conductor/worktrees/r1/build.3.check/test/calc_test.rb:10]:
+Expected: 4
+  Actual: 6
+
+  2) Failure:
+DivTest#test_divides [/p/.conductor/worktrees/r1/build.3.check/test/div_test.rb:6]:
+Expected: 3
+  Actual: 12
+
+4 runs, 4 assertions, 2 failures, 0 errors, 0 skips
+
+=====[ worse2 in build.3.check ]=====
+Run options: --seed 8118
+
+# Running:
+
+FF..
+
+Finished in 0.011075s, 361.1798 runs/s, 361.1798 assertions/s.
+
+  1) Failure:
+DivTest#test_divides [/p/.conductor/worktrees/r1/build.3.check/test/div_test.rb:6]:
+Expected: 3
+  Actual: 12
+
+  2) Failure:
+CalcTest#test_subtracts [/p/.conductor/worktrees/r1/build.3.check/test/calc_test.rb:10]:
+Expected: 4
+  Actual: 6
+
+4 runs, 4 assertions, 2 failures, 0 errors, 0 skips
+
+=====[ swap1 in build.4.check ]=====
+Run options: --seed 49107
+
+# Running:
+
+F...
+
+Finished in 0.005127s, 780.1211 runs/s, 780.1211 assertions/s.
+
+  1) Failure:
+DivTest#test_divides [/p/.conductor/worktrees/r1/build.4.check/test/div_test.rb:6]:
+Expected: 3
+  Actual: 12
+
+4 runs, 4 assertions, 1 failures, 0 errors, 0 skips
+
+=====[ swap2 in build.4.check ]=====
+Run options: --seed 33455
+
+# Running:
+
+F...
+
+Finished in 0.007817s, 511.7189 runs/s, 511.7189 assertions/s.
+
+  1) Failure:
+DivTest#test_divides [/p/.conductor/worktrees/r1/build.4.check/test/div_test.rb:6]:
+Expected: 3
+  Actual: 12
+
+4 runs, 4 assertions, 1 failures, 0 errors, 0 skips

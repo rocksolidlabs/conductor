@@ -15,6 +15,7 @@ import (
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/session"
+	"github.com/rocksolidlabs/conductor/internal/version"
 )
 
 // A continuation (docs/plans/agent-harness-order.md, decision 9; row 8 of
@@ -829,7 +830,7 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 		r.ready()
 		e.settleRun(r)
 		r.note(session.ActivityStatus, "continues %s: %d results kept, %d verified again, %d uncertain launches waiting for a retry, %d messages carried", from.Run.ID, imported, again, uncertain, len(r.messages))
-		w := ev("run.continued", map[string]any{"from": from.Run.ID, "base": r.base, "imported": imported, "reverified": again, "uncertain": uncertain, "messages": len(r.messages), "held": held})
+		w := ev("run.continued", map[string]any{"from": from.Run.ID, "base": r.base, "imported": imported, "reverified": again, "uncertain": uncertain, "messages": len(r.messages), "held": held, "conductor": version.String()})
 		var origin *ledger.OriginRow
 		if r.origin != nil {
 			row := *r.origin
@@ -1020,11 +1021,16 @@ func byN(attempts []ledger.AttemptRow, taskID string, n int) ledger.AttemptRow {
 }
 
 // decodeResult reads an attempt row's result; an empty or unreadable one
-// is empty.
+// is empty. A test that ran as it was written waits: no row says that one runs.
 func decodeResult(raw string) Result {
 	var res Result
 	if raw != "" {
 		_ = json.Unmarshal([]byte(raw), &res)
+	}
+	for i := range res.Tests {
+		if res.Tests[i].Open() {
+			res.Tests[i].State = TestWaits
+		}
 	}
 	return res
 }
@@ -1032,7 +1038,7 @@ func decodeResult(raw string) Result {
 // importedResult is the result row names, as its attempt's row ra has it.
 func importedResult(row ledger.TaskRow, ra ledger.AttemptRow) *taskResult {
 	res := decodeResult(ra.Result)
-	out := &taskResult{attempt: row.ResultAttempt, commit: row.ResultCommit, summary: res.Summary, issues: res.Issues, verdict: cmp.Or(res.Verdict, row.Verdict), findings: res.Findings, lines: res.DoneLines, at: ra.ClosedAt, branch: ra.Branch, fix: res.Fix}
+	out := &taskResult{attempt: row.ResultAttempt, commit: row.ResultCommit, summary: res.Summary, issues: res.Issues, verdict: cmp.Or(res.Verdict, row.Verdict), findings: res.Findings, lines: res.DoneLines, at: ra.ClosedAt, branch: ra.Branch, fix: res.Fix, tests: res.Tests}
 	if out.at.IsZero() {
 		out.at = time.Now().UTC()
 	}
@@ -1040,6 +1046,9 @@ func importedResult(row ledger.TaskRow, ra ledger.AttemptRow) *taskResult {
 		// The review's candidate, the source attempt's start: a dependent
 		// starts there in the continuation too (#351).
 		out.reviewed = ra.StartCommit
+	}
+	if slices.ContainsFunc(out.tests, Test.Pending) {
+		out.again = &candidate{n: ra.N, commit: ra.ResultCommit, start: ra.StartCommit, result: res}
 	}
 	return out
 }
@@ -1052,7 +1061,6 @@ func importedResult(row ledger.TaskRow, ra ledger.AttemptRow) *taskResult {
 // (dispatchCandidate). The caller holds e.mu, in the pump.
 func (e *Engine) reverify(r *run, t *task, m *member) {
 	c := *t.candidate
-	t.candidate = nil
 	ctx, cancel := context.WithCancel(r.ctx)
 	n := t.next()
 	start := c.start
@@ -1085,13 +1093,13 @@ func (e *Engine) dispatchCandidate(ctx context.Context, r *run, a *attempt, c ca
 		a.provisional = false
 		a.launchedAt = time.Now().UTC()
 		a.result, a.submitted, a.state = c.commit, &res, ledger.AttemptVerifying
-		t.state = ledger.TaskVerifying
+		t.state, t.candidate = ledger.TaskVerifying, nil
 		r.markAttempt(a)
 		r.markTask(t)
 		return ev("result.reverified", map[string]any{"task": t.def.ID, "attempt": a.n, "commit": c.commit, "of": c.n})
 	}, func() {
 		a.provisional, a.result, a.submitted, a.state = true, "", nil, ledger.AttemptReserved
-		t.state = ledger.TaskRunning
+		t.state, t.candidate = ledger.TaskRunning, &c
 	})
 	if err != nil {
 		_ = e.transact(context.Background(), r, func() tx {
@@ -1350,7 +1358,7 @@ func taskStateOfRow(st *TaskState, row ledger.TaskRow, hasRow bool, attempts []l
 				ra = imp
 			}
 			res := decodeResult(ra.Result)
-			st.Result = &ResultState{Attempt: row.ResultAttempt, Commit: row.ResultCommit, Summary: res.Summary, Issues: res.Issues, Verdict: row.Verdict, Findings: res.Findings, DoneLines: res.DoneLines, At: ra.ClosedAt}
+			st.Result = &ResultState{Attempt: row.ResultAttempt, Commit: row.ResultCommit, Summary: res.Summary, Issues: res.Issues, Verdict: row.Verdict, Findings: res.Findings, DoneLines: res.DoneLines, At: ra.ClosedAt, Tests: res.Tests}
 		}
 	}
 	var la ledger.AttemptRow

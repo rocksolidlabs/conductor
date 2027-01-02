@@ -272,9 +272,11 @@ class Sitting:
         left_out = {"source", "replaces", "available", "version", "identity", "path", "opensChat", "protocol"}
         self.do("POST", "/api/catalog", {**{k: v for k, v in got.items() if k not in left_out}, **change})
 
-    def crew(self, name, check):
-        """The run of a new crew: a builder, and a checker told check."""
+    def crew(self, name, check, tests=()):
+        """The run of a new crew: a builder, and a checker told check, whose work tests are run on beside that."""
         tasks = [{"id": "build", "member": "builder", "kind": "work", "instructions": "Make it."}, {"id": "check", "member": "checker", "kind": "review", "instructions": check, "needs": ["build"]}]
+        if tests:
+            tasks[0]["checks"], tasks[1]["besideTests"] = list(tests), True
         members = [{"name": n, "agentId": "robot", "prompt": "", "start": {"when": "task"}} for n in ("builder", "checker")]
         crew = self.do("POST", "/api/crews", {"name": name, "goal": "make it", "cwd": str(self.root / "home" / "repo"), "where": "server", "isolation": "worktree", "members": members, "tasks": tasks})
         return self.do("POST", f"/api/crews/{crew.get('crew', crew)['id']}/launch", {})["run"]["id"]
@@ -311,7 +313,7 @@ class Sitting:
         self.ends(self.crew("Crew " + tag, "Read it."))
         session = self.do("POST", "/api/sessions", {"agentId": "shell", "name": "Shell " + tag, "cwd": str(self.root / "home" / "repo")})
         self.do("DELETE", "/api/sessions/" + session.get("session", session)["id"])
-        if not first:  # What the published release has no route or field for yet: the last launch's effort, its place, and a check that asks a person.
+        if not first:  # What the published release has no route or field for yet: the last launch's effort, its place, a check that asks a person, and tests beside one.
             session = self.do("POST", "/api/sessions", {"agentId": "thinker", "effort": "high", "cwd": str(self.root / "home" / "repo")})
             self.do("DELETE", "/api/sessions/" + session.get("session", session)["id"])
             said["/api/launch/last", "models.thinker.effort"] = "high"
@@ -320,6 +322,8 @@ class Sitting:
             run = self.crew("Asks " + tag, "Find a fault.")
             self.wait("ask a person", lambda: self.do("GET", "/api/runs/" + run)["run"]["tasks"][1]["state"] == "failed")
             said["/api/runs/" + run, "run.tasks.1.reason"] = "1 finding after the fix"
+            run = self.ends(self.crew("Tests " + tag, "Read it.", [{"id": "builds", "argv": ["true"], "builds": True}, {"id": "tests", "argv": ["true"]}]))
+            said["/api/runs/" + run, "run.tasks.0.result.tests.0.state"] = "passed"
         return said
 
     def said(self):

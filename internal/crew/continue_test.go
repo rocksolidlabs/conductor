@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
+	"github.com/rocksolidlabs/conductor/internal/version"
 )
 
 // interrupt leaves the ledger's rows as the owner's recovery would after
@@ -89,8 +90,8 @@ func TestAContinuationKeepsResultsAndTakesUpTheRest(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Contains(l.kinds(next.ID), "run.continued") {
-		t.Fatalf("events: %v", l.kinds(next.ID))
+	if p := l.payloads(next.ID, "run.continued"); len(p) != 1 || p[0]["conductor"] != version.String() {
+		t.Fatalf("which Conductor continued it: %v of %v", p, l.kinds(next.ID))
 	}
 	// The rest: docs, then site at docs' result; the continuation succeeds.
 	commitResult(t, e2, d, "docs.txt", "d\n", "docs")

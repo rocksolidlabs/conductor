@@ -903,6 +903,7 @@ func writeChangeRequest(b *strings.Builder, f TaskFile) {
 		}
 		b.WriteString("\n\n")
 		writeFindings(b, rp.Findings)
+		writeTestLogs(b, rp)
 		if len(rp.Findings) > 0 {
 			b.WriteString("\n")
 		}

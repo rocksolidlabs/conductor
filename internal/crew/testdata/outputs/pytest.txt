@@ -1,0 +1,185 @@
+
+=====[ old in build.1.base ]=====
+============================= test session starts ==============================
+platform linux -- Python 3.11.14, pytest-9.0.3, pluggy-1.6.0
+rootdir: /p/.conductor/worktrees/r1/build.1.base
+plugins: anyio-4.11.0
+collected 3 items
+
+test_calc.py .F.                                                         [100%]
+
+=================================== FAILURES ===================================
+________________________________ test_subtracts ________________________________
+
+    def test_subtracts():
+>       assert calc.sub(5, 1) == 4
+E       assert 6 == 4
+E        +  where 6 = <function sub at 0x74c3e57ba2a0>(5, 1)
+E        +    where <function sub at 0x74c3e57ba2a0> = calc.sub
+
+test_calc.py:9: AssertionError
+=========================== short test summary info ============================
+FAILED test_calc.py::test_subtracts - assert 6 == 4
+========================= 1 failed, 2 passed in 0.16s ==========================
+
+=====[ same1 in build.1.check ]=====
+============================= test session starts ==============================
+platform linux -- Python 3.11.14, pytest-9.0.3, pluggy-1.6.0
+rootdir: /p/.conductor/worktrees/r1/build.1.check
+plugins: anyio-4.11.0
+collected 3 items
+
+test_calc.py .F.                                                         [100%]
+
+=================================== FAILURES ===================================
+________________________________ test_subtracts ________________________________
+
+    def test_subtracts():
+>       assert calc.sub(5, 1) == 4
+E       assert 6 == 4
+E        +  where 6 = <function sub at 0x718eb6bee2a0>(5, 1)
+E        +    where <function sub at 0x718eb6bee2a0> = calc.sub
+
+test_calc.py:9: AssertionError
+=========================== short test summary info ============================
+FAILED test_calc.py::test_subtracts - assert 6 == 4
+========================= 1 failed, 2 passed in 0.23s ==========================
+
+=====[ same2 in build.1.check ]=====
+============================= test session starts ==============================
+platform linux -- Python 3.11.14, pytest-9.0.3, pluggy-1.6.0
+rootdir: /p/.conductor/worktrees/r1/build.1.check
+plugins: anyio-4.11.0
+collected 3 items
+
+test_calc.py .F.                                                         [100%]
+
+=================================== FAILURES ===================================
+________________________________ test_subtracts ________________________________
+
+    def test_subtracts():
+>       assert calc.sub(5, 1) == 4
+E       assert 6 == 4
+E        +  where 6 = <function sub at 0x7ade7d3c23e0>(5, 1)
+E        +    where <function sub at 0x7ade7d3c23e0> = calc.sub
+
+test_calc.py:9: AssertionError
+=========================== short test summary info ============================
+FAILED test_calc.py::test_subtracts - assert 6 == 4
+========================= 1 failed, 2 passed in 0.28s ==========================
+
+=====[ worse1 in build.3.check ]=====
+============================= test session starts ==============================
+platform linux -- Python 3.11.14, pytest-9.0.3, pluggy-1.6.0
+rootdir: /p/.conductor/worktrees/r1/build.3.check
+plugins: anyio-4.11.0
+collected 4 items
+
+test_calc.py .F.                                                         [ 75%]
+test_div.py F                                                            [100%]
+
+=================================== FAILURES ===================================
+________________________________ test_subtracts ________________________________
+
+    def test_subtracts():
+>       assert calc.sub(5, 1) == 4
+E       assert 6 == 4
+E        +  where 6 = <function sub at 0x7caf5a3ba2a0>(5, 1)
+E        +    where <function sub at 0x7caf5a3ba2a0> = calc.sub
+
+test_calc.py:9: AssertionError
+_________________________________ test_divides _________________________________
+
+    def test_divides():
+>       assert calc.div(6, 2) == 3
+E       assert 12 == 3
+E        +  where 12 = <function div at 0x7caf5a3ba3e0>(6, 2)
+E        +    where <function div at 0x7caf5a3ba3e0> = calc.div
+
+test_div.py:5: AssertionError
+=========================== short test summary info ============================
+FAILED test_calc.py::test_subtracts - assert 6 == 4
+FAILED test_div.py::test_divides - assert 12 == 3
+========================= 2 failed, 2 passed in 0.30s ==========================
+
+=====[ worse2 in build.3.check ]=====
+============================= test session starts ==============================
+platform linux -- Python 3.11.14, pytest-9.0.3, pluggy-1.6.0
+rootdir: /p/.conductor/worktrees/r1/build.3.check
+plugins: anyio-4.11.0
+collected 4 items
+
+test_calc.py .F.                                                         [ 75%]
+test_div.py F                                                            [100%]
+
+=================================== FAILURES ===================================
+________________________________ test_subtracts ________________________________
+
+    def test_subtracts():
+>       assert calc.sub(5, 1) == 4
+E       assert 6 == 4
+E        +  where 6 = <function sub at 0x7601f91c23e0>(5, 1)
+E        +    where <function sub at 0x7601f91c23e0> = calc.sub
+
+test_calc.py:9: AssertionError
+_________________________________ test_divides _________________________________
+
+    def test_divides():
+>       assert calc.div(6, 2) == 3
+E       assert 12 == 3
+E        +  where 12 = <function div at 0x7601f91c2520>(6, 2)
+E        +    where <function div at 0x7601f91c2520> = calc.div
+
+test_div.py:5: AssertionError
+=========================== short test summary info ============================
+FAILED test_calc.py::test_subtracts - assert 6 == 4
+FAILED test_div.py::test_divides - assert 12 == 3
+========================= 2 failed, 2 passed in 0.30s ==========================
+
+=====[ swap1 in build.4.check ]=====
+============================= test session starts ==============================
+platform linux -- Python 3.11.14, pytest-9.0.3, pluggy-1.6.0
+rootdir: /p/.conductor/worktrees/r1/build.4.check
+plugins: anyio-4.11.0
+collected 4 items
+
+test_calc.py ...                                                         [ 75%]
+test_div.py F                                                            [100%]
+
+=================================== FAILURES ===================================
+_________________________________ test_divides _________________________________
+
+    def test_divides():
+>       assert calc.div(6, 2) == 3
+E       assert 12 == 3
+E        +  where 12 = <function div at 0x7373095aa3e0>(6, 2)
+E        +    where <function div at 0x7373095aa3e0> = calc.div
+
+test_div.py:5: AssertionError
+=========================== short test summary info ============================
+FAILED test_div.py::test_divides - assert 12 == 3
+========================= 1 failed, 3 passed in 0.33s ==========================
+
+=====[ swap2 in build.4.check ]=====
+============================= test session starts ==============================
+platform linux -- Python 3.11.14, pytest-9.0.3, pluggy-1.6.0
+rootdir: /p/.conductor/worktrees/r1/build.4.check
+plugins: anyio-4.11.0
+collected 4 items
+
+test_calc.py ...                                                         [ 75%]
+test_div.py F                                                            [100%]
+
+=================================== FAILURES ===================================
+_________________________________ test_divides _________________________________
+
+    def test_divides():
+>       assert calc.div(6, 2) == 3
+E       assert 12 == 3
+E        +  where 12 = <function div at 0x706dd49c6520>(6, 2)
+E        +    where <function div at 0x706dd49c6520> = calc.div
+
+test_div.py:5: AssertionError
+=========================== short test summary info ============================
+FAILED test_div.py::test_divides - assert 12 == 3
+========================= 1 failed, 3 passed in 0.26s ==========================

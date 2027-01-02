@@ -85,6 +85,7 @@ export function liftSetup<T extends { setup?: CrewCheck[]; manifest?: CrewManife
 /** A task as the server accepts it: its fields and nothing else; empty needs and checks, and no owner, left out. */
 export function toCrewTask(t: CrewTask): CrewTask {
   const out: CrewTask = { id: t.id, member: t.member, kind: t.kind, instructions: t.instructions }
+  if (t.besideTests) out.besideTests = true
   if (t.needs?.length) out.needs = [...t.needs]
   if (t.checks?.length) out.checks = t.checks.map(toCrewCheck)
   if (t.owner) out.owner = t.owner
@@ -244,6 +245,7 @@ export function peopleRowProblems(i: number, c: PeopleShape): string[] {
 export function toCrewCheck(c: CrewCheck): CrewCheck {
   const out: CrewCheck = { id: c.id, argv: [...c.argv] }
   if (c.timeoutSeconds) out.timeoutSeconds = c.timeoutSeconds
+  if (c.builds) out.builds = true
   return out
 }
 
@@ -331,6 +333,7 @@ export function draftTasks(
       needKeys: (t.needs ?? []).map((n) => keyOf.get(n)).filter((k): k is number => k !== undefined),
       checks: t.checks?.map((c) => ({ ...toCrewCheck(c) })),
     }
+    if (t.besideTests) out.besideTests = true
     if (t.owner) {
       out.owner = t.owner
       out.ownerKey = people.find((p) => p.name === t.owner)?.key
@@ -346,6 +349,7 @@ export function plainTasks(tasks: ReadonlyArray<CrewTask | DraftTask>): CrewTask
   return tasks.map((t) => {
     if (!('key' in t)) return t
     const out: CrewTask = { id: t.id, member: t.member, kind: t.kind, instructions: t.instructions }
+    if (t.besideTests) out.besideTests = true
     const needs = t.needKeys.map((k) => idOf.get(k)).filter((id): id is string => id !== undefined)
     if (needs.length) out.needs = needs
     if (t.checks?.length) out.checks = t.checks.map(toCrewCheck)

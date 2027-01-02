@@ -1,0 +1,159 @@
+
+=====[ old in build.1.base ]=====
+
+#   Failed test 'subtracts'
+#   at t/calc.t line 5.
+#          got: '6'
+#     expected: '4'
+# Looks like you failed 1 test of 3.
+t/calc.t .. 
+Dubious, test returned 1 (wstat 256, 0x100)
+Failed 1/3 subtests 
+
+Test Summary Report
+-------------------
+t/calc.t (Wstat: 256 Tests: 3 Failed: 1)
+  Failed test:  2
+  Non-zero exit status: 1
+Files=1, Tests=3,  1 wallclock secs ( 0.05 usr  0.02 sys +  0.11 cusr  0.05 csys =  0.23 CPU)
+Result: FAIL
+
+=====[ same1 in build.1.check ]=====
+
+#   Failed test 'subtracts'
+#   at t/calc.t line 5.
+#          got: '6'
+#     expected: '4'
+# Looks like you failed 1 test of 3.
+t/calc.t .. 
+Dubious, test returned 1 (wstat 256, 0x100)
+Failed 1/3 subtests 
+
+Test Summary Report
+-------------------
+t/calc.t (Wstat: 256 Tests: 3 Failed: 1)
+  Failed test:  2
+  Non-zero exit status: 1
+Files=1, Tests=3,  0 wallclock secs ( 0.07 usr  0.02 sys +  0.18 cusr  0.06 csys =  0.33 CPU)
+Result: FAIL
+
+=====[ same2 in build.1.check ]=====
+
+#   Failed test 'subtracts'
+#   at t/calc.t line 5.
+#          got: '6'
+#     expected: '4'
+# Looks like you failed 1 test of 3.
+t/calc.t .. 
+Dubious, test returned 1 (wstat 256, 0x100)
+Failed 1/3 subtests 
+
+Test Summary Report
+-------------------
+t/calc.t (Wstat: 256 Tests: 3 Failed: 1)
+  Failed test:  2
+  Non-zero exit status: 1
+Files=1, Tests=3,  0 wallclock secs ( 0.04 usr  0.02 sys +  0.11 cusr  0.04 csys =  0.21 CPU)
+Result: FAIL
+
+=====[ worse1 in build.3.check ]=====
+
+#   Failed test 'subtracts'
+#   at t/calc.t line 5.
+#          got: '6'
+#     expected: '4'
+# Looks like you failed 1 test of 3.
+t/calc.t .. 
+Dubious, test returned 1 (wstat 256, 0x100)
+Failed 1/3 subtests 
+
+#   Failed test 'divides'
+#   at t/div.t line 4.
+#          got: '12'
+#     expected: '3'
+# Looks like you failed 1 test of 1.
+t/div.t ... 
+Dubious, test returned 1 (wstat 256, 0x100)
+Failed 1/1 subtests 
+
+Test Summary Report
+-------------------
+t/calc.t (Wstat: 256 Tests: 3 Failed: 1)
+  Failed test:  2
+  Non-zero exit status: 1
+t/div.t (Wstat: 256 Tests: 1 Failed: 1)
+  Failed test:  1
+  Non-zero exit status: 1
+Files=2, Tests=4,  1 wallclock secs ( 0.20 usr  0.04 sys +  0.51 cusr  0.17 csys =  0.92 CPU)
+Result: FAIL
+
+=====[ worse2 in build.3.check ]=====
+
+#   Failed test 'subtracts'
+#   at t/calc.t line 5.
+#          got: '6'
+#     expected: '4'
+# Looks like you failed 1 test of 3.
+t/calc.t .. 
+Dubious, test returned 1 (wstat 256, 0x100)
+Failed 1/3 subtests 
+
+#   Failed test 'divides'
+#   at t/div.t line 4.
+#          got: '12'
+#     expected: '3'
+# Looks like you failed 1 test of 1.
+t/div.t ... 
+Dubious, test returned 1 (wstat 256, 0x100)
+Failed 1/1 subtests 
+
+Test Summary Report
+-------------------
+t/calc.t (Wstat: 256 Tests: 3 Failed: 1)
+  Failed test:  2
+  Non-zero exit status: 1
+t/div.t (Wstat: 256 Tests: 1 Failed: 1)
+  Failed test:  1
+  Non-zero exit status: 1
+Files=2, Tests=4,  1 wallclock secs ( 0.07 usr  0.04 sys +  0.57 cusr  0.15 csys =  0.83 CPU)
+Result: FAIL
+
+=====[ swap1 in build.4.check ]=====
+t/calc.t .. ok
+
+#   Failed test 'divides'
+#   at t/div.t line 4.
+#          got: '12'
+#     expected: '3'
+# Looks like you failed 1 test of 1.
+t/div.t ... 
+Dubious, test returned 1 (wstat 256, 0x100)
+Failed 1/1 subtests 
+
+Test Summary Report
+-------------------
+t/div.t (Wstat: 256 Tests: 1 Failed: 1)
+  Failed test:  1
+  Non-zero exit status: 1
+Files=2, Tests=4,  1 wallclock secs ( 0.11 usr  0.05 sys +  0.53 cusr  0.17 csys =  0.86 CPU)
+Result: FAIL
+
+=====[ swap2 in build.4.check ]=====
+t/calc.t .. ok
+
+#   Failed test 'divides'
+#   at t/div.t line 4.
+#          got: '12'
+#     expected: '3'
+# Looks like you failed 1 test of 1.
+t/div.t ... 
+Dubious, test returned 1 (wstat 256, 0x100)
+Failed 1/1 subtests 
+
+Test Summary Report
+-------------------
+t/div.t (Wstat: 256 Tests: 1 Failed: 1)
+  Failed test:  1
+  Non-zero exit status: 1
+Files=2, Tests=4,  1 wallclock secs ( 0.10 usr  0.03 sys +  0.54 cusr  0.17 csys =  0.84 CPU)
+Result: FAIL

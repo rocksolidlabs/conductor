@@ -438,6 +438,40 @@ Not here: a ticket whose plan is approved already, and a crew an agent forms,
 get no proposed split; nothing says before the press that every session place
 is taken.
 
+## Tests where they count (#1499; 2027-01-02)
+
+The five lines of the same plan's fourth step, for the crew that Start makes.
+
+- **The builder runs only the tests of its own change.** Its task says so and
+  leaves the full tests to Conductor; one it hands over all the same is answered
+  with that (`internal/crew/tests.go`).
+- **Work that does not even build goes back at once**, before the checker spends
+  tokens on it. The plan has a box for it, Build, beside Setup and Tests: the quick
+  commands, such as a compile or a type check.
+- **While the checker tries the app, Conductor runs the full tests, and everything
+  comes back in one list.** The checker's answer waits for them ("waits for the
+  tests: unit"). A test that the change broke is in the list before what the checker
+  found, its whole log beside the builder's next task, and all of it is fixed once.
+  The run's page shows each test with the work it tested.
+- **A test that fails runs once more by itself, and if it fails without the change
+  too, it is not held against the crew.** Conductor knows no test tool by its name,
+  so this is the same for every language: a test is a command of the project's own,
+  which passes when it exits 0. What failed twice runs on the version without the
+  change, and the change broke what passes there. A suite that failed there already
+  may hide a new failure, and no rule can tell for every tool. So the checker reads
+  both outputs before its answer counts, and says what the change broke. It is shown
+  the lines that are new with the change, which is tried on what fifteen test tools of
+  eleven languages print (`internal/crew/testdata/outputs`: C, C#, Elixir, Go, Java,
+  JavaScript, Perl, PHP, Python, Ruby and Rust).
+- **A version that has passed is not tested again.** Another try with the same files,
+  the crew started again and another crew get the result that is there, unless the
+  plan's setup or build is another.
+
+Not here: a command that asks for the ticket's own goal, such as `test -f NEW.md`,
+fails without the change too, so it holds nobody; the checker tries each done line.
+In a saved crew, in a comparison and where another task needs the work too, all the
+tests pass before the work is taken, as ever, and nothing runs twice.
+
 ## Start on a ticket (#1333; 2026-12-22)
 
 - **Start is the ticket page's main action** (`DispatchStart.vue`). With an
@@ -462,7 +496,7 @@ is taken.
   another run on the ticket.
 - **With no plan, Start has one drafted** from the project's code, read-only,
   by Brakeman or, where it is off, the builder's agent: the done lines, what
-  is left out, the approach, the checks, the setup and the open questions.
+  is left out, the approach, the setup, the build, the tests and the open questions.
   Each can be changed. Approve and start saves the done lines to the ticket
   and starts; nothing is built or run before it.
 - **A project with no `AGENTS.md` or `CLAUDE.md`** is offered a ticket that

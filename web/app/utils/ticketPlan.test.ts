@@ -10,6 +10,7 @@ const draft: PlanDraft = {
   approach: 'Key by locale in `cache/key.go`.',
   questions: ['Is a page with no locale cached?', 'And an old one?'],
   setup: [{ id: 'deps', argv: ['npm', 'ci'] }],
+  builds: [{ id: 'compile', argv: ['go', 'build', './...'] }],
   checks: [{ id: 'test', argv: ['go', 'test', './cache/...'] }, { id: 'odd', argv: ['sh', `it's "both" here`] }],
 }
 
@@ -45,16 +46,16 @@ describe('the plan as it is approved', () => {
     e.answers[0] = 'No.'
     expect(e.acceptance.startsWith('It is fast.\n')).toBe(true)
     expect(planOf(e, draft, { builder: 'one', checker: 'two' })).toEqual({
-      ready: { builder: 'one', checker: 'two', setup: draft.setup, checks: draft.checks },
+      ready: { builder: 'one', checker: 'two', setup: draft.setup, builds: draft.builds, checks: draft.checks },
       constraints:
         '### Left out\n\nThe file format.\n\n### Approach\n\nKey by locale in `cache/key.go`.\n\n### Questions\n\n- Is a page with no locale cached?\n  Answer: No.\n- And an old one?\n  Not answered: say in the result what was chosen.',
     })
     expect(planConstraints({ ...e, leftOut: ' ', approach: '', questions: [] })).toBe('')
   })
-  it('gives a check and a setup step an id of its own each', () => {
-    const e = planEdits({ ...draft, setup: [{ id: 'test', argv: ['true'] }] }, '')
-    const { ready } = planOf(e, { ...draft, setup: [{ id: 'test', argv: ['true'] }] }, { builder: 'one', checker: 'two' })
-    expect([...ready!.setup!, ...ready!.checks!].map((c) => c.id)).toEqual(['test', 'check-1', 'odd'])
+  it('gives a setup step, a build and a test an id of its own each', () => {
+    const d = { ...draft, setup: [{ id: 'test', argv: ['true'] }], builds: [{ id: 'test', argv: ['make'] }, { id: 'odd', argv: ['make', 'all'] }] }
+    const { ready } = planOf(planEdits(d, ''), d, { builder: 'one', checker: 'two' })
+    expect([...ready!.setup!, ...ready!.builds!, ...ready!.checks!].map((c) => c.id)).toEqual(['test', 'build-1', 'odd', 'check-1', 'check-2'])
   })
   it('says what stops the approval', () => {
     const e = planEdits(draft, '')
@@ -62,7 +63,10 @@ describe('the plan as it is approved', () => {
     expect(planProblem({ ...e, acceptance: ' ' }, draft)).toContain('done lines')
     expect(planProblem({ ...e, approach: 'é'.repeat(4 << 10) }, draft)).toContain('8 KiB')
     expect(planProblem({ ...e, checks: 'go test "x' }, draft)).toContain('quote')
-    expect(planProblem({ ...e, checks: Array.from({ length: PLAN_COMMANDS + 1 }, () => 'true').join('\n') }, draft)).toContain('8 checks')
+    expect(planProblem({ ...e, builds: 'go build "x' }, draft)).toContain('quote')
+    const many = (n: number) => Array.from({ length: n }, () => 'true').join('\n')
+    expect(planProblem({ ...e, builds: many(4), checks: many(PLAN_COMMANDS - 4) }, draft)).toBe('')
+    expect(planProblem({ ...e, builds: many(4), checks: many(PLAN_COMMANDS - 3) }, draft)).toContain('8 builds and tests together')
   })
 })
 

@@ -319,6 +319,7 @@ export type BriefItem =
       approach?: string
       questions?: string[]
       setup?: Array<{ id: string; argv: string[] }>
+      builds?: Array<{ id: string; argv: string[] }>
       checks?: Array<{ id: string; argv: string[] }>
       from?: string[]
     }
