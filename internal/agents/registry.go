@@ -76,6 +76,18 @@ func TrustArgsFor(agentID, dir string, args []string, roots func() []string) []s
 	return a.TrustArgs(dir, args, roots)
 }
 
+// SaveTrust marks the folder dir, in which a launch of the adapter agentID starts,
+// trusted in that agent's settings (Adapter.SaveTrust), if that is where it keeps
+// it: by the last of roots, its repository's main checkout (crew.RepoRoots).
+func SaveTrust(agentID, dir string, getenv func(string) string, roots func() []string) error {
+	a, ok := Get(agentID)
+	if !ok || a.SaveTrust == nil {
+		return nil
+	}
+	dirs := roots()
+	return a.SaveTrust(getenv, dir, dirs[len(dirs)-1])
+}
+
 // ConfirmsSubmit reports whether the adapter agentID reports taking a prompt
 // with the agent's signal (Adapter.ConfirmsSubmit, through its hooks).
 func ConfirmsSubmit(agentID string, sig catalog.Signal) bool {

@@ -1,6 +1,9 @@
 package api
 
 import (
+	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -8,8 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rocksolidlabs/conductor/ext/local"
 	"github.com/rocksolidlabs/conductor/internal/agents"
 	"github.com/rocksolidlabs/conductor/internal/config"
+	"github.com/rocksolidlabs/conductor/internal/session/sessiontest"
 )
 
 // yoloScript prints the arguments it was given and two variables, then waits.
@@ -183,6 +188,86 @@ func TestAntigravityTrustGoesWithYolo(t *testing.T) {
 		if got := commandOf(info); !slices.Equal(got, append(slices.Clone(yoloScript), tc.want...)) {
 			t.Errorf("yolo %v, its own %q: command %q", tc.yolo, tc.args, got)
 		}
+	}
+}
+
+// claudeHome makes the home of this test's agents one in which Claude Code ran
+// before, and answers whether its settings there trust a folder.
+func claudeHome(t *testing.T) (trusts func(dir string) bool) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	claudeSettings(t, home)
+	return func(dir string) bool { return claudeTrusts(t, home, dir) }
+}
+
+func claudeSettings(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"numStartups":3}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func claudeTrusts(t *testing.T, at, dir string) bool {
+	t.Helper()
+	var conf struct {
+		Projects map[string]map[string]any `json:"projects"`
+	}
+	b, err := os.ReadFile(filepath.Join(at, ".claude.json"))
+	if err == nil {
+		err = json.Unmarshal(b, &conf)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conf.Projects[dir]["hasTrustDialogAccepted"] == true
+}
+
+// Claude Code takes no trust for one launch alone. With yolo on, the main
+// checkout of the folder's repository is marked trusted in the settings of the
+// login the launch starts with, which covers its worktrees; a folder of no
+// repository is so itself. Without yolo nothing is, and the agent asks.
+func TestClaudeCodesTrustGoesWithYolo(t *testing.T) {
+	trusts := claudeHome(t)
+	e := newTestEnv(t, nil)
+	e.saveYoloAgent("cl", "claude", map[string]any{"args": []string{"--bypass"}})
+	root := realRoot(t, e.root)
+	main, wt, plain := filepath.Join(root, "main"), filepath.Join(root, "wt"), filepath.Join(root, "plain")
+	mkdirs(t, root, "main", "plain", "work")
+	gitIn(t, main, "init", "-q")
+	commitFile(t, main, "README", "hello\n")
+	gitIn(t, main, "worktree", "add", "-q", wt)
+	e.do2(map[string]any{"agentId": "cl", "cwd": wt})
+	if trusts(main) || trusts(wt) {
+		t.Error("trusted without yolo")
+	}
+	e.do2(map[string]any{"agentId": "cl", "cwd": wt, "yolo": true})
+	e.do2(map[string]any{"agentId": "cl", "cwd": plain, "yolo": true})
+	if !trusts(main) || trusts(wt) || !trusts(plain) {
+		t.Errorf("with yolo the main checkout %v, the worktree %v, a plain folder %v", trusts(main), trusts(wt), trusts(plain))
+	}
+	// A login in a folder of its own has its settings there.
+	work := filepath.Join(root, "work")
+	claudeSettings(t, work)
+	e.save(map[string]any{"id": "cl2", "name": "cl2", "command": yoloScript, "adapter": "claude", "env": map[string]string{"CLAUDE_CONFIG_DIR": work}, "yolo": map[string]any{"args": []string{"--bypass"}}})
+	e.do2(map[string]any{"agentId": "cl2", "cwd": work, "yolo": true})
+	if !claudeTrusts(t, work, work) || trusts(work) {
+		t.Errorf("the login's own settings %v, the home's %v", claudeTrusts(t, work, work), trusts(work))
+	}
+}
+
+// What an agent on another Runtime trusts is there, not in this machine's home.
+func TestAnotherRuntimesTrustIsNotSavedHere(t *testing.T) {
+	trusts := claudeHome(t)
+	e := newTestEnvAgents(t, func(c *config.Config) { c.Yolo = true }, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, withRuntime(&sessiontest.FakeRuntime{Place: "boxcar", Base: local.Native()}))
+	e.saveYoloAgent("cl", "claude", map[string]any{"args": []string{"--bypass"}})
+	l, aerr := e.srv.createLocalSession(createSessionRequest{AgentID: "cl", where: "boxcar"}, nil)
+	if aerr != nil {
+		t.Fatal(aerr)
+	}
+	t.Cleanup(func() { _ = l.Stop(t.Context()) })
+	if dir := l.Info().Cwd; trusts(dir) {
+		t.Errorf("%s is trusted here", dir)
 	}
 }
 

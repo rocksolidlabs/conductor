@@ -35,8 +35,13 @@ type Adapter struct {
 	// override; roots asks git for the directories), else by dir itself
 	// (Antigravity's --settings). args are the launch's arguments so far: one
 	// of a person's own that these would undo wins, and the agent asks. A
-	// launch adds them only with the yolo recipe applied.
+	// launch adds them only with yolo on.
 	TrustArgs func(dir string, args []string, roots func() []string) []string
+	// SaveTrust, when set, marks the repository root trusted in the agent's
+	// own settings for a launch in its folder dir, for one that takes no trust
+	// for one launch alone (Claude Code). getenv reads the environment it
+	// starts with. Where it changes nothing, the agent asks.
+	SaveTrust func(getenv func(string) string, dir, root string) error
 	// ConfirmsSubmit says the agent's hooks report working as it takes a
 	// prompt (Claude Code's UserPromptSubmit): with the hook signal, a role
 	// prompt not taken within session.ConfirmWait gets one more Enter.

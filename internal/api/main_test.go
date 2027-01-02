@@ -21,11 +21,21 @@ import (
 // Its crews wait a short quiet before a prompt: at the product's two
 // seconds a member, hundreds of launches alone took the package most of the
 // way to its time limit.
+//
+// Their home is an empty one, never the machine's: a launch in yolo marks its
+// folder trusted in the settings its agent has there.
 func TestMain(m *testing.M) {
 	crew.ShortReadyWaitForTest()
 	crew.NoRoomReadForTest()
 	remove := memoryTemp()
+	home, err := os.MkdirTemp("", "home-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "a home for the tests:", err)
+		os.Exit(1)
+	}
+	os.Setenv("HOME", home)
 	code := m.Run()
+	os.RemoveAll(home)
 	remove()
 	if code == 0 {
 		if n := openDispatchStores(); n > 0 {
