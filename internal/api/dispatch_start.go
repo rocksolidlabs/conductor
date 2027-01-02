@@ -98,7 +98,7 @@ func (s *Server) handleDispatchStart(w http.ResponseWriter, r *http.Request) {
 // the first whose vendor is known, else the first; the checker the first of
 // another vendor, else the builder's agent again.
 func (s *Server) startAgents(ctx context.Context, pv dispatch.ProjectView, builder string) startReply {
-	agents := s.startable(ctx)
+	agents := s.startable(ctx, "")
 	find := func(ok func(catalog.Agent) bool) string {
 		if i := slices.IndexFunc(agents, ok); i >= 0 {
 			return agents[i].ID
@@ -122,9 +122,10 @@ func (s *Server) startAgents(ctx context.Context, pv dispatch.ProjectView, build
 
 // startable is the catalog's agents a ticket's crew may start with, in its
 // order: never the shell, installed and the program they name (as a launch
-// checks, checkLaunch), and not signed out as their usage was last read. One
-// whose sign-in was never read counts as signed in: this reads nothing.
-func (s *Server) startable(ctx context.Context) []catalog.Agent {
+// checks, checkLaunch), and not signed out of account ("" for each one's
+// default) as its usage was last read. One whose sign-in was never read
+// counts as signed in: this reads nothing.
+func (s *Server) startable(ctx context.Context, account string) []catalog.Agent {
 	cat := s.Catalog()
 	var members []crew.Member
 	for _, a := range cat.List() {
@@ -136,16 +137,16 @@ func (s *Server) startable(ctx context.Context) []catalog.Agent {
 	var out []catalog.Agent
 	for _, m := range members {
 		a, _ := cat.Get(m.AgentID)
-		if checkLaunch([]crew.Member{m}, cat, installed, identity) == nil && !s.signedOut(ctx, a) {
+		if checkLaunch([]crew.Member{m}, cat, installed, identity) == nil && !s.signedOut(ctx, a, account) {
 			out = append(out, a)
 		}
 	}
 	return out
 }
 
-// signedOut reports whether the agent's usage, as last read on its default
-// account, says it is signed out.
-func (s *Server) signedOut(ctx context.Context, a catalog.Agent) bool {
+// signedOut reports whether the agent's usage, as last read on the account
+// ("" for its default one), says it is signed out.
+func (s *Server) signedOut(ctx context.Context, a catalog.Agent, account string) bool {
 	if s.capacity == nil {
 		return false
 	}
@@ -153,7 +154,7 @@ func (s *Server) signedOut(ctx context.Context, a catalog.Agent) bool {
 		v, _ := s.capacity.cache.Latest(k)
 		return v
 	}
-	v, aerr := s.capacity.viewOf(ctx, a, capacityQuery{launch: "managed", held: true}, latest)
+	v, aerr := s.capacity.viewOf(ctx, a, capacityQuery{account: account, launch: "managed", held: true}, latest)
 	return aerr == nil && v.State == capacity.StateSignedOut
 }
 

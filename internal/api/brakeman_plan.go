@@ -10,6 +10,7 @@ import (
 
 	"github.com/rocksolidlabs/conductor/internal/agents"
 	"github.com/rocksolidlabs/conductor/internal/brakeman"
+	"github.com/rocksolidlabs/conductor/internal/capacity"
 	"github.com/rocksolidlabs/conductor/internal/crew"
 	"github.com/rocksolidlabs/conductor/internal/dispatch"
 )
@@ -127,6 +128,10 @@ func (d *brakemanDesk) planAsk(in brakeman.Request, cfg brakeman.Config) (brakem
 		if errors.As(err, &inv) {
 			words = inv.Why
 		}
+		// planner looked for another agent before it named one that cannot.
+		if _, known := d.s.Catalog().Get(in.Planner); known && inv != nil && inv.Field == "agentId" {
+			words = "no agent that is installed and signed in here can write a plan: " + words
+		}
 		return in, cfg, &askAnswer{status: http.StatusConflict, code: "no_planner", words: words}
 	}
 	return in, cfg, nil
@@ -134,9 +139,10 @@ func (d *brakemanDesk) planAsk(in brakeman.Request, cfg brakeman.Config) (brakem
 
 // planner is the agent that would stand in for Brakeman on the ticket key:
 // the one asked for, else the ready-made crew's builder (startAgents). Not
-// every agent that builds can write a plan (brakeman.RefusedAgent): then the
-// first that can does, of the crew's checker and the agents a crew may start
-// with. "" when none can be told. It is read before admission, never under
+// every agent that builds can write a plan (brakeman.RefusedAgent), and a plan's
+// turn is on its agent's own login (planConfig): where that one cannot, the
+// crew's checker does, else the first that can. The one asked for when none
+// can, and "" when none can be told. It is read before admission, never under
 // its lock.
 func (s *Server) planner(ctx context.Context, asked, checker, key string) string {
 	if asked == "" && s.dispatch != nil {
@@ -145,16 +151,19 @@ func (s *Server) planner(ctx context.Context, asked, checker, key string) string
 			asked = s.startAgents(ctx, pv, "").Builder
 		}
 	}
-	writes := func(id string) bool { return brakeman.RefusedAgent(id, brakemanFacts{s: s}) == "" }
-	if _, known := s.Catalog().Get(asked); !known || writes(asked) {
+	if _, known := s.Catalog().Get(asked); !known {
 		return asked
 	}
-	ids := []string{checker}
-	for _, a := range s.startable(ctx) {
-		ids = append(ids, a.ID)
+	var able []string
+	for _, a := range s.startable(ctx, capacity.DefaultID) {
+		if brakeman.RefusedAgent(a.ID, brakemanFacts{s: s}) == "" {
+			able = append(able, a.ID)
+		}
 	}
-	if i := slices.IndexFunc(ids, writes); i >= 0 {
-		return ids[i]
+	for _, id := range append([]string{asked, checker}, able...) {
+		if slices.Contains(able, id) {
+			return id
+		}
 	}
 	return asked
 }

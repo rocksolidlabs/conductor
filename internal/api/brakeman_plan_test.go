@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rocksolidlabs/conductor/internal/agents"
 	"github.com/rocksolidlabs/conductor/internal/brakeman"
 	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/config"
@@ -238,12 +239,68 @@ func TestBrakemanDraftsThePlanWhereItMay(t *testing.T) {
 // Conductor's tools, has another agent write it: the checker where that one can,
 // else the first installed that can. The crew's two stay as they were picked.
 func TestAnotherAgentWritesThePlanOfABuilderThatCannot(t *testing.T) {
-	p := newPlanDesk(t, catalog.Agent{ID: "there", Name: "there", Command: []string{versionScript(t, "claude", "2.1.287 (Claude Code)")}, Adapter: "claude", AllowArgs: true})
-	for checker, want := range map[string]string{"bkcodex": "bkcodex", "cat": "there", "": "there"} {
+	p := newPlanDesk(t, planWriters(t)...)
+	for checker, want := range map[string]string{"codex-x": "codex-x", "cat": "claude-x", "": "claude-x"} {
 		status, req := p.ask(t, "plan", map[string]any{"subjects": []string{"ticket:CND-1"}, "planner": "cat", "builder": "cat", "checker": checker})
 		if got, _ := req["checker"].(string); status != http.StatusCreated || req["planner"] != want || req["builder"] != "cat" || got != checker {
 			t.Errorf("checked by %q: %d %v", checker, status, req)
 		}
+	}
+}
+
+// planWriters are agents installed here that can write a plan.
+func planWriters(t *testing.T) []catalog.Agent {
+	t.Helper()
+	return []catalog.Agent{
+		{ID: "claude-x", Name: "Claude X", Command: []string{versionScript(t, "claude", "2.1.287 (Claude Code)")}, Adapter: "claude", AllowArgs: true},
+		{ID: "codex-x", Name: "Codex X", Command: []string{versionScript(t, "codex", "codex-cli 0.179.0")}, Adapter: "codex", AllowArgs: true},
+	}
+}
+
+// A plan is written by the agent asked for, else by the crew's checker, else by
+// the first that can: each only where it is installed, and signed in to the login
+// a plan's turn runs on, its own, whatever its default account is.
+func TestWhoWritesAPlanIsSignedInWhereItRuns(t *testing.T) {
+	claude, codex := newFakeUsage("claude"), newFakeUsage("codex")
+	e := capEnv(t, nil, nil, claude, codex, planWriters(t))
+	writes := func(asked, checker, want string) bool {
+		return e.srv.planner(t.Context(), asked, checker, "CND-1") == want
+	}
+	for _, c := range [][3]string{{"codex-x", "claude-x", "codex-x"}, {"cat", "codex-x", "codex-x"}, {"cat", "ghost", "claude-x"}, {"ghost", "codex-x", "codex-x"}, {"nobody", "codex-x", "nobody"}} {
+		if !writes(c[0], c[1], c[2]) {
+			t.Errorf("asked of %s, checked by %s: %s writes it", c[0], c[1], e.srv.planner(t.Context(), c[0], c[1], "CND-1"))
+		}
+	}
+	builds := func(id string) bool {
+		return slices.ContainsFunc(e.srv.startable(t.Context(), ""), func(a catalog.Agent) bool { return a.ID == id })
+	}
+	// signs reads agent's sign-in on account, in or out as state says.
+	signs := func(u *fakeUsage, agent, account, state string) {
+		t.Helper()
+		u.set(func(f *fakeUsage) { f.report.State = state })
+		readNow(t, e, agent, account, false)
+		waitUntil(t, agent+" on "+account+" is read", func() bool { return viewOfKey(t, e, "agent="+agent+"&account="+account)["state"] == state })
+	}
+	use := func(adapter, account string) {
+		t.Helper()
+		e.expect(t, "PUT", "/api/accounts/defaults/"+adapter, map[string]any{"account": account, "expectedRev": accountsRev(t, e)}, http.StatusOK, "")
+	}
+	signs(codex, "codex-x", "default", agents.UsageSignedOut)
+	if !writes("cat", "codex-x", "claude-x") || !writes("codex-x", "cat", "claude-x") {
+		t.Error("an agent signed out writes the plan")
+	}
+	work := addAccount(t, e, "codex", "Work")
+	signs(codex, "codex-x", work, agents.UsageOK)
+	use("codex", work)
+	if !builds("codex-x") || !writes("cat", "codex-x", "claude-x") {
+		t.Error("an agent signed in to its default account alone writes the plan, or does not build")
+	}
+	signs(claude, "claude-x", "default", agents.UsageOK)
+	work = addAccount(t, e, "claude", "Work")
+	signs(claude, "claude-x", work, agents.UsageSignedOut)
+	use("claude", work)
+	if builds("claude-x") || !writes("claude-x", "", "claude-x") {
+		t.Error("an agent signed out of its default account alone does not write the plan, or builds")
 	}
 }
 
@@ -264,7 +321,7 @@ func TestAPlanIsRefusedWithoutAReadOnlyAgent(t *testing.T) {
 	none.newDispatchProject(t, "CND", map[string]any{"cwd": none.root})
 	none.newDispatchTicket(t, "CND", "Fix the login loop", nil)
 	out := none.expect(t, "POST", "/api/brakeman/requests", ask("plan", "CND-1", "cat"), http.StatusConflict, "no_planner")
-	if words := fmt.Sprint(out); !strings.Contains(words, "the agent cat does not register Conductor's MCP server") {
+	if words := fmt.Sprint(out); !strings.Contains(words, "no agent that is installed and signed in here can write a plan: the agent cat does not register Conductor's MCP server") {
 		t.Errorf("why no agent writes it: %s", words)
 	}
 }

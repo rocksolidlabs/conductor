@@ -8574,15 +8574,15 @@ Conductor's records it sees Dispatch's alone, and it may submit a draft
 and neither propose nor act. Brakeman drafts it with its own agent where it
 is on, sees Dispatch, may draft and has the ticket and the folder in its
 scope. Anywhere else the ask's `planner` stands in, else the ready-made
-crew's builder (`GET /api/dispatch/tickets/{key}/start`). One that cannot
-write a plan, with no read-only mode or without Conductor's MCP server, has
-the ask's `checker` write it, else the first installed agent that can. It
-works on its own login and model, by the same rules, the request kept with
-`planner` and its session named `<ticket> plan · <br-n>`; Brakeman's switch
-neither holds nor cancels it, and the background role hears nothing of it.
-`409 no_planner` where no agent can write one; `409 no_folder`
-for a project whose folder cannot be read; `404 not_found` for no such
-ticket. `builder` and `checker` are the agents picked to build and to check,
+crew's builder (`GET /api/dispatch/tickets/{key}/start`). It works on its own
+login and model, by the same rules. One that cannot write a plan (not
+installed, signed out of that login, with no read-only mode or without
+Conductor's MCP server) has the ask's `checker` write it, else the first agent
+that can. The request is kept with that `planner` and its session named
+`<ticket> plan · <br-n>`; Brakeman's switch neither holds nor cancels it, and
+the background role hears nothing of it. `409 no_planner` where no agent can
+write one, saying so and why; `409 no_folder` for a project whose folder
+cannot be read; `404 not_found` for no such ticket. `builder` and `checker` are the agents picked to build and to check,
 kept with the request as they are. Whoever comes back to the ticket, on
 another device too, finds those of its newest request: the ones picked last.
 
