@@ -294,11 +294,12 @@ func hCandidateRef(run, task string, n int) string {
 
 // hVerified is candidate.verified's predicate: the attempt's candidate has
 // a commit, the delivery's predicate holds (verifiedOf) and no receipt of
-// that commit is one the engine fails (crew.FailedOutcome). A finding's
-// resolution is checked by it too (readResolutions).
+// that commit that counts is one the engine fails (crew.FailedOutcome). A
+// finding's resolution is checked by it too (readResolutions).
 func hVerified(a ledger.AttemptRow, cand runCandidate, checks []ledger.CheckRow) bool {
-	return cand.Commit != "" && verifiedOf(a, cand.Receipts) && !slices.ContainsFunc(checks, func(r ledger.CheckRow) bool {
-		return r.TaskID == a.TaskID && r.N == a.N && r.Subject == cand.Commit && hIsReceipt(r) && crew.FailedOutcome(r)
+	return cand.Commit != "" && verifiedOf(a, cand) && !slices.ContainsFunc(checks, func(r ledger.CheckRow) bool {
+		counts, before := cand.test(r)
+		return r.TaskID == a.TaskID && r.N == a.N && r.Subject == cand.Commit && hIsReceipt(r) && counts && !before && crew.FailedOutcome(r)
 	})
 }
 

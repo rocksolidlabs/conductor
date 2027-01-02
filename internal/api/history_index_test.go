@@ -570,8 +570,8 @@ func TestVerifiedIsTheDeliverysPredicate(t *testing.T) {
 		attempts, _ := ld.Attempts(t.Context(), run)
 		checks, _ := ld.Checks(t.Context(), run, "build", 1, false)
 		cand := candidateOf(crew.TaskWork, ledger.TaskRow{}, attempts[0], checks, nil)
-		if v.Passed != tc.delivery || verifiedOf(attempts[0], cand.Receipts) != v.Passed {
-			t.Fatalf("%s: the delivery %v, verifiedOf %v, want %v", tc.name, v.Passed, verifiedOf(attempts[0], cand.Receipts), tc.delivery)
+		if v.Passed != tc.delivery || verifiedOf(attempts[0], cand) != v.Passed {
+			t.Fatalf("%s: the delivery %v, verifiedOf %v, want %v", tc.name, v.Passed, verifiedOf(attempts[0], cand), tc.delivery)
 		}
 		ix := histSettle(t, e)
 		key := fmt.Sprintf("candidate:%s/build/1", run)
@@ -582,6 +582,69 @@ func TestVerifiedIsTheDeliverysPredicate(t *testing.T) {
 			if h := histEntry(t, ix, hCheckRef(run, "build", 1, "unit", 1)); h.Outcome != "failed" {
 				t.Fatalf("the receipt with an error: %s", h.Outcome)
 			}
+		}
+	}
+}
+
+// Of a test that ran beside the review its last run counts, and one that fails
+// without the change too is none of the candidate's. While the run's tests run on, a
+// delivery waits for them.
+func TestATestsLastRunCountsForItsCandidate(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ld := e.srv.ledger
+	for i, tc := range []struct {
+		name   string
+		exits  []int
+		test   crew.Test
+		state  string
+		passed bool
+		refuse bool
+	}{
+		{name: "passed at its second run", exits: []int{1, 0}, test: crew.Test{State: crew.TestPassed, K: 2}, state: ledger.RunFinished, passed: true},
+		{name: "failed twice", exits: []int{1, 1}, test: crew.Test{State: crew.TestFailed, K: 2}, state: ledger.RunFinished},
+		{name: "fails without the change too", exits: []int{1, 1}, test: crew.Test{State: crew.TestBefore, K: 2}, state: ledger.RunFinished, passed: true},
+		{name: "the check compared the two", exits: []int{1, 1}, test: crew.Test{State: crew.TestDiffers, K: 2}, state: ledger.RunFinished, passed: true},
+		{name: "still runs", test: crew.Test{State: crew.TestRuns}, state: ledger.RunRunning, refuse: true},
+		{name: "never ran", exits: []int{0}, test: crew.Test{State: crew.TestWaits}, state: ledger.RunStopped},
+	} {
+		run := fmt.Sprintf("hist-%08x", 0x200+i)
+		histCreate(t, ld, run, "", histCrew(e.root))
+		tc.test.Phase, tc.test.ID = ledger.PhaseCheck, "unit"
+		row, _, err := ld.Run(t.Context(), run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.State = tc.state
+		histTx(t, ld, run, func(tx *ledger.Tx) error {
+			a := histAttempt("build", 1, ledger.AttemptSucceeded, "", commitID(0), commitID(1))
+			b, _ := json.Marshal(crew.Result{Commit: commitID(1), Tests: []crew.Test{tc.test}})
+			a.Result = string(b)
+			if err := tx.PutAttempt(a); err != nil {
+				return err
+			}
+			for k, exit := range tc.exits {
+				r := histReceipt("build", 1, "unit", k+1, commitID(1), exit, "out\n")
+				if exit != 0 {
+					r.Error = "unit exited 1: out"
+				}
+				if err := tx.PutCheck(r); err != nil {
+					return err
+				}
+			}
+			return tx.PutRun(row)
+		})
+		v, code, words, err := e.srv.candidateVerified(t.Context(), dispatch.Candidate{Run: run, Task: "build", Attempt: 1, Commit: commitID(1)})
+		if tc.refuse {
+			if err != nil || code != dispatch.RefusalInvalid || !strings.Contains(words, "have not ended") {
+				t.Fatalf("%s: %v %q %q", tc.name, err, code, words)
+			}
+			continue
+		}
+		if err != nil || code != "" || v.Passed != tc.passed || len(v.Receipts) != 1 || v.Receipts[0].K != len(tc.exits) || v.Receipts[0].Before != (tc.passed && tc.exits[1] != 0) {
+			t.Fatalf("%s: %v %s %s: %+v", tc.name, err, code, words, v)
+		}
+		if _, err := histSettle(t, e).Entry(t.Context(), hCandidateRef(run, "build", 1)); (err == nil) != tc.passed {
+			t.Fatalf("%s: candidate.verified indexed %v, want %v", tc.name, err == nil, tc.passed)
 		}
 	}
 }
