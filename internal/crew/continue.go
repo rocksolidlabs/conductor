@@ -15,6 +15,7 @@ import (
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/session"
+	"github.com/rocksolidlabs/conductor/internal/version"
 )
 
 // A continuation (docs/plans/agent-harness-order.md, decision 9; row 8 of
@@ -829,7 +830,7 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 		r.ready()
 		e.settleRun(r)
 		r.note(session.ActivityStatus, "continues %s: %d results kept, %d verified again, %d uncertain launches waiting for a retry, %d messages carried", from.Run.ID, imported, again, uncertain, len(r.messages))
-		w := ev("run.continued", map[string]any{"from": from.Run.ID, "base": r.base, "imported": imported, "reverified": again, "uncertain": uncertain, "messages": len(r.messages), "held": held})
+		w := ev("run.continued", map[string]any{"from": from.Run.ID, "base": r.base, "imported": imported, "reverified": again, "uncertain": uncertain, "messages": len(r.messages), "held": held, "conductor": version.String()})
 		var origin *ledger.OriginRow
 		if r.origin != nil {
 			row := *r.origin

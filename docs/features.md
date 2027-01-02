@@ -469,7 +469,7 @@ The five lines of the same plan's fourth step, for the crew that Start makes.
 
 Not here: a command that asks for the ticket's own goal, such as `test -f NEW.md`,
 fails without the change too, so it holds nobody; the checker tries each done line.
-In a saved crew, in a comparison and where another task builds on the work, all the
+In a saved crew, in a comparison and where another task needs the work too, all the
 tests pass before the work is taken, as ever, and nothing runs twice.
 
 ## Start on a ticket (#1333; 2026-12-22)

@@ -5938,7 +5938,8 @@ sets the question aside (Attention, above, #1456). A question
 whose mark a person clears unanswered leaves the task blocked until the
 session's next entry. Whatever an attempt's agent asked a person, the event
 `agent.waited` `{task, attempt, since, until}` says how long it waited, once it
-goes on; and `run.created` says which Conductor ran the run (`conductor`). An attempt saves a checkpoint (`POST …/task/checkpoint`, `task_checkpoint`, `conductor task
+goes on; and `run.created`, and `run.continued` in a continuation, say which
+Conductor ran the run (`conductor`). An attempt saves a checkpoint (`POST …/task/checkpoint`, `task_checkpoint`, `conductor task
 checkpoint`): what is done, what remains and notes, tied to the commit its
 worktree is at, on the attempt (`attempt.checkpoint`) and in the ledger
 (`task.checkpoint`; at most 16 KiB as kept, refused before anything
