@@ -300,14 +300,14 @@ func (rc *readyCrew) checked(ctx context.Context, cwd, base, prefix string) (str
 		} else if err != nil {
 			return "", err
 		}
-		if len(m.Verify) > 0 {
-			rc.checks = buildsBeside(rc.checks, m)
-		}
 		if len(m.Setup) > 0 || len(rc.setup) == 0 {
 			rc.Manifest = &crew.Manifest{File: true}
 		} else {
 			m.Schema, m.Setup = 0, rc.setup
 			rc.Manifest = &m
+		}
+		if len(m.Verify) > 0 {
+			rc.checks = buildsBeside(rc.checks, m)
 		}
 	case !gitUnresolved(err):
 		return "", err
