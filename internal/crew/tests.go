@@ -124,19 +124,18 @@ func (r *run) dropResult(t *task) {
 	t.result, t.imported = nil, ""
 }
 
-// besideReview reports whether t's tests run beside its review: nothing but reviews
-// that begin so needs its result. The caller holds e.mu.
+// besideReview reports whether t's tests run beside its review: nothing but one review
+// that begins so needs its result. The caller holds e.mu.
 func (r *run) besideReview(t *task) bool {
 	reviews := 0
 	for _, o := range r.tasks {
 		if slices.Contains(o.def.Needs, t.def.ID) {
-			if !o.def.BesideTests {
+			if reviews++; reviews > 1 || !o.def.BesideTests {
 				return false
 			}
-			reviews++
 		}
 	}
-	return reviews > 0 && r.lanes == nil
+	return reviews == 1 && r.lanes == nil
 }
 
 // testsBeside are the commands that Conductor runs beside the review of the result

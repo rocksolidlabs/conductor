@@ -167,9 +167,9 @@ type Task struct {
 	// Crew.People, apart from Member, the agent that does it; "" for none
 	// (TaskOwner: the crew's acceptance owner then).
 	Owner string `json:"owner,omitempty"`
-	// BesideTests, on a review, has the work go to it as soon as it builds
-	// (Check.Builds): Conductor runs the work's other checks meanwhile, and what
-	// fails joins the review's findings (tests.go).
+	// BesideTests, on a review that alone needs the work, has it go there as soon as
+	// it builds (Check.Builds): Conductor runs the work's other checks meanwhile, and
+	// what fails joins the review's findings (tests.go).
 	BesideTests bool `json:"besideTests,omitempty"`
 }
 

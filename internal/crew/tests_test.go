@@ -748,6 +748,13 @@ func TestWorkThatOthersNeedIsTestedFirst(t *testing.T) {
 			c.Tasks[1].BesideTests = false
 			return c
 		}},
+		{"another checks it too", func(dir string) Crew {
+			c := besideCrew(dir, Check{ID: "full", Argv: []string{"false"}})
+			more := repoCrew(dir, review("second", "other", "build"))
+			more.Tasks[0].BesideTests = true
+			c.Members, c.Tasks = append(c.Members, more.Members...), append(c.Tasks, more.Tasks...)
+			return c
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _, l := managedEngine(t)

@@ -5642,9 +5642,9 @@ asks: it goes on until its attempts are spent.
 the work builds. Of the work's checks and the manifest's `verify` steps those
 with `builds` run first and decide as ever. Then the result is taken, its review
 can start, and the others, its tests, run on in the same checkout, one after
-another. So it is where every task that needs the result is such a review: where
-another starts from it, and in a comparison, all its checks decide before it is
-taken. The ready-made crew's review is one.
+another. So it is where nothing but this one review needs the result: where another
+task starts from it or checks it too, and in a comparison, all its checks decide
+before it is taken. The ready-made crew's review is one.
 
 The work's `result` has them as `tests`, each `{phase, id, state, k?, base?,
 words?}`: `state` `waits`, `runs`, `passed`, `failed`, `compare` (it fails without

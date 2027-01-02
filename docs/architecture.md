@@ -350,7 +350,7 @@ from that commit with the check's receipt in its task file (`previous.check`:
 the ledger's identity of the row, how it ended, the last 2 KiB of its output)
 and its whole log beside it (`.conductor/previous/check-<id>.log`), read from
 the ledger, so a continuation's first attempt gets the same after a restart.
-Where the result goes to reviews that begin beside its tests alone
+Where the result goes to one review alone, which begins beside its tests
 (`Task.BesideTests`, the ready-made crew's), only the commands that say whether it
 builds decide so. The result is then taken, its review begins, and its other
 checks run on in the same checkout (`tests.go`): one that fails runs once more,
