@@ -176,12 +176,18 @@ const refusedByServer = computed(() => !!(props.plans.server.managedOff || props
 const step = ref<'' | 'ask' | 'split' | 'plan' | 'launch'>('')
 const error = ref('')
 const started = ref<{ id: string; label: string } | null>(null)
-/** The launch last sent, until it is settled: its plan started again is the same launch, never another run. `approve`: the server approves the revision with it. */
+/** The launch last sent, until it is settled (`settled`): its plan started again is the same launch, never another run. `approve`: the server approves the revision with it. */
 const sent = ref<{ id: string; plan: PlanSummary; rev: number; approve: boolean } | null>(null)
 /** It, while the page shows its plan: the next press settles it, whatever keeps a new one from being pressed. */
 const op = computed(() => (sent.value?.plan.id === current.value?.id ? sent.value : null))
 /** A revision with what the person changed here that is proposed and not started yet, by what it was made of: the next press starts it, and proposes no other. */
 let made: { of: string; plan: PlanSummary } | null = null
+/** The launch last sent was carried out, by its answer or by its crew seen at work. The revision it made is approved: it is the ticket's plan now, and the next press starts that. */
+function settled() {
+  sent.value = made = revision.value = null
+  chosenPlan.value = ''
+  error.value = ''
+}
 watch(
   () => props.ticket.key,
   () => {
@@ -426,13 +432,8 @@ async function launchNow(key: string, of: string, plan: PlanSummary, rev: number
   step.value = 'launch'
   const out = await props.plans.launch(s.plan, '', s.id, undefined, s.rev, s.approve)
   if (key !== props.ticket.key) return
-  if (out.state !== 'pending') sent.value = null
-  // Started or failed, the revision this press made is approved: it is the ticket's plan now, and the next press starts it.
-  if (out.state === 'started' || out.state === 'failed' || out.state === 'working') {
-    made = null
-    revision.value = null
-    chosenPlan.value = ''
-  }
+  if (out.state === 'refused') sent.value = null
+  else if (out.state !== 'pending') settled()
   if (out.state === 'started') {
     // The press opens the run: what happens next is said there.
     started.value = { id: out.launch.runId, label: out.launch.label }
@@ -448,6 +449,7 @@ async function launchNow(key: string, of: string, plan: PlanSummary, rev: number
 const CHANGED = 'The ticket was changed since the page showed it to you, so nothing was started. Read it again, then press again.'
 function said(key: string, e: unknown) {
   if (key !== props.ticket.key) return
+  if (step.value === 'launch' && !sent.value) return // settled while its answer was lost
   if (e instanceof CommandRefused && e.receipt.refusal === 'stale_revision') error.value = CHANGED
   else error.value = step.value === 'launch' ? `${(e as Error).message}: press Start again; it is the same launch` : props.plans.failureWords(e)
 }
@@ -457,7 +459,11 @@ const run = computed(() => props.running ?? (started.value?.id === props.ended?.
 const runWaits = computed(() => (run.value && crewWait(sessions.runOf(run.value.id), sessions.sessions.value, runItems(needsYou.items.value, run.value.id))?.words) || '')
 watch(
   () => props.running?.id,
-  (id) => id && (started.value = sent.value = null),
+  (id) => {
+    if (!id) return
+    started.value = null
+    if (sent.value) settled()
+  },
 )
 // The ticket opened by the person's press (startNext): its Start is pressed once it can be.
 watch(

@@ -947,3 +947,53 @@ test('a press starts the plan that the page shows: never one kept of a press tha
   const { plans } = await api.ok<Plans>('GET', `/api/dispatch/tickets/${ticket}/plans`)
   expect(plans.filter((p) => p.state === 'approved').map((p) => p.n)).toEqual([8])
 })
+
+test('a press whose crew began though its answer was lost is settled by that crew: once it ended, nothing says that the next press is the same one', async ({ page, api }) => {
+  const key = await freeProjectKey(api, 'STM')
+  await makeProject(api, key)
+  const ticket = await makeTicket(api, key, '1', { title: 'Start me once', acceptance: '- It starts.' })
+  const pair = { builder: 'worker', checker: 'worker' }
+  await approvedPlan(api, key, ticket, pair)
+  await api.ok('POST', `/api/dispatch/tickets/${ticket}/plans`, { opId: opOf(key, 'r2'), ready: pair })
+  const start = page.locator('[data-start]')
+  const press = start.locator('[data-start-press]')
+  const atWork = () => expect(start).toHaveAttribute('data-start-state', 'running', { timeout: 30_000 })
+  await page.goto(`/dispatch/${key}/1`)
+  await expect(start).toHaveAttribute('data-start-plan', '1', { timeout: 30_000 })
+
+  // The server does what it is asked, and the page never hears of it: `late` ends the second try once its crew is seen at work.
+  const starts = '**/api/dispatch/plans/*/start'
+  const unheard = async (late: boolean, act: () => Promise<void>) => {
+    const began: string[] = []
+    await page.route(starts, async (r) => {
+      const { launch } = await (await r.fetch()).json()
+      if (began.push(launch.runId) === 2 && late) await atWork()
+      await r.abort()
+    })
+    await act()
+    await expect.poll(() => began.length).toBe(2)
+    await atWork()
+    await page.unroute(starts)
+    runs.push(began[0]!)
+    await api.stopRun(began[0]!)
+    await expect(start).not.toHaveAttribute('data-start-state', 'running', { timeout: 30_000 })
+    await expect(start.locator('[data-start-ended]')).toBeVisible()
+    await expect(start.locator('[data-start-error]')).toHaveCount(0)
+    return began
+  }
+
+  // Another revision is chosen and corrected: the correction is the ticket's plan once its crew began.
+  const first = await unheard(false, async () => {
+    await page.locator('[data-plan-others] [data-plan-revision="2"] [data-plan-choose]').click()
+    await start.locator('[data-start-change]').click()
+    await start.getByRole('textbox', { name: 'Tests' }).fill('true corrected')
+    await press.click()
+  })
+  await expect(start).toHaveAttribute('data-start-plan', '3')
+  await expect(press).toHaveText('Start again')
+  const second = await unheard(true, () => press.click())
+  await press.click()
+  const third = await opened(page)
+  runs.push(third)
+  expect([new Set(first).size, new Set(second).size, new Set([...first, ...second, third]).size], 'each press is one crew, and another press another').toEqual([1, 1, 3])
+})
