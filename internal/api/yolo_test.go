@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -253,6 +255,48 @@ func TestClaudeCodesTrustGoesWithYolo(t *testing.T) {
 	e.do2(map[string]any{"agentId": "cl2", "cwd": work, "yolo": true})
 	if !claudeTrusts(t, work, work) || trusts(work) {
 		t.Errorf("the login's own settings %v, the home's %v", claudeTrusts(t, work, work), trusts(work))
+	}
+}
+
+// The folder trusted is the one the launch opened, where its agent starts, by the
+// name it has by then, and never what its path leads to since.
+func TestTheFolderOpenedIsTheOneTrusted(t *testing.T) {
+	trusts := claudeHome(t)
+	e := newTestEnv(t, nil)
+	e.saveYoloAgent("cl", "claude", map[string]any{"args": []string{"--bypass"}})
+	proj, outside, _ := launchTree(t, e)
+	gitIn(t, proj, "init", "-q")
+	gitIn(t, outside, "init", "-q")
+	onLaunch(t, "checked", func() {
+		os.Rename(proj, proj+".was")
+		os.Symlink(outside, proj)
+	})
+	resp, info := e.do("POST", "/api/sessions", adminToken, map[string]any{"agentId": "cl", "cwd": proj, "yolo": true})
+	if id, _ := info["id"].(string); id != "" {
+		t.Cleanup(func() { _ = e.local(id).Stop(t.Context()) })
+	}
+	if trusts(outside) || trusts(proj) {
+		t.Error("what its path leads to since is trusted")
+	}
+	// Elsewhere a process cannot start in an open folder: the launch is refused.
+	if runtime.GOOS == "linux" && (resp.StatusCode != http.StatusCreated || !trusts(proj+".was")) {
+		t.Errorf("the folder opened: %d, trusted %v", resp.StatusCode, trusts(proj+".was"))
+	}
+}
+
+// A launch that is over before its agent starts leaves nothing trusted.
+func TestALaunchThatIsOverTrustsNothing(t *testing.T) {
+	trusts := claudeHome(t)
+	e := newTestEnv(t, func(c *config.Config) { c.Yolo = true })
+	e.saveYoloAgent("cl", "claude", map[string]any{"args": []string{"--bypass"}})
+	ctx, end := context.WithCancel(t.Context())
+	end()
+	if l, aerr := e.srv.createLocalSession(createSessionRequest{AgentID: "cl", ctx: ctx}, nil); aerr == nil {
+		_ = l.Stop(t.Context())
+		t.Error("it started")
+	}
+	if trusts(realRoot(t, e.root)) {
+		t.Error("its folder is trusted")
 	}
 }
 

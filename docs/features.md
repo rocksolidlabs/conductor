@@ -389,7 +389,7 @@ on another machine.
   `RepoRoots`): never another one that the folder's `.git` or its settings lead to.
 - **It is asked as ever** with yolo off, in the home folder (Claude Code remembers
   no trust for it, which would cover every plain folder below), and where the
-  file is not there, cannot be read or is held for two seconds.
+  file is not there, cannot be read or stays locked for five seconds.
 
 ## One fix, then a clear end (#1495; 2027-01-01)
 

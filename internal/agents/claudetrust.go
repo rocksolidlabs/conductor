@@ -2,12 +2,14 @@ package agents
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -17,21 +19,21 @@ import (
 // folders below it. It takes no trust for one start alone (2.1.358), so what its
 // own question's Yes writes there is written before it starts.
 
-// claudeLockWait bounds the wait for Claude Code's lock on the file.
-const claudeLockWait = 2 * time.Second
-
 // saveClaudeTrust marks the repository root trusted for the Claude Code that starts
 // in its folder dir, in the environment of getenv. It changes that one key of the
 // file and keeps the rest as it is, under the lock with which Claude Code guards
-// its own changes. Never for the home folder or one above it, whose trust Claude
-// Code does not remember either, as it would cover every plain folder below: of a
-// home that is a repository, dir alone is trusted. With no file there, or none it
-// can read and change, the question is asked as ever.
-func saveClaudeTrust(getenv func(string) string, dir, root string) error {
-	home := homeOf(getenv)
-	if real, err := filepath.EvalSymlinks(home); err == nil {
-		home = real
+// its own changes, which it waits for until ctx ends. Never for the home folder or
+// one above it, whose trust Claude Code does not remember either, as it would cover
+// every plain folder below: of a home that is a repository, dir alone is trusted.
+// With no file there, or none it can read and change, the question is asked as ever.
+func saveClaudeTrust(ctx context.Context, getenv func(string) string, dir, root string) error {
+	resolved := func(p string) string {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return real
+		}
+		return p
 	}
+	home := resolved(homeOf(getenv))
 	holdsHome := func(p string) bool {
 		rel, err := filepath.Rel(p, home)
 		return err == nil && filepath.IsLocal(rel)
@@ -42,36 +44,41 @@ func saveClaudeTrust(getenv func(string) string, dir, root string) error {
 	if holdsHome(root) {
 		return nil
 	}
-	file := filepath.Join(cmp.Or(getenv("CLAUDE_CONFIG_DIR"), home), ".claude.json")
-	if !filepath.IsAbs(file) {
-		return nil // a folder of its own in the one it starts in, left alone
+	login := cmp.Or(getenv("CLAUDE_CONFIG_DIR"), home)
+	if !filepath.IsAbs(login) {
+		login = filepath.Join(dir, login)
 	}
-	if _, trusted, err := claudeTrusting(file, root); trusted || err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
+	name := filepath.Join(resolved(login), ".claude.json")
+	file, err := filepath.EvalSymlinks(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	lock := file + ".lock"
-	for until := time.Now().Add(claudeLockWait); ; time.Sleep(20 * time.Millisecond) {
-		err := os.Mkdir(lock, 0o755)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, fs.ErrExist) || time.Now().After(until) {
-			return err
-		}
+	if _, trusted, err := claudeTrusting(file, root); trusted || err != nil {
+		return err
 	}
-	defer os.Remove(lock)
+	// The lock lies beside the name that a login has for the file: where that is a
+	// link, another login has the file's own name.
+	for _, n := range slices.Compact([]string{name, file}) {
+		lock := n + ".lock"
+		for err := os.Mkdir(lock, 0o755); err != nil; err = os.Mkdir(lock, 0o755) {
+			if !errors.Is(err, fs.ErrExist) || ctx.Err() != nil {
+				return err
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		defer os.Remove(lock)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	data, trusted, err := claudeTrusting(file, root) // as it is now
 	if trusted || err != nil {
 		return err
 	}
-	real, err := filepath.EvalSymlinks(file)
-	if err != nil {
-		return err
-	}
-	_, err = replaceFile(real, file, data, 0)
+	_, err = replaceFile(file, name, data, 0)
 	return err
 }
 

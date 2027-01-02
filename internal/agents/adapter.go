@@ -6,6 +6,7 @@
 package agents
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -40,8 +41,9 @@ type Adapter struct {
 	// SaveTrust, when set, marks the repository root trusted in the agent's
 	// own settings for a launch in its folder dir, for one that takes no trust
 	// for one launch alone (Claude Code). getenv reads the environment it
-	// starts with. Where it changes nothing, the agent asks.
-	SaveTrust func(getenv func(string) string, dir, root string) error
+	// starts with. Once ctx ends it changes nothing more, and where it changes
+	// nothing, the agent asks.
+	SaveTrust func(ctx context.Context, getenv func(string) string, dir, root string) error
 	// ConfirmsSubmit says the agent's hooks report working as it takes a
 	// prompt (Claude Code's UserPromptSubmit): with the hook signal, a role
 	// prompt not taken within session.ConfirmWait gets one more Enter.

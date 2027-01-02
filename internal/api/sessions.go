@@ -21,6 +21,7 @@ import (
 	"github.com/rocksolidlabs/conductor/internal/agents"
 	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/crew"
+	"github.com/rocksolidlabs/conductor/internal/gitcli"
 	"github.com/rocksolidlabs/conductor/internal/proto"
 	"github.com/rocksolidlabs/conductor/internal/pty"
 	"github.com/rocksolidlabs/conductor/internal/session"
@@ -367,11 +368,6 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	// for a turn of Brakeman's or a planner's, which the server's yolo does not
 	// let act, but which nobody watches start.
 	trusts := applied || req.conductorArgs && s.cfg.Yolo
-	roots := func() []string {
-		ctx, cancel := context.WithTimeout(context.Background(), gitCheckTimeout)
-		defer cancel()
-		return crew.RepoRoots(ctx, cwd)
-	}
 	extra, adapterEnv := agents.InjectFor(agent.Adapter, agents.HooksDir(s.cfg.DataDir), sig, applied)
 	// A Codex terminal whose chat may take its conversation up holds a move
 	// to Chat to the conversation its window title names
@@ -443,7 +439,11 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		argv = append(argv, agent.Yolo.Args...)
 	}
 	if trusts {
-		argv = append(argv, agents.TrustArgsFor(agent.Adapter, cwd, argv, roots)...)
+		argv = append(argv, agents.TrustArgsFor(agent.Adapter, cwd, argv, func() []string {
+			ctx, cancel := context.WithTimeout(context.Background(), gitCheckTimeout)
+			defer cancel()
+			return crew.RepoRoots(ctx, cwd)
+		})...)
 	}
 	argv = append(argv, extra...)
 	if ad, ok := agents.Get(agent.Adapter); ok && crewRef != nil && ad.CrewArgs != nil {
@@ -573,7 +573,7 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 		where = ext.WhereNative
 	}
 	if trusts && where == ext.WhereNative {
-		if err := agents.SaveTrust(agent.Adapter, cwd, pty.Lookup(procEnv), roots); err != nil {
+		if err := s.saveTrust(startCtx, agent.Adapter, cwd, dirFile, pty.Lookup(procEnv)); err != nil {
 			s.log.Warn("the agent will ask whether to trust its folder", "agent", agent.ID, "err", err)
 		}
 	}
@@ -735,6 +735,29 @@ func (s *Server) createLocalSession(req createSessionRequest, crewRef *session.C
 	s.router.mark(id)
 	s.publish(local)
 	return local, nil
+}
+
+// saveTrust marks the folder of a launch trusted in the settings of an agent that
+// keeps its trust there (Adapter.SaveTrust), by the main checkout of its repository:
+// the folder opened and checked, dir, under the name it has now, and not what cwd
+// leads to since. The launch waits for that while ctx lasts, gitCheckTimeout at most.
+func (s *Server) saveTrust(ctx context.Context, adapter, cwd string, dir *os.File, getenv func(string) string) error {
+	ad, ok := agents.Get(adapter)
+	if !ok || ad.SaveTrust == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, gitCheckTimeout)
+	defer cancel()
+	at, still := gitcli.OpenedPath(dir, cwd)
+	folder, err := filepath.EvalSymlinks(at)
+	if err != nil {
+		return err
+	}
+	roots := crew.RepoRoots(ctx, folder)
+	if !s.sameFolder(folder, at) || !still() {
+		return errors.New("its folder was moved meanwhile")
+	}
+	return ad.SaveTrust(ctx, getenv, folder, roots[len(roots)-1])
 }
 
 // noYoloRecipe is the notice of a launch with yolo on whose agent has no yolo

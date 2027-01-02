@@ -1,13 +1,16 @@
 package agents
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // trustHome is a home with a .claude.json that holds text, and what its
@@ -46,7 +49,7 @@ func trusted(t *testing.T, file, root string) bool {
 // its text, the file its mode, and nothing of ours is left beside it.
 func TestClaudeTrustChangesOneKey(t *testing.T) {
 	home, file, getenv := trustHome(t, `{"numStartups":1e3,"oauthAccount":{"name":"A \u00e9"},"projects":{"/a":{"hasTrustDialogAccepted":false,"lastCost":0.10},"/b":{"history":[]}},"z":null}`)
-	if err := saveClaudeTrust(getenv, "/a", "/a"); err != nil {
+	if err := saveClaudeTrust(t.Context(), getenv, "/a", "/a"); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(file)
@@ -69,11 +72,11 @@ func TestClaudeTrustChangesOneKey(t *testing.T) {
 func TestClaudeTrustAddsAFolder(t *testing.T) {
 	for _, text := range []string{`{}`, `{"projects":null}`, `{"projects":{}}`, `{"projects":{"/new":null}}`} {
 		_, file, getenv := trustHome(t, text)
-		if err := saveClaudeTrust(getenv, "/new", "/new"); err != nil || !trusted(t, file, "/new") {
+		if err := saveClaudeTrust(t.Context(), getenv, "/new", "/new"); err != nil || !trusted(t, file, "/new") {
 			t.Errorf("%s: %v, trusted %v", text, err, trusted(t, file, "/new"))
 		}
 		before, _ := os.Stat(file)
-		if err := saveClaudeTrust(getenv, "/new", "/new"); err != nil {
+		if err := saveClaudeTrust(t.Context(), getenv, "/new", "/new"); err != nil {
 			t.Errorf("%s, again: %v", text, err)
 		}
 		if after, _ := os.Stat(file); !os.SameFile(before, after) {
@@ -82,25 +85,90 @@ func TestClaudeTrustAddsAFolder(t *testing.T) {
 	}
 }
 
-// The file is the one of the account the agent starts with. A link of it stays
-// a link, and what it leads to is changed.
+// loginAt is the environment of a login of home whose settings are in folder.
+func loginAt(home, folder string) func(string) string {
+	return func(k string) string { return map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": folder}[k] }
+}
+
+// linkedLogin is that of one in the folder work of home, whose settings file is a
+// link to file.
+func linkedLogin(t *testing.T, home, file string) func(string) string {
+	t.Helper()
+	work := filepath.Join(home, "work")
+	if err := errors.Join(os.Mkdir(work, 0o700), os.Symlink(file, filepath.Join(work, ".claude.json"))); err != nil {
+		t.Fatal(err)
+	}
+	return loginAt(home, work)
+}
+
+// The file is the one of the login the agent starts with, whose folder may be
+// named from the one it starts in, or by a link. A link of the file stays a link,
+// and what it leads to is changed.
 func TestClaudeTrustFindsTheFile(t *testing.T) {
 	home, file, _ := trustHome(t, `{}`)
-	account := filepath.Join(home, "work")
-	if err := os.Mkdir(account, 0o700); err != nil {
+	kept, proj := filepath.Join(home, "kept.json"), filepath.Join(home, "proj")
+	own, link := filepath.Join(proj, ".login", ".claude.json"), filepath.Join(home, "link")
+	if err := errors.Join(os.WriteFile(kept, []byte(`{}`), 0o600), os.MkdirAll(filepath.Dir(own), 0o700), os.WriteFile(own, []byte(`{}`), 0o600), os.Symlink(filepath.Dir(own), link)); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(account, ".claude.json")
-	kept := filepath.Join(home, "kept.json")
-	if err := errors.Join(os.WriteFile(kept, []byte(`{}`), 0o600), os.Symlink(kept, link)); err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, tc := range []struct {
+		root   string
+		getenv func(string) string
+		want   string
+	}{
+		{"/a", linkedLogin(t, home, kept), kept},
+		{"/b", loginAt(home, ".login"), own},
+		{"/c", loginAt(home, link), own},
+	} {
+		if err := saveClaudeTrust(ctx, tc.getenv, proj, tc.root); err != nil || !trusted(t, tc.want, tc.root) || trusted(t, file, tc.root) {
+			t.Errorf("%s in %s: %v, there %v, in the home's %v", tc.root, tc.want, err, trusted(t, tc.want, tc.root), trusted(t, file, tc.root))
+		}
 	}
-	env := map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": account}
-	if err := saveClaudeTrust(func(k string) string { return env[k] }, "/a", "/a"); err != nil || !trusted(t, kept, "/a") || trusted(t, file, "/a") {
-		t.Errorf("%v: the account's %v, the home's %v", err, trusted(t, kept, "/a"), trusted(t, file, "/a"))
-	}
-	if fi, err := os.Lstat(link); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+	if fi, err := os.Lstat(filepath.Join(home, "work", ".claude.json")); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
 		t.Errorf("the link: %v %v", fi.Mode(), err)
+	}
+}
+
+// A file that two logins share, one by a link, keeps what each of them adds, and
+// Claude Code's lock counts under either name.
+func TestClaudeTrustSharesAFile(t *testing.T) {
+	home, file, getenv := trustHome(t, `{}`)
+	linked := linkedLogin(t, home, file)
+	var all sync.WaitGroup
+	for i := range 20 {
+		env := getenv
+		if i%2 == 1 {
+			env = linked
+		}
+		all.Go(func() {
+			if err := saveClaudeTrust(t.Context(), env, fmt.Sprint("/", i), fmt.Sprint("/", i)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	for i := range 20 {
+		if !trusted(t, file, fmt.Sprint("/", i)) {
+			t.Errorf("/%d is lost", i)
+		}
+	}
+	for _, held := range []string{file, filepath.Join(home, "work", ".claude.json")} {
+		if err := os.Mkdir(held+".lock", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		if err := saveClaudeTrust(ctx, linked, "/a", "/a"); err == nil || trusted(t, file, "/a") {
+			t.Errorf("held by %s: %v, trusted %v", held, err, trusted(t, file, "/a"))
+		}
+		if err := os.Remove(held + ".lock"); err != nil {
+			t.Errorf("its lock was taken away: %v", err)
+		}
+	}
+	if list, _ := filepath.Glob(filepath.Join(home, "*", ".*.lock")); len(list) > 0 {
+		t.Errorf("left: %q", list)
 	}
 }
 
@@ -108,63 +176,42 @@ func TestClaudeTrustFindsTheFile(t *testing.T) {
 func TestClaudeTrustInAHomeThatIsARepository(t *testing.T) {
 	home, file, getenv := trustHome(t, `{}`)
 	notes := filepath.Join(home, "notes")
-	if err := saveClaudeTrust(getenv, notes, home); err != nil || !trusted(t, file, notes) || trusted(t, file, home) {
+	if err := saveClaudeTrust(t.Context(), getenv, notes, home); err != nil || !trusted(t, file, notes) || trusted(t, file, home) {
 		t.Errorf("%v: the folder %v, the home %v", err, trusted(t, file, notes), trusted(t, file, home))
 	}
 }
 
 // What it may not change or cannot read it leaves as it is, and the agent asks:
 // the home folder, whose trust would reach every plain folder below it, and one
-// above it; a file that is not there or not what it should be; and one that
-// Claude Code holds at that moment.
+// above it; a file that is not there or not what it should be; and any, once the
+// launch is over.
 func TestClaudeTrustLeavesItToBeAsked(t *testing.T) {
 	home, file, getenv := trustHome(t, `{}`)
 	for _, root := range []string{home, filepath.Dir(home), "/"} {
-		if err := saveClaudeTrust(getenv, root, root); err != nil || trusted(t, file, root) {
+		if err := saveClaudeTrust(t.Context(), getenv, root, root); err != nil || trusted(t, file, root) {
 			t.Errorf("%s: %v, trusted %v", root, err, trusted(t, file, root))
 		}
 	}
 	for _, text := range []string{``, `[]`, `{"projects":[]}`, `{"projects":{"/a":7}}`, `{"a":1} {`} {
 		_, file, getenv := trustHome(t, text)
-		err := saveClaudeTrust(getenv, "/a", "/a")
+		err := saveClaudeTrust(t.Context(), getenv, "/a", "/a")
 		if b, _ := os.ReadFile(file); err == nil || string(b) != text {
 			t.Errorf("%q: %v, and it holds %q", text, err, b)
 		}
 	}
-	t.Chdir(home) // a folder of its own named from the one it starts in
-	if err := saveClaudeTrust(func(k string) string { return map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": "."}[k] }, "/a", "/a"); err != nil || trusted(t, file, "/a") {
-		t.Errorf("a relative folder: %v, trusted %v", err, trusted(t, file, "/a"))
-	}
 	_, none, getenvNone := trustHome(t, `{}`)
-	if err := errors.Join(os.Remove(none), saveClaudeTrust(getenvNone, "/a", "/a")); err != nil {
+	if err := errors.Join(os.Remove(none), saveClaudeTrust(t.Context(), getenvNone, "/a", "/a")); err != nil {
 		t.Errorf("no file: %v", err)
 	}
 	if _, err := os.Stat(none); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("no file, and one was made: %v", err)
 	}
-	if err := os.Mkdir(file+".lock", 0o755); err != nil {
-		t.Fatal(err)
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if err := saveClaudeTrust(ended, getenv, "/a", "/a"); err == nil || trusted(t, file, "/a") {
+		t.Errorf("a launch that is over: %v, trusted %v", err, trusted(t, file, "/a"))
 	}
-	if err := saveClaudeTrust(getenv, "/a", "/a"); err == nil || trusted(t, file, "/a") {
-		t.Errorf("held by Claude Code: %v, trusted %v", err, trusted(t, file, "/a"))
-	}
-	if _, err := os.Stat(file + ".lock"); err != nil {
-		t.Errorf("its lock was taken away: %v", err)
-	}
-}
-
-// Only an adapter that keeps its trust in its settings saves it there, for the
-// main checkout of the folder's repository.
-func TestSaveTrustGoesByTheMainCheckout(t *testing.T) {
-	_, file, getenv := trustHome(t, `{}`)
-	roots := func() []string { return []string{"/repo/wt", "/repo"} }
-	for _, id := range []string{"claude", "codex", "nobody"} {
-		if err := SaveTrust(id, "/repo/wt", getenv, roots); err != nil {
-			t.Errorf("%s: %v", id, err)
-		}
-	}
-	if !trusted(t, file, "/repo") || trusted(t, file, "/repo/wt") {
-		b, _ := os.ReadFile(file)
-		t.Errorf("trusted: %s", strings.TrimSpace(string(b)))
+	if _, err := os.Stat(file + ".lock"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("its lock: %v", err)
 	}
 }
