@@ -179,7 +179,7 @@ func TestTheReadyMadeCrewTakesTheProjectsManifest(t *testing.T) {
 		{"setup alone", `{"schema":1,"setup":[{"id":"own-setup","argv":["true"]}]}`, true, "own-setup", []string{"plan-build", "plan-check"}},
 		{"checks alone", `{"schema":1,"verify":[{"id":"own-check","argv":["true"]}]}`, false, "plan-setup", []string{"plan-build"}},
 		{"its own build", `{"schema":1,"verify":[{"id":"own-check","argv":["true"],"builds":true}]}`, false, "plan-setup", nil},
-		{"a step of that name", `{"schema":1,"verify":[{"id":"own-check","argv":["true"]}],"cleanup":[{"id":"plan-build","argv":["true"]}]}`, false, "plan-setup", nil},
+		{"a step of that name", `{"schema":1,"verify":[{"id":"own-check","argv":["true"]}],"cleanup":[{"id":"plan-build","argv":["true"]},{"id":"plan-build-2","argv":["true"]}]}`, false, "plan-setup", []string{"plan-build-3"}},
 	} {
 		commitFile(t, p.repo, "conductor.manifest.json", tc.manifest)
 		b, c := p.bodyOf(t, p.ready(t, plan, nil)["id"].(string))

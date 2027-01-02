@@ -6402,7 +6402,8 @@ agents' ids; one left out is picked as `GET …/{key}/start` picks it. `setup`,
 limit is an hour when it names none, `builds` and `checks` at most 8 together.
 They hold only for what the project's `conductor.manifest.json` at the base has
 not: its own setup and verify steps win, and `builds` is left out where one of
-those says `builds`. With `basedOn` and none of the three, it is that revision's
+those says `builds`; one of `builds` whose id is a step's gets another (`<id>-2`).
+With `basedOn` and none of the three, it is that revision's
 crew instead, whole, with the agents
 named here in place of its builder's and its checker's; a member given
 another agent loses its arguments, model and account. A based-on revision

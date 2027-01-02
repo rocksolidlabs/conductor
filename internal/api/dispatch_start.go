@@ -322,8 +322,8 @@ func (rc *readyCrew) checked(ctx context.Context, cwd, base, prefix string) (str
 }
 
 // buildsBeside is what of the plan's checks runs beside the verify steps of m:
-// those that say whether the work builds, where none of the steps does, and none
-// whose id m has already.
+// those that say whether the work builds, where none of the steps does. One whose id
+// m has already gets another.
 func buildsBeside(checks []crew.Check, m crew.Manifest) []crew.Check {
 	if slices.ContainsFunc(m.Verify, func(c crew.Check) bool { return c.Builds }) {
 		return nil
@@ -335,7 +335,14 @@ func buildsBeside(checks []crew.Check, m crew.Manifest) []crew.Check {
 	for _, p := range m.Ready {
 		named[p.ID] = true
 	}
-	return slices.DeleteFunc(checks, func(c crew.Check) bool { return !c.Builds || named[c.ID] })
+	checks = slices.DeleteFunc(checks, func(c crew.Check) bool { return !c.Builds })
+	for i := range checks {
+		for id, n := checks[i].ID, 2; named[checks[i].ID]; n++ {
+			checks[i].ID = fmt.Sprintf("%.36s-%d", id, n)
+		}
+		named[checks[i].ID] = true
+	}
+	return checks
 }
 
 // pairOf is c's one builder and its one checker: the member who does its
