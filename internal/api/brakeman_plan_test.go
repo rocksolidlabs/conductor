@@ -265,5 +265,6 @@ func TestADraftPlansBoundsAreARevisions(t *testing.T) {
 		}
 		return out
 	}
-	p.ready(t, map[string]any{"checks": commands("check-"), "setup": commands("setup-")}, nil)
+	half := brakeman.MaxDraftCommands / 2
+	p.ready(t, map[string]any{"builds": commands("build-")[:half], "checks": commands("check-")[half:], "setup": commands("setup-")}, nil)
 }

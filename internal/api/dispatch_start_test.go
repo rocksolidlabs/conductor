@@ -115,16 +115,18 @@ func TestStartLeavesOutAnAgentSignedOut(t *testing.T) {
 }
 
 // A revision is made of the ready-made crew with none saved: one work task
-// and the review of it, the plan's setup and checks; approved, it launches
+// and the review of it, which begins beside the work's tests, the plan's setup,
+// builds and checks; approved, it launches
 // both members' run, and nothing says a crew changed.
 func TestAPlanOfTheReadyMadeCrew(t *testing.T) {
 	p := newPlanTest(t, nil, made("one", "Acme"), made("two", "Other"))
 	t.Cleanup(func() { stopEveryRun(p.srv) })
 	r := p.ready(t, map[string]any{
 		"setup":  []any{map[string]any{"id": "deps", "argv": []string{"true"}}},
+		"builds": []any{map[string]any{"id": "compile", "argv": []string{"true"}}},
 		"checks": []any{map[string]any{"id": "test", "argv": []string{"true"}, "timeoutSeconds": 60}, map[string]any{"id": "suite", "argv": []string{"true"}}},
 	}, nil)
-	if r["crewChanged"] != false || r["crewUpdatedAt"] != nil || r["expectedChecks"] != float64(2) {
+	if r["crewChanged"] != false || r["crewUpdatedAt"] != nil || r["expectedChecks"] != float64(3) {
 		t.Fatalf("the revision: %v", r)
 	}
 	id := r["id"].(string)
@@ -134,14 +136,17 @@ func TestAPlanOfTheReadyMadeCrew(t *testing.T) {
 	}
 	work, review := c.Tasks[0], c.Tasks[1]
 	if len(c.Tasks) != 2 || work.Kind != crew.TaskWork || review.Kind != crew.TaskReview || !slices.Equal(review.Needs, []string{work.ID}) ||
-		len(work.Checks) != 2 || work.Checks[0].TimeoutSeconds != 60 || c.Manifest == nil || len(c.Manifest.Setup) != 1 {
+		len(work.Checks) != 3 || work.Checks[1].TimeoutSeconds != 60 || c.Manifest == nil || len(c.Manifest.Setup) != 1 {
 		t.Fatalf("the tasks: %+v, manifest %+v", c.Tasks, c.Manifest)
+	}
+	if !review.BesideTests || !work.Checks[0].Builds || work.Checks[1].Builds || work.Checks[2].Builds {
+		t.Fatalf("what runs before the check, and what beside it: %+v", c.Tasks)
 	}
 	if !strings.Contains(review.Instructions, "in ordinary use") {
 		t.Fatalf("the checker is not told how a criterion is judged: %s", review.Instructions)
 	}
 	// A command that names no limit has the longest one: a suite that takes long ends by itself (#1339).
-	if hour := crew.TheBounds().CheckTimeoutMax; work.Checks[1].TimeoutSeconds != hour || c.Manifest.Setup[0].TimeoutSeconds != hour {
+	if hour := crew.TheBounds().CheckTimeoutMax; work.Checks[2].TimeoutSeconds != hour || c.Manifest.Setup[0].TimeoutSeconds != hour {
 		t.Fatalf("the limits: %+v, %+v", work.Checks, c.Manifest.Setup)
 	}
 	if list, _, err := p.srv.crews.List(0, 10); err != nil || len(list) != 0 {
@@ -155,11 +160,13 @@ func TestAPlanOfTheReadyMadeCrew(t *testing.T) {
 }
 
 // The project's manifest gives the setup and the checks where it has them,
-// the plan the rest.
+// the plan the rest, and what says whether the work builds where no step of the
+// manifest's does.
 func TestTheReadyMadeCrewTakesTheProjectsManifest(t *testing.T) {
 	p := newPlanTest(t, nil, made("one", "Acme"))
 	plan := map[string]any{
 		"setup":  []any{map[string]any{"id": "plan-setup", "argv": []string{"true"}}},
+		"builds": []any{map[string]any{"id": "plan-build", "argv": []string{"true"}}},
 		"checks": []any{map[string]any{"id": "plan-check", "argv": []string{"true"}}},
 	}
 	for _, tc := range []struct {
@@ -168,9 +175,11 @@ func TestTheReadyMadeCrewTakesTheProjectsManifest(t *testing.T) {
 		setup          string
 		checks         []string
 	}{
-		{"both", `{"schema":1,"setup":[{"id":"own-setup","argv":["true"]}],"verify":[{"id":"own-check","argv":["true"]}]}`, true, "own-setup", nil},
-		{"setup alone", `{"schema":1,"setup":[{"id":"own-setup","argv":["true"]}]}`, true, "own-setup", []string{"plan-check"}},
-		{"checks alone", `{"schema":1,"verify":[{"id":"own-check","argv":["true"]}]}`, false, "plan-setup", nil},
+		{"both", `{"schema":1,"setup":[{"id":"own-setup","argv":["true"]}],"verify":[{"id":"own-check","argv":["true"]}]}`, true, "own-setup", []string{"plan-build"}},
+		{"setup alone", `{"schema":1,"setup":[{"id":"own-setup","argv":["true"]}]}`, true, "own-setup", []string{"plan-build", "plan-check"}},
+		{"checks alone", `{"schema":1,"verify":[{"id":"own-check","argv":["true"]}]}`, false, "plan-setup", []string{"plan-build"}},
+		{"its own build", `{"schema":1,"verify":[{"id":"own-check","argv":["true"],"builds":true}]}`, false, "plan-setup", nil},
+		{"a step of that name", `{"schema":1,"verify":[{"id":"own-check","argv":["true"]}],"cleanup":[{"id":"plan-build","argv":["true"]}]}`, false, "plan-setup", nil},
 	} {
 		commitFile(t, p.repo, "conductor.manifest.json", tc.manifest)
 		b, c := p.bodyOf(t, p.ready(t, plan, nil)["id"].(string))

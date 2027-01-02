@@ -73,8 +73,8 @@ const (
 // The bounds of a plan of the ready-made crew (#1333). Its left out,
 // approach and questions, with the answers a person gives them, make one
 // revision's constraints (MaxDraftPlanConstraints) under headings of the
-// page's; its setup and checks are a crew's (internal/api's tests hold
-// them equal).
+// page's; its setup is a crew's, and its builds and checks together are its
+// work's checks (internal/api's tests hold them equal).
 const (
 	MaxDraftAcceptance = 8 << 10
 	MaxDraftLeftOut    = 1 << 10
@@ -221,8 +221,8 @@ type DraftCrew struct {
 // (Program item DS2): a saved crew with tasks, the inputs handed over and
 // the decisions a person will make; or, in a plan request's brief (#1333),
 // the plan of the ready-made crew, which names no crew: the done lines to
-// add, what is left out, the approach, the open questions and the setup
-// and checks to run, each a person changes before they approve it on the
+// add, what is left out, the approach, the open questions and the setup,
+// builds and checks to run, each a person changes before they approve it on the
 // ticket (CheckPlanBrief, CheckAnswers). A person proposes it through
 // Dispatch's own propose route under the actor admin, and the operator
 // alone approves it; Brakeman does neither.
@@ -242,14 +242,15 @@ type DraftPlan struct {
 	Approach    string           `json:"approach,omitempty"`    // Markdown, at most 3 KiB
 	Questions   []string         `json:"questions,omitempty"`   // at most 5
 	Setup       []DraftCommand   `json:"setup,omitempty"`       // at most 8
-	Checks      []DraftCommand   `json:"checks,omitempty"`      // at most 8
+	Builds      []DraftCommand   `json:"builds,omitempty"`      // at most 8 with the checks
+	Checks      []DraftCommand   `json:"checks,omitempty"`
 	From        []Ref            `json:"from,omitempty"`
 }
 
 // readyPlan reports whether the draft holds any field of a plan of the
 // ready-made crew.
 func (x *DraftPlan) readyPlan() bool {
-	return x.Acceptance != "" || x.LeftOut != "" || x.Approach != "" || len(x.Questions)+len(x.Setup)+len(x.Checks) > 0
+	return x.Acceptance != "" || x.LeftOut != "" || x.Approach != "" || len(x.Questions)+len(x.Setup)+len(x.Builds)+len(x.Checks) > 0
 }
 
 // crewPlan reports whether the draft holds any field of a plan of a saved
@@ -842,7 +843,7 @@ func CheckAnswers(b Brief, requestKind string) error {
 		case it.DraftPlan.Crew == "":
 			return invalidBrief(field+".crew", "a saved crew's id: only a plan request's draft names none")
 		case it.DraftPlan.readyPlan():
-			return invalidBrief(field, "acceptance, leftOut, approach, questions, setup and checks are a plan request's alone")
+			return invalidBrief(field, "acceptance, leftOut, approach, questions, setup, builds and checks are a plan request's alone")
 		}
 	}
 	if requestKind != KindBriefing && requestKind != KindWake {
@@ -1378,8 +1379,14 @@ func checkDraftPlan(field string, x *DraftPlan) error {
 	if err := checkCommands(field+".setup", x.Setup); err != nil {
 		return err
 	}
+	if err := checkCommands(field+".builds", x.Builds); err != nil {
+		return err
+	}
 	if err := checkCommands(field+".checks", x.Checks); err != nil {
 		return err
+	}
+	if len(x.Builds)+len(x.Checks) > MaxDraftCommands {
+		return invalidBrief(field+".checks", "at most %d with the builds", MaxDraftCommands)
 	}
 	return refList(field+".from", x.From, 0, 10)
 }
