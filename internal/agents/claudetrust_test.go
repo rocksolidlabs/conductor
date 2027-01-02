@@ -298,3 +298,77 @@ func TestClaudeTrustSeesWhatChangesMeanwhile(t *testing.T) {
 		}
 	}
 }
+
+// Who does not wait for its locks may put a file of theirs in its file's place, or
+// a whole login with a lock of its own in its login's. What is there then stays as
+// it is, that lock too, and the agent asks.
+func TestClaudeTrustLeavesWhatOthersPutThere(t *testing.T) {
+	const theirs = `{"theirs":1}`
+	write := func(name, text string) error { return os.WriteFile(name, []byte(text), 0o600) }
+	login := func(file func() error) func() error {
+		return func() error {
+			return errors.Join(os.Rename("login", "gone"), os.Mkdir("login", 0o700), file(), os.Mkdir("login/.claude.json.lock", 0o755))
+		}
+	}
+	for what, c := range map[string]struct {
+		linked bool   // its login's file is a link to the home's
+		lock   string // held by another until the change; without one the change comes before the last step
+		put    func() error
+		stays  string // what its login's file holds afterwards
+		locked bool   // the lock put there is there
+	}{
+		"a file, moved there":                   {put: func() error { return errors.Join(write("new", theirs), os.Rename("new", "login/.claude.json")) }, stays: theirs},
+		"a file, written there":                 {put: func() error { return write("login/.claude.json", theirs) }, stays: theirs},
+		"a login, as it waits for its lock":     {lock: "login/.claude.json.lock", put: login(func() error { return write("login/.claude.json", theirs) }), stays: theirs, locked: true},
+		"a login whose file holds the same":     {lock: "login/.claude.json.lock", put: login(func() error { return write("login/.claude.json", `{}`) }), stays: `{}`, locked: true},
+		"a login that has the very same file":   {linked: true, lock: ".claude.json.lock", put: login(func() error { return os.Symlink("../.claude.json", "login/.claude.json") }), stays: `{}`, locked: true},
+		"a login that has it, at the last step": {linked: true, put: login(func() error { return os.Symlink("../.claude.json", "login/.claude.json") }), stays: `{}`, locked: true},
+	} {
+		t.Run(what, func(t *testing.T) {
+			home, _, _ := trustHome(t, `{}`)
+			t.Chdir(home)
+			own := func() error { return write("login/.claude.json", `{}`) }
+			if c.linked {
+				own = func() error { return os.Symlink("../.claude.json", "login/.claude.json") }
+			}
+			if err := errors.Join(os.Mkdir("login", 0o700), own()); err != nil {
+				t.Fatal(err)
+			}
+			var once sync.Once
+			put := func() {
+				once.Do(func() {
+					var err error
+					if c.lock != "" {
+						err = os.Remove(c.lock)
+					}
+					if err = errors.Join(err, c.put()); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			launch := context.Context(whileHeld{t.Context(), put})
+			if c.lock == "" {
+				launch = t.Context()
+				t.Cleanup(ReplaceChmod(func(p string, m fs.FileMode) error { put(); return os.Chmod(p, m) }))
+			} else if err := os.Mkdir(c.lock, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			err := saveClaudeTrust(launch, loginAt(home, filepath.Join(home, "login")), "/a", "/a", stays)
+			if b, rerr := os.ReadFile("login/.claude.json"); err == nil || rerr != nil || string(b) != c.stays {
+				t.Errorf("%v; the file there holds %s (%v), want %s", err, b, rerr, c.stays)
+			}
+			var locks []string
+			if err := filepath.WalkDir(".", func(p string, _ fs.DirEntry, err error) error {
+				if strings.HasSuffix(p, ".lock") || strings.Contains(p, ".conductor-") {
+					locks = append(locks, p)
+				}
+				return err
+			}); err != nil {
+				t.Error(err)
+			}
+			if want := map[bool]int{true: 1}[c.locked]; len(locks) != want || c.locked && locks[0] != "login/.claude.json.lock" {
+				t.Errorf("left: %q; another's lock is there: %v", locks, c.locked)
+			}
+		})
+	}
+}

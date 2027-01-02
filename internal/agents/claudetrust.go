@@ -25,7 +25,8 @@ import (
 // one above it, whose trust Claude Code does not remember either, as it would cover
 // every plain folder below: of a home that is a repository, dir alone is trusted.
 // With no file there, none it can read and change, or once still says that dir is
-// another folder than the launch's, the question is asked as ever.
+// another folder than the launch's, the question is asked as ever. What others put
+// in the file's place meanwhile stays.
 func saveClaudeTrust(ctx context.Context, getenv func(string) string, dir, root string, still func() bool) error {
 	resolved := func(p string) string {
 		if real, err := filepath.EvalSymlinks(p); err == nil {
@@ -49,14 +50,19 @@ func saveClaudeTrust(ctx context.Context, getenv func(string) string, dir, root 
 		login = filepath.Join(dir, login)
 	}
 	name := filepath.Join(resolved(login), ".claude.json")
-	if _, trusted, err := claudeTrusting(name, root); trusted || errors.Is(err, fs.ErrNotExist) {
+	was, err := os.ReadFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
-	} else if err != nil {
+	}
+	if err != nil {
+		return err
+	}
+	if _, trusted, err := claudeTrusting(name, was, root); trusted || err != nil {
 		return err
 	}
 	// The lock lies beside the name that a login has for the file: where that is a
 	// link, another login has the file's own name.
-	file := ""
+	file, locks := "", map[string]fs.FileInfo{}
 	for next := name; next != file; {
 		file = next
 		beside, err := os.OpenRoot(filepath.Dir(file)) // the lock is given back there, wherever that is by then
@@ -72,28 +78,34 @@ func saveClaudeTrust(ctx context.Context, getenv func(string) string, dir, root 
 			time.Sleep(20 * time.Millisecond)
 		}
 		defer beside.Remove(lock)
+		locks[file+".lock"], _ = beside.Stat(lock)
 		if next, err = filepath.EvalSymlinks(file); err != nil {
 			return err
 		}
 	}
-	data, trusted, err := claudeTrusting(file, root) // as it is now
+	if was, err = os.ReadFile(file); err != nil { // as it is now
+		return err
+	}
+	data, trusted, err := claudeTrusting(file, was, root)
 	if trusted || err != nil {
 		return err
 	}
 	_, err = replacing(file, name, data, 0, false, func() bool {
+		for at, lock := range locks { // another's, once its folder is another
+			if now, err := os.Stat(at); err != nil || !os.SameFile(now, lock) {
+				return false
+			}
+		}
 		now, err := filepath.EvalSymlinks(filepath.Join(login, ".claude.json"))
-		return err == nil && now == file && still() && ctx.Err() == nil
+		return err == nil && now == file && still() && ctx.Err() == nil && holds(file, was)
 	})
 	return err
 }
 
-// claudeTrusting is what the file holds with the folder root trusted, and whether
-// it says so already.
-func claudeTrusting(file, root string) (data []byte, trusted bool, err error) {
-	if data, err = os.ReadFile(file); err != nil {
-		return nil, false, err
-	}
-	doc, err := parseObject(data)
+// claudeTrusting is the file, which holds was, with the folder root trusted, and
+// whether it says so already.
+func claudeTrusting(file string, was []byte, root string) (data []byte, trusted bool, err error) {
+	doc, err := parseObject(was)
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: %w", file, err)
 	}
