@@ -783,9 +783,6 @@ type attempt struct {
 	// asked since when it waits for a person, zero while it does not (noteAsks).
 	rests bool
 	asked time.Time
-	// handed says the turn that handed in a result it has to compare goes on: the done
-	// that ends that turn is none without a result (compares).
-	handed bool
 	// where is where the attempt runs: its run's Runtime's Where, set as
 	// the attempt is made and never changed; its row and every receipt of
 	// it say it (ledger.AttemptRow.Where, CheckRow.Where).
@@ -2815,8 +2812,6 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 	if a == nil || !a.closedAt.IsZero() || a.state != ledger.AttemptRunning {
 		return
 	}
-	handed := a.handed
-	a.handed = false
 	if d := r.waitingDecision(a); d != nil {
 		// Its agent ended its turn to wait for a decision: never told to
 		// submit while it waits, and reminded at its next done once the
@@ -2832,8 +2827,8 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 		a.t.blocker.waits = true
 		return
 	}
-	if a.jobPending() || handed {
-		return // it ended its turn to wait for its job (job.go), or what it handed in came back
+	if a.jobPending() {
+		return // it ended its turn to wait for its job (job.go), or what it handed in comes back
 	}
 	if a.reminded || kind == session.KindInterrupted {
 		// Reminded once already, or a turn a person stopped (a chat's

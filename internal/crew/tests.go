@@ -58,9 +58,6 @@ const (
 	TestBefore  = "before"  // there too, and the change broke no more of it
 )
 
-// testSaid is a test's end in words.
-var testSaid = map[string]string{TestPassed: "passed", TestFailed: "fails", TestCompare: "fails without the change too", TestBefore: "fails without the change too"}
-
 // maxTests is the most tests a result has, and maxTestWords what each says, in
 // characters: all of them within ledger.MaxTests, however JSON keeps them.
 const (
@@ -76,10 +73,23 @@ func testWords(s string) string {
 	return s
 }
 
-// Open reports whether t is not over, and Good whether it is, with nothing of it held
-// against its result.
-func (t Test) Open() bool { return t.State == TestWaits || t.State == TestRuns }
-func (t Test) Good() bool { return t.State == TestPassed || t.State == TestBefore }
+// Open reports whether t is not over, Pending whether that, or what it printed, is
+// still to be judged, and Good whether nothing of it is held against its result.
+func (t Test) Open() bool    { return t.State == TestWaits || t.State == TestRuns }
+func (t Test) Pending() bool { return t.Open() || t.State == TestCompare }
+func (t Test) Good() bool    { return t.State == TestPassed || t.State == TestBefore }
+
+// said is t's end in words. What one that fails without the change too printed is for
+// its review to read.
+func (t Test) said() string {
+	switch t.State {
+	case TestPassed:
+		return "passed" + suffix("", t.Words)
+	case TestFailed:
+		return "fails" + suffix("", t.Words)
+	}
+	return "fails without the change too"
+}
 
 // testing reports whether tests of res are under way. The caller holds e.mu.
 func (res *taskResult) testing() bool {
@@ -146,7 +156,7 @@ func (r *run) testIsConductors(a *attempt, id string) string {
 	if w := r.reviewed(a.t); w != nil && w.result != nil {
 		for _, t := range w.result.tests {
 			if t.ID == id && !t.Open() {
-				how = "it " + testSaid[t.State] + suffix("", t.Words)
+				how = "it " + t.said()
 			}
 		}
 	}
@@ -373,7 +383,11 @@ func (e *Engine) withoutChange(ctx context.Context, r *run, a *attempt, res *tas
 		}
 	}()
 	for _, h := range held {
-		base, ok := e.ranBefore(ctx, r, a, filepath.Join(dir, r.prefix), r.base, h.c.ch.Argv, true)
+		var base ledger.CheckRow
+		ok := h.c.phase == ledger.PhaseCheck || slices.ContainsFunc(r.baseMan.m.Verify, func(ch Check) bool { return ch.ID == h.c.ch.ID && slices.Equal(ch.Argv, h.c.ch.Argv) })
+		if ok {
+			base, ok = e.ranBefore(ctx, r, a, filepath.Join(dir, r.prefix), r.base, h.c.ch.Argv, true)
+		}
 		if (!ok || base.LogDropped) && made() == nil {
 			base = ledger.CheckRow{}
 			first, tests := commandsOf(a.t, p.tr, true)
@@ -511,7 +525,7 @@ func (e *Engine) testEnded(r *run, a *attempt, res *taskResult, i int, end Test)
 		if t.State == TestFailed {
 			level = session.ActivityError
 		}
-		r.note(level, "task %s: attempt %d: the test %s %s%s", a.t.def.ID, a.n, t.ID, testSaid[t.State], suffix("", t.Words))
+		r.note(level, "task %s: attempt %d: the test %s %s", a.t.def.ID, a.n, t.ID, t.said())
 		out := tx{events: []event{t.event(a.t.def.ID, a.n)}}
 		if !slices.ContainsFunc(res.tests, Test.Open) {
 			close(res.tested)
@@ -663,12 +677,12 @@ func (e *Engine) compares(r *run, a *attempt) bool {
 		if !a.closedAt.IsZero() || a.sessionEnded || r.stopping {
 			return tx{}
 		}
-		asked, a.returned, a.handed = true, a.submitted, !a.rests
+		asked, a.returned = true, a.submitted
 		a.submitted, a.result, a.state, a.t.state = nil, "", ledger.AttemptRunning, ledger.TaskRunning
 		r.markAttempt(a)
 		r.markTask(a.t)
 		r.note(session.ActivityStatus, "task %s: %s compares what %s prints with the change and without, before its verdict stands", a.t.def.ID, a.m.def.Name, strings.Join(ids, ", "))
-		e.hand(r, a.m, l, handoff{from: conductorName, text: compareLine, line: compareLine})
+		e.hand(r, a.m, l, handoff{from: conductorName, text: compareLine, line: compareLine, next: true})
 		return ev("result.returned", map[string]any{"task": a.t.def.ID, "attempt": a.n, "tests": ids})
 	}, nil)
 	e.afterTransact(r, err)

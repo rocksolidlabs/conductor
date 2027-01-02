@@ -599,6 +599,7 @@ func TestATestsLastRunCountsForItsCandidate(t *testing.T) {
 		state  string
 		passed bool
 		refuse bool
+		back   bool // sent back: another attempt is under way
 	}{
 		{name: "passed at its second run", exits: []int{1, 0}, test: crew.Test{State: crew.TestPassed, K: 2}, state: ledger.RunFinished, passed: true},
 		{name: "failed twice", exits: []int{1, 1}, test: crew.Test{State: crew.TestFailed, K: 2}, state: ledger.RunFinished},
@@ -606,6 +607,8 @@ func TestATestsLastRunCountsForItsCandidate(t *testing.T) {
 		{name: "the check has not compared the two", exits: []int{1, 1}, test: crew.Test{State: crew.TestCompare, K: 2}, state: ledger.RunFinished},
 		{name: "its receipt was not kept", exits: []int{0}, test: crew.Test{State: crew.TestFailed}, state: ledger.RunFinished},
 		{name: "still runs", test: crew.Test{State: crew.TestRuns}, state: ledger.RunRunning, refuse: true},
+		{name: "is compared", exits: []int{1, 1}, test: crew.Test{State: crew.TestCompare, K: 2}, state: ledger.RunRunning, refuse: true},
+		{name: "was compared, and broke more", exits: []int{1, 1}, test: crew.Test{State: crew.TestCompare, K: 2}, state: ledger.RunRunning, back: true},
 		{name: "never ran", exits: []int{0}, test: crew.Test{State: crew.TestWaits}, state: ledger.RunStopped},
 	} {
 		run := fmt.Sprintf("hist-%08x", 0x200+i)
@@ -621,6 +624,13 @@ func TestATestsLastRunCountsForItsCandidate(t *testing.T) {
 			b, _ := json.Marshal(crew.Result{Commit: commitID(1), Tests: []crew.Test{tc.test}})
 			a.Result = string(b)
 			if err := tx.PutAttempt(a); err != nil {
+				return err
+			}
+			task := ledger.TaskRow{ID: "build", Member: "lead", Kind: crew.TaskWork, State: ledger.TaskSucceeded, Attempts: 1, ResultAttempt: 1, ResultCommit: commitID(1)}
+			if tc.back {
+				task.State, task.ResultAttempt, task.ResultCommit = ledger.TaskRunning, 0, ""
+			}
+			if err := tx.PutTask(task); err != nil {
 				return err
 			}
 			for k, exit := range tc.exits {

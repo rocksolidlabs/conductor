@@ -759,9 +759,9 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 				}
 			case row.State == ledger.TaskSucceeded && !found:
 				t.state, t.reason = ledger.TaskFailed, fmt.Sprintf("its result's attempt %d is not in the ledger: retry it", row.ResultAttempt)
-			case row.State == ledger.TaskSucceeded && slices.ContainsFunc(decodeResult(ra.Result).Tests, Test.Open):
-				// Its tests were under way: it is verified again, what
-				// passed not run again.
+			case row.State == ledger.TaskSucceeded && slices.ContainsFunc(decodeResult(ra.Result).Tests, Test.Pending):
+				// Its tests were under way, or its review had not compared
+				// them: it is verified again, what passed not run again.
 				t.candidate = &candidate{n: ra.N, commit: ra.ResultCommit, start: ra.StartCommit, result: decodeResult(ra.Result)}
 				t.state, t.reason = ledger.TaskReady, fmt.Sprintf("attempt %d's result %s is verified again", ra.N, short(ra.ResultCommit))
 				again++

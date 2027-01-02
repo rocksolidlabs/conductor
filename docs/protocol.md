@@ -5657,10 +5657,11 @@ exits 0, and nothing is known of any tool's own way to say what failed, so every
 language's are judged alike:
 
 - One that fails runs once more at once, and passed when it passes then.
-- One that failed twice runs on the run's base, unless it ran on those files before,
-  in a checkout of its own (`<worktree>.base`, gone after it), which the manifest at
-  the base makes ready and the commands with `builds` build. A `verify` step is that
-  manifest's own of the same id. Its receipts there have the phase `base`,
+- One that failed twice runs on the run's base, in a checkout of its own
+  (`<worktree>.base`, gone after it), which the manifest at the base makes ready and
+  the commands with `builds` build. A `verify` step is that manifest's own of the
+  same id. One that the base has too and that failed on those files before does not
+  run there again. Its receipts there have the phase `base`,
   its events the tree `base`. One that passes there is `failed`.
 - One that fails there too is `compare`.
 - Where the base cannot be made ready, which the run log says, or its manifest has
@@ -5675,7 +5676,7 @@ list goes back, once (above), and the next attempt has the whole log of each in
 result is handed back to it (the event `result.returned` `{task, attempt, tests}`,
 its task `running` again) with `.conductor/compare.md` and both outputs,
 `.conductor/compare/<id>.log` and `<id>.without.log`, and one line in its session
-says so. `compare.md` has the lines printed both times with the change and not
+says so once its turn has ended. `compare.md` has the lines printed both times with the change and not
 without it, but for times and for where the checkout is: a help to read the outputs,
 which decides nothing. It hands in
 its result again, with a finding for each thing the change broke and, in its
@@ -5689,7 +5690,7 @@ git tree, in the same place of a checkout on the same host, made ready the same 
 (the crew's `manifest`, `setup` and the task's checks with `builds`), whatever the
 commit, the attempt or the run. One with `builds` is left out only where every other is, for the
 tests use what it makes. A result taken back ends its tests, a continuation runs
-those that had not ended, and an agent that hands one over (`task_job`) is told
+those that had not ended or were not compared, and an agent that hands one over (`task_job`) is told
 that Conductor runs it itself, and how it went.
 
 An agent reads its task and submits its result through its session's task
@@ -6688,8 +6689,8 @@ subject is the commit, as the candidates route reads them, each with
 where it ran) and 8 KiB, `passed` when the attempt succeeded and every
 receipt finished with exit 0, stable (a leftover child killed after a
 check exited is no failure of it), or is `before`, and false for a candidate with no
-check at all (one accepted anyway among them). A candidate whose tests still run
-beside its review is refused. Only an ended attempt's
+check at all (one accepted anyway among them). A task's result whose tests still run
+beside its review, or have still to be compared, is refused. Only an ended attempt's
 candidate is taken, once every one of its receipts is finished (a cancel
 or a stop ends the attempt before the check under it writes its
 interrupted receipt), and a finished receipt never changes, so the

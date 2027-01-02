@@ -225,9 +225,10 @@ func (s *Server) candidateVerified(ctx context.Context, c dispatch.Candidate) (v
 			return nil, dispatch.RefusalInvalid, fmt.Sprintf("%s's receipt %s is still %s (its attempt is %s): a delivery keeps a finished receipt, so send it again once the receipt is finished", c.Name(), r.ID, r.State, a.State), nil
 		}
 	}
-	// Nor are its tests over while they run beside its review.
-	if row.State == ledger.RunRunning && slices.ContainsFunc(cand.tests, crew.Test.Open) {
-		return nil, dispatch.RefusalInvalid, fmt.Sprintf("the tests of %s have not ended: send it again once they have", c.Name()), nil
+	// Nor are its tests over while they run beside its review, or it has still
+	// to compare them.
+	if row.State == ledger.RunRunning && cand.Standing && slices.ContainsFunc(cand.tests, crew.Test.Pending) {
+		return nil, dispatch.RefusalInvalid, fmt.Sprintf("the tests and the check of %s have not ended: send it again once they have", c.Name()), nil
 	}
 	v = &dispatch.Verified{At: time.Now().UTC(), Attempt: c.Attempt, Receipts: []dispatch.VerifiedReceipt{}}
 	for _, r := range cand.Receipts {

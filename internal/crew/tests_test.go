@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/session"
@@ -270,18 +269,43 @@ func TestTheCheckComparesWhatFailsWithoutTheChangeToo(t *testing.T) {
 					t.Fatalf("%s: %q %v", name, log, err)
 				}
 			}
-			waitLogged(t, e, run.ID, "handoff delivered from Conductor to critic", 1, 10*time.Second)
-			// The turn that handed it in ends: nothing to be reminded of. The next one is.
+			// The turn that handed it in goes on. Its line waits for the end, which is
+			// nothing to be reminded of and no rest. The next one is.
 			check := runOf(t, e, run.ID).task("check")
+			e.mu.Lock()
+			a := check.active()
+			e.mu.Unlock()
+			for range 2 {
+				a.m.poke()
+				waitTrue(t, "a look at its lines", func() bool { return len(a.m.wake) == 0 })
+			}
 			for _, want := range []bool{false, true} {
+				e.mu.Lock()
+				if n := len(a.m.handoffs); (n == 1) == want {
+					t.Errorf("%d lines wait in its turn, and it compares: %v", n, want)
+				}
+				e.mu.Unlock()
 				s.SetAttention(session.AttentionDone, "it works", session.SourceAPI)
 				e.mu.Lock()
-				got := check.active().reminded
+				reminded := a.reminded
 				e.mu.Unlock()
-				if got != want {
-					t.Fatalf("a done while it compares: reminded %v, want %v", got, want)
+				if reminded != want {
+					t.Fatalf("its turn ended: reminded %v, want %v", reminded, want)
 				}
+				waitTrue(t, "its line entered", func() bool {
+					e.mu.Lock()
+					rests := a.rests && !a.jobPending()
+					e.mu.Unlock()
+					entered := logCount(t, e, run.ID, "handoff delivered from Conductor to critic") == 1
+					if rests && !entered {
+						t.Error("said to rest before its line was entered")
+					}
+					return entered
+				})
 				s.SetAttention(session.AttentionWorking, "", session.SourceAPI)
+			}
+			if logCount(t, e, run.ID, "the test unit fails without the change too") != 1 || logCount(t, e, run.ID, "New ist") != 0 {
+				t.Error("the run's log gives what only the change printed as failing without it too")
 			}
 			// What it said before it compared says nothing of it.
 			for _, again := range []Result{{Verdict: VerdictApproved, Summary: "it works"}, {Verdict: VerdictApproved, Summary: "it works", Findings: []Finding{}}} {
@@ -309,24 +333,31 @@ func TestTheCheckComparesWhatFailsWithoutTheChangeToo(t *testing.T) {
 }
 
 // Without the change a test is the base's own: its manifest's step with that checkout's
-// state and ports. One that the change brings is the change's.
+// state and ports. One that the change brings is the change's, though what it runs
+// failed there under another name.
 func TestWithoutTheChangeTheBasesOwnStepRuns(t *testing.T) {
 	dir, _ := suiteRepo(t, "fails/Old")
-	manifest := func(more string) string {
+	manifest := func(id string) string {
 		return `{"schema":1,"setup":[{"id":"mark","argv":["sh","-c","git rev-parse HEAD > \"$1\"/head","sh","${CONDUCTOR_STATE_DIR}"]}],` +
-			`"verify":[{"id":"unit","argv":["sh","-c","cat \"$1\"/head; sh tests.sh","sh","${CONDUCTOR_STATE_DIR}"]}` + more + `]}`
+			`"verify":[{"id":"unit","argv":["sh","-c","cat \"$1\"/head; sh tests.sh","sh","${CONDUCTOR_STATE_DIR}"]},{"id":"` + id + `","argv":["false"]}]}`
 	}
-	writeFile(t, filepath.Join(dir, manifestFile), manifest(""))
+	writeFile(t, filepath.Join(dir, manifestFile), manifest("old"))
 	commitAll(t, dir, "manifest")
 	e, _, l := managedEngine(t)
-	crew := besideCrew(dir)
-	crew.Manifest = &Manifest{File: true}
-	run := launchManaged(t, e, crew)
-	b := attemptRunning(t, e, run.ID, "build", 1)
-	writeFile(t, filepath.Join(b.Attempt.Worktree, manifestFile), manifest(`,{"id":"new","argv":["false"]}`))
-	commitResult(t, e, b, "built.txt", "1\n", "built")
-	approve(t, e, run.ID, 1)
-	submit(t, e, comparing(t, e, l, run.ID).Attempt.SessionID, Result{Verdict: VerdictApproved, Summary: "compared"})
+	compared := func(id string) Run {
+		t.Helper()
+		crew := besideCrew(dir)
+		crew.Manifest = &Manifest{File: true}
+		run := launchManaged(t, e, crew)
+		b := attemptRunning(t, e, run.ID, "build", 1)
+		writeFile(t, filepath.Join(b.Attempt.Worktree, manifestFile), manifest(id))
+		commitResult(t, e, b, "built.txt", "1\n", "built")
+		approve(t, e, run.ID, 1)
+		submit(t, e, comparing(t, e, l, run.ID).Attempt.SessionID, Result{Verdict: VerdictApproved, Summary: "compared"})
+		return run
+	}
+	waitOutcome(t, e, compared("old").ID, ledger.OutcomeSucceeded)
+	run := compared("new")
 	if _, f := taskFileOf(t, attemptRunning(t, e, run.ID, "build", 2)); len(f.Repair.Findings) != 1 || f.Repair.Findings[0].Message != "The test new fails: exited 1" {
 		t.Fatalf("what the fix is given: %+v", f.Repair.Findings)
 	}
@@ -586,6 +617,29 @@ func TestAContinuationKeepsTheTestsThatEnded(t *testing.T) {
 	}
 	if n := l.count(next.ID, "check.started"); n != 0 {
 		t.Fatalf("the continuation ran %d of the tests again", n)
+	}
+}
+
+// A continuation whose check had not compared what fails without the change too has it
+// do so, and keeps what it says with the result.
+func TestAContinuationComparesWhatWasNotCompared(t *testing.T) {
+	dir, suite := suiteRepo(t, "fails/Old")
+	e, _, l := managedEngine(t)
+	run := launchManaged(t, e, besideCrew(dir, suite))
+	commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", "1\n", "built")
+	approve(t, e, run.ID, 1)
+	comparing(t, e, l, run.ID)
+	stopRun(t, e, run.ID)
+	next := continueRun(t, e, run.ID)
+	approve(t, e, next.ID, 2)
+	submit(t, e, comparing(t, e, l, next.ID).Attempt.SessionID, Result{Verdict: VerdictApproved, Summary: "nothing more is broken"})
+	waitOutcome(t, e, next.ID, ledger.OutcomeSucceeded)
+	n := taskOf(t, e, next.ID, "build").Result.Attempt
+	if got := decodeResult(l.attemptRow(t, next.ID, "build", n).Result).Tests; len(got) != 1 || got[0].State != TestBefore {
+		t.Fatalf("the test as the ledger has it: %+v", got)
+	}
+	if n := l.count(next.ID, "step.started"); n != 0 {
+		t.Fatalf("%d runs without the change, which the run before had", n)
 	}
 }
 
