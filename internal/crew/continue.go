@@ -764,6 +764,10 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 				}
 			case row.State == ledger.TaskSucceeded && !found:
 				t.state, t.reason = ledger.TaskFailed, fmt.Sprintf("its result's attempt %d is not in the ledger: retry it", row.ResultAttempt)
+			case row.State == ledger.TaskSucceeded && t.def.Kind == TaskReview && madeReady(h.crewOf[t.def.ID], t.def.ID) != madeReady(r.crewJSON, t.def.ID):
+				// What it looked at is verified again with the files of now (importedResult):
+				// it looks again then, at no cost to its attempts.
+				t.state, t.reason, t.extra = ledger.TaskBlocked, "", t.extra+1
 			case row.State == ledger.TaskSucceeded:
 				t.result, t.imported = importedResult(row, ra, h.crewOf[t.def.ID], r.crewJSON), refOf[t.def.ID]
 				t.state, t.reason = ledger.TaskSucceeded, ""
@@ -1041,7 +1045,7 @@ func decodeResult(raw string) Result {
 
 // importedResult is the result row names, as its attempt's row ra has it. The crew it is
 // of and the one that takes it over, their JSON, may make a checkout ready otherwise,
-// with other files that git does not keep: then its tests, ended or not, run again.
+// with other files that git does not keep: then it is built and tested again.
 func importedResult(row ledger.TaskRow, ra ledger.AttemptRow, of, now string) *taskResult {
 	res := decodeResult(ra.Result)
 	out := &taskResult{attempt: row.ResultAttempt, commit: row.ResultCommit, summary: res.Summary, issues: res.Issues, verdict: cmp.Or(res.Verdict, row.Verdict), findings: res.Findings, lines: res.DoneLines, at: ra.ClosedAt, branch: ra.Branch, fix: res.Fix, tests: res.Tests}
@@ -1053,7 +1057,7 @@ func importedResult(row ledger.TaskRow, ra ledger.AttemptRow, of, now string) *t
 		// starts there in the continuation too (#351).
 		out.reviewed = ra.StartCommit
 	}
-	if slices.ContainsFunc(out.tests, Test.Pending) || len(out.tests) > 0 && madeReady(of, row.ID) != madeReady(now, row.ID) {
+	if slices.ContainsFunc(out.tests, Test.Pending) || madeReady(of, row.ID) != madeReady(now, row.ID) {
 		out.again = &candidate{n: ra.N, commit: ra.ResultCommit, start: ra.StartCommit, result: res}
 	}
 	return out

@@ -280,6 +280,28 @@ func TestARunThatGoesOnTestsWithTheFilesOfThen(t *testing.T) {
 	approve(t, e, next.ID, 2)
 	waitOutcome(t, e, next.ID, ledger.OutcomeSucceeded)
 	fileHolds(t, filepath.Dir(count), "count", "KEY=one\nKEY=two\n")
+	// So does one that had ended, however often, and its check looks again.
+	for i, key := range []string{"three", "four"} {
+		writeFile(t, filepath.Join(dir, ".env"), "KEY="+key+"\n")
+		next = continueRun(t, e, next.ID)
+		approve(t, e, next.ID, 3+i)
+		waitOutcome(t, e, next.ID, ledger.OutcomeSucceeded)
+	}
+	waitOutcome(t, e, continueRun(t, e, next.ID).ID, ledger.OutcomeSucceeded)
+	fileHolds(t, filepath.Dir(count), "count", "KEY=one\nKEY=two\nKEY=three\nKEY=four\n")
+}
+
+// What says that the work builds runs again too, where that is all there is.
+func TestARunThatGoesOnBuildsWithTheFilesOfThen(t *testing.T) {
+	dir, count := secretRepo(t), filepath.Join(t.TempDir(), "count")
+	e, _, _ := managedEngine(t)
+	run := launchManaged(t, e, withFiles(besideCrew(dir, Check{ID: "compiles", Argv: []string{"sh", "-c", `cat .env >> "$1"`, "sh", count}, Builds: true}), ".env"))
+	commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", "1\n", "built")
+	attemptRunning(t, e, run.ID, "check", 1)
+	stopRun(t, e, run.ID)
+	writeFile(t, filepath.Join(dir, ".env"), "KEY=two\n")
+	attemptRunning(t, e, continueRun(t, e, run.ID).ID, "check", 2)
+	fileHolds(t, filepath.Dir(count), "count", "KEY=one\nKEY=two\n")
 }
 
 // What git keeps in a folder stays, and nothing is written outside of it.
