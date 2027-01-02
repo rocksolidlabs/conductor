@@ -345,6 +345,24 @@ func Warnings(c Config, f Facts) []string {
 	return []string{"the agent " + c.AgentID + "'s read-only mode does not hold: " + a.ReadOnlyGap}
 }
 
+// RefusedAgent says why no turn can run on the agent id, in words; "" when one
+// can. A read-only mode that does not hold (ReadOnlyGap) is taken: Warnings says
+// what it leaves, for Settings. Refusing it instead would be one case here.
+func RefusedAgent(id string, f Facts) string {
+	a, ok := f.Agent(id)
+	switch {
+	case !ok:
+		return "no agent " + id + " in the catalog"
+	case a.Hidden:
+		return "the agent " + id + " is hidden"
+	case !a.MCP:
+		return "the agent " + id + " does not register Conductor's MCP server, so it could not read its request"
+	case !a.ReadOnly:
+		return "the agent " + id + " has no read-only mode Conductor knows, and a turn never runs with yolo"
+	}
+	return ""
+}
+
 // Validate holds every field of c to its bound and asks f what the
 // package cannot know: the agent exists, is not hidden, has an MCP
 // registration and a read-only mode, and takes a model only when its
@@ -355,19 +373,11 @@ func Validate(c Config, f Facts) error {
 		if !agentIDPattern.MatchString(c.AgentID) {
 			return invalidConfig("agentId", "must match %s", agentIDPattern)
 		}
-		a, ok := f.Agent(c.AgentID)
+		if why := RefusedAgent(c.AgentID, f); why != "" {
+			return invalidConfig("agentId", "%s", why)
+		}
+		a, _ := f.Agent(c.AgentID)
 		switch {
-		case !ok:
-			return invalidConfig("agentId", "no agent %s in the catalog", c.AgentID)
-		case a.Hidden:
-			return invalidConfig("agentId", "the agent %s is hidden", c.AgentID)
-		case !a.MCP:
-			return invalidConfig("agentId", "the agent %s does not register Conductor's MCP server, so it could not read its request", c.AgentID)
-		case !a.ReadOnly:
-			return invalidConfig("agentId", "the agent %s has no read-only mode Conductor knows, and a turn never runs with yolo", c.AgentID)
-		// A read-only mode that does not hold (a.ReadOnlyGap) is taken:
-		// Warnings says what it leaves, for Settings. Refusing it instead
-		// would be one case here.
 		case c.Model != "" && !a.Model:
 			return invalidConfig("model", "the agent %s takes no model from Conductor: leave it empty for its default", c.AgentID)
 		case c.AllowConductorTools && !a.AllowTools:

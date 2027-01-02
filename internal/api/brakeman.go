@@ -2265,7 +2265,7 @@ func (s *Server) handleBrakemanAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	in := brakeman.Request{OpID: body.OpID, Kind: body.Kind, Subjects: body.Subjects, Note: body.Note, Since: body.Since, By: body.By, Planner: body.Planner, Builder: body.Builder, Checker: body.Checker}
 	if in.Kind == brakeman.KindPlan && len(in.Subjects) == 1 {
-		in.Planner = s.planner(r.Context(), in.Planner, in.Subjects[0].Ticket)
+		in.Planner = s.planner(r.Context(), in.Planner, in.Checker, in.Subjects[0].Ticket)
 	}
 	if strings.HasPrefix(body.OpID, compareOpPrefix) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "an op id beginning "+compareOpPrefix+" is a trial's own request: choose another")

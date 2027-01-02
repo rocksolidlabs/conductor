@@ -10,6 +10,7 @@ import (
 
 	"github.com/rocksolidlabs/conductor/internal/agents"
 	"github.com/rocksolidlabs/conductor/internal/brakeman"
+	"github.com/rocksolidlabs/conductor/internal/capacity"
 	"github.com/rocksolidlabs/conductor/internal/crew"
 	"github.com/rocksolidlabs/conductor/internal/dispatch"
 )
@@ -20,8 +21,9 @@ import (
 // project's folder, in its agent's read-only mode as every turn does, sees
 // that project's tickets and nothing else of Conductor's records, and may
 // submit its draft and nothing more. Where Brakeman is off, or may not see
-// or draft for the ticket, the builder's agent stands in for it (the
-// request's Planner) under the same configuration.
+// or draft for the ticket, the builder's agent stands in for it, or another
+// where that one cannot write a plan (the request's Planner), under the same
+// configuration.
 
 // planReadWait bounds the reads of a plan request's project.
 const planReadWait = 10 * time.Second
@@ -117,7 +119,7 @@ func (d *brakemanDesk) planAsk(in brakeman.Request, cfg brakeman.Config) (brakem
 	if plansFor(cfg, project, cwd) {
 		in.Planner = ""
 	} else if in.Planner == "" {
-		return in, cfg, &askAnswer{status: http.StatusConflict, code: "no_planner", words: "no agent is installed and signed in to draft the plan"}
+		return in, cfg, &askAnswer{status: http.StatusConflict, code: "no_planner", words: "no agent that can write a plan is installed and signed in to its own login here"}
 	}
 	cfg = d.planConfig(cfg, in.Planner, project, cwd)
 	if err := brakeman.Validate(cfg, brakemanFacts{s: d.s}); err != nil {
@@ -126,24 +128,50 @@ func (d *brakemanDesk) planAsk(in brakeman.Request, cfg brakeman.Config) (brakem
 		if errors.As(err, &inv) {
 			words = inv.Why
 		}
+		// planner looked for another agent before it named one that cannot.
+		if _, known := d.s.Catalog().Get(in.Planner); known && inv != nil && inv.Field == "agentId" {
+			words = "no agent that is installed and signed in here can write a plan: " + words
+		}
 		return in, cfg, &askAnswer{status: http.StatusConflict, code: "no_planner", words: words}
 	}
 	return in, cfg, nil
 }
 
 // planner is the agent that would stand in for Brakeman on the ticket key:
-// the one asked for, else the ready-made crew's builder (startAgents); ""
-// when none can be told. It is read before admission, never under its lock.
-func (s *Server) planner(ctx context.Context, asked, key string) string {
-	if asked != "" || s.dispatch == nil {
+// the one asked for, else the ready-made crew's builder (startAgents). Not
+// every agent that builds can write a plan (brakeman.RefusedAgent), and a plan's
+// turn is on its agent's own login (planConfig): where that one cannot, the
+// crew's checker does, else the first that can. When none can it is the one
+// asked for, which says why, but "" where that one only is not installed or is
+// signed out, or none can be told. It is read before admission, never under its
+// lock.
+func (s *Server) planner(ctx context.Context, asked, checker, key string) string {
+	if asked == "" && s.dispatch != nil {
+		project, _, _ := dispatch.ParseKey(key)
+		if pv, err := s.dispatch.Project(ctx, project); err == nil {
+			asked = s.startAgents(ctx, pv, "").Builder
+		}
+	}
+	a, known := s.Catalog().Get(asked)
+	if !known {
 		return asked
 	}
-	project, _, _ := dispatch.ParseKey(key)
-	pv, err := s.dispatch.Project(ctx, project)
-	if err != nil {
+	var able []string
+	for _, a := range s.startable(ctx, capacity.DefaultID) {
+		if brakeman.RefusedAgent(a.ID, brakemanFacts{s: s}) == "" {
+			able = append(able, a.ID)
+		}
+	}
+	for _, id := range append([]string{asked, checker}, able...) {
+		if slices.Contains(able, id) {
+			return id
+		}
+	}
+	here, told := s.installedFor(ctx, s.Catalog(), []crew.Member{{AgentID: asked}})(a.Command[0])
+	if brakeman.RefusedAgent(asked, brakemanFacts{s: s}) == "" && (told && !here || s.signedOut(ctx, a, capacity.DefaultID)) {
 		return ""
 	}
-	return s.startAgents(ctx, pv, "").Builder
+	return asked
 }
 
 // turnName is the name a turn's session and run go by: Brakeman's, or, for
