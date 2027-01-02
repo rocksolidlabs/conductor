@@ -77,8 +77,18 @@ func saveClaudeTrust(ctx context.Context, getenv func(string) string, dir, root 
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		defer beside.Remove(lock)
-		locks[file+".lock"], _ = beside.Stat(lock)
+		held, err := beside.Open(lock) // while it is open no other lock gets its identity
+		if err != nil {
+			return errors.Join(err, beside.Remove(lock))
+		}
+		defer held.Close()
+		mine, _ := held.Stat()
+		defer func() {
+			if now, err := beside.Lstat(lock); err == nil && os.SameFile(now, mine) {
+				beside.Remove(lock)
+			}
+		}()
+		locks[file+".lock"] = mine
 		if next, err = filepath.EvalSymlinks(file); err != nil {
 			return err
 		}
@@ -91,8 +101,8 @@ func saveClaudeTrust(ctx context.Context, getenv func(string) string, dir, root 
 		return err
 	}
 	_, err = replacing(file, name, data, 0, false, func() bool {
-		for at, lock := range locks { // another's, once its folder is another
-			if now, err := os.Stat(at); err != nil || !os.SameFile(now, lock) {
+		for at, mine := range locks { // another's, once it was taken over or its folder is another
+			if now, err := os.Stat(at); err != nil || !os.SameFile(now, mine) {
 				return false
 			}
 		}

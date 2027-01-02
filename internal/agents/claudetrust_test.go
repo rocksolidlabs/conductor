@@ -317,8 +317,11 @@ func TestClaudeTrustLeavesWhatOthersPutThere(t *testing.T) {
 		stays  string // what its login's file holds afterwards
 		locked bool   // the lock put there is there
 	}{
-		"a file, moved there":                   {put: func() error { return errors.Join(write("new", theirs), os.Rename("new", "login/.claude.json")) }, stays: theirs},
-		"a file, written there":                 {put: func() error { return write("login/.claude.json", theirs) }, stays: theirs},
+		"a file, moved there":   {put: func() error { return errors.Join(write("new", theirs), os.Rename("new", "login/.claude.json")) }, stays: theirs},
+		"a file, written there": {put: func() error { return write("login/.claude.json", theirs) }, stays: theirs},
+		"a lock, where its own was": {put: func() error {
+			return errors.Join(os.Remove("login/.claude.json.lock"), os.Mkdir("login/.claude.json.lock", 0o755))
+		}, stays: `{}`, locked: true},
 		"a login, as it waits for its lock":     {lock: "login/.claude.json.lock", put: login(func() error { return write("login/.claude.json", theirs) }), stays: theirs, locked: true},
 		"a login whose file holds the same":     {lock: "login/.claude.json.lock", put: login(func() error { return write("login/.claude.json", `{}`) }), stays: `{}`, locked: true},
 		"a login that has the very same file":   {linked: true, lock: ".claude.json.lock", put: login(func() error { return os.Symlink("../.claude.json", "login/.claude.json") }), stays: `{}`, locked: true},
