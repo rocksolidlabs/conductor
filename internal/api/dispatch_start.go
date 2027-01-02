@@ -364,7 +364,7 @@ func (s *Server) readyCrew(ctx context.Context, ds *dispatch.Store, key string, 
 	}
 	byTask := crew.Start{When: crew.StartTask}
 	out.Crew = crew.Crew{ID: id, Name: readyName, Goal: tk.Title, Where: crew.WhereServer, Isolation: crew.IsolationWorktree, CreatedAt: tk.CreatedAt,
-		Files: ask.Files, CI: ask.CI,
+		Yolo: out.Yolo, Files: ask.Files, CI: ask.CI,
 		Members: []crew.Member{
 			{Name: readyBuilder, AgentID: ask.Builder, Prompt: "You build what the ticket asks.", Start: byTask},
 			{Name: readyChecker, AgentID: ask.Checker, Prompt: "You check another agent's work against the ticket, and change nothing.", Start: byTask},

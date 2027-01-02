@@ -81,7 +81,7 @@ watch(() => props.ticket.key, readPick, { immediate: true })
 const draft = useTicketDraft(
   () => props.ticket.key,
   () => props.ticket.acceptance,
-  () => picked.value?.before,
+  () => (picked.value ? (picked.value.before ?? null) : undefined),
 )
 /** Who builds and who checks as the plan has them, else as last picked when a draft was asked for, else as the server would; null for a plan of another shape. */
 const given = computed<StartPair | null>(() => {
@@ -282,7 +282,7 @@ async function approveDraft() {
     d.own = d.edits.acceptance
     // Another ticket's page meanwhile: the plan would be made on that one.
     if (key !== props.ticket.key) return
-    const plan = planOf(d.edits, d.from, p)
+    const plan = planOf(d.edits, d.from, p, picked.value?.firstCommit)
     const of = JSON.stringify(plan)
     if (revision.value?.of !== of) {
       const made = await props.plans.propose(plan, rev)

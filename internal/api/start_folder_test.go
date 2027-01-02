@@ -124,13 +124,14 @@ func TestAPlansCommandsAreCorrected(t *testing.T) {
 	}
 	first, _, _ := made(nil, map[string]any{"builder": "two", "checker": "one", "setup": []any{planCommand("deps", "no-such-tool")},
 		"checks": []any{planCommand("test", "true")}, "files": []string{".env"}, "ci": []string{"the load test"}})
+	p.srv.cfg.Yolo = true // the server's default from here on, never the plan's
 	other, says, c := made(first, map[string]any{"checker": "two"})
 	if len(says.Setup) != 1 || len(says.Checks) != 1 || !slices.Equal(says.Files, []string{".env"}) || !slices.Equal(c.Files, says.Files) || !slices.Equal(c.CI, says.CI) {
 		t.Fatalf("with another agent alone: %+v, %+v", says, c)
 	}
 	right, says, c := made(other, map[string]any{"setup": []any{}, "checks": []any{planCommand("test", "true", "-v")}})
 	builder, checker := pairOf(c)
-	if builder.AgentID != "two" || checker.AgentID != "two" || len(says.Setup)+len(says.Files)+len(says.CI)+len(c.Files)+len(c.CI) != 0 || says.Checks[0].Argv[1] != "-v" {
+	if builder.AgentID != "two" || checker.AgentID != "two" || len(says.Setup)+len(says.Files)+len(says.CI)+len(c.Files)+len(c.CI) != 0 || says.Checks[0].Argv[1] != "-v" || c.Yolo == nil || *c.Yolo {
 		t.Fatalf("corrected: %+v, %+v", says, c)
 	}
 	// A list that is sent empty says that there is none: nothing runs then, not what ran before.
@@ -197,8 +198,8 @@ func TestOnlyTheOperatorNamesFilesThatGitDoesNotKeep(t *testing.T) {
 	}
 }
 
-// A folder with git and nothing else, no commit either: the operator's press makes the
-// first, and leaves out what its person says git is not to keep.
+// A folder with git and nothing else, no commit either: the operator's press that says so
+// makes the first, and leaves out what its person says git is not to keep.
 func TestThePlansApprovalMakesTheFirstCommit(t *testing.T) {
 	p := newPlanTest(t, nil, made("one", "Acme"))
 	fresh := newFolder(t, p, "new-shop")
@@ -215,8 +216,10 @@ func TestThePlansApprovalMakesTheFirstCommit(t *testing.T) {
 		t.Fatalf("a folder without a commit: %+v", f)
 	}
 	asks := func(file string) map[string]any {
-		return map[string]any{"ready": map[string]any{"files": []string{file, "app.local"}, "checks": []any{planCommand("test", "ruby", "app.rb")}}}
+		return map[string]any{"ready": map[string]any{"files": []string{file, "app.local"}, "checks": []any{planCommand("test", "ruby", "app.rb")}, "firstCommit": true}}
 	}
+	// Nobody is told of a commit where a plan is only proposed, and none is made.
+	p.propose(t, "NEW-1", map[string]any{"ready": map[string]any{}}, http.StatusConflict, dispatch.RefusalInvalid)
 	// A name that is none makes nothing: the commit would hold the file that was meant.
 	p.propose(t, "NEW-1", asks(".evn"), http.StatusConflict, dispatch.RefusalInvalid)
 	if f := p.folderOf(t, "NEW-1"); !f.FirstCommit {
@@ -226,8 +229,8 @@ func TestThePlansApprovalMakesTheFirstCommit(t *testing.T) {
 	if got := gitIn(t, fresh, "ls-tree", "-r", "--name-only", "HEAD"); got != ".gitignore\napp.rb" {
 		t.Fatalf("the first commit holds %q", got)
 	}
-	if b, _ := p.bodyOf(t, r["id"].(string)); b.Base != headOf(t, fresh) {
-		t.Fatalf("the plan's base: %s", b.Base)
+	if b, _ := p.bodyOf(t, r["id"].(string)); b.Base != headOf(t, fresh) || b.Ready.FirstCommit {
+		t.Fatalf("the plan: %+v", b)
 	}
 }
 

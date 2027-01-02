@@ -28,8 +28,8 @@ export interface TicketDraft {
   from: PlanCommands
 }
 
-/** `before`: what the project's newest approved plan has Conductor run, which holds in place of the draft's own. */
-export function useTicketDraft(key: () => string, acceptance: () => string, before: () => PlanCommands | undefined = () => undefined) {
+/** `before`: what the project's newest approved plan has Conductor run, which holds in place of the draft's own; null for none, undefined until it is read. */
+export function useTicketDraft(key: () => string, acceptance: () => string, before: () => PlanCommands | null | undefined = () => undefined) {
   const bk = useBrakeman()
   const asked = shallowRef<BrakemanRequest[]>([])
   const loaded = ref(false)
@@ -68,9 +68,9 @@ export function useTicketDraft(key: () => string, acceptance: () => string, befo
   function follow() {
     const d = draft.value
     const from = before()
-    if (d && from && sameCommands(d.edits, d.from)) {
-      d.from = from
-      Object.assign(d.edits, commandEdits(from))
+    if (d && from !== undefined && sameCommands(d.edits, d.from)) {
+      d.from = from ?? d.item
+      Object.assign(d.edits, commandEdits(d.from))
     }
     const now = acceptance()
     if (!d || d.own === now || d.edits.acceptance !== d.first) return

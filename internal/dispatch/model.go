@@ -1009,6 +1009,8 @@ type PlanRequest struct {
 // and git does not keep, by their paths in its folder, and CI is what is left to
 // the project's own CI of its tests, in words (crew.Crew.Files and CI). Based on a
 // revision and with none of them, it is that revision's crew with these agents.
+// FirstCommit has the operator's press make the first commit of a folder that has none,
+// which its page said: no part of the plan.
 type PlanReady struct {
 	Builder string      `json:"builder,omitempty"`
 	Checker string      `json:"checker,omitempty"`
@@ -1017,6 +1019,8 @@ type PlanReady struct {
 	Checks  []PlanCheck `json:"checks,omitempty"`
 	Files   []string    `json:"files,omitempty"`
 	CI      []string    `json:"ci,omitempty"`
+
+	FirstCommit bool `json:"firstCommit,omitempty"`
 }
 
 // Fresh reports whether r asks for a crew made anew, not for other agents alone: one of its

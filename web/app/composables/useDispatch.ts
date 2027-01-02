@@ -712,6 +712,8 @@ export interface PlanReady {
   /** As the crew's (PlanCrew). */
   files?: string[]
   ci?: string[]
+  /** The press makes the first commit of a folder that has none, as the page said. */
+  firstCommit?: boolean
 }
 
 /** A proposal (POST …/{key}/plans): a saved crew's id (or `ready` for the ready-made one, never both), the base (HEAD when absent), the revision it revises, and what it hands over. */

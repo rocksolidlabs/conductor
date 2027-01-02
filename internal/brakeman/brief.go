@@ -1440,7 +1440,9 @@ func checkCommands(field string, list []DraftCommand) error {
 		if len(one) > 1 && one[len(one)-1] == ";" {
 			one = one[:len(one)-1]
 		}
-		if i := slices.IndexFunc(one, func(w string) bool { return slices.Contains(shellWords, w) }); i >= 0 {
+		if i := slices.IndexFunc(one, func(w string) bool {
+			return slices.Contains(shellWords, w) || strings.HasPrefix(w, "&&") || strings.HasPrefix(w, "||")
+		}); i >= 0 {
 			return invalidBrief(cf+".argv", "one command, as there is no shell to read %s: another command is an entry of its own, one in a folder of the project is cd, the folder, &&, then its words, and a line that needs a shell is one word after sh and -c", one[i])
 		}
 	}

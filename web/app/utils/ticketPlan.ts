@@ -62,8 +62,8 @@ export function doneLines(own: string, added: string): string {
   return `${own}${own.endsWith('\n') ? '' : '\n'}${more.join('\n')}`
 }
 
-/** What only a shell reads in a word: an operator, a redirection, the end of a command, what it would fill in, a quote inside the word. */
-const SHELL = /^(&&?|\|\|?)$|^\d?[<>]|;$|\$[\w{(]|`|^~\/|["']/
+/** What only a shell reads in a word, wherever it stands: an operator, a redirection, what it would fill in, a quote inside the word. */
+const SHELL = /[&|;<>`"']|\$[\w{(]|^~\//
 /** Whether a line's words begin by going into a folder, which Conductor does itself (crew's inFolder). */
 const entersFolder = (words: readonly string[]) => words.length > 3 && words[0] === 'cd' && words[2] === '&&'
 
@@ -82,8 +82,10 @@ export function commandText(list: readonly PlanCommand[] | undefined): string {
 }
 
 const linesOf = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean)
+/** A line's words as they are written, one in quotes with them: splitArgs makes one argument of each. */
+const written = (line: string): string[] => line.match(/"[^"]*"\S*|'[^']*'\S*|\S+/g) ?? []
 /** An operator of a shell that a command takes as a word of its own, written with a backslash as in a terminal: find's \;. */
-const ESCAPED = /(^|\s)\\([;()!])(?=\s|$)/g
+const ESCAPED = /^\\[;()!]$/
 
 /**
  * The commands of a text, one a line. A line the draft gave and nobody changed is the draft's own command, whatever its words hold; any
@@ -95,7 +97,7 @@ export function commandsOf(text: string, prefix: string, drafted: readonly PlanC
   const mine = linesOf(text).map((line) => {
     const i = left.findIndex((c) => commandLine(c).trim() === line)
     const c = i < 0 ? null : left.splice(i, 1)[0]!
-    if (!c || used.has(c.id)) return { id: '', argv: c?.argv ?? splitArgs(line.replace(ESCAPED, '$1$2')) }
+    if (!c || used.has(c.id)) return { id: '', argv: c?.argv ?? written(line).flatMap((w) => (ESCAPED.test(w) ? w.slice(1) : splitArgs(w))) }
     used.add(c.id)
     return { id: c.id, argv: c.argv }
   })
@@ -150,18 +152,23 @@ export function commandsFrom(e: CommandEdits, d: PlanCommands): PlanCommands {
   }
 }
 
-/** The plan revision the approval makes: the ready-made crew of the agents chosen, its commands edited from those of `d`. */
-export function planOf(e: PlanEdits, d: PlanCommands, pair: StartPair): NewPlan {
+/**
+ * The plan revision the approval makes: the ready-made crew of the agents chosen, its commands edited from those of `d`. `firstCommit`:
+ * the page says that the press makes the folder's first commit.
+ */
+export function planOf(e: PlanEdits, d: PlanCommands, pair: StartPair, firstCommit = false): NewPlan {
   const constraints = planConstraints(e)
-  return { ready: { ...pair, ...commandsFrom(e, d) }, ...(constraints ? { constraints } : {}) }
+  return { ready: { ...pair, ...commandsFrom(e, d), ...(firstCommit && { firstCommit }) }, ...(constraints ? { constraints } : {}) }
 }
 
 /** Why Conductor, which runs one program, cannot run the line as a shell would: '' where it can. */
 function shellProblem(line: string): string {
-  const words = line.replace(/(^|\s)(?:"[^"]*"|'[^']*')/g, '$1_').replace(ESCAPED, '$1_').split(/\s+/)
+  const words = written(line)
   const own = entersFolder(words) ? words.slice(3) : words
   if (/^[A-Za-z_]\w*=/.test(own[0]!)) return `Write “${line}” with env before it: no shell reads it.`
-  if (own.some((w) => SHELL.test(w))) return `“${line}” needs a shell. Put each command on a line of its own, or in quotes after sh -c.`
+  // What stands in quotes is the command's own, and what follows them, up to the next space, is not.
+  const shell = (w: string) => !ESCAPED.test(w) && SHELL.test(w.replace(/^("[^"]*"|'[^']*')/, ''))
+  if (own.some(shell)) return `“${line}” needs a shell. Put each command on a line of its own, or in quotes after sh -c. Quotes go around a whole word, and one with & | ; < or > in it needs them.`
   return ''
 }
 

@@ -161,6 +161,7 @@ func TestAPlansCommandsAreArgvs(t *testing.T) {
 		"its output led away":     {[]string{"npm", "test", ">", "out.log"}, "items[1].checks[0].argv"},
 		"a folder and no command": {[]string{"cd", "web", "&&"}, "items[1].checks[0].argv"},
 		"one after another":       {[]string{"composer", "install", ";", "vendor/bin/phpunit"}, "items[1].checks[0].argv"},
+		"two written together":    {[]string{"python3", "-c", "import json", "&&pytest"}, "items[1].checks[0].argv"},
 	} {
 		b := goodBrief(t)
 		p := planItem(t)

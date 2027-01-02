@@ -76,13 +76,21 @@ describe("a draft's changes", () => {
 describe("the project's commands", () => {
   const ran = { ticket: 'PL-0', checks: [{ id: 'test', argv: ['mvn', 'verify'] }], files: ['.env'] }
   it('are those of its newest approved plan, read before the draft or after it, and never in place of what a person changed', async () => {
-    const before = vue.ref<typeof ran>()
+    const before = vue.ref<typeof ran | null>()
     const d = scope.run(() => useTicketDraft(() => 'PL-1', () => '', () => before.value))!
     await settle()
     expect(d.draft.value!.edits).toMatchObject({ checks: '', files: '' })
     before.value = ran
     await vue.nextTick()
     expect(d.draft.value).toMatchObject({ from: ran, edits: { checks: 'mvn verify', files: '.env' } })
+    // That plan was withdrawn, and there is none before it: the draft's own again. While that is read, what is there stays.
+    before.value = null
+    await vue.nextTick()
+    expect(d.draft.value!.edits).toMatchObject({ checks: '', files: '' })
+    before.value = ran
+    await vue.nextTick()
+    before.value = undefined
+    await vue.nextTick()
 
     d.draft.value!.edits.checks = 'mvn -q verify'
     before.value = { ...ran, checks: [{ id: 'test', argv: ['make', 'test'] }] }

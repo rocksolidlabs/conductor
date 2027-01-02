@@ -736,7 +736,7 @@ var proposeSeam atomic.Pointer[func(key string)]
 // resolved, before git runs there. When it reports false it has answered.
 //
 // first is the operator's own proposal: the crew of an agent trial (its
-// compare block), or the ready-made one, in a new folder gets its first commit
+// compare block), or the ready-made one that asks for it, in a new folder gets its first commit
 // there (crew.EnsureFirstCommit), in the folder opened through its allowed root,
 // once it is resolved and admitted and before it is checked, so the
 // revision's base is that commit. It alone names files that git does not keep
@@ -826,7 +826,7 @@ func (s *Server) planBody(ctx context.Context, w http.ResponseWriter, ds *dispat
 			return fail(http.StatusConflict, dispatch.RefusalInvalid, "%s", err.Error())
 		}
 	}
-	if first && (c.Compare != nil || ready != nil) {
+	if first && (c.Compare != nil || ready != nil && req.Ready.FirstCommit) {
 		in, done, err := s.firstCommitIn(cwd)
 		if err != nil {
 			return fail(http.StatusConflict, dispatch.RefusalInvalid, "the crew's working directory: %s", err.Error())
@@ -933,7 +933,7 @@ func (s *Server) planBody(ctx context.Context, w http.ResponseWriter, ds *dispat
 	}
 	if first && ready != nil && ready.says != nil {
 		says := *ready.says
-		says.Builder, says.Checker = "", "" // the crew's members are they
+		says.Builder, says.Checker, says.FirstCommit = "", "", false // the crew's members are they
 		body.Ready = &says
 	}
 	return body, true

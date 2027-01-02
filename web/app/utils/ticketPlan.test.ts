@@ -46,10 +46,14 @@ describe('the commands', () => {
       expect(commandsOf(line, 'check', [])[0]!.argv, line).toEqual(argv)
       expect(planProblem({ ...e, checks: line }, draft), line).toBe('')
     }
-    expect(commandLine({ argv: all[1]! })).toBe('cd app && mvn -Dtest=A|B test')
+    expect(commandLine({ argv: all[1]! })).toBe('cd app && mvn "-Dtest=A|B" test')
     const typed = String.raw`find src \( -name '*.php' -o -name '*.inc' \) -exec php -l {} \;`
     expect(planProblem({ ...e, checks: typed }, draft)).toBe('')
     expect(commandsOf(typed, 'check', [])[0]!.argv).toEqual(['find', 'src', '(', '-name', '*.php', '-o', '-name', '*.inc', ')', '-exec', 'php', '-l', '{}', ';'])
+    // In quotes a backslash is the command's own: the shell that is asked for reads it.
+    const script = String.raw`find . \( -name a.rb -o -name b.rb \) -exec ruby {} \;`
+    expect(planProblem({ ...e, checks: `cd "my app" && sh -c "${script}"` }, draft)).toBe('')
+    expect(commandsOf(`cd "my app" && sh -c "${script}"`, 'check', [])[0]!.argv).toEqual(['cd', 'my app', '&&', 'sh', '-c', script])
   })
   it("keeps the draft's own id and words where its line was left as it was, each id once", () => {
     const text = commandText(draft.checks)
@@ -71,6 +75,10 @@ describe('the plan as it is approved', () => {
     })
     expect(planConstraints({ ...e, leftOut: ' ', approach: '', questions: [] })).toBe('')
   })
+  it("makes the folder's first commit only where the page said so", () => {
+    const made = (first?: boolean) => planOf(planEdits(draft, ''), draft, { builder: 'one', checker: 'two' }, first).ready!
+    expect([made().firstCommit, made(false).firstCommit, made(true).firstCommit]).toEqual([undefined, undefined, true])
+  })
   it('gives a setup step, a build and a test an id of its own each', () => {
     const d = { ...draft, setup: [{ id: 'test', argv: ['true'] }], builds: [{ id: 'test', argv: ['make'] }, { id: 'odd', argv: ['make', 'all'] }] }
     const { ready } = planOf(planEdits(d, ''), d, { builder: 'one', checker: 'two' })
@@ -91,11 +99,13 @@ describe('the plan as it is approved', () => {
     const e = planEdits(draft, '')
     const shells = ['npm ci && npm test', 'mvn verify | tee out.log', 'bundle exec rake > log', 'cd web && npm ci && npm test', 'composer install; vendor/bin/phpunit', 'dotnet test 2>&1', 'cd web &&']
     shells.push('make -j$(nproc) test', 'make -j`nproc` test', '$HOME/bin/rspec', '~/bin/rspec', "mvn -Dtest='Foo*' test", 'mix test 2>/dev/null')
+    // Without a space between: the program would take it for a word of its own, and the test would never run.
+    shells.push('python3 -c "import json" &&pytest', 'php -r "1;"&&vendor/bin/phpunit', 'ruby a.rb;ruby b.rb', 'mvn verify|tee out.log', 'dotnet test>out.log', 'mvn -Dtest=A|B test', 'cd web &&npm test')
     for (const line of shells) {
       expect(planProblem({ ...e, checks: line }, draft), line).toContain('needs a shell')
     }
     expect(planProblem({ ...e, setup: 'RAILS_ENV=test bin/rails db:prepare' }, draft)).toContain('with env before it')
-    expect(planProblem({ ...e, setup: 'env RAILS_ENV=test bin/rails db:prepare', builds: 'cd web && npm run build', checks: `sh -c "npm ci && npm test"\nphpunit --filter 'a|b'` }, draft)).toBe('')
+    expect(planProblem({ ...e, setup: 'env RAILS_ENV=test bin/rails db:prepare', builds: 'cd web && npm run build', checks: `sh -c "npm ci && npm test"\nphpunit --filter 'a|b'\nmvn "-Dtest=A|B" test` }, draft)).toBe('')
   })
   it('says what stops the approval', () => {
     const e = planEdits(draft, '')
