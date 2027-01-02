@@ -149,12 +149,19 @@ func TestAResultWhoseCommitsHoldAGivenFileIsRefused(t *testing.T) {
 	// Taken out again by a later commit, it is in the one before all the same.
 	runGit(t, wt, "rm", "-q", "--cached", ".env")
 	commitAll(t, wt, "without it")
+	// Nor is it a checkpoint, where the next attempt would start.
+	if _, err := e.SaveCheckpoint(t.Context(), b.Attempt.SessionID, "half", "the rest", ""); !errors.Is(err, ErrReservedPath) || !strings.Contains(err.Error(), with) {
+		t.Fatalf("a checkpoint whose history holds the file: %v", err)
+	}
 	_, err := e.SubmitResult(t.Context(), b.Attempt.SessionID, Result{Summary: "built"})
 	if !errors.Is(err, ErrReservedPath) || !strings.Contains(err.Error(), ".env") || !strings.Contains(err.Error(), with) {
 		t.Fatalf("a result whose history holds the file: %v", err)
 	}
 	runGit(t, wt, "reset", "-q", "--soft", start)
 	commitAll(t, wt, "built")
+	if _, err := e.SaveCheckpoint(t.Context(), b.Attempt.SessionID, "half", "the rest", ""); err != nil {
+		t.Fatal(err)
+	}
 	submit(t, e, b.Attempt.SessionID, Result{Summary: "built"})
 	attemptRunning(t, e, run.ID, "check", 1)
 }
@@ -251,6 +258,28 @@ func TestARunThatGoesOnReadsItsFilesAgain(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(dir, ".env"), "KEY=back\n")
 	fileHolds(t, attemptRunning(t, e, continueRun(t, e, run.ID).ID, "build", 2).Attempt.Worktree, ".env", "KEY=back\n")
+}
+
+// A result whose tests had ended is tested again where its files hold something else by
+// then, before its check begins: by those it passed with, however often the run stopped
+// since.
+func TestARunThatGoesOnTestsWithTheFilesOfThen(t *testing.T) {
+	dir, count := secretRepo(t), filepath.Join(t.TempDir(), "count")
+	e, _, _ := managedEngine(t)
+	run := launchManaged(t, e, withFiles(besideCrew(dir, Check{ID: "full", Argv: []string{"sh", "-c", `cat .env >> "$1"`, "sh", count}}), ".env"))
+	commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", "1\n", "built")
+	attemptRunning(t, e, run.ID, "check", 1)
+	waitTaskWhere(t, e, run.ID, "build", "tested", func(ts TaskState) bool { return ts.Result != nil && ts.Result.Tests[0].State == TestPassed })
+	pauseRun(t, e, run.ID, true)
+	stopRun(t, e, run.ID)
+	writeFile(t, filepath.Join(dir, ".env"), "KEY=two\n")
+	between := continueRun(t, e, run.ID)
+	stopRun(t, e, between.ID)
+	next := continueRun(t, e, between.ID)
+	pauseRun(t, e, next.ID, false)
+	approve(t, e, next.ID, 2)
+	waitOutcome(t, e, next.ID, ledger.OutcomeSucceeded)
+	fileHolds(t, filepath.Dir(count), "count", "KEY=one\nKEY=two\n")
 }
 
 // What git keeps in a folder stays, and nothing is written outside of it.
@@ -358,6 +387,10 @@ func TestTheAgentsAreToldWhatIsLeftToTheCI(t *testing.T) {
 		if md, f := taskFileOf(t, ts); !strings.Contains(md, "left to the project's own CI: npx playwright test, all browsers; the load test. That they have not run is no fault of the work.") || len(f.CI) != 2 {
 			t.Errorf("%s is told %q:\n%s", ts.ID, f.CI, md)
 		}
+	}
+	// A run whose record is gone says it from the ledger.
+	if rec := Recovered(Run{}, Loaded{Run: ledger.RunRow{ID: run.ID, CrewID: crew.ID, Crew: crewAsLaunched(crew), State: ledger.RunInterrupted}}); !slices.Equal(rec.CI, crew.CI) {
+		t.Errorf("the run as its ledger has it: %q", rec.CI)
 	}
 	for _, ci := range [][]string{{" "}, {"two\nlines"}, {strings.Repeat("x", maxNamed)}} {
 		if crew.CI = ci; crew.Validate() == nil {

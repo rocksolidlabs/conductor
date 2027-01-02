@@ -197,15 +197,15 @@ func notGiven(paths, given []string) []string {
 	return slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return slices.Contains(given, p) })
 }
 
-// givenFileError is a result whose commits, since start, hold files that were given to
-// the crew.
+// givenFileError is a result, or a checkpoint, whose commits, since start, hold files
+// that were given to the crew.
 type givenFileError struct {
 	commits, files []string
 	start          string
 }
 
 func (e *givenFileError) Error() string {
-	return fmt.Sprintf("%s came with the project for your work and may be in no commit, also none that a later one undoes: %s has it. Take it out of your commits (git reset --soft %s, git restore --staged, commit again), then hand in your result",
+	return fmt.Sprintf("%s came with the project for your work and may be in no commit, also none that a later one undoes: %s has it. Take it out of your commits (git reset --soft %s, git restore --staged, commit again), then try again",
 		strings.Join(e.files, ", "), strings.Join(e.commits, ", "), e.start)
 }
 
