@@ -20,8 +20,9 @@ import (
 // project's folder, in its agent's read-only mode as every turn does, sees
 // that project's tickets and nothing else of Conductor's records, and may
 // submit its draft and nothing more. Where Brakeman is off, or may not see
-// or draft for the ticket, the builder's agent stands in for it (the
-// request's Planner) under the same configuration.
+// or draft for the ticket, the builder's agent stands in for it, or another
+// where that one cannot write a plan (the request's Planner), under the same
+// configuration.
 
 // planReadWait bounds the reads of a plan request's project.
 const planReadWait = 10 * time.Second
@@ -132,18 +133,30 @@ func (d *brakemanDesk) planAsk(in brakeman.Request, cfg brakeman.Config) (brakem
 }
 
 // planner is the agent that would stand in for Brakeman on the ticket key:
-// the one asked for, else the ready-made crew's builder (startAgents); ""
-// when none can be told. It is read before admission, never under its lock.
-func (s *Server) planner(ctx context.Context, asked, key string) string {
-	if asked != "" || s.dispatch == nil {
+// the one asked for, else the ready-made crew's builder (startAgents). Not
+// every agent that builds can write a plan (brakeman.RefusedAgent): then the
+// first that can does, of the crew's checker and the agents a crew may start
+// with. "" when none can be told. It is read before admission, never under
+// its lock.
+func (s *Server) planner(ctx context.Context, asked, checker, key string) string {
+	if asked == "" && s.dispatch != nil {
+		project, _, _ := dispatch.ParseKey(key)
+		if pv, err := s.dispatch.Project(ctx, project); err == nil {
+			asked = s.startAgents(ctx, pv, "").Builder
+		}
+	}
+	writes := func(id string) bool { return brakeman.RefusedAgent(id, brakemanFacts{s: s}) == "" }
+	if _, known := s.Catalog().Get(asked); !known || writes(asked) {
 		return asked
 	}
-	project, _, _ := dispatch.ParseKey(key)
-	pv, err := s.dispatch.Project(ctx, project)
-	if err != nil {
-		return ""
+	ids := []string{checker}
+	for _, a := range s.startable(ctx) {
+		ids = append(ids, a.ID)
 	}
-	return s.startAgents(ctx, pv, "").Builder
+	if i := slices.IndexFunc(ids, writes); i >= 0 {
+		return ids[i]
+	}
+	return asked
 }
 
 // turnName is the name a turn's session and run go by: Brakeman's, or, for

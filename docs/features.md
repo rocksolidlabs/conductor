@@ -495,8 +495,10 @@ tests pass before the work is taken, as ever, and nothing runs twice.
   work, from any tab, opens that crew; the plan's own Launch may still put
   another run on the ticket.
 - **With no plan, Start has one drafted** from the project's code, read-only,
-  by Brakeman or, where it is off, the builder's agent: the done lines, what
-  is left out, the approach, the setup, the build, the tests and the open questions.
+  by Brakeman or, where it is off, the builder's agent, and where that one
+  cannot write a plan (it has no read-only mode, or not Conductor's tools) the
+  checker's or another that can: the done lines, what is left out, the
+  approach, the setup, the build, the tests and the open questions.
   Each can be changed. Approve and start saves the done lines to the ticket
   and starts; nothing is built or run before it.
 - **A project with no `AGENTS.md` or `CLAUDE.md`** is offered a ticket that

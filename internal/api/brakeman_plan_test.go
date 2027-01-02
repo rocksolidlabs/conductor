@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/rocksolidlabs/conductor/internal/brakeman"
+	"github.com/rocksolidlabs/conductor/internal/catalog"
 	"github.com/rocksolidlabs/conductor/internal/config"
 	"github.com/rocksolidlabs/conductor/internal/crew"
 	"github.com/rocksolidlabs/conductor/internal/dispatch"
@@ -27,9 +29,9 @@ type planDesk struct {
 	repo string
 }
 
-func newPlanDesk(t *testing.T) *planDesk {
+func newPlanDesk(t *testing.T, more ...catalog.Agent) *planDesk {
 	t.Helper()
-	e := newTestEnvAgents(t, func(c *config.Config) { c.Yolo = true }, slog.New(slog.NewTextHandler(io.Discard, nil)), bkAgents())
+	e := newTestEnvAgents(t, func(c *config.Config) { c.Yolo = true }, slog.New(slog.NewTextHandler(io.Discard, nil)), append(bkAgents(), more...))
 	p := &planDesk{bkEnv: bkEnvOf(t, e), repo: filepath.Join(e.root, "repo")}
 	planRepo(t, p.repo)
 	e.newDispatchProject(t, "CND", map[string]any{"cwd": p.repo})
@@ -232,18 +234,39 @@ func TestBrakemanDraftsThePlanWhereItMay(t *testing.T) {
 	}
 }
 
-// An agent with no read-only mode drafts nothing, and is said; so is a
-// ticket that is not there; and only a plan request names an agent.
+// A builder that cannot write a plan, for want of a read-only mode or of
+// Conductor's tools, has another agent write it: the checker where that one can,
+// else the first installed that can. The crew's two stay as they were picked.
+func TestAnotherAgentWritesThePlanOfABuilderThatCannot(t *testing.T) {
+	p := newPlanDesk(t, catalog.Agent{ID: "there", Name: "there", Command: []string{versionScript(t, "claude", "2.1.287 (Claude Code)")}, Adapter: "claude", AllowArgs: true})
+	for checker, want := range map[string]string{"bkcodex": "bkcodex", "cat": "there", "": "there"} {
+		status, req := p.ask(t, "plan", map[string]any{"subjects": []string{"ticket:CND-1"}, "planner": "cat", "builder": "cat", "checker": checker})
+		if got, _ := req["checker"].(string); status != http.StatusCreated || req["planner"] != want || req["builder"] != "cat" || got != checker {
+			t.Errorf("checked by %q: %d %v", checker, status, req)
+		}
+	}
+}
+
+// With no agent that can write one a plan is refused, and why is said; so is
+// one by an agent or for a ticket that is not there; and only a plan request
+// names an agent.
 func TestAPlanIsRefusedWithoutAReadOnlyAgent(t *testing.T) {
 	p := newPlanDesk(t)
 	ask := func(kind, ticket, planner string) map[string]any {
 		return map[string]any{"opId": opID(), "kind": kind, "subjects": []string{"ticket:" + ticket}, "planner": planner}
 	}
-	p.expect(t, "POST", "/api/brakeman/requests", ask("plan", "CND-1", "cat"), http.StatusConflict, "no_planner")
 	p.expect(t, "POST", "/api/brakeman/requests", ask("plan", "CND-1", "nothere"), http.StatusConflict, "no_planner")
 	p.expect(t, "POST", "/api/brakeman/requests", ask("plan", "CND-9", "bk"), http.StatusNotFound, "not_found")
 	p.enable(t, "bk", nil)
 	p.expect(t, "POST", "/api/brakeman/requests", ask("explain", "CND-1", "bk"), http.StatusBadRequest, "invalid_request")
+
+	none := newTestEnvAgents(t, func(*config.Config) {}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	none.newDispatchProject(t, "CND", map[string]any{"cwd": none.root})
+	none.newDispatchTicket(t, "CND", "Fix the login loop", nil)
+	out := none.expect(t, "POST", "/api/brakeman/requests", ask("plan", "CND-1", "cat"), http.StatusConflict, "no_planner")
+	if words := fmt.Sprint(out); !strings.Contains(words, "the agent cat does not register Conductor's MCP server") {
+		t.Errorf("why no agent writes it: %s", words)
+	}
 }
 
 // A draft plan within its bounds is a revision the propose route takes.
