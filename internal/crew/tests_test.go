@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rocksolidlabs/conductor/internal/crew/ledger"
 	"github.com/rocksolidlabs/conductor/internal/session"
@@ -54,10 +55,14 @@ echo "$n in $(date +%s%N)ns, hier: $PWD"; exit $bad
 	return dir, Check{ID: "unit", Argv: []string{"sh", "tests.sh"}}
 }
 
-// approve has the n-th check approve the work, with the findings as remarks.
+// approve has the n-th check approve the work, with the findings as remarks. Where there
+// is something to compare by then, the answer says that.
 func approve(t *testing.T, e *Engine, runID string, n int, remarks ...Finding) {
 	t.Helper()
-	submit(t, e, attemptRunning(t, e, runID, "check", n).Attempt.SessionID, Result{Verdict: VerdictApproved, Summary: "it works", Findings: remarks})
+	_, err := e.SubmitResult(t.Context(), attemptRunning(t, e, runID, "check", n).Attempt.SessionID, Result{Verdict: VerdictApproved, Summary: "it works", Findings: remarks})
+	if err != nil && !strings.Contains(err.Error(), "not taken yet") {
+		t.Fatal(err)
+	}
 }
 
 // receipts are an attempt's, each as last put.
@@ -67,11 +72,12 @@ func receipts(l *fakeLedger, runID, taskID string, n int) []ledger.CheckRow {
 	return l.lastChecks(runID, taskID, n)
 }
 
-// comparing waits until the check has been given what fails without the change too.
-func comparing(t *testing.T, e *Engine, l *fakeLedger, runID string) TaskState {
+// comparing waits until the run's n-th check has been given what fails without the
+// change too.
+func comparing(t *testing.T, e *Engine, l *fakeLedger, runID string, n int) TaskState {
 	t.Helper()
 	return waitTaskWhere(t, e, runID, "check", "asked to compare", func(ts TaskState) bool {
-		return l.count(runID, "result.returned") == 1 && ts.State == ledger.TaskRunning
+		return l.count(runID, "result.returned") == n && ts.State == ledger.TaskRunning
 	})
 }
 
@@ -203,7 +209,7 @@ func TestWhatFailsWithoutTheChangeIsNotHeld(t *testing.T) {
 		b := attemptRunning(t, e, run.ID, "build", 1)
 		commitResult(t, e, b, "built.txt", "1\n", "built")
 		approve(t, e, run.ID, 1)
-		c := comparing(t, e, l, run.ID)
+		c := comparing(t, e, l, run.ID, 1)
 		if got := testsOf(t, e, run.ID); len(got) != 2 || got[0].State != TestCompare || got[1].State != TestCompare {
 			t.Fatalf("the tests before they are compared: %+v", got)
 		}
@@ -235,20 +241,25 @@ func TestWhatFailsWithoutTheChangeIsNotHeld(t *testing.T) {
 
 // Whether the change broke more of a test that fails without it too is for the check's
 // agent to judge, which reads any language: it compares the two before its verdict
-// stands. What it finds is held, and nothing else of that test.
+// stands. Where the tests are over by then, the answer to its result says so, and else a
+// line once they are. What it finds is held, and nothing else of that test.
 func TestTheCheckComparesWhatFailsWithoutTheChangeToo(t *testing.T) {
 	for _, tc := range []struct {
 		name, adds, says string
 		finds            []Finding
+		waits            bool // it hands in its result while tests run
 	}{
-		{"nothing is new", "notes/New", " No line printed both times is new with the change, but for times and marks such as dots: look at both.\n", nil},
-		{"a test that passes is new", "works/New", "\n  New ist gut\n", nil},
-		{"a test that fails is new", "fails/New", "\n  New ist kaputt\n", []Finding{{Severity: "blocker", Message: "New is broken", Blocks: BlocksBreak}}},
+		{"nothing is new", "notes/New", " No line printed both times is new with the change, but for times and marks such as dots: look at both.\n", nil, true},
+		{"a test that passes is new", "works/New", "\n  New ist gut\n", nil, false},
+		{"a test that fails is new", "fails/New", "\n  New ist kaputt\n", []Finding{{Severity: "blocker", Message: "New is broken", Blocks: BlocksBreak}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, suite := suiteRepo(t, "fails/Old")
+			gate := filepath.Join(t.TempDir(), "gate")
+			// It fails too, and without the change not before the gate is there.
+			last := Check{ID: "last", Argv: []string{"sh", "-c", `case "$PWD" in *.base) while [ ! -e "$1" ]; do sleep 0.02; done; esac; exit 1`, "sh", gate}}
 			e, fl, l := managedEngine(t)
-			run := launchManaged(t, e, besideCrew(dir, suite))
+			run := launchManaged(t, e, besideCrew(dir, suite, last))
 			b := attemptRunning(t, e, run.ID, "build", 1)
 			if err := os.MkdirAll(filepath.Join(b.Attempt.Worktree, filepath.Dir(tc.adds)), 0o755); err != nil {
 				t.Fatal(err)
@@ -257,11 +268,27 @@ func TestTheCheckComparesWhatFailsWithoutTheChangeToo(t *testing.T) {
 			commitResult(t, e, b, "built.txt", "1\n", "built")
 			s, _ := fl.attemptSession(t, attemptRunning(t, e, run.ID, "check", 1))
 			s.SetAttention(session.AttentionWorking, "", session.SourceAPI)
-			approve(t, e, run.ID, 1)
-			c := comparing(t, e, l, run.ID)
+			over := func() {
+				writeFile(t, gate, "")
+				waitTaskWhere(t, e, run.ID, "build", "tested", func(ts TaskState) bool { return !slices.ContainsFunc(ts.Result.Tests, Test.Open) })
+			}
+			if !tc.waits {
+				over()
+			}
+			waitTaskWhere(t, e, run.ID, "build", "to compare", func(ts TaskState) bool { return ts.Result.Tests[0].State == TestCompare })
+			_, err := e.SubmitResult(t.Context(), s.Info().ID, Result{Verdict: VerdictApproved, Summary: "it works"})
+			if tc.waits != (err == nil) || err != nil && (!errors.Is(err, ErrBadResult) || !strings.Contains(err.Error(), "Read .conductor/compare.md, then hand in")) {
+				t.Fatalf("its result while the tests run, %v: %v", tc.waits, err)
+			}
+			if tc.waits {
+				over()
+			}
+			c := comparing(t, e, l, run.ID, 1)
 			beside := filepath.Join(c.Attempt.Worktree, ".conductor")
 			md, err := os.ReadFile(filepath.Join(beside, "compare.md"))
-			if err != nil || !strings.Contains(string(md), tc.says) || strings.Contains(string(md), "Old ist") || !strings.Contains(string(md), "`.conductor/compare/unit.without.log`") {
+			_, unit, _ := strings.Cut(string(md), "\n## unit\n")
+			unit, _, both := strings.Cut(unit, "\n## last\n")
+			if !both || !strings.Contains(unit, tc.says) || strings.Contains(unit, "Old ist") || !strings.Contains(unit, "`.conductor/compare/unit.without.log`") {
 				t.Fatalf("what there is to compare (%v):\n%s", err, md)
 			}
 			for name, want := range map[string]bool{"unit.log": true, "unit.without.log": false} {
@@ -269,39 +296,24 @@ func TestTheCheckComparesWhatFailsWithoutTheChangeToo(t *testing.T) {
 					t.Fatalf("%s: %q %v", name, log, err)
 				}
 			}
-			// The turn that handed it in goes on. Its line waits for the end, which is
-			// nothing to be reminded of and no rest. The next one is.
+			// The turn that handed it in goes on where the answer said so. Where a line
+			// does, it ends first, and that is nothing to be reminded of. The next one is.
 			check := runOf(t, e, run.ID).task("check")
-			e.mu.Lock()
-			a := check.active()
-			e.mu.Unlock()
-			for range 2 {
-				a.m.poke()
-				waitTrue(t, "a look at its lines", func() bool { return len(a.m.wake) == 0 })
+			reminded := []bool{true}
+			if tc.waits {
+				waitLogged(t, e, run.ID, "handoff delivered from Conductor to critic", 1, 10*time.Second)
+				reminded = []bool{false, true}
+			} else if n := l.count(run.ID, "result.submitted"); n != 1 || logCount(t, e, run.ID, "to critic") != 0 {
+				t.Fatalf("%d results were taken, or a line was typed", n)
 			}
-			for _, want := range []bool{false, true} {
-				e.mu.Lock()
-				if n := len(a.m.handoffs); (n == 1) == want {
-					t.Errorf("%d lines wait in its turn, and it compares: %v", n, want)
-				}
-				e.mu.Unlock()
+			for _, want := range reminded {
 				s.SetAttention(session.AttentionDone, "it works", session.SourceAPI)
 				e.mu.Lock()
-				reminded := a.reminded
+				got := check.active().reminded
 				e.mu.Unlock()
-				if reminded != want {
-					t.Fatalf("its turn ended: reminded %v, want %v", reminded, want)
+				if got != want {
+					t.Fatalf("a done while it compares: reminded %v, want %v", got, want)
 				}
-				waitTrue(t, "its line entered", func() bool {
-					e.mu.Lock()
-					rests := a.rests && !a.jobPending()
-					e.mu.Unlock()
-					entered := logCount(t, e, run.ID, "handoff delivered from Conductor to critic") == 1
-					if rests && !entered {
-						t.Error("said to rest before its line was entered")
-					}
-					return entered
-				})
 				s.SetAttention(session.AttentionWorking, "", session.SourceAPI)
 			}
 			if logCount(t, e, run.ID, "the test unit fails without the change too") != 1 || logCount(t, e, run.ID, "New ist") != 0 {
@@ -309,7 +321,7 @@ func TestTheCheckComparesWhatFailsWithoutTheChangeToo(t *testing.T) {
 			}
 			// What it said before it compared says nothing of it.
 			for _, again := range []Result{{Verdict: VerdictApproved, Summary: "it works"}, {Verdict: VerdictApproved, Summary: "it works", Findings: []Finding{}}} {
-				if _, err := e.SubmitResult(t.Context(), c.Attempt.SessionID, again); !errors.Is(err, ErrBadResult) || !strings.Contains(err.Error(), "Read .conductor/compare.md") {
+				if _, err := e.SubmitResult(t.Context(), c.Attempt.SessionID, again); !errors.Is(err, ErrBadResult) || !strings.Contains(err.Error(), "what you found there") {
 					t.Fatalf("the same result again: %v", err)
 				}
 			}
@@ -325,7 +337,7 @@ func TestTheCheckComparesWhatFailsWithoutTheChangeToo(t *testing.T) {
 			} else {
 				waitOutcome(t, e, run.ID, ledger.OutcomeSucceeded)
 			}
-			if got := decodeResult(l.attemptRow(t, run.ID, "build", 1).Result).Tests; len(got) != 1 || got[0].State != state || got[0].K != 2 || got[0].Base != run.ID+"/build/1/base/unit/3" {
+			if got := decodeResult(l.attemptRow(t, run.ID, "build", 1).Result).Tests; len(got) != 2 || got[0].State != state || got[0].K != 2 || got[0].Base != run.ID+"/build/1/base/unit/3" {
 				t.Fatalf("the test: %+v", got)
 			}
 		})
@@ -353,7 +365,7 @@ func TestWithoutTheChangeTheBasesOwnStepRuns(t *testing.T) {
 		writeFile(t, filepath.Join(b.Attempt.Worktree, manifestFile), manifest(id))
 		commitResult(t, e, b, "built.txt", "1\n", "built")
 		approve(t, e, run.ID, 1)
-		submit(t, e, comparing(t, e, l, run.ID).Attempt.SessionID, Result{Verdict: VerdictApproved, Summary: "compared"})
+		submit(t, e, comparing(t, e, l, run.ID, 1).Attempt.SessionID, Result{Verdict: VerdictApproved, Summary: "compared"})
 		return run
 	}
 	waitOutcome(t, e, compared("old").ID, ledger.OutcomeSucceeded)
@@ -620,26 +632,101 @@ func TestAContinuationKeepsTheTestsThatEnded(t *testing.T) {
 	}
 }
 
-// A continuation whose check had not compared what fails without the change too has it
-// do so, and keeps what it says with the result.
+// A continuation has the check compare what it had not in the run before, and keeps with
+// the result what it says. That waits until the run goes on, however often it stops
+// before, and takes nothing from what a person asks for meanwhile or is asked.
 func TestAContinuationComparesWhatWasNotCompared(t *testing.T) {
-	dir, suite := suiteRepo(t, "fails/Old")
-	e, _, l := managedEngine(t)
-	run := launchManaged(t, e, besideCrew(dir, suite))
-	commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", "1\n", "built")
-	approve(t, e, run.ID, 1)
-	comparing(t, e, l, run.ID)
-	stopRun(t, e, run.ID)
-	next := continueRun(t, e, run.ID)
-	approve(t, e, next.ID, 2)
-	submit(t, e, comparing(t, e, l, next.ID).Attempt.SessionID, Result{Verdict: VerdictApproved, Summary: "nothing more is broken"})
-	waitOutcome(t, e, next.ID, ledger.OutcomeSucceeded)
-	n := taskOf(t, e, next.ID, "build").Result.Attempt
-	if got := decodeResult(l.attemptRow(t, next.ID, "build", n).Result).Tests; len(got) != 1 || got[0].State != TestBefore {
-		t.Fatalf("the test as the ledger has it: %+v", got)
+	begin := func(t *testing.T) (*Engine, *fakeLedger, Run) {
+		dir, suite := suiteRepo(t, "fails/Old")
+		e, _, l := managedEngine(t)
+		run := launchManaged(t, e, besideCrew(dir, suite))
+		commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", "1\n", "built")
+		approve(t, e, run.ID, 1)
+		comparing(t, e, l, run.ID, 1)
+		return e, l, run
 	}
-	if n := l.count(next.ID, "step.started"); n != 0 {
-		t.Fatalf("%d runs without the change, which the run before had", n)
+	breaks := Result{Verdict: VerdictNeedsChanges, Summary: "more is broken", Findings: []Finding{{Severity: "blocker", Message: "New is broken", Blocks: BlocksBreak}}}
+	t.Run("stopped twice before it goes on", func(t *testing.T) {
+		e, l, run := begin(t)
+		pauseRun(t, e, run.ID, true)
+		stopRun(t, e, run.ID)
+		between := continueRun(t, e, run.ID)
+		if b, c := taskOf(t, e, between.ID, "build"), taskOf(t, e, between.ID, "check"); b.State != ledger.TaskSucceeded || b.Result == nil || c.State != ledger.TaskBlocked {
+			t.Fatalf("the paused continuation: %+v, %+v", b, c)
+		}
+		stopRun(t, e, between.ID)
+		next := continueRun(t, e, between.ID)
+		pauseRun(t, e, next.ID, false)
+		approve(t, e, next.ID, 2)
+		submit(t, e, comparing(t, e, l, next.ID, 1).Attempt.SessionID, Result{Verdict: VerdictApproved, Summary: "nothing more is broken"})
+		waitOutcome(t, e, next.ID, ledger.OutcomeSucceeded)
+		n := taskOf(t, e, next.ID, "build").Result.Attempt
+		if got := decodeResult(l.attemptRow(t, next.ID, "build", n).Result).Tests; len(got) != 1 || got[0].State != TestBefore {
+			t.Fatalf("the test as the ledger has it: %+v", got)
+		}
+		if n := l.count(next.ID, "step.started"); n != 0 {
+			t.Fatalf("%d runs without the change, which the first run had", n)
+		}
+	})
+	t.Run("a person asks for changes meanwhile", func(t *testing.T) {
+		e, l, run := begin(t)
+		stopRun(t, e, run.ID)
+		next, err := e.ContinueRunWith(t.Context(), run.ID, "", ContinueOptions{Actor: "admin", Command: Command{ID: "rq1"},
+			Repair: &RepairRequest{Task: "build", Attempt: 1, Commit: l.attemptRow(t, run.ID, "build", 1).ResultCommit, Request: personsRequest("rv-0001")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, f := taskFileOf(t, attemptRunning(t, e, next.ID, "build", 2)); f.Repair == nil || f.Repair.Request == nil {
+			t.Fatalf("what the builder is given: %+v", f.Repair)
+		}
+	})
+	t.Run("its check had compared, and asks", func(t *testing.T) {
+		e, l, run := begin(t)
+		submit(t, e, taskOf(t, e, run.ID, "check").Attempt.SessionID, breaks)
+		commitResult(t, e, attemptRunning(t, e, run.ID, "build", 2), "built.txt", "2\n", "not mended")
+		approve(t, e, run.ID, 2)
+		submit(t, e, comparing(t, e, l, run.ID, 2).Attempt.SessionID, breaks)
+		waitTask(t, e, run.ID, "check", ledger.TaskFailed, 2)
+		stopRun(t, e, run.ID)
+		next := continueRun(t, e, run.ID)
+		if c := taskOf(t, e, next.ID, "check"); !c.Asks() || taskOf(t, e, next.ID, "build").State != ledger.TaskSucceeded {
+			t.Fatalf("the question in the continuation: %+v", c)
+		}
+		if _, err := e.Retry(t.Context(), next.ID, "admin", Command{ID: "once-more"}, "check"); err != nil {
+			t.Fatal(err)
+		}
+		if _, f := taskFileOf(t, attemptRunning(t, e, next.ID, "build", 3)); !slices.Equal(f.Repair.Findings, breaks.Findings) {
+			t.Fatalf("the fix once more: %+v", f.Repair)
+		}
+	})
+}
+
+// A continuation ends no sooner than the tests it took over, though nothing else is left
+// to do, and a result whose record the ledger refuses is kept to be verified again.
+func TestAContinuationEndsWithItsTests(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "gate")
+	e, _, l := managedEngine(t)
+	run := launchManaged(t, e, besideCrew(newRepo(t), whenOpen("full", gate)))
+	commitResult(t, e, attemptRunning(t, e, run.ID, "build", 1), "built.txt", "1\n", "built")
+	attemptRunning(t, e, run.ID, "check", 1)
+	if err := e.CancelTask(t.Context(), run.ID, "check"); err != nil {
+		t.Fatal(err)
+	}
+	stopRun(t, e, run.ID)
+	l.mu.Lock()
+	l.failOn, l.failOnce = "result.reverified", true
+	l.mu.Unlock()
+	next := continueRun(t, e, run.ID)
+	waitTrue(t, "the pause of a refused record", func() bool { return l.count(next.ID, "run.paused") == 1 })
+	pauseRun(t, e, next.ID, false)
+	waitTrue(t, "the test to run", func() bool { return l.count(next.ID, "check.running") == 1 })
+	if r, _ := e.Get(next.ID); r.Outcome != "" {
+		t.Fatalf("it ended before its tests did: %q", r.Outcome)
+	}
+	writeFile(t, gate, "")
+	waitOutcome(t, e, next.ID, ledger.OutcomeCancelled)
+	if b := taskOf(t, e, next.ID, "build"); b.State != ledger.TaskSucceeded || b.Result.Tests[0].State != TestPassed {
+		t.Fatalf("the work in the continuation: %+v, its result %+v", b, b.Result)
 	}
 }
 

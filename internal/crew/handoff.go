@@ -39,9 +39,6 @@ type handoff struct {
 	seq int64
 	// job is the job whose end the line tells (job.go), nil for another line.
 	job *job
-	// next says that the line begins the agent's next turn. Typed into this one it may
-	// be taken after its end, and the agent would seem to rest on it.
-	next bool
 }
 
 // oneLine makes one line of what the engine types, a handoff's message or a
@@ -269,12 +266,7 @@ func (e *Engine) deliver(r *run, m *member, l *session.Local) {
 			continue
 		}
 		h := m.handoffs[0]
-		if h.next && l.Info().Turns && !l.Rests() {
-			e.mu.Unlock()
-			waitWake(r, m, l, nil)
-			continue
-		}
-		m.handoffs, m.typing = slices.Delete(m.handoffs, 0, 1), h.from
+		m.handoffs = slices.Delete(m.handoffs, 0, 1)
 		e.mu.Unlock()
 		if h.seq > 0 && !e.typing(r, h.seq) {
 			continue // not recorded: the message waits for the next delivery
@@ -311,7 +303,6 @@ func (e *Engine) deliver(r *run, m *member, l *session.Local) {
 		again := row && !res.Entered && (err == nil || errors.Is(err, session.ErrBoxHoldsText))
 		h.typed, h.pressed = h.typed || res.Typed, h.pressed || row && res.Unconfirmed
 		e.mu.Lock()
-		m.typing = ""
 		switch {
 		case errors.Is(err, session.ErrSubmitPending) && inChat(l):
 			r.note(session.ActivityStatus, "handoff from %s to %s sent to %s's chat: it is delivered once its agent takes it", h.from, m.def.Name, m.def.Name)

@@ -323,7 +323,7 @@ func (e *Engine) tellOfJob(r *run, a *attempt) {
 // engine's that is not typed yet: that its job ended, or that there is something to
 // compare (tests.go). The caller holds e.mu.
 func (a *attempt) jobPending() bool {
-	return a.job != nil && !isClosed(a.job.over) || a.m.typing == conductorName || slices.ContainsFunc(a.m.handoffs, func(h handoff) bool { return h.from == conductorName })
+	return a.job != nil && !isClosed(a.job.over) || slices.ContainsFunc(a.m.handoffs, func(h handoff) bool { return h.from == conductorName })
 }
 
 // jobNow is j as its agent is told of it. The caller holds e.mu.

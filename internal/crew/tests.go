@@ -79,6 +79,14 @@ func (t Test) Open() bool    { return t.State == TestWaits || t.State == TestRun
 func (t Test) Pending() bool { return t.Open() || t.State == TestCompare }
 func (t Test) Good() bool    { return t.State == TestPassed || t.State == TestBefore }
 
+// untested reports whether t's result, of the run that r continues, has tests that did
+// not end there, or that its review did not compare. It is verified again once r goes
+// on (pump), what passed not run again. The caller holds e.mu.
+func (r *run) untested(t *task) bool {
+	return t.state == ledger.TaskSucceeded && t.result != nil && t.result.again != nil &&
+		!slices.ContainsFunc(r.tasks, func(o *task) bool { return r.reviewed(o) == t && o.result != nil })
+}
+
 // said is t's end in words. What one that fails without the change too printed is for
 // its review to read.
 func (t Test) said() string {
@@ -644,16 +652,18 @@ const (
 	maxCompare = 4 << 10
 )
 
-// compares has the agent of a, a review that handed in its result, compare what the
+// compares has the agent of a, a review that hands in its result, compare what the
 // tests printed that fail without the change too: whether the change broke more of one
 // is a question for who reads any language. It hands in its result again, with what the
-// change broke among its findings. False when there is nothing to compare, or nobody to
-// ask: those tests count against the work then.
-func (e *Engine) compares(r *run, a *attempt) bool {
+// change broke among its findings. Where the tests are over by then, the answer to its
+// result res says so; with res nil that was taken while they ran, and a line says it.
+// False when there is nothing to compare, or nobody to ask: those tests count against
+// the work then.
+func (e *Engine) compares(r *run, a *attempt, res *Result) bool {
 	e.mu.Lock()
 	var tests []Test
 	from := ""
-	if w := r.reviewed(a.t); w != nil && w.result != nil && a.returned == nil {
+	if w := r.reviewed(a.t); w != nil && w.result != nil && !w.result.testing() && a.returned == nil {
 		tests = slices.DeleteFunc(slices.Clone(w.result.tests), func(t Test) bool { return t.State != TestCompare })
 		from = r.resultName(w)
 	}
@@ -677,12 +687,14 @@ func (e *Engine) compares(r *run, a *attempt) bool {
 		if !a.closedAt.IsZero() || a.sessionEnded || r.stopping {
 			return tx{}
 		}
-		asked, a.returned = true, a.submitted
-		a.submitted, a.result, a.state, a.t.state = nil, "", ledger.AttemptRunning, ledger.TaskRunning
-		r.markAttempt(a)
-		r.markTask(a.t)
+		asked, a.returned = true, cmp.Or(res, a.submitted)
 		r.note(session.ActivityStatus, "task %s: %s compares what %s prints with the change and without, before its verdict stands", a.t.def.ID, a.m.def.Name, strings.Join(ids, ", "))
-		e.hand(r, a.m, l, handoff{from: conductorName, text: compareLine, line: compareLine, next: true})
+		if res == nil {
+			a.submitted, a.result, a.state, a.t.state, a.handed = nil, "", ledger.AttemptRunning, ledger.TaskRunning, !a.rests
+			r.markAttempt(a)
+			r.markTask(a.t)
+			e.hand(r, a.m, l, handoff{from: conductorName, text: compareLine, line: compareLine})
+		}
 		return ev("result.returned", map[string]any{"task": a.t.def.ID, "attempt": a.n, "tests": ids})
 	}, nil)
 	e.afterTransact(r, err)

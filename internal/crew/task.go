@@ -702,6 +702,8 @@ type taskResult struct {
 	tests  []Test
 	tested chan struct{}
 	untest context.CancelFunc
+	// again is an imported result to verify again, nil for one that is whole (untested).
+	again *candidate
 }
 
 // attempt is one try at a task: one member session in one worktree.
@@ -783,6 +785,9 @@ type attempt struct {
 	// asked since when it waits for a person, zero while it does not (noteAsks).
 	rests bool
 	asked time.Time
+	// handed says the turn that handed in a result it has to compare goes on: the done
+	// that ends that turn is none without a result (compares).
+	handed bool
 	// where is where the attempt runs: its run's Runtime's Where, set as
 	// the attempt is made and never changed; its row and every receipt of
 	// it say it (ledger.AttemptRow.Where, CheckRow.Where).
@@ -1674,7 +1679,7 @@ func (r *run) outcomeNow() string {
 	for _, t := range r.tasks {
 		switch t.state {
 		case ledger.TaskSucceeded:
-			if t.result.testing() {
+			if t.result.testing() || r.untested(t) {
 				return ""
 			}
 		case ledger.TaskFailed:
@@ -1804,7 +1809,7 @@ func (r *run) ready() {
 		}
 		waiting := []string{}
 		for _, n := range t.def.Needs {
-			if need := r.task(n); need == nil || need.state != ledger.TaskSucceeded {
+			if need := r.task(n); need == nil || need.state != ledger.TaskSucceeded || r.untested(need) {
 				waiting = append(waiting, n)
 			}
 		}
@@ -1978,7 +1983,7 @@ func (e *Engine) pump(r *run) {
 			e.parkForSlot(r, i)
 			break
 		}
-		if t.state != ledger.TaskReady {
+		if t.state != ledger.TaskReady && !r.untested(t) {
 			continue
 		}
 		if len(t.holds) > 0 {
@@ -1995,6 +2000,9 @@ func (e *Engine) pump(r *run) {
 		m := r.member(t.def.Member)
 		if m == nil {
 			continue
+		}
+		if r.untested(t) {
+			t.candidate, t.result, t.imported = t.result.again, nil, ""
 		}
 		if t.candidate != nil && !t.kept(t.candidate.n) {
 			t.candidate = nil // its input withdrawn since: never verified
@@ -2812,6 +2820,8 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 	if a == nil || !a.closedAt.IsZero() || a.state != ledger.AttemptRunning {
 		return
 	}
+	handed := a.handed
+	a.handed = false
 	if d := r.waitingDecision(a); d != nil {
 		// Its agent ended its turn to wait for a decision: never told to
 		// submit while it waits, and reminded at its next done once the
@@ -2827,8 +2837,8 @@ func (e *Engine) managedActivity(r *run, sm sessionMember, entry session.Activit
 		a.t.blocker.waits = true
 		return
 	}
-	if a.jobPending() {
-		return // it ended its turn to wait for its job (job.go), or what it handed in comes back
+	if a.jobPending() || handed {
+		return // it ended its turn to wait for its job (job.go), or what it handed in came back
 	}
 	if a.reminded || kind == session.KindInterrupted {
 		// Reminded once already, or a turn a person stopped (a chat's
@@ -3065,6 +3075,9 @@ func (e *Engine) Submit(ctx context.Context, sessionID string, res Result) (Task
 	if t.def.Kind == TaskReview {
 		if head != start {
 			return back(fmt.Errorf("%w: it is at %s, the candidate is %s", ErrReviewChanged, short(head), short(start)))
+		}
+		if e.compares(r, a, &res) {
+			return back(fmt.Errorf("%w: not taken yet, for what the change broke may stand among failures from before it. Read %s, then hand in your result again, all of it", ErrBadResult, compareFile))
 		}
 	} else {
 		for _, in := range inputs {

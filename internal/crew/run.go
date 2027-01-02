@@ -1081,9 +1081,8 @@ type member struct {
 	// handoffs wait to be typed into the member, oldest first, at most
 	// maxHandoffs (handoff.go). delivering is set, under e.mu, while a
 	// goroutine types them (deliver), and read without it by poke; wake makes
-	// that goroutine look again. typing is who the one it types now is from.
+	// that goroutine look again.
 	handoffs []handoff
-	typing   string
 	// answers are the decisions' answers waiting to be typed into the
 	// member's attempt that asked them, ahead of its handoffs
 	// (decisions.go: queueAnswer), under e.mu.

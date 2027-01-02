@@ -759,12 +759,6 @@ func (e *Engine) startContinued(ctx context.Context, r *run, from Loaded, h hist
 				}
 			case row.State == ledger.TaskSucceeded && !found:
 				t.state, t.reason = ledger.TaskFailed, fmt.Sprintf("its result's attempt %d is not in the ledger: retry it", row.ResultAttempt)
-			case row.State == ledger.TaskSucceeded && slices.ContainsFunc(decodeResult(ra.Result).Tests, Test.Pending):
-				// Its tests were under way, or its review had not compared
-				// them: it is verified again, what passed not run again.
-				t.candidate = &candidate{n: ra.N, commit: ra.ResultCommit, start: ra.StartCommit, result: decodeResult(ra.Result)}
-				t.state, t.reason = ledger.TaskReady, fmt.Sprintf("attempt %d's result %s is verified again", ra.N, short(ra.ResultCommit))
-				again++
 			case row.State == ledger.TaskSucceeded:
 				t.result, t.imported = importedResult(row, ra), refOf[t.def.ID]
 				t.state, t.reason = ledger.TaskSucceeded, ""
@@ -1052,6 +1046,9 @@ func importedResult(row ledger.TaskRow, ra ledger.AttemptRow) *taskResult {
 		// starts there in the continuation too (#351).
 		out.reviewed = ra.StartCommit
 	}
+	if slices.ContainsFunc(out.tests, Test.Pending) {
+		out.again = &candidate{n: ra.N, commit: ra.ResultCommit, start: ra.StartCommit, result: res}
+	}
 	return out
 }
 
@@ -1063,7 +1060,6 @@ func importedResult(row ledger.TaskRow, ra ledger.AttemptRow) *taskResult {
 // (dispatchCandidate). The caller holds e.mu, in the pump.
 func (e *Engine) reverify(r *run, t *task, m *member) {
 	c := *t.candidate
-	t.candidate = nil
 	ctx, cancel := context.WithCancel(r.ctx)
 	n := t.next()
 	start := c.start
@@ -1096,13 +1092,13 @@ func (e *Engine) dispatchCandidate(ctx context.Context, r *run, a *attempt, c ca
 		a.provisional = false
 		a.launchedAt = time.Now().UTC()
 		a.result, a.submitted, a.state = c.commit, &res, ledger.AttemptVerifying
-		t.state = ledger.TaskVerifying
+		t.state, t.candidate = ledger.TaskVerifying, nil
 		r.markAttempt(a)
 		r.markTask(t)
 		return ev("result.reverified", map[string]any{"task": t.def.ID, "attempt": a.n, "commit": c.commit, "of": c.n})
 	}, func() {
 		a.provisional, a.result, a.submitted, a.state = true, "", nil, ledger.AttemptReserved
-		t.state = ledger.TaskRunning
+		t.state, t.candidate = ledger.TaskRunning, &c
 	})
 	if err != nil {
 		_ = e.transact(context.Background(), r, func() tx {

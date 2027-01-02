@@ -5672,13 +5672,14 @@ The review's answer waits for them ("waits for the tests: unit", its `waits`). E
 that is `failed` is then a finding before the review's own, `{severity: "blocker",
 message, blocks: "test", receipt?}`, and an `approved` is a `needs_changes`: one
 list goes back, once (above), and the next attempt has the whole log of each in
-`.conductor/previous/`. Of one in `compare` the review's agent is asked first. Its
-result is handed back to it (the event `result.returned` `{task, attempt, tests}`,
-its task `running` again) with `.conductor/compare.md` and both outputs,
-`.conductor/compare/<id>.log` and `<id>.without.log`, and one line in its session
-says so once its turn has ended. `compare.md` has the lines printed both times with the change and not
-without it, but for times and for where the checkout is: a help to read the outputs,
-which decides nothing. It hands in
+`.conductor/previous/`. Of one in `compare` the review's agent is asked first (the
+event `result.returned` `{task, attempt, tests}`). It is given
+`.conductor/compare.md` and both outputs, `.conductor/compare/<id>.log` and
+`<id>.without.log`. Where the tests are over when it hands in its result, the answer
+says so (`bad_result`). One that was taken while they ran is handed back to it, its
+task `running` again, and a line in its session says so. `compare.md` has the lines
+printed both times with the change and not without it, but for times and for where the
+checkout is: a help to read the outputs, which decides nothing. The agent hands in
 its result again, with a finding for each thing the change broke and, in its
 `summary`, what it found; the one it handed in before is refused (`bad_result`). An
 `approved` makes the test `before`. It is asked once; where its session has ended or

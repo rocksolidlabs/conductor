@@ -87,7 +87,7 @@ func checkTimeout(ch Check) time.Duration {
 func (e *Engine) verify(r *run, a *attempt) {
 	defer r.checks.Done()
 	if a.t.def.Kind == TaskReview {
-		if e.untilTested(r, a) && !e.compares(r, a) {
+		if e.untilTested(r, a) && !e.compares(r, a, nil) {
 			e.accept(r, a, true, "", "")
 		}
 		return
